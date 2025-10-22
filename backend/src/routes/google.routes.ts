@@ -1,0 +1,51 @@
+import { Router } from "express"
+import {
+  startGoogleOAuth,
+  googleUnifiedCallback,
+  searchEmailsHandler,
+  sendBrandEmailsHandler,
+  getGoogleReconnectLink,
+  startGoogleReconnect,
+} from "../controllers/google.controller"
+import { requireAdm, requireAuth } from "../middleware/requireAuth"
+
+// pixel (público)
+import { trackOpen } from "../controllers/tracking.controller"
+
+// activity controller (agora retorna “opened”, “replied” etc.)
+import { listRecentActivity } from "../controllers/activity.controller"
+
+// poller de replies (gatilho via rota)
+import { runReplyPoller } from "../scheduler/replyPoller"
+
+const router = Router()
+
+// Tracking: ABERTURA (SEM AUTH)
+router.get("/t/open.gif", trackOpen)
+
+// Integração Google (OAuth)
+router.get("/integrations/google/start", startGoogleOAuth)
+router.get("/integrations/google/callback", googleUnifiedCallback)
+
+// Reconnect
+router.get("/integrations/google/reconnect/link", requireAuth, getGoogleReconnectLink)
+router.get("/integrations/google/reconnect/start", requireAuth, startGoogleReconnect)
+
+// Gmail: busca e envio
+router.get("/gmail/search", requireAuth, requireAdm, searchEmailsHandler)
+router.post("/gmail/send-brand-emails", requireAuth, sendBrandEmailsHandler)
+
+// Activity (nova/ajustada)
+router.get("/activity/recent", requireAuth, listRecentActivity)
+
+// Cron opcional p/ marcar respondidos
+router.post("/internal/cron/check-replies", requireAuth, async (_req, res) => {
+  try {
+    await runReplyPoller()
+    res.json({ ok: true })
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "cron error" })
+  }
+})
+
+export default router

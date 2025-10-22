@@ -1,0 +1,136 @@
+import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import HomeCreator from './pages/HomeCreator'
+import Login from './pages/Login'
+import NotFound from './pages/NotFound'
+import Layout from './components/layout/Layout'
+import Brands from './pages/Brands'
+import InfluencerTemplate from './pages/InfluencerTemplate'
+import InfluencerProfile from './pages/InfluencerProfile'
+import ProtectedRoute from './components/ProtectedRoute'
+import LandingPage from './pages/LandingPage'
+import Register from './pages/Registrer'
+import AdmBrands from './pages/AdmBrands'
+import AdmSearchEmail from './pages/AdmSearchEmail'
+import ActivitiesPage from './pages/ActivitiesPage'
+import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
+
+function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+
+        <Route 
+          path="/" 
+          element={
+            <LandingPage />
+          }
+        />
+
+        <Route 
+          path="/login" 
+          element={
+            <Login />
+          } 
+        />
+
+        <Route 
+          path="/register" 
+          element={
+            <Register />
+          } 
+        />
+
+        <Route 
+          path="/forgot-password" 
+          element={
+            <ForgotPassword />
+          } 
+        />
+
+        <Route 
+          path="/reset-password" 
+          element={
+            <ResetPassword />
+          } 
+        />
+
+        <Route element={<ProtectedRoute />}>
+
+          <Route 
+            path="/HomeCreator" 
+            element={
+              <Layout>
+                <HomeCreator />
+              </Layout>
+            }
+          />
+          <Route 
+            path="/brands" 
+            element={
+              <Layout>
+                <Brands />
+              </Layout>
+            }
+          />
+
+          <Route 
+            path="/template" 
+            element={
+              <Layout>
+                <InfluencerTemplate />
+              </Layout>
+            }
+          />
+
+          <Route 
+            path="/activity" 
+            element={
+              <Layout>
+                <ActivitiesPage />
+              </Layout>
+            }
+          />
+
+          <Route 
+            path="/adm/brands" 
+            element={
+              <Layout>
+                <AdmBrands />
+              </Layout>
+            }
+          />
+
+          <Route 
+            path="/adm/searchemail"
+            element={
+              <Layout>
+                <AdmSearchEmail />
+              </Layout>
+            }
+          />
+
+          <Route 
+            path="/profile-influencer" 
+            element={
+              <Layout>
+                <InfluencerProfile />
+              </Layout>
+            }
+          />
+
+        </Route>
+
+        <Route 
+          path="*" 
+          element={
+            <NotFound />
+          }
+        />
+
+      </Routes>
+    </BrowserRouter>
+  )
+}
+
+export default App

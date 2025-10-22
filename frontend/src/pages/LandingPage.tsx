@@ -1,0 +1,281 @@
+import { Link } from "react-router-dom";
+
+export default function LandingPage() {
+  return (
+    <section className="w-full font-sans text-[#2f2b54] bg-[#faf7ff] min-h-screen overflow-x-hidden">
+      {/* HEADER */}
+      <header className="flex items-center justify-between max-w-6xl mx-auto px-10 py-5">
+        <h1 className="text-xl font-bold gradient-brand-text">WeCollably</h1>
+        <Link
+          to="/login"
+          className="text-sm font-semibold text-white px-5 py-2.5 rounded-lg shadow hover:opacity-90 transition gradient-brand"
+        >
+          Login
+        </Link>
+      </header>
+
+      {/* HERO */}
+      <div className="relative overflow-hidden gradient-brand">
+        <div className="max-w-6xl mx-auto px-10 py-28 grid lg:grid-cols-3 gap-10 items-center text-white">
+          <div className="lg:col-span-2">
+            <h2 className="text-4xl sm:text-5xl font-bold leading-tight">
+              Pitching Tools for Content Creators
+            </h2>
+            <p className="mt-4 text-base max-w-xl opacity-90">
+              Connect with brands faster with verified email contacts, ready-to-send pitch templates, and automated follow-ups.
+            </p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link
+                to="/register"
+                className="bg-white text-[#2f2b54] px-6 py-3 rounded-xl font-semibold hover:opacity-90 transition"
+              >
+                Start free
+              </Link>
+              <button
+                className="border border-white text-white px-6 py-3 rounded-xl font-semibold hover:bg-white/10 transition"
+                onClick={() =>
+                  document
+                    .getElementById("how-it-works")
+                    ?.scrollIntoView({ behavior: "smooth" })
+                }
+              >
+                See how it works
+              </button>
+            </div>
+          </div>
+          <div className="rounded-3xl overflow-hidden border border-white/30 bg-gray-200 aspect-[4/3] shadow-xl scale-125" />
+        </div>
+      </div>
+
+      {/* BRANDS CAROUSEL */}
+      <div className="w-full bg-white py-20 overflow-hidden">
+        <h3 className="text-2xl sm:text-3xl font-bold text-center mb-10">Brands inside WeCollably</h3>
+        <div className="flex flex-col gap-10">
+          {["scroll-left", "scroll-right"].map((dir, idx) => (
+            <div key={idx} className="relative w-full overflow-hidden">
+              <div className={`flex gap-8 whitespace-nowrap animate-${dir}`}>
+                {[...Array(15)].map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-16 w-32 rounded-2xl bg-gray-200 flex items-center justify-center text-sm font-semibold text-[#615a8a] border border-[#e9e3ff] shrink-0"
+                  >
+                    Brand {i + 1}
+                  </div>
+                ))}
+                {[...Array(15)].map((_, i) => (
+                  <div
+                    key={`dup-${i}`}
+                    className="h-16 w-32 rounded-2xl bg-gray-200 flex items-center justify-center text-sm font-semibold text-[#615a8a] border border-[#e9e3ff] shrink-0"
+                  >
+                    Brand {i + 1}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        <style>{`
+          @keyframes scroll-left {
+            0% { transform: translateX(0); }
+            100% { transform: translateX(-50%); }
+          }
+          @keyframes scroll-right {
+            0% { transform: translateX(-50%); }
+            100% { transform: translateX(0); }
+          }
+          .animate-scroll-left,
+          .animate-scroll-right {
+            display: flex;
+            width: max-content;
+            animation-duration: 100s;
+            animation-timing-function: linear;
+            animation-iteration-count: infinite;
+          }
+          .animate-scroll-left { animation-name: scroll-left; }
+          .animate-scroll-right { animation-name: scroll-right; }
+        `}</style>
+      </div>
+
+      {/* HOW IT WORKS */}
+      <div id="how-it-works" className="max-w-6xl mx-auto px-10 py-24">
+        <h3 className="text-2xl sm:text-3xl font-bold text-center">How it works</h3>
+        <p className="text-center text-sm sm:text-base mt-2 text-[#615a8a]">
+          Find Brand Contacts Instantly
+        </p>
+
+        <div className="mt-12 grid md:grid-cols-4 gap-6">
+          {[
+            {
+              desc: "Find verified PR and marketing contacts instantly.",
+            },
+            {
+              desc: "Send perfect pitches with one click.",
+            },
+            {
+              desc: "Automate your follow-ups effortlessly.",
+            },
+            {
+              desc: "Track opens, clicks, and replies in real time.",
+            },
+          ].map((step, i) => (
+            <div key={i} className="border rounded-3xl overflow-hidden bg-white shadow-sm">
+              <div className="p-6">
+                <div className="flex items-center gap-3 mb-2">
+                  <div className="h-8 w-8 grid place-items-center rounded-lg gradient-brand text-white text-sm font-bold">
+                    {i + 1}
+                  </div>
+                  <h4 className="font-semibold text-lg">Step {i + 1}</h4>
+                </div>
+                <p className="text-sm text-[#615a8a] leading-relaxed">
+                  {step.desc}
+                </p>
+              </div>
+              <div className="bg-gray-200 w-full aspect-[4/3] scale-105" />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* GALLERY */}
+      <div className="w-full bg-white py-24">
+        <div className="max-w-6xl mx-auto px-10 text-center">
+          <h3 className="text-2xl sm:text-3xl font-bold mb-3">Explore your dashboard</h3>
+          <p className="text-sm sm:text-base text-[#615a8a] max-w-2xl mx-auto">
+            Visualize your workspace: track brand replies, schedule follow-ups, and manage all conversations in one place.
+          </p>
+          <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="rounded-3xl bg-gray-200 aspect-[4/3] border border-[#e9e3ff]" />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* WHY WECOLLAB */}
+      <div className="max-w-6xl mx-auto px-10 py-24">
+        <h3 className="text-2xl sm:text-3xl font-bold text-center">Why creators love WeCollably</h3>
+        <p className="text-center text-sm sm:text-base mt-2 text-[#615a8a]">
+          We make outreach easy, smart, and human.
+        </p>
+
+        <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          {["Verified contacts", "Auto follow-ups", "Smart tracking", "Pro templates"].map(
+            (title) => (
+              <div key={title} className="border rounded-3xl p-6 bg-white text-left">
+                <svg
+                  className="h-8 w-8 text-[#5e51a8] mb-3"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M9 12l2 2 4-4" />
+                </svg>
+                <h4 className="font-semibold mb-1">{title}</h4>
+                <p className="text-sm text-[#615a8a] leading-relaxed">
+                  A short explanation about {title.toLowerCase()}.
+                </p>
+              </div>
+            )
+          )}
+        </div>
+      </div>
+
+      {/* TESTIMONIALS */}
+      <div className="w-full overflow-hidden py-24 bg-white">
+        <h3 className="text-2xl sm:text-3xl font-bold text-center mb-10">What creators say</h3>
+        <div className="relative w-full">
+          <div className="flex flex-wrap gap-6 animate-scroll-slower">
+            {[...Array(12)].map((_, i) => (
+              <div
+                key={i}
+                className="min-w-[280px] sm:min-w-[320px] max-w-[320px] border rounded-3xl p-6 bg-[#faf7ff] shadow-sm"
+              >
+                <p className="text-sm sm:text-base leading-relaxed">
+                  “Before WeCollab, I’d send pitches and never know if anyone saw them.
+                  Now I track opens and keep conversations alive with the brands I love.”
+                </p>
+                <div className="mt-3 text-xs text-[#615a8a]">— Creator {i + 1}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <style>{`
+          @keyframes scroll-slower {
+            0% { transform: translateX(0); }
+            100% { transform: translateX(-50%); }
+          }
+          .animate-scroll-slower {
+            display: flex;
+            width: max-content;
+            flex-wrap: wrap;
+            animation: scroll-slower 120s linear infinite;
+          }
+        `}</style>
+      </div>
+
+      {/* CTA FINAL */}
+      <div className="w-full py-24 text-center gradient-brand">
+        <h3 className="text-3xl font-bold text-white">Ready to start?</h3>
+        <p className="mt-2 text-sm sm:text-base text-white/90 max-w-md mx-auto">
+          Create your free account, send your first pitch, and feel the difference.
+        </p>
+        <Link
+          to="/register"
+          className="mt-6 inline-block bg-white text-[#2f2b54] px-8 py-3 rounded-xl font-semibold hover:opacity-90 transition"
+        >
+          Create free account
+        </Link>
+      </div>
+
+      {/* FOOTER */}
+      <footer className="flex flex-col sm:flex-row items-center justify-between max-w-6xl mx-auto px-10 py-10 text-sm text-[#615a8a]">
+        <div className="text-center sm:text-left">
+          © 2025 WeCollab · <a href="/privacy" className="hover:underline">Privacy</a> ·{" "}
+          <a href="/terms" className="hover:underline">Terms</a>
+        </div>
+
+        {/* ÍCONES SOCIAIS */}
+        <div className="flex gap-4 mt-4 sm:mt-0">
+          {/* Instagram */}
+          <a
+            href="https://instagram.com/seuPerfil"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="p-2 rounded-full gradient-brand text-white hover:opacity-90 transition"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-4 w-4"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="5" />
+              <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+              <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+            </svg>
+          </a>
+
+          {/* TikTok */}
+          <a
+            href="https://tiktok.com/@seuPerfil"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="p-2 rounded-full gradient-brand text-white hover:opacity-90 transition"
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4">
+              <path d="M21 8.5a7.5 7.5 0 0 1-5.2-2.1V16a6 6 0 1 1-6-6 6.5 6.5 0 0 0 .8 0v3a3 3 0 1 0 3 3V2h3a4.5 4.5 0 0 0 4.4 4.1V8.5z" />
+            </svg>
+          </a>
+
+        </div>
+      </footer>
+    </section>
+  );
+}

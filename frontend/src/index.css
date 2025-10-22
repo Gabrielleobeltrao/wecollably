@@ -1,0 +1,29 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  .gradient-brand {
+      background: linear-gradient(45deg, #f3bf3f, #e87428, #bf2d99, #5e51a8);
+  }
+  .gradient-brand-text {
+    background: linear-gradient(45deg, #f3bf3f, #e87428, #bf2d99, #5e51a8);
+    -webkit-background-clip: text;  /* aplica o gradiente dentro do texto */
+    -webkit-text-fill-color: transparent; /* deixa o texto transparente pra mostrar o gradiente */
+    background-clip: text; /* fallback */
+    color: transparent;
+  }  
+  .no-spinner::-webkit-outer-spin-button,
+  .no-spinner::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+  }
+  .no-spinner {
+    appearance: none;
+    -moz-appearance: textfield;
+  }
+  .no-spinner[type="number"] {
+    appearance: none;
+    -webkit-appearance: textfield;
+  }
+}

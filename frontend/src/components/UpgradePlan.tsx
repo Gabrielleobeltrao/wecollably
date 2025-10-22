@@ -1,0 +1,91 @@
+import { useState } from "react"
+import { createProCheckoutSession } from "../lib/api"
+
+type Props = {
+  open: boolean
+  onClose: () => void
+  user?: {
+    plan?: "free" | "pro"
+    monthEmailsSent?: number
+    emailsPerMonthLimit?: number
+    templates?: string
+  }
+  reason?: string
+  ctaLabel?: string
+}
+
+export default function UpgradePlan({
+  open,
+  onClose,
+  user,
+  reason = "Unlock more power with Pro.",
+  ctaLabel = "Upgrade to Pro",
+}: Props) {
+  const [loading, setLoading] = useState(false)
+  if (!open) return null
+
+  const month = user?.monthEmailsSent ?? 0
+
+
+  async function handleUpgrade() {
+    try {
+      setLoading(true)
+      await createProCheckoutSession()
+      // redireciona para a Stripe dentro da função
+    } catch (e: any) {
+      alert(e?.message || "Failed to start checkout")
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-2xl bg-white shadow-xl"
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="p-6">
+          <h2 className="text-xl font-semibold">Go Pro to Keep Growing</h2>
+          <p className="mt-2 text-sm text-gray-600">{reason}</p>
+
+          <div className="mt-4 grid gap-3 rounded-xl bg-gray-50 p-4 text-sm">
+            {typeof user?.emailsPerMonthLimit === "number" && (
+              <div className="flex items-center justify-between">
+                <span>Monthly emails</span>
+                <span className="font-medium">
+                  {month}/400
+                </span>
+              </div>
+            )}
+            <ul className="mt-2 list-disc pl-5 text-gray-700">
+              <li>Higher monthly sending quota</li>
+              <li>Multiple follow-ups automation</li>
+              <li>Priority improvements & support</li>
+            </ul>
+          </div>
+
+          <div className="mt-6 flex gap-3">
+            <button
+              onClick={onClose}
+              className="flex-1 rounded-xl border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-100"
+            >
+              Maybe later
+            </button>
+            <button
+              onClick={handleUpgrade}
+              disabled={loading}
+              className="flex-1 rounded-xl gradient-brand px-4 py-2 font-medium text-white hover:opacity-90 disabled:opacity-60"
+            >
+              {loading ? "Redirecting..." : ctaLabel}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,139 @@
+// controllers/user.controller.ts
+import { Request, Response } from "express"
+import { User } from "../models/user"
+
+function escapeRegex(s: string) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+type BasicUpdates = {
+  firstName?: string
+  lastName?: string
+  birthday?: string
+  phone?: string
+  country?: string
+  city?: string
+}
+
+type FollowupSettingsUpdates = {
+  enabled?: boolean
+  delayDays?: number
+  maxCount?: number
+  monthlyLimit?: number | null
+}
+
+type FollowupTemplateInput = { body: string }
+
+export async function updateMe(req: Request, res: Response) {
+  const authUser = (req as any).user
+  if (!authUser?._id) return res.status(401).send("unauthorized")
+
+  // 1) Campos básicos — atribuição explícita evita unions complexos
+  const basic: BasicUpdates = {}
+  if (typeof req.body.firstName === "string") basic.firstName = req.body.firstName
+  if (typeof req.body.lastName === "string")  basic.lastName  = req.body.lastName
+  if (typeof req.body.birthday === "string")  basic.birthday  = req.body.birthday
+  if (typeof req.body.phone === "string")     basic.phone     = req.body.phone
+  if (typeof req.body.country === "string")   basic.country   = req.body.country
+  if (typeof req.body.city === "string")      basic.city      = req.body.city
+
+  // 2) Follow-up settings (objeto inteiro, com saneamento)
+  let followupSettings: FollowupSettingsUpdates | undefined
+  if (req.body && typeof req.body.followupSettings === "object") {
+    const st = req.body.followupSettings as any
+    followupSettings = {
+      enabled: !!st.enabled,
+      delayDays: Number.isFinite(Number(st.delayDays))
+        ? Math.max(1, Number(st.delayDays))
+        : 7,
+      maxCount: Number.isFinite(Number(st.maxCount))
+        ? Math.max(0, Number(st.maxCount))
+        : 1,
+      monthlyLimit:
+        st.monthlyLimit === null || st.monthlyLimit === ""
+          ? null
+          : (Number.isFinite(Number(st.monthlyLimit))
+              ? Math.max(0, Number(st.monthlyLimit))
+              : null),
+    }
+  }
+
+  // 3) Follow-up templates (array minimalista de { body })
+  let followupTemplates: FollowupTemplateInput[] | undefined
+  if (Array.isArray(req.body?.followupTemplates)) {
+    followupTemplates = (req.body.followupTemplates as any[])
+      .map((t) => ({ body: String(t?.body || "").trim() }))
+      .filter((t) => t.body.length > 0)
+  }
+
+  // Monta $set só com o que veio
+  const $set: Record<string, any> = {}
+  for (const [k, v] of Object.entries(basic)) {
+    if (v !== undefined) $set[k] = v
+  }
+  if (followupSettings) $set["followupSettings"] = followupSettings
+  if (followupTemplates) $set["followupTemplates"] = followupTemplates
+
+  if (Object.keys($set).length === 0) {
+    // nada para atualizar
+    const doc = await User.findById(authUser._id)
+    return res.json({ user: doc ? (doc as any).toJSON() : null })
+  }
+
+  try {
+    // Importante: sem .lean() para usar .toJSON(); tipa $set como any para evitar unions
+    const doc = await User.findByIdAndUpdate(
+      authUser._id,
+      { $set: $set as any },
+      { new: true, runValidators: true }
+    )
+    return res.json({ user: doc ? (doc as any).toJSON() : null })
+  } catch (err) {
+    console.error("updateMe error:", err)
+    return res.status(500).json({ error: "Failed to update profile" })
+  }
+}
+
+export async function listUsers(req: Request, res: Response) {
+  try {
+    const page = Math.max(parseInt((req.query.page as string) ?? "1", 10) || 1, 1)
+    const limit = Math.min(Math.max(parseInt((req.query.limit as string) ?? "20", 10) || 20, 1), 100)
+    const qRaw = ((req.query.q as string) ?? "").trim()
+
+    const filter: any = {}
+    if (qRaw) {
+      const rx = new RegExp(escapeRegex(qRaw), "i")
+      filter.$or = [{ firstName: rx }, { lastName: rx }, { email: rx }]
+    }
+
+    const [rows, total] = await Promise.all([
+      User.find(filter)
+        .select("_id firstName lastName email")
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean<{ _id: string; firstName?: string; lastName?: string; email: string }[]>(),
+      User.countDocuments(filter),
+    ])
+
+    const items = rows.map((u) => ({
+      id: String(u._id),
+      name: [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email || "Sem nome",
+      email: u.email ?? "",
+    }))
+
+    const pages = Math.max(Math.ceil(total / limit), 1)
+    return res.json({
+      items,
+      page,
+      pages,
+      total,
+      limit,
+      hasPrev: page > 1,
+      hasNext: page < pages,
+    })
+  } catch (err) {
+    console.error(err)
+    return res.status(500).json({ error: "Failed to list users" })
+  }
+}
