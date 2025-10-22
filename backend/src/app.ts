@@ -14,43 +14,48 @@ import activityRoutes from "./routes/activity.routes"
 
 const app = express()
 
-// Se estiver atrás de proxy (Render/Heroku/Nginx), habilite:
+// Render/Heroku → proxy confiável
 app.set("trust proxy", 1)
 
 // Segurança básica
-app.use(helmet({ crossOriginResourcePolicy: false })) // permite carregar o SVG publicamente
+app.use(helmet({ crossOriginResourcePolicy: false }))
 
-// CORS (use env para incluir prod)
+// Rota de saúde (Render usa pra checar status)
+app.get("/health", (_req, res) => res.status(200).send("ok"))
+
+// ==== CORS ====
 const FRONT_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173")
   .split(",")
   .map(s => s.trim())
-app.use(
-  cors({
-    origin: FRONT_ORIGINS,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-    credentials: true,
-  })
-)
+  .filter(Boolean)
 
-/**
- * ⚠️ Stripe antes do express.json() (usa body RAW)
- */
+const corsOptions: cors.CorsOptions = {
+  origin(origin, cb) {
+    if (!origin || FRONT_ORIGINS.includes(origin)) return cb(null, true)
+    return cb(new Error("Not allowed by CORS"))
+  },
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+  credentials: true,
+}
+app.use(cors(corsOptions))
+app.options("*", cors(corsOptions))
+
+// Stripe → precisa do body cru antes do express.json()
 app.use(stripeRouter)
 
-// JSON parser (depois do stripeRouter)
+// JSON parser (depois do Stripe)
 app.use(express.json())
 
-// Rate limits
-const loginLimiter = rateLimit({ windowMs: 60_000, max: 10, skip: (req) => req.method === "OPTIONS" })
-const forgotLimiter = rateLimit({ windowMs: 15 * 60_000, max: 20 }) // 20 req / 15 min por IP
-const resetLimiter = rateLimit({ windowMs: 15 * 60_000, max: 40 })  // um pouco mais frouxo
-
+// === Rate limits ===
+const loginLimiter = rateLimit({ windowMs: 60_000, max: 10, skip: req => req.method === "OPTIONS" })
+const forgotLimiter = rateLimit({ windowMs: 15 * 60_000, max: 20 })
+const resetLimiter = rateLimit({ windowMs: 15 * 60_000, max: 40 })
 app.use("/auth/login", loginLimiter)
 app.use("/auth/forgot", forgotLimiter)
 app.use("/auth/reset", resetLimiter)
 
-// Arquivos estáticos de upload (se você usa uploads)
+// === Uploads (Render: disco é efêmero, só p/ temporário) ===
 app.use(
   "/uploads",
   express.static(path.join(process.cwd(), "uploads"), {
@@ -59,7 +64,7 @@ app.use(
   })
 )
 
-// Demais rotas da aplicação
+// === Rotas da aplicação ===
 app.use("/auth", authRoutes)
 app.use("/user", userRoutes)
 app.use("/templates", templateRoutes)
