@@ -20,7 +20,6 @@ export default function InfluencerTemplate() {
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [user, setUser] = useState<{ plan: "free" | "pro"; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
 
-  // novo: plano e limite (vindos do back via toJSON do User)
   const [plan, setPlan] = useState<"free" | "pro">("free")
   const [templateLimit, setTemplateLimit] = useState<number>(3)
 
@@ -45,6 +44,13 @@ export default function InfluencerTemplate() {
 
   async function handleSave() {
     if (!selectedTemplate) return
+
+    // se for criação e já estourou o limite do plano, abre modal de upgrade
+    const isCreating = !selectedTemplate.id
+    if (isCreating && !canCreate) {
+      setShowUpgrade(true)
+      return
+    }
 
     try {
       await saveTemplate({
@@ -83,12 +89,16 @@ export default function InfluencerTemplate() {
       <section className="flex flex-col gap-[30px] w-full lg:w-1/2 my-10">
         <div className="flex items-center gap-2">
           <h1 className="text-xl text-[#2f2b54] font-bold">Templates</h1>
+
+          {/* badge do plano */}
+          <span className="text-xs px-2 py-0.5 rounded-full bg-[#e6e8ec] text-[#2f2b54] font-semibold uppercase tracking-wide">
+            {plan}
+          </span>
+
           <span className="text-base text-[#2f2b54] self-end mb-[2px]">
             {used}/{templateLimit}
           </span>
         </div>
-
-
 
         <div className="flex flex-col gap-1 overflow-y-auto">
           {allTemplates.map((template) => (
@@ -183,7 +193,8 @@ export default function InfluencerTemplate() {
                 }
               />
               <SimpleEmailEditor
-                value={selectedTemplate?.body ?? "<p>Email text</p>"}
+                value={selectedTemplate?.body ?? "<p>Email text</p>"
+                }
                 onChange={(newBody) =>
                   setSelectedTemplate((prev) => prev && { ...prev, body: newBody })
                 }
@@ -212,8 +223,8 @@ export default function InfluencerTemplate() {
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
-        reason="You've reached your plan's template limit."
-        ctaLabel="Upgrade to Pro"
+        reason={`You've reached your ${plan} plan template limit.`}
+        ctaLabel={plan === "free" ? "Upgrade to Pro" : "Increase limit"}
       />
     </main>
   )
