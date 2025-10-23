@@ -1,6 +1,6 @@
-import express from "express"
+import express, { Request, Response, NextFunction } from "express"
 import helmet from "helmet"
-import cors from "cors"
+import cors, { CorsOptions } from "cors"
 import rateLimit from "express-rate-limit"
 import path from "path"
 
@@ -21,7 +21,7 @@ app.set("trust proxy", 1)
 app.use(helmet({ crossOriginResourcePolicy: false }))
 
 // Rota de saúde (Render usa pra checar status)
-app.get("/health", (_req, res) => res.status(200).send("ok"))
+app.get("/health", (_req: Request, res: Response) => res.status(200).send("ok"))
 
 // ==== CORS ====
 const FRONT_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173")
@@ -29,7 +29,7 @@ const FRONT_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http:/
   .map(s => s.trim())
   .filter(Boolean)
 
-const corsOptions: cors.CorsOptions = {
+const corsOptions: CorsOptions = {
   origin(origin, cb) {
     if (!origin || FRONT_ORIGINS.includes(origin)) return cb(null, true)
     return cb(new Error("Not allowed by CORS"))
@@ -73,13 +73,13 @@ app.use(googleRoutes)
 app.use(activityRoutes)
 
 // 404 handler
-app.use((_req, res) => res.status(404).json({ error: "Not found" }))
+app.use((_req: Request, res: Response) => res.status(404).json({ error: "Not found" }))
 
 // Error handler
-app.use((err: any, _req: any, res: any, _next: any) => {
+app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   console.error(err)
-  const status = err.status || 500
-  const message = err.message || "Server error"
+  const status = err?.status || 500
+  const message = err?.message || "Server error"
   return res.status(status).json({ error: message })
 })
 

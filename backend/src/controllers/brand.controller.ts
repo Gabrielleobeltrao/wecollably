@@ -1,8 +1,5 @@
-// controllers/brand.ts
 import { Request, Response } from "express"
 import { Brand } from "../models/brand"
-
-// ===== Upload (imagem) =====
 import multer from "multer"
 import path from "path"
 import fs from "fs"
@@ -24,20 +21,16 @@ export const uploadBrandImageMiddleware = multer({
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
   fileFilter: (_req, file, cb) => {
     const ok = /image\/(png|jpe?g|webp|gif)/.test(file.mimetype)
-    if (ok) {
-      cb(null, true)   // primeiro parâmetro é o erro (null), segundo é se aceita
-    } else {
-      cb(new Error("Invalid image type"))
-    }
-  },  
-}).single("image") // campo "image" no form
+    if (ok) cb(null, true)
+    else cb(new Error("Invalid image type"))
+  },
+}).single("image")
 
 export async function uploadBrandImage(req: Request, res: Response) {
   try {
     const id = req.params.id
     if (!req.file) return res.status(400).json({ error: "No image uploaded" })
 
-    // caminho público servido pelo app: /uploads
     const rel = `/uploads/brands/${req.file.filename}`
 
     const updated = await Brand.findByIdAndUpdate(
@@ -53,12 +46,10 @@ export async function uploadBrandImage(req: Request, res: Response) {
   }
 }
 
-// --- Utils -------------------------------------------------------------
-
+// utils
 function escapeRegExp(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
-
 type IncomingEmail = string | { email: string; firstname?: string; pro?: boolean }
 
 function normalizeEmailList(input?: IncomingEmail[]) {
@@ -71,18 +62,14 @@ function normalizeEmailList(input?: IncomingEmail[]) {
       const pro = Boolean(obj.pro)
       return email ? { email, firstname, pro } : null
     })
-    .filter(Boolean) as { email: string; firstname?: string }[]
+    .filter(Boolean) as { email: string; firstname?: string; pro?: boolean }[]
 
-  // validação simples de e-mail
   const isValid = norm.every(e => /\S+@\S+\.\S+/.test(e.email))
   if (!isValid) throw new Error("One or more emails are invalid")
-
   return norm
 }
 
-// --- Controllers -------------------------------------------------------
-
-// GET /brands?q=&tags=tag1,tag2&email=@gmail.com&page=1&limit=10&tagsMode=any|all
+// GET /brands
 export async function listBrands(req: Request, res: Response) {
   try {
     const {
@@ -99,25 +86,19 @@ export async function listBrands(req: Request, res: Response) {
 
     const filter: any = {}
 
-    // 🔎 Busca: prefixo em nameLower + fallback contains em description
     if (q && q.trim()) {
       const term = q.trim().toLowerCase()
       const rxPrefix   = new RegExp("^" + escapeRegExp(term))
       const rxContains = new RegExp(escapeRegExp(term), "i")
-      filter.$or = [
-        { nameLower: rxPrefix },
-        { description: { $regex: rxContains } },
-      ]
+      filter.$or = [{ nameLower: rxPrefix }, { description: { $regex: rxContains } }]
     }
 
-    // tags: OR por padrão; AND se ?tagsMode=all
     const tags = tagsParam?.split(",").map(s => s.trim()).filter(Boolean)
     const mode = tagsMode === "all" ? "all" : "any"
     if (tags?.length) {
       filter.tags = mode === "all" ? { $all: tags } : { $in: tags }
     }
 
-    // filtro por email dentro do subdocumento
     if (emailFilter && emailFilter.trim()) {
       filter["emailList.email"] = { $regex: emailFilter.trim(), $options: "i" }
     }
@@ -236,14 +217,14 @@ export async function updateBrand(req: Request, res: Response) {
 export async function deleteBrand(req: Request, res: Response) {
   try {
     const removed = await Brand.findByIdAndDelete(req.params.id).lean()
-    if (!removed) return res.status(404).json({ error: "Brand not found" })
+  if (!removed) return res.status(404).json({ error: "Brand not found" })
     return res.json({ ok: true })
   } catch {
     return res.status(400).json({ error: "Invalid id" })
   }
 }
 
-// --- Tags -------------------------------------------------------
+// Tags agregadas
 export async function listBrandTagsCounts(req: Request, res: Response) {
   try {
     const { q, email: emailFilter, top } = req.query as Record<string, string>
@@ -251,18 +232,13 @@ export async function listBrandTagsCounts(req: Request, res: Response) {
 
     const match: any = {}
 
-    // busca por nome (prefixo) e descrição (contains)
     if (q && q.trim()) {
       const term = q.trim().toLowerCase()
       const rxPrefix   = new RegExp("^" + escapeRegExp(term))
       const rxContains = new RegExp(escapeRegExp(term), "i")
-      match.$or = [
-        { nameLower: rxPrefix },
-        { description: { $regex: rxContains } },
-      ]
+      match.$or = [{ nameLower: rxPrefix }, { description: { $regex: rxContains } }]
     }
 
-    // filtro por e-mail dentro do subdocumento
     if (emailFilter && emailFilter.trim()) {
       match["emailList.email"] = { $regex: emailFilter.trim(), $options: "i" }
     }
@@ -278,7 +254,7 @@ export async function listBrandTagsCounts(req: Request, res: Response) {
 
     const data = await Brand.aggregate(pipeline)
     return res.json({ data, totalDistinct: data.length })
-  } catch (e) {
+  } catch {
     return res.status(500).json({ error: "Failed to get brand tags" })
   }
 }

@@ -1,4 +1,3 @@
-// controllers/user.controller.ts
 import { Request, Response } from "express"
 import { User } from "../models/user"
 
@@ -28,7 +27,6 @@ export async function updateMe(req: Request, res: Response) {
   const authUser = (req as any).user
   if (!authUser?._id) return res.status(401).send("unauthorized")
 
-  // 1) Campos básicos — atribuição explícita evita unions complexos
   const basic: BasicUpdates = {}
   if (typeof req.body.firstName === "string") basic.firstName = req.body.firstName
   if (typeof req.body.lastName === "string")  basic.lastName  = req.body.lastName
@@ -37,28 +35,20 @@ export async function updateMe(req: Request, res: Response) {
   if (typeof req.body.country === "string")   basic.country   = req.body.country
   if (typeof req.body.city === "string")      basic.city      = req.body.city
 
-  // 2) Follow-up settings (objeto inteiro, com saneamento)
   let followupSettings: FollowupSettingsUpdates | undefined
   if (req.body && typeof req.body.followupSettings === "object") {
     const st = req.body.followupSettings as any
     followupSettings = {
       enabled: !!st.enabled,
-      delayDays: Number.isFinite(Number(st.delayDays))
-        ? Math.max(1, Number(st.delayDays))
-        : 7,
-      maxCount: Number.isFinite(Number(st.maxCount))
-        ? Math.max(0, Number(st.maxCount))
-        : 1,
+      delayDays: Number.isFinite(Number(st.delayDays)) ? Math.max(1, Number(st.delayDays)) : 7,
+      maxCount: Number.isFinite(Number(st.maxCount)) ? Math.max(0, Number(st.maxCount)) : 1,
       monthlyLimit:
         st.monthlyLimit === null || st.monthlyLimit === ""
           ? null
-          : (Number.isFinite(Number(st.monthlyLimit))
-              ? Math.max(0, Number(st.monthlyLimit))
-              : null),
+          : (Number.isFinite(Number(st.monthlyLimit)) ? Math.max(0, Number(st.monthlyLimit)) : null),
     }
   }
 
-  // 3) Follow-up templates (array minimalista de { body })
   let followupTemplates: FollowupTemplateInput[] | undefined
   if (Array.isArray(req.body?.followupTemplates)) {
     followupTemplates = (req.body.followupTemplates as any[])
@@ -66,7 +56,6 @@ export async function updateMe(req: Request, res: Response) {
       .filter((t) => t.body.length > 0)
   }
 
-  // Monta $set só com o que veio
   const $set: Record<string, any> = {}
   for (const [k, v] of Object.entries(basic)) {
     if (v !== undefined) $set[k] = v
@@ -75,13 +64,11 @@ export async function updateMe(req: Request, res: Response) {
   if (followupTemplates) $set["followupTemplates"] = followupTemplates
 
   if (Object.keys($set).length === 0) {
-    // nada para atualizar
     const doc = await User.findById(authUser._id)
     return res.json({ user: doc ? (doc as any).toJSON() : null })
   }
 
   try {
-    // Importante: sem .lean() para usar .toJSON(); tipa $set como any para evitar unions
     const doc = await User.findByIdAndUpdate(
       authUser._id,
       { $set: $set as any },

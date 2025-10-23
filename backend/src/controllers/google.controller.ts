@@ -1,4 +1,3 @@
-// controllers/google.controller.ts
 import { Request, Response } from "express"
 import { google } from "googleapis"
 import jwt from "jsonwebtoken"
@@ -9,9 +8,7 @@ import { EmailLog } from "../models/emailLog"
 import { PLAN_LIMITS } from "../models/user"
 import dayjs from "dayjs"
 
-// ===============================
-// Helpers gerais
-// ===============================
+// Helpers
 export function isInvalidGrant(e: any) {
   const msg = (e?.message || "").toString().toLowerCase()
   const respErr = e?.response?.data?.error || e?.response?.data?.error_description
@@ -68,9 +65,7 @@ function inferFirstNameFromEmail(email: string) {
   return token ? token.charAt(0).toUpperCase() + token.slice(1) : ""
 }
 
-// ===============================
-// Helpers de tracking (OPEN pixel)
-// ===============================
+// tracking
 function newTrackingId() {
   return crypto.randomBytes(16).toString("hex")
 }
@@ -82,9 +77,6 @@ function injectOpenPixel(html: string, baseUrl: string, trackingId: string) {
     : html + pixel
 }
 
-// ===============================
-// Envio de e-mail (com suporte a reply em thread)
-// ===============================
 type SendHtmlEmailOpts = {
   auth: any
   from: string
@@ -140,9 +132,7 @@ async function ensureGmailReadGranted(oauth2: any, tokens: any) {
   }
 }
 
-// ===============================
-// Fluxo de REGISTRO – iniciar OAuth
-// ===============================
+// OAuth start
 export async function startGoogleOAuth(_req: Request, res: Response) {
   const oauth2 = getOAuthClient()
   const state = signState({ purpose: "google_oauth_state" })
@@ -161,9 +151,7 @@ export async function startGoogleOAuth(_req: Request, res: Response) {
   return res.redirect(url)
 }
 
-// ===============================
-// CALLBACK UNIFICADO (registro + reconnect)
-// ===============================
+// Unified callback
 export async function googleUnifiedCallback(req: Request, res: Response) {
   const { code, state } = req.query as { code?: string; state?: string }
   if (!code || !state) return res.status(400).send("missing code/state")
@@ -176,7 +164,6 @@ export async function googleUnifiedCallback(req: Request, res: Response) {
   const oauth2 = getOAuthClient()
   const FRONT = process.env.FRONT_URL ?? "http://localhost:5173"
 
-  // === REGISTRO ===
   if (parsed.purpose === "google_oauth_state") {
     try {
       const { tokens } = await oauth2.getToken({ code, redirect_uri: process.env.GOOGLE_REDIRECT_URI! })
@@ -222,7 +209,6 @@ export async function googleUnifiedCallback(req: Request, res: Response) {
     }
   }
 
-  // === RECONNECT ===
   if (parsed.purpose === "google_reconnect") {
     const returnTo = typeof parsed.returnTo === "string" ? parsed.returnTo : "/"
     try {
@@ -241,7 +227,7 @@ export async function googleUnifiedCallback(req: Request, res: Response) {
       if (!user) return res.redirect(`${FRONT}${returnTo}?gmail=error&reason=user_not_found`)
 
       if (!tokens.refresh_token) {
-        return res.redirect(`${FRONT}${returnTo}?gmail=error&reason=no_refresh_token`)
+        return res.status(400).redirect(`${FRONT}${returnTo}?gmail=error&reason=no_refresh_token`)
       }
 
       user.google = { ...(user.google || {}), email: gmailEmail, refreshToken: tokens.refresh_token }
@@ -258,9 +244,7 @@ export async function googleUnifiedCallback(req: Request, res: Response) {
   return res.status(400).send("invalid state purpose")
 }
 
-// ===============================
-// Link de reconnect (front busca a URL com Authorization)
-// ===============================
+// Reconnect links/handlers
 export async function getGoogleReconnectLink(req: Request, res: Response) {
   const authUser = (req as any).user
   const userId = String(authUser?._id || authUser?.id || "")
@@ -311,9 +295,8 @@ export async function startGoogleReconnect(req: Request, res: Response) {
   return res.redirect(url)
 }
 
-// ===============================
-// Busca (stateless) de remetentes
-// ===============================
+// ===== Busca por remetentes (stateless) =====
+
 type SenderSubject = { id: string; subject: string; date: string }
 type SenderBucket = {
   fromEmail: string
@@ -468,9 +451,7 @@ export async function searchEmailsHandler(req: Request, res: Response) {
   }
 }
 
-// ===============================
-// Envio de emails da Brand
-// ===============================
+// ===== envio de emails da Brand =====
 export async function sendBrandEmailsHandler(req: Request, res: Response) {
   try {
     const authUser = (req as any).user
@@ -487,7 +468,6 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
     const user = await User.findById(userId).lean()
     if (!user) return res.status(404).send("user not found")
 
-    // ====== LIMITE MENSAL DE EMAILS ======
     const plan = (user as any).plan || "free"
     const monthLimit = PLAN_LIMITS[plan as "free" | "pro"].emailsPerMonth
 
@@ -506,20 +486,18 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
         requested: emails.length,
       })
     }
-    // ====== FIM LIMITE MENSAL ======
 
     const refreshToken = user?.google?.refreshToken
     if (!refreshToken) {
       return res.status(401).json({ code: "google_reauth_required", message: "User not connected to Gmail" })
     }
 
-    const fromAddress = (user.google?.email || user.email || "").toLowerCase()
+    const fromAddress = (user.google?.email || (user as any).email || "").toLowerCase()
     if (!fromAddress) return res.status(400).send("sender email not available")
 
     const brand = await Brand.findById(brandId).lean()
     if (!brand) return res.status(404).send("brand não encontrada")
 
-    // normaliza emailList
     const normalizedList = (brand as any).emailList?.map((e: any) =>
       typeof e === "string" ? { email: e, pro: false } : { ...e, pro: !!e?.pro }
     ) || []
@@ -528,7 +506,6 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
         .map((e: any) => [String(e.email).toLowerCase(), { firstname: e.firstname, pro: !!e.pro }])
     )
 
-    // bloqueio PRO x FREE
     const proTargets = emails
       .map((raw) => String(raw || "").trim().toLowerCase())
       .filter((to) => !!to && infoByEmail.get(to)?.pro === true)
@@ -553,7 +530,6 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
       }
     }
 
-    // ========= followup settings =========
     const st = (user as any).followupSettings || {}
     const followupEnabled = plan === "pro" && !!st.enabled
     const delayDays = Number.isFinite(st.delayDays) ? st.delayDays : 15
@@ -574,7 +550,6 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
       const subject = fillPlaceholders(template?.title || "", { firstName, companyName: (brand as any).name })
       const html = fillPlaceholders(template?.body || "", { firstName, companyName: (brand as any).name })
 
-      // ==== TRACKING DE ABERTURA ====
       const trackingId = newTrackingId()
       const trackedHtml = injectOpenPixel(html, BASE, trackingId)
 
@@ -586,7 +561,7 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
 
         logBatch.push({
           userId,
-          brandId: String(brand._id),
+          brandId: String((brand as any)._id),
           to: to.toLowerCase(),
           from: fromAddress,
           subject,
@@ -607,7 +582,6 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
               ? dayjs().add(delayDays, "day").toDate()
               : null,
 
-          // tracking (open)
           trackingId,
           openEvents: [],
           firstOpenAt: null,
@@ -615,7 +589,7 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
       } catch (e: any) {
         if (isInvalidGrant(e)) {
           logBatch.push({
-            userId, brandId: String(brand._id),
+            userId, brandId: String((brand as any)._id),
             to: to.toLowerCase(), from: fromAddress, subject,
             status: "failed",
             createdAt: new Date(),
@@ -643,7 +617,7 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
         }
         failed.push({ email: to, error: e?.message || "send error" })
         logBatch.push({
-          userId, brandId: String(brand._id),
+          userId, brandId: String((brand as any)._id),
           to: to.toLowerCase(), from: fromAddress, subject,
           status: "failed",
           createdAt: new Date(),
@@ -670,7 +644,6 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
       })
     }
 
-    // === incrementa counters (total + mensal)
     if (sent > 0) {
       const monthKey = dayjs().format("YYYY-MM")
       await User.updateOne(
@@ -682,7 +655,6 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
       ).catch(err => console.error("User counters update error:", err))
     }
 
-    // Retorna o user atualizado
     let freshUser: any = null
     try {
       const doc = await User.findById(userId)
@@ -698,7 +670,7 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
   }
 }
 
-// === ENVIO SISTÊMICO (reset de senha, avisos de sistema etc.) ===
+// Envio sistêmico
 export async function sendSystemEmail(to: string, subject: string, html: string) {
   const refreshToken = process.env.GOOGLE_SYSTEM_REFRESH_TOKEN
   const from = process.env.GOOGLE_SYSTEM_SENDER

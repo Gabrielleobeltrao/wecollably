@@ -35,9 +35,7 @@ type EmailLogLean = {
   replyAt?: Date | null
 }
 
-/**
- * GET /activity/recent?limit=30&before=ISO&type=(sent|followup|failed|replied|opened)
- */
+/** GET /activity/recent?limit=30&before=ISO&type=(sent|followup|failed|replied|opened) */
 export async function listRecentActivity(req: Request, res: Response) {
   try {
     const authUser = (req as any).user

@@ -11,9 +11,6 @@ export async function trackOpen(req: Request, res: Response) {
     const tid = String(req.query.tid || "")
     if (tid) {
       const now = new Date()
-      // log leve p/ depuração (remova em prod se quiser)
-      // console.log("[trackOpen] hit", tid, req.ip, req.get("user-agent"))
-
       await EmailLog.updateOne(
         { trackingId: tid },
         {

@@ -1,30 +1,21 @@
-// src/controllers/stripe.controller.ts
 import { Request, Response } from "express"
 import Stripe from "stripe"
 import { stripe } from "../lib/stripe"
 import { User } from "../models/user"
 
-/** URLs de retorno */
-function successUrl() {
-  return `${process.env.FRONT_BASE_URL}/HomeCreator`
-}
-function cancelUrl() {
-  return `${process.env.FRONT_BASE_URL}/HomeCreator`
-}
+function successUrl() { return `${process.env.FRONT_BASE_URL}/HomeCreator` }
+function cancelUrl() { return `${process.env.FRONT_BASE_URL}/HomeCreator` }
 
-/** Compat com versões diferentes do objeto Subscription (TS) */
 type SubscriptionCompat = Stripe.Subscription & {
   current_period_end?: number
   current_period?: { end?: number }
 }
 
-/** Pega o fim do período (Date) cobrindo formatos antigo/novo */
 function getCurrentPeriodEnd(sub: SubscriptionCompat): Date | null {
   const ts = sub.current_period_end ?? sub.current_period?.end ?? null
   return ts ? new Date(ts * 1000) : null
 }
 
-/** Tenta localizar o usuário: metadata.userId → stripe.customerId → email do customer */
 async function findUserForSubscription(sub: SubscriptionCompat) {
   const metaUserId =
     (sub.metadata?.userId as string | undefined) ||
@@ -35,14 +26,11 @@ async function findUserForSubscription(sub: SubscriptionCompat) {
     if (u) return u
   }
 
-  // 1) tenta por customerId salvo
   const byCustomer = await User.findOne({ "stripe.customerId": sub.customer })
   if (byCustomer) return byCustomer
 
-  // 2) fallback por e-mail do customer (útil em testes da CLI)
   try {
-    const customerId =
-      typeof sub.customer === "string" ? sub.customer : sub.customer?.id
+    const customerId = typeof sub.customer === "string" ? sub.customer : sub.customer?.id
     if (customerId) {
       const cust = await stripe.customers.retrieve(customerId)
       const email =
@@ -62,10 +50,8 @@ async function findUserForSubscription(sub: SubscriptionCompat) {
   return null
 }
 
-/** Atualiza o usuário a partir do estado da assinatura */
 export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
   const sub = subRaw as SubscriptionCompat
-
   const user = await findUserForSubscription(sub)
   if (!user) {
     console.warn("[webhook] user não encontrado; ignorando sub:", sub.id)
@@ -76,22 +62,17 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
   const status = sub.status
   const currentPeriodEnd = getCurrentPeriodEnd(sub)
 
-  // mapeia priceId -> plan usando só STRIPE_PRICE_PRO
   const planFromPrice: "pro" | "free" =
-    priceId &&
-    process.env.STRIPE_PRICE_PRO &&
-    priceId === process.env.STRIPE_PRICE_PRO
+    priceId && process.env.STRIPE_PRICE_PRO && priceId === process.env.STRIPE_PRICE_PRO
       ? "pro"
       : "free"
 
-  // ✅ AQUI o corte é imediato: apenas "active" e "trialing" mantêm PRO
   const isProStatus = ["active", "trialing"].includes(status)
   const effectivePlan: "pro" | "free" = isProStatus ? planFromPrice : "free"
 
   const cancelAtPeriodEnd = sub.cancel_at_period_end ?? false
   const trialEnd = sub.trial_end ? new Date(sub.trial_end * 1000) : null
-  const customerId =
-    typeof sub.customer === "string" ? sub.customer : sub.customer?.id
+  const customerId = typeof sub.customer === "string" ? sub.customer : sub.customer?.id
 
   await User.updateOne(
     { _id: user._id },
@@ -110,9 +91,8 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
   )
 }
 
-/** Abre o Checkout para assinar (usa o priceId do .env) */
 const PRICE_MAP: Record<"pro", string> = {
-  pro: process.env.STRIPE_PRICE_PRO!, // mantenha só no servidor
+  pro: process.env.STRIPE_PRICE_PRO!,
 }
 
 export async function createCheckoutSession(req: Request, res: Response) {
@@ -142,7 +122,6 @@ export async function createCheckoutSession(req: Request, res: Response) {
   }
 }
 
-/** Cria sessão do Portal do cliente para gerenciar assinatura */
 export async function createPortalSession(req: Request, res: Response) {
   const authUser = (req as any).user
   if (!authUser?._id) return res.status(401).send("unauthorized")
@@ -159,7 +138,6 @@ export async function createPortalSession(req: Request, res: Response) {
   return res.json({ url: session.url })
 }
 
-/** (Opcional) Cancelar ao final do período atual */
 export async function cancelAtPeriodEnd(req: Request, res: Response) {
   const authUser = (req as any).user
   if (!authUser?._id) return res.status(401).send("unauthorized")
@@ -185,7 +163,6 @@ export async function cancelAtPeriodEnd(req: Request, res: Response) {
   return res.json({ ok: true })
 }
 
-/** Endpoint de leitura para o front: plano, pago até, próxima cobrança */
 export async function getBillingInfo(req: Request, res: Response) {
   const authUser = (req as any).user
   if (!authUser?._id) return res.status(401).send("unauthorized")
@@ -196,7 +173,6 @@ export async function getBillingInfo(req: Request, res: Response) {
   const customerId = user?.stripe?.customerId
   const subscriptionId = user?.stripe?.subscriptionId
 
-  // Próxima fatura (pode não existir)
   let upcoming: Stripe.UpcomingInvoice | null = null
   if (customerId) {
     try {
@@ -208,10 +184,10 @@ export async function getBillingInfo(req: Request, res: Response) {
 
   const status = user?.stripe?.status as Stripe.Subscription.Status | undefined
   const currentPeriodEnd =
-    user?.stripe?.currentPeriodEnd instanceof Date
-      ? user?.stripe?.currentPeriodEnd
-      : user?.stripe?.currentPeriodEnd
-      ? new Date(user.stripe.currentPeriodEnd)
+    (user as any)?.stripe?.currentPeriodEnd instanceof Date
+      ? (user as any).stripe.currentPeriodEnd
+      : (user as any)?.stripe?.currentPeriodEnd
+      ? new Date((user as any).stripe.currentPeriodEnd)
       : null
 
   const cancelAtPeriodEnd = Boolean((user as any)?.stripe?.cancelAtPeriodEnd)
@@ -221,8 +197,8 @@ export async function getBillingInfo(req: Request, res: Response) {
     : null
 
   return res.json({
-    plan: user.plan as "pro" | "free",
-    status, // "active" | "trialing" | "past_due" | ...
+    plan: (user as any).plan as "pro" | "free",
+    status,
     paidThrough: currentPeriodEnd,
     nextChargeAt: nextPaymentAttempt,
     cancelAtPeriodEnd,
@@ -230,14 +206,14 @@ export async function getBillingInfo(req: Request, res: Response) {
   })
 }
 
-/** Webhook do Stripe (usa RAW body) */
+// webhook usa RAW body (a rota deve injetar req.rawBody)
 export async function stripeWebhook(req: Request, res: Response) {
   const sig = req.headers["stripe-signature"] as string
   let event: Stripe.Event
 
   try {
     event = stripe.webhooks.constructEvent(
-      (req as any).rawBody, // raw body injetado na rota
+      (req as any).rawBody,
       sig,
       process.env.STRIPE_WEBHOOK_SECRET!
     )
@@ -256,14 +232,9 @@ export async function stripeWebhook(req: Request, res: Response) {
         break
       }
 
-      // ❗ Corte imediato no primeiro erro de cobrança
       case "invoice.payment_failed": {
         const inv = event.data.object as Stripe.Invoice
-        // cast para enxergar 'subscription' (string ou objeto expandido)
-        const subId = (inv as Stripe.Invoice & {
-          subscription?: string | Stripe.Subscription
-        }).subscription
-      
+        const subId = (inv as Stripe.Invoice & { subscription?: string | Stripe.Subscription }).subscription
         if (typeof subId === "string") {
           try {
             const sub = await stripe.subscriptions.retrieve(subId)

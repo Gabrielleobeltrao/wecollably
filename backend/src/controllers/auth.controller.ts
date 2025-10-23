@@ -1,24 +1,17 @@
-// controllers/auth.controller.ts
 import { Request, Response } from "express"
 import bcrypt from "bcrypt"
 import jwt from "jsonwebtoken"
 import crypto from "crypto"
 import { User } from "../models/user"
 import { PasswordResetToken } from "../models/passwordResetToken"
-import { sendPasswordResetEmail } from "./google.controller" // usa o remetente do sistema via Gmail API
+import { sendPasswordResetEmail } from "./google.controller"
 
-// =============================================================================
-// Helpers
-// =============================================================================
 function signAccessToken(userId: string) {
   return jwt.sign({ sub: userId }, process.env.JWT_SECRET as string, { expiresIn: "5h" })
 }
 
 const RESET_TTL_MIN = 30 // validade do link de reset em minutos
 
-// =============================================================================
-// POST /auth/complete-registration
-// =============================================================================
 export async function completeRegistration(req: Request, res: Response) {
   try {
     const { rt, firstName, lastName, password, phone, country, city } = req.body as any
@@ -37,7 +30,6 @@ export async function completeRegistration(req: Request, res: Response) {
     const user = await User.findById(payload.uid)
     if (!user) return res.status(404).json({ error: "user_not_found" })
 
-    // Se já estiver ativo, apenas autentica
     if (user.status === "active") {
       const accessToken = signAccessToken(user.id)
       return res.json({ ok: true, accessToken, user: user.toJSON() })
@@ -68,9 +60,6 @@ export async function completeRegistration(req: Request, res: Response) {
   }
 }
 
-// =============================================================================
-// POST /auth/login
-// =============================================================================
 export async function login(req: Request, res: Response) {
   try {
     const { email, password } = req.body as { email?: string, password?: string }
@@ -92,9 +81,6 @@ export async function login(req: Request, res: Response) {
   }
 }
 
-// =============================================================================
-// POST /auth/forgot  (envia link para TROCAR a senha)
-// =============================================================================
 export async function forgotPassword(req: Request, res: Response) {
   try {
     const { email } = req.body as { email?: string }
@@ -104,7 +90,6 @@ export async function forgotPassword(req: Request, res: Response) {
     const user = await User.findOne({ email })
     if (!user) return res.status(200).json(generic)
 
-    // (opcional recomendado) invalida tokens anteriores desse usuário
     await PasswordResetToken.deleteMany({ userId: user._id })
 
     const token = crypto.randomBytes(32).toString("hex")
@@ -113,23 +98,18 @@ export async function forgotPassword(req: Request, res: Response) {
 
     await PasswordResetToken.create({ userId: user._id, tokenHash, expiresAt })
 
-    const base = process.env.FRONT_BASE_URL || "https:/http://localhost:5173/"
+    const base = process.env.FRONT_BASE_URL || "http://localhost:5173"
     const resetUrl = `${base}/reset-password?uid=${user._id}&token=${encodeURIComponent(token)}`
 
-    // Envia o e-mail pelo remetente do sistema (Gmail OAuth2)
     await sendPasswordResetEmail(user.email, resetUrl)
 
     return res.status(200).json(generic)
   } catch (e) {
     console.error("forgotPassword error:", e)
-    // sempre resposta genérica para não vazar existência de usuários
     return res.status(200).json({ ok: true, message: "If the email exists, we'll send instructions." })
   }
 }
 
-// =============================================================================
-// POST /auth/reset  (troca a senha DE FATO)
-// =============================================================================
 export async function resetPassword(req: Request, res: Response) {
   try {
     const { uid, token, newPassword } = req.body as { uid?: string; token?: string; newPassword?: string }
@@ -139,7 +119,6 @@ export async function resetPassword(req: Request, res: Response) {
     const user = await User.findById(uid)
     if (!user) return res.status(400).json({ error: "invalid_or_expired_token" })
 
-    // pega o token mais recente para esse usuário
     const prt = await PasswordResetToken.findOne({ userId: user._id }).sort({ createdAt: -1 })
     if (!prt || prt.usedAt || new Date() > prt.expiresAt) {
       return res.status(400).json({ error: "invalid_or_expired_token" })
@@ -148,11 +127,9 @@ export async function resetPassword(req: Request, res: Response) {
     const ok = await bcrypt.compare(token, prt.tokenHash)
     if (!ok) return res.status(400).json({ error: "invalid_or_expired_token" })
 
-    // troca a senha
     user.passwordHash = await bcrypt.hash(newPassword, 12)
     await user.save()
 
-    // marca token como usado e limpa os demais (defesa extra)
     prt.usedAt = new Date()
     await prt.save()
     await PasswordResetToken.deleteMany({ userId: user._id, _id: { $ne: prt._id } })

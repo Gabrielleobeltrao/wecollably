@@ -12,10 +12,10 @@ import { requireAdm, requireAuth } from "../middleware/requireAuth"
 // pixel (público)
 import { trackOpen } from "../controllers/tracking.controller"
 
-// activity controller (agora retorna “opened”, “replied” etc.)
+// activity
 import { listRecentActivity } from "../controllers/activity.controller"
 
-// poller de replies (gatilho via rota)
+// se o seu poller exporta de outro arquivo, ajuste esta importação:
 import { runReplyPoller } from "../scheduler/replyPoller"
 
 const router = Router()
@@ -35,7 +35,7 @@ router.get("/integrations/google/reconnect/start", requireAuth, startGoogleRecon
 router.get("/gmail/search", requireAuth, requireAdm, searchEmailsHandler)
 router.post("/gmail/send-brand-emails", requireAuth, sendBrandEmailsHandler)
 
-// Activity (nova/ajustada)
+// Activity (duplicado com activity.routes; ok manter aqui se quiser)
 router.get("/activity/recent", requireAuth, listRecentActivity)
 
 // Cron opcional p/ marcar respondidos

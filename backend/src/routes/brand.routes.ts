@@ -1,5 +1,14 @@
 import { Router } from "express"
-import { listBrands, getBrand, createBrand, updateBrand, deleteBrand, listBrandTagsCounts, uploadBrandImage, uploadBrandImageMiddleware } from "../controllers/brand.controller"
+import {
+  listBrands,
+  getBrand,
+  createBrand,
+  updateBrand,
+  deleteBrand,
+  listBrandTagsCounts,
+  uploadBrandImage,
+  uploadBrandImageMiddleware,
+} from "../controllers/brand.controller"
 import { requireAuth, requireAdm } from "../middleware/requireAuth"
 
 const router = Router()
