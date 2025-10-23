@@ -40,7 +40,7 @@ const corsOptions: CorsOptions = {
 }
 app.use(cors(corsOptions))
 
-app.options("(.*)", cors(corsOptions))
+app.options("*", cors(corsOptions))
 
 // Stripe → precisa do body cru antes do express.json()
 app.use(stripeRouter)
