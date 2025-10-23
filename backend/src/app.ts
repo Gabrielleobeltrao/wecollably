@@ -14,6 +14,28 @@ import activityRoutes from "./routes/activity.routes.js"
 
 const app = express()
 
+import { Router } from "express";
+
+function wrapRegister(target: any, label: string) {
+  const methods = ["get","post","put","patch","delete","options","all","use"];
+  for (const m of methods) {
+    const orig = target[m];
+    if (typeof orig !== "function") continue;
+    target[m] = function (...args: any[]) {
+      const pathArg = typeof args[0] === "string" ? args[0] : "(no-path)";
+      try {
+        console.log(`🛣  ${label}.${m.toUpperCase()} ->`, pathArg);
+        return orig.apply(this, args);
+      } catch (e: any) {
+        console.error(`❌ Falhou ao registrar ${label}.${m.toUpperCase()}`, pathArg, "-", e?.message);
+        throw e;
+      }
+    };
+  }
+}
+wrapRegister(app as any, "app");
+wrapRegister((Router as any).prototype, "router");
+
 // Render/Heroku → proxy confiável
 app.set("trust proxy", 1)
 
@@ -39,8 +61,6 @@ const corsOptions: CorsOptions = {
   credentials: true,
 }
 app.use(cors(corsOptions))
-
-app.options("*", cors(corsOptions))
 
 // Stripe → precisa do body cru antes do express.json()
 app.use(stripeRouter)
