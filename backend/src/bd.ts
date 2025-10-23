@@ -1,13 +1,21 @@
 import mongoose from "mongoose"
 
 const connectDB = async (): Promise<void> => {
-    try{
-        await mongoose.connect(process.env.MONGO_URL!)
-        console.log("MongoDB conectado")
-    }   catch(err) {
-        console.error("Erro ao conectar no Mongo:", err)
-        process.exit(1)
-    }
+  const uri = process.env.MONGO_URI
+  if (!uri) {
+    console.error("Variável MONGO_URI não encontrada!")
+    process.exit(1)
+  }
+
+  try {
+    await mongoose.connect(uri, {
+      serverSelectionTimeoutMS: 8000, // evita travar o boot se Atlas estiver offline
+    })
+    console.log("MongoDB conectado com sucesso!")
+  } catch (err) {
+    console.error("Erro ao conectar no MongoDB:", err)
+    process.exit(1)
+  }
 }
 
 export default connectDB
