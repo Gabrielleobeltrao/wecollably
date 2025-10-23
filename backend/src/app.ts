@@ -26,11 +26,14 @@ app.get("/health", (_req: Request, res: Response) => res.status(200).send("ok"))
 // ==== CORS ====
 const FRONT_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173")
   .split(",")
-  .map(s => s.trim())
+  .map((s) => s.trim())
   .filter(Boolean)
 
 const corsOptions: CorsOptions = {
-  origin(origin, cb) {
+  origin(
+    origin: string | undefined,
+    cb: (err: Error | null, allow?: boolean) => void
+  ) {
     if (!origin || FRONT_ORIGINS.includes(origin)) return cb(null, true)
     return cb(new Error("Not allowed by CORS"))
   },
@@ -48,7 +51,11 @@ app.use(stripeRouter)
 app.use(express.json())
 
 // === Rate limits ===
-const loginLimiter = rateLimit({ windowMs: 60_000, max: 10, skip: req => req.method === "OPTIONS" })
+const loginLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 10,
+  skip: (req: Request) => req.method === "OPTIONS",
+})
 const forgotLimiter = rateLimit({ windowMs: 15 * 60_000, max: 20 })
 const resetLimiter = rateLimit({ windowMs: 15 * 60_000, max: 40 })
 app.use("/auth/login", loginLimiter)
