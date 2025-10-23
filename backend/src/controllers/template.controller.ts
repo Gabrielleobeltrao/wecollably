@@ -1,6 +1,6 @@
 import { Request, Response } from "express"
 import { Types } from "mongoose"
-import { User } from "../models/user"
+import { User } from "../models/user.js"
 
 function getUserId(req: Request): string {
   const id =

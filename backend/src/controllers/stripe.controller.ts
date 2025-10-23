@@ -1,7 +1,7 @@
 import { Request, Response } from "express"
 import Stripe from "stripe"
-import { stripe } from "../lib/stripe"
-import { User } from "../models/user"
+import { stripe } from "../lib/stripe.js"
+import { User } from "../models/user.js"
 
 function successUrl() { return `${process.env.FRONT_BASE_URL}/HomeCreator` }
 function cancelUrl() { return `${process.env.FRONT_BASE_URL}/HomeCreator` }

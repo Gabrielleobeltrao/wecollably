@@ -1,6 +1,6 @@
 // ./scheduler/reply-poller.ts
 import cron from "node-cron"
-import { runReplyPoller } from "../scheduler/replyPoller" // ajuste o path se for outro
+import { runReplyPoller } from "../scheduler/replyPoller.js"
 
 let isReplyRunning = false
 

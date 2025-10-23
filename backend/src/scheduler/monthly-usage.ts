@@ -1,7 +1,7 @@
 // jobs/monthlyUsage.ts
 import cron from "node-cron"
 import dayjs from "dayjs"
-import { User } from "../models/user"
+import { User } from "../models/user.js"
 
 /**
  * Reseta um campo de usage (ex.: "emailUsage" ou "followupUsage") de forma idempotente.

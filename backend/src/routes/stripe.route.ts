@@ -6,8 +6,8 @@ import {
   stripeWebhook,
   getBillingInfo,
   cancelAtPeriodEnd,
-} from "../controllers/stripe.controller"
-import { requireAuth } from "../middleware/requireAuth"
+} from "../controllers/stripe.controller.js"
+import { requireAuth } from "../middleware/requireAuth.js"
 
 const router = Router()
 

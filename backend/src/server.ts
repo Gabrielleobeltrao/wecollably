@@ -4,9 +4,9 @@ dotenv.config()
 import app from "./app.js"
 import connectBD from "./bd.js"
 
-import { scheduleAllMonthlyResets, ensureAllMonthlyUsageOnBoot } from "./scheduler/monthly-usage"
-import { scheduleFollowups, runFollowupsOnBoot } from "./scheduler/followup"
-import { scheduleReplyPoller, runReplyPollerOnBoot } from "./scheduler/replyPoller.schedule"
+import { scheduleAllMonthlyResets, ensureAllMonthlyUsageOnBoot } from "./scheduler/monthly-usage.js"
+import { scheduleFollowups, runFollowupsOnBoot } from "./scheduler/followup.js"
+import { scheduleReplyPoller, runReplyPollerOnBoot } from "./scheduler/replyPoller.schedule.js"
 
 ;(async () => {
   try {

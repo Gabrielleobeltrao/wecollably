@@ -1,7 +1,7 @@
 import { Request, Response } from "express"
 import dayjs from "dayjs"
-import { EmailLog } from "../models/emailLog"
-import { Brand } from "../models/brand"
+import { EmailLog } from "../models/emailLog.js"
+import { Brand } from "../models/brand.js"
 
 type ActivityType = "sent" | "followup" | "failed" | "replied" | "opened"
 

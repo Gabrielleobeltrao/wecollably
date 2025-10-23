@@ -1,5 +1,5 @@
 import cron from "node-cron"
-import { runFollowupSender } from "../scheduler/followupSender"
+import { runFollowupSender } from "../scheduler/followupSender.js"
 
 let isRunning = false
 

@@ -1,8 +1,8 @@
 import dayjs from "dayjs"
 import { google } from "googleapis"
-import { User } from "../models/user"
-import { EmailLog } from "../models/emailLog"
-import { getOAuthClient, isInvalidGrant, sendHtmlEmail } from "../controllers/google.controller"
+import { User } from "../models/user.js"
+import { EmailLog } from "../models/emailLog.js"
+import { getOAuthClient, isInvalidGrant, sendHtmlEmail } from "../controllers/google.controller.js"
 
 // ========= Configurações do job =========
 const MAX_CLAIMS_PER_RUN = 200               // quantos follow-ups processar por execução

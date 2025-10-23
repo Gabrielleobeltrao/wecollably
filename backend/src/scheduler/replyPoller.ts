@@ -1,6 +1,6 @@
 import { google } from "googleapis"
-import { User } from "../models/user"
-import { EmailLog } from "../models/emailLog"
+import { User } from "../models/user.js"
+import { EmailLog } from "../models/emailLog.js"
 
 function getOAuthClient() {
   return new google.auth.OAuth2(

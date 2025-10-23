@@ -2,9 +2,9 @@ import { Request, Response } from "express"
 import bcrypt from "bcrypt"
 import jwt from "jsonwebtoken"
 import crypto from "crypto"
-import { User } from "../models/user"
-import { PasswordResetToken } from "../models/passwordResetToken"
-import { sendPasswordResetEmail } from "./google.controller"
+import { User } from "../models/user.js"
+import { PasswordResetToken } from "../models/passwordResetToken.js"
+import { sendPasswordResetEmail } from "./google.controller.js"
 
 function signAccessToken(userId: string) {
   return jwt.sign({ sub: userId }, process.env.JWT_SECRET as string, { expiresIn: "5h" })

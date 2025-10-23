@@ -1,6 +1,6 @@
 import { Router } from "express"
-import { listRecentActivity } from "../controllers/activity.controller"
-import { requireAuth } from "../middleware/requireAuth"
+import { listRecentActivity } from "../controllers/activity.controller.js"
+import { requireAuth } from "../middleware/requireAuth.js"
 
 const router = Router()
 

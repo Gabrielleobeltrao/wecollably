@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from "express"
-import { User } from "../models/user"
+import { User } from "../models/user.js"
 
 export async function ensurePro(req: Request, res: Response, next: NextFunction) {
   const authUser = (req as any).user

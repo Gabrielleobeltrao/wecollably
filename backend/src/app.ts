@@ -4,13 +4,13 @@ import cors, { CorsOptions } from "cors"
 import rateLimit from "express-rate-limit"
 import path from "path"
 
-import authRoutes from "./routes/auth.route"
-import userRoutes from "./routes/user.route"
-import googleRoutes from "./routes/google.routes"
-import templateRoutes from "./routes/template.routes"
-import brandRoutes from "./routes/brand.routes"
-import stripeRouter from "./routes/stripe.route"
-import activityRoutes from "./routes/activity.routes"
+import authRoutes from "./routes/auth.route.js"
+import userRoutes from "./routes/user.route.js"
+import googleRoutes from "./routes/google.routes.js"
+import templateRoutes from "./routes/template.routes.js"
+import brandRoutes from "./routes/brand.routes.js"
+import stripeRouter from "./routes/stripe.route.js"
+import activityRoutes from "./routes/activity.routes.js"
 
 const app = express()
 

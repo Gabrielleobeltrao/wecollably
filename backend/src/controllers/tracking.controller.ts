@@ -1,5 +1,5 @@
 import { Request, Response } from "express"
-import { EmailLog } from "../models/emailLog"
+import { EmailLog } from "../models/emailLog.js"
 
 const ONE_BY_ONE_GIF = Buffer.from(
   "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",

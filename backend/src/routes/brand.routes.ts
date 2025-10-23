@@ -8,8 +8,8 @@ import {
   listBrandTagsCounts,
   uploadBrandImage,
   uploadBrandImageMiddleware,
-} from "../controllers/brand.controller"
-import { requireAuth, requireAdm } from "../middleware/requireAuth"
+} from "../controllers/brand.controller.js"
+import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
 
 const router = Router()
 

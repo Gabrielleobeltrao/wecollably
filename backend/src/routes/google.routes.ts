@@ -6,17 +6,17 @@ import {
   sendBrandEmailsHandler,
   getGoogleReconnectLink,
   startGoogleReconnect,
-} from "../controllers/google.controller"
-import { requireAdm, requireAuth } from "../middleware/requireAuth"
+} from "../controllers/google.controller.js"
+import { requireAdm, requireAuth } from "../middleware/requireAuth.js"
 
 // pixel (público)
-import { trackOpen } from "../controllers/tracking.controller"
+import { trackOpen } from "../controllers/tracking.controller.js"
 
 // activity
-import { listRecentActivity } from "../controllers/activity.controller"
+import { listRecentActivity } from "../controllers/activity.controller.js"
 
 // se o seu poller exporta de outro arquivo, ajuste esta importação:
-import { runReplyPoller } from "../scheduler/replyPoller"
+import { runReplyPoller } from "../scheduler/replyPoller.js"
 
 const router = Router()
 

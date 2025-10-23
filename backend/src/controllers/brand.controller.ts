@@ -1,5 +1,5 @@
 import { Request, Response } from "express"
-import { Brand } from "../models/brand"
+import { Brand } from "../models/brand.js"
 import multer from "multer"
 import path from "path"
 import fs from "fs"

@@ -1,6 +1,6 @@
 import { Router } from "express"
-import { requireAuth } from "../middleware/requireAuth"
-import { upsertTemplate, deleteTemplate } from "../controllers/template.controller"
+import { requireAuth } from "../middleware/requireAuth.js"
+import { upsertTemplate, deleteTemplate } from "../controllers/template.controller.js"
 
 const router = Router()
 
