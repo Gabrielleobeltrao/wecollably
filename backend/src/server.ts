@@ -4,9 +4,18 @@ dotenv.config()
 import app from "./app.js"
 import connectBD from "./bd.js"
 
-import { scheduleAllMonthlyResets, ensureAllMonthlyUsageOnBoot } from "./scheduler/monthly-usage.js"
-import { scheduleFollowups, runFollowupsOnBoot } from "./scheduler/followup.js"
-import { scheduleReplyPoller, runReplyPollerOnBoot } from "./scheduler/replyPoller.schedule.js"
+import {
+  scheduleAllMonthlyResets,
+  ensureAllMonthlyUsageOnBoot
+} from "./scheduler/monthly-usage.js"
+import {
+  scheduleFollowups,
+  runFollowupsOnBoot
+} from "./scheduler/followup.js"
+import {
+  scheduleReplyPoller,
+  runReplyPollerOnBoot
+} from "./scheduler/replyPoller.schedule.js"
 
 ;(async () => {
   try {
@@ -25,10 +34,11 @@ import { scheduleReplyPoller, runReplyPollerOnBoot } from "./scheduler/replyPoll
     scheduleReplyPoller()
 
     // ===== Start Server =====
-    const PORT = parseInt(process.env.PORT || "8080", 10)
+    const PORT = Number(process.env.PORT) || 8080
+    const HOST = process.env.HOST || "0.0.0.0"
 
-    app.listen(PORT, "0.0.0.0", () => {
-      console.log(`Servidor rodando na porta ${PORT}`)
+    app.listen(PORT, HOST, () => {
+      console.log(`🚀 Servidor rodando em http://${HOST}:${PORT}`)
     })
   } catch (err) {
     console.error("Falha ao iniciar servidor:", err)
