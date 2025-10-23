@@ -5,6 +5,11 @@ export type LoginResponse = { accessToken: string; user: User }
 const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8080"
 export const API_ORIGIN = BASE_URL.replace(/\/+$/, "")
 
+/** Wrapper padrão p/ garantir envio de cookies/sessão em TODAS as chamadas */
+async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+  return fetch(input, { credentials: "include", ...init })
+}
+
 /** Converte caminhos relativos do back (ex: /uploads/...) para URL absoluta */
 export function toPublicUrl(path?: string) {
   if (!path) return ""
@@ -57,14 +62,12 @@ export type BillingInfo = {
 // ===== Activity =====
 export type ActivityItem = {
   id: string
-  type: "sent" | "followup" | "failed" | "replied" | "opened" // 👈 add opened
+  type: "sent" | "followup" | "failed" | "replied" | "opened"
   title: string
   subtitle?: string
   brandId?: string
   brandName?: string 
   at: string // ISO
-
-  // campos de tracking que já usamos no card
   firstOpenAt?: string | null
   openCount?: number
   replyAt?: string | null
@@ -72,7 +75,7 @@ export type ActivityItem = {
 
 // ===== Auth =====
 export async function login(email: string, password: string): Promise<LoginResponse> {
-  const res = await fetch(`${BASE_URL}/auth/login`, {
+  const res = await apiFetch(`${BASE_URL}/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
@@ -90,7 +93,7 @@ export async function validateToken(): Promise<boolean> {
   const token = localStorage.getItem("accessToken")
   if (!token) return false
   try {
-    const res = await fetch(`${BASE_URL}/user/me`, {
+    const res = await apiFetch(`${BASE_URL}/user/me`, {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     })
     return res.ok
@@ -119,7 +122,7 @@ export async function completeRegistration(body: {
   country?: string
   city?: string
 }): Promise<CompleteRegistrationResponse> {
-  const res = await fetch(`${BASE_URL}/auth/complete-registration`, {
+  const res = await apiFetch(`${BASE_URL}/auth/complete-registration`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -130,11 +133,10 @@ export async function completeRegistration(body: {
 }
 
 export async function saveProfile(form: any) {
-  // ⬆️ mantém como está; basta enviar { followupSettings, followupTemplates } aqui
   const token = localStorage.getItem("accessToken")
   if (!token) throw new Error("Não autenticado")
 
-  const res = await fetch(`${BASE_URL}/user/me`, {
+  const res = await apiFetch(`${BASE_URL}/user/me`, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -168,7 +170,7 @@ export async function saveTemplate(payload: TemplatePayload) {
   const token = localStorage.getItem("accessToken")
   if (!token) throw new Error("Usuário não autenticado")
 
-  const res = await fetch(`${BASE_URL}/templates`, {
+  const res = await apiFetch(`${BASE_URL}/templates`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -179,9 +181,7 @@ export async function saveTemplate(payload: TemplatePayload) {
 
   const text = await res.text().catch(() => "")
   let data: any = {}
-  try {
-    data = text ? JSON.parse(text) : {}
-  } catch {}
+  try { data = text ? JSON.parse(text) : {} } catch {}
 
   if (!res.ok) {
     if (data?.error === "template_limit_reached") {
@@ -198,20 +198,16 @@ export async function deleteTemplate(id: string) {
   const token = localStorage.getItem("accessToken")
   if (!token) throw new Error("Usuário não autenticado")
 
-  const res = await fetch(`${BASE_URL}/templates/${id}`, {
+  const res = await apiFetch(`${BASE_URL}/templates/${id}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   })
 
   const text = await res.text().catch(() => "")
   let data: any = {}
-  try {
-    data = text ? JSON.parse(text) : {}
-  } catch {}
+  try { data = text ? JSON.parse(text) : {} } catch {}
 
-  if (!res.ok) {
-    throw new Error(data?.error || text || "Falha ao deletar template")
-  }
+  if (!res.ok) throw new Error(data?.error || text || "Falha ao deletar template")
 
   localStorage.setItem("user", JSON.stringify(data.user))
   return data.user
@@ -223,7 +219,7 @@ export async function isAdmin(): Promise<boolean> {
   if (!token) return false
 
   try {
-    const res = await fetch(`${BASE_URL}/auth/adm/brands`, {
+    const res = await apiFetch(`${BASE_URL}/auth/adm/brands`, {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
     })
@@ -267,7 +263,7 @@ export type ListBrandsResponse = {
 function qs(params: Record<string, any>) {
   const u = new URLSearchParams()
   Object.entries(params).forEach(([key, value]) => {
-    if (value === undefined || value === null || value === "") return
+    if (value == null || value === "") return
     if (Array.isArray(value)) {
       if (key === "tags") u.set("tags", value.join(","))
       else value.forEach((item) => u.append(key, String(item)))
@@ -288,7 +284,7 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
     tagsMode: params.tagsMode,
   })
 
-  const res = await fetch(`${BASE_URL}/brands?${query}`)
+  const res = await apiFetch(`${BASE_URL}/brands?${query}`)
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to list brands")
   return data as ListBrandsResponse
@@ -296,7 +292,7 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
 
 // GET /brands/:id
 export async function getBrand(id: string): Promise<Brand> {
-  const res = await fetch(`${BASE_URL}/brands/${id}`)
+  const res = await apiFetch(`${BASE_URL}/brands/${id}`)
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to get brand")
   return data as Brand
@@ -312,7 +308,7 @@ export async function createBrand(payload: {
   const token = localStorage.getItem("accessToken")
   if (!token) throw new Error("Not authenticated")
 
-  const res = await fetch(`${BASE_URL}/brands`, {
+  const res = await apiFetch(`${BASE_URL}/brands`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -340,7 +336,7 @@ export async function updateBrand(
   const token = localStorage.getItem("accessToken")
   if (!token) throw new Error("Not authenticated")
 
-  const res = await fetch(`${BASE_URL}/brands/${id}`, {
+  const res = await apiFetch(`${BASE_URL}/brands/${id}`, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -368,7 +364,7 @@ export async function deleteBrand(id: string): Promise<{ ok: true }> {
   const token = localStorage.getItem("accessToken")
   if (!token) throw new Error("Not authenticated")
 
-  const res = await fetch(`${BASE_URL}/brands/${id}`, {
+  const res = await apiFetch(`${BASE_URL}/brands/${id}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   })
@@ -385,7 +381,7 @@ export async function uploadBrandImage(id: string, file: File): Promise<Brand> {
   const form = new FormData()
   form.append("image", file)
 
-  const res = await fetch(`${BASE_URL}/brands/${id}`, {
+  const res = await apiFetch(`${BASE_URL}/brands/${id}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: form,
@@ -421,7 +417,7 @@ export async function listUsers(
   const q = params.q?.trim()
   if (q) qsp.set("q", q)
 
-  const res = await fetch(`${BASE_URL}/user/users-list?${qsp.toString()}`, {
+  const res = await apiFetch(`${BASE_URL}/user/users-list?${qsp.toString()}`, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",
@@ -467,7 +463,7 @@ export async function searchEmailsApi(params?: {
   if (params?.limit)  qs.set("limit",  String(params.limit))
   if (params?.per)    qs.set("per",    String(params.per))
 
-  const res = await fetch(`${BASE_URL}/gmail/search?${qs.toString()}`, {
+  const res = await apiFetch(`${BASE_URL}/gmail/search?${qs.toString()}`, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",
@@ -494,7 +490,7 @@ async function redirectToGoogleReconnect() {
   if (typeof window === "undefined") return
   const token = localStorage.getItem("accessToken") || ""
   const returnTo = encodeURIComponent(window.location.pathname + window.location.search)
-  const r = await fetch(`${BASE_URL}/integrations/google/reconnect/link?returnTo=${returnTo}`, {
+  const r = await apiFetch(`${BASE_URL}/integrations/google/reconnect/link?returnTo=${returnTo}`, {
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   })
   if (!r.ok) throw new Error(`reconnect link failed (${r.status})`)
@@ -516,7 +512,7 @@ async function maybeRedirectOnGoogleReauth(res: Response, rawText: string | null
 export async function sendBrandEmails(payload: SendBrandEmailsPayload) {
   const token = localStorage.getItem("accessToken")
 
-  const res = await fetch(`${BASE_URL}/gmail/send-brand-emails`, {
+  const res = await apiFetch(`${BASE_URL}/gmail/send-brand-emails`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -543,7 +539,7 @@ export async function sendBrandEmails(payload: SendBrandEmailsPayload) {
     localStorage.setItem("user", JSON.stringify(result.user))
   } else if (result?.ok && result.sent > 0 && token) {
     try {
-      const r2 = await fetch(`${BASE_URL}/user/me`, {
+      const r2 = await apiFetch(`${BASE_URL}/user/me`, {
         method: "GET",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       })
@@ -563,10 +559,10 @@ export async function sendBrandEmails(payload: SendBrandEmailsPayload) {
 export async function createProCheckoutSession() {
   const token = localStorage.getItem("accessToken") || undefined
 
-  const res = await fetch(`${BASE_URL}/billing/checkout`, {
+  const res = await apiFetch(`${BASE_URL}/billing/checkout`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ plan: "pro" }), // apenas o plano
+    body: JSON.stringify({ plan: "pro" }),
   })
 
   const data = await res.json().catch(() => ({}))
@@ -582,7 +578,7 @@ export async function createProCheckoutSession() {
 export async function openBillingPortal() {
   const token = localStorage.getItem("accessToken") || undefined
 
-  const res = await fetch(`${BASE_URL}/billing/portal`, {
+  const res = await apiFetch(`${BASE_URL}/billing/portal`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({}),
@@ -600,7 +596,7 @@ export async function openBillingPortal() {
 export async function getBillingInfo(): Promise<BillingInfo> {
   const token = localStorage.getItem("accessToken") || undefined
 
-  const res = await fetch(`${BASE_URL}/billing/me`, {
+  const res = await apiFetch(`${BASE_URL}/billing/me`, {
     method: "GET",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   })
@@ -616,7 +612,7 @@ export async function getBillingInfo(): Promise<BillingInfo> {
 export async function cancelAtPeriodEnd() {
   const token = localStorage.getItem("accessToken") || undefined
 
-  const res = await fetch(`${BASE_URL}/billing/cancel-at-period-end`, {
+  const res = await apiFetch(`${BASE_URL}/billing/cancel-at-period-end`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({}),
@@ -641,7 +637,7 @@ export async function fetchRecentActivity(params?: {
   if (params?.type)   q.set("type", params.type)
   if (params?.before) q.set("before", params.before)
 
-  const res = await fetch(`${API_ORIGIN}/activity/recent?${q.toString()}`, {
+  const res = await apiFetch(`${API_ORIGIN}/activity/recent?${q.toString()}`, {
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   })
   const raw = await res.json().catch(() => ({}))
@@ -649,7 +645,6 @@ export async function fetchRecentActivity(params?: {
 
   const rawItems: any[] = Array.isArray(raw?.items) ? raw.items : []
 
-  // Normaliza campos novos (firstOpenAt/openCount/replyAt)
   const items: ActivityItem[] = rawItems.map((it) => {
     const openCount =
       Array.isArray(it.openEvents) ? it.openEvents.length
@@ -663,7 +658,6 @@ export async function fetchRecentActivity(params?: {
       brandId: it.brandId ?? it.brand?._id ?? undefined,
       brandName: it.brandName ?? it.brand?.name ?? undefined,
       at: String(it.at ?? it.createdAt ?? new Date().toISOString()),
-
       firstOpenAt: it.firstOpenAt ?? null,
       openCount,
       replyAt: it.replyAt ?? (it.replied ? it.updatedAt : null) ?? null,
@@ -676,18 +670,17 @@ export async function fetchRecentActivity(params?: {
 
 // --- AUTH: forgot + reset ---
 export async function requestPasswordReset(email: string) {
-  const res = await fetch(`${BASE_URL}/auth/forgot`, {
+  const res = await apiFetch(`${BASE_URL}/auth/forgot`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email }),
   })
-  // sempre 200 com msg genérica; trate apenas falhas de rede
   if (!res.ok) throw new Error("Failed to request password reset")
   return true
 }
 
 export async function resetPasswordApi(params: { uid: string; token: string; newPassword: string }) {
-  const res = await fetch(`${BASE_URL}/auth/reset`, {
+  const res = await apiFetch(`${BASE_URL}/auth/reset`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
