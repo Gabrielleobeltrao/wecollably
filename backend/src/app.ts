@@ -26,14 +26,11 @@ app.get("/health", (_req: Request, res: Response) => res.status(200).send("ok"))
 // ==== CORS ====
 const FRONT_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173")
   .split(",")
-  .map((s) => s.trim())
+  .map(s => s.trim())
   .filter(Boolean)
 
 const corsOptions: CorsOptions = {
-  origin(
-    origin: string | undefined,
-    cb: (err: Error | null, allow?: boolean) => void
-  ) {
+  origin(origin, cb) {
     if (!origin || FRONT_ORIGINS.includes(origin)) return cb(null, true)
     return cb(new Error("Not allowed by CORS"))
   },
@@ -42,7 +39,8 @@ const corsOptions: CorsOptions = {
   credentials: true,
 }
 app.use(cors(corsOptions))
-app.options("*", cors(corsOptions))
+
+app.options("(.*)", cors(corsOptions))
 
 // Stripe → precisa do body cru antes do express.json()
 app.use(stripeRouter)
@@ -63,13 +61,7 @@ app.use("/auth/forgot", forgotLimiter)
 app.use("/auth/reset", resetLimiter)
 
 // === Uploads (Render: disco é efêmero, só p/ temporário) ===
-app.use(
-  "/uploads",
-  express.static(path.join(process.cwd(), "uploads"), {
-    maxAge: "7d",
-    immutable: true,
-  })
-)
+app.use("/uploads", express.static(path.join(process.cwd(), "uploads")))
 
 // === Rotas da aplicação ===
 app.use("/auth", authRoutes)
