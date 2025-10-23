@@ -2,7 +2,7 @@ import dotenv from "dotenv"
 dotenv.config()
 
 import app from "./app.js"
-import connectBD from "./bd"
+import connectBD from "./bd.js"
 
 import { scheduleAllMonthlyResets, ensureAllMonthlyUsageOnBoot } from "./scheduler/monthly-usage"
 import { scheduleFollowups, runFollowupsOnBoot } from "./scheduler/followup"
