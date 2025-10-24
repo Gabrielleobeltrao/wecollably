@@ -16,23 +16,35 @@ const app = express()
 app.set("trust proxy", 1)
 app.use(helmet({ crossOriginResourcePolicy: false }))
 
+// Health
 app.get("/health", (_req: Request, res: Response) => res.status(200).send("ok"))
 
-// ==== CORS (sem lançar erro no preflight) ====
+// ==== CORS ====
 const FRONT_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173")
   .split(",")
   .map(s => s.trim())
   .filter(Boolean)
 
+const PROJECT_HOST = "wecollably.vercel.app" // domínio principal do front
+
 const corsOptions: CorsOptions = {
   origin(origin, cb) {
-    // permite curl/Postman (sem Origin) e whitelista exata
-    if (!origin) return cb(null, true)
-    const allowed = FRONT_ORIGINS.includes(origin)
-    return cb(null, allowed) // NÃO lançar erro → evita 500 no preflight
+    if (!origin) return cb(null, true) // curl/Postman
+
+    try {
+      const u = new URL(origin)
+      const allowed =
+        FRONT_ORIGINS.includes(origin) ||     // allowlist por ENV
+        u.hostname === PROJECT_HOST ||        // produção principal
+        u.hostname.endsWith(`.${PROJECT_HOST}`) // previews *.wecollably.vercel.app
+
+      return cb(null, allowed) // não lançar erro → evita 500
+    } catch {
+      return cb(null, false)
+    }
   },
-  credentials: true, // se usa cookies
-  // deixe o 'cors' refletir headers/methods automaticamente
+  credentials: true,
+  optionsSuccessStatus: 204, // garante 204 nos preflights
 }
 app.use(cors(corsOptions)) // não precisa app.options(...)
 
