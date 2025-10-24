@@ -91,10 +91,16 @@ export default function AdmSearchEmail() {
   const [sendersTotal, setSendersTotal] = useState(0)
 
   async function handleSearchEmails() {
+    if (!selectedUserId) {
+      setSendersErr("Selecione um usuário primeiro.")
+      return
+    }
+  
     setSendersLoading(true)
     setSendersErr(null)
     try {
       const data: GmailSearchResponse = await searchEmailsApi({
+        userId: selectedUserId,
         months: 6,
         page: pageSenders,
         limit: limitSenders,
@@ -108,7 +114,7 @@ export default function AdmSearchEmail() {
     } finally {
       setSendersLoading(false)
     }
-  }
+  }  
 
   useEffect(() => {
     if (selectedUserId) void handleSearchEmails()

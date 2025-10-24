@@ -429,8 +429,10 @@ export async function searchEmailsUser({
 
 export async function searchEmailsHandler(req: Request, res: Response) {
   try {
-    const userId = String(req.query.userId || (req as any).user?._id || "")
-    if (!userId) return res.status(400).json({ error: "userId required" })
+    const userId = typeof req.query.userId === "string" ? req.query.userId : ""
+    if (!userId) {
+      return res.status(400).json({ error: "userId required in query ?userId=" })
+    }
     const user = await User.findById(userId).lean()
     const refreshToken = user?.google?.refreshToken
     if (!refreshToken) return res.status(400).json({ error: "User not connected to Gmail" })

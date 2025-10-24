@@ -449,6 +449,7 @@ export type GmailSearchResponse = {
 }
 
 export async function searchEmailsApi(params?: {
+  userId?: string
   months?: number
   page?: number
   limit?: number
@@ -458,6 +459,7 @@ export async function searchEmailsApi(params?: {
   if (!token) throw new Error("Not authenticated")
 
   const qs = new URLSearchParams()
+  if (params?.userId) qs.set("userId", params.userId)
   if (params?.months) qs.set("months", String(params.months))
   if (params?.page)   qs.set("page",   String(params.page))
   if (params?.limit)  qs.set("limit",  String(params.limit))
