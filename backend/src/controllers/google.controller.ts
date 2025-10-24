@@ -162,7 +162,7 @@ export async function googleUnifiedCallback(req: Request, res: Response) {
   if (!parsed) return res.status(400).send("invalid/expired state")
 
   const oauth2 = getOAuthClient()
-  const FRONT = process.env.FRONT_URL ?? "http://localhost:5173"
+  const FRONT = process.env.FRONT_BASE_URL ?? "http://localhost:5173"
 
   if (parsed.purpose === "google_oauth_state") {
     try {
