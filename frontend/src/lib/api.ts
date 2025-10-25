@@ -441,12 +441,14 @@ export async function listUsers(
 // ===== Gmail search =====
 export type GmailSenderSubject = { id: string; subject: string; date: string } // ISO
 export type GmailSearchItem = {
-  fromEmail: string
+  contactEmail: string
   displayName?: string
-  subjects: GmailSenderSubject[]
+  subjects: { id: string; subject: string; date: string }[]
   latestDate?: string
   totalFromCount: number
+  sourceLabels?: string[]
 }
+
 export type GmailSearchResponse = {
   items: GmailSearchItem[]
   page: number

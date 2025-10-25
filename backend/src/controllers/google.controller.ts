@@ -227,7 +227,9 @@ export async function googleUnifiedCallback(req: Request, res: Response) {
       if (!user) return res.redirect(`${FRONT}${returnTo}?gmail=error&reason=user_not_found`)
 
       if (!tokens.refresh_token) {
-        return res.status(400).redirect(`${FRONT}${returnTo}?gmail=error&reason=no_refresh_token`)
+        return res
+          .status(400)
+          .redirect(`${FRONT}${returnTo}?gmail=error&reason=no_refresh_token`)
       }
 
       user.google = { ...(user.google || {}), email: gmailEmail, refreshToken: tokens.refresh_token }
@@ -295,33 +297,39 @@ export async function startGoogleReconnect(req: Request, res: Response) {
   return res.redirect(url)
 }
 
-// ===== Busca por remetentes (stateless) =====
+// ===== Busca unificada (INBOX + SENT) =====
 
 type SenderSubject = { id: string; subject: string; date: string }
+
 type SenderBucket = {
-  fromEmail: string
+  contactEmail: string
   displayName?: string
   subjects: SenderSubject[]
   latestDate?: string
   totalFromCount: number
+  sourceLabels: Set<string> // <- rastreia se veio de INBOX, SENT, ou ambos
 }
+
 export type SearchEmailsParams = {
   refreshToken: string
   months?: number
   page?: number
   limit?: number
   perSenderSubjects?: number
-  labels?: string[]
+  labels?: string[] // ["INBOX","SENT"]
   maxMessagesScan?: number
   concurrency?: number
 }
+
 export type SearchEmailsResultItem = {
-  fromEmail: string
+  contactEmail: string
   displayName?: string
   subjects: SenderSubject[]
   latestDate?: string
   totalFromCount: number
+  sourceLabels: string[]
 }
+
 export type SearchEmailsResult = {
   items: SearchEmailsResultItem[]
   page: number
@@ -337,7 +345,7 @@ export async function searchEmailsUser({
   page = 1,
   limit = 20,
   perSenderSubjects = 2,
-  labels = ["INBOX"],
+  labels = ["INBOX", "SENT"],
   maxMessagesScan = 5000,
   concurrency = 10,
 }: SearchEmailsParams): Promise<SearchEmailsResult> {
@@ -346,7 +354,6 @@ export async function searchEmailsUser({
   const gmail = google.gmail({ version: "v1", auth: oauth2 })
 
   const q = `newer_than:${months}m`
-  let pageToken: string | undefined
   let scannedMessages = 0
   let scannedPages = 0
   const bySender = new Map<string, SenderBucket>()
@@ -354,51 +361,113 @@ export async function searchEmailsUser({
 
   let inFlight = 0
   const run = async <T>(fn: () => Promise<T>) => {
-    while (inFlight >= concurrency) await new Promise((r) => setTimeout(r, 0))
+    while (inFlight >= concurrency) {
+      await new Promise((r) => setTimeout(r, 0))
+    }
     inFlight++
-    try { return await fn() } finally { inFlight-- }
+    try {
+      return await fn()
+    } finally {
+      inFlight--
+    }
   }
 
-  outer:
-  do {
-    const list = await gmail.users.messages.list({ userId: "me", labelIds: labels, q, maxResults: 100, pageToken })
-    scannedPages++
-    pageToken = list.data.nextPageToken || undefined
-    const ids = list.data.messages?.map(m => m.id!).filter(Boolean) ?? []
-    if (!ids.length) break
-    for (const id of ids) {
-      if (scannedMessages >= maxMessagesScan) break outer
-      scannedMessages++
-      await run(async () => {
-        const msg = await gmail.users.messages.get({
-          userId: "me", id, format: "metadata", metadataHeaders: ["From","Subject","Date"],
-        })
-        const headers = msg.data.payload?.headers || []
-        const pick = (name: string) => headers.find(h => (h.name || "").toLowerCase() === name.toLowerCase())?.value || ""
-        const fromRaw = pick("From")
-        const fromEmail = extractEmailOnly(fromRaw)
-        if (!fromEmail) return
-        const subject = pick("Subject") || "(no subject)"
-        const dateStr = pick("Date")
-        const internalDateMs = msg.data.internalDate ? Number(msg.data.internalDate) : undefined
-        const d = dateStr ? new Date(dateStr) : internalDateMs ? new Date(internalDateMs) : new Date()
-        const iso = d.toISOString()
+  for (const labelId of labels) {
+    let pageToken: string | undefined
 
-        let bucket = bySender.get(fromEmail)
-        if (!bucket) {
-          bucket = { fromEmail, displayName: extractDisplayName(fromRaw), subjects: [], latestDate: iso, totalFromCount: 0 }
-          bySender.set(fromEmail, bucket)
-        }
-        bucket.totalFromCount += 1
-        if (!bucket.latestDate || iso > bucket.latestDate) bucket.latestDate = iso
-        if (bucket.subjects.length < perSenderSubjects) {
-          bucket.subjects.push({ id: msg.data.id!, subject, date: iso })
-          bucket.subjects.sort((a, b) => (a.date < b.date ? 1 : -1))
-        }
+    outerPerLabel:
+    do {
+      const list = await gmail.users.messages.list({
+        userId: "me",
+        labelIds: [labelId],
+        q,
+        maxResults: 100,
+        pageToken,
       })
-      if (bySender.size >= targetUniqueSenders) break outer
-    }
-  } while (pageToken)
+      scannedPages++
+      pageToken = list.data.nextPageToken || undefined
+
+      const ids = list.data.messages?.map(m => m.id!).filter(Boolean) ?? []
+      if (!ids.length) break
+
+      for (const id of ids) {
+        if (scannedMessages >= maxMessagesScan) break outerPerLabel
+        scannedMessages++
+
+        await run(async () => {
+          const msg = await gmail.users.messages.get({
+            userId: "me",
+            id,
+            format: "metadata",
+            metadataHeaders: ["From", "To", "Subject", "Date"],
+          })
+
+          const headers = msg.data.payload?.headers || []
+          const pick = (n: string) =>
+            headers.find(h => (h.name || "").toLowerCase() === n.toLowerCase())?.value || ""
+
+          const fromRaw = pick("From")
+          const toRaw   = pick("To")
+          const subj    = pick("Subject") || "(no subject)"
+          const dateStr = pick("Date")
+
+          // contato alvo:
+          // INBOX  -> quem te mandou -> From
+          // SENT   -> pra quem você mandou -> primeiro To
+          const chosenRaw = labelId === "INBOX"
+            ? fromRaw
+            : (toRaw || "").split(",")[0]?.trim()
+
+          const contactEmail = extractEmailOnly(chosenRaw || "") || ""
+          if (!contactEmail) return
+
+          const contactName = labelId === "INBOX"
+            ? extractDisplayName(fromRaw || "")
+            : extractDisplayName(chosenRaw || "")
+
+          const internalDateMs = msg.data.internalDate ? Number(msg.data.internalDate) : undefined
+          const d = dateStr
+            ? new Date(dateStr)
+            : internalDateMs
+              ? new Date(internalDateMs)
+              : new Date()
+          const iso = d.toISOString()
+
+          let bucket = bySender.get(contactEmail)
+          if (!bucket) {
+            bucket = {
+              contactEmail,
+              displayName: contactName,
+              subjects: [],
+              latestDate: iso,
+              totalFromCount: 0,
+              sourceLabels: new Set<string>(),
+            }
+            bySender.set(contactEmail, bucket)
+          }
+
+          // marca origem (INBOX / SENT)
+          bucket.sourceLabels.add(labelId)
+
+          bucket.totalFromCount += 1
+          if (!bucket.latestDate || iso > bucket.latestDate) {
+            bucket.latestDate = iso
+          }
+
+          if (bucket.subjects.length < perSenderSubjects) {
+            bucket.subjects.push({
+              id: msg.data.id || "",
+              subject: subj,
+              date: iso,
+            })
+            bucket.subjects.sort((a, b) => (a.date < b.date ? 1 : -1))
+          }
+        })
+
+        if (bySender.size >= targetUniqueSenders) break outerPerLabel
+      }
+    } while (pageToken)
+  }
 
   const all = Array.from(bySender.values()).sort((a, b) => {
     if (!a.latestDate && !b.latestDate) return 0
@@ -414,13 +483,15 @@ export async function searchEmailsUser({
 
   return {
     items: slice.map(b => ({
-      fromEmail: b.fromEmail,
+      contactEmail: b.contactEmail,
       displayName: b.displayName,
       subjects: b.subjects.slice(0, perSenderSubjects),
       latestDate: b.latestDate,
       totalFromCount: b.totalFromCount,
+      sourceLabels: Array.from(b.sourceLabels), // <-- AQUI
     })),
-    page, limit,
+    page,
+    limit,
     hasNext: end < totalUniqueSenders,
     totalUniqueSenders,
     scanned: { messages: scannedMessages, pages: scannedPages },
@@ -442,9 +513,16 @@ export async function searchEmailsHandler(req: Request, res: Response) {
     const limit = Math.min(Math.max(Number(req.query.limit || 20), 1), 50)
     const per = Math.min(Math.max(Number(req.query.per || 2), 1), 5)
 
+    // labels fixo ["INBOX","SENT"] por enquanto
     const result = await searchEmailsUser({
-      refreshToken, months, page, limit,
-      perSenderSubjects: per, labels: ["INBOX"], maxMessagesScan: 5000, concurrency: 10,
+      refreshToken,
+      months,
+      page,
+      limit,
+      perSenderSubjects: per,
+      labels: ["INBOX", "SENT"],
+      maxMessagesScan: 5000,
+      concurrency: 10,
     })
     res.json(result)
   } catch (e: any) {
@@ -504,7 +582,8 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
       typeof e === "string" ? { email: e, pro: false } : { ...e, pro: !!e?.pro }
     ) || []
     const infoByEmail = new Map<string, { firstname?: string; pro?: boolean }>(
-      normalizedList.filter((e: any) => e?.email)
+      normalizedList
+        .filter((e: any) => e?.email)
         .map((e: any) => [String(e.email).toLowerCase(), { firstname: e.firstname, pro: !!e.pro }])
     )
 
