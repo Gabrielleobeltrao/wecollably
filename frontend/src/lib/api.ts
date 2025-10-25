@@ -381,6 +381,7 @@ export async function uploadBrandImage(id: string, file: File): Promise<Brand> {
   const form = new FormData()
   form.append("image", file)
 
+  // NOTE: aqui usamos API_ORIGIN/brands/:id/image (corrigido)
   const res = await fetch(`${API_ORIGIN}/brands/${id}/image`, {
     method: "POST",
     headers: {
@@ -458,24 +459,27 @@ export type GmailSearchResponse = {
   scanned: { messages: number; pages: number }
 }
 
+// ⬇⬇⬇ ALTERADA: agora aceita labelsMode e manda pro back
 export async function searchEmailsApi(params?: {
   userId?: string
   months?: number
   page?: number
   limit?: number
   per?: number
+  labelsMode?: "all" | "inbox" | "sent"
 }): Promise<GmailSearchResponse> {
   const token = localStorage.getItem("accessToken")
   if (!token) throw new Error("Not authenticated")
 
-  const qs = new URLSearchParams()
-  if (params?.userId) qs.set("userId", params.userId)
-  if (params?.months) qs.set("months", String(params.months))
-  if (params?.page)   qs.set("page",   String(params.page))
-  if (params?.limit)  qs.set("limit",  String(params.limit))
-  if (params?.per)    qs.set("per",    String(params.per))
+  const qsp = new URLSearchParams()
+  if (params?.userId)     qsp.set("userId", params.userId)
+  if (params?.months)     qsp.set("months", String(params.months))
+  if (params?.page)       qsp.set("page",   String(params.page))
+  if (params?.limit)      qsp.set("limit",  String(params.limit))
+  if (params?.per)        qsp.set("per",    String(params.per))
+  if (params?.labelsMode) qsp.set("labelsMode", params.labelsMode)
 
-  const res = await apiFetch(`${BASE_URL}/gmail/search?${qs.toString()}`, {
+  const res = await apiFetch(`${BASE_URL}/gmail/search?${qsp.toString()}`, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",

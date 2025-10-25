@@ -227,9 +227,7 @@ export async function googleUnifiedCallback(req: Request, res: Response) {
       if (!user) return res.redirect(`${FRONT}${returnTo}?gmail=error&reason=user_not_found`)
 
       if (!tokens.refresh_token) {
-        return res
-          .status(400)
-          .redirect(`${FRONT}${returnTo}?gmail=error&reason=no_refresh_token`)
+        return res.status(400).redirect(`${FRONT}${returnTo}?gmail=error&reason=no_refresh_token`)
       }
 
       user.google = { ...(user.google || {}), email: gmailEmail, refreshToken: tokens.refresh_token }
@@ -297,7 +295,7 @@ export async function startGoogleReconnect(req: Request, res: Response) {
   return res.redirect(url)
 }
 
-// ===== Busca unificada (INBOX + SENT) =====
+// ===== Busca unificada INBOX/SENT com opção de filtro =====
 
 type SenderSubject = { id: string; subject: string; date: string }
 
@@ -307,7 +305,7 @@ type SenderBucket = {
   subjects: SenderSubject[]
   latestDate?: string
   totalFromCount: number
-  sourceLabels: Set<string> // <- rastreia se veio de INBOX, SENT, ou ambos
+  sourceLabels: Set<string> // "INBOX" e/ou "SENT"
 }
 
 export type SearchEmailsParams = {
@@ -316,7 +314,7 @@ export type SearchEmailsParams = {
   page?: number
   limit?: number
   perSenderSubjects?: number
-  labels?: string[] // ["INBOX","SENT"]
+  labels?: string[] // ["INBOX"], ["SENT"], ["INBOX","SENT"]
   maxMessagesScan?: number
   concurrency?: number
 }
@@ -399,7 +397,7 @@ export async function searchEmailsUser({
             userId: "me",
             id,
             format: "metadata",
-            metadataHeaders: ["From", "To", "Subject", "Date"],
+            metadataHeaders: ["From","To","Subject","Date"],
           })
 
           const headers = msg.data.payload?.headers || []
@@ -411,9 +409,7 @@ export async function searchEmailsUser({
           const subj    = pick("Subject") || "(no subject)"
           const dateStr = pick("Date")
 
-          // contato alvo:
-          // INBOX  -> quem te mandou -> From
-          // SENT   -> pra quem você mandou -> primeiro To
+          // qual email é "o contato" depende da caixa
           const chosenRaw = labelId === "INBOX"
             ? fromRaw
             : (toRaw || "").split(",")[0]?.trim()
@@ -446,9 +442,7 @@ export async function searchEmailsUser({
             bySender.set(contactEmail, bucket)
           }
 
-          // marca origem (INBOX / SENT)
           bucket.sourceLabels.add(labelId)
-
           bucket.totalFromCount += 1
           if (!bucket.latestDate || iso > bucket.latestDate) {
             bucket.latestDate = iso
@@ -488,7 +482,7 @@ export async function searchEmailsUser({
       subjects: b.subjects.slice(0, perSenderSubjects),
       latestDate: b.latestDate,
       totalFromCount: b.totalFromCount,
-      sourceLabels: Array.from(b.sourceLabels), // <-- AQUI
+      sourceLabels: Array.from(b.sourceLabels),
     })),
     page,
     limit,
@@ -498,6 +492,7 @@ export async function searchEmailsUser({
   }
 }
 
+// agora o handler aceita labelsMode = all | inbox | sent
 export async function searchEmailsHandler(req: Request, res: Response) {
   try {
     const userId = typeof req.query.userId === "string" ? req.query.userId : ""
@@ -506,24 +501,37 @@ export async function searchEmailsHandler(req: Request, res: Response) {
     }
     const user = await User.findById(userId).lean()
     const refreshToken = user?.google?.refreshToken
-    if (!refreshToken) return res.status(400).json({ error: "User not connected to Gmail" })
+    if (!refreshToken) {
+      return res.status(400).json({ error: "User not connected to Gmail" })
+    }
 
     const months = Number(req.query.months || 6)
     const page = Math.max(Number(req.query.page || 1), 1)
     const limit = Math.min(Math.max(Number(req.query.limit || 20), 1), 50)
     const per = Math.min(Math.max(Number(req.query.per || 2), 1), 5)
 
-    // labels fixo ["INBOX","SENT"] por enquanto
+    // labelsMode vem do front: "all" | "inbox" | "sent"
+    const labelsModeRaw = typeof req.query.labelsMode === "string" ? req.query.labelsMode : "all"
+    let labelsToFetch: string[]
+    if (labelsModeRaw === "inbox") {
+      labelsToFetch = ["INBOX"]
+    } else if (labelsModeRaw === "sent") {
+      labelsToFetch = ["SENT"]
+    } else {
+      labelsToFetch = ["INBOX", "SENT"]
+    }
+
     const result = await searchEmailsUser({
       refreshToken,
       months,
       page,
       limit,
       perSenderSubjects: per,
-      labels: ["INBOX", "SENT"],
+      labels: labelsToFetch,
       maxMessagesScan: 5000,
       concurrency: 10,
     })
+
     res.json(result)
   } catch (e: any) {
     console.error(e)
@@ -582,8 +590,7 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
       typeof e === "string" ? { email: e, pro: false } : { ...e, pro: !!e?.pro }
     ) || []
     const infoByEmail = new Map<string, { firstname?: string; pro?: boolean }>(
-      normalizedList
-        .filter((e: any) => e?.email)
+      normalizedList.filter((e: any) => e?.email)
         .map((e: any) => [String(e.email).toLowerCase(), { firstname: e.firstname, pro: !!e.pro }])
     )
 

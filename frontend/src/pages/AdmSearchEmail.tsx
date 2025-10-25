@@ -98,7 +98,7 @@ export default function AdmSearchEmail() {
   const [hasNextSenders, setHasNextSenders] = useState(false)
   const [sendersTotal, setSendersTotal] = useState(0)
 
-  // filtro All / Inbox / Sent
+  // filtro All / Inbox / Sent (isso agora vai na API direto)
   const [filterBox, setFilterBox] = useState<"all" | "inbox" | "sent">("all")
 
   async function handleSearchEmails() {
@@ -116,6 +116,7 @@ export default function AdmSearchEmail() {
         page: pageSenders,
         limit: limitSenders,
         per: 2,
+        labelsMode: filterBox, // <-- manda "all" | "inbox" | "sent"
       })
       setSenders(data.items)
       setHasNextSenders(data.hasNext)
@@ -127,11 +128,15 @@ export default function AdmSearchEmail() {
     }
   }
 
+  // Quando muda a página da direita, refaz busca
   useEffect(() => {
-    if (selectedUserId) void handleSearchEmails()
+    if (selectedUserId) {
+      void handleSearchEmails()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageSenders])
 
+  // Quando troca o usuário: reset lista da direita
   useEffect(() => {
     setPageSenders(1)
     setSenders([])
@@ -140,18 +145,25 @@ export default function AdmSearchEmail() {
     setSendersErr(null)
   }, [selectedUserId])
 
+  // Quando troca o filtro (all/inbox/sent):
+  // - reset pagina pra 1
+  // - limpa lista
+  // - dispara nova busca se já tem user
+  useEffect(() => {
+    setPageSenders(1)
+    setSenders([])
+    setHasNextSenders(false)
+    setSendersTotal(0)
+    setSendersErr(null)
+
+    if (selectedUserId) {
+      void handleSearchEmails()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterBox])
+
   const selectedUserName =
     users.find((u) => u.id === selectedUserId)?.name ?? "—"
-
-  // lista filtrada com base em filterBox
-  const filteredSenders = useMemo(() => {
-    if (filterBox === "all") return senders
-    if (filterBox === "inbox") {
-      return senders.filter((s) => s.sourceLabels?.includes("INBOX"))
-    }
-    // sent
-    return senders.filter((s) => s.sourceLabels?.includes("SENT"))
-  }, [senders, filterBox])
 
   // ================== MODAL: ADD TO BRAND ==================
   const [showAssignModal, setShowAssignModal] = useState(false)
@@ -417,9 +429,7 @@ export default function AdmSearchEmail() {
 
       const file = fileRefCreate.current?.files?.[0]
       if (file) {
-        if (
-          !/^image\/(png|jpe?g|webp|gif)$/.test(file.type)
-        ) {
+        if (!/^image\/(png|jpe?g|webp|gif)$/.test(file.type)) {
           alert("Imagem inválida. Use PNG/JPG/WEBP/GIF.")
         } else {
           setUploadingCreateImg(true)
@@ -434,10 +444,8 @@ export default function AdmSearchEmail() {
       setCreateLoading(false)
       setUploadingCreateImg(false)
     } finally {
-      if (fileRefCreate.current)
-        fileRefCreate.current.value = ""
-      if (previewCreateUrl)
-        URL.revokeObjectURL(previewCreateUrl)
+      if (fileRefCreate.current) fileRefCreate.current.value = ""
+      if (previewCreateUrl) URL.revokeObjectURL(previewCreateUrl)
       setPreviewCreateUrl(null)
     }
   }
@@ -473,7 +481,11 @@ export default function AdmSearchEmail() {
               <div
                 key={u.id}
                 className="mb-[10px] cursor-pointer"
-                onClick={() => setSelectedUserId(u.id)}
+                onClick={() => {
+                  // quando escolhe outro user:
+                  setSelectedUserId(u.id)
+                  // reset também acontece via useEffect(selectedUserId)
+                }}
               >
                 <h3
                   className={`text-base truncate ${
@@ -614,7 +626,7 @@ export default function AdmSearchEmail() {
           )}
 
           {!sendersLoading &&
-            filteredSenders.length === 0 &&
+            senders.length === 0 &&
             !!selectedUserId && (
               <div className="text-gray-500">
                 {senders.length === 0
@@ -629,7 +641,7 @@ export default function AdmSearchEmail() {
             </div>
           )}
 
-          {filteredSenders.map((sender) => (
+          {senders.map((sender) => (
             <div
               key={sender.contactEmail}
               className="flex flex-col min-w-0"
