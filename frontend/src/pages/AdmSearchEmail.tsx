@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, useCallback } from "react"
 import InputText from "../components/InputText"
 import IconButton from "../components/IconButton"
 import Search from "../components/Search"
@@ -98,10 +98,11 @@ export default function AdmSearchEmail() {
   const [hasNextSenders, setHasNextSenders] = useState(false)
   const [sendersTotal, setSendersTotal] = useState(0)
 
-  // filtro All / Inbox / Sent (isso agora vai na API direto)
+  // filtro All / Inbox / Sent
   const [filterBox, setFilterBox] = useState<"all" | "inbox" | "sent">("all")
 
-  async function handleSearchEmails() {
+  // -------- FUNÇÃO DE BUSCA MANUAL (acionada pelo botão e também pela paginação) --------
+  const handleSearchEmails = useCallback(async () => {
     if (!selectedUserId) {
       setSendersErr("Selecione um usuário primeiro.")
       return
@@ -116,7 +117,82 @@ export default function AdmSearchEmail() {
         page: pageSenders,
         limit: limitSenders,
         per: 2,
-        labelsMode: filterBox, // <-- manda "all" | "inbox" | "sent"
+        labelsMode: filterBox,
+      })
+      setSenders(data.items)
+      setHasNextSenders(data.hasNext)
+      setSendersTotal(data.totalUniqueSenders)
+    } catch (e: any) {
+      setSendersErr(e?.message || "Erro ao buscar emails")
+    } finally {
+      setSendersLoading(false)
+    }
+  }, [selectedUserId, pageSenders, limitSenders, filterBox])
+
+  // Quando TROCA o usuário:
+  // - reset lista da direita
+  // - reset página da direita
+  // - NÃO busca automático
+  useEffect(() => {
+    setPageSenders(1)
+    setSenders([])
+    setHasNextSenders(false)
+    setSendersTotal(0)
+    setSendersErr(null)
+  }, [selectedUserId])
+
+  // Quando TROCA o filtro:
+  // - reset página
+  // - limpa resultados
+  // - NÃO busca automático (agora só busca quando clicar no botão)
+  useEffect(() => {
+    setPageSenders(1)
+    setSenders([])
+    setHasNextSenders(false)
+    setSendersTotal(0)
+    setSendersErr(null)
+  }, [filterBox])
+
+  const selectedUserName =
+    users.find((u) => u.id === selectedUserId)?.name ?? "—"
+
+  // paginação da direita (Prev/Next)
+  // agora a gente altera a página E já chama a busca,
+  // porque isso é uma ação explícita do usuário (ele clicou Prev/Next).
+  function goPrevSendersPage() {
+    if (pageSenders <= 1 || sendersLoading) return
+    const nextPage = Math.max(1, pageSenders - 1)
+    setPageSenders(nextPage)
+    // importante: como setState é async, chamamos a busca manualmente
+    // usando o valor que sabemos que será o próximo page.
+    // Então precisamos de uma mini-função que busca usando nextPage.
+    fetchPage(nextPage)
+  }
+
+  function goNextSendersPage() {
+    if (!hasNextSenders || sendersLoading) return
+    const nextPage = pageSenders + 1
+    setPageSenders(nextPage)
+    fetchPage(nextPage)
+  }
+
+  // helper pra paginação que ignora o estado assíncrono
+  async function fetchPage(targetPage: number) {
+    if (!selectedUserId) {
+      setSendersErr("Selecione um usuário primeiro.")
+      return
+    }
+
+    setSendersLoading(true)
+    setSendersErr(null)
+    try {
+      const data: GmailSearchResponse = await searchEmailsApi({
+        userId: selectedUserId,
+        months: 6,
+        page: targetPage,
+        limit: limitSenders,
+        per: 2,
+        labelsMode: filterBox,
       })
       setSenders(data.items)
       setHasNextSenders(data.hasNext)
@@ -127,43 +203,6 @@ export default function AdmSearchEmail() {
       setSendersLoading(false)
     }
   }
-
-  // Quando muda a página da direita, refaz busca
-  useEffect(() => {
-    if (selectedUserId) {
-      void handleSearchEmails()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageSenders])
-
-  // Quando troca o usuário: reset lista da direita
-  useEffect(() => {
-    setPageSenders(1)
-    setSenders([])
-    setHasNextSenders(false)
-    setSendersTotal(0)
-    setSendersErr(null)
-  }, [selectedUserId])
-
-  // Quando troca o filtro (all/inbox/sent):
-  // - reset pagina pra 1
-  // - limpa lista
-  // - dispara nova busca se já tem user
-  useEffect(() => {
-    setPageSenders(1)
-    setSenders([])
-    setHasNextSenders(false)
-    setSendersTotal(0)
-    setSendersErr(null)
-
-    if (selectedUserId) {
-      void handleSearchEmails()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterBox])
-
-  const selectedUserName =
-    users.find((u) => u.id === selectedUserId)?.name ?? "—"
 
   // ================== MODAL: ADD TO BRAND ==================
   const [showAssignModal, setShowAssignModal] = useState(false)
@@ -394,9 +433,7 @@ export default function AdmSearchEmail() {
     if (!t0 || !t1) return "Informe exatamente 2 tags."
     for (const { email } of b.emailList) {
       if (!email.trim()) return "Há e-mails vazios na lista."
-      if (
-        !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())
-      ) {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
         return `E-mail inválido: ${email}`
       }
     }
@@ -450,7 +487,6 @@ export default function AdmSearchEmail() {
     }
   }
 
-  // ================== UI ==================
   return (
     <main className="flex w-full h-full">
       {/* COLUNA ESQUERDA */}
@@ -482,9 +518,8 @@ export default function AdmSearchEmail() {
                 key={u.id}
                 className="mb-[10px] cursor-pointer"
                 onClick={() => {
-                  // quando escolhe outro user:
+                  // usuário mudou => limpa resultados da direita
                   setSelectedUserId(u.id)
-                  // reset também acontece via useEffect(selectedUserId)
                 }}
               >
                 <h3
@@ -630,7 +665,7 @@ export default function AdmSearchEmail() {
             !!selectedUserId && (
               <div className="text-gray-500">
                 {senders.length === 0
-                  ? "Click “Search emails” to load."
+                  ? "Selecione o filtro e clique em “Search emails”."
                   : "Nenhum resultado com esse filtro."}
               </div>
             )}
@@ -717,9 +752,7 @@ export default function AdmSearchEmail() {
               <button
                 className="rounded border px-4 py-2 disabled:opacity-50"
                 disabled={pageSenders <= 1 || sendersLoading}
-                onClick={() =>
-                  setPageSenders((p) => Math.max(1, p - 1))
-                }
+                onClick={goPrevSendersPage}
               >
                 ← Prev
               </button>
@@ -734,9 +767,7 @@ export default function AdmSearchEmail() {
               <button
                 className="rounded border px-4 py-2 disabled:opacity-50"
                 disabled={!hasNextSenders || sendersLoading}
-                onClick={() =>
-                  setPageSenders((p) => p + 1)
-                }
+                onClick={goNextSendersPage}
               >
                 Next →
               </button>
@@ -1165,18 +1196,18 @@ export default function AdmSearchEmail() {
                   Cancel
                 </button>
 
-                <button
-                  className="bg-black min-h-[44px] rounded-full text-white text-sm font-bold px-6 hover:bg-opacity-80 transition disabled:opacity-50"
-                  disabled={
-                    createLoading ||
-                    uploadingCreateImg
-                  }
-                  onClick={handleCreateBrand}
-                >
-                  {createLoading
-                    ? "Creating…"
-                    : "Create Brand"}
-                </button>
+                  <button
+                    className="bg-black min-h-[44px] rounded-full text-white text-sm font-bold px-6 hover:bg-opacity-80 transition disabled:opacity-50"
+                    disabled={
+                      createLoading ||
+                      uploadingCreateImg
+                    }
+                    onClick={handleCreateBrand}
+                  >
+                    {createLoading
+                      ? "Creating…"
+                      : "Create Brand"}
+                  </button>
               </div>
             </div>
           </div>
