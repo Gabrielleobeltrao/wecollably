@@ -381,13 +381,21 @@ export async function uploadBrandImage(id: string, file: File): Promise<Brand> {
   const form = new FormData()
   form.append("image", file)
 
-  const res = await apiFetch(`${BASE_URL}/brands/${id}`, {
+  const res = await fetch(`${API_ORIGIN}/brands/${id}/image`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      // NÃO colocar Content-Type aqui
+    },
     body: form,
   })
+
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to upload image")
+
+  if (!res.ok) {
+    throw new Error(data?.error || `Failed to upload image (${res.status})`)
+  }
+
   return data as Brand
 }
 
