@@ -62,9 +62,6 @@ app.use("/auth/login", loginLimiter)
 app.use("/auth/forgot", forgotLimiter)
 app.use("/auth/reset", resetLimiter)
 
-// Static (ephemeral)
-app.use("/uploads", express.static(path.join(process.cwd(), "uploads")))
-
 // Rotas
 app.use("/auth", authRoutes)
 app.use("/user", userRoutes)

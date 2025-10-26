@@ -1,24 +1,15 @@
 import { Request, Response } from "express"
 import { Brand } from "../models/brand.js"
 import multer from "multer"
-import path from "path"
-import fs from "fs"
 
-// garante a pasta uploads/brands
-const uploadDir = path.join(process.cwd(), "uploads", "brands")
-fs.mkdirSync(uploadDir, { recursive: true })
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadDir),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || "")
-    cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`)
-  },
-})
-
+// ============================
+// UPLOAD MIDDLEWARE (MEMÓRIA)
+// ============================
+// agora não salvamos mais no filesystem da Render.
+// o arquivo fica em req.file.buffer e vai pro Mongo.
 export const uploadBrandImageMiddleware = multer({
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
   fileFilter: (_req, file, cb) => {
     const ok = /image\/(png|jpe?g|webp|gif)/.test(file.mimetype)
     if (ok) cb(null, true)
@@ -26,30 +17,13 @@ export const uploadBrandImageMiddleware = multer({
   },
 }).single("image")
 
-export async function uploadBrandImage(req: Request, res: Response) {
-  try {
-    const id = req.params.id
-    if (!req.file) return res.status(400).json({ error: "No image uploaded" })
-
-    const rel = `/uploads/brands/${req.file.filename}`
-
-    const updated = await Brand.findByIdAndUpdate(
-      id,
-      { $set: { imageUrl: rel } },
-      { new: true, runValidators: true }
-    ).lean()
-
-    if (!updated) return res.status(404).json({ error: "Brand not found" })
-    return res.json(updated)
-  } catch (e: any) {
-    return res.status(400).json({ error: e?.message || "Failed to upload image" })
-  }
-}
-
-// utils
+// ============================
+// HELPERS
+// ============================
 function escapeRegExp(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
+
 type IncomingEmail = string | { email: string; firstname?: string; pro?: boolean }
 
 function normalizeEmailList(input?: IncomingEmail[]) {
@@ -69,7 +43,21 @@ function normalizeEmailList(input?: IncomingEmail[]) {
   return norm
 }
 
+// helper pra montar o objeto de resposta de uma Brand
+// incluindo imageUrl calculado
+function serializeBrand(doc: any) {
+  if (!doc) return doc
+  return {
+    ...doc,
+    imageUrl: doc.imageData
+      ? `/brands/${doc._id.toString()}/image/file`
+      : undefined,
+  }
+}
+
+// ============================
 // GET /brands
+// ============================
 export async function listBrands(req: Request, res: Response) {
   try {
     const {
@@ -86,24 +74,38 @@ export async function listBrands(req: Request, res: Response) {
 
     const filter: any = {}
 
+    // busca textual
     if (q && q.trim()) {
       const term = q.trim().toLowerCase()
       const rxPrefix   = new RegExp("^" + escapeRegExp(term))
       const rxContains = new RegExp(escapeRegExp(term), "i")
-      filter.$or = [{ nameLower: rxPrefix }, { description: { $regex: rxContains } }]
+      filter.$or = [
+        { nameLower: rxPrefix },
+        { description: { $regex: rxContains } },
+      ]
     }
 
-    const tags = tagsParam?.split(",").map(s => s.trim()).filter(Boolean)
+    // filtro de tags
+    const tags = tagsParam
+      ?.split(",")
+      .map(s => s.trim())
+      .filter(Boolean)
     const mode = tagsMode === "all" ? "all" : "any"
     if (tags?.length) {
-      filter.tags = mode === "all" ? { $all: tags } : { $in: tags }
+      filter.tags = mode === "all"
+        ? { $all: tags }
+        : { $in: tags }
     }
 
+    // filtro por email dentro de emailList
     if (emailFilter && emailFilter.trim()) {
-      filter["emailList.email"] = { $regex: emailFilter.trim(), $options: "i" }
+      filter["emailList.email"] = {
+        $regex: emailFilter.trim(),
+        $options: "i",
+      }
     }
 
-    const [data, total] = await Promise.all([
+    const [rawData, total] = await Promise.all([
       Brand.find(filter)
         .sort({ createdAt: -1 })
         .skip((pageNum - 1) * limitNum)
@@ -111,6 +113,9 @@ export async function listBrands(req: Request, res: Response) {
         .lean(),
       Brand.countDocuments(filter),
     ])
+
+    // injeta imageUrl calculada
+    const data = rawData.map(serializeBrand)
 
     return res.json({
       data,
@@ -124,18 +129,25 @@ export async function listBrands(req: Request, res: Response) {
   }
 }
 
+// ============================
 // GET /brands/:id
+// ============================
 export async function getBrand(req: Request, res: Response) {
   try {
     const brand = await Brand.findById(req.params.id).lean()
-    if (!brand) return res.status(404).json({ error: "Brand not found" })
-    return res.json(brand)
+    if (!brand) {
+      return res.status(404).json({ error: "Brand not found" })
+    }
+
+    return res.json(serializeBrand(brand))
   } catch {
     return res.status(400).json({ error: "Invalid id" })
   }
 }
 
+// ============================
 // POST /brands (Admin)
+// ============================
 export async function createBrand(req: Request, res: Response) {
   try {
     const { name, description, tags, emailList } = req.body as {
@@ -147,10 +159,12 @@ export async function createBrand(req: Request, res: Response) {
 
     if (!name || !description || !Array.isArray(tags) || tags.length !== 2) {
       return res.status(400).json({
-        error: "Invalid payload: name, description and exactly 2 tags are required",
+        error:
+          "Invalid payload: name, description and exactly 2 tags are required",
       })
     }
 
+    // normaliza lista de emails
     let emails: { email: string; firstname?: string; pro?: boolean }[] = []
     try {
       emails = normalizeEmailList(emailList)
@@ -158,20 +172,24 @@ export async function createBrand(req: Request, res: Response) {
       return res.status(400).json({ error: e?.message || "Invalid email list" })
     }
 
-    const created = await Brand.create({
+    const createdDoc = await Brand.create({
       name: name.trim(),
       description: description.trim(),
       tags: tags.map(t => t.trim()),
       emailList: emails,
     })
 
-    return res.status(201).json(created)
+    const created = createdDoc.toObject()
+
+    return res.status(201).json(serializeBrand(created))
   } catch {
     return res.status(500).json({ error: "Failed to create brand" })
   }
 }
 
+// ============================
 // PUT /brands/:id (Admin)
+// ============================
 export async function updateBrand(req: Request, res: Response) {
   try {
     const { name, description, tags, emailList } = req.body as {
@@ -182,12 +200,15 @@ export async function updateBrand(req: Request, res: Response) {
     }
 
     const update: any = {}
+
     if (name) update.name = name.trim()
     if (description) update.description = description.trim()
 
     if (tags) {
       if (!Array.isArray(tags) || tags.length !== 2) {
-        return res.status(400).json({ error: "tags must contain exactly 2 items" })
+        return res
+          .status(400)
+          .json({ error: "tags must contain exactly 2 items" })
       }
       update.tags = tags.map(t => t.trim())
     }
@@ -196,7 +217,9 @@ export async function updateBrand(req: Request, res: Response) {
       try {
         update.emailList = normalizeEmailList(emailList)
       } catch (e: any) {
-        return res.status(400).json({ error: e?.message || "Invalid email list" })
+        return res
+          .status(400)
+          .json({ error: e?.message || "Invalid email list" })
       }
     }
 
@@ -206,29 +229,41 @@ export async function updateBrand(req: Request, res: Response) {
       { new: true, runValidators: true }
     ).lean()
 
-    if (!updated) return res.status(404).json({ error: "Brand not found" })
-    return res.json(updated)
+    if (!updated) {
+      return res.status(404).json({ error: "Brand not found" })
+    }
+
+    return res.json(serializeBrand(updated))
   } catch {
     return res.status(400).json({ error: "Invalid id" })
   }
 }
 
+// ============================
 // DELETE /brands/:id (Admin)
+// ============================
 export async function deleteBrand(req: Request, res: Response) {
   try {
     const removed = await Brand.findByIdAndDelete(req.params.id).lean()
-  if (!removed) return res.status(404).json({ error: "Brand not found" })
+    if (!removed) {
+      return res.status(404).json({ error: "Brand not found" })
+    }
     return res.json({ ok: true })
   } catch {
     return res.status(400).json({ error: "Invalid id" })
   }
 }
 
-// Tags agregadas
+// ============================
+// GET /brands/tags
+// ============================
 export async function listBrandTagsCounts(req: Request, res: Response) {
   try {
     const { q, email: emailFilter, top } = req.query as Record<string, string>
-    const limitTop = Math.min(Math.max(parseInt(top || "0", 10) || 0, 0), 500)
+    const limitTop = Math.min(
+      Math.max(parseInt(top || "0", 10) || 0, 0),
+      500
+    )
 
     const match: any = {}
 
@@ -236,11 +271,17 @@ export async function listBrandTagsCounts(req: Request, res: Response) {
       const term = q.trim().toLowerCase()
       const rxPrefix   = new RegExp("^" + escapeRegExp(term))
       const rxContains = new RegExp(escapeRegExp(term), "i")
-      match.$or = [{ nameLower: rxPrefix }, { description: { $regex: rxContains } }]
+      match.$or = [
+        { nameLower: rxPrefix },
+        { description: { $regex: rxContains } },
+      ]
     }
 
     if (emailFilter && emailFilter.trim()) {
-      match["emailList.email"] = { $regex: emailFilter.trim(), $options: "i" }
+      match["emailList.email"] = {
+        $regex: emailFilter.trim(),
+        $options: "i",
+      }
     }
 
     const pipeline: any[] = [
@@ -250,11 +291,77 @@ export async function listBrandTagsCounts(req: Request, res: Response) {
       { $project: { _id: 0, id: "$_id", amount: 1 } },
       { $sort: { amount: -1, id: 1 } },
     ]
-    if (limitTop > 0) pipeline.push({ $limit: limitTop })
+    if (limitTop > 0) {
+      pipeline.push({ $limit: limitTop })
+    }
 
     const data = await Brand.aggregate(pipeline)
-    return res.json({ data, totalDistinct: data.length })
+    return res.json({
+      data,
+      totalDistinct: data.length,
+    })
   } catch {
     return res.status(500).json({ error: "Failed to get brand tags" })
+  }
+}
+
+// ============================
+// POST /brands/:id/image (Admin)
+// ============================
+// salva a imagem no Mongo (imageData / imageMime)
+export async function uploadBrandImage(req: Request, res: Response) {
+  try {
+    const id = req.params.id
+    const file = req.file
+
+    if (!file) {
+      return res.status(400).json({ error: "No image uploaded" })
+    }
+
+    const updated = await Brand.findByIdAndUpdate(
+      id,
+      {
+        $set: {
+          imageData: file.buffer,
+          imageMime: file.mimetype,
+        },
+      },
+      { new: true, runValidators: true }
+    ).lean()
+
+    if (!updated) {
+      return res.status(404).json({ error: "Brand not found" })
+    }
+
+    return res.json(serializeBrand(updated))
+  } catch (e: any) {
+    return res.status(400).json({
+      error: e?.message || "Failed to upload image",
+    })
+  }
+}
+
+// ============================
+// GET /brands/:id/image/file
+// ============================
+// rota pública para servir o binário direto do Mongo
+export async function getBrandImageFile(req: Request, res: Response) {
+  try {
+    const id = req.params.id
+    const brand = await Brand.findById(id).lean()
+
+    if (!brand || !brand.imageData) {
+      return res.status(404).send("No image")
+    }
+
+    res.setHeader(
+      "Content-Type",
+      brand.imageMime || "application/octet-stream"
+    )
+    res.setHeader("Cache-Control", "public, max-age=86400") // cache 1 dia
+
+    return res.send(brand.imageData)
+  } catch {
+    return res.status(400).send("Invalid id")
   }
 }

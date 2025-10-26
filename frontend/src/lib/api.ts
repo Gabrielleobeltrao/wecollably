@@ -373,7 +373,7 @@ export async function deleteBrand(id: string): Promise<{ ok: true }> {
   return data as { ok: true }
 }
 
-// POST /brands/:id/image (Admin)
+// POST /brands/:id (Admin)
 export async function uploadBrandImage(id: string, file: File): Promise<Brand> {
   const token = localStorage.getItem("accessToken")
   if (!token) throw new Error("Not authenticated")
@@ -381,22 +381,17 @@ export async function uploadBrandImage(id: string, file: File): Promise<Brand> {
   const form = new FormData()
   form.append("image", file)
 
-  // NOTE: aqui usamos API_ORIGIN/brands/:id/image (corrigido)
-  const res = await fetch(`${API_ORIGIN}/brands/${id}/image`, {
+  const res = await apiFetch(`${BASE_URL}/brands/${id}/image`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
-      // NÃO colocar Content-Type aqui
+      // NÃO põe Content-Type manualmente aqui, deixa o browser setar boundary do multipart
     },
     body: form,
   })
 
   const data = await res.json().catch(() => ({}))
-
-  if (!res.ok) {
-    throw new Error(data?.error || `Failed to upload image (${res.status})`)
-  }
-
+  if (!res.ok) throw new Error(data?.error || "Failed to upload image")
   return data as Brand
 }
 

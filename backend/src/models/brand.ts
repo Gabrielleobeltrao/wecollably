@@ -2,7 +2,7 @@ import mongoose, { Schema, Document } from "mongoose"
 
 export interface BrandEmail {
   email: string
-  firstname?: string   // opcional
+  firstname?: string
   pro?: boolean
 }
 
@@ -10,9 +10,15 @@ export interface BrandDocument extends Document {
   name: string
   nameLower: string
   description: string
-  tags: string[]        // exatamente 2 tags
-  emailList: BrandEmail[]  // 1..N emails com opcional firstname
+  tags: string[]
+  emailList: BrandEmail[]
+
+  // campo que você já tinha (mas agora vai ser calculado antes de mandar pro front)
   imageUrl?: string
+
+  // NOVOS CAMPOS → imagem crua dentro do Mongo
+  imageData?: Buffer
+  imageMime?: string
 }
 
 const emailSchema = new Schema<BrandEmail>({
@@ -21,20 +27,33 @@ const emailSchema = new Schema<BrandEmail>({
   pro: { type: Boolean, required: false, default: false },
 })
 
-const brandSchema = new Schema<BrandDocument>({
-  name: { type: String, required: true, trim: true },
-  nameLower: { type: String, index: true },
-  description: { type: String, required: true },
-  tags: { type: [String], validate: (v: string[]) => v.length === 2 },
-  emailList: { type: [emailSchema], default: [] },
-  imageUrl: { type: String },
-}, { timestamps: true, collection: "brands" })
+const brandSchema = new Schema<BrandDocument>(
+  {
+    name: { type: String, required: true, trim: true },
+    nameLower: { type: String, index: true },
+    description: { type: String, required: true },
+    tags: { type: [String], validate: (v: string[]) => v.length === 2 },
+    emailList: { type: [emailSchema], default: [] },
+
+    // você pode manter imageUrl no schema (string)
+    // MAS AGORA ele vai ser uma URL virtual calculada no controller, não um caminho físico em disco
+    imageUrl: { type: String },
+
+    // <- AQUI É O PULO DO GATO
+    imageData: { type: Buffer },      // binário da imagem
+    imageMime: { type: String },      // ex: "image/webp", "image/png"
+  },
+  {
+    timestamps: true,
+    collection: "brands",
+  }
+)
 
 // índices
 brandSchema.index({ name: "text", description: "text" })
 brandSchema.index({ tags: 1 })
 
-// normaliza antes de salvar/atualizar
+// normalização
 brandSchema.pre("save", function (next) {
   // @ts-ignore
   this.nameLower = this.name?.toLowerCase()
