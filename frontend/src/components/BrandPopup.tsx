@@ -196,7 +196,15 @@ export default function BrandPopup({
             {/* Imagem */}
             <div className="w-full h-[250px] bg-gray-600 rounded-t-[30px] shrink-0 overflow-hidden">
               {brand.imageUrl ? (
-                <img src={toPublicUrl(brand.imageUrl)} alt={brand.name} className="w-full h-full object-cover" />
+                <img
+                  src={toPublicUrl(
+                    brand.imageUrl
+                      ? `${brand.imageUrl}?t=${Date.now()}`
+                      : ""
+                  )}
+                  alt={brand.name}
+                  className="w-full h-full object-cover"
+                />
               ) : null}
             </div>
 

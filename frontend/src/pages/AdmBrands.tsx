@@ -379,17 +379,21 @@ export default function AdmBrands() {
               <h2 className="text-base font-bold">Brand image</h2>
               <div className="flex items-start gap-4">
                 <div className="w-[240px] h-[140px] bg-gray-200 rounded-xl overflow-hidden">
-                  {previewUrl ? (
-                    <img src={previewUrl} alt="preview" className="w-full h-full object-cover" />
-                  ) : selectedBrand.imageUrl ? (
-                    <img
-                      src={toPublicUrl(selectedBrand.imageUrl)}
-                      alt="brand"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full bg-gray-300" />
-                  )}
+                {previewUrl ? (
+                  <img src={previewUrl} alt="preview" className="w-full h-full object-cover" />
+                ) : selectedBrand.imageUrl ? (
+                  <img
+                    src={toPublicUrl(
+                      selectedBrand.imageUrl
+                        ? `${selectedBrand.imageUrl}?t=${selectedBrand._id || ""}-${Date.now()}`
+                        : ""
+                    )}
+                    alt="brand"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gray-300" />
+                )}
                 </div>
                 <div className="flex flex-col gap-2">
                   <input

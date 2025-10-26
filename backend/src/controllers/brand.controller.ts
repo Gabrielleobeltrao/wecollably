@@ -311,32 +311,33 @@ export async function listBrandTagsCounts(req: Request, res: Response) {
 // salva a imagem no Mongo (imageData / imageMime)
 export async function uploadBrandImage(req: Request, res: Response) {
   try {
-    const id = req.params.id
+    const { id } = req.params
     const file = req.file
 
     if (!file) {
       return res.status(400).json({ error: "No image uploaded" })
     }
 
-    const updated = await Brand.findByIdAndUpdate(
+    const updatedBrand = await Brand.findByIdAndUpdate(
       id,
       {
-        $set: {
-          imageData: file.buffer,
-          imageMime: file.mimetype,
-        },
+        imageData: file.buffer,
+        imageMime: file.mimetype,
+        updatedAt: new Date(),
       },
       { new: true, runValidators: true }
     ).lean()
 
-    if (!updated) {
+    if (!updatedBrand) {
       return res.status(404).json({ error: "Brand not found" })
     }
 
-    return res.json(serializeBrand(updated))
-  } catch (e: any) {
+    // muito importante: garantir que serializeBrand gere uma imageUrl estável
+    // tipo `/brands/:id/image`
+    return res.json(serializeBrand(updatedBrand))
+  } catch (err: any) {
     return res.status(400).json({
-      error: e?.message || "Failed to upload image",
+      error: err?.message || "Failed to upload image",
     })
   }
 }
