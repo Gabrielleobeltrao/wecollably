@@ -13,7 +13,11 @@ export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
       <div className="w-full h-[160px] bg-[#4b5563] rounded-t-[30px] overflow-hidden shrink-0">
         {brand.imageUrl ? (
           <img
-            src={toPublicUrl(brand.imageUrl)}
+            src={toPublicUrl(
+              brand.imageUrl
+                ? `${brand.imageUrl}?t=${Date.now()}`
+                : ""
+            )}
             alt={brand.name}
             className="w-full h-full object-cover"
           />
