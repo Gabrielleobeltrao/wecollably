@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { createProCheckoutSession } from "../lib/api"
+import Portal from "./Portal"
 
 type Props = {
   open: boolean
@@ -39,8 +40,9 @@ export default function UpgradePlan({
   }
 
   return (
+    <Portal>
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/50 p-4"
       onClick={onClose}
     >
       <div
@@ -87,5 +89,6 @@ export default function UpgradePlan({
         </div>
       </div>
     </div>
+    </Portal>
   )
 }

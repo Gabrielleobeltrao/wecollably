@@ -22,11 +22,32 @@ type User = {
   email?: string
   country?: string
   city?: string
+  role?: string
+  plan?: string
+  monthEmailsSent?: number
+  emailsPerMonthLimit?: number
+  followupSettings?: {
+    enabled?: boolean
+    delayDays?: number
+    maxCount?: number
+    monthlyLimit?: number | null
+  }
+  followupTemplates?: { body: string }[]
 }
+
+// 🔥 campos que realmente aparecem nos <InputText /> do form de "Personal Information"
+type EditableUserField =
+  | "firstName"
+  | "lastName"
+  | "birthday"
+  | "phone"
+  | "email"
+  | "country"
+  | "city"
 
 type PersonalInfoItem = {
   id: string
-  field: keyof User
+  field: EditableUserField
   type?: string
   className?: string
   mask?: string
@@ -84,6 +105,7 @@ export default function InfluencerProfile() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profileMenu])
 
+  // agora field é EditableUserField, então TS sabe que são só strings
   const personalInformations: PersonalInfoItem[] = [
     { id: "First Name", field: "firstName" },
     { id: "Last Name", field: "lastName" },
@@ -94,7 +116,7 @@ export default function InfluencerProfile() {
     { id: "City", field: "city" },
   ]
 
-  function handleChange(field: keyof User, value: string) {
+  function handleChange(field: EditableUserField, value: string) {
     setForm((prev) => ({ ...prev, [field]: value }))
   }
 
@@ -121,7 +143,7 @@ export default function InfluencerProfile() {
     navigate("/login", { replace: true })
   }
 
-  // ===== Follow-up (campo único + Tiptap) =====
+  // ===== Follow-up =====
   const [fuEnabled, setFuEnabled] = useState<boolean>(!!user?.followupSettings?.enabled)
   const [fuDelayDays, setFuDelayDays] = useState<number>(user?.followupSettings?.delayDays ?? 15)
   const [fuMaxCount, setFuMaxCount] = useState<number>(user?.followupSettings?.maxCount ?? 0)
@@ -172,22 +194,32 @@ export default function InfluencerProfile() {
 
   // ===== Render =====
   return (
-    <main className="flex flex-col lg:flex-row h-screen">
+    <main className="flex flex-col lg:flex-row lg:h-screen">
       <section
-        className="flex flex-col bg-[#e6e8ec] h-fit lg:h-full lg:min-w-[350px] my-10 mr-4 lg:mr-10 rounded-[30px]"
-        style={{ height: "calc(100vh - 80px)" }}
+        className="
+          flex flex-col bg-[#e6e8ec]
+          h-fit lg:h-full lg:min-w-[350px]
+          my-10 mr-4 lg:mr-10
+          rounded-[30px]
+        "
       >
         <h1 className="text-xl text-[#2f2b54] font-bold self-center mt-10">
           {user?.firstName} {user?.lastName}
         </h1>
         <h2 className="text-base text-[#64748b] self-center mt-5">{user?.role}</h2>
-        <h2 className="text-base text-[#2f2b54] self-center font-bold mt-5 mb-10">{user?.plan}</h2>
+        <h2 className="text-base text-[#2f2b54] self-center font-bold mt-5 mb-10">
+          {user?.plan}
+        </h2>
+
         <div className="flex flex-col gap-[15px] w-full lg:mt-[75px] mb-5 px-10 py-[15px]">
           <IconButton
             icon={
               <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
                 <g fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <path strokeLinejoin="round" d="M4 18a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+                  <path
+                    strokeLinejoin="round"
+                    d="M4 18a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"
+                  />
                   <circle cx="12" cy="7" r="3" />
                 </g>
               </svg>
@@ -241,12 +273,14 @@ export default function InfluencerProfile() {
           {err && <p className="text-red-500 text-center">{err}</p>}
           {msg && <p className="text-green-600 text-center">{msg}</p>}
 
-          {/* ======================= PERSONAL INFO ======================= */}
           {profileMenu === "Personal Information" && (
             <div className="flex flex-col gap-5">
               <h2 className="text-xl text-[#2f2b54] font-bold">Personal Information</h2>
 
-              <form onSubmit={handleSubmit} className="flex flex-col lg:grid lg:grid-cols-2 gap-[20px]">
+              <form
+                onSubmit={handleSubmit}
+                className="flex flex-col lg:grid lg:grid-cols-2 gap-[20px]"
+              >
                 {personalInformations.map((item) => (
                   <InputText
                     key={item.id}
@@ -268,7 +302,12 @@ export default function InfluencerProfile() {
 
               <IconButton
                 icon={
-                  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="24"
+                    height="24"
+                    viewBox="0 0 24 24"
+                  >
                     <path
                       fill="currentColor"
                       d="M5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h6q.425 0 .713.288T12 4t-.288.713T11 5H5v14h6q.425 0 .713.288T12 20t-.288.713T11 21zm12.175-8H10q-.425 0-.712-.288T9 12t.288-.712T10 11h7.175L15.3 9.125q-.275-.275-.275-.675t.275-.7t.7-.313t.725.288L20.3 11.3q.3.3.3.7t-.3.7l-3.575 3.575q-.3.3-.712.288t-.713-.313q-.275-.3-.262-.712t.287-.688z"
@@ -282,7 +321,6 @@ export default function InfluencerProfile() {
             </div>
           )}
 
-          {/* ======================= FOLLOW-UPS ======================= */}
           {profileMenu === "Follow-ups" && (
             <div className="flex flex-col gap-5 max-h-full overflow-y-auto pr-2">
               <div>
@@ -305,7 +343,6 @@ export default function InfluencerProfile() {
                 </h3>
               </div>
 
-              {/* Settings */}
               <div>
                 <label className="flex items-center gap-3 cursor-pointer mb-4">
                   <div className="relative">
@@ -355,7 +392,6 @@ export default function InfluencerProfile() {
                 </div>
               </div>
 
-              {/* Mensagem padrão única (Tiptap) */}
               <div className="mt-5">
                 <h3 className="font-bold text-[#2f2b54] mb-3 ">Follow-up Message</h3>
                 <p className="text-sm text-gray-600 mb-3">
@@ -371,7 +407,6 @@ export default function InfluencerProfile() {
             </div>
           )}
 
-          {/* ======================= BILLING & PAYMENTS ======================= */}
           {profileMenu === "Billing & Payments" && (
             <div className="flex flex-col gap-5">
               <div className="flex items-center">
@@ -401,32 +436,43 @@ export default function InfluencerProfile() {
                 )}
               </div>
 
-              {/* Status / Avisos */}
-              {billingLoading && <div className="text-sm text-[#64748b]">Loading billing info…</div>}
+              {billingLoading && (
+                <div className="text-sm text-[#64748b]">Loading billing info…</div>
+              )}
 
               {!billingLoading && billing && (
                 <>
-                  {/* Cards de info */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                     <div className="p-4 rounded-[20px] border bg-white">
                       <div className="text-[#64748b] text-sm">Plan</div>
-                      <div className="text-[#2f2b54] font-semibold text-base capitalize">{billing.plan}</div>
-                      <div className="text-xs mt-1 opacity-70">Status: {billing.status ?? "—"}</div>
+                      <div className="text-[#2f2b54] font-semibold text-base capitalize">
+                        {billing.plan}
+                      </div>
+                      <div className="text-xs mt-1 opacity-70">
+                        Status: {billing.status ?? "—"}
+                      </div>
                     </div>
+
                     <div className="p-4 rounded-[20px] border bg-white">
                       <div className="text-[#64748b] text-sm">Paid through</div>
-                      <div className="text-[#2f2b54] font-semibold text-base">{fmtDate(billing.paidThrough)}</div>
+                      <div className="text-[#2f2b54] font-semibold text-base">
+                        {fmtDate(billing.paidThrough)}
+                      </div>
                     </div>
+
                     <div className="p-4 rounded-[20px] border bg-white">
                       <div className="text-[#64748b] text-sm">Next charge</div>
-                      <div className="text-[#2f2b54] font-semibold text-base">{fmtDate(billing.nextChargeAt)}</div>
+                      <div className="text-[#2f2b54] font-semibold text-base">
+                        {fmtDate(billing.nextChargeAt)}
+                      </div>
                       {billing.cancelAtPeriodEnd && (
-                        <div className="text-xs mt-1 text-[#2f2b54]">Will cancel at period end</div>
+                        <div className="text-xs mt-1 text-[#2f2b54]">
+                          Will cancel at period end
+                        </div>
                       )}
                     </div>
                   </div>
 
-                  {/* Ações */}
                   {!billingLoading && !!billing && (
                     <div className="flex flex-wrap items-center gap-3 mt-2 justify-between">
                       {billing.plan === "free" && (

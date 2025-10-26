@@ -4,6 +4,7 @@ import InputText from "./InputText"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 import { sendBrandEmails, toPublicUrl } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
+import Portal from "./Portal"
 
 type Template = {
   id: string
@@ -173,7 +174,8 @@ export default function BrandPopup({
   }  
 
   return (
-    <section className="fixed inset-0 z-50 bg-black bg-opacity-30 w-full h-full">
+    <Portal>
+    <section className="fixed inset-0 z-[1000] bg-black bg-opacity-30 w-full h-full">
       <div onClick={onDismissAll} className="flex flex-col lg:flex-row justify-end gap-4 w-full h-full p-[30px]">
 
         {/* COLUNA DETALHES */}
@@ -348,5 +350,6 @@ export default function BrandPopup({
         ctaLabel="Upgrade to Pro"
       />
     </section>
+    </Portal>
   )
 }

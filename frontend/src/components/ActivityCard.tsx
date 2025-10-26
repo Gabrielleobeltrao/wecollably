@@ -13,35 +13,85 @@ function relTime(iso: string) {
     [12, "month"],
     [Infinity, "year"],
   ]
-  let v = diff, unit: Intl.RelativeTimeFormatUnit = "second"
-  for (const [step, u] of steps) { if (Math.abs(v) < step) { unit = u; break } v /= step }
+  let v = diff
+  let unit: Intl.RelativeTimeFormatUnit = "second"
+  for (const [step, u] of steps) {
+    if (Math.abs(v) < step) {
+      unit = u
+      break
+    }
+    v /= step
+  }
   return rtf.format(-Math.round(v), unit)
 }
 
 function TypeIcon({ type }: { type: ActivityItem["type"] }) {
-  const base = "w-4 h-4"
+  const base = "w-4 h-4 flex-shrink-0"
   switch (type) {
     case "sent":
-      return (<svg viewBox="0 0 24 24" className={base} fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/>
-      </svg>)
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          className={base}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d="M4 6h16v12H4z" />
+          <path d="m4 7 8 6 8-6" />
+        </svg>
+      )
     case "followup":
-      return (<svg viewBox="0 0 24 24" className={base} fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M13 3 4 14h7l-1 7 9-11h-7l1-7Z"/>
-      </svg>)
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          className={base}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d="M13 3 4 14h7l-1 7 9-11h-7l1-7Z" />
+        </svg>
+      )
     case "opened":
-      return (<svg viewBox="0 0 24 24" className={base} fill="none" stroke="currentColor" strokeWidth="2">
-        <circle cx="12" cy="12" r="3" /><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/>
-      </svg>)
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          className={base}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <circle cx="12" cy="12" r="3" />
+          <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z" />
+        </svg>
+      )
     case "replied":
-      return (<svg viewBox="0 0 24 24" className={base} fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M21 15a4 4 0 0 1-4 4H7l-4 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/>
-      </svg>)
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          className={base}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d="M21 15a4 4 0 0 1-4 4H7l-4 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
+        </svg>
+      )
     case "failed":
-      return (<svg viewBox="0 0 24 24" className={base} fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-        <path d="M12 9v4"/><path d="M12 17h.01"/>
-      </svg>)
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          className={base}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+          <path d="M12 9v4" />
+          <path d="M12 17h.01" />
+        </svg>
+      )
   }
   return null
 }
@@ -71,7 +121,9 @@ function Badge({
     red: "bg-red-100 text-red-700",
   }
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium ${tones[tone]}`}>
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium ${tones[tone]}`}
+    >
       {children}
     </span>
   )
@@ -85,31 +137,57 @@ export default function ActivityCard({ item }: { item: ActivityItem }) {
   const repliedAgo = item.replyAt ? relTime(item.replyAt) : null
 
   return (
-    <div className="rounded-xl border bg-white p-3 hover:shadow-sm transition">
-      <div className="flex items-start gap-2">
-        <div className="text-[#2f2b54] mt-0.5"><TypeIcon type={item.type} /></div>
-        <div className="flex-1 min-w-0">
-          <div className="text-base text-[#2f2b54] font-bold truncate">{item.title}</div>
+    <div
+      className="
+        w-full max-w-full
+        overflow-hidden
+        rounded-xl border bg-white p-3
+        hover:shadow-sm transition
+      "
+    >
+      <div className="flex items-start gap-2 min-w-0">
+        {/* ícone não pode esticar layout */}
+        <div className="text-[#2f2b54] mt-0.5 flex-shrink-0">
+          <TypeIcon type={item.type} />
+        </div>
 
+        {/* bloco de texto precisa poder encolher */}
+        <div className="flex-1 min-w-0 overflow-hidden">
+          {/* título */}
+          <div className="text-base text-[#2f2b54] font-bold truncate">
+            {item.title}
+          </div>
+
+          {/* subtítulo / email */}
           {lines.length > 0 && (
-            <div className="mt-1 text-sm text-gray-600">
+            <div className="mt-1 text-sm text-gray-600 min-w-0 overflow-hidden">
               <div className="font-medium truncate">{lines[0]}</div>
-              {maskedLine2 && <div className="text-gray-500 truncate">{maskedLine2}</div>}
+              {maskedLine2 && (
+                <div className="text-gray-500 truncate">{maskedLine2}</div>
+              )}
             </div>
           )}
 
+          {/* badges */}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Badge tone="slate">created {relTime(item.at)}</Badge>
 
             {item.firstOpenAt && (
               <Badge tone="violet">
-                opened {openedAgo}{typeof item.openCount === "number" ? ` • ${item.openCount}x` : ""}
+                opened {openedAgo}
+                {typeof item.openCount === "number"
+                  ? ` • ${item.openCount}x`
+                  : ""}
               </Badge>
             )}
 
-            {item.replyAt && <Badge tone="green">replied {repliedAgo}</Badge>}
+            {item.replyAt && (
+              <Badge tone="green">replied {repliedAgo}</Badge>
+            )}
 
-            {item.type === "failed" && <Badge tone="red">failed</Badge>}
+            {item.type === "failed" && (
+              <Badge tone="red">failed</Badge>
+            )}
           </div>
         </div>
       </div>
