@@ -354,14 +354,40 @@ export async function getBrandImageFile(req: Request, res: Response) {
       return res.status(404).send("No image")
     }
 
-    res.setHeader(
-      "Content-Type",
-      brand.imageMime || "application/octet-stream"
-    )
-    res.setHeader("Cache-Control", "public, max-age=86400") // cache 1 dia
+    // brand.imageData pode ser:
+    // - Buffer (ideal)
+    // - { type: 'Buffer', data: number[] } (obj plain)
+    // - BSON Binary (possui .buffer ou .data)
+    //
+    // vamos normalizar para Buffer com o máximo de segurança, sem deixar TS bravo.
 
-    return res.send(brand.imageData)
-  } catch {
+    let imgBuffer: Buffer
+
+    if (Buffer.isBuffer(brand.imageData)) {
+      // caso mais comum
+      imgBuffer = brand.imageData as Buffer
+    } else {
+      // vamos tentar várias formas de extrair os bytes
+      const anyData = brand.imageData as any
+
+      if (anyData?.buffer && Buffer.isBuffer(anyData.buffer)) {
+        // pode ser algo tipo { buffer: <Buffer ...>, ... }
+        imgBuffer = anyData.buffer as Buffer
+      } else if (Array.isArray(anyData?.data)) {
+        // pode ser algo tipo { type: 'Buffer', data: [12, 34, ...] }
+        imgBuffer = Buffer.from(anyData.data)
+      } else {
+        // fallback hard: tenta construir direto
+        imgBuffer = Buffer.from(anyData)
+      }
+    }
+
+    res.setHeader("Content-Type", brand.imageMime || "application/octet-stream")
+    res.setHeader("Cache-Control", "public, max-age=86400") // 1 dia cache
+
+    return res.status(200).end(imgBuffer)
+  } catch (e) {
+    console.error("getBrandImageFile error", e)
     return res.status(400).send("Invalid id")
   }
 }
