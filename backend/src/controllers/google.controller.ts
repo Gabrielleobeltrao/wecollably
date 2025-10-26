@@ -342,7 +342,7 @@ export type SearchEmailsResult = {
 // ATUALIZADO: usa searchQuery se veio; se não, cai no mais antigo "newer_than:Xm"
 export async function searchEmailsUser({
   refreshToken,
-  months = 3,
+  months = 2,
   page = 1,
   limit = 20,
   perSenderSubjects = 2,
@@ -537,7 +537,7 @@ export async function searchEmailsHandler(req: Request, res: Response) {
 
     // -------- paginação ----------
     const page = Math.max(Number(req.query.page || 1), 1)
-    const limit = Math.min(Math.max(Number(req.query.limit || 20), 1), 50)
+    const limit = Math.min(Math.max(Number(req.query.limit || 15), 1), 50)
     const per = Math.min(Math.max(Number(req.query.per || 2), 1), 5)
 
     // -------- datas ----------
@@ -556,7 +556,7 @@ export async function searchEmailsHandler(req: Request, res: Response) {
     const dateToNorm   = normalizeDate(dateToRaw)
 
     // -------- fallback histórico se não tiver data explícita ----------
-    const months = Number(req.query.months || 6)
+    const months = Number(req.query.months || 1)
 
     // -------- texto livre ----------
     const freeQuery = typeof req.query.query === "string" ? req.query.query.trim() : ""
@@ -600,7 +600,7 @@ export async function searchEmailsHandler(req: Request, res: Response) {
       perSenderSubjects: per,
       labels: labelsToFetch,
       searchQuery: gmailQuery,
-      maxMessagesScan: 5000,
+      maxMessagesScan: 500,
       concurrency: 10,
     })
 
