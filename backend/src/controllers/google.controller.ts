@@ -145,8 +145,8 @@ export async function startGoogleOAuth(_req: Request, res: Response) {
       "https://www.googleapis.com/auth/gmail.readonly",
       "openid", "email", "profile",
     ],
-    state,
-    redirect_uri: process.env.GOOGLE_REDIRECT_URI!,
+      state,
+      redirect_uri: process.env.GOOGLE_REDIRECT_URI!,
   })
   return res.redirect(url)
 }
@@ -295,7 +295,7 @@ export async function startGoogleReconnect(req: Request, res: Response) {
   return res.redirect(url)
 }
 
-// ===== Busca unificada INBOX/SENT com opção de filtro =====
+// ============ BUSCA DE EMAILS ============
 
 type SenderSubject = { id: string; subject: string; date: string }
 
@@ -305,16 +305,18 @@ type SenderBucket = {
   subjects: SenderSubject[]
   latestDate?: string
   totalFromCount: number
-  sourceLabels: Set<string> // "INBOX" e/ou "SENT"
+  sourceLabels: Set<string> // "INBOX", "SENT", etc.
 }
 
+// ATUALIZADO: agora aceita searchQuery que vem do handler já montado
 export type SearchEmailsParams = {
   refreshToken: string
-  months?: number
+  months?: number // fallback se não mandarem dateFrom/dateTo
   page?: number
   limit?: number
   perSenderSubjects?: number
-  labels?: string[] // ["INBOX"], ["SENT"], ["INBOX","SENT"]
+  labels?: string[]        // ["INBOX","SENT"] etc
+  searchQuery?: string     // query final pro Gmail (after:/before:/from:/subject:/...)
   maxMessagesScan?: number
   concurrency?: number
 }
@@ -337,6 +339,7 @@ export type SearchEmailsResult = {
   scanned: { messages: number; pages: number }
 }
 
+// ATUALIZADO: usa searchQuery se veio; se não, cai no mais antigo "newer_than:Xm"
 export async function searchEmailsUser({
   refreshToken,
   months = 3,
@@ -344,6 +347,7 @@ export async function searchEmailsUser({
   limit = 20,
   perSenderSubjects = 2,
   labels = ["INBOX", "SENT"],
+  searchQuery = "",
   maxMessagesScan = 5000,
   concurrency = 10,
 }: SearchEmailsParams): Promise<SearchEmailsResult> {
@@ -351,12 +355,19 @@ export async function searchEmailsUser({
   oauth2.setCredentials({ refresh_token: refreshToken })
   const gmail = google.gmail({ version: "v1", auth: oauth2 })
 
-  const q = `newer_than:${months}m`
+  // Monta q final que vai pro Gmail.
+  // Se o handler já construiu algo (after:/before:/text etc.), usamos isso.
+  // Se NÃO veio nada, mantemos o fallback antigo newer_than.
+  const q = searchQuery && searchQuery.trim().length > 0
+    ? searchQuery.trim()
+    : `newer_than:${months}m`
+
   let scannedMessages = 0
   let scannedPages = 0
   const bySender = new Map<string, SenderBucket>()
   const targetUniqueSenders = page * limit + 1
 
+  // controlador de concorrência
   let inFlight = 0
   const run = async <T>(fn: () => Promise<T>) => {
     while (inFlight >= concurrency) {
@@ -409,7 +420,9 @@ export async function searchEmailsUser({
           const subj    = pick("Subject") || "(no subject)"
           const dateStr = pick("Date")
 
-          // qual email é "o contato" depende da caixa
+          // quem é o "contato" depende da label:
+          // - INBOX: quem me mandou (From)
+          // - SENT: para quem eu enviei (To)
           const chosenRaw = labelId === "INBOX"
             ? fromRaw
             : (toRaw || "").split(",")[0]?.trim()
@@ -421,6 +434,7 @@ export async function searchEmailsUser({
             ? extractDisplayName(fromRaw || "")
             : extractDisplayName(chosenRaw || "")
 
+          // pega melhor data possível
           const internalDateMs = msg.data.internalDate ? Number(msg.data.internalDate) : undefined
           const d = dateStr
             ? new Date(dateStr)
@@ -429,6 +443,7 @@ export async function searchEmailsUser({
               : new Date()
           const iso = d.toISOString()
 
+          // agrupa por contato
           let bucket = bySender.get(contactEmail)
           if (!bucket) {
             bucket = {
@@ -458,11 +473,13 @@ export async function searchEmailsUser({
           }
         })
 
+        // paramos cedo se já temos contatos suficientes pra cobrir a página solicitada
         if (bySender.size >= targetUniqueSenders) break outerPerLabel
       }
     } while (pageToken)
   }
 
+  // ordena buckets por "última atividade" desc
   const all = Array.from(bySender.values()).sort((a, b) => {
     if (!a.latestDate && !b.latestDate) return 0
     if (!a.latestDate) return 1
@@ -492,9 +509,22 @@ export async function searchEmailsUser({
   }
 }
 
-// agora o handler aceita labelsMode = all | inbox | sent
+// ============ HANDLER DE BUSCA ATUALIZADO ============
+//
+// Aceita:
+// - userId (obrigatório)
+// - query        -> texto livre tipo Gmail: "from:sephora subject:invoice has:attachment"
+// - dateFrom     -> "2025-01-01"
+// - dateTo       -> "2025-01-31"
+// - labels       -> &labels=INBOX&labels=SENT (pode mandar 0,1 ou várias)
+// - months       -> fallback histórico se não mandar data (default 6)
+// - page / limit / per (paginação)
+//
+// Monta uma única searchQuery combinada com after:/before: + queryText
+//
 export async function searchEmailsHandler(req: Request, res: Response) {
   try {
+    // -------- valida user ----------
     const userId = typeof req.query.userId === "string" ? req.query.userId : ""
     if (!userId) {
       return res.status(400).json({ error: "userId required in query ?userId=" })
@@ -505,29 +535,71 @@ export async function searchEmailsHandler(req: Request, res: Response) {
       return res.status(400).json({ error: "User not connected to Gmail" })
     }
 
-    const months = Number(req.query.months || 6)
+    // -------- paginação ----------
     const page = Math.max(Number(req.query.page || 1), 1)
     const limit = Math.min(Math.max(Number(req.query.limit || 20), 1), 50)
     const per = Math.min(Math.max(Number(req.query.per || 2), 1), 5)
 
-    // labelsMode vem do front: "all" | "inbox" | "sent"
-    const labelsModeRaw = typeof req.query.labelsMode === "string" ? req.query.labelsMode : "all"
-    let labelsToFetch: string[]
-    if (labelsModeRaw === "inbox") {
-      labelsToFetch = ["INBOX"]
-    } else if (labelsModeRaw === "sent") {
-      labelsToFetch = ["SENT"]
-    } else {
+    // -------- datas ----------
+    // esperado: "YYYY-MM-DD"
+    const dateFromRaw = typeof req.query.dateFrom === "string" ? req.query.dateFrom : ""
+    const dateToRaw   = typeof req.query.dateTo   === "string" ? req.query.dateTo   : ""
+
+    function normalizeDate(d: string) {
+      // "2025-01-31" -> "2025/01/31"
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return ""
+      const [yyyy, mm, dd] = d.split("-")
+      return `${yyyy}/${mm}/${dd}`
+    }
+
+    const dateFromNorm = normalizeDate(dateFromRaw)
+    const dateToNorm   = normalizeDate(dateToRaw)
+
+    // -------- fallback histórico se não tiver data explícita ----------
+    const months = Number(req.query.months || 6)
+
+    // -------- texto livre ----------
+    const freeQuery = typeof req.query.query === "string" ? req.query.query.trim() : ""
+
+    // -------- labels ----------
+    // pode vir várias: ?labels=INBOX&labels=SENT
+    let labelsToFetch: string[] = []
+    if (Array.isArray(req.query.labels)) {
+      labelsToFetch = (req.query.labels as string[]).filter(Boolean)
+    } else if (typeof req.query.labels === "string") {
+      labelsToFetch = [req.query.labels]
+    }
+    // se o front mandar nada marcado, a gente aplica default inbox+sent
+    if (labelsToFetch.length === 0) {
       labelsToFetch = ["INBOX", "SENT"]
     }
 
+    // -------- monta query pro Gmail ----------
+    const queryParts: string[] = []
+    if (dateFromNorm) {
+      queryParts.push(`after:${dateFromNorm}`)
+    }
+    if (dateToNorm) {
+      // Gmail "before:" é estritamente anterior à data dada.
+      // Se você quiser incluir o dia final, poderia somar 1 dia aqui.
+      queryParts.push(`before:${dateToNorm}`)
+    }
+    if (freeQuery) {
+      queryParts.push(freeQuery)
+    }
+    const gmailQuery = queryParts.join(" ").trim()
+    // Exemplo resultante:
+    // "after:2025/01/01 before:2025/01/31 subject:invoice from:amazon"
+
+    // -------- chama camada de busca ----------
     const result = await searchEmailsUser({
       refreshToken,
-      months,
+      months,                // ainda usamos para limitar escopo se gmailQuery vier vazio
       page,
       limit,
       perSenderSubjects: per,
       labels: labelsToFetch,
+      searchQuery: gmailQuery,
       maxMessagesScan: 5000,
       concurrency: 10,
     })
@@ -539,7 +611,8 @@ export async function searchEmailsHandler(req: Request, res: Response) {
   }
 }
 
-// ===== envio de emails da Brand =====
+// ============ ENVIO DE EMAILS DA BRAND (inalterado) ============
+
 export async function sendBrandEmailsHandler(req: Request, res: Response) {
   try {
     const authUser = (req as any).user
@@ -758,7 +831,8 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
   }
 }
 
-// Envio sistêmico
+// ============ E-MAIL SISTÊMICO (inalterado) ============
+
 export async function sendSystemEmail(to: string, subject: string, html: string) {
   const refreshToken = process.env.GOOGLE_SYSTEM_REFRESH_TOKEN
   const from = process.env.GOOGLE_SYSTEM_SENDER

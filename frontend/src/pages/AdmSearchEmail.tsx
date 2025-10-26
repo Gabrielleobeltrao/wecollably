@@ -34,7 +34,7 @@ function newEmptyBrand(): BrandForm {
 }
 
 export default function AdmSearchEmail() {
-  // ---------- seleção ----------
+  // ---------- seleção usuário (esquerda) ----------
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
 
   // ---------- USERS (esquerda) ----------
@@ -89,7 +89,19 @@ export default function AdmSearchEmail() {
     [page, limit, total]
   )
 
-  // ---------- remetentes (direita) ----------
+  // ---------- filtros avançados (direita) ----------
+  // busca texto (Gmail-like)
+  const [queryText, setQueryText] = useState("")
+
+  // data range
+  const [dateFrom, setDateFrom] = useState("") // "2025-01-01"
+  const [dateTo, setDateTo] = useState("")     // "2025-01-31"
+
+  // checkboxes de labels
+  const [labelInbox, setLabelInbox] = useState(true)
+  const [labelSent, setLabelSent] = useState(true)
+
+  // ---------- resultado da direita ----------
   const [senders, setSenders] = useState<GmailSearchItem[]>([])
   const [sendersLoading, setSendersLoading] = useState(false)
   const [sendersErr, setSendersErr] = useState<string | null>(null)
@@ -98,41 +110,60 @@ export default function AdmSearchEmail() {
   const [hasNextSenders, setHasNextSenders] = useState(false)
   const [sendersTotal, setSendersTotal] = useState(0)
 
-  // filtro All / Inbox / Sent
-  const [filterBox, setFilterBox] = useState<"all" | "inbox" | "sent">("all")
+  // helper: montar lista de labels selecionadas pra enviar pro back
+  function buildSelectedLabels(): string[] {
+    const arr: string[] = []
+    if (labelInbox) arr.push("INBOX")
+    if (labelSent) arr.push("SENT")
+    // se o user desmarcar tudo (arr vazio),
+    // o back vai cair no default ["INBOX","SENT"]
+    return arr
+  }
 
-  // -------- FUNÇÃO DE BUSCA MANUAL (acionada pelo botão e também pela paginação) --------
+  // -------- FUNÇÃO DE BUSCA MANUAL (clique no botão principal e tambem usada na paginação) --------
+  const fetchSearchPage = useCallback(
+    async (targetPage: number) => {
+      if (!selectedUserId) {
+        setSendersErr("Selecione um usuário primeiro.")
+        return
+      }
+
+      setSendersLoading(true)
+      setSendersErr(null)
+      try {
+        const data: GmailSearchResponse = await searchEmailsApi({
+          userId: selectedUserId,
+          months: 6,                // fallback histórico
+          page: targetPage,
+          limit: limitSenders,
+          per: 2,
+
+          queryText: queryText.trim() || undefined,
+          dateFrom: dateFrom || undefined,
+          dateTo: dateTo || undefined,
+          labels: buildSelectedLabels(),
+        })
+
+        setSenders(data.items)
+        setHasNextSenders(data.hasNext)
+        setSendersTotal(data.totalUniqueSenders)
+        setPageSenders(targetPage) // garante que o estado bate com o que buscamos
+      } catch (e: any) {
+        setSendersErr(e?.message || "Erro ao buscar emails")
+      } finally {
+        setSendersLoading(false)
+      }
+    },
+    [selectedUserId, limitSenders, queryText, dateFrom, dateTo, labelInbox, labelSent]
+  )
+
+  // botão principal "Search emails"
   const handleSearchEmails = useCallback(async () => {
-    if (!selectedUserId) {
-      setSendersErr("Selecione um usuário primeiro.")
-      return
-    }
-
-    setSendersLoading(true)
-    setSendersErr(null)
-    try {
-      const data: GmailSearchResponse = await searchEmailsApi({
-        userId: selectedUserId,
-        months: 6,
-        page: pageSenders,
-        limit: limitSenders,
-        per: 2,
-        labelsMode: filterBox,
-      })
-      setSenders(data.items)
-      setHasNextSenders(data.hasNext)
-      setSendersTotal(data.totalUniqueSenders)
-    } catch (e: any) {
-      setSendersErr(e?.message || "Erro ao buscar emails")
-    } finally {
-      setSendersLoading(false)
-    }
-  }, [selectedUserId, pageSenders, limitSenders, filterBox])
+    await fetchSearchPage(1)
+  }, [fetchSearchPage])
 
   // Quando TROCA o usuário:
-  // - reset lista da direita
-  // - reset página da direita
-  // - NÃO busca automático
+  // - reseta resultados da direita
   useEffect(() => {
     setPageSenders(1)
     setSenders([])
@@ -141,70 +172,37 @@ export default function AdmSearchEmail() {
     setSendersErr(null)
   }, [selectedUserId])
 
-  // Quando TROCA o filtro:
-  // - reset página
-  // - limpa resultados
-  // - NÃO busca automático (agora só busca quando clicar no botão)
+  // Quando TROCA QUALQUER filtro (texto/data/labels):
+  // - limpa a lista, reseta página (mas NÃO chama automático, só busca quando clicar)
   useEffect(() => {
     setPageSenders(1)
     setSenders([])
     setHasNextSenders(false)
     setSendersTotal(0)
     setSendersErr(null)
-  }, [filterBox])
+  }, [queryText, dateFrom, dateTo, labelInbox, labelSent])
 
-  const selectedUserName =
-    users.find((u) => u.id === selectedUserId)?.name ?? "—"
-
-  // paginação da direita (Prev/Next)
-  // agora a gente altera a página E já chama a busca,
-  // porque isso é uma ação explícita do usuário (ele clicou Prev/Next).
+  // paginação: Prev / Next
   function goPrevSendersPage() {
     if (pageSenders <= 1 || sendersLoading) return
     const nextPage = Math.max(1, pageSenders - 1)
-    setPageSenders(nextPage)
-    // importante: como setState é async, chamamos a busca manualmente
-    // usando o valor que sabemos que será o próximo page.
-    // Então precisamos de uma mini-função que busca usando nextPage.
-    fetchPage(nextPage)
+    fetchSearchPage(nextPage)
   }
 
   function goNextSendersPage() {
     if (!hasNextSenders || sendersLoading) return
     const nextPage = pageSenders + 1
-    setPageSenders(nextPage)
-    fetchPage(nextPage)
+    fetchSearchPage(nextPage)
   }
 
-  // helper pra paginação que ignora o estado assíncrono
-  async function fetchPage(targetPage: number) {
-    if (!selectedUserId) {
-      setSendersErr("Selecione um usuário primeiro.")
-      return
-    }
+  const selectedUserName =
+    users.find((u) => u.id === selectedUserId)?.name ?? "—"
 
-    setSendersLoading(true)
-    setSendersErr(null)
-    try {
-      const data: GmailSearchResponse = await searchEmailsApi({
-        userId: selectedUserId,
-        months: 6,
-        page: targetPage,
-        limit: limitSenders,
-        per: 2,
-        labelsMode: filterBox,
-      })
-      setSenders(data.items)
-      setHasNextSenders(data.hasNext)
-      setSendersTotal(data.totalUniqueSenders)
-    } catch (e: any) {
-      setSendersErr(e?.message || "Erro ao buscar emails")
-    } finally {
-      setSendersLoading(false)
-    }
-  }
+  // ================== MODAL STATE, BRAND MODAL ETC ==================
+  // (toda a parte de assign/create Brand permanece idêntica ao seu código original)
+  // vou copiar exatamente igual abaixo, só sem mudanças lógicas
+  // ---------------------------------------------------------------
 
-  // ================== MODAL: ADD TO BRAND ==================
   const [showAssignModal, setShowAssignModal] = useState(false)
   const [assignEmail, setAssignEmail] = useState("")
   const [assignFirstname, setAssignFirstname] = useState("")
@@ -231,10 +229,7 @@ export default function AdmSearchEmail() {
         setBrandsTotalPages(resp.totalPages)
         setBrandsTotal(resp.total)
 
-        if (
-          selectedTargetBrand &&
-          !resp.data.find((b) => b._id === selectedTargetBrand._id)
-        ) {
+        if (selectedTargetBrand && !resp.data.find((b) => b._id === selectedTargetBrand._id)) {
           setSelectedTargetBrand(null)
         }
       } finally {
@@ -352,7 +347,7 @@ export default function AdmSearchEmail() {
     }
   }
 
-  // ================== MODAL: CREATE BRAND ==================
+  // ================== CREATE BRAND MODAL ==================
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [createLoading, setCreateLoading] = useState(false)
   const [createForm, setCreateForm] = useState<BrandForm>(newEmptyBrand())
@@ -518,7 +513,6 @@ export default function AdmSearchEmail() {
                 key={u.id}
                 className="mb-[10px] cursor-pointer"
                 onClick={() => {
-                  // usuário mudou => limpa resultados da direita
                   setSelectedUserId(u.id)
                 }}
               >
@@ -582,6 +576,7 @@ export default function AdmSearchEmail() {
           </button>
         </div>
 
+        {/* Botão principal de busca (lado direito) */}
         <button
           disabled={!selectedUserId || sendersLoading}
           className="bg-black min-h-[51px] w-full rounded-full justify-center text-white text-sm font-bold px-5 gap-2 hover:bg-opacity-80 transition disabled:opacity-50"
@@ -589,7 +584,7 @@ export default function AdmSearchEmail() {
           title={
             !selectedUserId
               ? "Selecione um usuário"
-              : "Buscar emails (6 meses)"
+              : "Buscar emails com filtros"
           }
         >
           {sendersLoading ? "Searching…" : "Search emails"}
@@ -601,58 +596,105 @@ export default function AdmSearchEmail() {
 
       {/* PAINEL DIREITO */}
       <section className="flex flex-col w-full mt-10 mr-10 gap-6 overflow-y-auto overflow-x-hidden">
-        {/* header direita */}
-        <div className="flex flex-col md:flex-row md:items-start md:justify-between min-w-0 gap-4">
-          <div className="min-w-0">
-            <div className="text-base text-gray-500">
-              Selected
-            </div>
-            <div className="text-base font-semibold truncate">
-              {selectedUserName}
+
+        {/* header direita: usuário + filtros */}
+        <div className="flex flex-col gap-6 min-w-0">
+
+          {/* usuário selecionado */}
+          <div className="flex flex-col md:flex-row md:items-start md:justify-between min-w-0 gap-4">
+            <div className="min-w-0">
+              <div className="text-base text-gray-500">
+                Selected
+              </div>
+              <div className="text-base font-semibold truncate">
+                {selectedUserName}
+              </div>
             </div>
           </div>
 
-          {/* filtro All/Inbox/Sent */}
-          <div className="flex items-center gap-2 flex-wrap text-sm">
-            <button
-              className={
-                "px-3 py-1 rounded-full border " +
-                (filterBox === "all"
-                  ? "bg-black text-white border-black"
-                  : "bg-white text-gray-700 border-gray-300")
-              }
-              onClick={() => setFilterBox("all")}
-            >
-              All
-            </button>
+          {/* filtros avançados */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
 
-            <button
-              className={
-                "px-3 py-1 rounded-full border " +
-                (filterBox === "inbox"
-                  ? "bg-black text-white border-black"
-                  : "bg-white text-gray-700 border-gray-300")
-              }
-              onClick={() => setFilterBox("inbox")}
-            >
-              Inbox
-            </button>
+            {/* texto livre */}
+            <div className="flex flex-col">
+              <label className="text-gray-600 text-xs font-medium mb-1">
+                Search text (subject, from, etc.)
+              </label>
+              <input
+                className="rounded-md border border-gray-300 p-2 text-sm"
+                placeholder='ex: "invoice from:sephora subject:thank you"'
+                value={queryText}
+                onChange={(e) => setQueryText(e.target.value)}
+              />
+            </div>
 
+            {/* data de */}
+            <div className="flex flex-col">
+              <label className="text-gray-600 text-xs font-medium mb-1">
+                From date
+              </label>
+              <input
+                type="date"
+                className="rounded-md border border-gray-300 p-2 text-sm"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+              />
+            </div>
+
+            {/* data até */}
+            <div className="flex flex-col">
+              <label className="text-gray-600 text-xs font-medium mb-1">
+                To date
+              </label>
+              <input
+                type="date"
+                className="rounded-md border border-gray-300 p-2 text-sm"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+              />
+            </div>
+
+            {/* labels */}
+            <div className="flex flex-col">
+              <label className="text-gray-600 text-xs font-medium mb-1">
+                Labels
+              </label>
+
+              <div className="flex flex-col gap-2 rounded-md border border-gray-300 p-2">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={labelInbox}
+                    onChange={(e) => setLabelInbox(e.target.checked)}
+                  />
+                  <span>Inbox</span>
+                </label>
+
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={labelSent}
+                    onChange={(e) => setLabelSent(e.target.checked)}
+                  />
+                  <span>Sent</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* botão buscar (duplicado aqui em cima também se quiser UX melhor) */}
+          <div className="flex">
             <button
-              className={
-                "px-3 py-1 rounded-full border " +
-                (filterBox === "sent"
-                  ? "bg-black text-white border-black"
-                  : "bg-white text-gray-700 border-gray-300")
-              }
-              onClick={() => setFilterBox("sent")}
+              disabled={!selectedUserId || sendersLoading}
+              className="bg-black min-h-[44px] rounded-full text-white text-sm font-bold px-6 hover:bg-opacity-80 transition disabled:opacity-50"
+              onClick={handleSearchEmails}
             >
-              Sent
+              {sendersLoading ? "Searching…" : "Search emails"}
             </button>
           </div>
         </div>
 
-        {/* Lista de contatos */}
+        {/* Lista de contatos / resultados */}
         <div className="min-w-0">
           {sendersErr && (
             <div className="text-red-600 mb-2">
@@ -660,21 +702,19 @@ export default function AdmSearchEmail() {
             </div>
           )}
 
-          {!sendersLoading &&
-            senders.length === 0 &&
-            !!selectedUserId && (
-              <div className="text-gray-500">
-                {senders.length === 0
-                  ? "Selecione o filtro e clique em “Search emails”."
-                  : "Nenhum resultado com esse filtro."}
-              </div>
-            )}
-
           {sendersLoading && (
             <div className="text-gray-500">
               Loading emails...
             </div>
           )}
+
+          {!sendersLoading &&
+            senders.length === 0 &&
+            !!selectedUserId && (
+              <div className="text-gray-500">
+                Nenhum resultado. Ajuste os filtros e clique em “Search emails”.
+              </div>
+            )}
 
           {senders.map((sender) => (
             <div
@@ -776,7 +816,7 @@ export default function AdmSearchEmail() {
         </div>
       </section>
 
-      {/* ====================== MODAL: ADD TO BRAND ====================== */}
+      {/* MODAL: ADD TO BRAND */}
       {showAssignModal && (
         <div className="fixed inset-0 z-50">
           <div
@@ -956,7 +996,7 @@ export default function AdmSearchEmail() {
         </div>
       )}
 
-      {/* ====================== MODAL: CREATE BRAND ====================== */}
+      {/* MODAL: CREATE BRAND */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           {/* backdrop */}
@@ -1196,18 +1236,18 @@ export default function AdmSearchEmail() {
                   Cancel
                 </button>
 
-                  <button
-                    className="bg-black min-h-[44px] rounded-full text-white text-sm font-bold px-6 hover:bg-opacity-80 transition disabled:opacity-50"
-                    disabled={
-                      createLoading ||
-                      uploadingCreateImg
-                    }
-                    onClick={handleCreateBrand}
-                  >
-                    {createLoading
-                      ? "Creating…"
-                      : "Create Brand"}
-                  </button>
+                <button
+                  className="bg-black min-h-[44px] rounded-full text-white text-sm font-bold px-6 hover:bg-opacity-80 transition disabled:opacity-50"
+                  disabled={
+                    createLoading ||
+                    uploadingCreateImg
+                  }
+                  onClick={handleCreateBrand}
+                >
+                  {createLoading
+                    ? "Creating…"
+                    : "Create Brand"}
+                </button>
               </div>
             </div>
           </div>
