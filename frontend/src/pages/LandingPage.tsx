@@ -16,8 +16,8 @@ export default function LandingPage() {
 
       {/* HERO */}
       <div className="relative overflow-hidden gradient-brand">
-        <div className="max-w-6xl mx-auto px-10 py-28 grid lg:grid-cols-3 gap-10 items-center text-white">
-          <div className="lg:col-span-2">
+        <div className="max-w-6xl mx-auto px-10 py-14 lg:py-28 grid md:grid-cols-5 gap-10 items-center text-white">
+          <div className="md:col-span-3">
             <h2 className="text-4xl sm:text-5xl font-bold leading-tight">
               Pitching Tools for Content Creators
             </h2>
@@ -43,14 +43,26 @@ export default function LandingPage() {
               </button>
             </div>
           </div>
-          <div className="rounded-3xl overflow-hidden border border-white/30 bg-gray-200 aspect-[4/3] shadow-xl scale-125" />
+          <div className="mt-8 lg:mt-0 md:col-span-2">
+            <div className="rounded-3xl overflow-hidden bg-gray-200 aspect-[4/3]">
+              <img
+                src="/caminho/da/imagem.jpg"
+                alt="Descrição"
+                className="w-full h-full object-cover"
+              />
+            </div>
+          </div>
         </div>
       </div>
 
       {/* BRANDS CAROUSEL */}
       <div className="w-full bg-white py-20 overflow-hidden">
-        <h3 className="text-2xl sm:text-3xl font-bold text-center mb-10">Brands inside WeCollably</h3>
-        <div className="flex flex-col gap-10">
+        <h3 className="text-2xl sm:text-3xl font-bold text-center mb-10">
+          Brands inside WeCollably
+        </h3>
+
+        {/* ====== DESKTOP / TABLET ====== */}
+        <div className="hidden sm:flex flex-col gap-10">
           {["scroll-left", "scroll-right"].map((dir, idx) => (
             <div key={idx} className="relative w-full overflow-hidden">
               <div className={`flex gap-8 whitespace-nowrap animate-${dir}`}>
@@ -62,6 +74,7 @@ export default function LandingPage() {
                     Brand {i + 1}
                   </div>
                 ))}
+                {/* duplicação para scroll contínuo */}
                 {[...Array(15)].map((_, i) => (
                   <div
                     key={`dup-${i}`}
@@ -74,6 +87,34 @@ export default function LandingPage() {
             </div>
           ))}
         </div>
+
+        {/* ====== MOBILE (4 LINHAS) ====== */}
+        <div className="flex flex-col gap-6 sm:hidden">
+          {["scroll-left", "scroll-right", "scroll-left", "scroll-right"].map((dir, idx) => (
+            <div key={idx} className="relative w-full overflow-hidden">
+              <div className={`flex gap-4 whitespace-nowrap animate-${dir}`}>
+                {[...Array(8)].map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-14 w-28 rounded-xl bg-gray-200 flex items-center justify-center text-xs font-semibold text-[#615a8a] border border-[#e9e3ff] shrink-0"
+                  >
+                    Brand {i + 1 + idx * 8}
+                  </div>
+                ))}
+                {/* duplicação para rolagem infinita */}
+                {[...Array(8)].map((_, i) => (
+                  <div
+                    key={`dup-${i}-${idx}`}
+                    className="h-14 w-28 rounded-xl bg-gray-200 flex items-center justify-center text-xs font-semibold text-[#615a8a] border border-[#e9e3ff] shrink-0"
+                  >
+                    Brand {i + 1 + idx * 8}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+
         <style>{`
           @keyframes scroll-left {
             0% { transform: translateX(0); }
@@ -87,12 +128,19 @@ export default function LandingPage() {
           .animate-scroll-right {
             display: flex;
             width: max-content;
-            animation-duration: 100s;
             animation-timing-function: linear;
             animation-iteration-count: infinite;
           }
-          .animate-scroll-left { animation-name: scroll-left; }
-          .animate-scroll-right { animation-name: scroll-right; }
+          .animate-scroll-left { animation-name: scroll-left; animation-duration: 90s; }
+          .animate-scroll-right { animation-name: scroll-right; animation-duration: 90s; }
+
+          /* Em telas pequenas, acelera levemente para suavizar */
+          @media (max-width: 640px) {
+            .animate-scroll-left,
+            .animate-scroll-right {
+              animation-duration: 70s;
+            }
+          }
         `}</style>
       </div>
 
@@ -143,7 +191,7 @@ export default function LandingPage() {
           <p className="text-sm sm:text-base text-[#615a8a] max-w-2xl mx-auto">
             Visualize your workspace: track brand replies, schedule follow-ups, and manage all conversations in one place.
           </p>
-          <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-2 gap-6">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="rounded-3xl bg-gray-200 aspect-[4/3] border border-[#e9e3ff]" />
             ))}
@@ -186,9 +234,13 @@ export default function LandingPage() {
 
       {/* TESTIMONIALS */}
       <div className="w-full overflow-hidden py-24 bg-white">
-        <h3 className="text-2xl sm:text-3xl font-bold text-center mb-10">What creators say</h3>
-        <div className="relative w-full">
-          <div className="flex flex-wrap gap-6 animate-scroll-slower">
+        <h3 className="text-2xl sm:text-3xl font-bold text-center mb-10">
+          What creators say
+        </h3>
+
+        {/* ======= DESKTOP / TABLET (única linha) ======= */}
+        <div className="relative w-full hidden sm:block">
+          <div className="flex gap-6 animate-scroll-slower">
             {[...Array(12)].map((_, i) => (
               <div
                 key={i}
@@ -203,22 +255,69 @@ export default function LandingPage() {
             ))}
           </div>
         </div>
+
+        {/* ======= MOBILE (duas linhas, direções opostas) ======= */}
+        <div className="relative w-full flex flex-col gap-6 sm:hidden">
+          {/* Linha 1 → esquerda */}
+          <div className="flex gap-4 animate-scroll-left">
+            {[...Array(6)].map((_, i) => (
+              <div
+                key={`row1-${i}`}
+                className="min-w-[250px] max-w-[280px] border rounded-3xl p-5 bg-[#faf7ff] shadow-sm"
+              >
+                <p className="text-sm leading-relaxed">
+                  “Before WeCollab, I’d send pitches and never know if anyone saw them.”
+                </p>
+                <div className="mt-3 text-xs text-[#615a8a]">— Creator {i + 1}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Linha 2 → direita */}
+          <div className="flex gap-4 animate-scroll-right">
+            {[...Array(6)].map((_, i) => (
+              <div
+                key={`row2-${i}`}
+                className="min-w-[250px] max-w-[280px] border rounded-3xl p-5 bg-[#faf7ff] shadow-sm"
+              >
+                <p className="text-sm leading-relaxed">
+                  “Now I track opens and keep conversations alive with the brands I love.”
+                </p>
+                <div className="mt-3 text-xs text-[#615a8a]">— Creator {i + 7}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
         <style>{`
-          @keyframes scroll-slower {
+          @keyframes scroll-left {
             0% { transform: translateX(0); }
             100% { transform: translateX(-50%); }
+          }
+          @keyframes scroll-right {
+            0% { transform: translateX(-50%); }
+            100% { transform: translateX(0); }
           }
           .animate-scroll-slower {
             display: flex;
             width: max-content;
-            flex-wrap: wrap;
-            animation: scroll-slower 120s linear infinite;
+            animation: scroll-left 120s linear infinite;
+          }
+          .animate-scroll-left {
+            display: flex;
+            width: max-content;
+            animation: scroll-left 100s linear infinite;
+          }
+          .animate-scroll-right {
+            display: flex;
+            width: max-content;
+            animation: scroll-right 100s linear infinite;
           }
         `}</style>
       </div>
 
       {/* CTA FINAL */}
-      <div className="w-full py-24 text-center gradient-brand">
+      <div className="w-full py-24 text-center gradient-brand px-6 lg:px-0">
         <h3 className="text-3xl font-bold text-white">Ready to start?</h3>
         <p className="mt-2 text-sm sm:text-base text-white/90 max-w-md mx-auto">
           Create your free account, send your first pitch, and feel the difference.
