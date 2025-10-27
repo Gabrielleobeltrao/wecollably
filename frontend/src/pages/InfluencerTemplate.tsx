@@ -18,7 +18,11 @@ export default function InfluencerTemplate() {
   const [refreshKey, setRefreshKey] = useState(0)
 
   const [showUpgrade, setShowUpgrade] = useState(false)
-  const [user, setUser] = useState<{ plan: "free" | "pro"; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
+  const [user, setUser] = useState<{
+    plan: "free" | "pro"
+    monthEmailsSent?: number
+    emailsPerMonthLimit?: number
+  } | null>(null)
 
   const [plan, setPlan] = useState<"free" | "pro">("free")
   const [templateLimit, setTemplateLimit] = useState<number>(3)
@@ -45,7 +49,6 @@ export default function InfluencerTemplate() {
   async function handleSave() {
     if (!selectedTemplate) return
 
-    // se for criação e já estourou o limite do plano, abre modal de upgrade
     const isCreating = !selectedTemplate.id
     if (isCreating && !canCreate) {
       setShowUpgrade(true)
@@ -54,7 +57,7 @@ export default function InfluencerTemplate() {
 
     try {
       await saveTemplate({
-        id: selectedTemplate.id, // vazio => cria; preenchido => atualiza
+        id: selectedTemplate.id,
         name: selectedTemplate.name,
         title: selectedTemplate.title,
         body: selectedTemplate.body,
@@ -85,12 +88,12 @@ export default function InfluencerTemplate() {
   }
 
   return (
-    <main className="flex flex-col lg:flex-row w-full h-full pr-4 lg:pr-0">
+    <main className="flex flex-col lg:flex-row w-full pr-4 lg:pr-0">
+      {/* coluna esquerda: lista de templates / botão new */}
       <section className="flex flex-col gap-[30px] w-full lg:w-1/2 my-10">
         <div className="flex items-center gap-2">
           <h1 className="text-xl text-[#2f2b54] font-bold">Templates</h1>
 
-          {/* badge do plano */}
           <span className="text-xs px-2 py-0.5 rounded-full bg-[#e6e8ec] text-[#2f2b54] font-semibold uppercase tracking-wide">
             {plan}
           </span>
@@ -109,14 +112,18 @@ export default function InfluencerTemplate() {
             >
               <h3
                 className={`mb-[10px] text-base ${
-                  selectedTemplate?.id === template.id ? "font-bold text-[#2f2b54]" : "font-normal text-[#64748b]"
+                  selectedTemplate?.id === template.id
+                    ? "font-bold text-[#2f2b54]"
+                    : "font-normal text-[#64748b]"
                 }`}
               >
                 {template.name}
               </h3>
               <div
                 className={`w-full h-[3px] ${
-                  selectedTemplate?.id === template.id ? "bg-[#2f2b54]" : "bg-[#e6e8ec]"
+                  selectedTemplate?.id === template.id
+                    ? "bg-[#2f2b54]"
+                    : "bg-[#e6e8ec]"
                 }`}
               />
             </div>
@@ -125,7 +132,12 @@ export default function InfluencerTemplate() {
 
         <IconButton
           icon={
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+            >
               <path
                 fill="currentColor"
                 d="M18 10h-4V6a2 2 0 0 0-4 0l.071 4H6a2 2 0 0 0 0 4l4.071-.071L10 18a2 2 0 0 0 4 0v-4.071L18 14a2 2 0 0 0 0-4"
@@ -149,9 +161,16 @@ export default function InfluencerTemplate() {
         />
       </section>
 
+      {/* divisor vertical desktop */}
       <div className="bg-[#e6e8ec] h-full w-[6px] mx-10 hidden lg:flex" />
 
-      <section className="flex flex-col w-full mt-10 mr-10 pb-10 gap-10">
+      {/* coluna direita: editor + botão salvar */}
+      {/*
+        AQUI TEMOS O BOTÃO "Save changes".
+        Adicionamos pb-[100px] pra garantir espaço extra
+        pro botão não ficar atrás da bottom bar fixa no mobile.
+      */}
+      <section className="flex flex-col w-full mt-10 mr-10 pb-[100px] lg:pb-10 gap-10">
         {selectedTemplate ? (
           <>
             <div className="flex gap-2">
@@ -160,12 +179,19 @@ export default function InfluencerTemplate() {
                 className="w-full"
                 value={selectedTemplate?.name ?? ""}
                 onChange={(e) =>
-                  setSelectedTemplate((prev) => prev && { ...prev, name: e.target.value })
+                  setSelectedTemplate(
+                    (prev) => prev && { ...prev, name: e.target.value }
+                  )
                 }
               />
               <IconButton
                 icon={
-                  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="24"
+                    height="24"
+                    viewBox="0 0 24 24"
+                  >
                     <path
                       fill="none"
                       stroke="currentColor"
@@ -189,14 +215,17 @@ export default function InfluencerTemplate() {
                 className="w-full font-normal"
                 value={selectedTemplate?.title ?? ""}
                 onChange={(e) =>
-                  setSelectedTemplate((prev) => prev && { ...prev, title: e.target.value })
+                  setSelectedTemplate(
+                    (prev) => prev && { ...prev, title: e.target.value }
+                  )
                 }
               />
               <SimpleEmailEditor
-                value={selectedTemplate?.body ?? "<p>Email text</p>"
-                }
+                value={selectedTemplate?.body ?? "<p>Email text</p>"}
                 onChange={(newBody) =>
-                  setSelectedTemplate((prev) => prev && { ...prev, body: newBody })
+                  setSelectedTemplate(
+                    (prev) => prev && { ...prev, body: newBody }
+                  )
                 }
               />
             </div>
