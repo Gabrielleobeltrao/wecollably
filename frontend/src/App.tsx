@@ -14,6 +14,8 @@ import AdmSearchEmail from './pages/AdmSearchEmail'
 import ActivitiesPage from './pages/ActivitiesPage'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
+import PrivacyPolicy from './pages/PrivacyPolicy'
+import TermsOfService from './pages/TermsOfService'
 
 function App() {
   return (
@@ -49,9 +51,16 @@ function App() {
         />
 
         <Route 
-          path="/reset-password" 
+          path="/privacy" 
           element={
-            <ResetPassword />
+            <PrivacyPolicy />
+          } 
+        />
+
+        <Route 
+          path="/terms"
+          element={
+            <TermsOfService />
           } 
         />
 

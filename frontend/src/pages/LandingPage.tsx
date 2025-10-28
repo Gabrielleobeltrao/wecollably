@@ -68,7 +68,12 @@ export default function LandingPage() {
     <section className="w-full font-sans text-[#2f2b54] bg-[#faf7ff] min-h-screen overflow-x-hidden">
       {/* HEADER */}
       <header className="flex items-center justify-between max-w-6xl mx-auto px-10 py-5">
-        <h1 className="text-2xl font-bold gradient-brand-text">WeCollably</h1>
+        <Link 
+          to="/"
+          className="text-2xl font-bold gradient-brand-text" 
+        >
+          WeCollably
+        </Link>
         <Link
           to="/login"
           className="text-sm font-semibold text-white px-5 py-2.5 rounded-lg shadow hover:opacity-90 transition gradient-brand"
@@ -469,11 +474,11 @@ export default function LandingPage() {
       <footer className="flex flex-col sm:flex-row items-center justify-between max-w-6xl mx-auto px-10 py-10 text-sm text-[#615a8a]">
         <div className="text-center sm:text-left">
           © 2025 WeCollab ·{" "}
-          <a>
+          <a href="/privacy" className="hover:underline">
             Privacy
           </a>{" "}
           ·{" "}
-          <a>
+          <a href="/terms" className="hover:underline">
             Terms
           </a>
         </div>
