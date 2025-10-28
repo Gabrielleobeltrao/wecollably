@@ -1,6 +1,7 @@
 import dayjs from "dayjs"
 import { google } from "googleapis"
 import { User } from "../models/user.js"
+import { Brand } from "../models/brand.js"
 import { EmailLog } from "../models/emailLog.js"
 import { getOAuthClient, isInvalidGrant, sendHtmlEmail } from "../controllers/google.controller.js"
 
@@ -30,6 +31,35 @@ function remainingFollowupsForUser(user: any) {
   return Math.max(0, monthlyLimit - used)
 }
 
+// ---- Mesmo comportamento do outro handler ----
+// Substitui {{firstName}} e {{companyName}} (case-insensitive dentro das chaves)
+function fillPlaceholders(template: string, vars: { firstName?: string; companyName?: string }) {
+  if (!template) return template
+  let out = template
+
+  // normalizar chaves tipo {{firstName}} / {{firstname}} / {{ firstName }}
+  const replacers: [RegExp, string | undefined][] = [
+    [/\{\{\s*firstName\s*\}\}/gi, vars.firstName],
+    [/\{\{\s*companyName\s*\}\}/gi, vars.companyName],
+  ]
+
+  for (const [regex, value] of replacers) {
+    out = out.replace(regex, value ?? "")
+  }
+
+  return out
+}
+
+// Inferir firstName a partir do email caso não tenha salvo (mesma ideia do outro lado)
+function inferFirstNameFromEmail(email: string | undefined | null) {
+  if (!email) return ""
+  const local = String(email).split("@")[0] || ""
+  // pega só antes de '.' ou '_' e capitaliza
+  const raw = local.split(/[._-]/)[0] || local
+  if (!raw) return ""
+  return raw.charAt(0).toUpperCase() + raw.slice(1)
+}
+
 // ---- Helper: pega o "Message-Id" SMTP do Gmail de um messageId do Gmail ----
 async function getSmtpMessageIdHeader(oauth2: any, gmailId: string): Promise<string | null> {
   try {
@@ -44,8 +74,6 @@ async function getSmtpMessageIdHeader(oauth2: any, gmailId: string): Promise<str
     const pick = (name: string) =>
       headers.find(h => (h.name || "").toLowerCase() === name.toLowerCase())?.value || ""
     const messageId = pick("Message-Id") || null
-    // (Opcional) Se quiser também reaproveitar uma cadeia de References:
-    // const references = pick("References") || null
     return messageId
   } catch {
     return null
@@ -134,23 +162,58 @@ async function processOneSeed(seed: any) {
     return
   }
 
-  // 6) Monta o follow-up (template)
+  // 6) Monta o follow-up (template) COM PLACEHOLDERS
   const newIndex = prevIndex + 1
   const fuTpl = Array.isArray((user as any).followupTemplates)
     ? (user as any).followupTemplates[newIndex - 1]
     : null
 
-  const html = fuTpl?.body?.trim()
+  // carregar brand pra pegar companyName e também pra tentar pegar o firstName daquele contato
+  // seed.brandId vem do log inicial
+  const brandDoc: any = seed.brandId ? await Brand.findById(seed.brandId).lean() : null
+  const companyName = brandDoc?.name || ""
+
+  // tentar achar info daquele destinatário dentro da brand (mesma lógica que vc faz no handler principal)
+  const normalizedList = Array.isArray(brandDoc?.emailList)
+    ? brandDoc.emailList.map((e: any) =>
+        typeof e === "string"
+          ? { email: e, pro: false }
+          : { ...e, pro: !!e?.pro }
+      )
+    : []
+
+  const infoByEmail = new Map<string, { firstname?: string; pro?: boolean }>(
+    normalizedList
+      .filter((e: any) => e?.email)
+      .map((e: any) => [
+        String(e.email).toLowerCase(),
+        { firstname: e.firstname, pro: !!e.pro },
+      ])
+  )
+
+  const info = infoByEmail.get(String(to).toLowerCase())
+  const firstName =
+    info?.firstname ||
+    inferFirstNameFromEmail(to)
+
+  // html base (fallback se não existir template custom)
+  const rawHtml = fuTpl?.body?.trim()
     ? fuTpl.body
     : (
-      `<p>Hi,{{firstName}}</p>
+      `<p>Hi, {{firstName}}</p>
       <p></p>
       <p>I hope this message finds you well!</p>
       <p></p>
-      <p>I wanted to follow up on my previous email to see if you had a chance to consider my proposal and the possibility of being included in your PR list. I understand how busy things can get and wanted to reiterate my enthusiasm for your brand.. I'm truly excited about the potential of collaborating with {{companyName}} and bringing our shared vision to life.</p>
+      <p>I wanted to follow up on my previous email to see if you had a chance to consider my proposal and the possibility of being included in your PR list. I understand how busy things can get and wanted to reiterate my enthusiasm for your brand. I'm truly excited about the potential of collaborating with {{companyName}} and bringing our shared vision to life.</p>
       <p></p>
       <p>Looking forward to hearing from you soon!</p>`
     )
+
+  // aplica os placeholders AGORA
+  const html = fillPlaceholders(rawHtml, {
+    firstName,
+    companyName,
+  })
 
   // 6.1) Opcional: recuperar o SMTP Message-Id do último envio para enriquecer os headers
   let inReplyTo: string | undefined
