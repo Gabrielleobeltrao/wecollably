@@ -475,7 +475,6 @@ export default function Home() {
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
-        reason="You reached your monthly limit on the Free plan. Upgrade to keep sending and unlock follow-up automation."
         ctaLabel="Upgrade to Pro"
       />
     </div>
