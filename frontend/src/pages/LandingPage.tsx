@@ -82,7 +82,7 @@ export default function LandingPage() {
         <div className="max-w-6xl mx-auto px-10 py-14 lg:py-28 grid md:grid-cols-11 gap-10 items-center text-white">
           <div className="md:col-span-6">
             <h2 className="text-4xl sm:text-5xl font-bold leading-tight">
-              More than emails. It’s your brand journey
+              More than just emails. It's your creator journey.
             </h2>
             <p className="mt-4 text-base max-w-xl opacity-90">
             Find verified brand emails, send your pitch in minutes, and let smart follow-ups get you on the brands PR lists. Your next collab could start today.
