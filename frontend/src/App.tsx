@@ -51,6 +51,13 @@ function App() {
         />
 
         <Route 
+          path="/reset-password" 
+          element={
+            <ResetPassword />
+          } 
+        />
+
+        <Route 
           path="/privacy" 
           element={
             <PrivacyPolicy />
