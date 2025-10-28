@@ -20,33 +20,28 @@ app.use(helmet({ crossOriginResourcePolicy: false }))
 app.get("/health", (_req: Request, res: Response) => res.status(200).send("ok"))
 
 // ==== CORS ====
-const FRONT_ORIGINS = (process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173")
+const FRONT_ORIGINS = (process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
   .split(",")
-  .map(s => s.trim())
+  .map((s) => s.trim())
   .filter(Boolean)
 
-const PROJECT_HOST = "wecollably.vercel.app" // domínio principal do front
-
 const corsOptions: CorsOptions = {
-  origin(origin, cb) {
-    if (!origin) return cb(null, true) // curl/Postman
+  origin(origin: string | undefined, cb) {
+    // Permite requisições sem header Origin (Postman, curl, healthchecks)
+    if (!origin) return cb(null, true)
 
     try {
-      const u = new URL(origin)
-      const allowed =
-        FRONT_ORIGINS.includes(origin) ||     // allowlist por ENV
-        u.hostname === PROJECT_HOST ||        // produção principal
-        u.hostname.endsWith(`.${PROJECT_HOST}`) // previews *.wecollably.vercel.app
-
-      return cb(null, allowed) // não lançar erro → evita 500
+      const allowed = FRONT_ORIGINS.includes(origin)
+      return cb(null, allowed)
     } catch {
       return cb(null, false)
     }
   },
   credentials: true,
-  optionsSuccessStatus: 204, // garante 204 nos preflights
+  optionsSuccessStatus: 204, // evita erro em preflight
 }
-app.use(cors(corsOptions)) // não precisa app.options(...)
+
+app.use(cors(corsOptions))
 
 // Stripe (raw body) ANTES do express.json()
 app.use(stripeRouter)
