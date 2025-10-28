@@ -2,9 +2,22 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+
+    <!-- Favicon PNG (fallback geral e Safari teimoso) -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/wecollably.png" />
+    <link rel="shortcut icon" type="image/png" href="/wecollably.png" />
+
+    <!-- Favicon SVG (navegadores modernos) -->
+    <link rel="icon" type="image/svg+xml" href="/wecollably.svg" />
+
+    <!-- Apple / Safari pinned tab (monocor) -->
+    <link rel="mask-icon" href="/wecollably-white.svg" color="#2f2b54" />
+
+    <!-- iOS style icon (Safari ama isso às vezes mesmo no Mac) -->
+    <link rel="apple-touch-icon" href="/wecollably.png" />
+
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Vite + React + TS</title>
+    <title>WeCollably</title>
   </head>
   <body>
     <div id="root"></div>
