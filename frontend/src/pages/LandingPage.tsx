@@ -1,5 +1,69 @@
 import { Link } from "react-router-dom";
 
+// nomes dos arquivos exatamente como estão em /public/brands
+const brandLogos = [
+  "Fashion-Nova-Logo.jpg",
+  "kiko_logo_standard_K_42328-1-scaled 10.00.46 PM.jpg",
+  "Logo_Rhode_Banner_Para_Blog_Tu_Maquillaje 5.21.00 PM.png",
+  "Merit_Logo-1100x620.jpg",
+  "OSEA_logo.webp",
+  "prada-beauty-logo.webp",
+  "Rare_beauty.png",
+  "REM_Beauty_cosmetics_brand_logo.webp",
+  "revolve__cover.jpeg",
+  "shopify-social-thumbnail-logo.webp",
+  "Sol_de_Janeiro_Logo.jpg",
+  "t42togakoww38m2wro1o.avif",
+  "unnamed_(1).jpg",
+  "unnamed_.jpg",
+  "unnamed.jpg",
+  "Valentino-Logo.jpg",
+  "versed_skin_logo.jpeg",
+  "video-thumbnail.webp",
+  "w768.png",
+  "zv607obof5a.jpg",
+];
+
+// ===== helpers pra fatiar =====
+
+// desktop/tablet: 2 linhas, cada uma com metade da lista
+const desktopRow1 = brandLogos.slice(0, Math.ceil(brandLogos.length / 2));
+const desktopRow2 = brandLogos.slice(Math.ceil(brandLogos.length / 2));
+
+// mobile: até 4 linhas, 8 logos por linha
+const mobileRow1 = brandLogos.slice(0, 8);
+const mobileRow2 = brandLogos.slice(8, 16);
+const mobileRow3 = brandLogos.slice(16, 24);
+const mobileRow4 = brandLogos.slice(24, 32);
+
+// ===== componentes visuais =====
+
+function BrandCard({ filename }: { filename: string }) {
+  return (
+    <div className="h-16 w-32 rounded-2xl bg-gray-200 border border-[#e9e3ff] shrink-0 overflow-hidden">
+      <img
+        src={`/brands/${filename}`}
+        alt={filename.replace(/\.\w+$/, "")}
+        className="h-full w-full object-cover"
+        draggable={false}
+      />
+    </div>
+  );
+}
+
+function BrandCardSm({ filename }: { filename: string }) {
+  return (
+    <div className="h-14 w-28 rounded-xl bg-gray-200 border border-[#e9e3ff] shrink-0 overflow-hidden">
+      <img
+        src={`/brands/${filename}`}
+        alt={filename.replace(/\.\w+$/, "")}
+        className="h-full w-full object-cover"
+        draggable={false}
+      />
+    </div>
+  );
+}
+
 export default function LandingPage() {
   return (
     <section className="w-full font-sans text-[#2f2b54] bg-[#faf7ff] min-h-screen overflow-x-hidden">
@@ -22,7 +86,8 @@ export default function LandingPage() {
               Pitching Tools for Content Creators
             </h2>
             <p className="mt-4 text-base max-w-xl opacity-90">
-              Connect with brands faster with verified email contacts, ready-to-send pitch templates, and automated follow-ups.
+              Connect with brands faster with verified email contacts,
+              ready-to-send pitch templates, and automated follow-ups.
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
               <Link
@@ -43,6 +108,7 @@ export default function LandingPage() {
               </button>
             </div>
           </div>
+
           <div className="mt-8 lg:mt-0 md:col-span-2">
             <div className="rounded-3xl overflow-hidden bg-gray-200 aspect-[4/3]">
               <img
@@ -63,56 +129,92 @@ export default function LandingPage() {
 
         {/* ====== DESKTOP / TABLET ====== */}
         <div className="hidden sm:flex flex-col gap-10">
-          {["scroll-left", "scroll-right"].map((dir, idx) => (
-            <div key={idx} className="relative w-full overflow-hidden">
-              <div className={`flex gap-8 whitespace-nowrap animate-${dir}`}>
-                {[...Array(15)].map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-16 w-32 rounded-2xl bg-gray-200 flex items-center justify-center text-sm font-semibold text-[#615a8a] border border-[#e9e3ff] shrink-0"
-                  >
-                    Brand {i + 1}
-                  </div>
-                ))}
-                {/* duplicação para scroll contínuo */}
-                {[...Array(15)].map((_, i) => (
-                  <div
-                    key={`dup-${i}`}
-                    className="h-16 w-32 rounded-2xl bg-gray-200 flex items-center justify-center text-sm font-semibold text-[#615a8a] border border-[#e9e3ff] shrink-0"
-                  >
-                    Brand {i + 1}
-                  </div>
-                ))}
-              </div>
+          {/* linha de cima */}
+          <div className="relative w-full overflow-hidden">
+            <div className="flex gap-8 whitespace-nowrap animate-scroll-left">
+              {desktopRow1.map((logo, i) => (
+                <BrandCard key={i} filename={logo} />
+              ))}
+
+              {/* duplicação pra scroll infinito */}
+              {desktopRow1.map((logo, i) => (
+                <BrandCard key={`dup-top-${i}`} filename={logo} />
+              ))}
             </div>
-          ))}
+          </div>
+
+          {/* linha de baixo */}
+          <div className="relative w-full overflow-hidden">
+            <div className="flex gap-8 whitespace-nowrap animate-scroll-right">
+              {desktopRow2.map((logo, i) => (
+                <BrandCard key={i} filename={logo} />
+              ))}
+
+              {/* duplicação pra scroll infinito */}
+              {desktopRow2.map((logo, i) => (
+                <BrandCard key={`dup-bottom-${i}`} filename={logo} />
+              ))}
+            </div>
+          </div>
         </div>
 
         {/* ====== MOBILE (4 LINHAS) ====== */}
         <div className="flex flex-col gap-6 sm:hidden">
-          {["scroll-left", "scroll-right", "scroll-left", "scroll-right"].map((dir, idx) => (
-            <div key={idx} className="relative w-full overflow-hidden">
-              <div className={`flex gap-4 whitespace-nowrap animate-${dir}`}>
-                {[...Array(8)].map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-14 w-28 rounded-xl bg-gray-200 flex items-center justify-center text-xs font-semibold text-[#615a8a] border border-[#e9e3ff] shrink-0"
-                  >
-                    Brand {i + 1 + idx * 8}
-                  </div>
+          {/* linha 1 */}
+          {mobileRow1.length > 0 && (
+            <div className="relative w-full overflow-hidden">
+              <div className="flex gap-4 whitespace-nowrap animate-scroll-left">
+                {mobileRow1.map((logo, i) => (
+                  <BrandCardSm key={i} filename={logo} />
                 ))}
-                {/* duplicação para rolagem infinita */}
-                {[...Array(8)].map((_, i) => (
-                  <div
-                    key={`dup-${i}-${idx}`}
-                    className="h-14 w-28 rounded-xl bg-gray-200 flex items-center justify-center text-xs font-semibold text-[#615a8a] border border-[#e9e3ff] shrink-0"
-                  >
-                    Brand {i + 1 + idx * 8}
-                  </div>
+                {mobileRow1.map((logo, i) => (
+                  <BrandCardSm key={`dup-m1-${i}`} filename={logo} />
                 ))}
               </div>
             </div>
-          ))}
+          )}
+
+          {/* linha 2 */}
+          {mobileRow2.length > 0 && (
+            <div className="relative w-full overflow-hidden">
+              <div className="flex gap-4 whitespace-nowrap animate-scroll-right">
+                {mobileRow2.map((logo, i) => (
+                  <BrandCardSm key={i} filename={logo} />
+                ))}
+                {mobileRow2.map((logo, i) => (
+                  <BrandCardSm key={`dup-m2-${i}`} filename={logo} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* linha 3 */}
+          {mobileRow3.length > 0 && (
+            <div className="relative w-full overflow-hidden">
+              <div className="flex gap-4 whitespace-nowrap animate-scroll-left">
+                {mobileRow3.map((logo, i) => (
+                  <BrandCardSm key={i} filename={logo} />
+                ))}
+                {mobileRow3.map((logo, i) => (
+                  <BrandCardSm key={`dup-m3-${i}`} filename={logo} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* linha 4 */}
+          {mobileRow4.length > 0 && (
+            <div className="relative w-full overflow-hidden">
+              <div className="flex gap-4 whitespace-nowrap animate-scroll-right">
+                {mobileRow4.map((logo, i) => (
+                  <BrandCardSm key={i} filename={logo} />
+                ))}
+                {mobileRow4.map((logo, i) => (
+                  <BrandCardSm key={`dup-m4-${i}`} filename={logo} />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <style>{`
@@ -131,10 +233,16 @@ export default function LandingPage() {
             animation-timing-function: linear;
             animation-iteration-count: infinite;
           }
-          .animate-scroll-left { animation-name: scroll-left; animation-duration: 90s; }
-          .animate-scroll-right { animation-name: scroll-right; animation-duration: 90s; }
+          .animate-scroll-left {
+            animation-name: scroll-left;
+            animation-duration: 90s;
+          }
+          .animate-scroll-right {
+            animation-name: scroll-right;
+            animation-duration: 90s;
+          }
 
-          /* Em telas pequenas, acelera levemente para suavizar */
+          /* Em telas pequenas, acelera levemente pra deixar a leitura suave */
           @media (max-width: 640px) {
             .animate-scroll-left,
             .animate-scroll-right {
@@ -146,7 +254,9 @@ export default function LandingPage() {
 
       {/* HOW IT WORKS */}
       <div id="how-it-works" className="max-w-6xl mx-auto px-10 py-24">
-        <h3 className="text-2xl sm:text-3xl font-bold text-center">How it works</h3>
+        <h3 className="text-2xl sm:text-3xl font-bold text-center">
+          How it works
+        </h3>
         <p className="text-center text-sm sm:text-base mt-2 text-[#615a8a]">
           Find Brand Contacts Instantly
         </p>
@@ -166,7 +276,10 @@ export default function LandingPage() {
               desc: "Track opens, clicks, and replies in real time.",
             },
           ].map((step, i) => (
-            <div key={i} className="border rounded-3xl overflow-hidden bg-white shadow-sm">
+            <div
+              key={i}
+              className="border rounded-3xl overflow-hidden bg-white shadow-sm"
+            >
               <div className="p-6">
                 <div className="flex items-center gap-3 mb-2">
                   <div className="h-8 w-8 grid place-items-center rounded-lg gradient-brand text-white text-sm font-bold">
@@ -187,13 +300,19 @@ export default function LandingPage() {
       {/* GALLERY */}
       <div className="w-full bg-white py-24">
         <div className="max-w-6xl mx-auto px-10 text-center">
-          <h3 className="text-2xl sm:text-3xl font-bold mb-3">Explore your dashboard</h3>
+          <h3 className="text-2xl sm:text-3xl font-bold mb-3">
+            Explore your dashboard
+          </h3>
           <p className="text-sm sm:text-base text-[#615a8a] max-w-2xl mx-auto">
-            Visualize your workspace: track brand replies, schedule follow-ups, and manage all conversations in one place.
+            Visualize your workspace: track brand replies, schedule follow-ups,
+            and manage all conversations in one place.
           </p>
           <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-2 gap-6">
             {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="rounded-3xl bg-gray-200 aspect-[4/3] border border-[#e9e3ff]" />
+              <div
+                key={i}
+                className="rounded-3xl bg-gray-200 aspect-[4/3] border border-[#e9e3ff]"
+              />
             ))}
           </div>
         </div>
@@ -201,34 +320,42 @@ export default function LandingPage() {
 
       {/* WHY WECOLLAB */}
       <div className="max-w-6xl mx-auto px-10 py-24">
-        <h3 className="text-2xl sm:text-3xl font-bold text-center">Why creators love WeCollably</h3>
+        <h3 className="text-2xl sm:text-3xl font-bold text-center">
+          Why creators love WeCollably
+        </h3>
         <p className="text-center text-sm sm:text-base mt-2 text-[#615a8a]">
           We make outreach easy, smart, and human.
         </p>
 
         <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {["Verified contacts", "Auto follow-ups", "Smart tracking", "Pro templates"].map(
-            (title) => (
-              <div key={title} className="border rounded-3xl p-6 bg-white text-left">
-                <svg
-                  className="h-8 w-8 text-[#5e51a8] mb-3"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <circle cx="12" cy="12" r="10" />
-                  <path d="M9 12l2 2 4-4" />
-                </svg>
-                <h4 className="font-semibold mb-1">{title}</h4>
-                <p className="text-sm text-[#615a8a] leading-relaxed">
-                  A short explanation about {title.toLowerCase()}.
-                </p>
-              </div>
-            )
-          )}
+          {[
+            "Verified contacts",
+            "Auto follow-ups",
+            "Smart tracking",
+            "Pro templates",
+          ].map((title) => (
+            <div
+              key={title}
+              className="border rounded-3xl p-6 bg-white text-left"
+            >
+              <svg
+                className="h-8 w-8 text-[#5e51a8] mb-3"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <path d="M9 12l2 2 4-4" />
+              </svg>
+              <h4 className="font-semibold mb-1">{title}</h4>
+              <p className="text-sm text-[#615a8a] leading-relaxed">
+                A short explanation about {title.toLowerCase()}.
+              </p>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -238,7 +365,7 @@ export default function LandingPage() {
           What creators say
         </h3>
 
-        {/* ======= DESKTOP / TABLET (única linha) ======= */}
+        {/* DESKTOP / TABLET */}
         <div className="relative w-full hidden sm:block">
           <div className="flex gap-6 animate-scroll-slower">
             {[...Array(12)].map((_, i) => (
@@ -247,16 +374,19 @@ export default function LandingPage() {
                 className="min-w-[280px] sm:min-w-[320px] max-w-[320px] border rounded-3xl p-6 bg-[#faf7ff] shadow-sm"
               >
                 <p className="text-sm sm:text-base leading-relaxed">
-                  “Before WeCollab, I’d send pitches and never know if anyone saw them.
-                  Now I track opens and keep conversations alive with the brands I love.”
+                  “Before WeCollab, I’d send pitches and never know if anyone
+                  saw them. Now I track opens and keep conversations alive with
+                  the brands I love.”
                 </p>
-                <div className="mt-3 text-xs text-[#615a8a]">— Creator {i + 1}</div>
+                <div className="mt-3 text-xs text-[#615a8a]">
+                  — Creator {i + 1}
+                </div>
               </div>
             ))}
           </div>
         </div>
 
-        {/* ======= MOBILE (duas linhas, direções opostas) ======= */}
+        {/* MOBILE */}
         <div className="relative w-full flex flex-col gap-6 sm:hidden">
           {/* Linha 1 → esquerda */}
           <div className="flex gap-4 animate-scroll-left">
@@ -266,9 +396,12 @@ export default function LandingPage() {
                 className="min-w-[250px] max-w-[280px] border rounded-3xl p-5 bg-[#faf7ff] shadow-sm"
               >
                 <p className="text-sm leading-relaxed">
-                  “Before WeCollab, I’d send pitches and never know if anyone saw them.”
+                  “Before WeCollab, I’d send pitches and never know if anyone
+                  saw them.”
                 </p>
-                <div className="mt-3 text-xs text-[#615a8a]">— Creator {i + 1}</div>
+                <div className="mt-3 text-xs text-[#615a8a]">
+                  — Creator {i + 1}
+                </div>
               </div>
             ))}
           </div>
@@ -281,9 +414,12 @@ export default function LandingPage() {
                 className="min-w-[250px] max-w-[280px] border rounded-3xl p-5 bg-[#faf7ff] shadow-sm"
               >
                 <p className="text-sm leading-relaxed">
-                  “Now I track opens and keep conversations alive with the brands I love.”
+                  “Now I track opens and keep conversations alive with the
+                  brands I love.”
                 </p>
-                <div className="mt-3 text-xs text-[#615a8a]">— Creator {i + 7}</div>
+                <div className="mt-3 text-xs text-[#615a8a]">
+                  — Creator {i + 7}
+                </div>
               </div>
             ))}
           </div>
@@ -320,7 +456,8 @@ export default function LandingPage() {
       <div className="w-full py-24 text-center gradient-brand px-6 lg:px-0">
         <h3 className="text-3xl font-bold text-white">Ready to start?</h3>
         <p className="mt-2 text-sm sm:text-base text-white/90 max-w-md mx-auto">
-          Create your free account, send your first pitch, and feel the difference.
+          Create your free account, send your first pitch, and feel the
+          difference.
         </p>
         <Link
           to="/register"
@@ -333,8 +470,14 @@ export default function LandingPage() {
       {/* FOOTER */}
       <footer className="flex flex-col sm:flex-row items-center justify-between max-w-6xl mx-auto px-10 py-10 text-sm text-[#615a8a]">
         <div className="text-center sm:text-left">
-          © 2025 WeCollab · <a href="/privacy" className="hover:underline">Privacy</a> ·{" "}
-          <a href="/terms" className="hover:underline">Terms</a>
+          © 2025 WeCollab ·{" "}
+          <a href="/privacy" className="hover:underline">
+            Privacy
+          </a>{" "}
+          ·{" "}
+          <a href="/terms" className="hover:underline">
+            Terms
+          </a>
         </div>
 
         {/* ÍCONES SOCIAIS */}
@@ -357,7 +500,13 @@ export default function LandingPage() {
             >
               <rect x="3" y="3" width="18" height="18" rx="5" />
               <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-              <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+              <circle
+                cx="17.5"
+                cy="6.5"
+                r="1"
+                fill="currentColor"
+                stroke="none"
+              />
             </svg>
           </a>
 
@@ -372,7 +521,6 @@ export default function LandingPage() {
               <path d="M21 8.5a7.5 7.5 0 0 1-5.2-2.1V16a6 6 0 1 1-6-6 6.5 6.5 0 0 0 .8 0v3a3 3 0 1 0 3 3V2h3a4.5 4.5 0 0 0 4.4 4.1V8.5z" />
             </svg>
           </a>
-
         </div>
       </footer>
     </section>
