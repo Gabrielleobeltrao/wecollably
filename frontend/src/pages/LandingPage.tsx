@@ -1,6 +1,5 @@
 import { Link } from "react-router-dom";
 
-// nomes dos arquivos exatamente como estão em /public/brands
 const brandLogos = [
   "Fashion-Nova-Logo.jpg",
   "kiko_logo_standard_K_42328-1-scaled 10.00.46 PM.jpg",
@@ -69,7 +68,7 @@ export default function LandingPage() {
     <section className="w-full font-sans text-[#2f2b54] bg-[#faf7ff] min-h-screen overflow-x-hidden">
       {/* HEADER */}
       <header className="flex items-center justify-between max-w-6xl mx-auto px-10 py-5">
-        <h1 className="text-xl font-bold gradient-brand-text">WeCollably</h1>
+        <h1 className="text-2xl font-bold gradient-brand-text">WeCollably</h1>
         <Link
           to="/login"
           className="text-sm font-semibold text-white px-5 py-2.5 rounded-lg shadow hover:opacity-90 transition gradient-brand"
@@ -80,21 +79,20 @@ export default function LandingPage() {
 
       {/* HERO */}
       <div className="relative overflow-hidden gradient-brand">
-        <div className="max-w-6xl mx-auto px-10 py-14 lg:py-28 grid md:grid-cols-5 gap-10 items-center text-white">
-          <div className="md:col-span-3">
+        <div className="max-w-6xl mx-auto px-10 py-14 lg:py-28 grid md:grid-cols-11 gap-10 items-center text-white">
+          <div className="md:col-span-6">
             <h2 className="text-4xl sm:text-5xl font-bold leading-tight">
-              Pitching Tools for Content Creators
+              More than emails. It’s your brand journey
             </h2>
             <p className="mt-4 text-base max-w-xl opacity-90">
-              Connect with brands faster with verified email contacts,
-              ready-to-send pitch templates, and automated follow-ups.
+            Find verified brand emails, send your pitch in minutes, and let smart follow-ups get you on the brands PR lists. Your next collab could start today.
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
               <Link
                 to="/register"
                 className="bg-white text-[#2f2b54] px-6 py-3 rounded-xl font-semibold hover:opacity-90 transition"
               >
-                Start free
+                Try It Free
               </Link>
               <button
                 className="border border-white text-white px-6 py-3 rounded-xl font-semibold hover:bg-white/10 transition"
@@ -109,10 +107,10 @@ export default function LandingPage() {
             </div>
           </div>
 
-          <div className="mt-8 lg:mt-0 md:col-span-2">
+          <div className="mt-8 lg:mt-0 md:col-span-5">
             <div className="rounded-3xl overflow-hidden bg-gray-200 aspect-[4/3]">
               <img
-                src="/caminho/da/imagem.jpg"
+                src="/1-photo.png"
                 alt="Descrição"
                 className="w-full h-full object-cover"
               />
@@ -471,11 +469,11 @@ export default function LandingPage() {
       <footer className="flex flex-col sm:flex-row items-center justify-between max-w-6xl mx-auto px-10 py-10 text-sm text-[#615a8a]">
         <div className="text-center sm:text-left">
           © 2025 WeCollab ·{" "}
-          <a href="/privacy" className="hover:underline">
+          <a>
             Privacy
           </a>{" "}
           ·{" "}
-          <a href="/terms" className="hover:underline">
+          <a>
             Terms
           </a>
         </div>
