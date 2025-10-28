@@ -88,16 +88,11 @@ export default function InfluencerTemplate() {
   }
 
   return (
-    <main className="flex flex-col lg:flex-row w-full pr-4 lg:pr-0">
+    <main className="flex flex-col lg:flex-row w-full pr-4 lg:pr-0 lg:h-screen">
       {/* coluna esquerda: lista de templates / botão new */}
-      <section className="flex flex-col gap-[30px] w-full lg:w-1/2 my-10">
+      <section className="flex flex-col gap-[30px] w-full lg:w-1/2 my-10 lg:overflow-y-auto">
         <div className="flex items-center gap-2">
           <h1 className="text-xl text-[#2f2b54] font-bold">Templates</h1>
-
-          <span className="text-xs px-2 py-0.5 rounded-full bg-[#e6e8ec] text-[#2f2b54] font-semibold uppercase tracking-wide">
-            {plan}
-          </span>
-
           <span className="text-base text-[#2f2b54] self-end mb-[2px]">
             {used}/{templateLimit}
           </span>
@@ -162,7 +157,7 @@ export default function InfluencerTemplate() {
       </section>
 
       {/* divisor vertical desktop */}
-      <div className="bg-[#e6e8ec] h-full w-[6px] mx-10 hidden lg:flex" />
+      <div className="bg-[#e6e8ec] h-full w-[6px] mx-10 hidden lg:block" />
 
       {/* coluna direita: editor + botão salvar */}
       {/*
@@ -170,7 +165,7 @@ export default function InfluencerTemplate() {
         Adicionamos pb-[100px] pra garantir espaço extra
         pro botão não ficar atrás da bottom bar fixa no mobile.
       */}
-      <section className="flex flex-col w-full mt-10 mr-10 pb-[100px] lg:pb-10 gap-10">
+      <section className="flex flex-col w-full mt-10 mr-10 pb-[100px] lg:pb-10 gap-10 lg:overflow-y-auto">
         {selectedTemplate ? (
           <>
             <div className="flex gap-2">

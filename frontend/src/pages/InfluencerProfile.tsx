@@ -195,86 +195,83 @@ export default function InfluencerProfile() {
   // ===== Render =====
   return (
     <main className="flex flex-col lg:flex-row lg:h-screen">
-      <section
-        className="
-          flex flex-col bg-[#e6e8ec]
-          h-fit lg:h-full lg:min-w-[350px]
-          my-10 mr-4 lg:mr-10
-          rounded-[30px]
-        "
-      >
-        <h1 className="text-xl text-[#2f2b54] font-bold self-center mt-10">
-          {user?.firstName} {user?.lastName}
-        </h1>
-        <h2 className="text-base text-[#64748b] self-center mt-5">{user?.role}</h2>
-        <h2 className="text-base text-[#2f2b54] self-center font-bold mt-5 mb-10">
-          {user?.plan}
-        </h2>
+      <div className="py-0 lg:py-10 pt-10">
+        <section
+          className="flex flex-col bg-[#e6e8ec] h-fit lg:h-full lg:min-w-[350px] mr-4 lg:mr-10 rounded-[30px]"
+        >
+          <h1 className="text-xl text-[#2f2b54] font-bold self-center mt-10">
+            {user?.firstName} {user?.lastName}
+          </h1>
+          <h2 className="text-base text-[#64748b] self-center mt-5">{user?.role}</h2>
+          <h2 className="text-base text-[#2f2b54] self-center font-bold mt-5 mb-10">
+            {user?.plan}
+          </h2>
 
-        <div className="flex flex-col gap-[15px] w-full lg:mt-[75px] mb-5 px-10 py-[15px]">
-          <IconButton
-            icon={
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-                <g fill="none" stroke="currentColor" strokeWidth="2.5">
+          <div className="flex flex-col gap-[15px] w-full lg:mt-[75px] mb-5 px-10 py-[15px]">
+            <IconButton
+              icon={
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+                  <g fill="none" stroke="currentColor" strokeWidth="2.5">
+                    <path
+                      strokeLinejoin="round"
+                      d="M4 18a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"
+                    />
+                    <circle cx="12" cy="7" r="3" />
+                  </g>
+                </svg>
+              }
+              onClick={() => setProfileMenu("Personal Information")}
+              text="Personal Information"
+              className={`w-full gap-2 text-base font-bold text-[#64748b] px-5 py-[15px] rounded-[30px]
+              ${profileMenu === "Personal Information" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
+              `}
+            />
+
+            <IconButton
+              icon={
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
                   <path
-                    strokeLinejoin="round"
-                    d="M4 18a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"
+                    fill="currentColor"
+                    d="M3 4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h10.5a6.5 6.5 0 0 1-.5-2H3V8l8 5l8-5v3a7 7 0 0 1 .5 0a6.5 6.5 0 0 1 1.5.18V6c0-1.1-.9-2-2-2zm0 2h16l-8 5zm16 6l-2.25 2.25L19 16.5V15a2.5 2.5 0 0 1 2.5 2.5c0 .4-.09.78-.26 1.12l1.09 1.09c.42-.63.67-1.39.67-2.21c0-2.21-1.79-4-4-4zm-3.33 3.29c-.42.63-.67 1.39-.67 2.21c0 2.21 1.79 4 4 4V23l2.25-2.25L19 18.5V20a2.5 2.5 0 0 1-2.5-2.5c0-.4.09-.78.26-1.12z"
                   />
-                  <circle cx="12" cy="7" r="3" />
-                </g>
-              </svg>
-            }
-            onClick={() => setProfileMenu("Personal Information")}
-            text="Personal Information"
-            className={`w-full gap-2 text-base font-bold text-[#64748b] px-5 py-[15px] rounded-[30px]
-            ${profileMenu === "Personal Information" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
-            `}
-          />
+                </svg>
+              }
+              onClick={() => {
+                setProfileMenu("Follow-ups")
+                if (user?.plan === "free") setShowUpgrade(true)
+              }}
+              text={`Follow-ups${user?.plan === "free" ? " (PRO)" : ""}`}
+              className={`w-full gap-2 text-base font-bold text-[#64748b] px-5 py-[15px] rounded-[30px]
+              ${profileMenu === "Follow-ups" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
+              `}
+            />
 
-          <IconButton
-            icon={
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-                <path
-                  fill="currentColor"
-                  d="M3 4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h10.5a6.5 6.5 0 0 1-.5-2H3V8l8 5l8-5v3a7 7 0 0 1 .5 0a6.5 6.5 0 0 1 1.5.18V6c0-1.1-.9-2-2-2zm0 2h16l-8 5zm16 6l-2.25 2.25L19 16.5V15a2.5 2.5 0 0 1 2.5 2.5c0 .4-.09.78-.26 1.12l1.09 1.09c.42-.63.67-1.39.67-2.21c0-2.21-1.79-4-4-4zm-3.33 3.29c-.42.63-.67 1.39-.67 2.21c0 2.21 1.79 4 4 4V23l2.25-2.25L19 18.5V20a2.5 2.5 0 0 1-2.5-2.5c0-.4.09-.78.26-1.12z"
-                />
-              </svg>
-            }
-            onClick={() => {
-              setProfileMenu("Follow-ups")
-              if (user?.plan === "free") setShowUpgrade(true)
-            }}
-            text={`Follow-ups${user?.plan === "free" ? " (PRO)" : ""}`}
-            className={`w-full gap-2 text-base font-bold text-[#64748b] px-5 py-[15px] rounded-[30px]
-            ${profileMenu === "Follow-ups" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
-            `}
-          />
+            <IconButton
+              icon={
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 32 32">
+                  <path
+                    fill="currentColor"
+                    d="M2 9.5A4.5 4.5 0 0 1 6.5 5h19A4.5 4.5 0 0 1 30 9.5v13a4.5 4.5 0 0 1-4.5 4.5h-19A4.5 4.5 0 0 1 2 22.5zM6.5 7A2.5 2.5 0 0 0 4 9.5V11h24V9.5A2.5 2.5 0 0 0 25.5 7zM4 22.5A2.5 2.5 0 0 0 6.5 25h19a2.5 2.5 0 0 0 2.5-2.5V13H4zM21 19h3a1 1 0 1 1 0 2h-3a1 1 0 1 1 0-2"
+                  />
+                </svg>
+              }
+              onClick={() => setProfileMenu("Billing & Payments")}
+              text="Billing & Payments"
+              className={`w-full gap-2 text-base font-bold text-[#64748b] px-5 py-[15px] rounded-[30px]
+              ${profileMenu === "Billing & Payments" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
+              `}
+            />
+          </div>
+        </section>
+      </div>
 
-          <IconButton
-            icon={
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 32 32">
-                <path
-                  fill="currentColor"
-                  d="M2 9.5A4.5 4.5 0 0 1 6.5 5h19A4.5 4.5 0 0 1 30 9.5v13a4.5 4.5 0 0 1-4.5 4.5h-19A4.5 4.5 0 0 1 2 22.5zM6.5 7A2.5 2.5 0 0 0 4 9.5V11h24V9.5A2.5 2.5 0 0 0 25.5 7zM4 22.5A2.5 2.5 0 0 0 6.5 25h19a2.5 2.5 0 0 0 2.5-2.5V13H4zM21 19h3a1 1 0 1 1 0 2h-3a1 1 0 1 1 0-2"
-                />
-              </svg>
-            }
-            onClick={() => setProfileMenu("Billing & Payments")}
-            text="Billing & Payments"
-            className={`w-full gap-2 text-base font-bold text-[#64748b] px-5 py-[15px] rounded-[30px]
-            ${profileMenu === "Billing & Payments" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
-            `}
-          />
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-10 w-full lg:mt-10 pr-4 lg:pr-10 pb-10">
+      <section className="flex flex-col gap-10 w-full pr-4 lg:pr-10">
         <div className="flex flex-col gap-5 h-full">
           {err && <p className="text-red-500 text-center">{err}</p>}
           {msg && <p className="text-green-600 text-center">{msg}</p>}
 
           {profileMenu === "Personal Information" && (
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-5 py-10">
               <h2 className="text-xl text-[#2f2b54] font-bold">Personal Information</h2>
 
               <form
@@ -322,7 +319,7 @@ export default function InfluencerProfile() {
           )}
 
           {profileMenu === "Follow-ups" && (
-            <div className="flex flex-col gap-5 max-h-full overflow-y-auto pr-2">
+            <div className="flex flex-col gap-5 max-h-full overflow-y-auto pr-2 py-10">
               <div>
                 <h2 className="text-xl text-[#2f2b54] font-bold">Follow-ups</h2>
 
@@ -408,7 +405,7 @@ export default function InfluencerProfile() {
           )}
 
           {profileMenu === "Billing & Payments" && (
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-5 py-10">
               <div className="flex items-center">
                 <h2 className="text-xl text-[#2f2b54] font-bold">Billing & Payments</h2>
 
