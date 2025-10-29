@@ -50,8 +50,8 @@ export default function PrivacyPolicy() {
             </li>
             <li>
               Permission to read specific emails related to outreach and reply history
-              so we can show you which brands answered, and so we can schedule
-              optional automatic follow-ups that you configure.
+              so we can show you which brands answered and update your dashboard with
+              reply status.
             </li>
           </ul>
           <p>
@@ -59,14 +59,88 @@ export default function PrivacyPolicy() {
             we never sell Google user data.
           </p>
 
+          {/* 1.5 GOOGLE API & GMAIL DISCLOSURE */}
+          <h2 className="text-xl font-semibold mt-10 text-black">1.5 Google API &amp; Gmail Disclosure</h2>
+          <p>
+            WeCollably uses Google APIs to connect your Gmail account so you can send brand
+            pitches and track replies from one place. Our use of Google user data complies with
+            the{" "}
+            <a
+              href="https://developers.google.com/terms/api-services-user-data-policy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline"
+            >
+              Google API Services User Data Policy
+            </a>
+            , including the Limited Use requirements.
+          </p>
+
+          <h3 className="text-lg font-semibold mt-6 text-black">Scopes We Request</h3>
+          <ul className="list-disc list-inside pl-4 space-y-2">
+            <li>
+              <code>https://www.googleapis.com/auth/gmail.send</code> — to send emails on your behalf so messages appear in your Gmail “Sent” folder.
+            </li>
+            <li>
+              <code>https://www.googleapis.com/auth/gmail.readonly</code> — to read message headers and thread metadata needed to display brand replies inside your dashboard.
+            </li>
+            <li>
+              <code>openid</code>, <code>email</code>, <code>profile</code> — for authentication and basic account information.
+            </li>
+          </ul>
+
+          <h3 className="text-lg font-semibold mt-6 text-black">How We Use Gmail Data</h3>
+          <ul className="list-disc list-inside pl-4 space-y-2">
+            <li>To send emails you explicitly trigger or schedule in the product.</li>
+            <li>
+              To identify new incoming messages and replies related to your outreach and display that status in your personal dashboard.
+            </li>
+            <li>
+              We do <strong>not</strong> sell Gmail data, use it for advertising, or share it with third parties.
+            </li>
+            <li>
+              We do <strong>not</strong> read or store full message contents beyond what is necessary to provide the feature (primarily headers such as From/To/Subject/Date and thread/message IDs).
+            </li>
+            <li>
+              Human access to Gmail data is prohibited except (i) with your explicit consent, (ii) to investigate abuse/security issues, or (iii) where required by law.
+            </li>
+          </ul>
+
+          <h3 className="text-lg font-semibold mt-6 text-black">Data Storage &amp; Security</h3>
+          <ul className="list-disc list-inside pl-4 space-y-2">
+            <li>OAuth refresh tokens are stored securely on the server and used only to perform the actions you enabled.</li>
+            <li>We apply least-privilege access, encryption in transit, and restrict production access to authorized personnel.</li>
+          </ul>
+
+          <h3 className="text-lg font-semibold mt-6 text-black">Retention</h3>
+          <p>
+            We keep minimal operational logs (e.g., recipient address, subject line, timestamps, and Gmail thread/message IDs) to show sending history and reply status. You can request deletion as described below.
+          </p>
+
+          <h3 className="text-lg font-semibold mt-6 text-black">Revoking Access</h3>
+          <ul className="list-disc list-inside pl-4 space-y-2">
+            <li>You can disconnect Gmail at any time in your account settings.</li>
+            <li>
+              You can also revoke WeCollably’s access in your Google Account at{" "}
+              <a
+                href="https://myaccount.google.com/permissions"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline"
+              >
+                myaccount.google.com/permissions
+              </a>.
+            </li>
+          </ul>
+
+          {/* CONTINUES ORIGINAL POLICY */}
           <h2 className="text-xl font-semibold mt-10 text-black">2. How we use your information</h2>
           <p>We use the information we collect to:</p>
           <ul className="list-disc list-inside pl-4 space-y-2">
             <li>Authenticate you and let you sign in securely.</li>
             <li>Send emails that you explicitly approve and configure.</li>
             <li>
-              Track which brands you contacted and show status (sent / replied /
-              follow-up scheduled).
+              Display reply status and recent threads by reading Gmail message headers and thread IDs.
             </li>
             <li>
               Help you manage contact lists, templates, and notes about each brand.
@@ -90,6 +164,7 @@ export default function PrivacyPolicy() {
             you enabled (for example, send a follow-up email you scheduled).
           </p>
           <p>
+            Refresh tokens are stored server-side and never shared with third parties.
             We do not share, sell, or trade your Gmail content or contact data with
             third parties for advertising or marketing. We only use Google user data
             to provide the features you asked us to perform, and as described in this
@@ -111,7 +186,7 @@ export default function PrivacyPolicy() {
             </li>
             <li>
               You can request deletion of your WeCollably account and associated
-              stored data by contacting us at support@wecollably.com.
+              stored data by contacting us at wecollably@gmail.com.
             </li>
             <li>
               You can edit or delete brand contacts, notes, and templates at any time
