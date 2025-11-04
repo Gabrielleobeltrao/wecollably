@@ -210,14 +210,13 @@ export default function AdmBrands() {
 
   // Validação
   function validate(b: BrandForm): string | null {
-    if (!b.name.trim()) return "Name é obrigatório."
-    if (!b.description.trim()) return "Description é obrigatória."
+    if (!b.name.trim()) return "Name is required."
+    if (!b.description.trim()) return "Description is required."
     const t0 = (b.tags?.[0] || "").trim()
-    const t1 = (b.tags?.[1] || "").trim()
-    if (!t0 || !t1) return "Informe exatamente 2 tags."
+    if (!t0) return "Please provide at least 1 tag."
     for (const { email } of b.emailList) {
-      if (!email.trim()) return "Há e-mails vazios na lista."
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) return `E-mail inválido: ${email}`
+      if (!email.trim()) return "There are empty emails in the list."
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) return `Invalid email: ${email}`
     }
     return null
   }
