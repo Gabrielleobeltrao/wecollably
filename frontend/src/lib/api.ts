@@ -81,7 +81,7 @@ export async function login(email: string, password: string): Promise<LoginRespo
     body: JSON.stringify({ email, password }),
   })
   const data = await res.json().catch(() => ({} as any))
-  if (!res.ok) throw new Error(data?.error || "Falha no login")
+  if (!res.ok) throw new Error(data?.error || "Login failed")
 
   const { accessToken, user } = data as LoginResponse
   localStorage.setItem("accessToken", accessToken)
@@ -128,13 +128,13 @@ export async function completeRegistration(body: {
     body: JSON.stringify(body),
   })
   const data = await res.json().catch(() => ({} as any))
-  if (!res.ok || !data?.ok) throw new Error(data?.error || "Erro ao finalizar cadastro")
+  if (!res.ok || !data?.ok) throw new Error(data?.error || "Failed to complete registration")
   return data as CompleteRegistrationResponse
 }
 
 export async function saveProfile(form: any) {
   const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("Não autenticado")
+  if (!token) throw new Error("Not authenticated")
 
   const res = await apiFetch(`${BASE_URL}/user/me`, {
     method: "PUT",
@@ -148,11 +148,11 @@ export async function saveProfile(form: any) {
   if (res.status === 401) {
     localStorage.removeItem("accessToken")
     localStorage.removeItem("user")
-    throw new Error("Sessão expirada. Faça login novamente.")
+    throw new Error("Session expired. Please log in again.")
   }
 
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Falha ao salvar perfil")
+  if (!res.ok) throw new Error(data?.error || "Failed to save profile")
 
   if (data.user) localStorage.setItem("user", JSON.stringify(data.user))
   return data.user
@@ -168,7 +168,7 @@ type TemplatePayload = {
 
 export async function saveTemplate(payload: TemplatePayload) {
   const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("Usuário não autenticado")
+  if (!token) throw new Error("User not authenticated")
 
   const res = await apiFetch(`${BASE_URL}/templates`, {
     method: "POST",
@@ -187,7 +187,7 @@ export async function saveTemplate(payload: TemplatePayload) {
     if (data?.error === "template_limit_reached") {
       throw new Error("You've reached your plan's template limit.")
     }
-    throw new Error(data?.error || text || "Falha ao salvar template")
+    throw new Error(data?.error || text || "Failed to save template")
   }
 
   localStorage.setItem("user", JSON.stringify(data.user))
@@ -196,7 +196,7 @@ export async function saveTemplate(payload: TemplatePayload) {
 
 export async function deleteTemplate(id: string) {
   const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("Usuário não autenticado")
+  if (!token) throw new Error("User not authenticated")
 
   const res = await apiFetch(`${BASE_URL}/templates/${id}`, {
     method: "DELETE",
@@ -207,7 +207,7 @@ export async function deleteTemplate(id: string) {
   let data: any = {}
   try { data = text ? JSON.parse(text) : {} } catch {}
 
-  if (!res.ok) throw new Error(data?.error || text || "Falha ao deletar template")
+  if (!res.ok) throw new Error(data?.error || text || "Failed to delete template")
 
   localStorage.setItem("user", JSON.stringify(data.user))
   return data.user

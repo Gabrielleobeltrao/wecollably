@@ -5,7 +5,7 @@ import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import { listBrands, type Brand, type ListBrandsResponse } from "../lib/api"
 
-// debounce simples para o search
+// simple debounce for search input
 function useDebounced<T>(value: T, delay = 300): T {
   const [v, setV] = useState(value)
   useEffect(() => {
@@ -15,12 +15,12 @@ function useDebounced<T>(value: T, delay = 300): T {
   return v
 }
 
-// detecta desktop (lg: 1024px)
+// detect desktop (lg: 1024px)
 function useIsDesktop(breakpoint = 1024) {
   const getMatch = () =>
     typeof window !== "undefined"
       ? window.matchMedia(`(min-width: ${breakpoint}px)`).matches
-      : true // em SSR assume desktop para evitar piscadas
+      : true // in SSR assume desktop to avoid flicker
 
   const [isDesktop, setIsDesktop] = useState<boolean>(getMatch)
 
@@ -28,7 +28,6 @@ function useIsDesktop(breakpoint = 1024) {
     if (typeof window === "undefined") return
     const mq = window.matchMedia(`(min-width: ${breakpoint}px)`)
     const onChange = () => setIsDesktop(mq.matches)
-    // suporte moderno e fallback
     if (mq.addEventListener) mq.addEventListener("change", onChange)
     else mq.addListener(onChange)
     onChange()
@@ -42,25 +41,25 @@ function useIsDesktop(breakpoint = 1024) {
 }
 
 export default function Brands() {
-  // --- estado de filtros/paginação ---
-  const [q, setQ] = useState("")                         // texto digitado
-  const debouncedQ = useDebounced(q, 300)                // evita chamar API a cada tecla
-  const [selectedTags, setSelectedTags] = useState<string[]>([]) // tags escolhidas
+  // --- filters and pagination state ---
+  const [q, setQ] = useState("")                         // search text
+  const debouncedQ = useDebounced(q, 300)                // debounce to reduce API calls
+  const [selectedTags, setSelectedTags] = useState<string[]>([]) // selected tags
   const [page, setPage] = useState(1)
 
-  // --- dados carregados ---
+  // --- loaded data ---
   const [rows, setRows] = useState<Brand[]>([])
   const [totalPages, setTotalPages] = useState(1)
   const [err, setErr] = useState<string | null>(null)
 
-  // --- seleção do popup ---
+  // --- popup selection ---
   const [selectedBrand, setSelectedBrand] = useState<Brand | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
 
-  const isDesktop = useIsDesktop() // true a partir de md (>=768px)
+  const isDesktop = useIsDesktop()
 
-  // Handlers popup
+  // Popup handlers
   function handleReadMore(brand: Brand) {
     setSelectedBrand(brand)
     setDetailsOpen(true)
@@ -70,11 +69,11 @@ export default function Brands() {
   function handleContact(brand: Brand) {
     setSelectedBrand(brand)
     if (isDesktop) {
-      // Desktop: mantém detalhes aberto e abre contato ao lado
+      // Desktop: keep details open and open contact side-by-side
       setDetailsOpen(true)
       setContactOpen(true)
     } else {
-      // Mobile: fecha detalhes e abre só contato
+      // Mobile: close details and open only contact
       setDetailsOpen(false)
       setContactOpen(true)
     }
@@ -94,10 +93,10 @@ export default function Brands() {
     setSelectedBrand(null)
   }
 
-  // Quando filtros (exceto page/limit) mudam, volta pra página 1
+  // When filters (except page/limit) change, reset to page 1
   useEffect(() => { setPage(1) }, [debouncedQ, selectedTags])
 
-  // Carregar da API sempre que filtros/paginação mudarem
+  // Load API data whenever filters/pagination change
   useEffect(() => {
     let alive = true
     ;(async () => {
@@ -111,16 +110,16 @@ export default function Brands() {
         setRows(resp.data)
         setTotalPages(resp.totalPages)
       } catch (e: any) {
-        if (alive) setErr(e.message || "Erro ao carregar")
+        if (alive) setErr(e.message || "Failed to load brands")
       }
     })()
     return () => { alive = false }
   }, [debouncedQ, selectedTags, page])
 
-  // ref para a div scrollável
+  // scroll reference
   const scrollRef = useRef<HTMLDivElement>(null)
 
-  // sempre que mudar de página, rola para o topo da div
+  // scroll to top when page changes
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
@@ -129,10 +128,10 @@ export default function Brands() {
       el.scrollTo({ top: 0, behavior: "smooth" })
     })
     return () => cancelAnimationFrame(id)
-  }, [page, rows.length]) // <- inclui rows.length
+  }, [page, rows.length])
 
   const onPrev = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.currentTarget.blur() // evita auto-scroll pro botão focado
+    e.currentTarget.blur()
     setPage(p => Math.max(1, p - 1))
   }
   const onNext = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -152,14 +151,14 @@ export default function Brands() {
         onCloseDetails={closeDetails}
         onCloseContact={closeContact}
         onOpenContact={() => {
-          // Abrir contato a partir do botão dentro de DETALHES
+          // open contact from button inside DETAILS
           setContactOpen(true)
-          if (!isDesktop) setDetailsOpen(false) // mobile: fecha detalhes
+          if (!isDesktop) setDetailsOpen(false)
         }}
         onDismissAll={closeAll}
       />
 
-      {/* COLUNA ESQUERDA: filtro por tags */}
+      {/* LEFT COLUMN: tag filters */}
       <section className="w-1/5 mr-0 mt-10 flex-col min-h-0 min-w-40 gap-[30px] hidden md:flex">
         <h1 className="text-xl font-bold text-[#2f2b54]">Brands</h1>
         <BrandsFilter
@@ -176,14 +175,14 @@ export default function Brands() {
 
       <div className="bg-[#e6e8ec] h-full w-[6px] mx-10 hidden md:flex"></div>
 
-      {/* CONTEÚDO */}
+      {/* CONTENT */}
       <section 
         className="flex flex-col w-full h-full mr-4 lg:mr-10 overflow-y-auto"
         ref={scrollRef}
       >
         <h1 className="text-xl font-bold mt-10 mb-5 flex md:hidden">Brands</h1>
 
-        {/* busca por texto */}
+        {/* search bar */}
         <div className="mt-0 md:mt-10 items-center flex flex-wrap gap-3">
           <Search value={q} onChange={setQ} />
         </div>
@@ -200,7 +199,7 @@ export default function Brands() {
           ))}
         </div>
 
-        {/* paginação */}
+        {/* pagination */}
         <div className="flex justify-center items-center gap-2 mt-6 mb-10">
           <button
             className="px-5 py-2 rounded-full border-2 border-[#2f2b54] text-[#2f2b54] bg-white hover:bg-[#f0f2f6] transition"

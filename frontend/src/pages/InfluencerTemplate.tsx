@@ -65,9 +65,9 @@ export default function InfluencerTemplate() {
 
       setSelectedTemplate(null)
       setRefreshKey((prev) => prev + 1)
-      alert("Template salvo com sucesso!")
+      alert("Template saved successfully!")
     } catch (e: any) {
-      alert(e?.message || "Erro ao salvar template")
+      alert(e?.message || "Error saving template")
     }
   }
 
@@ -81,9 +81,9 @@ export default function InfluencerTemplate() {
       await deleteTemplate(selectedTemplate.id)
       setSelectedTemplate(null)
       setRefreshKey((prev) => prev + 1)
-      alert("Template deletado com sucesso!")
+      alert("Template deleted successfully!")
     } catch (e: any) {
-      alert(e?.message || "Erro ao deletar template")
+      alert(e?.message || "Error deleting template")
     }
   }
 

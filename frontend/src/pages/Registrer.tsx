@@ -133,7 +133,7 @@ export default function Register() {
                         type="submit"
                         className="gradient-brand text-white rounded-full h-[40px] px-5 text-base font-bold hover:bg-opacity-70"
                     >
-                        {loading ? "Loading..." : "Sing up"}
+                        {loading ? "Loading..." : "Sign up"}
                     </button>
                 </form>
             </div>
