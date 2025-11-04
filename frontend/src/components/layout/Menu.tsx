@@ -128,21 +128,22 @@ export default function Menu({
     ),
   }
 
-  const pageAdmSearchEmail = {
-    key: "searchEmail",
-    path: "/adm/searchemail",
-    icon: (
-      <svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24">
-        <path
-          fill="currentColor"
-          d="M13 19c0-.34.04-.67.09-1H4V8l8 5l8-5v5.09c.72.12 1.39.37 2 .72V6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h9.09c-.05-.33-.09-.66-.09-1m7-13l-8 5l-8-5zm0 9v3h3v2h-3v3h-2v-3h-3v-2h3v-3z"
-        />
-      </svg>
-    ),
-  }
+  // 🔒 Página de busca de e-mails (desativada)
+  // const pageAdmSearchEmail = {
+  //   key: "searchEmail",
+  //   path: "/adm/searchemail",
+  //   icon: (
+  //     <svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24">
+  //       <path
+  //         fill="currentColor"
+  //         d="M13 19c0-.34.04-.67.09-1H4V8l8 5l8-5v5.09c.72.12 1.39.37 2 .72V6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h9.09c-.05-.33-.09-.66-.09-1m7-13l-8 5l-8-5zm0 9v3h3v2h-3v3h-2v-3h-3v-2h3v-3z"
+  //       />
+  //     </svg>
+  //   ),
+  // }
 
   // =========================================================
-  // DESKTOP (inalterado)
+  // DESKTOP
   // =========================================================
   function SidebarDesktop() {
     return (
@@ -167,7 +168,8 @@ export default function Menu({
             {role === "Adm" && (
               <>
                 <div className="h-[1px] bg-white/20 w-3/4 self-center my-4" />
-                {[pageAdmManageBrands, pageAdmSearchEmail].map(page => (
+                {/* Antes: [pageAdmManageBrands, pageAdmSearchEmail] */}
+                {[pageAdmManageBrands].map(page => (
                   <Link key={page.key} to={page.path} className="flex w-full h-[60px] justify-center">
                     <IconButton icon={page.icon} className="text-white ml-[12px] lg:ml-[24px]" />
                     <div
@@ -177,6 +179,7 @@ export default function Menu({
                     />
                   </Link>
                 ))}
+                {/* Link para página de busca de e-mails removido */}
               </>
             )}
           </div>
@@ -186,7 +189,7 @@ export default function Menu({
   }
 
   // =========================================================
-  // MOBILE NAV (margens corrigidas e alinhamentos perfeitos)
+  // MOBILE NAV
   // =========================================================
   function BottomNavMobile() {
     const isAdm = role === "Adm"
@@ -252,7 +255,14 @@ export default function Menu({
                   mobileMoreOpen ? "text-white" : "text-white/70"
                 }`}
               >
-                <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="currentColor" className="scale-[1.05]">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="32"
+                  height="32"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  className="scale-[1.05]"
+                >
                   <path d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z" />
                 </svg>
               </button>
@@ -290,20 +300,22 @@ export default function Menu({
           </Link>
         ),
       },
-      {
-        key: pageAdmSearchEmail.key,
-        render: (
-          <Link
-            to={pageAdmSearchEmail.path}
-            onClick={closeMobileMore}
-            className={`flex items-center justify-center w-[48px] h-[48px] ${
-              location.pathname === pageAdmSearchEmail.path ? "text-white" : "text-white/70"
-            }`}
-          >
-            <div className="scale-[1.05]">{pageAdmSearchEmail.icon}</div>
-          </Link>
-        ),
-      },
+      // Slot onde estava o botão para /adm/searchemail (removido)
+      // {
+      //   key: pageAdmSearchEmail.key,
+      //   render: (
+      //     <Link
+      //       to={pageAdmSearchEmail.path}
+      //       onClick={closeMobileMore}
+      //       className={`flex items-center justify-center w-[48px] h-[48px] ${
+      //         location.pathname === pageAdmSearchEmail.path ? "text-white" : "text-white/70"
+      //       }`}
+      //     >
+      //       <div className="scale-[1.05]">{pageAdmSearchEmail.icon}</div>
+      //     </Link>
+      //   ),
+      // },
+      { key: "spacer-3", render: <div className="w-[48px] h-[48px]" /> },
       { key: "spacer-4", render: <div className="w-[48px] h-[48px]" /> },
       { key: "spacer-5", render: <div className="w-[48px] h-[48px]" /> },
     ]
@@ -311,9 +323,7 @@ export default function Menu({
     return (
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-[200]">
         <div className="mx-auto max-w-[500px] px-4 pt-[10px] pb-[10px]">
-          <div
-            className={`rounded-[20px] gradient-brand text-white shadow-xl flex flex-col items-stretch px-4 py-2 transition-all duration-200`}
-          >
+          <div className="rounded-[20px] gradient-brand text-white shadow-xl flex flex-col items-stretch px-4 py-2 transition-all duration-200">
             <div className="grid grid-cols-5 w-full">
               {firstRow.map(col => (
                 <div key={col.key} className="flex items-center justify-center">

@@ -118,19 +118,21 @@ export async function sendHtmlEmail(opts: SendHtmlEmailOpts) {
   return { id, threadId }
 }
 
-const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
-async function ensureGmailReadGranted(oauth2: any, tokens: any) {
-  const scopes = (tokens?.scope || "").split(" ").filter(Boolean)
-  const scopeOK = scopes.includes(GMAIL_READ_SCOPE)
-  try {
-    const gmail = google.gmail({ version: "v1", auth: oauth2 })
-    await gmail.users.messages.list({ userId: "me", maxResults: 1 })
-    return true
-  } catch (e: any) {
-    if (e?.code === 403 || e?.response?.status === 403) return false
-    return scopeOK ? true : false
-  }
-}
+// ======= LEITURA DE E-MAIL / ESCOPO READONLY COMENTADOS ========
+
+// const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+// async function ensureGmailReadGranted(oauth2: any, tokens: any) {
+//   const scopes = (tokens?.scope || "").split(" ").filter(Boolean)
+//   const scopeOK = scopes.includes(GMAIL_READ_SCOPE)
+//   try {
+//     const gmail = google.gmail({ version: "v1", auth: oauth2 })
+//     await gmail.users.messages.list({ userId: "me", maxResults: 1 })
+//     return true
+//   } catch (e: any) {
+//     if (e?.code === 403 || e?.response?.status === 403) return false
+//     return scopeOK ? true : false
+//   }
+// }
 
 // OAuth start
 export async function startGoogleOAuth(_req: Request, res: Response) {
@@ -142,7 +144,7 @@ export async function startGoogleOAuth(_req: Request, res: Response) {
     include_granted_scopes: true,
     scope: [
       "https://www.googleapis.com/auth/gmail.send",
-      "https://www.googleapis.com/auth/gmail.readonly",
+      // "https://www.googleapis.com/auth/gmail.readonly", // escopo de leitura removido
       "openid", "email", "profile",
     ],
       state,
@@ -169,11 +171,12 @@ export async function googleUnifiedCallback(req: Request, res: Response) {
       const { tokens } = await oauth2.getToken({ code, redirect_uri: process.env.GOOGLE_REDIRECT_URI! })
       oauth2.setCredentials(tokens)
 
-      const canRead = await ensureGmailReadGranted(oauth2, tokens)
-      if (!canRead) {
-        const msg = "Você precisa permitir leitura do Gmail para criar a conta."
-        return res.redirect(`${FRONT}/register?gmail=error&error=${encodeURIComponent(msg)}`)
-      }
+      // --- cheque de leitura do Gmail desativado ---
+      // const canRead = await ensureGmailReadGranted(oauth2, tokens)
+      // if (!canRead) {
+      //   const msg = "Você precisa permitir leitura do Gmail para criar a conta."
+      //   return res.redirect(`${FRONT}/register?gmail=error&error=${encodeURIComponent(msg)}`)
+      // }
 
       const oauth = google.oauth2({ version: "v2", auth: oauth2 })
       const me = await oauth.userinfo.get()
@@ -215,8 +218,9 @@ export async function googleUnifiedCallback(req: Request, res: Response) {
       const { tokens } = await oauth2.getToken({ code, redirect_uri: process.env.GOOGLE_REDIRECT_URI! })
       oauth2.setCredentials(tokens)
 
-      const canRead = await ensureGmailReadGranted(oauth2, tokens)
-      if (!canRead) return res.redirect(`${FRONT}${returnTo}?gmail=error&reason=read_scope_denied`)
+      // --- cheque de leitura do Gmail desativado ---
+      // const canRead = await ensureGmailReadGranted(oauth2, tokens)
+      // if (!canRead) return res.redirect(`${FRONT}${returnTo}?gmail=error&reason=read_scope_denied`)
 
       const oauth = google.oauth2({ version: "v2", auth: oauth2 })
       const me = await oauth.userinfo.get()
@@ -260,7 +264,7 @@ export async function getGoogleReconnectLink(req: Request, res: Response) {
     include_granted_scopes: true,
     scope: [
       "https://www.googleapis.com/auth/gmail.send",
-      "https://www.googleapis.com/auth/gmail.readonly",
+      // "https://www.googleapis.com/auth/gmail.readonly", // escopo de leitura removido
       "openid","email","profile",
     ],
     state,
@@ -285,7 +289,7 @@ export async function startGoogleReconnect(req: Request, res: Response) {
     include_granted_scopes: true,
     scope: [
       "https://www.googleapis.com/auth/gmail.send",
-      "https://www.googleapis.com/auth/gmail.readonly",
+      // "https://www.googleapis.com/auth/gmail.readonly", // escopo de leitura removido
       "openid","email","profile",
     ],
     state,
@@ -296,7 +300,11 @@ export async function startGoogleReconnect(req: Request, res: Response) {
 }
 
 // ============ BUSCA DE EMAILS ============
+//
+// TODA A SEÇÃO ABAIXO FOI COMENTADA PARA REMOVER LEITURA DA CAIXA
+// DE E-MAIL DO USUÁRIO VIA GMAIL API (messages.list / messages.get)
 
+/*
 type SenderSubject = { id: string; subject: string; date: string }
 
 type SenderBucket = {
@@ -610,6 +618,7 @@ export async function searchEmailsHandler(req: Request, res: Response) {
     res.status(500).json({ error: e?.message || "Failed to search emails" })
   }
 }
+*/
 
 // ============ ENVIO DE EMAILS DA BRAND (inalterado) ============
 

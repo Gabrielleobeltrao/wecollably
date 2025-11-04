@@ -43,9 +43,8 @@ export default function TermsOfService() {
           <h2 className="text-xl font-semibold mt-10 text-black">3. Use of Google services</h2>
           <p>
             If you connect your Google account, you are giving WeCollably permission
-            to act on your behalf for the specific features you enable (for example,
-            sending an email pitch you wrote). You confirm you have the right to
-            grant that permission.
+            to send emails on your behalf (for example, sending an email pitch you wrote)
+            using Gmail. You confirm you have the right to grant that permission.
           </p>
           <p>
             You agree you will not use WeCollably to send illegal content, harassment,

@@ -435,76 +435,73 @@ export async function listUsers(
 }
 
 // ===== Gmail search =====
-export type GmailSenderSubject = { id: string; subject: string; date: string } // ISO
-export type GmailSearchItem = {
-  contactEmail: string
-  displayName?: string
-  subjects: { id: string; subject: string; date: string }[]
-  latestDate?: string
-  totalFromCount: number
-  sourceLabels?: string[]
-}
+// export type GmailSenderSubject = { id: string; subject: string; date: string } // ISO
+// export type GmailSearchItem = {
+//   contactEmail: string
+//   displayName?: string
+//   subjects: { id: string; subject: string; date: string }[]
+//   latestDate?: string
+//   totalFromCount: number
+//   sourceLabels?: string[]
+// }
 
-export type GmailSearchResponse = {
-  items: GmailSearchItem[]
-  page: number
-  limit: number
-  hasNext: boolean
-  totalUniqueSenders: number
-  scanned: { messages: number; pages: number }
-}
+// export type GmailSearchResponse = {
+//   items: GmailSearchItem[]
+//   page: number
+//   limit: number
+//   hasNext: boolean
+//   totalUniqueSenders: number
+//   scanned: { messages: number; pages: number }
+// }
 
-// Agora aceita vários filtros combinados
-export async function searchEmailsApi(params?: {
-  userId?: string
-  months?: number
-  page?: number
-  limit?: number
-  per?: number
+// // Agora aceita vários filtros combinados
+// export async function searchEmailsApi(params?: {
+//   userId?: string
+//   months?: number
+//   page?: number
+//   limit?: number
+//   per?: number
 
-  queryText?: string         // texto livre estilo Gmail
-  dateFrom?: string          // "2025-01-01"
-  dateTo?: string            // "2025-01-31"
-  labels?: string[]          // ["INBOX","SENT"] etc.
-}): Promise<GmailSearchResponse> {
-  const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("Not authenticated")
+//   queryText?: string         // texto livre estilo Gmail
+//   dateFrom?: string          // "2025-01-01"
+//   dateTo?: string            // "2025-01-31"
+//   labels?: string[]          // ["INBOX","SENT"] etc.
+// }): Promise<GmailSearchResponse> {
+//   const token = localStorage.getItem("accessToken")
+//   if (!token) throw new Error("Not authenticated")
 
-  const qsp = new URLSearchParams()
+//   const qsp = new URLSearchParams()
 
-  if (params?.userId)   qsp.set("userId", params.userId)
-  if (params?.months)   qsp.set("months", String(params.months))
-  if (params?.page)     qsp.set("page",   String(params.page))
-  if (params?.limit)    qsp.set("limit",  String(params.limit))
-  if (params?.per)      qsp.set("per",    String(params.per))
+//   if (params?.userId)   qsp.set("userId", params.userId)
+//   if (params?.months)   qsp.set("months", String(params.months))
+//   if (params?.page)     qsp.set("page",   String(params.page))
+//   if (params?.limit)    qsp.set("limit",  String(params.limit))
+//   if (params?.per)      qsp.set("per",    String(params.per))
 
-  if (params?.queryText && params.queryText.trim()) {
-    qsp.set("query", params.queryText.trim())
-  }
-  if (params?.dateFrom) qsp.set("dateFrom", params.dateFrom)
-  if (params?.dateTo)   qsp.set("dateTo",   params.dateTo)
+//   if (params?.queryText && params.queryText.trim()) {
+//     qsp.set("query", params.queryText.trim())
+//   }
+//   if (params?.dateFrom) qsp.set("dateFrom", params.dateFrom)
+//   if (params?.dateTo)   qsp.set("dateTo",   params.dateTo)
 
-  if (params?.labels && params.labels.length > 0) {
-    // importa: precisamos adicionar múltiplas vezes
-    // URLSearchParams não faz .append automaticamente em set(),
-    // então fazemos manual:
-    params.labels.forEach(l => {
-      qsp.append("labels", l)
-    })
-  }
+//   if (params?.labels && params.labels.length > 0) {
+//     params.labels.forEach(l => {
+//       qsp.append("labels", l)
+//     })
+//   }
 
-  const res = await apiFetch(`${BASE_URL}/gmail/search?${qsp.toString()}`, {
-    method: "GET",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-  })
+//   const res = await apiFetch(`${BASE_URL}/gmail/search?${qsp.toString()}`, {
+//     method: "GET",
+//     headers: {
+//       "Content-Type": "application/json",
+//       Authorization: `Bearer ${token}`,
+//     },
+//   })
 
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to search emails")
-  return data as GmailSearchResponse
-}
+//   const data = await res.json().catch(() => ({}))
+//   if (!res.ok) throw new Error(data?.error || "Failed to search emails")
+//   return data as GmailSearchResponse
+// }
 
 // ===== Email =====
 export type SendBrandEmailsPayload = {

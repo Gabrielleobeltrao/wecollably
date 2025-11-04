@@ -48,11 +48,13 @@ export default function PrivacyPolicy() {
               Permission to send email on your behalf (for example, to send pitch emails
               to brands you select).
             </li>
+            {/* 
             <li>
               Permission to read specific emails related to outreach and reply history
               so we can show you which brands answered and update your dashboard with
               reply status.
             </li>
+            */}
           </ul>
           <p>
             We only request the minimum access needed to provide these features, and
@@ -63,7 +65,7 @@ export default function PrivacyPolicy() {
           <h2 className="text-xl font-semibold mt-10 text-black">1.5 Google API &amp; Gmail Disclosure</h2>
           <p>
             WeCollably uses Google APIs to connect your Gmail account so you can send brand
-            pitches and track replies from one place. Our use of Google user data complies with
+            pitches from one place. Our use of Google user data complies with
             the{" "}
             <a
               href="https://developers.google.com/terms/api-services-user-data-policy"
@@ -81,9 +83,11 @@ export default function PrivacyPolicy() {
             <li>
               <code>https://www.googleapis.com/auth/gmail.send</code> — to send emails on your behalf so messages appear in your Gmail “Sent” folder.
             </li>
+            {/* 
             <li>
               <code>https://www.googleapis.com/auth/gmail.readonly</code> — to read message headers and thread metadata needed to display brand replies inside your dashboard.
             </li>
+            */}
             <li>
               <code>openid</code>, <code>email</code>, <code>profile</code> — for authentication and basic account information.
             </li>
@@ -92,14 +96,21 @@ export default function PrivacyPolicy() {
           <h3 className="text-lg font-semibold mt-6 text-black">How We Use Gmail Data</h3>
           <ul className="list-disc list-inside pl-4 space-y-2">
             <li>To send emails you explicitly trigger or schedule in the product.</li>
+            {/* 
             <li>
               To identify new incoming messages and replies related to your outreach and display that status in your personal dashboard.
             </li>
+            */}
             <li>
               We do <strong>not</strong> sell Gmail data, use it for advertising, or share it with third parties.
             </li>
+            {/* 
             <li>
               We do <strong>not</strong> read or store full message contents beyond what is necessary to provide the feature (primarily headers such as From/To/Subject/Date and thread/message IDs).
+            </li>
+            */}
+            <li>
+              We do <strong>not</strong> read your inbox or import existing Gmail messages. We only use the Gmail API to send emails you compose or schedule inside WeCollably.
             </li>
             <li>
               Human access to Gmail data is prohibited except (i) with your explicit consent, (ii) to investigate abuse/security issues, or (iii) where required by law.
@@ -113,8 +124,13 @@ export default function PrivacyPolicy() {
           </ul>
 
           <h3 className="text-lg font-semibold mt-6 text-black">Retention</h3>
+          {/* 
           <p>
             We keep minimal operational logs (e.g., recipient address, subject line, timestamps, and Gmail thread/message IDs) to show sending history and reply status. You can request deletion as described below.
+          </p>
+          */}
+          <p>
+            We keep minimal operational logs (e.g., recipient address, subject line, timestamps, and Gmail thread/message IDs) to show your sending history. You can request deletion as described below.
           </p>
 
           <h3 className="text-lg font-semibold mt-6 text-black">Revoking Access</h3>
@@ -139,15 +155,22 @@ export default function PrivacyPolicy() {
           <ul className="list-disc list-inside pl-4 space-y-2">
             <li>Authenticate you and let you sign in securely.</li>
             <li>Send emails that you explicitly approve and configure.</li>
+            {/* 
             <li>
               Display reply status and recent threads by reading Gmail message headers and thread IDs.
             </li>
+            */}
             <li>
               Help you manage contact lists, templates, and notes about each brand.
             </li>
+            {/* 
             <li>
               Improve core features (for example, deliverability, reply tracking,
               and analytics like “this brand replied in 2 days”).
+            </li>
+            */}
+            <li>
+              Improve core features (for example, deliverability and basic analytics about your outreach campaigns).
             </li>
           </ul>
 
@@ -179,9 +202,16 @@ export default function PrivacyPolicy() {
 
           <h2 className="text-xl font-semibold mt-10 text-black">4. Your choices and control</h2>
           <ul className="list-disc list-inside pl-4 space-y-2">
+            {/* 
             <li>
               You can disconnect Google access at any time in your settings. After
               disconnecting, WeCollably will no longer be able to read or send email
+              via your Gmail.
+            </li>
+            */}
+            <li>
+              You can disconnect Google access at any time in your settings. After
+              disconnecting, WeCollably will no longer be able to send email
               via your Gmail.
             </li>
             <li>

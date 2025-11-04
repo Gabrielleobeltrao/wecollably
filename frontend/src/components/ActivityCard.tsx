@@ -66,18 +66,19 @@ function TypeIcon({ type }: { type: ActivityItem["type"] }) {
           <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z" />
         </svg>
       )
-    case "replied":
-      return (
-        <svg
-          viewBox="0 0 24 24"
-          className={base}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <path d="M21 15a4 4 0 0 1-4 4H7l-4 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
-        </svg>
-      )
+    // 🔒 replies desativados visualmente
+    // case "replied":
+    //   return (
+    //     <svg
+    //       viewBox="0 0 24 24"
+    //       className={base}
+    //       fill="none"
+    //       stroke="currentColor"
+    //       strokeWidth="2"
+    //     >
+    //       <path d="M21 15a4 4 0 0 1-4 4H7l-4 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
+    //     </svg>
+    //   )
     case "failed":
       return (
         <svg
@@ -134,7 +135,8 @@ export default function ActivityCard({ item }: { item: ActivityItem }) {
   const maskedLine2 = lines[1] ? maskEmailInText(lines[1]) : undefined
 
   const openedAgo = item.firstOpenAt ? relTime(item.firstOpenAt) : null
-  const repliedAgo = item.replyAt ? relTime(item.replyAt) : null
+  // 🔒 badge de replied desativado
+  // const repliedAgo = item.replyAt ? relTime(item.replyAt) : null
 
   return (
     <div
@@ -181,9 +183,10 @@ export default function ActivityCard({ item }: { item: ActivityItem }) {
               </Badge>
             )}
 
-            {item.replyAt && (
+            {/* removido: badge de replied */}
+            {/* {item.replyAt && (
               <Badge tone="green">replied {repliedAgo}</Badge>
-            )}
+            )} */}
 
             {item.type === "failed" && (
               <Badge tone="red">failed</Badge>

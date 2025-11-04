@@ -12,10 +12,10 @@ import {
   scheduleFollowups,
   runFollowupsOnBoot
 } from "./scheduler/followup.js"
-import {
-  scheduleReplyPoller,
-  runReplyPollerOnBoot
-} from "./scheduler/replyPoller.schedule.js"
+// import {
+//   scheduleReplyPoller,
+//   runReplyPollerOnBoot
+// } from "./scheduler/replyPoller.schedule.js"
 
 ;(async () => {
   try {
@@ -29,9 +29,9 @@ import {
     await runFollowupsOnBoot()
     scheduleFollowups()
 
-    // ===== Replies =====
-    await runReplyPollerOnBoot()
-    scheduleReplyPoller()
+    // ===== Replies ===== (desativado)
+    // await runReplyPollerOnBoot()
+    // scheduleReplyPoller()
 
     // ===== Start Server =====
     const PORT = Number(process.env.PORT) || 8080

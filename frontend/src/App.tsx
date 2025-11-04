@@ -10,7 +10,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import LandingPage from './pages/LandingPage'
 import Register from './pages/Registrer'
 import AdmBrands from './pages/AdmBrands'
-import AdmSearchEmail from './pages/AdmSearchEmail'
+// import AdmSearchEmail from './pages/AdmSearchEmail'
 import ActivitiesPage from './pages/ActivitiesPage'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
@@ -117,14 +117,14 @@ function App() {
             }
           />
 
-          <Route 
+          {/* <Route 
             path="/adm/searchemail"
             element={
               <Layout>
                 <AdmSearchEmail />
               </Layout>
             }
-          />
+          /> */}
 
           <Route 
             path="/profile-influencer" 

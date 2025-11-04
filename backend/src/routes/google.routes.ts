@@ -2,7 +2,7 @@ import { Router } from "express"
 import {
   startGoogleOAuth,
   googleUnifiedCallback,
-  searchEmailsHandler,
+  // searchEmailsHandler, // desativado: usava leitura de caixa de entrada
   sendBrandEmailsHandler,
   getGoogleReconnectLink,
   startGoogleReconnect,
@@ -16,7 +16,7 @@ import { trackOpen } from "../controllers/tracking.controller.js"
 import { listRecentActivity } from "../controllers/activity.controller.js"
 
 // se o seu poller exporta de outro arquivo, ajuste esta importação:
-import { runReplyPoller } from "../scheduler/replyPoller.js"
+// import { runReplyPoller } from "../scheduler/replyPoller.js" // desativado: fazia leitura de threads
 
 const router = Router()
 
@@ -32,20 +32,22 @@ router.get("/integrations/google/reconnect/link", requireAuth, getGoogleReconnec
 router.get("/integrations/google/reconnect/start", requireAuth, startGoogleReconnect)
 
 // Gmail: busca e envio
-router.get("/gmail/search", requireAuth, requireAdm, searchEmailsHandler)
+// 🔒 rota de busca via Gmail (leitura) desativada
+// router.get("/gmail/search", requireAuth, requireAdm, searchEmailsHandler)
 router.post("/gmail/send-brand-emails", requireAuth, sendBrandEmailsHandler)
 
 // Activity (duplicado com activity.routes; ok manter aqui se quiser)
 router.get("/activity/recent", requireAuth, listRecentActivity)
 
 // Cron opcional p/ marcar respondidos
-router.post("/internal/cron/check-replies", requireAuth, async (_req, res) => {
-  try {
-    await runReplyPoller()
-    res.json({ ok: true })
-  } catch (e: any) {
-    res.status(500).json({ ok: false, error: e?.message || "cron error" })
-  }
-})
+// 🔒 desativado: dependia de leitura de threads no Gmail
+// router.post("/internal/cron/check-replies", requireAuth, async (_req, res) => {
+//   try {
+//     await runReplyPoller()
+//     res.json({ ok: true })
+//   } catch (e: any) {
+//     res.status(500).json({ ok: false, error: e?.message || "cron error" })
+//   }
+// })
 
 export default router
