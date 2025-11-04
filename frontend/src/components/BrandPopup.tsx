@@ -223,11 +223,16 @@ export default function BrandPopup({
               <div className="mt-2">
                 <h4 className="font-bold text-[#2f2b54] mb-2">Tags:</h4>
                 <div className="flex gap-1 flex-wrap">
-                  {(brand.tags ?? []).map(t => (
-                    <span key={t} className="text-base rounded-full border border-[#e6e8ec] bg-[#f0f2f6] text-[#2f2b54] px-5 py-[5px]">
-                      {t}
-                    </span>
-                  ))}
+                  {(brand.tags ?? [])
+                    .filter(t => t && t.trim() !== "")
+                    .map(t => (
+                      <span
+                        key={t}
+                        className="text-base rounded-full border border-[#e6e8ec] bg-[#f0f2f6] text-[#2f2b54] px-5 py-[5px]"
+                      >
+                        {t}
+                      </span>
+                    ))}
                 </div>
 
                 <IconButton

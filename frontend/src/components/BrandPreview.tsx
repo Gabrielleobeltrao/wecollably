@@ -37,18 +37,22 @@ export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
 
       <div className="flex gap-1 px-5">
         {Array.isArray(brand.tags) ? (
-          brand.tags.map((t) => (
-            <span
-              key={t}
-              className="text-sm rounded-full border border-[#e6e8ec] bg-[#f0f2f6] text-[#2f2b54] px-5 py-[5px]"
-            >
-              {t}
-            </span>
-          ))
+          brand.tags
+            .filter(t => t && t.trim() !== "")
+            .map((t) => (
+              <span
+                key={t}
+                className="text-sm rounded-full border border-[#e6e8ec] bg-[#f0f2f6] text-[#2f2b54] px-5 py-[5px]"
+              >
+                {t}
+              </span>
+            ))
         ) : (
-          <span className="text-sm rounded-full border border-[#e6e8ec] bg-[#f0f2f6] text-[#2f2b54] px-5 py-[5px]">
-            {String(brand.tags)}
-          </span>
+          brand.tags && String(brand.tags).trim() !== "" && (
+            <span className="text-sm rounded-full border border-[#e6e8ec] bg-[#f0f2f6] text-[#2f2b54] px-5 py-[5px]">
+              {String(brand.tags)}
+            </span>
+          )
         )}
       </div>
 
