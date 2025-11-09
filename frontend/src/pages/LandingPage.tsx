@@ -115,7 +115,7 @@ export default function LandingPage() {
           <div className="mt-8 lg:mt-0 md:col-span-5">
             <div className="rounded-3xl overflow-hidden bg-gray-200 aspect-[4/3]">
               <img
-                src="/1-photo.png"
+                src="/1-photo.jpg"
                 alt="Descrição"
                 className="w-full h-full object-cover"
               />
@@ -264,19 +264,18 @@ export default function LandingPage() {
           Find Brand Contacts Instantly
         </p>
 
-        <div className="mt-12 grid md:grid-cols-4 gap-6">
+        <div className="mt-12 grid md:grid-cols-3 gap-6">
           {[
             {
-              desc: "Find verified PR and marketing contacts instantly.",
+              desc: "Find verified brand contacts instantly.Access thousands of updated PR and marketing emails, ready to connect with verified people who actually read your pitches.",
+              image: "/screenshots/Screenshot01.png",
+              alt: "Screenshot showing verified PR and marketing contacts",
             },
             {
-              desc: "Send perfect pitches with one click.",
+              desc: "Send perfect pitches with one click. Choose your saved template, select multiple verified contacts from the same brand, and send your pitch instantly — no copy-paste, no chaos.",
             },
             {
-              desc: "Automate your follow-ups effortlessly.",
-            },
-            {
-              desc: "Track opens, clicks, and replies in real time.",
+              desc: "Automate your follow-ups effortlessly. Set it once and let WeCollably handle the timing — keeping your conversations alive while you focus on creating.",
             },
           ].map((step, i) => (
             <div
@@ -294,7 +293,11 @@ export default function LandingPage() {
                   {step.desc}
                 </p>
               </div>
-              <div className="bg-gray-200 w-full aspect-[4/3] scale-105" />
+              {/*<img
+                src={step.image}
+                alt={step.alt}
+                className="w-full object-contain"
+              />*/}
             </div>
           ))}
         </div>
@@ -306,16 +309,41 @@ export default function LandingPage() {
           <h3 className="text-2xl sm:text-3xl font-bold mb-3">
             Explore your dashboard
           </h3>
+          {/*
           <p className="text-sm sm:text-base text-[#615a8a] max-w-2xl mx-auto">
-            Visualize your workspace: track brand replies, schedule follow-ups,
-            and manage all conversations in one place.
+            Visualize your workspace
           </p>
+          */}
+
           <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-2 gap-6">
-            {[1, 2, 3, 4].map((i) => (
+            {[
+              {
+                image: "/screenshots/Screenshot01.png",
+                alt: "Dashboard showing brand replies overview",
+              },
+              {
+                image: "/screenshots/Screenshot02.png",
+                alt: "Dashboard showing scheduled follow-ups",
+              },
+              {
+                image: "/screenshots/Screenshot03.png",
+                alt: "Dashboard showing conversation list",
+              },
+              {
+                image: "/screenshots/Screenshot04.png",
+                alt: "Dashboard analytics section",
+              },
+            ].map((item, i) => (
               <div
                 key={i}
-                className="rounded-3xl bg-gray-200 aspect-[4/3] border border-[#e9e3ff]"
-              />
+                className="rounded-3xl overflow-hidden border border-[#e9e3ff]"
+              >
+                <img
+                  src={item.image}
+                  alt={item.alt}
+                  className="w-full aspect-video object-cover object-center"
+                />
+              </div>
             ))}
           </div>
         </div>
@@ -330,16 +358,24 @@ export default function LandingPage() {
           We make outreach easy, smart, and human.
         </p>
 
-        <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {[
-            "Verified contacts",
-            "Auto follow-ups",
-            "Smart tracking",
-            "Pro templates",
-          ].map((title) => (
+            {
+              title: "Verified contacts",
+              desc: "Every brand contact is verified and updated regularly — so your emails reach real people, not empty inboxes.If a contact ever stops working, just reach out — we’ll help you find a new verified one.",
+            },
+            {
+              title: "Auto follow-ups",
+              desc: "Keep your connections alive without lifting a finger. WeCollably sends follow-ups automatically while you focus on creating.",
+            },
+            {
+              title: "Pro templates",
+              desc: "What used to take you over an hour now takes less than 5 minutes. Create your templates once, select multiple verified contacts from the same brand, and send your pitch to all of them in one go.",
+            },
+          ].map(({ title, desc }) => (
             <div
               key={title}
-              className="border rounded-3xl p-6 bg-white text-left"
+              className="border rounded-3xl p-6 bg-white text-left shadow-sm"
             >
               <svg
                 className="h-8 w-8 text-[#5e51a8] mb-3"
@@ -354,106 +390,108 @@ export default function LandingPage() {
                 <path d="M9 12l2 2 4-4" />
               </svg>
               <h4 className="font-semibold mb-1">{title}</h4>
-              <p className="text-sm text-[#615a8a] leading-relaxed">
-                A short explanation about {title.toLowerCase()}.
-              </p>
+              <p className="text-sm text-[#615a8a] leading-relaxed">{desc}</p>
             </div>
           ))}
         </div>
       </div>
 
-      {/* TESTIMONIALS */}
-      <div className="w-full overflow-hidden py-24 bg-white">
-        <h3 className="text-2xl sm:text-3xl font-bold text-center mb-10">
-          What creators say
-        </h3>
+      {false && (
+        <>
+          {/* TESTIMONIALS */}
+          <div className="w-full overflow-hidden py-24 bg-white">
+            <h3 className="text-2xl sm:text-3xl font-bold text-center mb-10">
+              What creators say
+            </h3>
 
-        {/* DESKTOP / TABLET */}
-        <div className="relative w-full hidden sm:block">
-          <div className="flex gap-6 animate-scroll-slower">
-            {[...Array(12)].map((_, i) => (
-              <div
-                key={i}
-                className="min-w-[280px] sm:min-w-[320px] max-w-[320px] border rounded-3xl p-6 bg-[#faf7ff] shadow-sm"
-              >
-                <p className="text-sm sm:text-base leading-relaxed">
-                  “Before WeCollab, I’d send pitches and never know if anyone
-                  saw them. Now I track opens and keep conversations alive with
-                  the brands I love.”
-                </p>
-                <div className="mt-3 text-xs text-[#615a8a]">
-                  — Creator {i + 1}
-                </div>
+            {/* DESKTOP / TABLET */}
+            <div className="relative w-full hidden sm:block">
+              <div className="flex gap-6 animate-scroll-slower">
+                {[...Array(12)].map((_, i) => (
+                  <div
+                    key={i}
+                    className="min-w-[280px] sm:min-w-[320px] max-w-[320px] border rounded-3xl p-6 bg-[#faf7ff] shadow-sm"
+                  >
+                    <p className="text-sm sm:text-base leading-relaxed">
+                      “Before WeCollab, I’d send pitches and never know if anyone
+                      saw them. Now I track opens and keep conversations alive with
+                      the brands I love.”
+                    </p>
+                    <div className="mt-3 text-xs text-[#615a8a]">
+                      — Creator {i + 1}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </div>
+            </div>
 
-        {/* MOBILE */}
-        <div className="relative w-full flex flex-col gap-6 sm:hidden">
-          {/* Linha 1 → esquerda */}
-          <div className="flex gap-4 animate-scroll-left">
-            {[...Array(6)].map((_, i) => (
-              <div
-                key={`row1-${i}`}
-                className="min-w-[250px] max-w-[280px] border rounded-3xl p-5 bg-[#faf7ff] shadow-sm"
-              >
-                <p className="text-sm leading-relaxed">
-                  “Before WeCollab, I’d send pitches and never know if anyone
-                  saw them.”
-                </p>
-                <div className="mt-3 text-xs text-[#615a8a]">
-                  — Creator {i + 1}
-                </div>
+            {/* MOBILE */}
+            <div className="relative w-full flex flex-col gap-6 sm:hidden">
+              {/* Linha 1 → esquerda */}
+              <div className="flex gap-4 animate-scroll-left">
+                {[...Array(6)].map((_, i) => (
+                  <div
+                    key={`row1-${i}`}
+                    className="min-w-[250px] max-w-[280px] border rounded-3xl p-5 bg-[#faf7ff] shadow-sm"
+                  >
+                    <p className="text-sm leading-relaxed">
+                      “Before WeCollab, I’d send pitches and never know if anyone
+                      saw them.”
+                    </p>
+                    <div className="mt-3 text-xs text-[#615a8a]">
+                      — Creator {i + 1}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
 
-          {/* Linha 2 → direita */}
-          <div className="flex gap-4 animate-scroll-right">
-            {[...Array(6)].map((_, i) => (
-              <div
-                key={`row2-${i}`}
-                className="min-w-[250px] max-w-[280px] border rounded-3xl p-5 bg-[#faf7ff] shadow-sm"
-              >
-                <p className="text-sm leading-relaxed">
-                  “Now I track opens and keep conversations alive with the
-                  brands I love.”
-                </p>
-                <div className="mt-3 text-xs text-[#615a8a]">
-                  — Creator {i + 7}
-                </div>
+              {/* Linha 2 → direita */}
+              <div className="flex gap-4 animate-scroll-right">
+                {[...Array(6)].map((_, i) => (
+                  <div
+                    key={`row2-${i}`}
+                    className="min-w-[250px] max-w-[280px] border rounded-3xl p-5 bg-[#faf7ff] shadow-sm"
+                  >
+                    <p className="text-sm leading-relaxed">
+                      “Now I track opens and keep conversations alive with the
+                      brands I love.”
+                    </p>
+                    <div className="mt-3 text-xs text-[#615a8a]">
+                      — Creator {i + 7}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </div>
+            </div>
 
-        <style>{`
-          @keyframes scroll-left {
-            0% { transform: translateX(0); }
-            100% { transform: translateX(-50%); }
-          }
-          @keyframes scroll-right {
-            0% { transform: translateX(-50%); }
-            100% { transform: translateX(0); }
-          }
-          .animate-scroll-slower {
-            display: flex;
-            width: max-content;
-            animation: scroll-left 120s linear infinite;
-          }
-          .animate-scroll-left {
-            display: flex;
-            width: max-content;
-            animation: scroll-left 100s linear infinite;
-          }
-          .animate-scroll-right {
-            display: flex;
-            width: max-content;
-            animation: scroll-right 100s linear infinite;
-          }
-        `}</style>
-      </div>
+            <style>{`
+              @keyframes scroll-left {
+                0% { transform: translateX(0); }
+                100% { transform: translateX(-50%); }
+              }
+              @keyframes scroll-right {
+                0% { transform: translateX(-50%); }
+                100% { transform: translateX(0); }
+              }
+              .animate-scroll-slower {
+                display: flex;
+                width: max-content;
+                animation: scroll-left 120s linear infinite;
+              }
+              .animate-scroll-left {
+                display: flex;
+                width: max-content;
+                animation: scroll-left 100s linear infinite;
+              }
+              .animate-scroll-right {
+                display: flex;
+                width: max-content;
+                animation: scroll-right 100s linear infinite;
+              }
+            `}</style>
+          </div>
+        </>
+      )}
 
       {/* CTA FINAL */}
       <div className="w-full py-24 text-center gradient-brand px-6 lg:px-0">
@@ -487,7 +525,7 @@ export default function LandingPage() {
         <div className="flex gap-4 mt-4 sm:mt-0">
           {/* Instagram */}
           <a
-            href="https://instagram.com/seuPerfil"
+            href="https://www.instagram.com/wecollably/"
             target="_blank"
             rel="noopener noreferrer"
             className="p-2 rounded-full gradient-brand text-white hover:opacity-90 transition"
@@ -514,6 +552,7 @@ export default function LandingPage() {
           </a>
 
           {/* TikTok */}
+          {/*
           <a
             href="https://tiktok.com/@seuPerfil"
             target="_blank"
@@ -524,6 +563,7 @@ export default function LandingPage() {
               <path d="M21 8.5a7.5 7.5 0 0 1-5.2-2.1V16a6 6 0 1 1-6-6 6.5 6.5 0 0 0 .8 0v3a3 3 0 1 0 3 3V2h3a4.5 4.5 0 0 0 4.4 4.1V8.5z" />
             </svg>
           </a>
+          */}
         </div>
       </footer>
     </section>
