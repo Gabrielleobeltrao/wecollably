@@ -3,8 +3,12 @@ import Stripe from "stripe"
 import { stripe } from "../lib/stripe.js"
 import { User } from "../models/user.js"
 
-function successUrl() { return `${process.env.FRONT_BASE_URL}/HomeCreator` }
-function cancelUrl() { return `${process.env.FRONT_BASE_URL}/HomeCreator` }
+function successUrl() {
+  return `${process.env.FRONT_BASE_URL}/HomeCreator`
+}
+function cancelUrl() {
+  return `${process.env.FRONT_BASE_URL}/HomeCreator`
+}
 
 type SubscriptionCompat = Stripe.Subscription & {
   current_period_end?: number
@@ -30,13 +34,15 @@ async function findUserForSubscription(sub: SubscriptionCompat) {
   if (byCustomer) return byCustomer
 
   try {
-    const customerId = typeof sub.customer === "string" ? sub.customer : sub.customer?.id
+    const customerId =
+      typeof sub.customer === "string" ? sub.customer : sub.customer?.id
     if (customerId) {
       const cust = await stripe.customers.retrieve(customerId)
       const email =
         (cust as any)?.email ||
         (typeof (cust as any)?.invoice_settings?.default_payment_method === "object"
-          ? (cust as any).invoice_settings.default_payment_method?.billing_details?.email
+          ? (cust as any).invoice_settings.default_payment_method?.billing_details
+              ?.email
           : null)
       if (email) {
         const byEmail = await User.findOne({ email: new RegExp(`^${email}$`, "i") })
@@ -72,7 +78,18 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
 
   const cancelAtPeriodEnd = sub.cancel_at_period_end ?? false
   const trialEnd = sub.trial_end ? new Date(sub.trial_end * 1000) : null
-  const customerId = typeof sub.customer === "string" ? sub.customer : sub.customer?.id
+  const customerId =
+    typeof sub.customer === "string" ? sub.customer : sub.customer?.id
+
+  console.log("[upsertUserFromSubscription]", {
+    subId: sub.id,
+    priceId,
+    envPrice: process.env.STRIPE_PRICE_PRO,
+    status,
+    planFromPrice,
+    effectivePlan,
+    userId: user._id.toString(),
+  })
 
   await User.updateOne(
     { _id: user._id },
@@ -101,6 +118,8 @@ export async function createCheckoutSession(req: Request, res: Response) {
     const priceId = PRICE_MAP[plan]
     if (!priceId) return res.status(400).json({ error: "Unknown plan" })
 
+    const user = (req as any).user
+
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
       line_items: [{ price: priceId, quantity: 1 }],
@@ -108,11 +127,18 @@ export async function createCheckoutSession(req: Request, res: Response) {
       cancel_url: cancelUrl(),
       allow_promotion_codes: true,
       billing_address_collection: "auto",
-      client_reference_id: (req as any).user?._id?.toString(),
-      customer_email: (req as any).user?.email,
-      metadata: (req as any).user?._id
-        ? { userId: String((req as any).user._id) }
+      client_reference_id: user?._id?.toString(),
+      customer_email: user?.email,
+      // 🚨 IMPORTANTE: metadata dentro da SUBSCRIPTION
+      subscription_data: user?._id
+        ? {
+            metadata: {
+              userId: String(user._id),
+            },
+          }
         : undefined,
+      // metadata aqui é só da sessão, não da subscription — pode deixar ou tirar
+      metadata: user?._id ? { userId: String(user._id) } : undefined,
     })
 
     return res.json({ url: session.url })
@@ -176,6 +202,8 @@ export async function getBillingInfo(req: Request, res: Response) {
   let upcoming: Stripe.UpcomingInvoice | null = null
   if (customerId) {
     try {
+      // se essa chamada der erro, só não mostra upcoming invoice
+      // @ts-ignore - dependendo da versão do Stripe pode ser retrieveUpcoming
       upcoming = await stripe.invoices.createPreview({ customer: customerId })
     } catch {
       upcoming = null
@@ -222,6 +250,8 @@ export async function stripeWebhook(req: Request, res: Response) {
     return res.status(400).send(`Webhook Error: ${err?.message}`)
   }
 
+  console.log("[webhook] event type:", event.type)
+
   try {
     switch (event.type) {
       case "customer.subscription.created":
@@ -234,7 +264,9 @@ export async function stripeWebhook(req: Request, res: Response) {
 
       case "invoice.payment_failed": {
         const inv = event.data.object as Stripe.Invoice
-        const subId = (inv as Stripe.Invoice & { subscription?: string | Stripe.Subscription }).subscription
+        const subId = (
+          inv as Stripe.Invoice & { subscription?: string | Stripe.Subscription }
+        ).subscription
         if (typeof subId === "string") {
           try {
             const sub = await stripe.subscriptions.retrieve(subId)
@@ -246,11 +278,35 @@ export async function stripeWebhook(req: Request, res: Response) {
         break
       }
 
+      // ✅ AGORA TRATANDO checkout.session.completed
+      case "checkout.session.completed": {
+        const session = event.data.object as Stripe.Checkout.Session
+
+        if (session.mode === "subscription" && session.subscription) {
+          const subId =
+            typeof session.subscription === "string"
+              ? session.subscription
+              : session.subscription.id
+
+          try {
+            const sub = await stripe.subscriptions.retrieve(subId)
+            await upsertUserFromSubscription(sub)
+          } catch (e) {
+            console.error(
+              "[webhook] erro ao buscar sub via checkout.session.completed:",
+              e
+            )
+          }
+        }
+
+        break
+      }
+
       case "invoice.paid":
-      case "checkout.session.completed":
       default:
         break
     }
+
     return res.json({ received: true })
   } catch (e) {
     console.error("[webhook] handler error:", e)
