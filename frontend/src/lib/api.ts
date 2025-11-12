@@ -102,6 +102,23 @@ export async function validateToken(): Promise<boolean> {
   }
 }
 
+export async function fetchCurrentUser(): Promise<any | null> {
+  const token = localStorage.getItem("accessToken")
+  if (!token) return null
+
+  const res = await apiFetch(`${BASE_URL}/user/me`, {
+    method: "GET",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  const data = await res.json().catch(() => ({} as any))
+  if (!res.ok) return null
+  return data
+}
+
 export function connectGmailViaRedirect() {
   const url = new URL(`${BASE_URL}/integrations/google/start`)
   window.location.assign(url.toString())

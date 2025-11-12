@@ -4,7 +4,7 @@ import { stripe } from "../lib/stripe.js"
 import { User } from "../models/user.js"
 
 function successUrl() {
-  return `${process.env.FRONT_BASE_URL}/HomeCreator`
+  return `${process.env.FRONT_BASE_URL}/HomeCreator?fromCheckout=1`
 }
 function cancelUrl() {
   return `${process.env.FRONT_BASE_URL}/HomeCreator`

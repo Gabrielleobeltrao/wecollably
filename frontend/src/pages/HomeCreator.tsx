@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import UpgradePlan from "../components/UpgradePlan"
 import WelcomeMessage, { type WelcomeUser } from "../components/WelcomeMessage"
+import { fetchCurrentUser } from "../lib/api"
 import AchievementBadges from "../components/AchievementBadges"
 import CompactActivity from "../components/CompactActivity"
 import BrandPreview from "../components/BrandPreview"
@@ -102,6 +103,28 @@ export default function Home() {
   const isDesktop = useIsDesktop() // mantém mesma lógica desktop/mobile
 
   const navigate = useNavigate()
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    const fromCheckout = params.get("fromCheckout") === "1"
+    if (!fromCheckout) return
+
+    async function syncAfterCheckout() {
+      try {
+        const me = await fetchCurrentUser()
+        if (me) {
+          localStorage.setItem("user", JSON.stringify(me))
+          setUser?.(me)
+        }
+      } finally {
+        // remove o query param para não repetir
+        const newUrl = window.location.pathname + window.location.hash
+        window.history.replaceState({}, "", newUrl)
+      }
+    }
+
+    syncAfterCheckout()
+  }, [location.search, setUser])
 
   // carregar usuário (localStorage / retorno stripe)
   useEffect(() => {

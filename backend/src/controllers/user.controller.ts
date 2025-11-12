@@ -21,6 +21,27 @@ type FollowupSettingsUpdates = {
   monthlyLimit?: number | null
 }
 
+export async function getMe(req: Request, res: Response) {
+  try {
+    const authUser = (req as any).user
+    const userId = authUser?._id
+    if (!userId) {
+      return res.status(401).json({ error: "unauthorized" })
+    }
+
+    // IMPORTANTE: sem .lean() para poder usar .toJSON() com o transform do schema
+    const doc = await User.findById(userId)
+    if (!doc) {
+      return res.status(404).json({ error: "user_not_found" })
+    }
+
+    return res.json(doc.toJSON())
+  } catch (e) {
+    console.error("[GET /user/me] error:", e)
+    return res.status(500).json({ error: "server_error" })
+  }
+}
+
 type FollowupTemplateInput = { body: string }
 
 export async function updateMe(req: Request, res: Response) {
