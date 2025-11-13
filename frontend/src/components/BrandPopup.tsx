@@ -127,7 +127,7 @@ export default function BrandPopup({
     // de-dupe e sanity
     const unique = Array.from(new Set(selectedEmails.map(e => String(e || "").trim()).filter(Boolean)))
     if (unique.length === 0) {
-      alert("Selecione pelo menos um e-mail.")
+      alert("Select at least one email address.")
       return
     }
   
@@ -147,11 +147,11 @@ export default function BrandPopup({
       })
   
       if (resp.failed.length === 0) {
-        alert(`✅ ${resp.sent} ${resp.sent === 1 ? "email enviado" : "emails enviados"} com sucesso!`)
+        alert(`${resp.sent} ${resp.sent === 1 ? "email sent" : "emails sent"} successfully!`)
       } else {
         const lines = resp.failed.slice(0, 5).map(f => `${f.email}: ${f.error}`)
         alert(
-          `Enviados: ${resp.sent}\nFalhas: ${resp.failed.length}\n${lines.join("\n")}${
+          `Sent: ${resp.sent}\nFailures: ${resp.failed.length}\n${lines.join("\n")}${
             resp.failed.length > 5 ? "\n..." : ""
           }`
         )
@@ -162,7 +162,7 @@ export default function BrandPopup({
       // 2) redireciona para o Google
       // 3) lança "GOOGLE_REAUTH_REDIRECT" para interromper a UI
       if (String(e?.message) === "GOOGLE_REAUTH_REDIRECT") return
-      alert("Falha ao enviar: " + (e?.message || e))
+      alert("Failed to send: " + (e?.message || e))
     } finally {
       setSending(false)
     }
