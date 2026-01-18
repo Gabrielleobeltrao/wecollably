@@ -671,6 +671,27 @@ export async function cancelAtPeriodEnd() {
   return data // { ok: true }
 }
 
+// ===== Support: brand suggestion =====
+export async function sendBrandSuggestion(payload: {
+  brandName: string
+  website?: string
+  contactEmail?: string
+  notes?: string
+}) {
+  const token = localStorage.getItem("accessToken") || ""
+  const res = await apiFetch(`${API_ORIGIN}/support/brand-suggestion`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to send suggestion")
+  return data as { ok: true }
+}
+
 // ===== Activity feed (com tracking) =====
 export async function fetchRecentActivity(params?: {
   limit?: number

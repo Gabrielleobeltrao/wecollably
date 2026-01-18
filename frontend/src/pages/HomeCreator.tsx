@@ -7,6 +7,7 @@ import AchievementBadges from "../components/AchievementBadges"
 import CompactActivity from "../components/CompactActivity"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
+import SuggestBrandModal from "../components/SuggestBrandModal"
 
 import type { Brand as ApiBrand } from "../lib/api"
 import { recommendFeaturedBrand } from "../lib/brand-reco"
@@ -101,6 +102,7 @@ export default function Home() {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
   const isDesktop = useIsDesktop() // mantém mesma lógica desktop/mobile
+  const [suggestOpen, setSuggestOpen] = useState(false)
 
   const navigate = useNavigate()
 
@@ -181,7 +183,7 @@ export default function Home() {
             if (!cancelled) setFeaturedBrand(b)
             return
           } catch {
-            // se falhar (brand removida, etc.), recalcula e sobrescreve
+            // if it fails (brand removed, etc.), recalc and overwrite
           }
         }
 
@@ -296,6 +298,7 @@ export default function Home() {
         }}
         onDismissAll={closeAll}
       />
+      <SuggestBrandModal open={suggestOpen} onClose={() => setSuggestOpen(false)} />
 
       {/* Header + CTA */}
       <div className="flex flex-col sm:flex-row sm:justify-center sm:items-center gap-4 text-center sm:text-left">
@@ -427,6 +430,24 @@ export default function Home() {
         ) : (
           <p>Loading user data...</p>
         )}
+      </div>
+
+      {/* Banner: brand suggestions */}
+      <div className="w-full rounded-[24px] border bg-white p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-[#2f2b54]">Suggest a brand</h2>
+            <p className="text-sm text-[#64748b]">
+              Know a brand we should add? Send your suggestion and we’ll review it.
+            </p>
+          </div>
+          <button
+            onClick={() => setSuggestOpen(true)}
+            className="inline-flex items-center justify-center rounded-full bg-[#2f2b54] px-5 py-2 text-sm font-semibold text-white hover:opacity-90 transition"
+          >
+            Send suggestion
+          </button>
+        </div>
       </div>
 
       {/* Linha: Recent activity (2/3) + BrandPreview (1/3) */}

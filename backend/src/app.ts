@@ -11,6 +11,7 @@ import templateRoutes from "./routes/template.routes.js"
 import brandRoutes from "./routes/brand.routes.js"
 import stripeRouter from "./routes/stripe.route.js"
 import activityRoutes from "./routes/activity.routes.js"
+import supportRoutes from "./routes/support.routes.js"
 
 const app = express()
 app.set("trust proxy", 1)
@@ -64,6 +65,7 @@ app.use("/templates", templateRoutes)
 app.use("/brands", brandRoutes)
 app.use(googleRoutes)
 app.use(activityRoutes)
+app.use(supportRoutes)
 
 // 404
 app.use((_req: Request, res: Response) => res.status(404).json({ error: "Not found" }))
