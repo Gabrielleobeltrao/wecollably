@@ -113,13 +113,16 @@ function Badge({
   tone = "slate",
 }: {
   children: React.ReactNode
-  tone?: "slate" | "violet" | "green" | "red"
+  tone?: "slate" | "muted" | "orange" | "violet" | "green" | "red" | "black"
 }) {
   const tones: Record<string, string> = {
     slate: "bg-slate-100 text-slate-700",
+    muted: "bg-[#f7f7f8] text-[#0f172a]",
+    orange: "bg-[#fff6f0] text-[#e87428]",
     violet: "bg-violet-100 text-violet-700",
     green: "bg-green-100 text-green-700",
     red: "bg-red-100 text-red-700",
+    black: "bg-[#111827] text-white",
   }
   return (
     <span
@@ -130,13 +133,25 @@ function Badge({
   )
 }
 
-export default function ActivityCard({ item }: { item: ActivityItem }) {
+type Props = {
+  item: ActivityItem
+  onMarkReplied?: (logId: string) => void
+  isMarking?: boolean
+}
+
+export default function ActivityCard({ item, onMarkReplied, isMarking }: Props) {
   const lines = item.subtitle ? item.subtitle.split(" • ") : []
   const maskedLine2 = lines[1] ? maskEmailInText(lines[1]) : undefined
 
   const openedAgo = item.firstOpenAt ? relTime(item.firstOpenAt) : null
   // 🔒 badge de replied desativado
   // const repliedAgo = item.replyAt ? relTime(item.replyAt) : null
+
+  const canMark =
+    typeof onMarkReplied === "function" &&
+    !!item.logId &&
+    (item.type === "followup" || item.type === "opened") &&
+    item.stopReason !== "manual_replied"
 
   return (
     <div
@@ -172,14 +187,13 @@ export default function ActivityCard({ item }: { item: ActivityItem }) {
 
           {/* badges */}
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Badge tone="slate">created {relTime(item.at)}</Badge>
+            {item.type !== "opened" && (
+              <Badge tone="muted">sent {relTime(item.at)}</Badge>
+            )}
 
             {item.firstOpenAt && (
-              <Badge tone="violet">
+              <Badge tone="muted">
                 opened {openedAgo}
-                {typeof item.openCount === "number"
-                  ? ` • ${item.openCount}x`
-                  : ""}
               </Badge>
             )}
 
@@ -190,6 +204,17 @@ export default function ActivityCard({ item }: { item: ActivityItem }) {
 
             {item.type === "failed" && (
               <Badge tone="red">failed</Badge>
+            )}
+
+            {canMark && (
+              <button
+                type="button"
+                disabled={isMarking}
+                onClick={() => onMarkReplied?.(item.logId!)}
+                className="ml-auto rounded-md border border-gray-300 bg-white px-2 py-0.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                {isMarking ? "Marking..." : "Mark as replied"}
+              </button>
             )}
           </div>
         </div>

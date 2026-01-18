@@ -1,16 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { fetchRecentActivity, type ActivityItem } from "../lib/api"
+import { fetchRecentActivity, markActivityReplied, type ActivityItem } from "../lib/api"
 import ActivityCard from "../components/ActivityCard"
 import IconButton from "../components/IconButton";
 
-function Column({ title, items }: { title: string; items: ActivityItem[] }) {
+function Column({
+  title,
+  items,
+  onMarkReplied,
+  markingId,
+}: {
+  title: string
+  items: ActivityItem[]
+  onMarkReplied?: (logId: string) => void
+  markingId?: string | null
+}) {
   return (
     <div className="space-y-3">
       <h4 className="text-sm font-semibold text-[#2f2b54]">{title}</h4>
       {items.length === 0 ? (
         <div className="text-xs text-gray-500">No items.</div>
       ) : (
-        items.map((it) => <ActivityCard key={it.id} item={it} />)
+        items.map((it) => (
+          <ActivityCard
+            key={it.id}
+            item={it}
+            onMarkReplied={onMarkReplied}
+            isMarking={markingId === it.logId}
+          />
+        ))
       )}
     </div>
   )
@@ -21,6 +38,13 @@ export default function ActivitiesPage() {
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [nextBefore, setNextBefore] = useState<string | null>(null)
+  const [markingId, setMarkingId] = useState<string | null>(null)
+  const [visibleCols, setVisibleCols] = useState({
+    sent: true,
+    opened: true,
+    followups: true,
+    errors: true,
+  })
 
   // Evita duplicatas mesmo que a API repita itens entre páginas
   const seenIdsRef = useRef<Set<string>>(new Set())
@@ -66,6 +90,19 @@ export default function ActivitiesPage() {
     []
   )
 
+  async function handleMarkReplied(logId: string) {
+    if (!logId) return
+    try {
+      setMarkingId(logId)
+      await markActivityReplied(logId)
+      await load(undefined, true)
+    } catch (e: any) {
+      setErr(e?.message || "Failed to mark replied")
+    } finally {
+      setMarkingId(null)
+    }
+  }
+
   // Primeira carga
   useEffect(() => {
     load(undefined, true)
@@ -79,10 +116,63 @@ export default function ActivitiesPage() {
   // const colReplied   = items.filter((i) => i.type === "replied")
   const colErrors    = items.filter((i) => i.type === "failed")
 
+  const selectedCount =
+    Number(visibleCols.sent) +
+    Number(visibleCols.opened) +
+    Number(visibleCols.followups) +
+    Number(visibleCols.errors)
+
+  const gridClass =
+    selectedCount <= 1
+      ? "grid grid-cols-1 gap-4"
+      : selectedCount === 2
+      ? "grid grid-cols-1 md:grid-cols-2 gap-4"
+      : selectedCount === 3
+      ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+      : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"
+
+  function toggleCol(key: keyof typeof visibleCols) {
+    setVisibleCols((prev) => {
+      const next = { ...prev, [key]: !prev[key] }
+      const anyOn = Object.values(next).some(Boolean)
+      return anyOn ? next : prev
+    })
+  }
+
   return (
     <div className="mr-10 my-10">
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex items-center gap-3 mb-4">
         <h1 className="text-xl font-bold text-[#2f2b54]">Activities</h1>
+      </div>
+
+      {err && <div className="text-sm text-red-600 mb-3">{err}</div>}
+
+      <div className="flex items-center justify-end gap-4 mb-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-[#64748b]">Filters</span>
+          {[
+            { key: "sent", label: "Sent" },
+            { key: "opened", label: "Opened" },
+            { key: "followups", label: "Follow-ups" },
+            { key: "errors", label: "Errors" },
+          ].map((c) => {
+            const active = visibleCols[c.key as keyof typeof visibleCols]
+            return (
+              <button
+                key={c.key}
+                type="button"
+                onClick={() => toggleCol(c.key as keyof typeof visibleCols)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold border transition ${
+                  active
+                    ? "bg-[#2f2b54] text-white border-[#2f2b54]"
+                    : "bg-white text-[#2f2b54] border-[#e6e8ec] hover:bg-[#f0f2f6]"
+                }`}
+              >
+                {c.label}
+              </button>
+            )
+          })}
+        </div>
 
         <IconButton
           icon={
@@ -101,20 +191,31 @@ export default function ActivitiesPage() {
           text={loading ? "Refreshing..." : "Refresh"}
           onClick={() => load(undefined, true)}
           disabled={loading}
-          className="ml-auto gap-2 font-semibold text-[#2f2b54] hover:text-[#6f6aa1] transition"
+          className="gap-2 font-semibold text-[#2f2b54] hover:text-[#6f6aa1] transition"
         />
       </div>
 
-      {err && <div className="text-sm text-red-600 mb-3">{err}</div>}
-
-      {/* 5 colunas (responsivo) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <Column title="Sent" items={colSent} />
-        <Column title="Opened" items={colOpened} />
-        <Column title="Follow-ups" items={colFollowups} />
+      <div className={gridClass}>
+        {visibleCols.sent && <Column title="Sent" items={colSent} />}
+        {visibleCols.opened && (
+          <Column
+            title="Opened"
+            items={colOpened}
+            onMarkReplied={handleMarkReplied}
+            markingId={markingId}
+          />
+        )}
+        {visibleCols.followups && (
+          <Column
+            title="Follow-ups"
+            items={colFollowups}
+            onMarkReplied={handleMarkReplied}
+            markingId={markingId}
+          />
+        )}
         {/* 🔒 coluna de “Replied” desativada */}
         {/* <Column title="Replied" items={colReplied} /> */}
-        <Column title="Errors" items={colErrors} />
+        {visibleCols.errors && <Column title="Errors" items={colErrors} />}
       </div>
 
       <div className="flex justify-center mt-6">

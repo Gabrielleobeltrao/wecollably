@@ -1,5 +1,6 @@
 import { Request, Response } from "express"
 import dayjs from "dayjs"
+import { Types } from "mongoose"
 import { EmailLog } from "../models/emailLog.js"
 import { Brand } from "../models/brand.js"
 
@@ -7,6 +8,7 @@ type ActivityType = "sent" | "followup" | "failed" | "replied" | "opened"
 
 export type ActivityItem = {
   id: string
+  logId: string
   type: ActivityType
   title: string
   subtitle?: string
@@ -16,6 +18,7 @@ export type ActivityItem = {
   firstOpenAt?: string | null
   openCount?: number
   replyAt?: string | null
+  stopReason?: string | null
 }
 
 type EmailLogLean = {
@@ -33,6 +36,7 @@ type EmailLogLean = {
   firstOpenAt?: Date | null
   openEvents?: { at?: Date | null; ip?: string; ua?: string }[]
   replyAt?: Date | null
+  stopReason?: string | null
 }
 
 /** GET /activity/recent?limit=30&before=ISO&type=(sent|followup|failed|replied|opened) */
@@ -66,7 +70,7 @@ export async function listRecentActivity(req: Request, res: Response) {
     }
 
     const rawLogs = await EmailLog.find(q)
-      .select("_id brandId to subject status error isFollowup followupIndex replied createdAt updatedAt firstOpenAt openEvents replyAt")
+      .select("_id brandId to subject status error isFollowup followupIndex replied createdAt updatedAt firstOpenAt openEvents replyAt stopReason")
       .sort({ createdAt: -1 })
       .limit(limit * 2)
       .lean()
@@ -130,6 +134,7 @@ export async function listRecentActivity(req: Request, res: Response) {
           type === "opened"   ? `opened:${l._id}` :
           type === "followup" ? `followup:${l._id}` :
                                 `sent:${l._id}`,
+        logId: String(l._id),
         type,
         title,
         subtitle,
@@ -139,6 +144,7 @@ export async function listRecentActivity(req: Request, res: Response) {
         firstOpenAt: firstOpenAtIso,
         openCount,
         replyAt: replyAtIso,
+        stopReason: l.stopReason ?? null,
       })
     }
 
@@ -150,5 +156,54 @@ export async function listRecentActivity(req: Request, res: Response) {
   } catch (e: any) {
     console.error("[activity] error:", e)
     return res.status(500).json({ error: "failed_to_list_activity" })
+  }
+}
+
+/** POST /activity/mark-replied */
+export async function markReplied(req: Request, res: Response) {
+  try {
+    const authUser = (req as any).user
+    if (!authUser?._id) return res.status(401).send("unauthorized")
+
+    const { logId } = req.body as { logId?: string }
+    if (!logId || !Types.ObjectId.isValid(logId)) {
+      return res.status(400).json({ error: "invalid_log_id" })
+    }
+
+    const log = await EmailLog.findOne({ _id: logId, userId: authUser._id })
+      .select("_id threadId userId")
+      .lean()
+    if (!log) return res.status(404).json({ error: "log_not_found" })
+
+    const now = new Date()
+
+    if (log.threadId) {
+      await EmailLog.updateMany(
+        { userId: authUser._id, threadId: log.threadId },
+        {
+          $set: {
+            replyAt: now,
+            nextFollowupAt: null,
+            stopReason: "manual_replied",
+          },
+        }
+      )
+    } else {
+      await EmailLog.updateOne(
+        { _id: logId, userId: authUser._id },
+        {
+          $set: {
+            replyAt: now,
+            nextFollowupAt: null,
+            stopReason: "manual_replied",
+          },
+        }
+      )
+    }
+
+    return res.json({ ok: true })
+  } catch (e: any) {
+    console.error("[activity mark-replied] error:", e)
+    return res.status(500).json({ error: "failed_to_mark_replied" })
   }
 }

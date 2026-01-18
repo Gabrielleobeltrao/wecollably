@@ -62,6 +62,7 @@ export type BillingInfo = {
 // ===== Activity =====
 export type ActivityItem = {
   id: string
+  logId?: string
   type: "sent" | "followup" | "failed" | "replied" | "opened"
   title: string
   subtitle?: string
@@ -71,6 +72,7 @@ export type ActivityItem = {
   firstOpenAt?: string | null
   openCount?: number
   replyAt?: string | null
+  stopReason?: string | null
 }
 
 // ===== Auth =====
@@ -696,6 +698,7 @@ export async function fetchRecentActivity(params?: {
 
     return {
       id: String(it.id ?? it._id ?? ""),
+      logId: it.logId ? String(it.logId) : undefined,
       type: it.type as ActivityItem["type"],
       title: String(it.title ?? it.subject ?? "(no subject)"),
       subtitle: it.subtitle ?? undefined,
@@ -705,11 +708,28 @@ export async function fetchRecentActivity(params?: {
       firstOpenAt: it.firstOpenAt ?? null,
       openCount,
       replyAt: it.replyAt ?? (it.replied ? it.updatedAt : null) ?? null,
+      stopReason: it.stopReason ?? null,
     }
   })
 
   const nextBefore = raw?.nextBefore ?? (items.length ? items[items.length - 1].at : null)
   return { items, nextBefore }
+}
+
+// ===== Activity: mark replied (manual) =====
+export async function markActivityReplied(logId: string) {
+  const token = localStorage.getItem("accessToken") || ""
+  const res = await apiFetch(`${API_ORIGIN}/activity/mark-replied`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ logId }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to mark replied")
+  return data as { ok: true }
 }
 
 // --- AUTH: forgot + reset ---
