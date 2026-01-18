@@ -11,13 +11,20 @@ export async function trackOpen(req: Request, res: Response) {
     const tid = String(req.query.tid || "")
     if (tid) {
       const now = new Date()
-      await EmailLog.updateOne(
-        { trackingId: tid },
-        {
-          $push: { openEvents: { at: now, ip: req.ip, ua: req.get("user-agent") || "" } },
-          $set: { firstOpenAt: now },
-        }
-      )
+      const log = await EmailLog.findOne({ trackingId: tid })
+        .select("_id threadId userId firstOpenAt")
+        .lean()
+
+      const update: Record<string, any> = {
+        $push: { openEvents: { at: now, ip: req.ip, ua: req.get("user-agent") || "" } },
+      }
+      if (!log?.firstOpenAt) {
+        update.$set = { firstOpenAt: now }
+      }
+
+      await EmailLog.updateOne({ trackingId: tid }, update)
+
+      // abertura não deve interromper follow-ups
     }
   } catch (e) {
     console.error("[trackOpen] error:", e)

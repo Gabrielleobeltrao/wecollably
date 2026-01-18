@@ -73,7 +73,7 @@ export default function ActivitiesPage() {
 
   // —— colunas
   const colSent      = items.filter((i) => i.type === "sent")
-  {/* const colOpened    = items.filter((i) => i.type === "opened") */}
+  const colOpened    = items.filter((i) => i.type === "opened")
   const colFollowups = items.filter((i) => i.type === "followup")
   // 🔒 replies desativados (dependiam da leitura do Gmail)
   // const colReplied   = items.filter((i) => i.type === "replied")
@@ -110,7 +110,7 @@ export default function ActivitiesPage() {
       {/* 5 colunas (responsivo) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         <Column title="Sent" items={colSent} />
-        {/* <Column title="Opened" items={colOpened} /> */}
+        <Column title="Opened" items={colOpened} />
         <Column title="Follow-ups" items={colFollowups} />
         {/* 🔒 coluna de “Replied” desativada */}
         {/* <Column title="Replied" items={colReplied} /> */}
