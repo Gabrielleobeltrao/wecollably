@@ -64,6 +64,8 @@ export default function BrandPopup({
   const [selectedId, setSelectedId] = useState("")
   const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null)
   const [sending, setSending] = useState(false)
+  const [draftTitle, setDraftTitle] = useState("")
+  const [draftBody, setDraftBody] = useState("<p>Email text</p>")
 
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [user, setUser] = useState<{ plan: "free" | "pro"; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
@@ -97,6 +99,8 @@ export default function BrandPopup({
     setSelectedEmails([])
     setSelectedId("")
     setSelectedTemplate(null)
+    setDraftTitle("")
+    setDraftBody("<p>Email text</p>")
   }, [brand?._id])
 
   function toggleSelectionGuarded(email: string, isPro?: boolean) {
@@ -115,6 +119,10 @@ export default function BrandPopup({
     setSelectedId(id)
     const found = allTemplates.find(t => t.id === id) || null
     setSelectedTemplate(found)
+    if (found) {
+      setDraftTitle(found.title || "")
+      setDraftBody(found.body || "<p>Email text</p>")
+    }
   }
 
   // 👇 novo: envio chamando a API do backend
@@ -134,10 +142,9 @@ export default function BrandPopup({
     }
   
     // Fallbacks simples se não houver template escolhido
-    const title = (selectedTemplate?.title || "Hello {{firstName}} from {{companyName}}").trim()
+    const title = (selectedTemplate?.title || draftTitle || "Hello {{firstName}} from {{companyName}}").trim()
     const body =
-      (selectedTemplate?.body ||
-        "<p>Hi {{firstName}},<br/>This is a message from {{companyName}}.</p>").trim()
+      (selectedTemplate?.body || draftBody || "<p>Hi {{firstName}},<br/>This is a message from {{companyName}}.</p>").trim()
   
     try {
       setSending(true)
@@ -320,17 +327,25 @@ export default function BrandPopup({
               <InputText
                 placeholder="Email title"
                 className="w-full font-normal"
-                value={selectedTemplate?.title ?? ""}
-                onChange={(e) =>
-                  setSelectedTemplate(prev => prev ? { ...prev, title: e.target.value } : prev)
-                }
+                value={selectedTemplate?.title ?? draftTitle}
+                onChange={(e) => {
+                  if (selectedTemplate) {
+                    setSelectedTemplate((prev) => (prev ? { ...prev, title: e.target.value } : prev))
+                  } else {
+                    setDraftTitle(e.target.value)
+                  }
+                }}
               />
 
               <SimpleEmailEditor
-                value={selectedTemplate?.body ?? "<p>Email text</p>"}
-                onChange={(newBody) =>
-                  setSelectedTemplate(prev => prev ? { ...prev, body: newBody } : prev)
-                }
+                value={selectedTemplate?.body ?? draftBody}
+                onChange={(newBody) => {
+                  if (selectedTemplate) {
+                    setSelectedTemplate((prev) => (prev ? { ...prev, body: newBody } : prev))
+                  } else {
+                    setDraftBody(newBody)
+                  }
+                }}
               />
             </div>
 
