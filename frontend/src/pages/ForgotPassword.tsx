@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { requestPasswordReset } from "../lib/api"
+import InputText from "../components/InputText"
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState("")
@@ -35,11 +36,10 @@ export default function ForgotPassword() {
         ) : (
           <form onSubmit={onSubmit} className="flex flex-col w-full gap-4">
             {error && <p className="text-red-500">{error}</p>}
-            <input
+            <InputText
               type="email"
               required
               placeholder="Your email"
-              className="border rounded-lg h-10 px-3"
               value={email}
               onChange={e => setEmail(e.target.value)}
             />
