@@ -52,7 +52,9 @@ export default function BrandsFilter({ selectedTags, onToggleTag, onClear, q }: 
       </div>
 
       <div className="flex-1 min-h-0 mb-10 overflow-y-auto">
-        {items.map((f) => {
+        {items
+          .filter((f) => (f.id || "").trim() !== "")
+          .map((f) => {
           const active = selectedTags.includes(f.id)
           return (
             <div
