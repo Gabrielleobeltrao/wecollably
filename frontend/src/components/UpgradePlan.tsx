@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { createProCheckoutSession } from "../lib/api"
 import Portal from "./Portal"
+import Toast from "./Toast"
 
 type Props = {
   open: boolean
@@ -23,6 +24,7 @@ export default function UpgradePlan({
   ctaLabel = "Upgrade to Pro",
 }: Props) {
   const [loading, setLoading] = useState(false)
+  const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
   if (!open) return null
 
   const month = user?.monthEmailsSent ?? 0
@@ -34,7 +36,7 @@ export default function UpgradePlan({
       await createProCheckoutSession()
       // redireciona para a Stripe dentro da função
     } catch (e: any) {
-      alert(e?.message || "Failed to start checkout")
+      setToast({ type: "error", message: e?.message || "Failed to start checkout" })
       setLoading(false)
     }
   }
@@ -95,6 +97,12 @@ export default function UpgradePlan({
           </div>
         </div>
       </div>
+      <Toast
+        open={!!toast}
+        type={toast?.type}
+        message={toast?.message || ""}
+        onClose={() => setToast(null)}
+      />
     </Portal>
   )
 }

@@ -4,6 +4,7 @@ import InputText from "../components/InputText"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import { deleteTemplate, saveTemplate } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
+import Toast from "../components/Toast"
 
 type Template = {
   id: string
@@ -18,6 +19,7 @@ export default function InfluencerTemplate() {
   const [refreshKey, setRefreshKey] = useState(0)
 
   const [showUpgrade, setShowUpgrade] = useState(false)
+  const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
   const [user, setUser] = useState<{
     plan: "free" | "pro"
     monthEmailsSent?: number
@@ -65,9 +67,9 @@ export default function InfluencerTemplate() {
 
       setSelectedTemplate(null)
       setRefreshKey((prev) => prev + 1)
-      alert("Template saved successfully!")
+      setToast({ type: "success", message: "Template saved successfully." })
     } catch (e: any) {
-      alert(e?.message || "Error saving template")
+      setToast({ type: "error", message: e?.message || "Error saving template." })
     }
   }
 
@@ -81,9 +83,9 @@ export default function InfluencerTemplate() {
       await deleteTemplate(selectedTemplate.id)
       setSelectedTemplate(null)
       setRefreshKey((prev) => prev + 1)
-      alert("Template deleted successfully!")
+      setToast({ type: "success", message: "Template deleted successfully." })
     } catch (e: any) {
-      alert(e?.message || "Error deleting template")
+      setToast({ type: "error", message: e?.message || "Error deleting template." })
     }
   }
 
@@ -249,6 +251,12 @@ export default function InfluencerTemplate() {
         }}
         reason={`You've reached your ${plan} plan template limit.`}
         ctaLabel={plan === "free" ? "Upgrade to Pro" : "Increase limit"}
+      />
+      <Toast
+        open={!!toast}
+        type={toast?.type}
+        message={toast?.message || ""}
+        onClose={() => setToast(null)}
       />
     </main>
   )

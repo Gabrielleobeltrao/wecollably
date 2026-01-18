@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom"
 import InputText from "../components/InputText"
 import IconButton from "../components/IconButton"
 import BrandsSearch from "../components/Search"
+import Toast from "../components/Toast"
 import {
   isAdmin,
   listBrands,
@@ -53,6 +54,7 @@ export default function AdmBrands() {
   const fileRef = useRef<HTMLInputElement>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
   // search
   const [q, setQ] = useState("")
@@ -185,11 +187,17 @@ export default function AdmBrands() {
 
   // Upload da imagem
   async function handleUpload() {
-    if (!selectedBrand?._id) { alert("Salve a brand antes de enviar a imagem."); return }
+    if (!selectedBrand?._id) {
+      setToast({ type: "info", message: "Save the brand before uploading an image." })
+      return
+    }
     const file = fileRef.current?.files?.[0]
-    if (!file) { alert("Selecione um arquivo."); return }
+    if (!file) {
+      setToast({ type: "info", message: "Select a file first." })
+      return
+    }
     if (!/^image\/(png|jpe?g|webp|gif)$/.test(file.type)) {
-      alert("Imagem inválida. Use PNG/JPG/WEBP/GIF.")
+      setToast({ type: "error", message: "Invalid image. Use PNG/JPG/WEBP/GIF." })
       return
     }
     try {
@@ -197,9 +205,9 @@ export default function AdmBrands() {
       const updated = await uploadBrandImage(selectedBrand._id, file)
       setSelectedBrand(prev => prev ? { ...prev, imageUrl: updated.imageUrl } : prev)
       setRefreshKey(k => k + 1)
-      alert("Imagem enviada!")
+      setToast({ type: "success", message: "Image uploaded." })
     } catch (e: any) {
-      alert(e?.message || "Falha ao enviar imagem")
+      setToast({ type: "error", message: e?.message || "Failed to upload image." })
     } finally {
       setUploading(false)
       if (fileRef.current) fileRef.current.value = ""
@@ -225,7 +233,10 @@ export default function AdmBrands() {
   async function handleSave() {
     if (!selectedBrand) return
     const errMsg = validate(selectedBrand)
-    if (errMsg) { alert(errMsg); return }
+    if (errMsg) {
+      setToast({ type: "error", message: errMsg })
+      return
+    }
 
     try {
       const payload = {
@@ -248,9 +259,9 @@ export default function AdmBrands() {
       }
 
       setRefreshKey(k => k + 1)
-      alert("Brand salva com sucesso!")
+      setToast({ type: "success", message: "Brand saved successfully." })
     } catch (e: any) {
-      alert("Erro ao salvar brand: " + (e?.message || e))
+      setToast({ type: "error", message: "Failed to save brand: " + (e?.message || e) })
     }
   }
 
@@ -262,9 +273,9 @@ export default function AdmBrands() {
       await apiDeleteBrand(selectedBrand._id)
       setSelectedBrand(null)
       setRefreshKey(k => k + 1)
-      alert("Brand deletada com sucesso!")
+      setToast({ type: "success", message: "Brand deleted successfully." })
     } catch (e: any) {
-      alert("Erro ao deletar brand: " + (e?.message || e))
+      setToast({ type: "error", message: "Failed to delete brand: " + (e?.message || e) })
     }
   }
 
@@ -511,6 +522,12 @@ export default function AdmBrands() {
           </div>
         )}
       </section>
+      <Toast
+        open={!!toast}
+        type={toast?.type}
+        message={toast?.message || ""}
+        onClose={() => setToast(null)}
+      />
     </main>
   )
 }

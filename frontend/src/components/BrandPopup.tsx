@@ -5,6 +5,7 @@ import SimpleEmailEditor from "./SimpleEmailEditor"
 import { sendBrandEmails, toPublicUrl } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Portal from "./Portal"
+import Toast from "./Toast"
 
 type Template = {
   id: string
@@ -66,6 +67,7 @@ export default function BrandPopup({
 
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [user, setUser] = useState<{ plan: "free" | "pro"; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
+  const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
   useEffect(() => {
     const raw = localStorage.getItem("user")
@@ -127,7 +129,7 @@ export default function BrandPopup({
     // de-dupe e sanity
     const unique = Array.from(new Set(selectedEmails.map(e => String(e || "").trim()).filter(Boolean)))
     if (unique.length === 0) {
-      alert("Select at least one email address.")
+      setToast({ type: "info", message: "Select at least one email address." })
       return
     }
   
@@ -147,14 +149,17 @@ export default function BrandPopup({
       })
   
       if (resp.failed.length === 0) {
-        alert(`${resp.sent} ${resp.sent === 1 ? "email sent" : "emails sent"} successfully!`)
+        setToast({
+          type: "success",
+          message: `${resp.sent} ${resp.sent === 1 ? "email sent" : "emails sent"} successfully.`,
+        })
       } else {
-        const lines = resp.failed.slice(0, 5).map(f => `${f.email}: ${f.error}`)
-        alert(
-          `Sent: ${resp.sent}\nFailures: ${resp.failed.length}\n${lines.join("\n")}${
-            resp.failed.length > 5 ? "\n..." : ""
-          }`
-        )
+        const lines = resp.failed.slice(0, 3).map((f) => `${f.email}: ${f.error}`)
+        const tail = resp.failed.length > 3 ? " ..." : ""
+        setToast({
+          type: "error",
+          message: `Sent: ${resp.sent}. Failures: ${resp.failed.length}. ${lines.join(" | ")}${tail}`,
+        })
       }
     } catch (e: any) {
       // quando o api.ts detecta google_reauth_required ele:
@@ -162,7 +167,10 @@ export default function BrandPopup({
       // 2) redireciona para o Google
       // 3) lança "GOOGLE_REAUTH_REDIRECT" para interromper a UI
       if (String(e?.message) === "GOOGLE_REAUTH_REDIRECT") return
-      alert("Failed to send: " + (e?.message || e))
+      setToast({
+        type: "error",
+        message: `Failed to send: ${e?.message || e}`,
+      })
     } finally {
       setSending(false)
     }
@@ -355,6 +363,12 @@ export default function BrandPopup({
         ctaLabel="Upgrade to Pro"
       />
     </section>
+    <Toast
+      open={!!toast}
+      type={toast?.type}
+      message={toast?.message || ""}
+      onClose={() => setToast(null)}
+    />
     </Portal>
   )
 }

@@ -13,6 +13,7 @@ import {
 import type { BillingInfo } from "../lib/api"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import UpgradePlan from "../components/UpgradePlan"
+import Toast from "../components/Toast"
 
 type User = {
   firstName?: string
@@ -73,6 +74,7 @@ export default function InfluencerProfile() {
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
   // ===== Billing state =====
   const [billing, setBilling] = useState<BillingInfo | null>(null)
@@ -477,7 +479,9 @@ export default function InfluencerProfile() {
                           type="button"
                           text="Upgrade to Pro"
                           onClick={() =>
-                            createProCheckoutSession().catch((e) => alert(e.message))
+                            createProCheckoutSession().catch((e) =>
+                              setToast({ type: "error", message: e?.message || "Failed to start checkout." })
+                            )
                           }
                           className="gradient-brand"
                         />
@@ -487,7 +491,11 @@ export default function InfluencerProfile() {
                         <Button
                           type="button"
                           text="Open Billing Portal"
-                          onClick={() => openBillingPortal().catch((e) => alert(e.message))}
+                          onClick={() =>
+                            openBillingPortal().catch((e) =>
+                              setToast({ type: "error", message: e?.message || "Failed to open billing portal." })
+                            )
+                          }
                         />
                       )}
 
@@ -500,9 +508,9 @@ export default function InfluencerProfile() {
                             try {
                               await cancelAtPeriodEnd()
                               await loadBilling()
-                              alert("Cancelamento ao final do período ativado.")
+                              setToast({ type: "success", message: "Cancellation at period end activated." })
                             } catch (e: any) {
-                              alert(e?.message || "Falha ao cancelar")
+                              setToast({ type: "error", message: e?.message || "Failed to cancel." })
                             }
                           }}
                         />
@@ -532,6 +540,12 @@ export default function InfluencerProfile() {
         }}
         reason="You need the Pro plan to use this feature. Upgrade to continue automated follow-up."
         ctaLabel="Upgrade to Pro"
+      />
+      <Toast
+        open={!!toast}
+        type={toast?.type}
+        message={toast?.message || ""}
+        onClose={() => setToast(null)}
       />
     </main>
   )
