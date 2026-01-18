@@ -1,6 +1,6 @@
 import dayjs from "dayjs"
 import { google } from "googleapis"
-import { User } from "../models/user.js"
+import { PLAN_LIMITS, User } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { EmailLog } from "../models/emailLog.js"
 import { getOAuthClient, isInvalidGrant, sendHtmlEmail } from "../controllers/google.controller.js"
@@ -29,6 +29,18 @@ function remainingFollowupsForUser(user: any) {
   const fu = user?.followupUsage || { monthKey: mk, sent: 0 }
   const used = fu.monthKey === mk ? (fu.sent || 0) : 0
   return Math.max(0, monthlyLimit - used)
+}
+
+function remainingEmailsForUser(user: any) {
+  const plan = (user?.plan || "free") as "free" | "pro"
+  const limit =
+    typeof user?.getMonthlyEmailLimit === "function"
+      ? user.getMonthlyEmailLimit()
+      : PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
+  const mk = getMonthKey()
+  const usage = user?.emailUsage || { monthKey: mk, sent: 0 }
+  const used = usage.monthKey === mk ? (usage.sent || 0) : 0
+  return Math.max(0, limit - used)
 }
 
 // ---- Mesmo comportamento do outro handler ----
@@ -125,6 +137,16 @@ async function processOneSeed(seed: any) {
     await EmailLog.updateMany(
       { threadId: seed.threadId, userId: seed.userId },
       { $set: { nextFollowupAt: null, stopReason: "monthly_followup_limit_reached" } }
+    )
+    return
+  }
+
+  // 4.1) Limite mensal total de e-mails — follow-up também conta
+  const remainingEmails = remainingEmailsForUser(user)
+  if (remainingEmails <= 0) {
+    await EmailLog.updateMany(
+      { threadId: seed.threadId, userId: seed.userId },
+      { $set: { nextFollowupAt: null, stopReason: "monthly_email_limit_reached" } }
     )
     return
   }
@@ -271,10 +293,12 @@ async function processOneSeed(seed: any) {
       { _id: user._id },
       {
         $inc: {
+          totalEmailsSent: 1,
           totalFollowupEmailsSent: 1,
+          "emailUsage.sent": 1,
           "followupUsage.sent": 1,
         },
-        $set: { "followupUsage.monthKey": mk }
+        $set: { "emailUsage.monthKey": mk, "followupUsage.monthKey": mk }
       }
     )
   } catch (e: any) {
