@@ -46,6 +46,7 @@ export default function Brands() {
   const debouncedQ = useDebounced(q, 300)                // debounce to reduce API calls
   const [selectedTags, setSelectedTags] = useState<string[]>([]) // selected tags
   const [page, setPage] = useState(1)
+  const [pageInput, setPageInput] = useState("1")
 
   // --- loaded data ---
   const [rows, setRows] = useState<Brand[]>([])
@@ -95,6 +96,7 @@ export default function Brands() {
 
   // When filters (except page/limit) change, reset to page 1
   useEffect(() => { setPage(1) }, [debouncedQ, selectedTags])
+  useEffect(() => { setPageInput(String(page)) }, [page])
 
   // Load API data whenever filters/pagination change
   useEffect(() => {
@@ -137,6 +139,10 @@ export default function Brands() {
   const onNext = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur()
     setPage(p => Math.min(totalPages, p + 1))
+  }
+  const onGo = () => {
+    const num = Math.max(1, Math.min(totalPages, parseInt(pageInput || "1", 10) || 1))
+    setPage(num)
   }
 
   if (err) return <p className="p-6 text-red-500">{err}</p>
@@ -200,14 +206,31 @@ export default function Brands() {
         </div>
 
         {/* pagination */}
-        <div className="flex justify-center items-center gap-2 mt-6 mb-10">
+        <div className="flex flex-wrap justify-center items-center gap-2 mt-6 mb-10">
           <button
             className="px-5 py-2 rounded-full border-2 border-[#2f2b54] text-[#2f2b54] bg-white hover:bg-[#f0f2f6] transition"
             disabled={page <= 1}
             onClick={onPrev}
           >Prev</button>
 
-          <span className="px-2 text-[#0f172a]">Page {page} / {totalPages}</span>
+          <span className="px-2 text-[#0f172a]">Page</span>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              min={1}
+              max={totalPages}
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") onGo()
+              }}
+              className="no-spinner w-20 h-10 rounded-full border-2 border-[#e6e8ec] bg-white px-3 text-sm text-[#0f172a] focus:outline-none"
+              placeholder="Page"
+            />
+          </div>
+
+          <span className="px-2 text-[#0f172a]">/ {totalPages}</span>
 
           <button
             className="px-5 py-2 rounded-full border-2 border-[#2f2b54] text-[#2f2b54] bg-white hover:bg-[#f0f2f6] transition"
