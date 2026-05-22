@@ -2,6 +2,7 @@ import { Request, Response } from "express"
 import { google } from "googleapis"
 import jwt from "jsonwebtoken"
 import crypto from "crypto"
+import mongoose from "mongoose"
 import { User } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { EmailLog } from "../models/emailLog.js"
@@ -86,6 +87,7 @@ type SendHtmlEmailOpts = {
   threadId?: string
   inReplyTo?: string
   references?: string
+  replyTo?: string
 }
 
 export async function sendHtmlEmail(opts: SendHtmlEmailOpts) {
@@ -98,6 +100,7 @@ export async function sendHtmlEmail(opts: SendHtmlEmailOpts) {
     `MIME-Version: 1.0`,
     `Content-Type: text/html; charset="UTF-8"`,
   ]
+  if (opts.replyTo)   headers.push(`Reply-To: <${opts.replyTo}>`)
   if (opts.inReplyTo) headers.push(`In-Reply-To: ${opts.inReplyTo}`)
   if (opts.references) headers.push(`References: ${opts.references}`)
 
@@ -115,7 +118,25 @@ export async function sendHtmlEmail(opts: SendHtmlEmailOpts) {
 
   const id = res.data.id || ""
   const threadId = res.data.threadId || opts.threadId || ""
-  return { id, threadId }
+
+  // Recupera o Message-ID SMTP (necessário pra threading In-Reply-To/References do reply).
+  let messageId: string | null = null
+  if (id) {
+    try {
+      const meta = await gmail.users.messages.get({
+        userId: "me",
+        id,
+        format: "metadata",
+        metadataHeaders: ["Message-Id"],
+      })
+      const hdrs = meta.data.payload?.headers || []
+      messageId = hdrs.find(h => (h.name || "").toLowerCase() === "message-id")?.value || null
+    } catch {
+      messageId = null
+    }
+  }
+
+  return { id, threadId, messageId }
 }
 
 // ======= LEITURA DE E-MAIL / ESCOPO READONLY COMENTADOS ========
@@ -710,6 +731,7 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
     const logBatch: any[] = []
 
     const BASE = process.env.PUBLIC_API_BASE_URL || "http://localhost:3000"
+    const REPLY_DOMAIN = (process.env.REPLY_DOMAIN || "").trim()
 
     for (const raw of emails) {
       const to = String(raw || "").trim()
@@ -723,13 +745,18 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
       const trackingId = newTrackingId()
       const trackedHtml = injectOpenPixel(html, BASE, trackingId)
 
+      // Pré-gera o _id do log pra usar como local-part do Reply-To.
+      const logId = new mongoose.Types.ObjectId()
+      const replyTo = REPLY_DOMAIN ? `${logId.toString()}@${REPLY_DOMAIN}` : undefined
+
       try {
-        const { id: msgId, threadId } = await sendHtmlEmail({
-          auth: oauth2, from: fromAddress, to, subject, html: trackedHtml
+        const { id: msgId, threadId, messageId } = await sendHtmlEmail({
+          auth: oauth2, from: fromAddress, to, subject, html: trackedHtml, replyTo,
         })
         sent++
 
         logBatch.push({
+          _id: logId,
           userId,
           brandId: String((brand as any)._id),
           to: to.toLowerCase(),
@@ -739,6 +766,7 @@ export async function sendBrandEmailsHandler(req: Request, res: Response) {
           createdAt: new Date(),
 
           idInGmail: msgId,
+          messageId: messageId || null,
           replyToId: null,
           threadId: threadId || null,
 

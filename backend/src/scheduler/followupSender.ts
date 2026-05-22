@@ -1,5 +1,6 @@
 import dayjs from "dayjs"
 import { google } from "googleapis"
+import mongoose from "mongoose"
 import { PLAN_LIMITS, User } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { EmailLog } from "../models/emailLog.js"
@@ -237,20 +238,30 @@ async function processOneSeed(seed: any) {
     companyName,
   })
 
-  // 6.1) Opcional: recuperar o SMTP Message-Id do último envio para enriquecer os headers
+  // 6.1) Recuperar Message-Id do último envio pra encadear via In-Reply-To/References.
+  // Prefere o messageId já persistido; cai pro fetch do Gmail só se não tiver.
   let inReplyTo: string | undefined
   let references: string | undefined
-  if (last?.idInGmail) {
+  const persistedMsgId = (last as any)?.messageId as string | null | undefined
+  if (persistedMsgId) {
+    inReplyTo = persistedMsgId
+    references = persistedMsgId
+  } else if (last?.idInGmail) {
     const msgIdHeader = await getSmtpMessageIdHeader(oauth2, last.idInGmail)
     if (msgIdHeader) {
       inReplyTo = msgIdHeader
-      references = msgIdHeader // você pode encadear múltiplos se quiser
+      references = msgIdHeader
     }
   }
 
+  // 6.2) Reply-To routing — pré-gera _id para usar como local-part.
+  const REPLY_DOMAIN = (process.env.REPLY_DOMAIN || "").trim()
+  const logId = new mongoose.Types.ObjectId()
+  const replyTo = REPLY_DOMAIN ? `${logId.toString()}@${REPLY_DOMAIN}` : undefined
+
   // 7) Envia na mesma thread
   try {
-    const { id: fuMsgId, threadId } = await sendHtmlEmail({
+    const { id: fuMsgId, threadId, messageId } = await sendHtmlEmail({
       auth: oauth2,
       from,
       to,
@@ -259,6 +270,7 @@ async function processOneSeed(seed: any) {
       threadId: seed.threadId!, // manter encadeamento
       inReplyTo,
       references,
+      replyTo,
     })
 
     // 8) Agenda próximo FU, se ainda couber
@@ -267,6 +279,7 @@ async function processOneSeed(seed: any) {
 
     // 9) Cria o log do follow-up enviado
     await EmailLog.create({
+      _id: logId,
       userId: user._id,
       brandId: seed.brandId,
       to,
@@ -274,6 +287,7 @@ async function processOneSeed(seed: any) {
       subject,
       status: "sent",
       idInGmail: fuMsgId,
+      messageId: messageId || null,
       threadId,
       // threading/auditoria:
       replyToId: last?.idInGmail || null,
