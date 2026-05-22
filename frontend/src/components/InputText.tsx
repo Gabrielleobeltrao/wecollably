@@ -17,13 +17,13 @@ type InoutTextProps = {
 export default function InputText({type ,placeholder, text, value, min, className, mask, required, onClick, onChange}: InoutTextProps) {
     return(
         <div className={`flex flex-col gap-1 w-full ${className}`}>
-            <h3 className='text-base text-[#2f2b54]'>{text}</h3>
-            <IMaskInput 
+            <h3 className='text-sm text-[#2f2b54]'>{text}</h3>
+            <IMaskInput
                 type={type ?? "text"}
                 placeholder={placeholder}
                 value={value}
                 min={min}
-                className={`bg-[#e6e8ec] rounded-full min-h-[40px] w-full px-5 text-base font-bold
+                className={`bg-[#e6e8ec] rounded-full min-h-[40px] w-full px-5 text-sm font-bold
                 placeholder:text-gray-600 focus:outline-none`}
                 mask={mask ?? ""}
                 required={required}

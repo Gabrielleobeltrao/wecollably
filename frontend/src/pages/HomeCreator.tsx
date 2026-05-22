@@ -333,7 +333,7 @@ export default function Home() {
                       <path fill="currentColor" d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2m0 2v.01L12 11L4 6.01V6zm0 12H4V8l8 5l8-5z"/>
                     </svg>
                   </div>
-                  <h3 className="text-xl font-semibold">Emails</h3>
+                  <h3 className="text-lg font-semibold">Emails</h3>
                 </div>
 
                 {/* Plano */}
@@ -354,7 +354,7 @@ export default function Home() {
                     <span className="text-xs opacity-80">This month</span>
                   </div>
                   <div className="mt-1 text-2xl font-bold tabular-nums">
-                    {emailUsed} <span className="opacity-70 text-base">/ {emailLimit || "—"}</span>
+                    {emailUsed} <span className="opacity-70 text-sm">/ {emailLimit || "—"}</span>
                   </div>
                 </div>
               </div>
@@ -391,7 +391,7 @@ export default function Home() {
 
             {/* Follow-ups */}
             <div className="bg-white/10 backdrop-blur-sm rounded-[20px] p-5">
-              <h3 className="text-xl font-semibold">Follow-ups</h3>
+              <h3 className="text-lg font-semibold">Follow-ups</h3>
 
               <div className="mt-3 text-sm">
                 <div className="flex items-center justify-between">
@@ -436,7 +436,7 @@ export default function Home() {
       <div className="w-full rounded-[24px] border bg-white p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-[#2f2b54]">Suggest a brand</h2>
+            <h2 className="text-base font-semibold text-[#2f2b54]">Suggest a brand</h2>
             <p className="text-sm text-[#64748b]">
               Know a brand we should add? Send your suggestion and we’ll review it.
             </p>
@@ -476,10 +476,10 @@ export default function Home() {
           {featuredBrand && (
             <div className="flex flex-col flex-1">
               <div className="flex items-center justify-between mb-3">
-                <h2 className="text-lg font-semibold text-[#2f2b54]">Featured Brand</h2>
+                <h2 className="text-base font-semibold text-[#2f2b54]">Featured Brand</h2>
                 <button
                   onClick={() => navigate("/brands")}
-                  className="text-base text-[#6f6aa1] font-medium hover:underline"
+                  className="text-sm text-[#6f6aa1] font-medium hover:underline"
                 >
                   All brands
                 </button>

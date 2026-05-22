@@ -15,7 +15,7 @@ export default function CompactActivity() {
   return (
     <div className="flex-1 h-full rounded-[20px] border bg-white p-4">
       <div className="flex items-center justify-between mb-2">
-        <h3 className="text-base font-semibold text-[#2f2b54]">Recent activity</h3>
+        <h3 className="text-sm font-semibold text-[#2f2b54]">Recent activity</h3>
       </div>
 
       {err && <div className="text-sm text-red-600 mb-2">{err}</div>}

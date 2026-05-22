@@ -286,7 +286,7 @@ export default function AdmBrands() {
     <main className="flex w-full h-full">
       {/* COLUNA ESQUERDA */}
       <section className="flex flex-col gap-[16px] w-1/3 my-10">
-        <h1 className="text-2xl font-bold">Manage Brands</h1>
+        <h1 className="text-xl font-bold">Manage Brands</h1>
 
         {/* Search */}
         <BrandsSearch value={q} onChange={setQ} />
@@ -299,7 +299,7 @@ export default function AdmBrands() {
               onClick={() => pickBrand(brand)}
             >
               <h3
-                className={`mb-[10px] text-base ${
+                className={`mb-[10px] text-sm ${
                   selectedBrand?._id === brand._id ? "font-bold" : "font-normal"
                 }`}
               >
@@ -386,7 +386,7 @@ export default function AdmBrands() {
 
             {/* Imagem */}
             <div className="flex flex-col gap-2">
-              <h2 className="text-base font-bold">Brand image</h2>
+              <h2 className="text-sm font-bold">Brand image</h2>
               <div className="flex items-start gap-4">
                 <div className="w-[240px] h-[140px] bg-gray-200 rounded-xl overflow-hidden">
                 {previewUrl ? (
@@ -429,7 +429,7 @@ export default function AdmBrands() {
 
             {/* Description */}
             <div className="flex flex-col gap-2">
-              <h2 className="text-base font-bold">Description</h2>
+              <h2 className="text-sm font-bold">Description</h2>
               <textarea
                 className="w-full min-h-[120px] rounded-md border border-gray-300 p-3 focus:outline-none focus:ring-2 focus:ring-black"
                 placeholder="Brand description"
@@ -440,7 +440,7 @@ export default function AdmBrands() {
 
             {/* Tags (2) */}
             <div className="flex flex-col gap-2">
-              <h2 className="text-base font-bold">Tags (2)</h2>
+              <h2 className="text-sm font-bold">Tags (2)</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <InputText
                   placeholder="Tag 1"
@@ -457,7 +457,7 @@ export default function AdmBrands() {
 
             {/* Email List */}
             <div className="flex flex-col gap-2">
-              <h2 className="text-base font-bold">Email list</h2>
+              <h2 className="text-sm font-bold">Email list</h2>
               <div className="flex flex-col gap-3">
                 {selectedBrand.emailList.map((row, i) => (
                   <div key={i} className="flex flex-col md:flex-row gap-2 items-center">
@@ -517,7 +517,7 @@ export default function AdmBrands() {
             </button>
           </>
         ) : (
-          <div className="flex items-center justify-center h-full text-gray-500 text-lg font-medium">
+          <div className="flex items-center justify-center h-full text-gray-500 text-base font-medium">
             Please select a brand to edit
           </div>
         )}

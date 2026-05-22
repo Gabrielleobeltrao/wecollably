@@ -94,8 +94,8 @@ export default function InfluencerTemplate() {
       {/* coluna esquerda: lista de templates / botão new */}
       <section className="flex flex-col gap-[30px] w-full lg:w-1/2 my-10 lg:overflow-y-auto">
         <div className="flex items-center gap-2">
-          <h1 className="text-xl text-[#2f2b54] font-bold">Templates</h1>
-          <span className="text-base text-[#2f2b54] self-end mb-[2px]">
+          <h1 className="text-lg text-[#2f2b54] font-bold">Templates</h1>
+          <span className="text-sm text-[#2f2b54] self-end mb-[2px]">
             {used}/{templateLimit}
           </span>
         </div>
@@ -108,7 +108,7 @@ export default function InfluencerTemplate() {
               onClick={() => setSelectedTemplate(template)}
             >
               <h3
-                className={`mb-[10px] text-base ${
+                className={`mb-[10px] text-sm ${
                   selectedTemplate?.id === template.id
                     ? "font-bold text-[#2f2b54]"
                     : "font-normal text-[#64748b]"
@@ -206,7 +206,7 @@ export default function InfluencerTemplate() {
             </div>
 
             <div className="flex flex-col gap-2 overflow-y-auto">
-              <h2 className="text-base text-[#2f2b54] font-bold mb-2">Email</h2>
+              <h2 className="text-sm text-[#2f2b54] font-bold mb-2">Email</h2>
               <InputText
                 placeholder="Email title"
                 className="w-full font-normal"
@@ -235,7 +235,7 @@ export default function InfluencerTemplate() {
             </button>
           </>
         ) : (
-          <div className="flex items-center justify-center h-full text-[#64748b] text-lg font-medium">
+          <div className="flex items-center justify-center h-full text-[#64748b] text-base font-medium">
             Please select a template to edit
           </div>
         )}

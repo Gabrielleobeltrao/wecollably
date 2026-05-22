@@ -169,7 +169,7 @@ export default function SimpleEmailEditor({ value, onChange }: Props) {
 
       {/* Rodapé com instrução + botões de variáveis */}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span className="text-base text-gray-600">
+        <span className="text-sm text-gray-600">
           Add variables:
         </span>
 

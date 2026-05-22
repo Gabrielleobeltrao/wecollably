@@ -166,7 +166,7 @@ export default function Brands() {
 
       {/* LEFT COLUMN: tag filters */}
       <section className="w-1/5 mr-0 mt-10 flex-col min-h-0 min-w-40 gap-[30px] hidden md:flex">
-        <h1 className="text-xl font-bold text-[#2f2b54]">Brands</h1>
+        <h1 className="text-lg font-bold text-[#2f2b54]">Brands</h1>
         <BrandsFilter
           q={debouncedQ}
           selectedTags={selectedTags}
@@ -186,7 +186,7 @@ export default function Brands() {
         className="flex flex-col w-full h-full mr-4 lg:mr-10 overflow-y-auto"
         ref={scrollRef}
       >
-        <h1 className="text-xl font-bold mt-10 mb-5 flex md:hidden">Brands</h1>
+        <h1 className="text-lg font-bold mt-10 mb-5 flex md:hidden">Brands</h1>
 
         {/* search bar */}
         <div className="mt-0 md:mt-10 items-center flex flex-wrap gap-3">

@@ -171,7 +171,7 @@ export default function ActivityCard({ item, onMarkReplied, isMarking }: Props) 
         {/* bloco de texto precisa poder encolher */}
         <div className="flex-1 min-w-0 overflow-hidden">
           {/* título */}
-          <div className="text-base text-[#2f2b54] font-bold truncate">
+          <div className="text-sm text-[#2f2b54] font-bold truncate">
             {item.title}
           </div>
 

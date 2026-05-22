@@ -54,7 +54,7 @@ export default function UpgradePlan({
           onClick={(e) => e.stopPropagation()}
         >
           <div className="p-6">
-            <h2 className="text-xl font-semibold">Go <span className="font-bold rounded-lg text-white gradient-brand px-2 py-1">Pro</span> to Keep Growing</h2>
+            <h2 className="text-lg font-semibold">Go <span className="font-bold rounded-lg text-white gradient-brand px-2 py-1">Pro</span> to Keep Growing</h2>
             <p className="mt-2 text-sm text-gray-600">{reason}</p>
 
             <div className="mt-4 grid gap-3 rounded-xl bg-gray-50 p-4 text-sm">
@@ -73,7 +73,7 @@ export default function UpgradePlan({
                 <li>Unlock fully automated follow-ups</li>
               </ul>
               <div className="mt-4 border-t border-gray-200 pt-3 text-center">
-                <span className="text-[#2f2b54] font-bold text-base">
+                <span className="text-[#2f2b54] font-bold text-sm">
                   Upgrade for only $9.99/month
                 </span>
               </div>

@@ -142,7 +142,7 @@ export default function ActivitiesPage() {
   return (
     <div className="mr-10 my-10">
       <div className="flex items-center gap-3 mb-4">
-        <h1 className="text-xl font-bold text-[#2f2b54]">Activities</h1>
+        <h1 className="text-lg font-bold text-[#2f2b54]">Activities</h1>
       </div>
 
       {err && <div className="text-sm text-red-600 mb-3">{err}</div>}

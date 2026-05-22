@@ -24,11 +24,11 @@ export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
         ) : null}
       </div>
 
-      <h2 className="text-xl font-bold text-[#2f2b54] mt-5 px-5">{brand.name}</h2>
+      <h2 className="text-lg font-bold text-[#2f2b54] mt-5 px-5">{brand.name}</h2>
 
       <div className="flex-1 px-5">
         <p
-          className="overflow-hidden text-base text-[#64748b] mt-[10px] break-words whitespace-normal"
+          className="overflow-hidden text-sm text-[#64748b] mt-[10px] break-words whitespace-normal"
           style={{ display: "-webkit-box", WebkitLineClamp: 5, WebkitBoxOrient: "vertical" }}
         >
           {brand.description}

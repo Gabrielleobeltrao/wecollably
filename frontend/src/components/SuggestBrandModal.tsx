@@ -62,7 +62,7 @@ export default function SuggestBrandModal({ open, onClose }: Props) {
           onClick={(e) => e.stopPropagation()}
         >
           <div className="p-6">
-            <h2 className="text-xl font-semibold text-[#2f2b54]">Suggest a brand</h2>
+            <h2 className="text-lg font-semibold text-[#2f2b54]">Suggest a brand</h2>
             <p className="mt-1 text-sm text-[#64748b]">
               Share a brand you want to see on WeCollably.
             </p>
@@ -94,7 +94,7 @@ export default function SuggestBrandModal({ open, onClose }: Props) {
               />
 
               <div className="flex flex-col gap-1">
-                <h3 className="text-base text-[#2f2b54]">Notes (optional)</h3>
+                <h3 className="text-sm text-[#2f2b54]">Notes (optional)</h3>
                 <textarea
                   className="w-full min-h-[120px] rounded-2xl border border-[#e6e8ec] bg-white p-3 text-sm text-[#0f172a] focus:outline-none"
                   placeholder="Why should we add this brand?"

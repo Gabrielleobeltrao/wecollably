@@ -78,7 +78,7 @@ export default function WelcomeMessage({ user }: Props) {
     <div className="w-full mb-6">
       {msg ? (
         <>
-          <h1 className="text-2xl text-center lg:text-left font-semibold text-[#2f2b54]">{msg.title}</h1>
+          <h1 className="text-xl text-center lg:text-left font-semibold text-[#2f2b54]">{msg.title}</h1>
           <p className="mt-1 text-sm text-center lg:text-left text-[#64748b] leading-relaxed">{msg.subtitle}</p>
           {nearLimit && (
             <span className="inline-block mt-3 text-xs px-2 py-1 rounded-full bg-[#fff7e6] text-[#8a6100]">

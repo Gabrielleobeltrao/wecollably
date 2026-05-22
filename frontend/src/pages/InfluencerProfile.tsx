@@ -201,11 +201,11 @@ export default function InfluencerProfile() {
         <section
           className="flex flex-col bg-[#e6e8ec] h-fit lg:h-full lg:min-w-[350px] mr-4 lg:mr-10 rounded-[30px]"
         >
-          <h1 className="text-xl text-[#2f2b54] font-bold self-center mt-10">
+          <h1 className="text-lg text-[#2f2b54] font-bold self-center mt-10">
             {user?.firstName} {user?.lastName}
           </h1>
-          <h2 className="text-base text-[#64748b] self-center mt-5">{user?.role}</h2>
-          <h2 className="text-base text-[#2f2b54] self-center font-bold mt-5 mb-10">
+          <h2 className="text-sm text-[#64748b] self-center mt-5">{user?.role}</h2>
+          <h2 className="text-sm text-[#2f2b54] self-center font-bold mt-5 mb-10">
             {user?.plan}
           </h2>
 
@@ -224,7 +224,7 @@ export default function InfluencerProfile() {
               }
               onClick={() => setProfileMenu("Personal Information")}
               text="Personal Information"
-              className={`w-full gap-2 text-base font-bold text-[#64748b] px-5 py-[15px] rounded-[30px]
+              className={`w-full gap-2 text-sm font-bold text-[#64748b] px-4 py-[10px] rounded-[20px] [&_svg]:w-5 [&_svg]:h-5
               ${profileMenu === "Personal Information" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
               `}
             />
@@ -243,7 +243,7 @@ export default function InfluencerProfile() {
                 if (user?.plan === "free") setShowUpgrade(true)
               }}
               text={`Follow-ups${user?.plan === "free" ? " (PRO)" : ""}`}
-              className={`w-full gap-2 text-base font-bold text-[#64748b] px-5 py-[15px] rounded-[30px]
+              className={`w-full gap-2 text-sm font-bold text-[#64748b] px-4 py-[10px] rounded-[20px] [&_svg]:w-5 [&_svg]:h-5
               ${profileMenu === "Follow-ups" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
               `}
             />
@@ -259,7 +259,7 @@ export default function InfluencerProfile() {
               }
               onClick={() => setProfileMenu("Billing & Payments")}
               text="Billing & Payments"
-              className={`w-full gap-2 text-base font-bold text-[#64748b] px-5 py-[15px] rounded-[30px]
+              className={`w-full gap-2 text-sm font-bold text-[#64748b] px-4 py-[10px] rounded-[20px] [&_svg]:w-5 [&_svg]:h-5
               ${profileMenu === "Billing & Payments" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
               `}
             />
@@ -274,7 +274,7 @@ export default function InfluencerProfile() {
 
           {profileMenu === "Personal Information" && (
             <div className="flex flex-col gap-5 py-10">
-              <h2 className="text-xl text-[#2f2b54] font-bold">Personal Information</h2>
+              <h2 className="text-lg text-[#2f2b54] font-bold">Personal Information</h2>
 
               <form
                 onSubmit={handleSubmit}
@@ -315,7 +315,7 @@ export default function InfluencerProfile() {
                 }
                 text="Logout"
                 onClick={handleLogout}
-                className="w-fit self-end gap-2 text-base font-bold text-red-400 px-5 py-[15px] rounded-[30px] hover:bg-gray-200 transition"
+                className="w-fit self-end gap-2 text-sm font-bold text-red-400 px-4 py-[10px] rounded-[20px] hover:bg-gray-200 transition [&_svg]:w-5 [&_svg]:h-5"
               />
             </div>
           )}
@@ -323,9 +323,9 @@ export default function InfluencerProfile() {
           {profileMenu === "Follow-ups" && (
             <div className="flex flex-col gap-5 max-h-full overflow-y-auto pr-2 py-10">
               <div>
-                <h2 className="text-xl text-[#2f2b54] font-bold">Follow-ups</h2>
+                <h2 className="text-lg text-[#2f2b54] font-bold">Follow-ups</h2>
 
-                <h3 className="my-3 bg-white text-[#64748b] rounded-lg p-4 leading-relaxed text-base">
+                <h3 className="my-3 bg-white text-[#64748b] rounded-lg p-4 leading-relaxed text-sm">
                   <strong className="text-[#2f2b54] font-semibold">How it works:</strong> The
                   follow-up system automatically sends additional messages{" "}
                   <strong className="text-[#2f2b54] font-semibold"> after your email has been sent</strong>, as long as the follow-up feature
@@ -409,7 +409,7 @@ export default function InfluencerProfile() {
           {profileMenu === "Billing & Payments" && (
             <div className="flex flex-col gap-5 py-10">
               <div className="flex items-center">
-                <h2 className="text-xl text-[#2f2b54] font-bold">Billing & Payments</h2>
+                <h2 className="text-lg text-[#2f2b54] font-bold">Billing & Payments</h2>
 
                 {!!billing && (
                   <IconButton
@@ -444,7 +444,7 @@ export default function InfluencerProfile() {
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                     <div className="p-4 rounded-[20px] border bg-white">
                       <div className="text-[#64748b] text-sm">Plan</div>
-                      <div className="text-[#2f2b54] font-semibold text-base capitalize">
+                      <div className="text-[#2f2b54] font-semibold text-sm capitalize">
                         {billing.plan}
                       </div>
                       <div className="text-xs mt-1 opacity-70">
@@ -454,14 +454,14 @@ export default function InfluencerProfile() {
 
                     <div className="p-4 rounded-[20px] border bg-white">
                       <div className="text-[#64748b] text-sm">Paid through</div>
-                      <div className="text-[#2f2b54] font-semibold text-base">
+                      <div className="text-[#2f2b54] font-semibold text-sm">
                         {fmtDate(billing.paidThrough)}
                       </div>
                     </div>
 
                     <div className="p-4 rounded-[20px] border bg-white">
                       <div className="text-[#64748b] text-sm">Next charge</div>
-                      <div className="text-[#2f2b54] font-semibold text-base">
+                      <div className="text-[#2f2b54] font-semibold text-sm">
                         {fmtDate(billing.nextChargeAt)}
                       </div>
                       {billing.cancelAtPeriodEnd && (

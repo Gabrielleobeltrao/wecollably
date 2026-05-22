@@ -44,7 +44,7 @@ export default function BrandsFilter({ selectedTags, onToggleTag, onClear, q }: 
   return (
     <section className="flex h-full min-h-0 flex-col">
       <div className="shrink-0">
-        <h2 className="text-base font-bold text-[#2f2b54]">Filters</h2>
+        <h2 className="text-sm font-bold text-[#2f2b54]">Filters</h2>
         <div className="bg-[#e6e8ec] w-full h-[6px] mt-[15px] mb-[20px]" />
 
         {loading && <p className="text-sm text-[#2f2b54] mb-2">Carregando tags…</p>}

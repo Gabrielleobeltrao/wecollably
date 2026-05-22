@@ -227,23 +227,23 @@ export default function BrandPopup({
 
             {/* Conteúdo com padding, ocupando o resto da altura */}
             <div className="flex flex-1 min-h-0 flex-col gap-4 px-8 pt-4 pb-10">
-              <h2 className="text-xl text-[#2f2b54] font-bold">{brand.name}</h2>
+              <h2 className="text-lg text-[#2f2b54] font-bold">{brand.name}</h2>
 
               {/* Descrição: cresce, tem scroll e empurra o resto para baixo */}
-              <h3 className="flex-1 min-h-0 overflow-y-auto pr-2 text-base text-[#64748b]">
+              <h3 className="flex-1 min-h-0 overflow-y-auto pr-2 text-sm text-[#64748b]">
                 {brand.description}
               </h3>
 
               {/* Rodapé (fica no final porque a descrição ocupa o espaço acima) */}
               <div className="mt-2">
-                <h4 className="font-bold text-[#2f2b54] mb-2">Tags:</h4>
+                <h4 className="text-sm font-bold text-[#2f2b54] mb-2">Tags:</h4>
                 <div className="flex gap-1 flex-wrap">
                   {(brand.tags ?? [])
                     .filter(t => t && t.trim() !== "")
                     .map(t => (
                       <span
                         key={t}
-                        className="text-base rounded-full border border-[#e6e8ec] bg-[#f0f2f6] text-[#2f2b54] px-5 py-[5px]"
+                        className="text-xs rounded-full border border-[#e6e8ec] bg-[#f0f2f6] text-[#2f2b54] px-3 py-[4px]"
                       >
                         {t}
                       </span>
@@ -282,7 +282,7 @@ export default function BrandPopup({
                 className="bg-red-400 rounded-full p-1 mr-4"
               />
 
-              <h3 className="font-bold text-lg text-[#2f2b54] pt-9 px-8">Contact</h3>
+              <h3 className="font-bold text-base text-[#2f2b54] pt-9 px-8">Contact</h3>
             </div>
 
             <div className="flex flex-wrap gap-2 px-8">
@@ -311,12 +311,12 @@ export default function BrandPopup({
             </div>
 
             <div className="flex flex-col gap-2 mt-4 px-8">
-              <h2 className="text-base font-bold text-[#2f2b54] mb-2">Email</h2>
+              <h2 className="text-sm font-bold text-[#2f2b54] mb-2">Email</h2>
 
               <select
                 value={selectedId}
                 onChange={handleSelectChange}
-                className="w-full h-[40px] bg-gray-200 rounded-full px-5 my-2 text-base font-bold text-gray-900 focus:outline-none"
+                className="w-full h-[40px] bg-gray-200 rounded-full px-5 my-2 text-sm font-bold text-gray-900 focus:outline-none"
               >
                 <option value="">No template</option>
                 {allTemplates.map(t => (

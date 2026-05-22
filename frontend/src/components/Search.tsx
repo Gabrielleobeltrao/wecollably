@@ -10,7 +10,7 @@ export default function BrandsSearch({ value, onChange }: Props) {
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
                 type="text"
-                className="w-full h-[40px] pl-[40px] pr-5 rounded-2xl border-2 border-[#e6e8ec] bg-white text-[#98a2b3] text-base font-bold
+                className="w-full h-[40px] pl-[40px] pr-5 rounded-2xl border-2 border-[#e6e8ec] bg-white text-[#98a2b3] text-sm font-bold
                 placeholder:text-[#98a2b3] focus:outline-none
                 "
                 placeholder="Search"
