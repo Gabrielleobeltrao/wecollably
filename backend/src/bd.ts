@@ -11,7 +11,7 @@ const connectDB = async (): Promise<void> => {
     await mongoose.connect(uri, {
       serverSelectionTimeoutMS: 8000, // evita travar o boot se Atlas estiver offline
     })
-    console.log("MongoDB conectado com sucesso!")
+    console.log(`MongoDB conectado com sucesso! (db: ${mongoose.connection.name})`)
   } catch (err) {
     console.error("Erro ao conectar no MongoDB:", err)
     process.exit(1)
