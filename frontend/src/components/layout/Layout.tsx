@@ -29,7 +29,7 @@ export default function Layout({ children }: LayoutProps) {
       */}
       <div
         className={`flex-1 overflow-auto relative lg:ml-0 ml-4 z-10 ${
-          mobileMoreOpen ? "pb-[130px] lg:pb-0" : "pb-[70px] lg:pb-0"
+          mobileMoreOpen ? "pb-[110px] lg:pb-0" : "pb-[60px] lg:pb-0"
         }`}
       >
         {children}
