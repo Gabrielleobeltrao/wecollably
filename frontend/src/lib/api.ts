@@ -76,6 +76,31 @@ export type ActivityItem = {
 }
 
 // ===== Auth =====
+export type SignupPayload = {
+  email:     string
+  firstName: string
+  lastName:  string
+  password:  string
+  phone?:    string
+  country?:  string
+  city?:     string
+}
+
+export async function signup(payload: SignupPayload): Promise<LoginResponse> {
+  const res = await apiFetch(`${BASE_URL}/auth/signup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({} as any))
+  if (!res.ok) throw new Error(data?.error || "Signup failed")
+
+  const { accessToken, user } = data as LoginResponse
+  localStorage.setItem("accessToken", accessToken)
+  localStorage.setItem("user", JSON.stringify(user))
+  return { accessToken, user }
+}
+
 export async function login(email: string, password: string): Promise<LoginResponse> {
   const res = await apiFetch(`${BASE_URL}/auth/login`, {
     method: "POST",

@@ -12,6 +12,63 @@ function signAccessToken(userId: string) {
 
 const RESET_TTL_MIN = 30 // validade do link de reset em minutos
 
+function isEmail(v: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)
+}
+
+/**
+ * POST /auth/signup
+ * Body: { email, firstName, lastName, password, phone?, country?, city? }
+ *
+ * Cria User direto como ativo (sem verificação de email por enquanto).
+ * Role default = "Creator". Retorna accessToken + user JSON.
+ */
+export async function signup(req: Request, res: Response) {
+  try {
+    const { email, firstName, lastName, password, phone, country, city } = req.body as {
+      email?: string
+      firstName?: string
+      lastName?: string
+      password?: string
+      phone?: string
+      country?: string
+      city?: string
+    }
+
+    const e  = (email || "").trim().toLowerCase()
+    const fn = (firstName || "").trim()
+    const ln = (lastName || "").trim()
+    const pw = password || ""
+
+    if (!isEmail(e))     return res.status(400).json({ error: "invalid_email" })
+    if (fn.length < 2)   return res.status(400).json({ error: "firstName_too_short" })
+    if (ln.length < 2)   return res.status(400).json({ error: "lastName_too_short" })
+    if (pw.length < 8)   return res.status(400).json({ error: "password_too_short" })
+
+    const existing = await User.findOne({ email: e }).select({ _id: 1 }).lean()
+    if (existing) return res.status(409).json({ error: "email_already_registered" })
+
+    const user = await User.create({
+      email:        e,
+      firstName:    fn,
+      lastName:     ln,
+      passwordHash: await bcrypt.hash(pw, 12),
+      phone:        phone || undefined,
+      country:      country || undefined,
+      city:         city || undefined,
+      role:         "Creator",
+      status:       "active",
+    })
+
+    const accessToken = signAccessToken(user.id)
+    return res.json({ ok: true, accessToken, user: user.toJSON() })
+  } catch (e: any) {
+    if (e?.code === 11000) return res.status(409).json({ error: "email_already_registered" })
+    console.error("signup error:", e)
+    return res.status(500).json({ error: "server_error" })
+  }
+}
+
 export async function completeRegistration(req: Request, res: Response) {
   try {
     const { rt, firstName, lastName, password, phone, country, city } = req.body as any

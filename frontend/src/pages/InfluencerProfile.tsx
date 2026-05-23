@@ -71,6 +71,25 @@ export default function InfluencerProfile() {
     city: user?.city ?? "",
   })
 
+  const [forwardReplies, setForwardReplies] = useState<boolean>(
+    !!user?.notifications?.forwardReplies,
+  )
+  const [savingNotif, setSavingNotif] = useState(false)
+
+  async function handleToggleForward(next: boolean) {
+    setForwardReplies(next)
+    setSavingNotif(true)
+    try {
+      const updated = await saveProfile({ notifications: { forwardReplies: next } })
+      localStorage.setItem("user", JSON.stringify(updated))
+    } catch (e: any) {
+      setForwardReplies(!next) // revert
+      setToast({ type: "error", message: e?.message || "Failed to update notification setting" })
+    } finally {
+      setSavingNotif(false)
+    }
+  }
+
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -298,6 +317,31 @@ export default function InfluencerProfile() {
                   disabled={saving}
                 />
               </form>
+
+              {/* Notifications */}
+              <div className="bg-[#f0f2f6] rounded-2xl p-4 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[#2f2b54]">Forward replies to my email</div>
+                  <div className="text-xs text-[#64748b] mt-1">
+                    When a brand replies, also send a copy to {form.email}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleToggleForward(!forwardReplies)}
+                  disabled={savingNotif}
+                  aria-pressed={forwardReplies}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition disabled:opacity-50 ${
+                    forwardReplies ? "bg-[#2f2b54]" : "bg-gray-300"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition ${
+                      forwardReplies ? "translate-x-5" : "translate-x-0.5"
+                    }`}
+                  />
+                </button>
+              </div>
 
               <IconButton
                 icon={

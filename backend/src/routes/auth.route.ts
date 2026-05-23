@@ -1,9 +1,10 @@
 import { Router } from "express"
-import { login, completeRegistration, forgotPassword, resetPassword } from "../controllers/auth.controller.js"
+import { login, completeRegistration, signup, forgotPassword, resetPassword } from "../controllers/auth.controller.js"
 import { requireAdm, requireAuth } from "../middleware/requireAuth.js"
 
 const router = Router()
 
+router.post("/signup", signup)
 router.post("/complete-registration", completeRegistration)
 router.post("/login", login)
 
