@@ -3,6 +3,7 @@ import mongoose from "mongoose"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { EmailLog } from "../models/emailLog.js"
+import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
 
 // Payload simplificado (compatível com Postmark Inbound; ajustar parser se trocar provider).
 type InboundPayload = {
@@ -145,8 +146,8 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       fromName,
       toAddress:      conv.replyAddress,
       subject:        payload.Subject || conv.subject || "",
-      html:           payload.HtmlBody || "",
-      text:           payload.StrippedTextReply || payload.TextBody || "",
+      html:           stripQuotedHtml(payload.HtmlBody || ""),
+      text:           stripQuotedText(payload.StrippedTextReply || payload.TextBody || ""),
       messageId:      inboundMsgId,
       inReplyTo:      (lastOutbound as any)?.messageId || null,
       references:     refs,
