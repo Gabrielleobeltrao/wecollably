@@ -76,11 +76,6 @@ const userSchema = new Schema({
     monthlyLimit: { type: Number,   default: null },
   },
 
-  google: {
-    email:        { type: String },
-    refreshToken: { type: String },
-  },
-
   // templates do primeiro envio
   templates: { type: [TemplateSchema], default: [] },
 

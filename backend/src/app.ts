@@ -6,13 +6,14 @@ import path from "path"
 
 import authRoutes from "./routes/auth.route.js"
 import userRoutes from "./routes/user.route.js"
-import googleRoutes from "./routes/google.routes.js"
 import templateRoutes from "./routes/template.routes.js"
 import brandRoutes from "./routes/brand.routes.js"
 import stripeRouter from "./routes/stripe.route.js"
 import activityRoutes from "./routes/activity.routes.js"
 import supportRoutes from "./routes/support.routes.js"
 import replyWebhookRoutes from "./routes/replyWebhook.routes.js"
+import outreachRoutes from "./routes/outreach.routes.js"
+import inboxRoutes from "./routes/inbox.routes.js"
 
 const app = express()
 app.set("trust proxy", 1)
@@ -64,10 +65,11 @@ app.use("/auth", authRoutes)
 app.use("/user", userRoutes)
 app.use("/templates", templateRoutes)
 app.use("/brands", brandRoutes)
-app.use(googleRoutes)
 app.use(activityRoutes)
 app.use(supportRoutes)
 app.use(replyWebhookRoutes)
+app.use(outreachRoutes)
+app.use(inboxRoutes)
 
 // 404
 app.use((_req: Request, res: Response) => res.status(404).json({ error: "Not found" }))

@@ -1,0 +1,166 @@
+import { Request, Response } from "express"
+import dayjs from "dayjs"
+import {
+  startOutreach,
+  startOutreachBatch,
+  fillPlaceholders,
+  inferFirstNameFromEmail,
+  injectOpenPixel,
+  newTrackingId,
+} from "../services/outreach.js"
+import { User, PLAN_LIMITS } from "../models/user.js"
+import { Brand } from "../models/brand.js"
+
+function getUserId(req: Request): string {
+  return String((req as any).user?._id || "")
+}
+
+export async function sendOutreachHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  const { brandId, brandEmail, subject, html, text } = req.body || {}
+  if (!brandId || !brandEmail || !subject || !html) {
+    return res.status(400).json({ error: "missing_fields", required: ["brandId", "brandEmail", "subject", "html"] })
+  }
+
+  try {
+    const out = await startOutreach({
+      userId,
+      brandId:    String(brandId),
+      brandEmail: String(brandEmail),
+      subject:    String(subject),
+      html:       String(html),
+      text:       text ? String(text) : undefined,
+    })
+    return res.json({ ok: true, ...out })
+  } catch (e: any) {
+    const msg = e?.message || String(e)
+    const knownClient = ["user_not_found", "brand_not_found", "brand_email_not_in_list"]
+    if (knownClient.includes(msg)) return res.status(400).json({ error: msg })
+    console.error("[outreach.send] failed:", e)
+    return res.status(500).json({ error: "send_failed", detail: msg })
+  }
+}
+
+/**
+ * POST /outreach/send-batch
+ * Body: { brandId, brandEmails: string[], subject, html, text? }
+ *
+ * Handle pesado — porta quota mensal, PRO email gate, placeholders {{firstName}}/
+ * {{companyName}}, tracking pixel, e increment dos contadores do user.
+ */
+export async function sendOutreachBatchHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  const { brandId, brandEmails, subject, html, text } = req.body || {}
+  if (!brandId || !Array.isArray(brandEmails) || brandEmails.length === 0 || !subject || !html) {
+    return res.status(400).json({
+      error: "missing_fields",
+      required: ["brandId", "brandEmails (array)", "subject", "html"],
+    })
+  }
+
+  const user = await User.findById(userId).lean() as any
+  if (!user) return res.status(401).json({ error: "user_not_found" })
+
+  const brand = await Brand.findById(String(brandId)).lean() as any
+  if (!brand) return res.status(404).json({ error: "brand_not_found" })
+
+  // ===== Quota mensal por plano =====
+  const plan = (user.plan || "free") as "free" | "pro"
+  const monthLimit = PLAN_LIMITS[plan].emailsPerMonth
+  const monthKey = dayjs().format("YYYY-MM")
+  const usage = user.emailUsage || { monthKey, sent: 0 }
+  const usedThisMonth = usage.monthKey === monthKey ? (usage.sent || 0) : 0
+  const remaining = Math.max(0, monthLimit - usedThisMonth)
+
+  if (brandEmails.length > remaining) {
+    return res.status(403).json({
+      error: "email_month_quota_exceeded",
+      limit: monthLimit,
+      used: usedThisMonth,
+      remaining,
+      requested: brandEmails.length,
+    })
+  }
+
+  // ===== Lookup info da emailList (firstname, pro flag) =====
+  const normalizedList = (brand.emailList || []).map((e: any) =>
+    typeof e === "string" ? { email: e, pro: false } : { ...e, pro: !!e?.pro },
+  )
+  const infoByEmail = new Map<string, { firstname?: string; pro?: boolean }>(
+    normalizedList
+      .filter((e: any) => e?.email)
+      .map((e: any) => [String(e.email).toLowerCase(), { firstname: e.firstname, pro: !!e.pro }]),
+  )
+
+  // PRO email gate
+  const targets = brandEmails.map((raw: any) => String(raw || "").trim().toLowerCase()).filter(Boolean)
+  const proTargets = targets.filter((to: string) => infoByEmail.get(to)?.pro === true)
+  if (proTargets.length > 0 && plan !== "pro") {
+    return res.status(403).json({
+      error: "not_authorized",
+      message: "Your current plan can't reach PRO contacts.",
+    })
+  }
+
+  const BASE = process.env.PUBLIC_API_BASE_URL || "http://localhost:3000"
+
+  // ===== Per-email send loop =====
+  // Em vez de chamar startOutreachBatch direto (que não conhece placeholders),
+  // expandimos aqui e disparamos startOutreach individualmente.
+  const result = { sent: 0, failed: [] as Array<{ email: string; error: string }>, conversationIds: [] as string[] }
+  const seen = new Set<string>()
+
+  for (const to of targets) {
+    if (seen.has(to)) continue
+    seen.add(to)
+    const info = infoByEmail.get(to)
+    const firstName = info?.firstname || inferFirstNameFromEmail(to)
+    const renderedSubject = fillPlaceholders(String(subject), { firstName, companyName: brand.name })
+    const renderedHtml    = fillPlaceholders(String(html),    { firstName, companyName: brand.name })
+    const trackingId = newTrackingId()
+    const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)
+
+    try {
+      const r = await startOutreach({
+        userId,
+        brandId:    String(brandId),
+        brandEmail: to,
+        subject:    renderedSubject,
+        html:       trackedHtml,
+        text:       text ? fillPlaceholders(String(text), { firstName, companyName: brand.name }) : undefined,
+        trackingId,
+      })
+      result.sent++
+      result.conversationIds.push(r.conversationId)
+    } catch (e: any) {
+      result.failed.push({ email: to, error: e?.message || String(e) })
+    }
+  }
+
+  // ===== Increment contadores =====
+  if (result.sent > 0) {
+    await User.updateOne(
+      { _id: userId },
+      {
+        $inc: { totalEmailsSent: result.sent, "emailUsage.sent": result.sent },
+        $set: { "emailUsage.monthKey": monthKey },
+      },
+    ).catch(err => console.error("[outreach] user counters update error:", err))
+  }
+
+  // Devolve user fresco pro frontend atualizar localStorage
+  let freshUser: any = null
+  try {
+    const doc = await User.findById(userId)
+    freshUser = doc ? doc.toJSON() : null
+  } catch {}
+
+  return res.json({ ok: true, ...result, ...(freshUser ? { user: freshUser } : {}) })
+}
+
+// Keep import for backward-compatible export (used externally if any)
+export { startOutreachBatch }

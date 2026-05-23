@@ -1,0 +1,59 @@
+import { Resend } from "resend"
+import type { EmailProvider, SendEmailInput, SendEmailResult } from "./types.js"
+
+export class ResendProvider implements EmailProvider {
+  public readonly name = "resend"
+  private client: Resend
+
+  constructor(apiKey: string) {
+    if (!apiKey) throw new Error("ResendProvider: missing API key")
+    this.client = new Resend(apiKey)
+  }
+
+  async send(input: SendEmailInput): Promise<SendEmailResult> {
+    // ===== Sandbox overrides =====
+    // Resend free tier (sem domínio verificado) exige:
+    //   FROM = onboarding@resend.dev
+    //   TO   = email da conta Resend
+    // Setar esses env vars permite testar o circuito antes de comprar domínio.
+    const fromOverride = (process.env.MAIL_FROM_ADDRESS_OVERRIDE || "").trim()
+    const toOverride   = (process.env.MAIL_TO_OVERRIDE || "").trim()
+
+    const effectiveFromAddress = fromOverride || input.from.address
+    const effectiveTo          = toOverride   || input.to
+
+    const fromHeader = input.from.name
+      ? `${input.from.name} <${effectiveFromAddress}>`
+      : effectiveFromAddress
+
+    const headers: Record<string, string> = { ...(input.headers || {}) }
+    if (input.inReplyTo)  headers["In-Reply-To"]  = input.inReplyTo
+    if (input.references) headers["References"]   = input.references
+
+    const res = await this.client.emails.send({
+      from:    fromHeader,
+      to:      effectiveTo,
+      replyTo: input.replyTo,
+      subject: input.subject,
+      html:    input.html,
+      text:    input.text,
+      headers,
+      tags: input.tags
+        ? Object.entries(input.tags).map(([name, value]) => ({ name, value }))
+        : undefined,
+    } as any)
+
+    if ((res as any)?.error) {
+      const err = (res as any).error
+      throw new Error(`Resend send failed: ${err?.message || JSON.stringify(err)}`)
+    }
+
+    const data = (res as any)?.data || res
+    return {
+      providerMsgId: data?.id || "",
+      // Resend não retorna SMTP Message-Id no response do send — fica null aqui
+      // e é preenchido depois via webhook "email.sent" se necessário.
+      messageId: null,
+    }
+  }
+}

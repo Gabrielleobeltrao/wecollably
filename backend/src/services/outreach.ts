@@ -1,0 +1,219 @@
+import crypto from "crypto"
+import mongoose from "mongoose"
+import { Brand } from "../models/brand.js"
+import { User } from "../models/user.js"
+import { Conversation } from "../models/conversation.js"
+import { Message } from "../models/message.js"
+import { getMailer } from "./mailer/index.js"
+
+// ===== Helpers (template placeholders, tracking) =====
+
+export function fillPlaceholders(tpl: string, vars: { firstName?: string; companyName?: string }) {
+  return (tpl || "").replace(/{{\s*(firstName|companyName)\s*}}/gi, (_m, key) => {
+    const k = String(key).replace(/\s+/g, "")
+    const map: Record<string, string | undefined> = {
+      firstName:   vars.firstName,
+      companyName: vars.companyName,
+    }
+    return (map[k] ?? "").toString()
+  })
+}
+
+export function inferFirstNameFromEmail(email: string) {
+  const local = (email || "").split("@")[0] || ""
+  const token = local.split(/[.\-_]/)[0] || local
+  return token ? token.charAt(0).toUpperCase() + token.slice(1) : ""
+}
+
+export function newTrackingId() {
+  return crypto.randomBytes(16).toString("hex")
+}
+
+export function injectOpenPixel(html: string, baseUrl: string, trackingId: string) {
+  const pixelUrl = `${baseUrl}/t/open.gif?tid=${trackingId}`
+  const pixel = `<img src="${pixelUrl}" alt="" width="1" height="1" style="display:block;width:1px;height:1px;border:0;outline:0;" />`
+  return html.includes("</body>")
+    ? html.replace(/<\/body>/i, `${pixel}</body>`)
+    : html + pixel
+}
+
+type StartOutreachInput = {
+  userId: string
+  brandId: string
+  brandEmail: string  // qual endereço da brand.emailList foi escolhido
+  subject: string
+  html: string
+  text?: string
+  trackingId?: string
+}
+
+export type BatchOutreachResult = {
+  sent: number
+  failed: Array<{ email: string; error: string }>
+  conversationIds: string[]
+}
+
+export async function startOutreachBatch(opts: {
+  userId: string
+  brandId: string
+  brandEmails: string[]
+  subject: string
+  html: string
+  text?: string
+}): Promise<BatchOutreachResult> {
+  const result: BatchOutreachResult = { sent: 0, failed: [], conversationIds: [] }
+  const seen = new Set<string>()
+  for (const raw of opts.brandEmails) {
+    const email = String(raw || "").trim().toLowerCase()
+    if (!email || seen.has(email)) continue
+    seen.add(email)
+    try {
+      const r = await startOutreach({
+        userId:     opts.userId,
+        brandId:    opts.brandId,
+        brandEmail: email,
+        subject:    opts.subject,
+        html:       opts.html,
+        text:       opts.text,
+      })
+      result.sent++
+      result.conversationIds.push(r.conversationId)
+    } catch (e: any) {
+      result.failed.push({ email, error: e?.message || String(e) })
+    }
+  }
+  return result
+}
+
+// Slug determinístico e simples a partir do nome do creator pra usar
+// como local-part do From. Ex: "Sarah Smith" -> "sarah-smith".
+function slugifyName(first?: string, last?: string): string {
+  const base = `${first || ""}-${last || ""}`
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-{2,}/g, "-")
+  return base || "creator"
+}
+
+/**
+ * Inicia (ou continua) uma conversa enviando um outbound.
+ *
+ * - O email real da marca é resolvido aqui, server-side; o caller pode passar
+ *   só o `brandEmail` que escolheu dentre a `emailList` da brand (validamos).
+ * - Cria/recupera a Conversation correspondente (1 por par creator+brandEmail).
+ * - Cria Message outbound, dispara o provider e atualiza status.
+ */
+export async function startOutreach(input: StartOutreachInput) {
+  const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim()
+  const REPLY_DOMAIN     = (process.env.REPLY_DOMAIN || "").trim()
+  if (!MAIL_FROM_DOMAIN) throw new Error("MAIL_FROM_DOMAIN not configured")
+  if (!REPLY_DOMAIN)     throw new Error("REPLY_DOMAIN not configured")
+
+  const [user, brand] = await Promise.all([
+    User.findById(input.userId).lean(),
+    Brand.findById(input.brandId).lean(),
+  ])
+  if (!user)  throw new Error("user_not_found")
+  if (!brand) throw new Error("brand_not_found")
+
+  // Valida que o brandEmail informado realmente pertence à brand.
+  const brandEmail = input.brandEmail.toLowerCase().trim()
+  const emailList = Array.isArray((brand as any).emailList) ? (brand as any).emailList : []
+  const match = emailList.find((e: any) => {
+    const addr = typeof e === "string" ? e : e?.email
+    return addr && String(addr).toLowerCase().trim() === brandEmail
+  })
+  if (!match) throw new Error("brand_email_not_in_list")
+
+  // Pré-gera _id da conversation (usado como local-part do Reply-To VERP).
+  const convId = new mongoose.Types.ObjectId()
+  const replyAddress = `${convId.toString()}@${REPLY_DOMAIN}`
+
+  // From: "Sarah Smith <sarah-smith@mail.wecollably.com>"
+  const fromLocal = slugifyName((user as any).firstName, (user as any).lastName)
+  const fromAddress = `${fromLocal}@${MAIL_FROM_DOMAIN}`
+  const fromName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
+
+  // ===== Follow-up snapshot =====
+  // Lê settings do user no momento do start. Só agenda primeiro FU se plan=pro + enabled.
+  const plan = (user as any).plan || "free"
+  const fu = ((user as any).followupSettings || {}) as {
+    enabled?: boolean; delayDays?: number; maxCount?: number
+  }
+  const fuEnabled   = plan === "pro" && !!fu.enabled
+  const fuDelayDays = Number.isFinite(fu.delayDays) ? Number(fu.delayDays) : 15
+  const fuMax       = Number.isFinite(fu.maxCount)  ? Number(fu.maxCount)  : 0
+  const firstFollowupAt = (fuEnabled && fuMax > 0)
+    ? new Date(Date.now() + fuDelayDays * 86_400_000)
+    : null
+
+  // Cria a conversation antes do envio pra que mesmo se o provider falhar
+  // a thread fique persistida com a Message em status "failed".
+  const conv = await Conversation.create({
+    _id:           convId,
+    userId:        input.userId,
+    brandId:       input.brandId,
+    brandEmail,
+    replyAddress,
+    subject:       input.subject,
+    lastMessageAt: new Date(),
+    status:        "open",
+    followupIndex: 0,
+    followupMax:   fuMax,
+    followupDelayDays: fuDelayDays,
+    nextFollowupAt: firstFollowupAt,
+  })
+
+  const msg = await Message.create({
+    conversationId: conv._id,
+    userId:         input.userId,
+    direction:      "outbound",
+    fromAddress,
+    fromName,
+    toAddress:      brandEmail,
+    subject:        input.subject,
+    html:           input.html,
+    text:           input.text || "",
+    provider:       "resend",
+    status:         "queued",
+    trackingId:     input.trackingId || null,
+  })
+
+  try {
+    const mailer = getMailer()
+    const result = await mailer.send({
+      from:    { address: fromAddress, name: fromName || undefined },
+      to:      brandEmail,
+      replyTo: replyAddress,
+      subject: input.subject,
+      html:    input.html,
+      text:    input.text,
+      tags: {
+        conversationId: conv._id.toString(),
+        messageId:      msg._id.toString(),
+      },
+    })
+
+    await Message.updateOne(
+      { _id: msg._id },
+      {
+        $set: {
+          status:        "sent",
+          providerMsgId: result.providerMsgId,
+          messageId:     result.messageId,
+        },
+      },
+    )
+
+    return { conversationId: conv._id.toString(), messageId: msg._id.toString() }
+  } catch (e: any) {
+    await Message.updateOne(
+      { _id: msg._id },
+      { $set: { status: "failed", error: e?.message || String(e) } },
+    )
+    throw e
+  }
+}

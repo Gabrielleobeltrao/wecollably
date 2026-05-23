@@ -1,0 +1,282 @@
+import { Request, Response } from "express"
+import mongoose from "mongoose"
+import { Conversation } from "../models/conversation.js"
+import { Message } from "../models/message.js"
+import { Brand } from "../models/brand.js"
+import { getMailer } from "../services/mailer/index.js"
+import { User } from "../models/user.js"
+
+function getUserId(req: Request): string {
+  return String((req as any).user?._id || "")
+}
+
+function brandImageUrl(brandId: string, hasImage: boolean): string | null {
+  return hasImage ? `/brands/${brandId}/image/file` : null
+}
+
+/**
+ * GET /inbox/conversations
+ * Query: ?status=open|replied|archived|closed&limit=50&before=<ISO-date>
+ */
+export async function listConversationsHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  const status = typeof req.query.status === "string" ? req.query.status : null
+  const limit  = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200)
+  const before = typeof req.query.before === "string" ? new Date(req.query.before) : null
+
+  const q: any = { userId }
+  if (status) q.status = status
+  if (before && !isNaN(before.getTime())) q.lastMessageAt = { $lt: before }
+
+  const convs = await Conversation.find(q)
+    .sort({ lastMessageAt: -1 })
+    .limit(limit)
+    .lean()
+
+  // Fetch brands em batch (sem expor brand.email — só nome + imagem)
+  const brandIds = Array.from(new Set(convs.map(c => String(c.brandId))))
+  const brands = await Brand.find({ _id: { $in: brandIds } })
+    .select({ name: 1, imageData: 1 })
+    .lean()
+  const brandMap = new Map(brands.map(b => [String(b._id), b]))
+
+  // Fetch last message preview por conversa (em paralelo)
+  const previews = await Promise.all(
+    convs.map(c =>
+      Message.findOne({ conversationId: c._id })
+        .sort({ createdAt: -1 })
+        .select({ direction: 1, subject: 1, text: 1, createdAt: 1 })
+        .lean(),
+    ),
+  )
+
+  const items = convs.map((c, i) => {
+    const brand = brandMap.get(String(c.brandId)) as any
+    const last = previews[i] as any
+    return {
+      id:             String(c._id),
+      brandId:        String(c.brandId),
+      brandName:      brand?.name || "Unknown brand",
+      brandImageUrl:  brandImageUrl(String(c.brandId), !!brand?.imageData),
+      subject:        c.subject,
+      status:         c.status,
+      unreadCount:    c.unreadCount,
+      lastMessageAt:  c.lastMessageAt,
+      lastDirection:  last?.direction || null,
+      lastPreview:    (last?.text || "").slice(0, 140),
+    }
+  })
+
+  const totalUnread = await Conversation.aggregate([
+    { $match: { userId: new mongoose.Types.ObjectId(userId), status: { $ne: "archived" } } },
+    { $group: { _id: null, sum: { $sum: "$unreadCount" } } },
+  ])
+
+  return res.json({
+    items,
+    totalUnread: totalUnread[0]?.sum || 0,
+  })
+}
+
+/**
+ * GET /inbox/conversations/:id
+ */
+export async function getConversationHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  let convId: mongoose.Types.ObjectId
+  try { convId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const conv = await Conversation.findOne({ _id: convId, userId }).lean()
+  if (!conv) return res.status(404).json({ error: "not_found" })
+
+  const brand = await Brand.findById(conv.brandId)
+    .select({ name: 1, imageData: 1, tags: 1 })
+    .lean() as any
+
+  const messages = await Message.find({ conversationId: conv._id })
+    .sort({ createdAt: 1 })
+    .select({ providerEvents: 0 }) // payload pesado, omite na lista
+    .lean()
+
+  return res.json({
+    conversation: {
+      id:            String(conv._id),
+      brandId:       String(conv.brandId),
+      brandName:     brand?.name || "Unknown brand",
+      brandImageUrl: brandImageUrl(String(conv.brandId), !!brand?.imageData),
+      brandTags:     brand?.tags || [],
+      subject:       conv.subject,
+      status:        conv.status,
+      unreadCount:   conv.unreadCount,
+      lastMessageAt: conv.lastMessageAt,
+    },
+    messages: messages.map((m: any) => ({
+      id:           String(m._id),
+      direction:    m.direction,
+      fromName:     m.fromName,
+      // fromAddress: ocultamos no inbound (é o email real da marca);
+      // exposto só pra outbound (que é o sender do creator).
+      fromAddress:  m.direction === "outbound" ? m.fromAddress : null,
+      subject:      m.subject,
+      html:         m.html,
+      text:         m.text,
+      status:       m.status,
+      createdAt:    m.createdAt,
+    })),
+  })
+}
+
+/**
+ * POST /inbox/conversations/:id/read
+ */
+export async function markReadHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  let convId: mongoose.Types.ObjectId
+  try { convId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const r = await Conversation.updateOne(
+    { _id: convId, userId },
+    { $set: { unreadCount: 0 } },
+  )
+  if (r.matchedCount === 0) return res.status(404).json({ error: "not_found" })
+  return res.json({ ok: true })
+}
+
+/**
+ * POST /inbox/conversations/:id/archive
+ * Body: { archived: boolean }
+ */
+export async function archiveConversationHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  let convId: mongoose.Types.ObjectId
+  try { convId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const archived = req.body?.archived === true
+  const next = archived ? "archived" : "open"
+
+  const r = await Conversation.updateOne(
+    { _id: convId, userId },
+    { $set: { status: next } },
+  )
+  if (r.matchedCount === 0) return res.status(404).json({ error: "not_found" })
+  return res.json({ ok: true, status: next })
+}
+
+/**
+ * POST /inbox/conversations/:id/reply
+ * Body: { html, text?, subject? }
+ *
+ * Continua a conversa: envia outbound dentro da MESMA thread, com headers
+ * In-Reply-To/References apontando pra última mensagem.
+ */
+export async function replyToConversationHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  let convId: mongoose.Types.ObjectId
+  try { convId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const { html, text, subject } = req.body || {}
+  if (!html) return res.status(400).json({ error: "missing_html" })
+
+  const conv = await Conversation.findOne({ _id: convId, userId })
+  if (!conv) return res.status(404).json({ error: "not_found" })
+
+  const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim()
+  if (!MAIL_FROM_DOMAIN) return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
+
+  const user = await User.findById(userId).lean() as any
+  if (!user) return res.status(401).json({ error: "user_not_found" })
+
+  // Última mensagem da thread (pra montar In-Reply-To / References)
+  const last = await Message.findOne({ conversationId: conv._id })
+    .sort({ createdAt: -1 })
+    .lean() as any
+
+  const inReplyTo = last?.messageId || null
+  const refs = [last?.references, last?.messageId].filter(Boolean).join(" ") || null
+
+  // Slug determinístico do nome (igual ao startOutreach pra manter From estável)
+  const slug = `${user.firstName || ""}-${user.lastName || ""}`
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-{2,}/g, "-") || "creator"
+  const fromAddress = `${slug}@${MAIL_FROM_DOMAIN}`
+  const fromName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
+
+  const finalSubject = (subject && String(subject).trim()) ||
+    (conv.subject.startsWith("Re:") ? conv.subject : `Re: ${conv.subject}`.trim())
+
+  const msg = await Message.create({
+    conversationId: conv._id,
+    userId,
+    direction:  "outbound",
+    fromAddress,
+    fromName,
+    toAddress:  conv.brandEmail,
+    subject:    finalSubject,
+    html,
+    text:       text || "",
+    provider:   "resend",
+    inReplyTo,
+    references: refs,
+    status:     "queued",
+  })
+
+  try {
+    const mailer = getMailer()
+    const result = await mailer.send({
+      from:       { address: fromAddress, name: fromName || undefined },
+      to:         conv.brandEmail,
+      replyTo:    conv.replyAddress,
+      subject:    finalSubject,
+      html,
+      text:       text || undefined,
+      inReplyTo:  inReplyTo || undefined,
+      references: refs || undefined,
+      tags: {
+        conversationId: conv._id.toString(),
+        messageId:      msg._id.toString(),
+      },
+    })
+
+    await Message.updateOne(
+      { _id: msg._id },
+      {
+        $set: {
+          status:        "sent",
+          providerMsgId: result.providerMsgId,
+          messageId:     result.messageId,
+        },
+      },
+    )
+
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { lastMessageAt: new Date(), status: "open" } },
+    )
+
+    return res.json({ ok: true, messageId: msg._id.toString() })
+  } catch (e: any) {
+    await Message.updateOne(
+      { _id: msg._id },
+      { $set: { status: "failed", error: e?.message || String(e) } },
+    )
+    return res.status(500).json({ error: "send_failed", detail: e?.message || String(e) })
+  }
+}

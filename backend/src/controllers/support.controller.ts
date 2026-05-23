@@ -1,5 +1,5 @@
 import { Request, Response } from "express"
-import { sendSystemEmail } from "./google.controller.js"
+import { sendSystemEmail } from "../services/mailer/system.js"
 
 const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || "wecollably@gmail.com"
 
