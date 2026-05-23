@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, Clock, User, TagsIcon, LayoutGrid } from "lucide-react"
+import { Home, Tag, FileText, Clock, User, TagsIcon, LayoutGrid, Inbox } from "lucide-react"
 import IconButton from "../IconButton"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
@@ -56,6 +56,12 @@ export default function Menu({
     icon: <Clock {...ICON_PROPS} />,
   }
 
+  const pageInbox = {
+    key: "inbox",
+    path: "/inbox",
+    icon: <Inbox {...ICON_PROPS} />,
+  }
+
   const pageProfile = {
     key: "profile",
     path: "/profile-influencer",
@@ -94,7 +100,7 @@ export default function Menu({
             <div className="flex flex-col w-full mt-[28px] gap-[4px]">
               {(role === "Creator" || role === "Adm") && (
                 <>
-                  {[pageHome, pageBrands, pageTemplate, pageActivity].map(page => (
+                  {[pageHome, pageInbox, pageBrands, pageTemplate, pageActivity].map(page => (
                     <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
                       <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
                       <div
@@ -180,6 +186,18 @@ export default function Menu({
           </Link>
         ),
       },
+      {
+        key: pageInbox.key,
+        render: (
+          <Link
+            to={pageInbox.path}
+            onClick={closeMobileMore}
+            className="flex items-center justify-center w-[40px] h-[40px] text-white"
+          >
+            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageInbox.icon}</div>
+          </Link>
+        ),
+      },
       isAdm
         ? {
             key: "more",
@@ -258,15 +276,15 @@ export default function Menu({
           <div className="rounded-[18px] gradient-brand text-white shadow-xl flex flex-col items-stretch px-3 py-1.5 transition-all duration-200">
             <div className="flex w-full items-center justify-between">
               <div className="flex items-center gap-3">
-                {firstRow.slice(0, 4).map(col => (
+                {firstRow.slice(0, -1).map(col => (
                   <div key={col.key} className="flex items-center justify-center">
                     {col.render}
                   </div>
                 ))}
               </div>
-              {firstRow[4] && (
+              {firstRow.length > 0 && (
                 <div className="flex items-center justify-center">
-                  {firstRow[4].render}
+                  {firstRow[firstRow.length - 1].render}
                 </div>
               )}
             </div>

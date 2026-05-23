@@ -121,11 +121,6 @@ export async function fetchCurrentUser(): Promise<any | null> {
   return data
 }
 
-export function connectGmailViaRedirect() {
-  const url = new URL(`${BASE_URL}/integrations/google/start`)
-  window.location.assign(url.toString())
-}
-
 export type CompleteRegistrationResponse = {
   ok: true
   accessToken: string
@@ -532,45 +527,27 @@ export type SendBrandEmailsPayload = {
   }
 }
 
-async function redirectToGoogleReconnect() {
-  if (typeof window === "undefined") return
-  const token = localStorage.getItem("accessToken") || ""
-  const returnTo = encodeURIComponent(window.location.pathname + window.location.search)
-  const r = await apiFetch(`${BASE_URL}/integrations/google/reconnect/link?returnTo=${returnTo}`, {
-    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-  })
-  if (!r.ok) throw new Error(`reconnect link failed (${r.status})`)
-  const { url } = await r.json()
-  window.location.href = url
-}
-
-async function maybeRedirectOnGoogleReauth(res: Response, rawText: string | null) {
-  if (res.status !== 401) return false
-  let payload: any = null
-  try { payload = rawText ? JSON.parse(rawText) : await res.clone().json() } catch {}
-  if (payload?.code === "google_reauth_required") {
-    await redirectToGoogleReconnect()
-    return true
-  }
-  return false
-}
-
 export async function sendBrandEmails(payload: SendBrandEmailsPayload) {
   const token = localStorage.getItem("accessToken")
 
-  const res = await apiFetch(`${BASE_URL}/gmail/send-brand-emails`, {
+  // Caminho novo (Resend-based). Mapeia o shape antigo (template.title/body) pro novo
+  // (subject/html) sem mudar a API que o BrandPopup consome.
+  const res = await apiFetch(`${BASE_URL}/outreach/send-batch`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      brandId:     payload.brandId,
+      brandEmails: payload.emails,
+      subject:     payload.template.title,
+      html:        payload.template.body,
+    }),
   })
 
   if (!res.ok) {
     const text = await res.text().catch(() => "")
-    const didRedirect = await maybeRedirectOnGoogleReauth(res, text)
-    if (didRedirect) throw new Error("GOOGLE_REAUTH_REDIRECT")
     throw new Error(text || `Send failed (${res.status})`)
   }
 
@@ -578,6 +555,7 @@ export async function sendBrandEmails(payload: SendBrandEmailsPayload) {
     ok: boolean
     sent: number
     failed: { email: string; error: string }[]
+    conversationIds?: string[]
     user?: any
   }
 
@@ -775,4 +753,102 @@ export async function resetPasswordApi(params: { uid: string; token: string; new
     throw new Error(data?.error || "Failed to reset password")
   }
   return true
+}
+
+// ===================================================
+// Inbox (Conversation/Message)
+// ===================================================
+export type ConversationListItem = {
+  id: string
+  brandId: string
+  brandName: string
+  brandImageUrl: string | null
+  subject: string
+  status: "open" | "replied" | "archived" | "closed"
+  unreadCount: number
+  lastMessageAt: string
+  lastDirection: "outbound" | "inbound" | null
+  lastPreview: string
+}
+
+export type ConversationDetail = {
+  id: string
+  brandId: string
+  brandName: string
+  brandImageUrl: string | null
+  brandTags: string[]
+  subject: string
+  status: "open" | "replied" | "archived" | "closed"
+  unreadCount: number
+  lastMessageAt: string
+}
+
+export type ThreadMessage = {
+  id: string
+  direction: "outbound" | "inbound"
+  fromName: string
+  fromAddress: string | null // null pra inbound (marca real protegida)
+  subject: string
+  html: string
+  text: string
+  status: string
+  createdAt: string
+}
+
+function authHeaders(): Record<string, string> {
+  const token = localStorage.getItem("accessToken") || ""
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+export async function listConversations(opts?: { status?: string; limit?: number; before?: string }) {
+  const qs = new URLSearchParams()
+  if (opts?.status) qs.set("status", opts.status)
+  if (opts?.limit)  qs.set("limit", String(opts.limit))
+  if (opts?.before) qs.set("before", opts.before)
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations?${qs.toString()}`, {
+    headers: { ...authHeaders() },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load conversations")
+  return data as { items: ConversationListItem[]; totalUnread: number }
+}
+
+export async function getConversation(id: string) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}`, {
+    headers: { ...authHeaders() },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load conversation")
+  return data as { conversation: ConversationDetail; messages: ThreadMessage[] }
+}
+
+export async function markConversationRead(id: string) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/read`, {
+    method: "POST",
+    headers: { ...authHeaders() },
+  })
+  if (!res.ok) throw new Error("Failed to mark read")
+  return true
+}
+
+export async function archiveConversation(id: string, archived: boolean) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/archive`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ archived }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to archive")
+  return data as { ok: true; status: string }
+}
+
+export async function replyToConversation(id: string, payload: { html: string; text?: string; subject?: string }) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/reply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to send reply")
+  return data as { ok: true; messageId: string }
 }

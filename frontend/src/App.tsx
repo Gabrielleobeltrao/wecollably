@@ -12,6 +12,7 @@ import Register from './pages/Registrer'
 import AdmBrands from './pages/AdmBrands'
 // import AdmSearchEmail from './pages/AdmSearchEmail'
 import ActivitiesPage from './pages/ActivitiesPage'
+import Inbox from './pages/Inbox'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import PrivacyPolicy from './pages/PrivacyPolicy'
@@ -99,11 +100,20 @@ function App() {
             }
           />
 
-          <Route 
-            path="/activity" 
+          <Route
+            path="/activity"
             element={
               <Layout>
                 <ActivitiesPage />
+              </Layout>
+            }
+          />
+
+          <Route
+            path="/inbox"
+            element={
+              <Layout>
+                <Inbox />
               </Layout>
             }
           />
