@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react"
-import { X, ArrowLeft, Mail, Send } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles } from "lucide-react"
 import InputText from "./InputText"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 import { sendBrandEmails, toPublicUrl } from "../lib/api"
@@ -114,16 +114,42 @@ export default function BrandPopup({
     )
   }
 
-  function handleSelectChange(e: React.ChangeEvent<HTMLSelectElement>) {
-    const id = e.target.value
+  function pickTemplate(id: string) {
     setSelectedId(id)
-    const found = allTemplates.find(t => t.id === id) || null
+    const found = id ? allTemplates.find(t => t.id === id) || null : null
     setSelectedTemplate(found)
     if (found) {
       setDraftTitle(found.title || "")
       setDraftBody(found.body || "<p>Email text</p>")
+    } else {
+      setDraftTitle("")
+      setDraftBody("<p>Email text</p>")
     }
+    setTemplateMenuOpen(false)
   }
+
+  // ===== Template dropdown (custom) =====
+  const [templateMenuOpen, setTemplateMenuOpen] = useState(false)
+  const templateMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!templateMenuOpen) return
+    function onDoc(e: MouseEvent) {
+      if (!templateMenuRef.current?.contains(e.target as Node)) {
+        setTemplateMenuOpen(false)
+      }
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setTemplateMenuOpen(false)
+    }
+    document.addEventListener("mousedown", onDoc)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onDoc)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [templateMenuOpen])
+
+  const currentTemplate = allTemplates.find(t => t.id === selectedId) || null
 
   // 👇 novo: envio chamando a API do backend
   async function handleSend() {
@@ -335,19 +361,108 @@ export default function BrandPopup({
                 )}
               </div>
 
-              {/* Template */}
-              <div>
+              {/* Template (custom dropdown) */}
+              <div ref={templateMenuRef}>
                 <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Template</label>
-                <select
-                  value={selectedId}
-                  onChange={handleSelectChange}
-                  className="w-full h-[40px] bg-[#f0f2f6] rounded-full px-4 text-sm font-semibold text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
-                >
-                  <option value="">No template (write from scratch)</option>
-                  {allTemplates.map(t => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setTemplateMenuOpen(o => !o)}
+                    aria-haspopup="listbox"
+                    aria-expanded={templateMenuOpen}
+                    className={`w-full h-[44px] flex items-center justify-between gap-2 pl-3 pr-3 rounded-2xl border-2 text-sm font-semibold transition
+                      ${templateMenuOpen
+                        ? "border-[#2f2b54] bg-white"
+                        : currentTemplate
+                          ? "border-[#e6e8ec] bg-white text-[#2f2b54] hover:border-[#2f2b54]/40"
+                          : "border-dashed border-[#cbd5e1] bg-white text-[#64748b] hover:border-[#2f2b54]/40"}`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                        currentTemplate ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "bg-[#f0f2f6] text-[#64748b]"
+                      }`}>
+                        {currentTemplate ? <FileText size={14} /> : <Sparkles size={14} />}
+                      </span>
+                      <span className="flex flex-col items-start min-w-0">
+                        <span className="text-sm font-semibold truncate max-w-[280px]">
+                          {currentTemplate ? currentTemplate.name : "Write from scratch"}
+                        </span>
+                        {currentTemplate?.title && (
+                          <span className="text-[11px] font-normal text-[#64748b] truncate max-w-[280px]">
+                            {currentTemplate.title}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      className={`text-[#64748b] shrink-0 transition-transform ${templateMenuOpen ? "rotate-180" : ""}`}
+                    />
+                  </button>
+
+                  {/* Dropdown panel */}
+                  {templateMenuOpen && (
+                    <div
+                      role="listbox"
+                      className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 bg-white border border-[#e6e8ec] rounded-2xl shadow-xl overflow-hidden max-h-[280px] overflow-y-auto"
+                    >
+                      {/* "Write from scratch" option */}
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={!selectedId}
+                        onClick={() => pickTemplate("")}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition hover:bg-[#f8f9fb] ${
+                          !selectedId ? "bg-[#f8f9fb]" : ""
+                        }`}
+                      >
+                        <span className="w-7 h-7 rounded-full bg-[#f0f2f6] text-[#64748b] flex items-center justify-center shrink-0">
+                          <Sparkles size={14} />
+                        </span>
+                        <span className="flex-1 min-w-0">
+                          <div className="font-semibold text-[#2f2b54]">Write from scratch</div>
+                          <div className="text-[11px] text-[#64748b]">Start with an empty draft</div>
+                        </span>
+                        {!selectedId && <Check size={14} className="text-[#2f2b54] shrink-0" />}
+                      </button>
+
+                      {allTemplates.length > 0 && <div className="h-px bg-[#e6e8ec]" />}
+
+                      {allTemplates.map(t => {
+                        const active = t.id === selectedId
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            onClick={() => pickTemplate(t.id)}
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition hover:bg-[#f8f9fb] ${
+                              active ? "bg-[#f8f9fb]" : ""
+                            }`}
+                          >
+                            <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white flex items-center justify-center shrink-0">
+                              <FileText size={14} />
+                            </span>
+                            <span className="flex-1 min-w-0">
+                              <div className="font-semibold text-[#2f2b54] truncate">{t.name || "(untitled)"}</div>
+                              {t.title && (
+                                <div className="text-[11px] text-[#64748b] truncate">{t.title}</div>
+                              )}
+                            </span>
+                            {active && <Check size={14} className="text-[#2f2b54] shrink-0" />}
+                          </button>
+                        )
+                      })}
+
+                      {allTemplates.length === 0 && (
+                        <div className="px-3 py-4 text-center text-xs text-[#64748b]">
+                          No saved templates yet. Create one in the Templates page.
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Subject + body */}
