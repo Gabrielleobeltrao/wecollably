@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
-import IconButton from "../components/IconButton"
+import { Plus, Trash2, X, FileText } from "lucide-react"
 import InputText from "../components/InputText"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
+import Portal from "../components/Portal"
 import { deleteTemplate, saveTemplate } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
@@ -13,10 +14,25 @@ type Template = {
   body: string
 }
 
+const EMPTY_TEMPLATE: Template = {
+  id: "",
+  name: "",
+  title: "",
+  body: "<p>Email text</p>",
+}
+
+function htmlPreview(html: string, maxLen = 140): string {
+  const text = (html || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+  return text.length > maxLen ? text.slice(0, maxLen) + "…" : text
+}
+
 export default function InfluencerTemplate() {
-  const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null)
+  const [editing, setEditing] = useState<Template | null>(null)
   const [allTemplates, setAllTemplates] = useState<Template[]>([])
   const [refreshKey, setRefreshKey] = useState(0)
+  const [saving, setSaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
@@ -48,198 +64,278 @@ export default function InfluencerTemplate() {
   const remaining = useMemo(() => Math.max(templateLimit - used, 0), [templateLimit, used])
   const canCreate = remaining > 0
 
-  async function handleSave() {
-    if (!selectedTemplate) return
+  function openNew() {
+    if (!canCreate) {
+      setShowUpgrade(true)
+      return
+    }
+    setEditing({ ...EMPTY_TEMPLATE })
+    setConfirmDelete(false)
+  }
 
-    const isCreating = !selectedTemplate.id
+  function openEdit(t: Template) {
+    setEditing({ ...t })
+    setConfirmDelete(false)
+  }
+
+  function closeModal() {
+    if (saving || deleting) return
+    setEditing(null)
+    setConfirmDelete(false)
+  }
+
+  async function handleSave() {
+    if (!editing) return
+    const isCreating = !editing.id
     if (isCreating && !canCreate) {
       setShowUpgrade(true)
       return
     }
-
+    if (!editing.name.trim()) {
+      setToast({ type: "info", message: "Give your template a name." })
+      return
+    }
     try {
+      setSaving(true)
       await saveTemplate({
-        id: selectedTemplate.id,
-        name: selectedTemplate.name,
-        title: selectedTemplate.title,
-        body: selectedTemplate.body,
+        id: editing.id,
+        name: editing.name,
+        title: editing.title,
+        body: editing.body,
       })
-
-      setSelectedTemplate(null)
-      setRefreshKey((prev) => prev + 1)
-      setToast({ type: "success", message: "Template saved successfully." })
+      setEditing(null)
+      setRefreshKey(k => k + 1)
+      setToast({ type: "success", message: "Template saved." })
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Error saving template." })
+    } finally {
+      setSaving(false)
     }
   }
 
   async function handleDelete() {
-    if (!selectedTemplate?.id) {
-      setSelectedTemplate(null)
+    if (!editing?.id) {
+      setEditing(null)
       return
     }
-
     try {
-      await deleteTemplate(selectedTemplate.id)
-      setSelectedTemplate(null)
-      setRefreshKey((prev) => prev + 1)
-      setToast({ type: "success", message: "Template deleted successfully." })
+      setDeleting(true)
+      await deleteTemplate(editing.id)
+      setEditing(null)
+      setRefreshKey(k => k + 1)
+      setToast({ type: "success", message: "Template deleted." })
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Error deleting template." })
+    } finally {
+      setDeleting(false)
+      setConfirmDelete(false)
     }
   }
 
   return (
-    <main className="flex flex-col lg:flex-row w-full pr-4 lg:pr-0 lg:h-screen">
-      {/* coluna esquerda: lista de templates / botão new */}
-      <section className="flex flex-col gap-[30px] w-full lg:w-1/2 my-10 lg:overflow-y-auto">
-        <div className="flex items-center gap-2">
-          <h1 className="text-lg text-[#2f2b54] font-bold">Templates</h1>
-          <span className="text-sm text-[#2f2b54] self-end mb-[2px]">
+    <main className="flex flex-col w-full h-full overflow-y-auto px-4 lg:px-10">
+      {/* Header */}
+      <div className="mt-10 flex items-center justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-3">
+          <h1 className="text-lg font-bold text-[#2f2b54]">Templates</h1>
+          <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+            canCreate ? "bg-[#f0f2f6] text-[#2f2b54]" : "bg-amber-100 text-amber-700"
+          }`}>
             {used}/{templateLimit}
           </span>
         </div>
+        <button
+          onClick={openNew}
+          className="flex items-center gap-2 h-[40px] px-4 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
+        >
+          <Plus size={16} strokeWidth={2.5} />
+          New template
+        </button>
+      </div>
 
-        <div className="flex flex-col gap-1 overflow-y-auto">
-          {allTemplates.map((template) => (
-            <div
-              key={template.id}
-              className="mb-[10px] cursor-pointer"
-              onClick={() => setSelectedTemplate(template)}
-            >
-              <h3
-                className={`mb-[10px] text-sm ${
-                  selectedTemplate?.id === template.id
-                    ? "font-bold text-[#2f2b54]"
-                    : "font-normal text-[#64748b]"
-                }`}
-              >
-                {template.name}
-              </h3>
-              <div
-                className={`w-full h-[3px] ${
-                  selectedTemplate?.id === template.id
-                    ? "bg-[#2f2b54]"
-                    : "bg-[#e6e8ec]"
-                }`}
-              />
-            </div>
-          ))}
-        </div>
-
-        <IconButton
-          icon={
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-            >
-              <path
-                fill="currentColor"
-                d="M18 10h-4V6a2 2 0 0 0-4 0l.071 4H6a2 2 0 0 0 0 4l4.071-.071L10 18a2 2 0 0 0 4 0v-4.071L18 14a2 2 0 0 0 0-4"
-              />
-            </svg>
-          }
-          text="New Template"
-          className="min-h-[51px] w-full rounded-full justify-center text-sm font-bold px-5 gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white hover:bg-opacity-80"
-          onClick={() => {
-            if (!canCreate) {
-              setShowUpgrade(true)
-              return
-            }
-            setSelectedTemplate({
-              id: "",
-              name: "",
-              title: "",
-              body: "<p>Email text</p>",
-            })
-          }}
-        />
-      </section>
-
-      {/* divisor vertical desktop */}
-      <div className="bg-[#e6e8ec] h-full w-[6px] mx-10 hidden lg:block" />
-
-      {/* coluna direita: editor + botão salvar */}
-      {/*
-        AQUI TEMOS O BOTÃO "Save changes".
-        Adicionamos pb-[100px] pra garantir espaço extra
-        pro botão não ficar atrás da bottom bar fixa no mobile.
-      */}
-      <section className="flex flex-col w-full mt-10 mr-10 pb-[100px] lg:pb-10 gap-10 lg:overflow-y-auto">
-        {selectedTemplate ? (
-          <>
-            <div className="flex gap-2">
-              <InputText
-                placeholder="Template Name"
-                className="w-full"
-                value={selectedTemplate?.name ?? ""}
-                onChange={(e) =>
-                  setSelectedTemplate(
-                    (prev) => prev && { ...prev, name: e.target.value }
-                  )
-                }
-              />
-              <IconButton
-                icon={
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="24"
-                    height="24"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      fill="none"
-                      stroke="currentColor"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="2"
-                      d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-                    />
-                  </svg>
-                }
-                text="Delete"
-                className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] min-h-[51px] w-fit rounded-full justify-center text-white text-sm font-bold px-5 gap-2 hover:bg-opacity-80 transition"
-                onClick={handleDelete}
-              />
-            </div>
-
-            <div className="flex flex-col gap-2 overflow-y-auto">
-              <h2 className="text-sm text-[#2f2b54] font-bold mb-2">Email</h2>
-              <InputText
-                placeholder="Email title"
-                className="w-full font-normal"
-                value={selectedTemplate?.title ?? ""}
-                onChange={(e) =>
-                  setSelectedTemplate(
-                    (prev) => prev && { ...prev, title: e.target.value }
-                  )
-                }
-              />
-              <SimpleEmailEditor
-                value={selectedTemplate?.body ?? "<p>Email text</p>"}
-                onChange={(newBody) =>
-                  setSelectedTemplate(
-                    (prev) => prev && { ...prev, body: newBody }
-                  )
-                }
-              />
-            </div>
-
-            <button
-              className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] min-h-[51px] w-2/3 rounded-full self-center text-white text-sm font-bold px-5 gap-2 hover:bg-opacity-80 transition"
-              onClick={handleSave}
-            >
-              Save changes
-            </button>
-          </>
-        ) : (
-          <div className="flex items-center justify-center h-full text-[#64748b] text-base font-medium">
-            Please select a template to edit
+      {/* Empty state */}
+      {allTemplates.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center text-center py-20 gap-3">
+          <div className="w-16 h-16 rounded-full bg-[#f0f2f6] flex items-center justify-center text-[#64748b]">
+            <FileText size={28} />
           </div>
-        )}
-      </section>
+          <h2 className="text-base font-bold text-[#2f2b54]">No templates yet</h2>
+          <p className="text-sm text-[#64748b] max-w-sm">
+            Templates are reusable email drafts. Create your first one to speed up outreach.
+          </p>
+          <button
+            onClick={openNew}
+            className="mt-2 flex items-center gap-2 h-[40px] px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
+          >
+            <Plus size={16} strokeWidth={2.5} />
+            New template
+          </button>
+        </div>
+      ) : (
+        /* GRID de cards */
+        <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 mt-6 mb-10">
+          {allTemplates.map(t => {
+            const bodyPreview = htmlPreview(t.body, 160)
+            return (
+              <button
+                key={t.id}
+                onClick={() => openEdit(t)}
+                className="text-left flex flex-col gap-2 p-5 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-md transition"
+              >
+                <h3 className="text-sm font-bold text-[#2f2b54] truncate">
+                  {t.name || "(no name)"}
+                </h3>
+                {t.title && (
+                  <p className="text-xs text-[#64748b] truncate">
+                    <span className="font-semibold">Subject:</span> {t.title}
+                  </p>
+                )}
+                <p
+                  className="text-xs text-[#64748b] leading-relaxed"
+                  style={{ display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}
+                >
+                  {bodyPreview || "(empty)"}
+                </p>
+              </button>
+            )
+          })}
+
+          {/* Card "New" sempre por último (oculta se já no limite) */}
+          {canCreate && (
+            <button
+              onClick={openNew}
+              className="flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed border-[#cbd5e1] text-[#64748b] hover:border-[#2f2b54] hover:text-[#2f2b54] hover:bg-[#f8f9fb] transition min-h-[160px]"
+            >
+              <Plus size={20} strokeWidth={2.5} />
+              <span className="text-xs font-semibold">New template</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ===================== EDIT MODAL ===================== */}
+      {editing && (
+        <Portal>
+          <div
+            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={closeModal}
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              className="relative flex flex-col w-full max-w-3xl max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-[#2f2b54] truncate">
+                    {editing.id ? `Edit "${editing.name || "untitled"}"` : "New template"}
+                  </h2>
+                  <p className="text-xs text-[#64748b] mt-0.5">
+                    Use <code className="font-mono bg-[#f0f2f6] px-1 rounded text-[10px]">{"{{firstName}}"}</code>{" "}
+                    and <code className="font-mono bg-[#f0f2f6] px-1 rounded text-[10px]">{"{{companyName}}"}</code> to personalize
+                  </p>
+                </div>
+                <button
+                  onClick={closeModal}
+                  aria-label="Close"
+                  className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] shrink-0"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Form body */}
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 flex flex-col gap-5">
+                <div>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
+                    Template name
+                  </label>
+                  <InputText
+                    placeholder="e.g. First outreach"
+                    className="w-full"
+                    value={editing.name}
+                    onChange={(e) => setEditing(prev => prev && { ...prev, name: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
+                    Email subject
+                  </label>
+                  <InputText
+                    placeholder="e.g. Quick intro — {{firstName}}"
+                    className="w-full"
+                    value={editing.title}
+                    onChange={(e) => setEditing(prev => prev && { ...prev, title: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
+                    Body
+                  </label>
+                  <SimpleEmailEditor
+                    value={editing.body}
+                    onChange={(html) => setEditing(prev => prev && { ...prev, body: html })}
+                  />
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-4 flex items-center justify-between gap-3">
+                {/* Delete (só pra existentes) */}
+                {editing.id ? (
+                  confirmDelete ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-[#64748b]">Confirm?</span>
+                      <button
+                        onClick={handleDelete}
+                        disabled={deleting}
+                        className="px-3 h-9 rounded-full bg-red-500 text-white text-xs font-bold hover:bg-red-600 transition disabled:opacity-50"
+                      >
+                        {deleting ? "Deleting…" : "Yes, delete"}
+                      </button>
+                      <button
+                        onClick={() => setConfirmDelete(false)}
+                        className="px-3 h-9 text-xs font-semibold text-[#64748b] hover:text-[#2f2b54]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => setConfirmDelete(true)}
+                      className="flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-bold text-red-500 hover:bg-red-50 transition"
+                    >
+                      <Trash2 size={14} />
+                      Delete
+                    </button>
+                  )
+                ) : (
+                  <div />
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={closeModal}
+                    disabled={saving || deleting}
+                    className="px-4 h-10 rounded-full text-sm font-semibold text-[#64748b] hover:bg-[#f0f2f6] transition disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleSave}
+                    disabled={saving || deleting}
+                    className="flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition disabled:opacity-50"
+                  >
+                    {saving ? "Saving…" : editing.id ? "Save changes" : "Create template"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      )}
 
       <UpgradePlan
         open={showUpgrade}
