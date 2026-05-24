@@ -4,4 +4,8 @@ import react from '@vitejs/plugin-react'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  server: {
+    port: 5180,
+    strictPort: true, // se 5180 tiver ocupada, falha em vez de pular pra outra
+  },
 })
