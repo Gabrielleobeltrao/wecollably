@@ -15,31 +15,6 @@ function useDebounced<T>(value: T, delay = 300): T {
   return v
 }
 
-// detect desktop (lg: 1024px)
-function useIsDesktop(breakpoint = 1024) {
-  const getMatch = () =>
-    typeof window !== "undefined"
-      ? window.matchMedia(`(min-width: ${breakpoint}px)`).matches
-      : true // in SSR assume desktop to avoid flicker
-
-  const [isDesktop, setIsDesktop] = useState<boolean>(getMatch)
-
-  useEffect(() => {
-    if (typeof window === "undefined") return
-    const mq = window.matchMedia(`(min-width: ${breakpoint}px)`)
-    const onChange = () => setIsDesktop(mq.matches)
-    if (mq.addEventListener) mq.addEventListener("change", onChange)
-    else mq.addListener(onChange)
-    onChange()
-    return () => {
-      if (mq.removeEventListener) mq.removeEventListener("change", onChange)
-      else mq.removeListener(onChange)
-    }
-  }, [breakpoint])
-
-  return isDesktop
-}
-
 export default function Brands() {
   // --- filters and pagination state ---
   const [q, setQ] = useState("")                         // search text
@@ -58,8 +33,6 @@ export default function Brands() {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
 
-  const isDesktop = useIsDesktop()
-
   // Popup handlers
   function handleReadMore(brand: Brand) {
     setSelectedBrand(brand)
@@ -68,16 +41,12 @@ export default function Brands() {
   }
 
   function handleContact(brand: Brand) {
+    // Vindo do card direto: abre só o contact (sem details). O popup novo renderiza
+    // uma view por vez; back arrow do contact só aparece se detailsOpen foi setado
+    // antes (fluxo: Read more → Contact dentro do details).
     setSelectedBrand(brand)
-    if (isDesktop) {
-      // Desktop: keep details open and open contact side-by-side
-      setDetailsOpen(true)
-      setContactOpen(true)
-    } else {
-      // Mobile: close details and open only contact
-      setDetailsOpen(false)
-      setContactOpen(true)
-    }
+    setDetailsOpen(false)
+    setContactOpen(true)
   }
 
   function closeDetails() {
@@ -157,9 +126,9 @@ export default function Brands() {
         onCloseDetails={closeDetails}
         onCloseContact={closeContact}
         onOpenContact={() => {
-          // open contact from button inside DETAILS
+          // Aberto a partir do botão DENTRO de details — preserva detailsOpen=true
+          // pra que o back arrow do contact view consiga voltar
           setContactOpen(true)
-          if (!isDesktop) setDetailsOpen(false)
         }}
         onDismissAll={closeAll}
       />

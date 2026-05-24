@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import IconButton from "./IconButton"
+import { X, ArrowLeft, Mail, Send } from "lucide-react"
 import InputText from "./InputText"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 import { sendBrandEmails, toPublicUrl } from "../lib/api"
@@ -188,181 +188,215 @@ export default function BrandPopup({
     return user.slice(0, 3) + "***@" + domain
   }  
 
+  const tags = (brand.tags ?? []).filter(t => t && t.trim() !== "")
+  // contactOpen tem precedência (substitui details mesmo se detailsOpen=true)
+  const view: "contact" | "details" | null = contactOpen ? "contact" : detailsOpen ? "details" : null
+
   return (
     <Portal>
-    <section className="fixed inset-0 z-[1000] bg-black bg-opacity-30 w-full h-full">
-      <div onClick={onDismissAll} className="flex flex-col lg:flex-row justify-end gap-4 w-full h-full p-[30px]">
+    <section
+      className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 lg:p-8"
+      onClick={onDismissAll}
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        className="relative flex flex-col w-full max-w-2xl max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+      >
 
-        {/* COLUNA DETALHES */}
-        {detailsOpen && (
-          <div
-            onClick={e => e.stopPropagation()}
-            className="relative flex h-full lg:h-100dvh w-full lg:w-2/4 flex-col bg-white rounded-[30px] overflow-hidden"
-          >
-            {/* Botão de fechar sobreposto */}
-            <IconButton
-              onClick={onCloseDetails}
-              icon={
-                <svg className="rotate-45" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-                  <path fill="currentColor" d="M18 10h-4V6a2 2 0 0 0-4 0l.071 4H6a2 2 0 0 0 0 4l4.071-.071L10 18a2 2 0 0 0 4 0v-4.071L18 14a2 2 0 0 0 0-4"/>
-                </svg>
-              }
-              className="absolute top-4 right-4 bg-red-400 rounded-full p-1"
-            />
-
-            {/* Imagem */}
-            <div className="w-full h-[250px] bg-gray-600 rounded-t-[30px] shrink-0 overflow-hidden">
+        {/* ===================== DETAILS VIEW ===================== */}
+        {view === "details" && (
+          <>
+            {/* HERO image — full-width, same vibe do card */}
+            <div className="relative h-[260px] shrink-0 overflow-hidden bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
               {brand.imageUrl ? (
                 <img
-                  src={toPublicUrl(
-                    brand.imageUrl
-                      ? `${brand.imageUrl}?t=${Date.now()}`
-                      : ""
-                  )}
+                  src={toPublicUrl(brand.imageUrl)}
                   alt={brand.name}
-                  className="w-full h-full object-cover"
+                  className="absolute inset-0 w-full h-full min-w-full min-h-full object-cover object-center"
                 />
-              ) : null}
-            </div>
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <span className="text-white/40 text-7xl font-bold tracking-tight">{brand.name.charAt(0)}</span>
+                </div>
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
 
-            {/* Conteúdo com padding, ocupando o resto da altura */}
-            <div className="flex flex-1 min-h-0 flex-col gap-4 px-8 pt-4 pb-10">
-              <h2 className="text-lg text-[#2f2b54] font-bold">{brand.name}</h2>
+              {/* Close X discreto */}
+              <button
+                onClick={onCloseDetails}
+                aria-label="Close"
+                className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/30 hover:bg-black/50 backdrop-blur-md flex items-center justify-center text-white transition"
+              >
+                <X size={18} strokeWidth={2.5} />
+              </button>
 
-              {/* Descrição: cresce, tem scroll e empurra o resto para baixo */}
-              <h3 className="flex-1 min-h-0 overflow-y-auto pr-2 text-sm text-[#64748b]">
-                {brand.description}
-              </h3>
-
-              {/* Rodapé (fica no final porque a descrição ocupa o espaço acima) */}
-              <div className="mt-2">
-                <h4 className="text-sm font-bold text-[#2f2b54] mb-2">Tags:</h4>
-                <div className="flex gap-1 flex-wrap">
-                  {(brand.tags ?? [])
-                    .filter(t => t && t.trim() !== "")
-                    .map(t => (
+              {/* Brand identity sobreposto */}
+              <div className="absolute bottom-0 left-0 right-0 p-6 text-white">
+                <h2 className="text-2xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>
+                {tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-2.5">
+                    {tags.map(t => (
                       <span
                         key={t}
-                        className="text-xs rounded-full border border-[#e6e8ec] bg-[#f0f2f6] text-[#2f2b54] px-3 py-[4px]"
+                        className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-white/15 backdrop-blur-sm border border-white/20"
                       >
                         {t}
                       </span>
                     ))}
-                </div>
-
-                <IconButton
-                  onClick={onOpenContact}
-                  icon={
-                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-                      <path fill="currentColor" d="M19 4H5a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3m-.67 2L12 10.75L5.67 6ZM19 18H5a1 1 0 0 1-1-1V7.25l7.4 5.55a1 1 0 0 0 .6.2a1 1 0 0 0 .6-.2L20 7.25V17a1 1 0 0 1-1 1"/>
-                    </svg>
-                  }
-                  text="Contact"
-                  className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] min-h-[51px] w-full rounded-full justify-center text-white text-sm font-bold px-5 gap-2 hover:bg-[#49476c] transition mt-4"
-                />
+                  </div>
+                )}
               </div>
             </div>
-          </div>
-        )}
 
-        {/* COLUNA CONTATO */}
-        {contactOpen && (
-          <div
-            onClick={e => e.stopPropagation()}
-            className={`flex flex-col h-full w-full  gap-4 pb-10 bg-white rounded-[30px] overflow-y-auto`}
-          >
-            <div className="flex w-full flex-row-reverse items-center justify-between pt-1">
-              <IconButton
-                onClick={onCloseContact}
-                icon={
-                  <svg className="rotate-45" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-                    <path fill="currentColor" d="M18 10h-4V6a2 2 0 0 0-4 0l.071 4H6a2 2 0 0 0 0 4l4.071-.071L10 18a2 2 0 0 0 4 0v-4.071L18 14a2 2 0 0 0 0-4"/>
-                  </svg>
-                }
-                className="bg-red-400 rounded-full p-1 mr-4"
-              />
-
-              <h3 className="font-bold text-base text-[#2f2b54] pt-9 px-8">Contact</h3>
+            {/* DESCRIPTION scrollable */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 text-sm text-[#475569] leading-relaxed whitespace-pre-wrap">
+              {brand.description}
             </div>
 
-            <div className="flex flex-wrap gap-2 px-8">
-              {options.length > 0 ? (
-                options.map(opt => (
-                  <button
-                    key={opt.email}
-                    onClick={() => toggleSelectionGuarded(opt.email, opt.pro)}
-                    className={`flex w-fit px-3 py-2 items-center justify-center rounded-lg border-2 font-semibold transition
-                      ${selectedEmails.includes(opt.email)
-                        ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white border-[#2f2b54]"
-                        : "bg-white text-[#2f2b54] border-[#e6e8ec]"}`}
-                  >
-                    {opt.pro && (
-                      <h4 className="font-bold rounded-lg text-white gradient-brand px-2 mr-2"
-                      >
-                        Pro
-                      </h4>
-                    )}
-                    {maskEmail(opt.email)}
-                  </button>
-                ))
-              ) : (
-                <p className="text-sm text-gray-500">No email available for this brand.</p>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-2 mt-4 px-8">
-              <h2 className="text-sm font-bold text-[#2f2b54] mb-2">Email</h2>
-
-              <select
-                value={selectedId}
-                onChange={handleSelectChange}
-                className="w-full h-[40px] bg-gray-200 rounded-full px-5 my-2 text-sm font-bold text-gray-900 focus:outline-none"
-              >
-                <option value="">No template</option>
-                {allTemplates.map(t => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </select>
-
-              <InputText
-                placeholder="Email title"
-                className="w-full font-normal"
-                value={selectedTemplate?.title ?? draftTitle}
-                onChange={(e) => {
-                  if (selectedTemplate) {
-                    setSelectedTemplate((prev) => (prev ? { ...prev, title: e.target.value } : prev))
-                  } else {
-                    setDraftTitle(e.target.value)
-                  }
-                }}
-              />
-
-              <SimpleEmailEditor
-                value={selectedTemplate?.body ?? draftBody}
-                onChange={(newBody) => {
-                  if (selectedTemplate) {
-                    setSelectedTemplate((prev) => (prev ? { ...prev, body: newBody } : prev))
-                  } else {
-                    setDraftBody(newBody)
-                  }
-                }}
-              />
-            </div>
-
-            <div className="px-8">
+            {/* CTA sticky bottom */}
+            <div className="shrink-0 border-t border-[#e6e8ec] px-6 py-4">
               <button
-                className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] min-h-[51px] w-full rounded-full px-6 py-2 mt-4 text-white text-sm font-bold hover:bg-opacity-80 transition disabled:opacity-50"
-                disabled={selectedEmails.length === 0 || sending}
-                onClick={handleSend}
+                onClick={onOpenContact}
+                className="flex w-full items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition"
               >
-                {selectedEmails.length === 0
-                  ? "Select a contact"
-                  : (sending
-                      ? "Sending..."
-                      : `Send ${selectedEmails.length} ${selectedEmails.length === 1 ? "email" : "emails"}`)}
+                <Mail size={16} />
+                Contact this brand
               </button>
             </div>
-          </div>
+          </>
+        )}
+
+        {/* ===================== CONTACT VIEW ===================== */}
+        {view === "contact" && (
+          <>
+            {/* Header compacto: back + brand info + close */}
+            <div className="flex items-center gap-3 px-5 py-4 border-b border-[#e6e8ec] shrink-0">
+              {detailsOpen && (
+                <button
+                  onClick={onCloseContact}
+                  aria-label="Back to details"
+                  className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] transition shrink-0"
+                >
+                  <ArrowLeft size={18} />
+                </button>
+              )}
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center shrink-0 overflow-hidden">
+                  {brand.imageUrl ? (
+                    <img src={toPublicUrl(brand.imageUrl)} alt={brand.name} className="w-full h-full object-cover" />
+                  ) : (
+                    <span className="text-white text-base font-bold">{brand.name.charAt(0)}</span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-base font-bold text-[#2f2b54] truncate">{brand.name}</div>
+                  <div className="text-xs text-[#64748b]">New outreach</div>
+                </div>
+              </div>
+              <button
+                onClick={onCloseContact}
+                aria-label="Close"
+                className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] transition shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* FORM body — scrollable */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 flex flex-col gap-5">
+              {/* Recipients */}
+              <div>
+                <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Recipients</label>
+                {options.length === 0 ? (
+                  <p className="text-sm text-[#64748b]">No email available for this brand.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {options.map(opt => {
+                      const active = selectedEmails.includes(opt.email)
+                      return (
+                        <button
+                          key={opt.email}
+                          onClick={() => toggleSelectionGuarded(opt.email, opt.pro)}
+                          className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-semibold border-2 transition
+                            ${active
+                              ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white border-[#2f2b54]"
+                              : "bg-white text-[#2f2b54] border-[#e6e8ec] hover:border-[#2f2b54]/40"}`}
+                        >
+                          {opt.pro && (
+                            <span className={`text-[10px] font-bold rounded px-1.5 py-0.5 ${active ? "bg-white/25" : "gradient-brand text-white"}`}>
+                              PRO
+                            </span>
+                          )}
+                          {maskEmail(opt.email)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Template */}
+              <div>
+                <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Template</label>
+                <select
+                  value={selectedId}
+                  onChange={handleSelectChange}
+                  className="w-full h-[40px] bg-[#f0f2f6] rounded-full px-4 text-sm font-semibold text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
+                >
+                  <option value="">No template (write from scratch)</option>
+                  {allTemplates.map(t => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Subject + body */}
+              <div className="flex flex-col gap-3">
+                <InputText
+                  text="Subject"
+                  placeholder="Email subject"
+                  className="w-full font-normal"
+                  value={selectedTemplate?.title ?? draftTitle}
+                  onChange={(e) => {
+                    if (selectedTemplate) {
+                      setSelectedTemplate((prev) => (prev ? { ...prev, title: e.target.value } : prev))
+                    } else {
+                      setDraftTitle(e.target.value)
+                    }
+                  }}
+                />
+                <div>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Message</label>
+                  <SimpleEmailEditor
+                    value={selectedTemplate?.body ?? draftBody}
+                    onChange={(newBody) => {
+                      if (selectedTemplate) {
+                        setSelectedTemplate((prev) => (prev ? { ...prev, body: newBody } : prev))
+                      } else {
+                        setDraftBody(newBody)
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Send sticky bottom */}
+            <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-4">
+              <button
+                disabled={selectedEmails.length === 0 || sending}
+                onClick={handleSend}
+                className="flex w-full items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition disabled:opacity-50"
+              >
+                <Send size={16} />
+                {selectedEmails.length === 0
+                  ? "Select a recipient"
+                  : sending
+                    ? "Sending…"
+                    : `Send to ${selectedEmails.length} ${selectedEmails.length === 1 ? "recipient" : "recipients"}`}
+              </button>
+            </div>
+          </>
         )}
       </div>
 
