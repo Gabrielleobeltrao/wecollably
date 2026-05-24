@@ -8,15 +8,30 @@ import { getMailer } from "./mailer/index.js"
 
 // ===== Helpers (template placeholders, tracking) =====
 
-export function fillPlaceholders(tpl: string, vars: { firstName?: string; companyName?: string }) {
-  return (tpl || "").replace(/{{\s*(firstName|companyName)\s*}}/gi, (_m, key) => {
-    const k = String(key).replace(/\s+/g, "")
-    const map: Record<string, string | undefined> = {
-      firstName:   vars.firstName,
-      companyName: vars.companyName,
-    }
-    return (map[k] ?? "").toString()
-  })
+/**
+ * Substitui `{{nome}}` no template pelos valores em `vars`. Se a variável
+ * estiver vazia/ausente, o placeholder E o espaço anterior são removidos,
+ * pra não deixar lixo como "Hi , " em vez de "Hi,". Funciona pra qualquer
+ * `{{xxx}}` (case-insensitive na primeira letra: firstName / FirstName / firstname).
+ */
+export function fillPlaceholders(
+  tpl: string,
+  vars: Record<string, string | undefined>,
+): string {
+  return (tpl || "").replace(
+    /([ \t])?\{\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}/g,
+    (_m, leadingWs, rawKey) => {
+      const key = String(rawKey)
+      const val =
+        vars[key] ??
+        vars[key.toLowerCase()] ??
+        vars[key[0].toLowerCase() + key.slice(1)]
+      if (val && String(val).trim()) {
+        return (leadingWs || "") + String(val).trim()
+      }
+      return "" // engole o placeholder + o whitespace anterior, se houve
+    },
+  )
 }
 
 export function inferFirstNameFromEmail(email: string) {
