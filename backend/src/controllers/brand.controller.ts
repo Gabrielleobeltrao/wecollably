@@ -1,6 +1,31 @@
 import { Request, Response } from "express"
 import { Brand } from "../models/brand.js"
 import multer from "multer"
+import sharp from "sharp"
+
+/**
+ * Recebe um buffer de imagem em qualquer formato suportado e devolve uma versão
+ * WebP otimizada + redimensionada (max 1200x1200, sem ampliar).
+ * Para GIF animado (pages > 1), retorna o original — sharp não converte animação bem.
+ */
+async function processImageToWebP(buffer: Buffer): Promise<{ buffer: Buffer; mime: string }> {
+  try {
+    const metadata = await sharp(buffer).metadata()
+    // GIF animado: pass-through
+    if (metadata.format === "gif" && (metadata.pages || 1) > 1) {
+      return { buffer, mime: "image/gif" }
+    }
+    const out = await sharp(buffer)
+      .rotate() // respeita EXIF orientation
+      .resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 80 })
+      .toBuffer()
+    return { buffer: out, mime: "image/webp" }
+  } catch (err) {
+    console.error("[processImageToWebP] falhou, mantendo original:", err)
+    return { buffer, mime: "application/octet-stream" }
+  }
+}
 
 // ============================
 // UPLOAD MIDDLEWARE (MEMÓRIA)
@@ -44,14 +69,19 @@ function normalizeEmailList(input?: IncomingEmail[]) {
 }
 
 // helper pra montar o objeto de resposta de uma Brand
-// incluindo imageUrl calculado
+// incluindo imageUrl calculado.
+// IMPORTANTE: o binário (imageData / imageMime) NUNCA vai na resposta JSON —
+// o frontend acessa via /brands/:id/image/file. Spreadar o Buffer inteiro aqui
+// causava trafego de ~500KB-2MB por brand desnecessariamente.
 function serializeBrand(doc: any) {
   if (!doc) return doc
+  // Presence flag: prefere imageData (quando o doc veio sem .select), cai pra imageMime
+  // (quando a listagem exclui imageData mas inclui imageMime como indicador leve).
+  const hasImage = !!doc.imageData || !!doc.imageMime
+  const { imageData: _imageData, imageMime: _imageMime, ...rest } = doc
   return {
-    ...doc,
-    imageUrl: doc.imageData
-      ? `/brands/${doc._id.toString()}/image/file`
-      : undefined,
+    ...rest,
+    imageUrl: hasImage ? `/brands/${doc._id.toString()}/image/file` : undefined,
   }
 }
 
@@ -107,6 +137,9 @@ export async function listBrands(req: Request, res: Response) {
 
     const [rawData, total] = await Promise.all([
       Brand.find(filter)
+        // imageData é um Buffer pesado (centenas de KB a MB) — exclui da listagem;
+        // o frontend baixa via /brands/:id/image/file. imageMime fica como flag de presença.
+        .select({ imageData: 0 })
         .sort({ createdAt: -1 })
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum)
@@ -318,11 +351,15 @@ export async function uploadBrandImage(req: Request, res: Response) {
       return res.status(400).json({ error: "No image uploaded" })
     }
 
+    // Processa antes de salvar: WebP + resize (GIF anim passa raw)
+    const processed = await processImageToWebP(file.buffer)
+    const finalMime = processed.mime === "application/octet-stream" ? file.mimetype : processed.mime
+
     const updatedBrand = await Brand.findByIdAndUpdate(
       id,
       {
-        imageData: file.buffer,
-        imageMime: file.mimetype,
+        imageData: processed.buffer,
+        imageMime: finalMime,
         updatedAt: new Date(),
       },
       { new: true, runValidators: true }
