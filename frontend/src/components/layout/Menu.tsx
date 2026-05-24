@@ -1,21 +1,11 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, LayoutGrid, Inbox, LogOut } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LogOut } from "lucide-react"
 import IconButton from "../IconButton"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
 
-type MenuProps = {
-  mobileMoreOpen: boolean
-  toggleMobileMore: () => void
-  closeMobileMore: () => void
-}
-
-export default function Menu({
-  mobileMoreOpen,
-  toggleMobileMore,
-  closeMobileMore,
-}: MenuProps) {
+export default function Menu() {
   const location = useLocation()
   const navigate = useNavigate()
   const [role, setRole] = useState<string | null>(null)
@@ -164,11 +154,12 @@ export default function Menu({
   function BottomNavMobile() {
     const isAdm = role === "Adm"
 
-    const firstRow = [
+    // Esquerda: logo + main nav. Adm tem ManageBrands a mais.
+    const leftGroup: Array<{ key: string; render: React.ReactNode }> = [
       {
         key: "logo",
         render: (
-          <Link to={pageHome.path} onClick={closeMobileMore} className="flex items-center justify-center w-[40px] h-[40px]">
+          <Link to={pageHome.path} className="flex items-center justify-center w-[40px] h-[40px]">
             <img src="/wecollably-white.svg" className="h-[28px] w-auto" />
           </Link>
         ),
@@ -176,11 +167,7 @@ export default function Menu({
       {
         key: pageBrands.key,
         render: (
-          <Link
-            to={pageBrands.path}
-            onClick={closeMobileMore}
-            className="flex items-center justify-center w-[40px] h-[40px] text-white"
-          >
+          <Link to={pageBrands.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
             <div className="[&_svg]:w-6 [&_svg]:h-6">{pageBrands.icon}</div>
           </Link>
         ),
@@ -188,11 +175,7 @@ export default function Menu({
       {
         key: pageTemplate.key,
         render: (
-          <Link
-            to={pageTemplate.path}
-            onClick={closeMobileMore}
-            className="flex items-center justify-center w-[40px] h-[40px] text-white"
-          >
+          <Link to={pageTemplate.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
             <div className="[&_svg]:w-6 [&_svg]:h-6">{pageTemplate.icon}</div>
           </Link>
         ),
@@ -200,109 +183,61 @@ export default function Menu({
       {
         key: pageInbox.key,
         render: (
-          <Link
-            to={pageInbox.path}
-            onClick={closeMobileMore}
-            className="flex items-center justify-center w-[40px] h-[40px] text-white"
-          >
+          <Link to={pageInbox.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
             <div className="[&_svg]:w-6 [&_svg]:h-6">{pageInbox.icon}</div>
           </Link>
         ),
       },
-      isAdm
-        ? {
-            key: "more",
-            render: (
-              <button
-                onClick={toggleMobileMore}
-                className="flex items-center justify-center w-[40px] h-[40px] text-white"
-              >
-                <LayoutGrid {...ICON_PROPS} />
-              </button>
-            ),
-          }
-        : { key: "empty-slot", render: <div className="w-[40px] h-[40px]" /> },
+    ]
+    if (isAdm) {
+      leftGroup.push({
+        key: pageAdmManageBrands.key,
+        render: (
+          <Link to={pageAdmManageBrands.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
+            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageAdmManageBrands.icon}</div>
+          </Link>
+        ),
+      })
+    }
+
+    // Direita: Profile + Logout
+    const rightGroup: Array<{ key: string; render: React.ReactNode }> = [
       {
         key: pageProfile.key,
         render: (
-          <Link
-            to={pageProfile.path}
-            onClick={closeMobileMore}
-            className="flex items-center justify-center w-[40px] h-[40px] text-white"
-          >
+          <Link to={pageProfile.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
             <div className="[&_svg]:w-6 [&_svg]:h-6">{pageProfile.icon}</div>
           </Link>
         ),
       },
-    ]
-
-    const secondRow = [
       {
-        key: pageAdmManageBrands.key,
+        key: "logout",
         render: (
-          <Link
-            to={pageAdmManageBrands.path}
-            onClick={closeMobileMore}
+          <button
+            onClick={handleLogout}
+            aria-label="Logout"
             className="flex items-center justify-center w-[40px] h-[40px] text-white"
           >
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageAdmManageBrands.icon}</div>
-          </Link>
+            <LogOut {...ICON_PROPS} />
+          </button>
         ),
       },
-      // Slot onde estava o botão para /adm/searchemail (removido)
-      // {
-      //   key: pageAdmSearchEmail.key,
-      //   render: (
-      //     <Link
-      //       to={pageAdmSearchEmail.path}
-      //       onClick={closeMobileMore}
-      //       className={`flex items-center justify-center w-[40px] h-[40px] ${
-      //         location.pathname === pageAdmSearchEmail.path ? "text-white" : "text-white/85"
-      //       }`}
-      //     >
-      //       <div className="[&_svg]:w-6 [&_svg]:h-6">{pageAdmSearchEmail.icon}</div>
-      //     </Link>
-      //   ),
-      // },
-      { key: "spacer-3", render: <div className="w-[40px] h-[40px]" /> },
-      { key: "spacer-4", render: <div className="w-[40px] h-[40px]" /> },
-      { key: "spacer-5", render: <div className="w-[40px] h-[40px]" /> },
     ]
 
     return (
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-[200]">
         <div className="mx-auto max-w-[420px] px-3 pt-[8px] pb-[8px]">
-          <div className="rounded-[18px] gradient-brand text-white shadow-xl flex flex-col items-stretch px-3 py-1.5 transition-all duration-200">
-            <div className="flex w-full items-center justify-between">
-              <div className="flex items-center gap-3">
-                {firstRow.slice(0, -1).map(col => (
-                  <div key={col.key} className="flex items-center justify-center">
-                    {col.render}
-                  </div>
-                ))}
-              </div>
-              {firstRow.length > 0 && (
-                <div className="flex items-center justify-center">
-                  {firstRow[firstRow.length - 1].render}
-                </div>
-              )}
+          <div className="rounded-[18px] gradient-brand text-white shadow-xl flex items-center justify-between px-3 py-1.5">
+            <div className="flex items-center gap-2">
+              {leftGroup.map(col => (
+                <div key={col.key} className="flex items-center justify-center">{col.render}</div>
+              ))}
             </div>
-
-            {isAdm && (
-              <div
-                className={`w-full overflow-hidden transition-all duration-200 ${
-                  mobileMoreOpen ? "opacity-100 max-h-[52px] mt-2" : "opacity-0 max-h-0"
-                }`}
-              >
-                <div className="grid grid-cols-5 w-full">
-                  {secondRow.map(col => (
-                    <div key={col.key} className="flex items-center justify-center">
-                      {col.render}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            <div className="flex items-center gap-2">
+              {rightGroup.map(col => (
+                <div key={col.key} className="flex items-center justify-center">{col.render}</div>
+              ))}
+            </div>
           </div>
         </div>
       </nav>
