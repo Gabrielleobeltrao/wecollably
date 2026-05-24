@@ -9,7 +9,6 @@ import userRoutes from "./routes/user.route.js"
 import templateRoutes from "./routes/template.routes.js"
 import brandRoutes from "./routes/brand.routes.js"
 import stripeRouter from "./routes/stripe.route.js"
-import activityRoutes from "./routes/activity.routes.js"
 import supportRoutes from "./routes/support.routes.js"
 import replyWebhookRoutes from "./routes/replyWebhook.routes.js"
 import outreachRoutes from "./routes/outreach.routes.js"
@@ -65,7 +64,6 @@ app.use("/auth", authRoutes)
 app.use("/user", userRoutes)
 app.use("/templates", templateRoutes)
 app.use("/brands", brandRoutes)
-app.use(activityRoutes)
 app.use(supportRoutes)
 app.use(replyWebhookRoutes)
 app.use(outreachRoutes)

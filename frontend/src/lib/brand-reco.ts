@@ -1,5 +1,5 @@
 // src/lib/brand-reco.ts
-import { listBrands, getBrand, fetchRecentActivity, type Brand as ApiBrand, type BrandEmail } from "./api"
+import { listBrands, getBrand, listConversations, type Brand as ApiBrand, type BrandEmail } from "./api"
 import { normalizeBrandEmails } from "./brand-normalize"
 
 // ---------- utils ----------
@@ -82,9 +82,12 @@ function scoreBrand(opts: {
 
 // ---------- main ----------
 export async function recommendFeaturedBrand(user: { id?: string; firstName?: string }) {
-  // 1) puxar atividade recente p/ priorizar marcas tocadas
-  const recent = await fetchRecentActivity({ limit: 30 }).catch(() => ({ items: [] as any[] }))
-  const items: Array<{ brandId?: string; createdAt?: string }> = (recent?.items ?? []) as any[]
+  // 1) puxar conversas recentes p/ priorizar marcas tocadas (post-migração: Conversation = atividade)
+  const recent = await listConversations({ limit: 30 }).catch(() => ({ items: [] as any[], totalUnread: 0 }))
+  const items: Array<{ brandId?: string; createdAt?: string }> = (recent?.items ?? []).map((c: any) => ({
+    brandId: c.brandId,
+    createdAt: c.lastMessageAt,
+  }))
 
   // contar hits por brand e ordenar por recência
   const ordered = items.filter(i => i?.brandId).slice(0, 20) // até 20 com brandId

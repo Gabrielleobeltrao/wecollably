@@ -60,21 +60,6 @@ export type BillingInfo = {
 // ================================================================
 
 // ===== Activity =====
-export type ActivityItem = {
-  id: string
-  logId?: string
-  type: "sent" | "followup" | "failed" | "replied" | "opened"
-  title: string
-  subtitle?: string
-  brandId?: string
-  brandName?: string 
-  at: string // ISO
-  firstOpenAt?: string | null
-  openCount?: number
-  replyAt?: string | null
-  stopReason?: string | null
-}
-
 // ===== Auth =====
 export type SignupPayload = {
   email:     string
@@ -695,67 +680,6 @@ export async function sendBrandSuggestion(payload: {
   return data as { ok: true }
 }
 
-// ===== Activity feed (com tracking) =====
-export async function fetchRecentActivity(params?: {
-  limit?: number
-  type?: "sent" | "followup" | "replied" | "failed"
-  before?: string // ISO
-}): Promise<{ items: ActivityItem[]; nextBefore?: string | null }> {
-  const token = localStorage.getItem("accessToken") || ""
-  const q = new URLSearchParams()
-  if (params?.limit)  q.set("limit", String(params.limit))
-  if (params?.type)   q.set("type", params.type)
-  if (params?.before) q.set("before", params.before)
-
-  const res = await apiFetch(`${API_ORIGIN}/activity/recent?${q.toString()}`, {
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-  })
-  const raw = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(raw?.error || `Failed to load activity (${res.status})`)
-
-  const rawItems: any[] = Array.isArray(raw?.items) ? raw.items : []
-
-  const items: ActivityItem[] = rawItems.map((it) => {
-    const openCount =
-      Array.isArray(it.openEvents) ? it.openEvents.length
-      : (typeof it.openCount === "number" ? it.openCount : 0)
-
-    return {
-      id: String(it.id ?? it._id ?? ""),
-      logId: it.logId ? String(it.logId) : undefined,
-      type: it.type as ActivityItem["type"],
-      title: String(it.title ?? it.subject ?? "(no subject)"),
-      subtitle: it.subtitle ?? undefined,
-      brandId: it.brandId ?? it.brand?._id ?? undefined,
-      brandName: it.brandName ?? it.brand?.name ?? undefined,
-      at: String(it.at ?? it.createdAt ?? new Date().toISOString()),
-      firstOpenAt: it.firstOpenAt ?? null,
-      openCount,
-      replyAt: it.replyAt ?? (it.replied ? it.updatedAt : null) ?? null,
-      stopReason: it.stopReason ?? null,
-    }
-  })
-
-  const nextBefore = raw?.nextBefore ?? (items.length ? items[items.length - 1].at : null)
-  return { items, nextBefore }
-}
-
-// ===== Activity: mark replied (manual) =====
-export async function markActivityReplied(logId: string) {
-  const token = localStorage.getItem("accessToken") || ""
-  const res = await apiFetch(`${API_ORIGIN}/activity/mark-replied`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({ logId }),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to mark replied")
-  return data as { ok: true }
-}
-
 // --- AUTH: forgot + reset ---
 export async function requestPasswordReset(email: string) {
   const res = await apiFetch(`${BASE_URL}/auth/forgot`, {
@@ -806,6 +730,10 @@ export type ConversationDetail = {
   status: "open" | "replied" | "archived" | "closed"
   unreadCount: number
   lastMessageAt: string
+  followupIndex: number
+  followupMax: number
+  followupDelayDays: number | null
+  nextFollowupAt: string | null
 }
 
 export type ThreadMessage = {
@@ -818,6 +746,11 @@ export type ThreadMessage = {
   text: string
   status: string
   createdAt: string
+  isFollowup: boolean
+  followupIndex: number | null
+  firstOpenAt: string | null
+  openCount: number
+  error: string | null
 }
 
 function authHeaders(): Record<string, string> {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Archive, RotateCcw, Send } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat } from "lucide-react"
 import {
   listConversations,
   getConversation,
@@ -24,6 +24,19 @@ function formatRelative(iso: string): string {
   if (h < 24) return `${h}h`
   const days = Math.floor(h / 24)
   if (days < 7) return `${days}d`
+  return new Date(iso).toLocaleDateString()
+}
+
+// "in 5d", "in 3h", "now"
+function formatRelativeFuture(iso: string): string {
+  const diffMs = new Date(iso).getTime() - Date.now()
+  if (diffMs <= 0) return "soon"
+  const m = Math.floor(diffMs / 60000)
+  if (m < 60) return `in ${m}m`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `in ${h}h`
+  const days = Math.floor(h / 24)
+  if (days < 30) return `in ${days}d`
   return new Date(iso).toLocaleDateString()
 }
 
@@ -258,6 +271,27 @@ export default function Inbox() {
                     {detail?.brandName || "…"}
                   </div>
                   <div className="text-xs text-[#64748b] truncate">{detail?.subject}</div>
+                  {/* Follow-up indicator */}
+                  {detail && detail.followupMax > 0 && (
+                    <div className="text-xs text-[#64748b] mt-1 flex items-center gap-1.5">
+                      <Clock size={12} />
+                      {detail.nextFollowupAt ? (
+                        <span>
+                          Next follow-up {formatRelativeFuture(detail.nextFollowupAt)}
+                          {" · "}
+                          <span className="text-[#98a2b3]">
+                            #{detail.followupIndex + 1} of {detail.followupMax}
+                          </span>
+                        </span>
+                      ) : detail.status === "replied" ? (
+                        <span className="text-[#98a2b3]">Follow-ups stopped (replied)</span>
+                      ) : detail.followupIndex >= detail.followupMax ? (
+                        <span className="text-[#98a2b3]">
+                          Follow-up sequence complete ({detail.followupIndex}/{detail.followupMax})
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
                 </div>
               </div>
               <button
@@ -274,32 +308,65 @@ export default function Inbox() {
             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
               {loadingDetail && <p className="text-sm text-[#64748b]">Loading…</p>}
               {detailErr && <p className="text-sm text-red-600">{detailErr}</p>}
-              {messages.map(m => (
-                <div
-                  key={m.id}
-                  className={`max-w-[80%] rounded-2xl px-4 py-3 ${
-                    m.direction === "outbound"
-                      ? "ml-auto bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white"
-                      : "bg-[#f0f2f6] text-[#2f2b54]"
-                  }`}
-                >
-                  <div className="text-xs opacity-80 mb-1">
-                    {m.direction === "outbound" ? "You" : m.fromName || "Brand"} ·{" "}
-                    {formatRelative(m.createdAt)}
-                    {m.status === "failed" && (
-                      <span className="ml-2 text-red-300">(failed)</span>
+              {messages.map(m => {
+                const isOut = m.direction === "outbound"
+                return (
+                  <div key={m.id} className={`flex flex-col ${isOut ? "items-end" : "items-start"}`}>
+                    <div
+                      className={`max-w-[80%] rounded-2xl px-4 py-3 ${
+                        isOut
+                          ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white"
+                          : "bg-[#f0f2f6] text-[#2f2b54]"
+                      }`}
+                    >
+                      <div className="text-xs opacity-80 mb-1 flex items-center flex-wrap gap-2">
+                        <span>
+                          {isOut ? "You" : m.fromName || "Brand"} ·{" "}
+                          {formatRelative(m.createdAt)}
+                        </span>
+                        {/* Follow-up label */}
+                        {m.isFollowup && (
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            isOut ? "bg-white/20 text-white" : "bg-[#2f2b54]/10 text-[#2f2b54]"
+                          }`}>
+                            <Repeat size={10} />
+                            Follow-up #{m.followupIndex}
+                          </span>
+                        )}
+                      </div>
+
+                      {m.html ? (
+                        <div
+                          className={`prose prose-sm max-w-none ${isOut ? "prose-invert" : ""}`}
+                          dangerouslySetInnerHTML={{ __html: m.html }}
+                        />
+                      ) : (
+                        <div className="text-sm whitespace-pre-wrap">{m.text}</div>
+                      )}
+                    </div>
+
+                    {/* Status footer (outbound only) */}
+                    {isOut && (
+                      <div className="text-xs text-[#98a2b3] mt-1 mr-1 flex items-center gap-2">
+                        {(m.status === "bounced" || m.status === "failed") && (
+                          <span className="flex items-center gap-1 text-red-500">
+                            <AlertCircle size={12} />
+                            {m.status === "bounced" ? "Bounced" : "Failed"}
+                            {m.error ? `: ${m.error.slice(0, 60)}` : ""}
+                          </span>
+                        )}
+                        {m.openCount > 0 && (
+                          <span className="flex items-center gap-1" title={m.firstOpenAt ? `First opened ${new Date(m.firstOpenAt).toLocaleString()}` : ""}>
+                            <Eye size={12} />
+                            Opened
+                            {m.openCount > 1 && ` ${m.openCount}x`}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
-                  {m.html ? (
-                    <div
-                      className={`prose prose-sm max-w-none ${m.direction === "outbound" ? "prose-invert" : ""}`}
-                      dangerouslySetInnerHTML={{ __html: m.html }}
-                    />
-                  ) : (
-                    <div className="text-sm whitespace-pre-wrap">{m.text}</div>
-                  )}
-                </div>
-              ))}
+                )
+              })}
               <div ref={threadEndRef} />
             </div>
 

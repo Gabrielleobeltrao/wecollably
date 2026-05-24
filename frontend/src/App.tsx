@@ -11,7 +11,6 @@ import LandingPage from './pages/LandingPage'
 import Register from './pages/Registrer'
 import AdmBrands from './pages/AdmBrands'
 // import AdmSearchEmail from './pages/AdmSearchEmail'
-import ActivitiesPage from './pages/ActivitiesPage'
 import Inbox from './pages/Inbox'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
@@ -96,15 +95,6 @@ function App() {
             element={
               <Layout>
                 <InfluencerTemplate />
-              </Layout>
-            }
-          />
-
-          <Route
-            path="/activity"
-            element={
-              <Layout>
-                <ActivitiesPage />
               </Layout>
             }
           />

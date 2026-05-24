@@ -103,19 +103,19 @@ export async function getConversationHandler(req: Request, res: Response) {
     .select({ providerEvents: 0 }) // payload pesado, omite na lista
     .lean()
 
-  return res.json({
-    conversation: {
-      id:            String(conv._id),
-      brandId:       String(conv.brandId),
-      brandName:     brand?.name || "Unknown brand",
-      brandImageUrl: brandImageUrl(String(conv.brandId), !!brand?.imageData),
-      brandTags:     brand?.tags || [],
-      subject:       conv.subject,
-      status:        conv.status,
-      unreadCount:   conv.unreadCount,
-      lastMessageAt: conv.lastMessageAt,
-    },
-    messages: messages.map((m: any) => ({
+  // Conta posição entre outbounds pra marcar follow-ups (1ª outbound = original; 2ª+ = FU#1, FU#2...)
+  let outboundPos = 0
+  const enriched = messages.map((m: any) => {
+    let isFollowup = false
+    let followupIndex: number | null = null
+    if (m.direction === "outbound") {
+      outboundPos++
+      if (outboundPos > 1) {
+        isFollowup = true
+        followupIndex = outboundPos - 1
+      }
+    }
+    return {
       id:           String(m._id),
       direction:    m.direction,
       fromName:     m.fromName,
@@ -127,7 +127,33 @@ export async function getConversationHandler(req: Request, res: Response) {
       text:         m.text,
       status:       m.status,
       createdAt:    m.createdAt,
-    })),
+      // Activity-style metadata
+      isFollowup,
+      followupIndex,
+      firstOpenAt:  m.firstOpenAt || null,
+      openCount:    Array.isArray(m.openEvents) ? m.openEvents.length : 0,
+      error:        m.error || null,
+    }
+  })
+
+  return res.json({
+    conversation: {
+      id:                String(conv._id),
+      brandId:           String(conv.brandId),
+      brandName:         brand?.name || "Unknown brand",
+      brandImageUrl:     brandImageUrl(String(conv.brandId), !!brand?.imageData),
+      brandTags:         brand?.tags || [],
+      subject:           conv.subject,
+      status:            conv.status,
+      unreadCount:       conv.unreadCount,
+      lastMessageAt:     conv.lastMessageAt,
+      // Follow-up state
+      followupIndex:     conv.followupIndex || 0,
+      followupMax:       conv.followupMax   || 0,
+      followupDelayDays: conv.followupDelayDays || null,
+      nextFollowupAt:    conv.nextFollowupAt || null,
+    },
+    messages: enriched,
   })
 }
 

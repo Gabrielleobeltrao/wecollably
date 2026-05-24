@@ -22,4 +22,7 @@ Thumbs.db
 
 # Editor
 .vscode
-.idea.claude/settings.local.json
+.idea
+
+# Claude Code (user-local permission overrides)
+.claude/settings.local.json

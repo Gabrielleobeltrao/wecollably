@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
-import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, Clock, User, TagsIcon, LayoutGrid, Inbox } from "lucide-react"
+import { Link, useLocation, useNavigate } from "react-router-dom"
+import { Home, Tag, FileText, User, TagsIcon, LayoutGrid, Inbox, LogOut } from "lucide-react"
 import IconButton from "../IconButton"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
@@ -17,7 +17,14 @@ export default function Menu({
   closeMobileMore,
 }: MenuProps) {
   const location = useLocation()
+  const navigate = useNavigate()
   const [role, setRole] = useState<string | null>(null)
+
+  function handleLogout() {
+    localStorage.removeItem("accessToken")
+    localStorage.removeItem("user")
+    navigate("/login", { replace: true })
+  }
 
   useEffect(() => {
     const raw = localStorage.getItem("user")
@@ -48,12 +55,6 @@ export default function Menu({
     key: "template",
     path: "/template",
     icon: <FileText {...ICON_PROPS} />,
-  }
-
-  const pageActivity = {
-    key: "activity",
-    path: "/activity",
-    icon: <Clock {...ICON_PROPS} />,
   }
 
   const pageInbox = {
@@ -100,7 +101,7 @@ export default function Menu({
             <div className="flex flex-col w-full mt-[28px] gap-[4px]">
               {(role === "Creator" || role === "Adm") && (
                 <>
-                  {[pageHome, pageInbox, pageBrands, pageTemplate, pageActivity].map(page => (
+                  {[pageHome, pageInbox, pageBrands, pageTemplate].map(page => (
                     <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
                       <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
                       <div
@@ -133,14 +134,24 @@ export default function Menu({
           </div>
 
           {(role === "Creator" || role === "Adm") && (
-            <Link to={pageProfile.path} className="flex w-full h-[44px] justify-center items-center">
-              <IconButton icon={pageProfile.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
-              <div
-                className={`h-full w-[5px] rounded-l-[3px] ml-auto ${
-                  location.pathname === pageProfile.path ? "bg-white" : "bg-opacity-0"
-                }`}
-              />
-            </Link>
+            <div className="flex flex-col w-full">
+              <Link to={pageProfile.path} className="flex w-full h-[44px] justify-center items-center">
+                <IconButton icon={pageProfile.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
+                <div
+                  className={`h-full w-[5px] rounded-l-[3px] ml-auto ${
+                    location.pathname === pageProfile.path ? "bg-white" : "bg-opacity-0"
+                  }`}
+                />
+              </Link>
+              <button
+                onClick={handleLogout}
+                title="Logout"
+                className="flex w-full h-[44px] justify-center items-center"
+              >
+                <IconButton icon={<LogOut {...ICON_PROPS} />} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
+                <div className="h-full w-[5px] rounded-l-[3px] ml-auto bg-opacity-0" />
+              </button>
+            </div>
           )}
         </div>
       </aside>
@@ -226,18 +237,6 @@ export default function Menu({
     ]
 
     const secondRow = [
-      {
-        key: pageActivity.key,
-        render: (
-          <Link
-            to={pageActivity.path}
-            onClick={closeMobileMore}
-            className="flex items-center justify-center w-[40px] h-[40px] text-white"
-          >
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageActivity.icon}</div>
-          </Link>
-        ),
-      },
       {
         key: pageAdmManageBrands.key,
         render: (

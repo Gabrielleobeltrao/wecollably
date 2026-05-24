@@ -4,7 +4,6 @@ import UpgradePlan from "../components/UpgradePlan"
 import WelcomeMessage, { type WelcomeUser } from "../components/WelcomeMessage"
 import { fetchCurrentUser } from "../lib/api"
 import AchievementBadges from "../components/AchievementBadges"
-import CompactActivity from "../components/CompactActivity"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import SuggestBrandModal from "../components/SuggestBrandModal"
@@ -450,42 +449,36 @@ export default function Home() {
         </div>
       </div>
 
-      {/* Linha: Recent activity (2/3) + BrandPreview (1/3) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-        {/* Coluna esquerda: Recent Activity */}
-        <div className="lg:col-span-2 flex flex-col">
-          <CompactActivity />
-        </div>
+      {/* Featured Brand */}
+      <div className="flex flex-col">
+        {brandErr && (
+          <div className="rounded-[20px] border bg-white p-4 text-sm text-red-600">
+            {brandErr}
+          </div>
+        )}
 
-        {/* Coluna direita: Featured Brand */}
-        <div className="lg:col-span-1 flex flex-col h-full">
-          {brandErr && (
-            <div className="rounded-[20px] border bg-white p-4 text-sm text-red-600 flex-1">
-              {brandErr}
+        {brandLoading && !brandErr && !featuredBrand && (
+          <div className="rounded-[20px] border bg-white p-4">
+            <div className="h-4 bg-gray-100 rounded animate-pulse mb-2" />
+            <div className="h-4 bg-gray-100 rounded animate-pulse mb-2" />
+            <div className="h-4 bg-gray-100 rounded animate-pulse" />
+          </div>
+        )}
+
+        {featuredBrand && (
+          <>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-base font-semibold text-[#2f2b54]">Featured Brand</h2>
+              <button
+                onClick={() => navigate("/brands")}
+                className="text-sm text-[#6f6aa1] font-medium hover:underline"
+              >
+                All brands
+              </button>
             </div>
-          )}
 
-          {brandLoading && !brandErr && !featuredBrand && (
-            <div className="rounded-[20px] border bg-white p-4 flex-1">
-              <div className="h-4 bg-gray-100 rounded animate-pulse mb-2" />
-              <div className="h-4 bg-gray-100 rounded animate-pulse mb-2" />
-              <div className="h-4 bg-gray-100 rounded animate-pulse" />
-            </div>
-          )}
-
-          {featuredBrand && (
-            <div className="flex flex-col flex-1">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="text-base font-semibold text-[#2f2b54]">Featured Brand</h2>
-                <button
-                  onClick={() => navigate("/brands")}
-                  className="text-sm text-[#6f6aa1] font-medium hover:underline"
-                >
-                  All brands
-                </button>
-              </div>
-
-              <div className="flex-1 flex flex-col">
+            <div className="grid grid-cols-1 lg:grid-cols-3">
+              <div className="lg:col-span-1">
                 <BrandPreview
                   brand={featuredBrand}
                   onReadMore={() => handleReadMore(featuredBrand)}
@@ -493,8 +486,8 @@ export default function Home() {
                 />
               </div>
             </div>
-          )}
-        </div>
+          </>
+        )}
       </div>
 
       {/* Achievements */}
