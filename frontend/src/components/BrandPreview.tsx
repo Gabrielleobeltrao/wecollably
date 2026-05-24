@@ -16,7 +16,7 @@ export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
   return (
     <div
       onClick={onReadMore}
-      className="group relative flex flex-col overflow-hidden rounded-[24px] border border-[#e6e8ec] bg-white cursor-pointer transition duration-300 hover:shadow-xl hover:-translate-y-1 h-[420px]"
+      className="group relative flex flex-col overflow-hidden rounded-[24px] border border-[#e6e8ec] bg-white cursor-pointer h-[420px]"
     >
       {/* HERO ~70% — imagem com gradient overlay */}
       <div className="relative flex-1 min-h-0 overflow-hidden bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
@@ -75,10 +75,11 @@ export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
         </p>
         <button
           onClick={(e) => { e.stopPropagation(); onContact() }}
-          className="flex items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[40px] text-sm font-bold hover:opacity-90 transition"
+          className="group/cta flex items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[40px] text-sm font-bold hover:opacity-90 transition-opacity"
         >
           <Mail size={16} />
           Contact
+          <span className="inline-block transition-transform duration-200 group-hover/cta:translate-x-1">→</span>
         </button>
       </div>
     </div>
