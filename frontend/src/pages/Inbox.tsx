@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft } from "lucide-react"
 import {
   listConversations,
   getConversation,
@@ -165,8 +165,8 @@ export default function Inbox() {
 
   return (
     <main className="flex w-full h-full overflow-hidden">
-      {/* LIST */}
-      <section className="flex flex-col w-full md:w-[360px] border-r border-[#e6e8ec] h-full">
+      {/* LIST — mobile: visível só quando não tem activeId; desktop: sempre visível */}
+      <section className={`${activeId ? "hidden md:flex" : "flex"} flex-col w-full md:w-[360px] border-r border-[#e6e8ec] h-full`}>
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
           <h1 className="text-lg font-bold text-[#2f2b54]">Inbox</h1>
           {totalUnread > 0 && (
@@ -246,8 +246,8 @@ export default function Inbox() {
         </div>
       </section>
 
-      {/* DETAIL */}
-      <section className="hidden md:flex flex-col flex-1 h-full">
+      {/* DETAIL — mobile: visível quando activeId setado; desktop: sempre */}
+      <section className={`${activeId ? "flex" : "hidden md:flex"} flex-col flex-1 h-full`}>
         {!activeId ? (
           <div className="flex-1 flex items-center justify-center text-[#64748b] text-base">
             Select a conversation to read it
@@ -255,8 +255,16 @@ export default function Inbox() {
         ) : (
           <>
             {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#e6e8ec]">
-              <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center justify-between px-4 md:px-6 py-4 border-b border-[#e6e8ec]">
+              <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                {/* Back arrow mobile-only — volta pra lista */}
+                <button
+                  onClick={() => setActiveId(null)}
+                  aria-label="Back to list"
+                  className="md:hidden w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] shrink-0"
+                >
+                  <ArrowLeft size={18} />
+                </button>
                 <div className="w-10 h-10 rounded-full bg-gray-300 overflow-hidden shrink-0">
                   {detail?.brandImageUrl && (
                     <img
