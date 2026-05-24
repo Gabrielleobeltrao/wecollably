@@ -273,6 +273,7 @@ export type ListBrandsParams = {
   tags?: string[]
   email?: string
   page?: number
+  limit?: number
   tagsMode?: "any" | "all"
 }
 
@@ -305,6 +306,7 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
     tags: params.tags ?? [],
     email: params.email,
     page: params.page ?? 1,
+    limit: params.limit,
     tagsMode: params.tagsMode,
   })
 

@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from "react"
+import { SlidersHorizontal, X, LayoutGrid, List, Mail } from "lucide-react"
 import BrandsFilter from "../components/BrandsFilter"
 import Search from "../components/Search"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
-import { listBrands, type Brand, type ListBrandsResponse } from "../lib/api"
+import Portal from "../components/Portal"
+import { listBrands, toPublicUrl, type Brand, type ListBrandsResponse } from "../lib/api"
+
+type ViewMode = "grid" | "list"
+const PER_PAGE_OPTIONS = [12, 24, 48]
+const LS_VIEW = "brandsView"
+const LS_PER_PAGE = "brandsPerPage"
 
 // simple debounce for search input
 function useDebounced<T>(value: T, delay = 300): T {
@@ -32,6 +39,20 @@ export default function Brands() {
   const [selectedBrand, setSelectedBrand] = useState<Brand | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+
+  // --- view & per-page preferences (persisted no localStorage) ---
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const saved = localStorage.getItem(LS_VIEW)
+    return saved === "list" ? "list" : "grid"
+  })
+  const [perPage, setPerPage] = useState<number>(() => {
+    const saved = Number(localStorage.getItem(LS_PER_PAGE))
+    return PER_PAGE_OPTIONS.includes(saved) ? saved : 12
+  })
+  useEffect(() => { localStorage.setItem(LS_VIEW, viewMode) }, [viewMode])
+  useEffect(() => { localStorage.setItem(LS_PER_PAGE, String(perPage)) }, [perPage])
+  useEffect(() => { setPage(1) }, [perPage])
 
   // Popup handlers
   function handleReadMore(brand: Brand) {
@@ -76,6 +97,7 @@ export default function Brands() {
           q: debouncedQ,
           tags: selectedTags,
           page,
+          limit: perPage,
         })
         if (!alive) return
         setRows(resp.data)
@@ -85,7 +107,7 @@ export default function Brands() {
       }
     })()
     return () => { alive = false }
-  }, [debouncedQ, selectedTags, page])
+  }, [debouncedQ, selectedTags, page, perPage])
 
   // scroll reference
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -117,62 +139,213 @@ export default function Brands() {
   if (err) return <p className="p-6 text-red-500">{err}</p>
 
   return (
-    <main className="flex h-full">
-      {/* POPUP */}
+    <main className="flex flex-col h-full">
+      {/* POPUP detalhes/contact da brand */}
       <BrandPopup
         brand={selectedBrand}
         detailsOpen={detailsOpen}
         contactOpen={contactOpen}
         onCloseDetails={closeDetails}
         onCloseContact={closeContact}
-        onOpenContact={() => {
-          // Aberto a partir do botão DENTRO de details — preserva detailsOpen=true
-          // pra que o back arrow do contact view consiga voltar
-          setContactOpen(true)
-        }}
+        onOpenContact={() => setContactOpen(true)}
         onDismissAll={closeAll}
       />
 
-      {/* LEFT COLUMN: tag filters */}
-      <section className="w-1/5 mr-0 mt-10 flex-col min-h-0 min-w-40 gap-[30px] hidden md:flex">
-        <h1 className="text-lg font-bold text-[#2f2b54]">Brands</h1>
-        <BrandsFilter
-          q={debouncedQ}
-          selectedTags={selectedTags}
-          onToggleTag={(tag) =>
-            setSelectedTags(prev =>
-              prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]
-            )
-          }
-          onClear={() => setSelectedTags([])}
-        />
-      </section>
-
-      <div className="bg-[#e6e8ec] h-full w-[6px] mx-10 hidden md:flex"></div>
+      {/* MODAL de filtros */}
+      {filtersOpen && (
+        <Portal>
+          <div
+            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setFiltersOpen(false)}
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              className="relative flex flex-col w-full max-w-md max-h-[80vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+            >
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
+                <div className="flex items-center gap-2">
+                  <SlidersHorizontal size={18} className="text-[#2f2b54]" />
+                  <h2 className="text-base font-bold text-[#2f2b54]">Filters</h2>
+                  {selectedTags.length > 0 && (
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-[#2f2b54] text-white font-bold">
+                      {selectedTags.length}
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={() => setFiltersOpen(false)}
+                  className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+                <BrandsFilter
+                  q={debouncedQ}
+                  selectedTags={selectedTags}
+                  onToggleTag={(tag) =>
+                    setSelectedTags(prev =>
+                      prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]
+                    )
+                  }
+                  onClear={() => setSelectedTags([])}
+                />
+              </div>
+              <div className="border-t border-[#e6e8ec] px-5 py-3 flex justify-end gap-2">
+                {selectedTags.length > 0 && (
+                  <button
+                    onClick={() => setSelectedTags([])}
+                    className="px-4 py-2 text-sm font-semibold text-[#64748b] hover:text-[#2f2b54] transition"
+                  >
+                    Clear all
+                  </button>
+                )}
+                <button
+                  onClick={() => setFiltersOpen(false)}
+                  className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full px-5 py-2 text-sm font-bold hover:opacity-90 transition"
+                >
+                  Apply
+                </button>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      )}
 
       {/* CONTENT */}
-      <section 
-        className="flex flex-col w-full h-full mr-4 lg:mr-10 overflow-y-auto"
+      <section
+        className="flex flex-col w-full h-full px-4 lg:px-10 overflow-y-auto"
         ref={scrollRef}
       >
-        <h1 className="text-lg font-bold mt-10 mb-5 flex md:hidden">Brands</h1>
+        {/* Header: Brands + search + filters */}
+        <div className="mt-10 flex flex-col gap-4">
+          <h1 className="text-lg font-bold text-[#2f2b54]">Brands</h1>
 
-        {/* search bar */}
-        <div className="mt-0 md:mt-10 items-center flex flex-wrap gap-3">
-          <Search value={q} onChange={setQ} />
+          {/* Mobile: search em uma linha + controls embaixo; desktop: tudo na mesma */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="flex-1 min-w-0">
+              <Search value={q} onChange={setQ} />
+            </div>
+
+            <div className="flex items-center gap-2 sm:gap-3">
+              {/* Per-page selector */}
+              <div className="shrink-0 relative flex-1 sm:flex-none">
+                <select
+                  value={perPage}
+                  onChange={(e) => setPerPage(Number(e.target.value))}
+                  className="appearance-none w-full h-[40px] pl-4 pr-9 rounded-2xl border-2 border-[#e6e8ec] bg-white text-[#2f2b54] text-sm font-bold cursor-pointer hover:border-[#2f2b54]/40 transition focus:outline-none"
+                  aria-label="Brands per page"
+                >
+                  {PER_PAGE_OPTIONS.map(n => (
+                    <option key={n} value={n}>{n} / page</option>
+                  ))}
+                </select>
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b] text-xs">▾</span>
+              </div>
+
+              {/* View toggle */}
+              <div className="shrink-0 inline-flex h-[40px] rounded-2xl border-2 border-[#e6e8ec] bg-white overflow-hidden">
+                <button
+                  onClick={() => setViewMode("grid")}
+                  aria-label="Grid view"
+                  aria-pressed={viewMode === "grid"}
+                  className={`px-3 flex items-center transition ${
+                    viewMode === "grid"
+                      ? "bg-[#2f2b54] text-white"
+                      : "text-[#64748b] hover:text-[#2f2b54] hover:bg-[#f0f2f6]"
+                  }`}
+                >
+                  <LayoutGrid size={16} />
+                </button>
+                <button
+                  onClick={() => setViewMode("list")}
+                  aria-label="List view"
+                  aria-pressed={viewMode === "list"}
+                  className={`px-3 flex items-center transition border-l-2 border-[#e6e8ec] ${
+                    viewMode === "list"
+                      ? "bg-[#2f2b54] text-white"
+                      : "text-[#64748b] hover:text-[#2f2b54] hover:bg-[#f0f2f6]"
+                  }`}
+                >
+                  <List size={16} />
+                </button>
+              </div>
+
+              {/* Filters: mobile = só ícone, desktop = ícone + texto */}
+              <button
+                onClick={() => setFiltersOpen(true)}
+                aria-label="Filters"
+                className="shrink-0 flex items-center justify-center gap-2 h-[40px] w-[40px] sm:w-auto sm:px-4 rounded-2xl border-2 border-[#e6e8ec] bg-white text-[#2f2b54] text-sm font-bold hover:border-[#2f2b54]/40 transition relative"
+              >
+                <SlidersHorizontal size={16} />
+                <span className="hidden sm:inline">Filters</span>
+                {selectedTags.length > 0 && (
+                  <span className="absolute -top-1 -right-1 sm:static text-[10px] sm:text-xs min-w-[18px] h-[18px] sm:h-auto px-1 sm:px-2 sm:py-0.5 rounded-full bg-[#2f2b54] text-white font-bold flex items-center justify-center">
+                    {selectedTags.length}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
 
-        {/* GRID */}
-        <div className="grid gap-10 grid-cols-1 lg:grid-cols-2 mt-10">
-          {rows.map(b => (
-            <BrandPreview
-              key={b._id}
-              brand={b}
-              onReadMore={() => handleReadMore(b)}
-              onContact={() => handleContact(b)}
-            />
-          ))}
-        </div>
+        {/* GRID — 3 colunas no desktop */}
+        {viewMode === "grid" ? (
+          <div className="grid gap-6 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 mt-8">
+            {rows.map(b => (
+              <BrandPreview
+                key={b._id}
+                brand={b}
+                onReadMore={() => handleReadMore(b)}
+                onContact={() => handleContact(b)}
+              />
+            ))}
+          </div>
+        ) : (
+          /* LIST — uma linha por brand */
+          <div className="flex flex-col gap-2 mt-8">
+            {rows.map(b => {
+              const tags = Array.isArray(b.tags) ? b.tags.filter(t => t && t.trim()) : []
+              return (
+                <div
+                  key={b._id}
+                  onClick={() => handleReadMore(b)}
+                  className="group flex items-center gap-4 px-4 py-3 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:bg-[#f8f9fb] transition cursor-pointer"
+                >
+                  {/* Avatar */}
+                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center shrink-0 overflow-hidden">
+                    {b.imageUrl ? (
+                      <img src={toPublicUrl(b.imageUrl)} alt={b.name} loading="lazy" className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="text-white text-base font-bold">{b.name.charAt(0)}</span>
+                    )}
+                  </div>
+
+                  {/* Name + tags */}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</span>
+                      {tags.slice(0, 2).map(t => (
+                        <span key={t} className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f0f2f6] text-[#64748b]">{t}</span>
+                      ))}
+                    </div>
+                    <p className="text-xs text-[#64748b] truncate mt-0.5">{b.description}</p>
+                  </div>
+
+                  {/* Contact CTA */}
+                  <button
+                    onClick={(e) => { e.stopPropagation(); handleContact(b) }}
+                    className="shrink-0 flex items-center gap-1.5 px-3 h-[32px] rounded-full text-xs font-bold text-white bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] hover:opacity-90 transition-opacity"
+                  >
+                    <Mail size={12} />
+                    Contact
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
 
         {/* pagination */}
         <div className="flex flex-wrap justify-center items-center gap-2 mt-6 mb-10">
