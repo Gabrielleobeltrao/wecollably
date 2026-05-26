@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles } from "lucide-react"
 import InputText from "./InputText"
 import SimpleEmailEditor from "./SimpleEmailEditor"
-import { sendBrandEmails, toPublicUrl } from "../lib/api"
+import { sendBrandEmails, toPublicUrl, fetchManualCooldown, type ManualCooldownStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Portal from "./Portal"
 import Toast from "./Toast"
+import CountdownPill from "./CountdownPill"
 
 type Template = {
   id: string
@@ -70,6 +71,36 @@ export default function BrandPopup({
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [user, setUser] = useState<{ plan: "free" | "pro"; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
+
+  // Anti-spam: cooldown por email (map para lookup rápido)
+  const [cooldownMap, setCooldownMap] = useState<Map<string, ManualCooldownStatus>>(new Map())
+  function isBlocked(email: string) {
+    const s = cooldownMap.get(email.toLowerCase())
+    return !!s && !s.allowed
+  }
+  function cooldownOf(email: string) {
+    return cooldownMap.get(email.toLowerCase())
+  }
+
+  // Fetch cooldown sempre que o painel de contato abrir (ou trocar de brand)
+  useEffect(() => {
+    if (!contactOpen) return
+    const emails = options.map(o => o.email)
+    if (emails.length === 0) return
+    let alive = true
+    fetchManualCooldown(emails).then(arr => {
+      if (!alive) return
+      const m = new Map<string, ManualCooldownStatus>()
+      for (const s of arr) m.set(s.email.toLowerCase(), s)
+      setCooldownMap(m)
+      // Remove dos selecionados qualquer email agora bloqueado
+      setSelectedEmails(prev => prev.filter(e => {
+        const st = m.get(e.toLowerCase())
+        return !st || st.allowed
+      }))
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [contactOpen, options])
 
   useEffect(() => {
     const raw = localStorage.getItem("user")
@@ -181,17 +212,51 @@ export default function BrandPopup({
         template: { title, body },
       })
   
+      // Atualiza cooldownMap com os bloqueados retornados (UI mostra timer)
+      const cooldownFails = resp.failed.filter(f => f.error === "manual_cooldown" && f.nextAllowedAt)
+      if (cooldownFails.length > 0) {
+        setCooldownMap(m => {
+          const n = new Map(m)
+          for (const f of cooldownFails) {
+            n.set(f.email.toLowerCase(), {
+              email: f.email.toLowerCase(),
+              allowed: false,
+              lastSentAt: null,
+              lastReplyAt: null,
+              nextAllowedAt: f.nextAllowedAt!,
+              remainingMs: f.remainingMs || 0,
+              cooldownHours: f.cooldownHours || 24,
+            })
+          }
+          return n
+        })
+        setSelectedEmails(prev => prev.filter(e => !cooldownFails.some(f => f.email.toLowerCase() === e.toLowerCase())))
+      }
+
       if (resp.failed.length === 0) {
         setToast({
           type: "success",
           message: `${resp.sent} ${resp.sent === 1 ? "email sent" : "emails sent"} successfully.`,
         })
+        // Refresh cooldown pra refletir os recém-enviados
+        const sentEmails = unique.filter(e => !cooldownFails.some(f => f.email.toLowerCase() === e.toLowerCase()))
+        if (sentEmails.length > 0) {
+          fetchManualCooldown(options.map(o => o.email)).then(arr => {
+            const m = new Map<string, ManualCooldownStatus>()
+            for (const s of arr) m.set(s.email.toLowerCase(), s)
+            setCooldownMap(m)
+          }).catch(() => {})
+        }
       } else {
-        const lines = resp.failed.slice(0, 3).map((f) => `${f.email}: ${f.error}`)
-        const tail = resp.failed.length > 3 ? " ..." : ""
+        const cooldownCount = cooldownFails.length
+        const others = resp.failed.filter(f => f.error !== "manual_cooldown")
+        const parts: string[] = []
+        if (resp.sent > 0) parts.push(`Sent: ${resp.sent}`)
+        if (cooldownCount > 0) parts.push(`${cooldownCount} blocked by cooldown`)
+        if (others.length > 0) parts.push(`Errors: ${others.slice(0, 2).map(f => `${f.email}: ${f.error}`).join(" | ")}`)
         setToast({
-          type: "error",
-          message: `Sent: ${resp.sent}. Failures: ${resp.failed.length}. ${lines.join(" | ")}${tail}`,
+          type: cooldownCount === resp.failed.length && resp.sent === 0 ? "info" : "error",
+          message: parts.join(" · "),
         })
       }
     } catch (e: any) {
@@ -339,14 +404,22 @@ export default function BrandPopup({
                   <div className="flex flex-wrap gap-2">
                     {options.map(opt => {
                       const active = selectedEmails.includes(opt.email)
+                      const blocked = isBlocked(opt.email)
+                      const cool = cooldownOf(opt.email)
                       return (
                         <button
                           key={opt.email}
-                          onClick={() => toggleSelectionGuarded(opt.email, opt.pro)}
+                          onClick={() => !blocked && toggleSelectionGuarded(opt.email, opt.pro)}
+                          disabled={blocked}
+                          title={blocked && cool?.nextAllowedAt
+                            ? `Last sent ${new Date(cool.lastSentAt!).toLocaleString()} — wait ${cool.cooldownHours}h between manual sends`
+                            : undefined}
                           className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-semibold border-2 transition
-                            ${active
-                              ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white border-[#2f2b54]"
-                              : "bg-white text-[#2f2b54] border-[#e6e8ec] hover:border-[#2f2b54]/40"}`}
+                            ${blocked
+                              ? "bg-[#f8f9fb] text-[#98a2b3] border-[#e6e8ec] cursor-not-allowed"
+                              : active
+                                ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white border-[#2f2b54]"
+                                : "bg-white text-[#2f2b54] border-[#e6e8ec] hover:border-[#2f2b54]/40"}`}
                         >
                           {opt.pro && (
                             <span className={`text-[10px] font-bold rounded px-1.5 py-0.5 ${active ? "bg-white/25" : "gradient-brand text-white"}`}>
@@ -354,6 +427,16 @@ export default function BrandPopup({
                             </span>
                           )}
                           {maskEmail(opt.email)}
+                          {blocked && cool?.nextAllowedAt && (
+                            <CountdownPill
+                              targetISO={cool.nextAllowedAt}
+                              onExpire={() => setCooldownMap(m => {
+                                const n = new Map(m)
+                                n.delete(opt.email.toLowerCase())
+                                return n
+                              })}
+                            />
+                          )}
                         </button>
                       )
                     })}

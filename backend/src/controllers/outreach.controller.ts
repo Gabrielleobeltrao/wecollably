@@ -10,6 +10,7 @@ import {
 } from "../services/outreach.js"
 import { User, PLAN_LIMITS } from "../models/user.js"
 import { Brand } from "../models/brand.js"
+import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
 
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -22,6 +23,19 @@ export async function sendOutreachHandler(req: Request, res: Response) {
   const { brandId, brandEmail, subject, html, text } = req.body || {}
   if (!brandId || !brandEmail || !subject || !html) {
     return res.status(400).json({ error: "missing_fields", required: ["brandId", "brandEmail", "subject", "html"] })
+  }
+
+  // Anti-spam: bloqueia reenvio dentro da janela de cooldown
+  const cool = await checkCooldown(userId, String(brandEmail))
+  if (!cool.allowed) {
+    return res.status(429).json({
+      error: "manual_cooldown",
+      email: cool.email,
+      lastSentAt: cool.lastSentAt,
+      nextAllowedAt: cool.nextAllowedAt,
+      remainingMs: cool.remainingMs,
+      cooldownHours: cool.cooldownHours,
+    })
   }
 
   try {
@@ -108,15 +122,35 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
 
   const BASE = process.env.PUBLIC_API_BASE_URL || "http://localhost:3000"
 
+  // Anti-spam: lookup cooldown pra todos os targets antes do loop
+  const cooldowns = await getCooldownFor(userId, targets)
+  const blockedMap = new Map<string, typeof cooldowns[number]>()
+  for (const c of cooldowns) if (!c.allowed) blockedMap.set(c.email, c)
+
   // ===== Per-email send loop =====
   // Em vez de chamar startOutreachBatch direto (que não conhece placeholders),
   // expandimos aqui e disparamos startOutreach individualmente.
-  const result = { sent: 0, failed: [] as Array<{ email: string; error: string }>, conversationIds: [] as string[] }
+  const result = {
+    sent: 0,
+    failed: [] as Array<{ email: string; error: string; nextAllowedAt?: Date; remainingMs?: number; cooldownHours?: number }>,
+    conversationIds: [] as string[],
+  }
   const seen = new Set<string>()
 
   for (const to of targets) {
     if (seen.has(to)) continue
     seen.add(to)
+    const blocked = blockedMap.get(to)
+    if (blocked) {
+      result.failed.push({
+        email: to,
+        error: "manual_cooldown",
+        nextAllowedAt: blocked.nextAllowedAt || undefined,
+        remainingMs: blocked.remainingMs,
+        cooldownHours: blocked.cooldownHours,
+      })
+      continue
+    }
     const info = infoByEmail.get(to)
     const firstName = info?.firstname || inferFirstNameFromEmail(to)
     const renderedSubject = fillPlaceholders(String(subject), { firstName, companyName: brand.name })
@@ -160,6 +194,20 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   } catch {}
 
   return res.json({ ok: true, ...result, ...(freshUser ? { user: freshUser } : {}) })
+}
+
+/**
+ * GET /outreach/cooldown?emails=a@x.com,b@y.com
+ * Retorna status de cooldown anti-spam pra cada email (envio manual).
+ */
+export async function getCooldownHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  const raw = String(req.query.emails || "").trim()
+  if (!raw) return res.json({ data: [] })
+  const emails = raw.split(",").map(s => s.trim()).filter(Boolean).slice(0, 200)
+  const data = await getCooldownFor(userId, emails)
+  return res.json({ data })
 }
 
 // Keep import for backward-compatible export (used externally if any)
