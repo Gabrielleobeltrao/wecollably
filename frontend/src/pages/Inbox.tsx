@@ -1,19 +1,39 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon } from "lucide-react"
 import {
   listConversations,
   getConversation,
   markConversationRead,
   archiveConversation,
   replyToConversation,
+  pauseFollowup,
+  resumeFollowup,
+  fetchManualCooldown,
   toPublicUrl,
   type ConversationListItem,
   type ConversationDetail,
   type ThreadMessage,
+  type ManualCooldownStatus,
 } from "../lib/api"
+import CountdownPill from "../components/CountdownPill"
 
 type Tab = "open" | "archived"
+type FilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup"
+
+type Bucket = "replied" | "awaiting" | "followup" | "cold"
+const BUCKET_LABEL: Record<Bucket, string> = {
+  replied:   "Brand replied · your turn",
+  awaiting:  "Awaiting brand reply",
+  followup:  "Follow-up in progress",
+  cold:      "No activity",
+}
+function bucketFor(it: ConversationListItem): Bucket {
+  if (it.lastDirection === "inbound") return "replied"
+  if (it.nextFollowupAt) return "followup"
+  if (it.lastDirection === "outbound") return "awaiting"
+  return "cold"
+}
 
 function formatRelative(iso: string): string {
   const d = new Date(iso).getTime()
@@ -41,6 +61,80 @@ function formatRelativeFuture(iso: string): string {
   return new Date(iso).toLocaleDateString()
 }
 
+function ConversationRow({
+  it, active, onClick, bucket,
+}: {
+  it: ConversationListItem
+  active: boolean
+  onClick: () => void
+  bucket: Bucket
+}) {
+  const accent =
+    bucket === "replied" ? "border-l-emerald-400"
+    : bucket === "followup" ? "border-l-[#6f6aa1]"
+    : bucket === "awaiting" ? "border-l-[#e6e8ec]"
+    : "border-l-transparent"
+  return (
+    <button
+      onClick={onClick}
+      className={`w-full text-left pl-3 pr-4 py-3 border-b border-[#e6e8ec] border-l-2 ${accent} hover:bg-[#f0f2f6] transition ${
+        active ? "bg-[#f0f2f6]" : ""
+      }`}
+    >
+      <div className="flex items-center gap-3">
+        <div className="w-9 h-9 rounded-full bg-gray-300 overflow-hidden shrink-0 relative">
+          {it.brandImageUrl && (
+            <img src={toPublicUrl(it.brandImageUrl)} alt={it.brandName} className="w-full h-full object-cover" />
+          )}
+          {it.unreadCount > 0 && (
+            <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#2f2b54] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+              {it.unreadCount}
+            </span>
+          )}
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className={`text-sm truncate ${it.unreadCount > 0 ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
+              {it.brandName}
+            </span>
+            <span className="text-[11px] text-[#98a2b3] shrink-0">{formatRelative(it.lastMessageAt)}</span>
+          </div>
+          <div className="text-xs text-[#64748b] truncate mt-0.5">
+            {it.lastDirection === "outbound" ? "You: " : ""}
+            {it.lastPreview || it.subject}
+          </div>
+          {/* Tag chips: brand replied / FU progress */}
+          <div className="flex items-center gap-1.5 mt-1">
+            {bucket === "replied" && (
+              <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-emerald-50 text-emerald-600 uppercase tracking-wider">Reply</span>
+            )}
+            {it.followupMax > 0 && it.nextFollowupAt && (
+              <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#6f6aa1] uppercase tracking-wider inline-flex items-center gap-1">
+                <Repeat size={9} /> FU {it.followupIndex + 1}/{it.followupMax}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </button>
+  )
+}
+
+function formatStopReason(reason: string): string {
+  switch (reason) {
+    case "conversation_replied":  return "Follow-ups stopped — brand replied"
+    case "conversation_archived": return "Follow-ups stopped — archived"
+    case "conversation_closed":   return "Follow-ups stopped — closed"
+    case "max_followups_reached": return "Follow-up sequence complete"
+    case "monthly_followup_limit_reached": return "Follow-ups stopped — monthly limit reached"
+    case "monthly_email_limit_reached":    return "Follow-ups stopped — email quota reached"
+    case "paused_by_user":        return "Follow-ups paused by you"
+    case "disabled_by_user":      return "Follow-ups disabled in settings"
+    case "no_previous_outbound":  return "Follow-ups stopped — no prior message"
+    default:                      return `Follow-ups stopped (${reason})`
+  }
+}
+
 export default function Inbox() {
   const [searchParams, setSearchParams] = useSearchParams()
   const initialConv = searchParams.get("conv")
@@ -49,11 +143,14 @@ export default function Inbox() {
   const [items, setItems] = useState<ConversationListItem[]>([])
   const [loadingList, setLoadingList] = useState(false)
   const [listErr, setListErr] = useState<string | null>(null)
+  const [query, setQuery] = useState("")
+  const [filter, setFilter] = useState<FilterKey>("all")
 
   // Pré-seleciona a conversa via ?conv=... (vindo da home)
   const [activeId, setActiveId] = useState<string | null>(initialConv)
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   const [messages, setMessages] = useState<ThreadMessage[]>([])
+  const [cooldown, setCooldown] = useState<ManualCooldownStatus | null>(null)
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [detailErr, setDetailErr] = useState<string | null>(null)
 
@@ -105,6 +202,7 @@ export default function Inbox() {
     if (!activeId) {
       setDetail(null)
       setMessages([])
+      setCooldown(null)
       return
     }
     let alive = true
@@ -122,6 +220,16 @@ export default function Inbox() {
           // otimisticamente zera no list
           setItems(prev => prev.map(it => it.id === activeId ? { ...it, unreadCount: 0 } : it))
         }
+        // Cooldown anti-spam (envio manual) — só faz sentido se a última mensagem foi outbound.
+        // Se a brand respondeu por último, a conversa está engajada → não bloqueia.
+        const last = data.messages[data.messages.length - 1]
+        if (data.conversation.brandEmail && last?.direction === "outbound") {
+          fetchManualCooldown([data.conversation.brandEmail])
+            .then(arr => { if (alive) setCooldown(arr[0] || null) })
+            .catch(() => {})
+        } else {
+          if (alive) setCooldown(null)
+        }
       } catch (e: any) {
         if (alive) setDetailErr(e?.message || "Failed to load")
       } finally {
@@ -136,6 +244,33 @@ export default function Inbox() {
     threadEndRef.current?.scrollIntoView({ block: "end" })
   }, [messages.length])
 
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return items.filter(it => {
+      if (q) {
+        const hay = `${it.brandName} ${it.subject} ${it.lastPreview}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      if (filter === "awaiting_you")   return bucketFor(it) === "replied"
+      if (filter === "awaiting_brand") return bucketFor(it) === "awaiting"
+      if (filter === "followup")       return bucketFor(it) === "followup"
+      return true
+    })
+  }, [items, query, filter])
+
+  const grouped = useMemo(() => {
+    const buckets: Record<Bucket, ConversationListItem[]> = { replied: [], awaiting: [], followup: [], cold: [] }
+    for (const it of filtered) buckets[bucketFor(it)].push(it)
+    return buckets
+  }, [filtered])
+
+  const filterCounts = useMemo(() => ({
+    all:            items.length,
+    awaiting_you:   items.filter(i => bucketFor(i) === "replied").length,
+    awaiting_brand: items.filter(i => bucketFor(i) === "awaiting").length,
+    followup:       items.filter(i => bucketFor(i) === "followup").length,
+  }), [items])
+
   const totalUnread = useMemo(
     () => items.reduce((acc, it) => acc + (it.unreadCount || 0), 0),
     [items],
@@ -143,6 +278,10 @@ export default function Inbox() {
 
   async function handleSend() {
     if (!activeId || !replyText.trim() || sending) return
+    if (cooldown && !cooldown.allowed) {
+      setSendErr("Cooldown active — wait for the timer to finish before sending again.")
+      return
+    }
     setSending(true)
     setSendErr(null)
     try {
@@ -163,10 +302,48 @@ export default function Inbox() {
         updated.sort((a, b) => +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt))
         return updated
       })
+      // Refresh cooldown — acabou de enviar, vai estar bloqueado
+      if (data.conversation.brandEmail) {
+        fetchManualCooldown([data.conversation.brandEmail])
+          .then(arr => setCooldown(arr[0] || null))
+          .catch(() => {})
+      }
     } catch (e: any) {
-      setSendErr(e?.message || "Failed to send")
+      // Backend devolve 429 com nextAllowedAt quando cooldown ativo
+      const msg = String(e?.message || "")
+      if (msg.includes("manual_cooldown") || msg.includes("429")) {
+        setSendErr("You already sent to this contact recently. Wait for the timer to finish.")
+        // refresh cooldown status
+        if (detail?.brandEmail) {
+          fetchManualCooldown([detail.brandEmail])
+            .then(arr => setCooldown(arr[0] || null))
+            .catch(() => {})
+        }
+      } else {
+        setSendErr(msg || "Failed to send")
+      }
     } finally {
       setSending(false)
+    }
+  }
+
+  async function handlePauseFollowup() {
+    if (!activeId) return
+    try {
+      await pauseFollowup(activeId)
+      setDetail(d => d ? { ...d, nextFollowupAt: null, stopReason: "paused_by_user" } : d)
+    } catch (e: any) {
+      setSendErr(e?.message || "Failed to pause follow-ups")
+    }
+  }
+
+  async function handleResumeFollowup() {
+    if (!activeId) return
+    try {
+      const r = await resumeFollowup(activeId)
+      setDetail(d => d ? { ...d, nextFollowupAt: r.nextFollowupAt, stopReason: null } : d)
+    } catch (e: any) {
+      setSendErr(e?.message || "Failed to resume follow-ups")
     }
   }
 
@@ -211,56 +388,79 @@ export default function Inbox() {
           ))}
         </div>
 
+        {/* Search */}
+        <div className="px-3 pt-3">
+          <div className="relative">
+            <SearchIcon size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search brand or text…"
+              className="w-full h-9 pl-8 pr-3 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] text-xs text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:bg-white focus:border-[#2f2b54]/40"
+            />
+          </div>
+        </div>
+
+        {/* Filter pills (only on Active tab) */}
+        {tab === "open" && (
+          <div className="flex items-center gap-1 px-3 py-2 overflow-x-auto">
+            {([
+              { k: "all",            label: "All" },
+              { k: "awaiting_you",   label: "Your turn" },
+              { k: "awaiting_brand", label: "Awaiting" },
+              { k: "followup",       label: "Follow-up" },
+            ] as Array<{ k: FilterKey; label: string }>).map(({ k, label }) => (
+              <button
+                key={k}
+                onClick={() => setFilter(k)}
+                className={`text-[11px] font-bold px-2.5 h-7 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 transition ${
+                  filter === k
+                    ? "bg-[#2f2b54] text-white"
+                    : "text-[#64748b] hover:bg-[#f0f2f6]"
+                }`}
+              >
+                {label}
+                <span className={`text-[10px] tabular-nums ${filter === k ? "text-white/70" : "text-[#98a2b3]"}`}>
+                  {filterCounts[k]}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto">
           {loadingList && <p className="text-sm text-[#64748b] p-4">Loading…</p>}
           {listErr && <p className="text-sm text-red-600 p-4">{listErr}</p>}
-          {!loadingList && !listErr && items.length === 0 && (
-            <p className="text-sm text-[#64748b] p-4">
-              {tab === "archived" ? "No archived conversations." : "No conversations yet."}
-            </p>
+          {!loadingList && !listErr && filtered.length === 0 && (
+            <div className="flex flex-col items-center gap-2 p-8 text-center">
+              <InboxIcon size={28} className="text-[#98a2b3]" />
+              <p className="text-sm text-[#64748b]">
+                {tab === "archived" ? "No archived conversations."
+                  : query || filter !== "all" ? "No matches for the current filter."
+                  : "No conversations yet."}
+              </p>
+            </div>
           )}
 
-          {items.map(it => {
-            const active = it.id === activeId
-            return (
-              <button
-                key={it.id}
-                onClick={() => setActiveId(it.id)}
-                className={`w-full text-left px-4 py-3 border-b border-[#e6e8ec] hover:bg-[#f0f2f6] transition ${
-                  active ? "bg-[#f0f2f6]" : ""
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-full bg-gray-300 overflow-hidden shrink-0">
-                    {it.brandImageUrl && (
-                      <img
-                        src={toPublicUrl(it.brandImageUrl)}
-                        alt={it.brandName}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
+          {tab === "open" ? (
+            // Agrupado em buckets (ordem importa — replied primeiro pra puxar atenção)
+            (["replied", "awaiting", "followup", "cold"] as Bucket[]).map(b => {
+              const list = grouped[b]
+              if (list.length === 0) return null
+              return (
+                <div key={b}>
+                  <div className="sticky top-0 z-10 bg-[#f8f9fb] px-4 py-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] border-b border-[#e6e8ec] flex items-center justify-between">
+                    <span>{BUCKET_LABEL[b]}</span>
+                    <span className="tabular-nums">{list.length}</span>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-sm truncate ${it.unreadCount > 0 ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
-                        {it.brandName}
-                      </span>
-                      <span className="text-xs text-[#64748b] shrink-0">
-                        {formatRelative(it.lastMessageAt)}
-                      </span>
-                    </div>
-                    <div className="text-xs text-[#64748b] truncate mt-0.5">
-                      {it.lastDirection === "outbound" ? "You: " : ""}
-                      {it.lastPreview || it.subject}
-                    </div>
-                  </div>
-                  {it.unreadCount > 0 && (
-                    <span className="w-2 h-2 rounded-full bg-[#2f2b54] shrink-0" />
-                  )}
+                  {list.map(it => <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} />)}
                 </div>
-              </button>
-            )
-          })}
+              )
+            })
+          ) : (
+            // Archived: lista simples sem buckets
+            filtered.map(it => <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} />)
+          )}
         </div>
       </section>
 
@@ -309,8 +509,8 @@ export default function Inbox() {
                             #{detail.followupIndex + 1} of {detail.followupMax}
                           </span>
                         </span>
-                      ) : detail.status === "replied" ? (
-                        <span className="text-[#98a2b3]">Follow-ups stopped (replied)</span>
+                      ) : detail.stopReason ? (
+                        <span className="text-[#98a2b3]">{formatStopReason(detail.stopReason)}</span>
                       ) : detail.followupIndex >= detail.followupMax ? (
                         <span className="text-[#98a2b3]">
                           Follow-up sequence complete ({detail.followupIndex}/{detail.followupMax})
@@ -320,14 +520,35 @@ export default function Inbox() {
                   )}
                 </div>
               </div>
-              <button
-                onClick={() => handleArchive(detail?.status !== "archived")}
-                className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#f0f2f6] transition"
-                title={detail?.status === "archived" ? "Unarchive" : "Archive"}
-              >
-                {detail?.status === "archived" ? <RotateCcw size={16} /> : <Archive size={16} />}
-                {detail?.status === "archived" ? "Unarchive" : "Archive"}
-              </button>
+              <div className="flex items-center gap-2">
+                {detail && (
+                  detail.nextFollowupAt ? (
+                    <button
+                      onClick={handlePauseFollowup}
+                      className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#f0f2f6] transition"
+                      title="Pause follow-up sequence for this conversation"
+                    >
+                      <Repeat size={16} /> Pause FU
+                    </button>
+                  ) : detail.stopReason === "paused_by_user" && detail.status === "open" && detail.followupIndex < detail.followupMax ? (
+                    <button
+                      onClick={handleResumeFollowup}
+                      className="text-sm text-[#6f6aa1] hover:text-[#2f2b54] flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#f0f2f6] transition"
+                      title="Resume follow-up sequence"
+                    >
+                      <Repeat size={16} /> Resume FU
+                    </button>
+                  ) : null
+                )}
+                <button
+                  onClick={() => handleArchive(detail?.status !== "archived")}
+                  className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#f0f2f6] transition"
+                  title={detail?.status === "archived" ? "Unarchive" : "Archive"}
+                >
+                  {detail?.status === "archived" ? <RotateCcw size={16} /> : <Archive size={16} />}
+                  {detail?.status === "archived" ? "Unarchive" : "Archive"}
+                </button>
+              </div>
             </div>
 
             {/* Thread */}
@@ -399,13 +620,24 @@ export default function Inbox() {
             {/* Composer */}
             <div className="border-t border-[#e6e8ec] px-6 py-4">
               {sendErr && <p className="text-sm text-red-600 mb-2">{sendErr}</p>}
+              {cooldown && !cooldown.allowed && cooldown.nextAllowedAt && (
+                <div className="mb-2 flex items-center gap-2 text-xs text-[#6f6aa1] bg-[#f0f2f6] border border-[#e6e8ec] rounded-xl px-3 py-2">
+                  <span className="font-bold text-[#2f2b54]">Anti-spam:</span>
+                  <span>waiting {cooldown.cooldownHours}h between sends to the same contact.</span>
+                  <CountdownPill
+                    targetISO={cooldown.nextAllowedAt}
+                    onExpire={() => setCooldown(c => c ? { ...c, allowed: true, remainingMs: 0 } : c)}
+                  />
+                </div>
+              )}
               <div className="flex items-end gap-2">
                 <textarea
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
                   rows={2}
-                  placeholder="Reply…"
-                  className="flex-1 resize-none rounded-2xl border border-[#e6e8ec] bg-white px-4 py-2 text-sm focus:outline-none"
+                  placeholder={cooldown && !cooldown.allowed ? "Cooldown active — wait for the timer to finish" : "Reply…"}
+                  disabled={!!(cooldown && !cooldown.allowed)}
+                  className="flex-1 resize-none rounded-2xl border border-[#e6e8ec] bg-white px-4 py-2 text-sm focus:outline-none disabled:bg-[#f8f9fb] disabled:text-[#98a2b3]"
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                       e.preventDefault()
@@ -415,7 +647,7 @@ export default function Inbox() {
                 />
                 <button
                   onClick={handleSend}
-                  disabled={!replyText.trim() || sending}
+                  disabled={!replyText.trim() || sending || !!(cooldown && !cooldown.allowed)}
                   className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-10 px-5 text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition hover:opacity-90"
                 >
                   <Send size={16} />

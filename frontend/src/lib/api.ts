@@ -759,7 +759,7 @@ export async function sendBrandEmails(payload: SendBrandEmailsPayload) {
   const result = await res.json() as {
     ok: boolean
     sent: number
-    failed: { email: string; error: string }[]
+    failed: { email: string; error: string; nextAllowedAt?: string; remainingMs?: number; cooldownHours?: number }[]
     conversationIds?: string[]
     user?: any
   }
@@ -780,6 +780,27 @@ export async function sendBrandEmails(payload: SendBrandEmailsPayload) {
   }
 
   return result
+}
+
+// ===== Manual-send cooldown (anti-spam) =====
+export type ManualCooldownStatus = {
+  email: string
+  allowed: boolean
+  lastSentAt: string | null
+  lastReplyAt: string | null
+  nextAllowedAt: string | null
+  remainingMs: number
+  cooldownHours: number
+}
+
+export async function fetchManualCooldown(emails: string[]): Promise<ManualCooldownStatus[]> {
+  const clean = [...new Set(emails.map(e => String(e || "").trim().toLowerCase()).filter(Boolean))]
+  if (clean.length === 0) return []
+  const qs = new URLSearchParams({ emails: clean.join(",") }).toString()
+  const res = await apiFetch(`${BASE_URL}/outreach/cooldown?${qs}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to fetch cooldown")
+  const data = await res.json().catch(() => ({ data: [] }))
+  return Array.isArray(data?.data) ? data.data : []
 }
 
 // ===== Billing (Stripe) =====
@@ -889,6 +910,9 @@ export type ConversationListItem = {
   lastMessageAt: string
   lastDirection: "outbound" | "inbound" | null
   lastPreview: string
+  followupIndex: number
+  followupMax: number
+  nextFollowupAt: string | null
 }
 
 export type ConversationDetail = {
@@ -897,6 +921,7 @@ export type ConversationDetail = {
   brandName: string
   brandImageUrl: string | null
   brandTags: string[]
+  brandEmail: string | null
   subject: string
   status: "open" | "replied" | "archived" | "closed"
   unreadCount: number
@@ -905,6 +930,7 @@ export type ConversationDetail = {
   followupMax: number
   followupDelayDays: number | null
   nextFollowupAt: string | null
+  stopReason: string | null
 }
 
 export type ThreadMessage = {
@@ -969,6 +995,26 @@ export async function archiveConversation(id: string, archived: boolean) {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to archive")
   return data as { ok: true; status: string }
+}
+
+export async function pauseFollowup(id: string) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/followup-pause`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to pause follow-ups")
+  return data as { ok: true }
+}
+
+export async function resumeFollowup(id: string) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/followup-resume`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to resume follow-ups")
+  return data as { ok: true; nextFollowupAt: string }
 }
 
 export async function replyToConversation(id: string, payload: { html: string; text?: string; subject?: string }) {
