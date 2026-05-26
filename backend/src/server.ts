@@ -1,5 +1,7 @@
-import dotenv from "dotenv"
-dotenv.config()
+// Side-effect import: carrega .env DURANTE a fase de import (antes de app.js
+// importar auth.ts que lê process.env.MONGO_URI). ESM hoista imports, então
+// `dotenv.config()` em body code não funciona aqui.
+import "dotenv/config"
 
 import app from "./app.js"
 import connectBD from "./bd.js"

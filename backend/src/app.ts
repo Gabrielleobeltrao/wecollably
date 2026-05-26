@@ -3,8 +3,9 @@ import helmet from "helmet"
 import cors, { CorsOptions } from "cors"
 import rateLimit from "express-rate-limit"
 import path from "path"
+import { toNodeHandler } from "better-auth/node"
 
-import authRoutes from "./routes/auth.route.js"
+import { auth } from "./lib/auth.js"
 import userRoutes from "./routes/user.route.js"
 import templateRoutes from "./routes/template.routes.js"
 import brandRoutes from "./routes/brand.routes.js"
@@ -13,6 +14,7 @@ import supportRoutes from "./routes/support.routes.js"
 import replyWebhookRoutes from "./routes/replyWebhook.routes.js"
 import outreachRoutes from "./routes/outreach.routes.js"
 import inboxRoutes from "./routes/inbox.routes.js"
+import adminRoutes from "./routes/admin.routes.js"
 
 const app = express()
 app.set("trust proxy", 1)
@@ -45,22 +47,23 @@ const corsOptions: CorsOptions = {
 
 app.use(cors(corsOptions))
 
+// Rate limit em /api/auth/* (defesa adicional ao limiter interno do BA).
+// Tem que vir ANTES do handler do BA pra interceptar antes dele processar.
+const authLimiter = rateLimit({ windowMs: 60_000, max: 30, skip: (req: Request) => req.method === "OPTIONS" })
+app.use("/api/auth", authLimiter)
+
+// ==== Better-Auth handler ====
+// IMPORTANTE: tem que ser montado ANTES do express.json() — ele parseia o body próprio.
+// Cobre /api/auth/sign-up, /sign-in, /sign-out, /reset-password, /verify-email etc.
+app.all("/api/auth/*splat", toNodeHandler(auth))
+
 // Stripe (raw body) ANTES do express.json()
 app.use(stripeRouter)
 
-// JSON parser (depois do Stripe)
+// JSON parser (depois do Stripe e do better-auth)
 app.use(express.json())
 
-// Rate limits
-const loginLimiter = rateLimit({ windowMs: 60_000, max: 10, skip: (req: Request) => req.method === "OPTIONS" })
-const forgotLimiter = rateLimit({ windowMs: 15 * 60_000, max: 20 })
-const resetLimiter = rateLimit({ windowMs: 15 * 60_000, max: 40 })
-app.use("/auth/login", loginLimiter)
-app.use("/auth/forgot", forgotLimiter)
-app.use("/auth/reset", resetLimiter)
-
 // Rotas
-app.use("/auth", authRoutes)
 app.use("/user", userRoutes)
 app.use("/templates", templateRoutes)
 app.use("/brands", brandRoutes)
@@ -68,6 +71,7 @@ app.use(supportRoutes)
 app.use(replyWebhookRoutes)
 app.use(outreachRoutes)
 app.use(inboxRoutes)
+app.use(adminRoutes)
 
 // 404
 app.use((_req: Request, res: Response) => res.status(404).json({ error: "Not found" }))
