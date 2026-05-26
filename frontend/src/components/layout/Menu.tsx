@@ -108,7 +108,7 @@ export default function Menu() {
   // =========================================================
   function SidebarDesktop() {
     return (
-      <aside className="hidden lg:block w-fit h-full flex-shrink-0 p-3 lg:p-6 z-30">
+      <aside className="hidden lg:block w-fit h-full flex-shrink-0 p-3 lg:py-6 lg:pl-6 lg:pr-0 z-30">
         <div className="flex flex-col justify-between items-center w-[64px] h-full pt-[20px] pb-[24px] gradient-brand rounded-[24px]">
           <div className="flex flex-col items-center w-full">
             <img src="/wecollably-white.svg" className="h-[40px] w-auto" />
