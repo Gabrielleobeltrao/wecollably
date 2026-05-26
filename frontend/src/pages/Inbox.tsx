@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { useSearchParams } from "react-router-dom"
 import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft } from "lucide-react"
 import {
   listConversations,
@@ -41,12 +42,16 @@ function formatRelativeFuture(iso: string): string {
 }
 
 export default function Inbox() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initialConv = searchParams.get("conv")
+
   const [tab, setTab] = useState<Tab>("open")
   const [items, setItems] = useState<ConversationListItem[]>([])
   const [loadingList, setLoadingList] = useState(false)
   const [listErr, setListErr] = useState<string | null>(null)
 
-  const [activeId, setActiveId] = useState<string | null>(null)
+  // Pré-seleciona a conversa via ?conv=... (vindo da home)
+  const [activeId, setActiveId] = useState<string | null>(initialConv)
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   const [messages, setMessages] = useState<ThreadMessage[]>([])
   const [loadingDetail, setLoadingDetail] = useState(false)
@@ -81,6 +86,19 @@ export default function Inbox() {
     })()
     return () => { alive = false }
   }, [tab])
+
+  // Quando activeId muda, sincroniza com a URL (?conv=...) pra refresh manter o estado
+  useEffect(() => {
+    const current = searchParams.get("conv")
+    if (activeId && activeId !== current) {
+      setSearchParams({ conv: activeId }, { replace: true })
+    } else if (!activeId && current) {
+      const next = new URLSearchParams(searchParams)
+      next.delete("conv")
+      setSearchParams(next, { replace: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId])
 
   // Fetch detail when activeId changes
   useEffect(() => {
@@ -164,10 +182,10 @@ export default function Inbox() {
   }
 
   return (
-    <main className="flex w-full h-full overflow-hidden">
+    <main className="flex w-full h-full overflow-hidden pl-4 lg:pl-10 pt-4 lg:pt-10">
       {/* LIST — mobile: visível só quando não tem activeId; desktop: sempre visível */}
       <section className={`${activeId ? "hidden md:flex" : "flex"} flex-col w-full md:w-[360px] border-r border-[#e6e8ec] h-full`}>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
+        <div className="flex items-center justify-between pr-5 pb-4 border-b border-[#e6e8ec]">
           <h1 className="text-lg font-bold text-[#2f2b54]">Inbox</h1>
           {totalUnread > 0 && (
             <span className="text-xs bg-[#2f2b54] text-white rounded-full px-2 py-0.5">

@@ -135,7 +135,7 @@ export default function InfluencerTemplate() {
   return (
     <main className="flex flex-col w-full h-full overflow-y-auto px-4 lg:px-10">
       {/* Header */}
-      <div className="mt-10 flex items-center justify-between flex-wrap gap-3">
+      <div className="mt-10 flex items-start justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <h1 className="text-lg font-bold text-[#2f2b54]">Templates</h1>
           <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
