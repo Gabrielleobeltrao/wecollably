@@ -26,3 +26,7 @@ Thumbs.db
 
 # Claude Code (user-local permission overrides)
 .claude/settings.local.json
+
+# Local diagnostic / one-off DB scripts (may contain credentials)
+backend/*.mjs
+backend/scripts/local/
