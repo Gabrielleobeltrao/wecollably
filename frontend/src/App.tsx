@@ -10,6 +10,9 @@ import ProtectedRoute from './components/ProtectedRoute'
 import LandingPage from './pages/LandingPage'
 import Register from './pages/Registrer'
 import AdmBrands from './pages/AdmBrands'
+import AdmDashboard from './pages/AdmDashboard'
+import AdmUsers from './pages/AdmUsers'
+import AdmEmails from './pages/AdmEmails'
 // import AdmSearchEmail from './pages/AdmSearchEmail'
 import Inbox from './pages/Inbox'
 import ForgotPassword from './pages/ForgotPassword'
@@ -108,11 +111,38 @@ function App() {
             }
           />
 
-          <Route 
-            path="/adm/brands" 
+          <Route
+            path="/adm"
+            element={
+              <Layout>
+                <AdmDashboard />
+              </Layout>
+            }
+          />
+
+          <Route
+            path="/adm/brands"
             element={
               <Layout>
                 <AdmBrands />
+              </Layout>
+            }
+          />
+
+          <Route
+            path="/adm/users"
+            element={
+              <Layout>
+                <AdmUsers />
+              </Layout>
+            }
+          />
+
+          <Route
+            path="/adm/emails"
+            element={
+              <Layout>
+                <AdmEmails />
               </Layout>
             }
           />

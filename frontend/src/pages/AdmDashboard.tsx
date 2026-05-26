@@ -1,0 +1,1034 @@
+import { useEffect, useState } from "react"
+import { Link, useNavigate } from "react-router-dom"
+import {
+  Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck,
+  Mail, AlertCircle, Repeat, Tag as TagIcon, Inbox as InboxIcon, UserPlus, Calendar,
+  DollarSign, TrendingDown, Clock,
+} from "lucide-react"
+import { fetchAdminOverview, isAdmin, toPublicUrl, type AdminOverview } from "../lib/api"
+
+function fmtDate(iso?: string): string {
+  if (!iso) return "—"
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" })
+}
+
+function fmtRelative(iso?: string): string {
+  if (!iso) return "—"
+  const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000)
+  if (m < 1) return "now"
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}h`
+  const d = Math.floor(h / 24)
+  if (d < 7) return `${d}d`
+  return fmtDate(iso)
+}
+
+function pctChange(current: number, prev: number): { value: number; up: boolean } | null {
+  if (!prev) return null
+  const diff = ((current - prev) / prev) * 100
+  return { value: Math.abs(Math.round(diff)), up: diff >= 0 }
+}
+
+type RangeKey = "7d" | "30d" | "90d" | "custom"
+const RANGE_LABELS: Record<RangeKey, string> = { "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", custom: "Custom range" }
+const RANGE_DAYS:   Record<Exclude<RangeKey, "custom">, number> = { "7d": 7, "30d": 30, "90d": 90 }
+
+function todayISO()      { return new Date().toISOString().slice(0, 10) }
+function daysAgoISO(n: number) { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10) }
+
+export default function AdmDashboard() {
+  const navigate = useNavigate()
+  const [data, setData] = useState<AdminOverview | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [range, setRange] = useState<RangeKey>(() => {
+    const saved = localStorage.getItem("admOverview.range") as RangeKey | null
+    return saved && ["7d", "30d", "90d", "custom"].includes(saved) ? saved : "30d"
+  })
+  const [customFrom, setCustomFrom] = useState<string>(() => localStorage.getItem("admOverview.from") || daysAgoISO(30))
+  const [customTo, setCustomTo]     = useState<string>(() => localStorage.getItem("admOverview.to")   || todayISO())
+  const [pickerOpen, setPickerOpen] = useState(false)
+
+  const rangeDays = range === "custom" ? null : RANGE_DAYS[range]
+
+  // Gate admin
+  useEffect(() => {
+    let alive = true
+    ;(async () => {
+      const ok = await isAdmin().catch(() => false)
+      if (!ok && alive) navigate("/HomeCreator", { replace: true })
+    })()
+    return () => { alive = false }
+  }, [navigate])
+
+  // Load (refetches when range / custom dates change)
+  useEffect(() => {
+    let alive = true
+    localStorage.setItem("admOverview.range", range)
+    if (range === "custom") {
+      localStorage.setItem("admOverview.from", customFrom)
+      localStorage.setItem("admOverview.to", customTo)
+    }
+    ;(async () => {
+      try {
+        setLoading(true)
+        const d = range === "custom"
+          ? await fetchAdminOverview({ from: customFrom, to: customTo })
+          : await fetchAdminOverview({ days: rangeDays! })
+        if (alive) setData(d)
+      } catch (e: any) {
+        if (alive) setErr(e?.message || "Failed to load")
+      } finally {
+        if (alive) setLoading(false)
+      }
+    })()
+    return () => { alive = false }
+  }, [range, rangeDays, customFrom, customTo])
+
+  if (loading) return <p className="p-6 text-sm text-[#64748b]">Loading…</p>
+  if (err)     return <p className="p-6 text-sm text-red-500">{err}</p>
+  if (!data)   return null
+
+  const userGrowth = pctChange(data.users.newThisMonth, data.users.newLastMonth)
+
+  return (
+    <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
+      {/* Header */}
+      <div className="mt-10 flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-lg font-bold text-[#2f2b54]">Admin Overview</h1>
+          <p className="text-xs text-[#98a2b3] mt-0.5">
+            Updated {fmtRelative(data.generatedAt)} · {range === "custom" ? `${fmtDate(customFrom)} – ${fmtDate(customTo)}` : RANGE_LABELS[range].toLowerCase()}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative inline-flex items-center rounded-full bg-[#f0f2f6] p-1 border border-[#e6e8ec]">
+            <Calendar size={12} className="text-[#98a2b3] ml-2 mr-1" />
+            {(["7d", "30d", "90d"] as RangeKey[]).map((k) => (
+              <button
+                key={k}
+                onClick={() => { setRange(k); setPickerOpen(false) }}
+                className={`text-xs font-bold px-3 h-7 rounded-full transition ${
+                  range === k
+                    ? "bg-white text-[#2f2b54] shadow-sm"
+                    : "text-[#64748b] hover:text-[#2f2b54]"
+                }`}
+              >
+                {k}
+              </button>
+            ))}
+            <button
+              onClick={() => { setRange("custom"); setPickerOpen(v => !v) }}
+              className={`text-xs font-bold px-3 h-7 rounded-full transition flex items-center gap-1 ${
+                range === "custom"
+                  ? "bg-white text-[#2f2b54] shadow-sm"
+                  : "text-[#64748b] hover:text-[#2f2b54]"
+              }`}
+            >
+              {range === "custom" ? `${fmtDate(customFrom)} – ${fmtDate(customTo)}` : "Custom"}
+            </button>
+
+            {pickerOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setPickerOpen(false)} />
+                <div className="absolute top-full right-0 mt-2 z-50 bg-white border border-[#e6e8ec] rounded-2xl shadow-xl p-4 w-72">
+                  <div className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3] mb-3">Custom range</div>
+                  <div className="flex flex-col gap-3">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-[#64748b] font-semibold">From</span>
+                      <input
+                        type="date"
+                        value={customFrom}
+                        max={customTo}
+                        onChange={(e) => setCustomFrom(e.target.value)}
+                        className="h-9 px-3 rounded-full border border-[#e6e8ec] text-sm text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-[#64748b] font-semibold">To</span>
+                      <input
+                        type="date"
+                        value={customTo}
+                        min={customFrom}
+                        max={todayISO()}
+                        onChange={(e) => setCustomTo(e.target.value)}
+                        className="h-9 px-3 rounded-full border border-[#e6e8ec] text-sm text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
+                      />
+                    </label>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        onClick={() => setPickerOpen(false)}
+                        className="text-xs font-bold px-3 h-8 rounded-full text-[#64748b] hover:bg-[#f0f2f6]"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+          <Link
+            to="/adm/users"
+            className="flex items-center gap-2 h-[40px] px-4 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
+          >
+            <Users size={14} /> Manage users <ArrowRight size={14} />
+          </Link>
+        </div>
+      </div>
+
+      {/* ===== Live pulse hero ===== */}
+      <section className="mt-6 rounded-3xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white p-6 lg:p-8 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-10">
+          <div className="flex items-center gap-4">
+            <div className="relative w-3 h-3">
+              <span className="absolute inset-0 rounded-full bg-emerald-400 animate-ping opacity-75" />
+              <span className="absolute inset-0 rounded-full bg-emerald-400" />
+            </div>
+            <div>
+              <div className="text-[11px] uppercase tracking-wider font-bold text-white/60">Online now</div>
+              <div className="text-5xl font-bold tabular-nums leading-none mt-1">{data.activity.onlineNow.toLocaleString()}</div>
+              <div className="text-[11px] text-white/60 mt-1">sessions in the last hour</div>
+            </div>
+          </div>
+
+          <div className="hidden lg:block w-px h-16 bg-white/15" />
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 lg:gap-6 flex-1">
+            <PulseStat label="Daily active"   value={data.activity.dau} />
+            <PulseStat label="Weekly active"  value={data.activity.wau} />
+            <PulseStat label="Monthly active" value={data.activity.mau} />
+            <PulseStat label="Sessions"       value={data.activity.activeSessionsTotal} />
+          </div>
+        </div>
+      </section>
+
+      {/* ===== Revenue ===== */}
+      <RevenueSection data={data} />
+
+      {/* ===== Three grouped panels: Users · Brands · Messaging ===== */}
+      <div className="grid gap-4 grid-cols-1 lg:grid-cols-3 mt-4">
+        {/* Users panel */}
+        <GroupPanel icon={<Users size={14} />} title="Users" actionHref="/adm/users" actionLabel="Manage">
+          <BigStat
+            value={data.users.total}
+            label="Total users"
+            delta={userGrowth ? `${userGrowth.up ? "+" : "-"}${userGrowth.value}% vs last month` : null}
+            deltaPositive={userGrowth?.up}
+          />
+          <SubGrid>
+            <SubStat icon={<CheckCircle2 size={12} />} label="Verified"     value={data.users.verified}            hint={`${data.users.unverified} unverified`} />
+            <SubStat icon={<TrendingUp size={12} />}   label="New / month"  value={data.users.newThisMonth}        hint={`${data.users.newLastMonth} last`} />
+            <SubStat icon={<Crown size={12} />}        label="Pro"          value={data.users.byPlan.pro || 0}     hint={`${data.users.byPlan.free || 0} free`} />
+            <SubStat icon={<ShieldCheck size={12} />}  label="Admins"       value={data.users.byRole.Adm || 0}     hint={`${data.users.byRole.Creator || 0} creators`} />
+          </SubGrid>
+        </GroupPanel>
+
+        {/* Brands panel */}
+        <GroupPanel icon={<Building2 size={14} />} title="Brands" actionHref="/adm/brands" actionLabel="Manage">
+          <BigStat
+            value={data.brands.total}
+            label="Total brands"
+            delta={`+${data.brands.newThisMonth} this month`}
+            deltaPositive={data.brands.newThisMonth > 0}
+          />
+          <SubGrid>
+            <SubStat icon={<Mail size={12} />}    label="Email addresses" value={data.brands.totalEmailAddresses} hint={`${data.brands.avgEmailsPerBrand} avg`} />
+            <SubStat icon={<Crown size={12} />}   label="With PRO emails" value={data.brands.withProEmails}       hint={`${Math.round((data.brands.withProEmails / Math.max(data.brands.total,1)) * 100)}%`} />
+            <SubStat icon={<TagIcon size={12} />} label="Unique tags"     value={data.brands.uniqueTags}          hint={data.brands.topTags[0]?.tag ? `top: ${data.brands.topTags[0].tag}` : "—"} />
+            <SubStat icon={<Building2 size={12} />} label="Top tag count" value={data.brands.topTags[0]?.count || 0} hint={data.brands.topTags[0]?.tag || "—"} />
+          </SubGrid>
+        </GroupPanel>
+
+        {/* Messaging panel */}
+        <GroupPanel icon={<MessageCircle size={14} />} title="Messaging & Engagement">
+          <BigStat
+            value={data.conversations.total}
+            label="Conversations"
+            delta={`${data.conversations.replyRate}% reply rate`}
+            deltaPositive={data.conversations.replyRate >= 30}
+          />
+          <SubGrid>
+            <SubStat icon={<Send size={12} />}         label="Sent / month"     value={data.messages.outboundThisMonth} hint={`${data.messages.totalOutbound} lifetime`} />
+            <SubStat icon={<InboxIcon size={12} />}    label="Received / month" value={data.messages.inboundThisMonth}  hint={`${data.messages.totalInbound} lifetime`} />
+            <SubStat icon={<Repeat size={12} />}       label="Follow-ups"       value={data.conversations.withFollowups} hint="threads ongoing" />
+            <SubStat icon={<AlertCircle size={12} />}  label="Failed / month"   value={data.messages.failedThisMonth} hint="delivery errors" tone={data.messages.failedThisMonth > 0 ? "danger" : undefined} />
+          </SubGrid>
+        </GroupPanel>
+      </div>
+
+      {/* ===== Trends (charts) ===== */}
+      <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
+        <div className="grid gap-6 grid-cols-1 lg:grid-cols-2">
+          {/* Accounts created — area chart */}
+          <div>
+            <div className="flex items-baseline justify-between mb-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+                  <UserPlus size={14} /> Accounts created
+                </h3>
+                <p className="text-[11px] text-[#98a2b3]">{data.trends.signups.length} day{data.trends.signups.length === 1 ? "" : "s"} · daily new users</p>
+              </div>
+              <div className="text-right">
+                <div className="text-2xl font-bold text-[#2f2b54] tabular-nums">
+                  {data.trends.signups.reduce((a, p) => a + p.count, 0)}
+                </div>
+                <div className="text-[11px] text-[#98a2b3]">in selected range</div>
+              </div>
+            </div>
+            <AreaChart points={data.trends.signups} color="#2f2b54" gradientId="g-signups" />
+          </div>
+
+          {/* Messages — grouped bars */}
+          <div>
+            <div className="flex items-baseline justify-between mb-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+                  <Send size={14} /> Messages activity
+                </h3>
+                <p className="text-[11px] text-[#98a2b3]">Sent vs received · {data.trends.outbound.length} day{data.trends.outbound.length === 1 ? "" : "s"}</p>
+              </div>
+              <div className="flex items-center gap-4 text-[11px]">
+                <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#2f2b54]" /> Sent</span>
+                <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-400" /> Received</span>
+              </div>
+            </div>
+            <BarsDual
+              a={data.trends.outbound}
+              b={data.trends.inbound}
+              colorA="#2f2b54"
+              colorB="#34d399"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* ===== Distributions (donuts) + tags side by side ===== */}
+      <div className="grid gap-4 grid-cols-1 lg:grid-cols-2 mt-4">
+        <section className="rounded-2xl border border-[#e6e8ec] bg-white p-5">
+          <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2 mb-4">
+            <TrendingUp size={14} /> Distributions
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <Donut
+              title="Plans"
+              segments={[
+                { label: "Free", value: data.users.byPlan.free || 0, color: "#6f6aa1" },
+                { label: "Pro",  value: data.users.byPlan.pro  || 0, color: "#f59e0b" },
+              ]}
+            />
+            <Donut
+              title="Conversation status"
+              segments={[
+                { label: "Open",     value: data.conversations.byStatus.open     || 0, color: "#60a5fa" },
+                { label: "Replied",  value: data.conversations.byStatus.replied  || 0, color: "#34d399" },
+                { label: "Archived", value: data.conversations.byStatus.archived || 0, color: "#9ca3af" },
+              ]}
+            />
+          </div>
+        </section>
+
+        {data.brands.topTags.length > 0 && (
+          <section className="rounded-2xl border border-[#e6e8ec] bg-white p-5">
+            <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2 mb-4">
+              <TagIcon size={14} /> Top tags in brands
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              {data.brands.topTags.map(t => (
+                <span key={t.tag} className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-[#f0f2f6] text-[#2f2b54]">
+                  {t.tag}
+                  <span className="text-[10px] text-[#98a2b3] font-bold">{t.count}</span>
+                </span>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* ===== Top performers ===== */}
+      <div className="grid gap-4 grid-cols-1 lg:grid-cols-2 mt-4">
+        {/* Top brands */}
+        <section className="rounded-2xl border border-[#e6e8ec] bg-white">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
+            <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+              <Building2 size={14} /> Top brands by outreach
+            </h2>
+            <span className="text-[11px] text-[#98a2b3]">conversations</span>
+          </div>
+          {data.topBrands.length === 0 ? (
+            <p className="px-5 py-10 text-center text-sm text-[#64748b]">No data yet.</p>
+          ) : (
+            <ul className="divide-y divide-[#e6e8ec]">
+              {data.topBrands.map((b, i) => (
+                <li key={b.brandId} className="flex items-center gap-3 px-5 py-3">
+                  <span className="text-xs font-bold text-[#98a2b3] w-5">{i + 1}</span>
+                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] overflow-hidden flex items-center justify-center shrink-0">
+                    {b.imageUrl ? (
+                      <img src={toPublicUrl(b.imageUrl)} alt={b.name} loading="lazy" className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="text-white text-xs font-bold">{b.name.charAt(0)}</span>
+                    )}
+                  </div>
+                  <span className="flex-1 text-sm font-semibold text-[#2f2b54] truncate">{b.name}</span>
+                  <span className="text-sm font-bold text-[#2f2b54] tabular-nums">{b.count}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Top creators */}
+        <section className="rounded-2xl border border-[#e6e8ec] bg-white">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
+            <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+              <Users size={14} /> Top creators by activity
+            </h2>
+            <span className="text-[11px] text-[#98a2b3]">emails sent</span>
+          </div>
+          {data.topCreators.length === 0 ? (
+            <p className="px-5 py-10 text-center text-sm text-[#64748b]">No data yet.</p>
+          ) : (
+            <ul className="divide-y divide-[#e6e8ec]">
+              {data.topCreators.map((u, i) => (
+                <li key={u.userId} className="flex items-center gap-3 px-5 py-3">
+                  <span className="text-xs font-bold text-[#98a2b3] w-5">{i + 1}</span>
+                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-[10px] font-bold shrink-0">
+                    {(u.name || u.email).charAt(0).toUpperCase()}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
+                      {u.plan === "pro" && <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-gradient-to-r from-amber-400 to-pink-500 text-white">PRO</span>}
+                    </div>
+                    <div className="text-[11px] text-[#64748b] truncate">{u.email}</div>
+                  </div>
+                  <span className="text-sm font-bold text-[#2f2b54] tabular-nums">{u.sent}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* ===== Recent users + Recent brands ===== */}
+      <div className="grid gap-4 grid-cols-1 lg:grid-cols-2 mt-4">
+        <RecentListCard
+          title="Recent signups"
+          items={data.recentUsers.map(u => ({
+            id: u.id,
+            primary: u.name || u.email,
+            secondary: u.email,
+            meta: fmtDate(u.createdAt),
+            badge: u.plan === "pro" ? { text: "PRO", color: "bg-gradient-to-r from-amber-400 to-pink-500 text-white" } : null,
+          }))}
+          actionHref="/adm/users"
+          actionLabel="View all"
+        />
+        <RecentListCard
+          title="Recent brands"
+          items={data.recentBrands.map(b => ({
+            id: b.id,
+            primary: b.name,
+            secondary: b.tags.slice(0, 2).join(" · ") || "no tags",
+            meta: fmtDate(b.createdAt),
+            imageUrl: b.imageUrl,
+          }))}
+          actionHref="/adm/brands"
+          actionLabel="Manage all"
+        />
+      </div>
+    </main>
+  )
+}
+
+// ===== Revenue section =====
+function fmtMoney(value: number, currency = "USD") {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency", currency, maximumFractionDigits: value % 1 === 0 ? 0 : 2,
+    }).format(value)
+  } catch {
+    return `$${value.toLocaleString()}`
+  }
+}
+
+function RevenueSection({ data }: { data: AdminOverview }) {
+  const r = data.revenue
+  const churnRate = (r.activeSubscriptions + r.canceled) > 0
+    ? Math.round((r.canceled / (r.activeSubscriptions + r.canceled)) * 100)
+    : 0
+  return (
+    <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
+      {/* Top: big MRR + ARR */}
+      <div className="grid grid-cols-1 lg:grid-cols-3">
+        {/* MRR hero (left) */}
+        <div className="lg:col-span-1 bg-gradient-to-br from-emerald-50 to-white p-5 lg:p-6 border-b lg:border-b-0 lg:border-r border-[#e6e8ec]">
+          <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
+            <span className="flex items-center gap-2"><DollarSign size={12} /> Monthly recurring revenue</span>
+            {r.source === "stripe" ? (
+              <span
+                title={`Live from Stripe API · fetched ${r.fetchedAt ? new Date(r.fetchedAt).toLocaleTimeString() : "just now"} · cached 5 min`}
+                className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-emerald-100 text-emerald-700 inline-flex items-center gap-1"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> LIVE
+              </span>
+            ) : (
+              <span
+                title="Stripe API unavailable — falling back to estimate (active subs × PRO_PRICE_USD env)"
+                className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-amber-100 text-amber-700"
+              >
+                EST
+              </span>
+            )}
+          </div>
+          <div className="mt-1 text-3xl font-bold text-emerald-700 tabular-nums leading-tight">
+            {fmtMoney(r.mrr, r.currency)}
+          </div>
+          <div className="mt-1 text-[11px] text-[#64748b]">
+            {r.activeSubscriptions} active{r.source === "stripe" ? " · normalized from real prices" : ` × ${fmtMoney(r.proPrice, r.currency)}/mo`}
+          </div>
+          <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold rounded-full px-2.5 py-1 bg-emerald-100 text-emerald-700">
+            <TrendingUp size={11} /> ARR {fmtMoney(r.arr, r.currency)}
+          </div>
+        </div>
+
+        {/* KPIs (right 2/3) */}
+        <div className="lg:col-span-2 grid grid-cols-2 lg:grid-cols-4">
+          <RevTile
+            icon={<Crown size={12} />}
+            label="Active Pro"
+            value={r.activeSubscriptions}
+            hint={`${r.trialing} trialing`}
+          />
+          <RevTile
+            icon={<UserPlus size={12} />}
+            label="New Pro in range"
+            value={r.newProInRange}
+            hint={r.newProRevenue > 0 ? `+${fmtMoney(r.newProRevenue, r.currency)} MRR` : "—"}
+            tone={r.newProInRange > 0 ? "positive" : undefined}
+          />
+          <RevTile
+            icon={<AlertCircle size={12} />}
+            label="Past due"
+            value={r.pastDue}
+            hint={r.pastDue > 0 ? `~${fmtMoney(r.pastDue * r.proPrice, r.currency)} at risk` : "all paid"}
+            tone={r.pastDue > 0 ? "danger" : undefined}
+          />
+          <RevTile
+            icon={<Clock size={12} />}
+            label="Renewing in 7d"
+            value={r.endingSoon}
+            hint="period end"
+          />
+          <RevTile
+            icon={<TrendingDown size={12} />}
+            label="Canceled (all-time)"
+            value={r.canceled}
+            hint={`${churnRate}% churn`}
+          />
+          <RevTile
+            icon={<ShieldCheck size={12} />}
+            label="Plan price"
+            value={r.proPrice}
+            hint={`${r.currency}/month · PRO_PRICE_USD env`}
+            formatAsMoney
+            currency={r.currency}
+          />
+          <RevTile
+            icon={<MessageCircle size={12} />}
+            label="Avg revenue / user"
+            value={data.users.total > 0 ? Math.round((r.mrr / data.users.total) * 100) / 100 : 0}
+            hint="ARPU"
+            formatAsMoney
+            currency={r.currency}
+          />
+          <RevTile
+            icon={<TrendingUp size={12} />}
+            label="ARR"
+            value={r.arr}
+            hint="12 × MRR"
+            formatAsMoney
+            currency={r.currency}
+          />
+        </div>
+      </div>
+
+      {/* Status breakdown bar */}
+      {(r.activeSubscriptions + r.trialing + r.pastDue + r.canceled) > 0 && (
+        <div className="border-t border-[#e6e8ec] p-5">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3]">Subscription status</h3>
+            <span className="text-[10px] text-[#98a2b3] font-semibold">{r.activeSubscriptions + r.trialing + r.pastDue + r.canceled} total</span>
+          </div>
+          <StatusBar
+            segments={[
+              { label: "Active",    value: r.activeSubscriptions, color: "#10b981" },
+              { label: "Trialing",  value: r.trialing,            color: "#60a5fa" },
+              { label: "Past due",  value: r.pastDue,             color: "#f59e0b" },
+              { label: "Canceled",  value: r.canceled,            color: "#9ca3af" },
+            ]}
+          />
+        </div>
+      )}
+    </section>
+  )
+}
+
+function RevTile({
+  icon, label, value, hint, tone, formatAsMoney, currency,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: number
+  hint?: string
+  tone?: "positive" | "danger"
+  formatAsMoney?: boolean
+  currency?: string
+}) {
+  return (
+    <div className="p-4 border-b border-r border-[#f0f2f6] last:border-r-0 lg:[&:nth-child(4n)]:border-r-0 lg:[&:nth-last-child(-n+4)]:border-b-0">
+      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
+        {icon} {label}
+      </div>
+      <div className={`mt-1 text-lg font-bold tabular-nums ${
+        tone === "danger"   && value > 0 ? "text-red-500"
+        : tone === "positive" && value > 0 ? "text-emerald-600"
+        : "text-[#2f2b54]"
+      }`}>
+        {formatAsMoney ? fmtMoney(value, currency) : value.toLocaleString()}
+      </div>
+      {hint && <div className="text-[10px] text-[#98a2b3] truncate">{hint}</div>}
+    </div>
+  )
+}
+
+function StatusBar({ segments }: { segments: Array<{ label: string; value: number; color: string }> }) {
+  const total = segments.reduce((a, s) => a + s.value, 0)
+  return (
+    <>
+      <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-[#f0f2f6]">
+        {segments.map((s) => {
+          const pct = total ? (s.value / total) * 100 : 0
+          if (!pct) return null
+          return <div key={s.label} style={{ width: `${pct}%`, background: s.color }} />
+        })}
+      </div>
+      <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+        {segments.map((s) => {
+          const pct = total ? Math.round((s.value / total) * 100) : 0
+          return (
+            <li key={s.label} className="flex items-center gap-1.5 text-[11px]">
+              <span className="w-2.5 h-2.5 rounded-sm" style={{ background: s.color }} />
+              <span className="text-[#2f2b54] font-semibold">{s.label}</span>
+              <span className="text-[#64748b]">
+                <span className="font-bold text-[#2f2b54] tabular-nums">{s.value}</span> · {pct}%
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </>
+  )
+}
+
+// ===== Hero pulse stat =====
+function PulseStat({ label, value }: { label: string; value: number }) {
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-wider font-bold text-white/60">{label}</div>
+      <div className="text-2xl font-bold tabular-nums leading-tight mt-0.5">{value.toLocaleString()}</div>
+    </div>
+  )
+}
+
+// ===== Grouped panel (Users / Brands / Messaging) =====
+function GroupPanel({
+  icon, title, actionHref, actionLabel, children,
+}: {
+  icon: React.ReactNode
+  title: string
+  actionHref?: string
+  actionLabel?: string
+  children: React.ReactNode
+}) {
+  return (
+    <section className="rounded-2xl border border-[#e6e8ec] bg-white p-5 flex flex-col gap-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+          {icon} {title}
+        </h2>
+        {actionHref && (
+          <Link to={actionHref} className="text-[11px] font-semibold text-[#6f6aa1] hover:underline flex items-center gap-1">
+            {actionLabel || "View all"} <ArrowRight size={11} />
+          </Link>
+        )}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+// ===== Hero stat inside GroupPanel =====
+function BigStat({
+  value, label, delta, deltaPositive,
+}: {
+  value: number
+  label: string
+  delta?: string | null
+  deltaPositive?: boolean
+}) {
+  return (
+    <div>
+      <div className="text-3xl font-bold text-[#2f2b54] tabular-nums leading-none">{value.toLocaleString()}</div>
+      <div className="text-[11px] text-[#98a2b3] uppercase tracking-wide font-bold mt-1">{label}</div>
+      {delta && (
+        <div className={`mt-1 text-[11px] font-semibold ${
+          deltaPositive === false ? "text-red-500"
+          : deltaPositive === true ? "text-emerald-600"
+          : "text-[#98a2b3]"}`}
+        >
+          {delta}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SubGrid({ children }: { children: React.ReactNode }) {
+  return <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#f0f2f6]">{children}</div>
+}
+
+function SubStat({
+  icon, label, value, hint, tone,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: number
+  hint?: string
+  tone?: "danger"
+}) {
+  return (
+    <div>
+      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
+        {icon} {label}
+      </div>
+      <div className={`mt-0.5 text-lg font-bold tabular-nums ${tone === "danger" && value > 0 ? "text-red-500" : "text-[#2f2b54]"}`}>
+        {value.toLocaleString()}
+      </div>
+      {hint && <div className="text-[10px] text-[#98a2b3] truncate">{hint}</div>}
+    </div>
+  )
+}
+
+// ===== Donut chart (SVG) — vertical layout =====
+function Donut({
+  title, segments,
+}: {
+  title: string
+  segments: Array<{ label: string; value: number; color: string }>
+}) {
+  const total = segments.reduce((a, s) => a + s.value, 0)
+  const cx = 70, cy = 70, r = 54, sw = 16
+  const c = 2 * Math.PI * r
+  let acc = 0
+  return (
+    <div className="flex flex-col items-center">
+      <h3 className="text-xs font-bold text-[#2f2b54] mb-3 self-start">{title}</h3>
+      <svg width={140} height={140} viewBox="0 0 140 140" className="shrink-0">
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke="#f0f2f6" strokeWidth={sw} />
+        {total > 0 && segments.map((s, i) => {
+          const frac = s.value / total
+          const dash = frac * c
+          const offset = -acc * c
+          acc += frac
+          return (
+            <circle
+              key={i}
+              cx={cx} cy={cy} r={r}
+              fill="none"
+              stroke={s.color}
+              strokeWidth={sw}
+              strokeDasharray={`${dash} ${c - dash}`}
+              strokeDashoffset={offset}
+              transform={`rotate(-90 ${cx} ${cy})`}
+              strokeLinecap="butt"
+            />
+          )
+        })}
+        <text x={cx} y={cy - 2} textAnchor="middle" className="fill-[#2f2b54]" fontSize="22" fontWeight="700">{total}</text>
+        <text x={cx} y={cy + 16} textAnchor="middle" className="fill-[#98a2b3]" fontSize="10" fontWeight="700">TOTAL</text>
+      </svg>
+      <ul className="flex flex-col gap-2 w-full mt-4">
+        {segments.map((s) => {
+          const pct = total ? Math.round((s.value / total) * 100) : 0
+          return (
+            <li key={s.label} className="flex items-center gap-2 text-xs">
+              <span className="w-3 h-3 rounded-sm shrink-0" style={{ background: s.color }} />
+              <span className="text-[#2f2b54] font-semibold flex-1">{s.label}</span>
+              <span className="text-[#2f2b54] font-bold tabular-nums">{s.value}</span>
+              <span className="text-[#98a2b3] font-semibold tabular-nums w-10 text-right">{pct}%</span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+// ===== Chart helpers =====
+function trendStats(points: Array<{ date: string; count: number }>) {
+  if (points.length === 0) return { total: 0, peak: 0, peakDate: "", avg: 0 }
+  let total = 0, peak = 0, peakDate = points[0].date
+  for (const p of points) {
+    total += p.count
+    if (p.count > peak) { peak = p.count; peakDate = p.date }
+  }
+  return { total, peak, peakDate, avg: Math.round((total / points.length) * 10) / 10 }
+}
+
+function ChartStatChip({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
+  return (
+    <div className="flex-1 min-w-[110px] rounded-xl bg-[#f8f9fb] border border-[#e6e8ec] px-3 py-2">
+      <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">{label}</div>
+      <div className="text-base font-bold text-[#2f2b54] tabular-nums leading-tight">{value}</div>
+      {sub && <div className="text-[10px] text-[#98a2b3] truncate">{sub}</div>}
+    </div>
+  )
+}
+
+// ===== Area chart (signups) — with Y-axis, value labels, hover tooltip =====
+function AreaChart({
+  points, color, gradientId,
+}: {
+  points: Array<{ date: string; count: number }>
+  color: string
+  gradientId: string
+}) {
+  const [hover, setHover] = useState<number | null>(null)
+  if (points.length === 0) return <div className="h-40 flex items-center justify-center text-xs text-[#98a2b3]">No data</div>
+  const stats = trendStats(points)
+  // x-scale: stretch with viewBox; y-scale: native px (no stretch) by separate column
+  const W = 600, H = 150, padL = 28, padR = 8, padT = 18, padB = 22
+  const max = Math.max(1, ...points.map(p => p.count))
+  const innerW = W - padL - padR
+  const innerH = H - padT - padB
+  const dx = innerW / Math.max(points.length - 1, 1)
+  const coords = points.map((p, i) => {
+    const x = padL + i * dx
+    const y = padT + (1 - p.count / max) * innerH
+    return { x, y, ...p }
+  })
+  const linePath = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x},${c.y}`).join(" ")
+  const areaPath = `${linePath} L ${coords[coords.length - 1].x},${padT + innerH} L ${coords[0].x},${padT + innerH} Z`
+  const showEveryLabel = points.length <= 14
+  return (
+    <div>
+      <div className="relative">
+        <svg width="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" className="block">
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={color} stopOpacity="0.25" />
+              <stop offset="100%" stopColor={color} stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {/* Y-axis gridlines + labels */}
+          {[0, 0.25, 0.5, 0.75, 1].map((g) => {
+            const y = padT + g * innerH
+            const v = Math.round(max * (1 - g))
+            return (
+              <g key={g}>
+                <line x1={padL} x2={W - padR} y1={y} y2={y} stroke="#f0f2f6" strokeWidth="1" />
+                <text x={padL - 4} y={y + 3} textAnchor="end" fontSize="9" className="fill-[#98a2b3]" fontWeight="600">{v}</text>
+              </g>
+            )
+          })}
+          <path d={areaPath} fill={`url(#${gradientId})`} />
+          <path d={linePath} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+          {/* Value labels above points (only when small enough or peaks) */}
+          {coords.map((c, i) => {
+            const isPeak = c.count === max && c.count > 0
+            const show = c.count > 0 && (showEveryLabel || isPeak)
+            return (
+              <g key={i}>
+                {show && (
+                  <text x={c.x} y={c.y - 6} textAnchor="middle" fontSize="9" className="fill-[#2f2b54]" fontWeight="700">{c.count}</text>
+                )}
+                <circle cx={c.x} cy={c.y} r={2.5} fill="white" stroke={color} strokeWidth="1.5" />
+                {/* Hover hit area */}
+                <rect
+                  x={c.x - dx / 2} y={padT} width={dx} height={innerH}
+                  fill="transparent"
+                  onMouseEnter={() => setHover(i)}
+                  onMouseLeave={() => setHover(prev => prev === i ? null : prev)}
+                  style={{ cursor: "crosshair" }}
+                />
+                {hover === i && (
+                  <line x1={c.x} x2={c.x} y1={padT} y2={padT + innerH} stroke={color} strokeDasharray="2 2" strokeWidth="1" />
+                )}
+              </g>
+            )
+          })}
+          {/* X-axis date labels (first / mid / last) */}
+          {[0, Math.floor(points.length / 2), points.length - 1].filter((v, i, arr) => arr.indexOf(v) === i).map((i) => (
+            <text key={i} x={coords[i].x} y={H - 6} textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"} fontSize="9" className="fill-[#98a2b3]" fontWeight="600">{fmtDate(points[i].date)}</text>
+          ))}
+        </svg>
+        {/* Floating tooltip */}
+        {hover !== null && (
+          <div
+            className="absolute -translate-x-1/2 -translate-y-full top-0 px-2 py-1 rounded-md bg-[#2f2b54] text-white text-[10px] font-bold whitespace-nowrap pointer-events-none shadow"
+            style={{ left: `${((coords[hover].x) / W) * 100}%`, marginTop: 4 }}
+          >
+            {fmtDate(points[hover].date)} · <span className="tabular-nums">{points[hover].count}</span>
+          </div>
+        )}
+      </div>
+      {/* Summary stats strip */}
+      <div className="flex flex-wrap gap-2 mt-3">
+        <ChartStatChip label="Total"   value={stats.total} />
+        <ChartStatChip label="Peak"    value={stats.peak} sub={stats.peak > 0 ? fmtDate(stats.peakDate) : ""} />
+        <ChartStatChip label="Avg/day" value={stats.avg} />
+        <ChartStatChip label="Today"   value={points[points.length - 1]?.count || 0} />
+      </div>
+    </div>
+  )
+}
+
+// ===== Dual bar chart (sent vs received) — with Y-axis, totals, hover =====
+function BarsDual({
+  a, b, colorA, colorB,
+}: {
+  a: Array<{ date: string; count: number }>
+  b: Array<{ date: string; count: number }>
+  colorA: string
+  colorB: string
+}) {
+  const [hover, setHover] = useState<number | null>(null)
+  if (a.length === 0) return <div className="h-40 flex items-center justify-center text-xs text-[#98a2b3]">No data</div>
+  const sentStats = trendStats(a)
+  const recvStats = trendStats(b)
+  const W = 600, H = 150, padL = 28, padR = 8, padT = 18, padB = 22
+  const n = a.length
+  const max = Math.max(1, ...a.map(p => p.count), ...b.map(p => p.count))
+  const innerW = W - padL - padR
+  const innerH = H - padT - padB
+  const groupW = innerW / n
+  const barW = Math.max(1.5, (groupW - 2) / 2)
+  const baseY = padT + innerH
+  return (
+    <div>
+      <div className="relative">
+        <svg width="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" className="block">
+          {/* Y-axis */}
+          {[0, 0.25, 0.5, 0.75, 1].map((g) => {
+            const y = padT + g * innerH
+            const v = Math.round(max * (1 - g))
+            return (
+              <g key={g}>
+                <line x1={padL} x2={W - padR} y1={y} y2={y} stroke="#f0f2f6" strokeWidth="1" />
+                <text x={padL - 4} y={y + 3} textAnchor="end" fontSize="9" className="fill-[#98a2b3]" fontWeight="600">{v}</text>
+              </g>
+            )
+          })}
+          {a.map((p, i) => {
+            const groupX = padL + i * groupW
+            const x = groupX + (groupW - barW * 2 - 1) / 2
+            const ah = (p.count / max) * innerH
+            const bh = (b[i].count / max) * innerH
+            return (
+              <g key={i}>
+                <rect x={x} y={baseY - ah} width={barW} height={ah} fill={colorA} rx={1} />
+                <rect x={x + barW + 1} y={baseY - bh} width={barW} height={bh} fill={colorB} rx={1} />
+                {/* Hover hit area */}
+                <rect
+                  x={groupX} y={padT} width={groupW} height={innerH}
+                  fill={hover === i ? "rgba(47,43,84,0.04)" : "transparent"}
+                  onMouseEnter={() => setHover(i)}
+                  onMouseLeave={() => setHover(prev => prev === i ? null : prev)}
+                  style={{ cursor: "crosshair" }}
+                />
+              </g>
+            )
+          })}
+          {[0, Math.floor(n / 2), n - 1].filter((v, i, arr) => arr.indexOf(v) === i).map((i) => (
+            <text key={i} x={padL + i * groupW + groupW / 2} y={H - 6} textAnchor={i === 0 ? "start" : i === n - 1 ? "end" : "middle"} fontSize="9" className="fill-[#98a2b3]" fontWeight="600">{fmtDate(a[i].date)}</text>
+          ))}
+        </svg>
+        {hover !== null && (
+          <div
+            className="absolute -translate-x-1/2 -translate-y-full top-0 px-2 py-1 rounded-md bg-[#2f2b54] text-white text-[10px] font-bold whitespace-nowrap pointer-events-none shadow"
+            style={{ left: `${((padL + hover * groupW + groupW / 2) / W) * 100}%`, marginTop: 4 }}
+          >
+            {fmtDate(a[hover].date)} · <span className="tabular-nums">sent {a[hover].count}</span> · <span className="tabular-nums">recv {b[hover].count}</span>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2 mt-3">
+        <ChartStatChip label="Sent total"     value={sentStats.total} sub={`peak ${sentStats.peak}`} />
+        <ChartStatChip label="Received total" value={recvStats.total} sub={`peak ${recvStats.peak}`} />
+        <ChartStatChip label="Avg sent/day"   value={sentStats.avg} />
+        <ChartStatChip label="Avg recv/day"   value={recvStats.avg} />
+      </div>
+    </div>
+  )
+}
+
+// ===== RecentListCard =====
+type RecentItem = {
+  id: string
+  primary: string
+  secondary?: string
+  meta?: string
+  badge?: { text: string; color: string } | null
+  imageUrl?: string | null
+}
+
+function RecentListCard({
+  title, items, actionHref, actionLabel,
+}: {
+  title: string
+  items: RecentItem[]
+  actionHref?: string
+  actionLabel?: string
+}) {
+  return (
+    <section className="rounded-2xl border border-[#e6e8ec] bg-white">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
+        <h2 className="text-sm font-bold text-[#2f2b54]">{title}</h2>
+        {actionHref && (
+          <Link to={actionHref} className="text-xs font-semibold text-[#6f6aa1] hover:underline flex items-center gap-1">
+            {actionLabel || "View all"} <ArrowRight size={12} />
+          </Link>
+        )}
+      </div>
+      {items.length === 0 ? (
+        <p className="px-5 py-8 text-center text-sm text-[#64748b]">Nothing here yet.</p>
+      ) : (
+        <ul className="divide-y divide-[#e6e8ec]">
+          {items.map(it => (
+            <li key={it.id} className="flex items-center gap-3 px-5 py-3">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] overflow-hidden flex items-center justify-center shrink-0">
+                {it.imageUrl ? (
+                  <img src={toPublicUrl(it.imageUrl)} alt={it.primary} loading="lazy" className="w-full h-full object-cover" />
+                ) : (
+                  <span className="text-white text-[10px] font-bold">{it.primary.charAt(0)}</span>
+                )}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-sm font-semibold text-[#2f2b54] truncate">{it.primary}</span>
+                  {it.badge && (
+                    <span className={`text-[9px] font-bold rounded px-1.5 py-0.5 ${it.badge.color}`}>{it.badge.text}</span>
+                  )}
+                </div>
+                {it.secondary && <div className="text-[11px] text-[#64748b] truncate">{it.secondary}</div>}
+              </div>
+              {it.meta && <span className="text-[11px] text-[#98a2b3] shrink-0">{it.meta}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}

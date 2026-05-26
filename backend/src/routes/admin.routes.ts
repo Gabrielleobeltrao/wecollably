@@ -1,0 +1,15 @@
+import { Router } from "express"
+import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
+import { getOverview, listAllUsers, getUserDetail, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail } from "../controllers/admin.controller.js"
+
+const router = Router()
+
+router.get("/admin/overview",   requireAuth, requireAdm, getOverview)
+router.get("/admin/users",      requireAuth, requireAdm, listAllUsers)
+router.get("/admin/users/:id",  requireAuth, requireAdm, getUserDetail)
+router.patch("/admin/users/:id", requireAuth, requireAdm, updateUserByAdmin)
+router.get("/admin/conversations/:id", requireAuth, requireAdm, adminGetConversation)
+router.get("/admin/emails",     requireAuth, requireAdm, listAllEmails)
+router.get("/admin/emails/:id", requireAuth, requireAdm, getEmailDetail)
+
+export default router

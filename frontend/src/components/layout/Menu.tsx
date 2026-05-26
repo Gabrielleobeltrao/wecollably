@@ -1,32 +1,38 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LogOut } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LogOut, LayoutDashboard, Users, Mail } from "lucide-react"
 import IconButton from "../IconButton"
+import { authClient, useSession } from "../../lib/authClient"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
 
 export default function Menu() {
   const location = useLocation()
   const navigate = useNavigate()
+  // Role vem do session do BA (additionalFields incluem role/firstName/etc).
+  // Fallback pro localStorage cobre o tick antes da session resolver.
+  const { data: session } = useSession()
   const [role, setRole] = useState<string | null>(null)
 
-  function handleLogout() {
-    localStorage.removeItem("accessToken")
+  async function handleLogout() {
+    try {
+      await authClient.signOut()
+    } catch {}
     localStorage.removeItem("user")
     navigate("/login", { replace: true })
   }
 
   useEffect(() => {
+    const sessionRole = (session?.user as { role?: string } | undefined)?.role
+    if (sessionRole) {
+      setRole(sessionRole)
+      return
+    }
     const raw = localStorage.getItem("user")
     if (raw) {
-      try {
-        const user = JSON.parse(raw)
-        setRole(user?.role ?? null)
-      } catch {
-        setRole(null)
-      }
+      try { setRole(JSON.parse(raw)?.role ?? null) } catch { setRole(null) }
     }
-  }, [])
+  }, [session])
 
   // ====== DEFINIÇÃO DAS PÁGINAS ======
   const pageHome = {
@@ -59,10 +65,28 @@ export default function Menu() {
     icon: <User {...ICON_PROPS} />,
   }
 
+  const pageAdmDashboard = {
+    key: "admDashboard",
+    path: "/adm",
+    icon: <LayoutDashboard {...ICON_PROPS} />,
+  }
+
   const pageAdmManageBrands = {
     key: "manageBrands",
     path: "/adm/brands",
     icon: <TagsIcon {...ICON_PROPS} />,
+  }
+
+  const pageAdmUsers = {
+    key: "admUsers",
+    path: "/adm/users",
+    icon: <Users {...ICON_PROPS} />,
+  }
+
+  const pageAdmEmails = {
+    key: "admEmails",
+    path: "/adm/emails",
+    icon: <Mail {...ICON_PROPS} />,
   }
 
   // 🔒 Página de busca de e-mails (desativada)
@@ -106,8 +130,7 @@ export default function Menu() {
               {role === "Adm" && (
                 <>
                   <div className="h-[1px] bg-white/20 w-3/4 self-center my-3" />
-                  {/* Antes: [pageAdmManageBrands, pageAdmSearchEmail] */}
-                  {[pageAdmManageBrands].map(page => (
+                  {[pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmManageBrands].map(page => (
                     <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
                       <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
                       <div
@@ -190,6 +213,30 @@ export default function Menu() {
       },
     ]
     if (isAdm) {
+      leftGroup.push({
+        key: pageAdmDashboard.key,
+        render: (
+          <Link to={pageAdmDashboard.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
+            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageAdmDashboard.icon}</div>
+          </Link>
+        ),
+      })
+      leftGroup.push({
+        key: pageAdmUsers.key,
+        render: (
+          <Link to={pageAdmUsers.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
+            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageAdmUsers.icon}</div>
+          </Link>
+        ),
+      })
+      leftGroup.push({
+        key: pageAdmEmails.key,
+        render: (
+          <Link to={pageAdmEmails.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
+            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageAdmEmails.icon}</div>
+          </Link>
+        ),
+      })
       leftGroup.push({
         key: pageAdmManageBrands.key,
         render: (

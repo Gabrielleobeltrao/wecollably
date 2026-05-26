@@ -1,6 +1,7 @@
 import { Request, Response } from "express"
 import Stripe from "stripe"
 import { stripe } from "../lib/stripe.js"
+import { invalidateStripeRevenueCache } from "../services/stripeRevenue.js"
 import { User } from "../models/user.js"
 
 function successUrl() {
@@ -91,6 +92,13 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
     userId: user._id.toString(),
   })
 
+  // Marca firstActiveAt na primeira vez que a sub vira active/trialing
+  const becameActive = status === "active" || status === "trialing"
+  const setOnce: Record<string, unknown> = {}
+  if (becameActive && !(user as any)?.stripe?.firstActiveAt) {
+    setOnce["stripe.firstActiveAt"] = new Date()
+  }
+
   await User.updateOne(
     { _id: user._id },
     {
@@ -103,9 +111,12 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
         "stripe.cancelAtPeriodEnd": cancelAtPeriodEnd,
         "stripe.trialEnd": trialEnd,
         "stripe.customerId": customerId,
+        ...setOnce,
       },
     }
   )
+  // Invalida o cache de revenue pra próximo /admin/overview puxar fresco
+  invalidateStripeRevenueCache()
 }
 
 const PRICE_MAP: Record<"pro", string> = {

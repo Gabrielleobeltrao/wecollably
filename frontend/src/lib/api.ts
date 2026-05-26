@@ -1,8 +1,7 @@
 // ===== Types base =====
 export type User = { id: string; name: string; email: string }
-export type LoginResponse = { accessToken: string; user: User }
 
-const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8080"
+const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8181"
 export const API_ORIGIN = BASE_URL.replace(/\/+$/, "")
 
 /** Wrapper padrão p/ garantir envio de cookies/sessão em TODAS as chamadas */
@@ -59,101 +58,15 @@ export type BillingInfo = {
 }
 // ================================================================
 
-// ===== Activity =====
 // ===== Auth =====
-export type SignupPayload = {
-  email:     string
-  firstName: string
-  lastName:  string
-  password:  string
-  phone?:    string
-  country?:  string
-  city?:     string
-}
-
-export async function signup(payload: SignupPayload): Promise<LoginResponse> {
-  const res = await apiFetch(`${BASE_URL}/auth/signup`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => ({} as any))
-  if (!res.ok) throw new Error(data?.error || "Signup failed")
-
-  const { accessToken, user } = data as LoginResponse
-  localStorage.setItem("accessToken", accessToken)
-  localStorage.setItem("user", JSON.stringify(user))
-  return { accessToken, user }
-}
-
-export async function login(email: string, password: string): Promise<LoginResponse> {
-  const res = await apiFetch(`${BASE_URL}/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  })
-  const data = await res.json().catch(() => ({} as any))
-  if (!res.ok) throw new Error(data?.error || "Login failed")
-
-  const { accessToken, user } = data as LoginResponse
-  localStorage.setItem("accessToken", accessToken)
-  localStorage.setItem("user", JSON.stringify(user))
-  return { accessToken, user }
-}
-
-export async function validateToken(): Promise<boolean> {
-  const token = localStorage.getItem("accessToken")
-  if (!token) return false
-  try {
-    const res = await apiFetch(`${BASE_URL}/user/me`, {
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    })
-    return res.ok
-  } catch {
-    return false
-  }
-}
-
+// signIn/signUp/signOut/requestPasswordReset/resetPassword agora vivem em
+// `lib/authClient.ts` (better-auth client). Aqui mantemos só o fetch do
+// /user/me que devolve o User completo (com plan, role, templates, etc.) —
+// autenticado via cookie BA enviado automaticamente pelo apiFetch.
 export async function fetchCurrentUser(): Promise<any | null> {
-  const token = localStorage.getItem("accessToken")
-  if (!token) return null
-
-  const res = await apiFetch(`${BASE_URL}/user/me`, {
-    method: "GET",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-  })
-
-  const data = await res.json().catch(() => ({} as any))
+  const res = await apiFetch(`${BASE_URL}/user/me`, { method: "GET" })
   if (!res.ok) return null
-  return data
-}
-
-export type CompleteRegistrationResponse = {
-  ok: true
-  accessToken: string
-  user: any
-}
-
-export async function completeRegistration(body: {
-  rt: string
-  firstName: string
-  lastName: string
-  password: string
-  phone?: string
-  country?: string
-  city?: string
-}): Promise<CompleteRegistrationResponse> {
-  const res = await apiFetch(`${BASE_URL}/auth/complete-registration`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  })
-  const data = await res.json().catch(() => ({} as any))
-  if (!res.ok || !data?.ok) throw new Error(data?.error || "Failed to complete registration")
-  return data as CompleteRegistrationResponse
+  return await res.json().catch(() => null)
 }
 
 export async function saveProfile(form: any) {
@@ -238,19 +151,299 @@ export async function deleteTemplate(id: string) {
 }
 
 // ===== Admin check =====
-export async function isAdmin(): Promise<boolean> {
-  const token = localStorage.getItem("accessToken")
-  if (!token) return false
-
-  try {
-    const res = await apiFetch(`${BASE_URL}/auth/adm/brands`, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    return res.ok
-  } catch {
-    return false
+export type AdminOverview = {
+  generatedAt: string
+  activity: {
+    onlineNow: number
+    dau: number
+    wau: number
+    mau: number
+    activeSessionsTotal: number
   }
+  users: {
+    total: number
+    verified: number
+    unverified: number
+    newThisMonth: number
+    newLastMonth: number
+    byRole: Record<string, number>
+    byPlan: Record<string, number>
+  }
+  brands: {
+    total: number
+    newThisMonth: number
+    withProEmails: number
+    totalEmailAddresses: number
+    avgEmailsPerBrand: number
+    uniqueTags: number
+    topTags: Array<{ tag: string; count: number }>
+  }
+  conversations: {
+    total: number
+    newThisMonth: number
+    byStatus: Record<string, number>
+    replyRate: number
+    withFollowups: number
+  }
+  messages: {
+    totalOutbound: number
+    totalInbound: number
+    outboundThisMonth: number
+    inboundThisMonth: number
+    failedThisMonth: number
+  }
+  topBrands: Array<{ brandId: string; name: string; count: number; imageUrl: string | null }>
+  topCreators: Array<{ userId: string; name: string; email: string; plan: string; sent: number }>
+  recentUsers: Array<{ id: string; name: string; email: string; role: string; plan: string; createdAt: string }>
+  recentBrands: Array<{ id: string; name: string; tags: string[]; imageUrl: string | null; createdAt: string }>
+  trends: {
+    signups:  Array<{ date: string; count: number }>
+    outbound: Array<{ date: string; count: number }>
+    inbound:  Array<{ date: string; count: number }>
+  }
+  revenue: {
+    estimated: boolean
+    source: "stripe" | "local"
+    fetchedAt: string | null
+    currency: string
+    proPrice: number
+    mrr: number
+    arr: number
+    activeSubscriptions: number
+    trialing: number
+    pastDue: number
+    canceled: number
+    byStatus: Record<string, number>
+    byInterval: { month: number; year: number; week: number; day: number; other: number } | null
+    newProInRange: number
+    newProRevenue: number
+    endingSoon: number
+  }
+}
+
+export async function fetchAdminOverview(opts?: { days?: number; from?: string; to?: string }): Promise<AdminOverview> {
+  const params = new URLSearchParams()
+  if (opts?.from && opts?.to) {
+    params.set("from", opts.from)
+    params.set("to", opts.to)
+  } else if (opts?.days) {
+    params.set("days", String(opts.days))
+  }
+  const qs = params.toString() ? `?${params.toString()}` : ""
+  const res = await apiFetch(`${BASE_URL}/admin/overview${qs}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load admin overview")
+  return await res.json() as AdminOverview
+}
+
+// ===== Admin Users =====
+export type AdminUserRow = {
+  id: string
+  email: string
+  name: string
+  firstName: string
+  lastName: string
+  role: "Creator" | "Adm"
+  plan: "free" | "pro"
+  emailVerified: boolean
+  totalEmailsSent: number
+  createdAt: string
+}
+
+export type AdminUsersResponse = {
+  data: AdminUserRow[]
+  page: number
+  limit: number
+  total: number
+  totalPages: number
+}
+
+export async function listAdminUsers(params: {
+  q?: string
+  role?: "Creator" | "Adm" | ""
+  plan?: "free" | "pro" | ""
+  page?: number
+  limit?: number
+} = {}): Promise<AdminUsersResponse> {
+  const u = new URLSearchParams()
+  if (params.q) u.set("q", params.q)
+  if (params.role) u.set("role", params.role)
+  if (params.plan) u.set("plan", params.plan)
+  if (params.page) u.set("page", String(params.page))
+  if (params.limit) u.set("limit", String(params.limit))
+  const res = await apiFetch(`${BASE_URL}/admin/users?${u.toString()}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to list users")
+  return await res.json() as AdminUsersResponse
+}
+
+export type AdminTemplate = { id: string; name: string; title: string; body: string }
+export type AdminFollowupTemplate = { id?: string; body: string }
+
+export type AddressFields = {
+  street: string
+  number: string
+  complement: string
+  neighborhood: string
+  state: string
+  zipCode: string
+}
+
+export type AdminUserDetail = {
+  user: AdminUserRow & {
+    phone: string
+    country: string
+    city: string
+    address: AddressFields
+    birthday: string
+    status: string
+    totalFollowupEmailsSent: number
+    emailUsage: { sent: number; monthKey: string | null }
+    followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
+    followupTemplates: AdminFollowupTemplate[]
+    templates: AdminTemplate[]
+    notifications: { forwardReplies: boolean }
+    updatedAt: string
+  }
+  stats: { conversations: number; outbound: number; inbound: number; templates: number }
+  recentMessages: Array<{
+    id: string
+    subject: string
+    to: string
+    brandName: string
+    status: string
+    createdAt: string
+  }>
+  recentConversations: Array<{
+    id: string
+    brandId: string
+    brandName: string
+    subject: string
+    status: string
+    unreadCount: number
+    lastMessageAt: string
+  }>
+}
+
+export async function getAdminUser(id: string): Promise<AdminUserDetail> {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load user")
+  return await res.json() as AdminUserDetail
+}
+
+export type AdminConversationView = {
+  conversation: ConversationDetail & { brandEmail: string | null }
+  owner: { id: string; email: string; name: string } | null
+  messages: ThreadMessage[]
+}
+
+export async function getAdminConversation(id: string): Promise<AdminConversationView> {
+  const res = await apiFetch(`${BASE_URL}/admin/conversations/${id}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load conversation")
+  return await res.json() as AdminConversationView
+}
+
+// ===== Admin Emails =====
+export type AdminEmailRow = {
+  id: string
+  direction: "outbound" | "inbound"
+  status: string
+  provider: string | null
+  subject: string
+  fromName: string
+  fromAddress: string
+  toAddress: string
+  createdAt: string
+  firstOpenAt: string | null
+  openCount: number
+  error: string | null
+  conversationId: string
+  user:  { id: string; email: string; name: string } | null
+  brand: { id: string; name: string; imageUrl: string | null } | null
+}
+
+export type AdminEmailsResponse = {
+  data: AdminEmailRow[]
+  page: number
+  limit: number
+  total: number
+  totalPages: number
+}
+
+export type AdminEmailDetail = AdminEmailRow & {
+  providerMsgId: string | null
+  providerEvents: Array<{ type: string; at: string }>
+  html: string
+  text: string
+  messageId: string | null
+  inReplyTo: string | null
+  references: string | null
+  openEvents: Array<{ at: string; ip: string; ua: string }>
+}
+
+export async function listAdminEmails(params: {
+  q?: string
+  direction?: "outbound" | "inbound" | ""
+  status?: string
+  userId?: string
+  brandId?: string
+  from?: string
+  to?: string
+  page?: number
+  limit?: number
+} = {}): Promise<AdminEmailsResponse> {
+  const u = new URLSearchParams()
+  if (params.q)         u.set("q", params.q)
+  if (params.direction) u.set("direction", params.direction)
+  if (params.status)    u.set("status", params.status)
+  if (params.userId)    u.set("userId", params.userId)
+  if (params.brandId)   u.set("brandId", params.brandId)
+  if (params.from)      u.set("from", params.from)
+  if (params.to)        u.set("to", params.to)
+  if (params.page)      u.set("page", String(params.page))
+  if (params.limit)     u.set("limit", String(params.limit))
+  const res = await apiFetch(`${BASE_URL}/admin/emails?${u.toString()}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to list emails")
+  return await res.json() as AdminEmailsResponse
+}
+
+export async function getAdminEmail(id: string): Promise<AdminEmailDetail> {
+  const res = await apiFetch(`${BASE_URL}/admin/emails/${id}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load email")
+  return await res.json() as AdminEmailDetail
+}
+
+export async function updateAdminUser(
+  id: string,
+  body: Partial<{
+    firstName: string
+    lastName: string
+    role: "Creator" | "Adm"
+    plan: "free" | "pro"
+    emailVerified: boolean
+    phone: string
+    country: string
+    city: string
+    address: Partial<AddressFields>
+    followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
+    notifications: { forwardReplies?: boolean }
+    templates: AdminTemplate[]
+    followupTemplates: AdminFollowupTemplate[]
+  }>,
+): Promise<{ ok: true; user: any }> {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update user")
+  return data
+}
+
+export async function isAdmin(): Promise<boolean> {
+  // Pós-migração better-auth: lê o role direto do /user/me (cookie-authed).
+  // Antes batia em /auth/adm/brands que foi removido com o auth.controller legacy.
+  const me = await fetchCurrentUser()
+  return me?.role === "Adm"
 }
 
 // ===== Brands API =====
@@ -680,30 +873,6 @@ export async function sendBrandSuggestion(payload: {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to send suggestion")
   return data as { ok: true }
-}
-
-// --- AUTH: forgot + reset ---
-export async function requestPasswordReset(email: string) {
-  const res = await apiFetch(`${BASE_URL}/auth/forgot`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
-  })
-  if (!res.ok) throw new Error("Failed to request password reset")
-  return true
-}
-
-export async function resetPasswordApi(params: { uid: string; token: string; newPassword: string }) {
-  const res = await apiFetch(`${BASE_URL}/auth/reset`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(params),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok || !data?.ok) {
-    throw new Error(data?.error || "Failed to reset password")
-  }
-  return true
 }
 
 // ===================================================

@@ -1,0 +1,871 @@
+import { Request, Response } from "express"
+import mongoose from "mongoose"
+import dayjs from "dayjs"
+import { User } from "../models/user.js"
+import { Brand } from "../models/brand.js"
+import { Conversation } from "../models/conversation.js"
+import { Message } from "../models/message.js"
+import { getStripeRevenue } from "../services/stripeRevenue.js"
+import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
+
+function escapeRegex(s: string) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+/**
+ * GET /admin/overview
+ * Stats agregadas pro dashboard de admin.
+ */
+export async function getOverview(req: Request, res: Response) {
+  try {
+    const now = new Date()
+    const fromStr = String(req.query.from || "").trim()
+    const toStr   = String(req.query.to   || "").trim()
+    let rangeDays: number
+    let rangeStart: Date
+    let rangeEnd:   Date = now
+    if (fromStr && toStr && /^\d{4}-\d{2}-\d{2}$/.test(fromStr) && /^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
+      const from = dayjs(fromStr).startOf("day")
+      const to   = dayjs(toStr).endOf("day")
+      if (from.isValid() && to.isValid() && to.isAfter(from)) {
+        rangeStart = from.toDate()
+        rangeEnd   = to.toDate()
+        rangeDays  = Math.min(365, Math.max(1, to.diff(from, "day") + 1))
+      } else {
+        rangeDays  = 30
+        rangeStart = dayjs(now).subtract(30, "day").toDate()
+      }
+    } else {
+      const rawDays = parseInt(String(req.query.days || "30"), 10)
+      rangeDays  = [7, 30, 90].includes(rawDays) ? rawDays : 30
+      rangeStart = dayjs(now).subtract(rangeDays, "day").toDate()
+    }
+    const monthStart = dayjs().startOf("month").toDate()
+    const lastMonthStart = dayjs().subtract(1, "month").startOf("month").toDate()
+    const oneHourAgo = dayjs(now).subtract(1, "hour").toDate()
+    const oneDayAgo  = dayjs(now).subtract(1, "day").toDate()
+    const oneWeekAgo = dayjs(now).subtract(7, "day").toDate()
+    const thirtyDaysAgo = dayjs(now).subtract(30, "day").toDate()
+
+    // Sessions collection (better-auth) — usamos mongoose direto
+    const sessionsModel = mongoose.connection.collection("sessions")
+
+    const [
+      // User
+      totalUsers,
+      newUsersThisMonth,
+      newUsersLastMonth,
+      usersByRole,
+      usersByPlan,
+      verifiedUsers,
+      // Brand
+      totalBrands,
+      brandsThisMonth,
+      brandsWithProEmails,
+      brandEmailsAgg,         // total email addresses + avg
+      topTagsAgg,             // top tags usadas em brands
+      // Conversation
+      totalConversations,
+      conversationsByStatus,
+      conversationsThisMonth,
+      conversationsWithReply, // pra reply rate
+      followupConvs,          // conversations com follow-up agendado/enviado
+      // Message
+      outboundThisMonth,
+      inboundThisMonth,
+      totalOutbound,
+      totalInbound,
+      failedThisMonth,
+      // Top brands & creators
+      topBrandsAgg,
+      topCreatorsAgg,
+      // Recent
+      recentUsers,
+      recentBrands,
+      // Activity (sessions BA)
+      onlineNowAgg,
+      dau,
+      wau,
+      mau,
+      activeSessionsCount,
+      signupsTrendAgg,
+      outboundTrendAgg,
+      inboundTrendAgg,
+      subsByStatusAgg,
+      newProInRange,
+      endingSoonCount,
+      uniqueTagsCount,
+    ] = await Promise.all([
+      User.countDocuments(),
+      User.countDocuments({ createdAt: { $gte: monthStart } }),
+      User.countDocuments({ createdAt: { $gte: lastMonthStart, $lt: monthStart } }),
+      User.aggregate([{ $group: { _id: "$role", count: { $sum: 1 } } }]),
+      User.aggregate([{ $group: { _id: "$plan", count: { $sum: 1 } } }]),
+      User.countDocuments({ emailVerified: true }),
+      Brand.countDocuments(),
+      Brand.countDocuments({ createdAt: { $gte: monthStart } }),
+      Brand.countDocuments({ "emailList.pro": true }),
+      Brand.aggregate([
+        { $project: { count: { $size: { $ifNull: ["$emailList", []] } } } },
+        { $group: { _id: null, total: { $sum: "$count" }, brands: { $sum: 1 }, avg: { $avg: "$count" } } },
+      ]),
+      Brand.aggregate([
+        { $unwind: "$tags" },
+        { $match: { tags: { $ne: "" } } },
+        { $group: { _id: "$tags", count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+        { $limit: 8 },
+      ]),
+      Conversation.countDocuments(),
+      Conversation.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
+      Conversation.countDocuments({ createdAt: { $gte: monthStart } }),
+      Conversation.countDocuments({ status: "replied" }),
+      Conversation.countDocuments({ $or: [{ followupIndex: { $gt: 0 } }, { nextFollowupAt: { $ne: null } }] }),
+      Message.countDocuments({ direction: "outbound", createdAt: { $gte: monthStart } }),
+      Message.countDocuments({ direction: "inbound",  createdAt: { $gte: monthStart } }),
+      Message.countDocuments({ direction: "outbound" }),
+      Message.countDocuments({ direction: "inbound" }),
+      Message.countDocuments({ direction: "outbound", status: { $in: ["failed", "bounced"] }, createdAt: { $gte: monthStart } }),
+      // Top 5 brands by # conversations
+      Conversation.aggregate([
+        { $group: { _id: "$brandId", count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+        { $limit: 5 },
+        { $lookup: { from: "brands", localField: "_id", foreignField: "_id", as: "brand" } },
+        { $unwind: { path: "$brand", preserveNullAndEmptyArrays: true } },
+        { $project: { _id: 0, brandId: "$_id", count: 1, name: "$brand.name", imageMime: "$brand.imageMime" } },
+      ]),
+      // Top 5 creators by outbound count
+      Message.aggregate([
+        { $match: { direction: "outbound" } },
+        { $group: { _id: "$userId", sent: { $sum: 1 } } },
+        { $sort: { sent: -1 } },
+        { $limit: 5 },
+        { $lookup: { from: "users", localField: "_id", foreignField: "_id", as: "u" } },
+        { $unwind: { path: "$u", preserveNullAndEmptyArrays: true } },
+        { $project: { _id: 0, userId: "$_id", sent: 1, name: "$u.name", firstName: "$u.firstName", lastName: "$u.lastName", email: "$u.email", plan: "$u.plan" } },
+      ]),
+      User.find().sort({ createdAt: -1 }).limit(5)
+        .select({ email: 1, firstName: 1, lastName: 1, name: 1, role: 1, plan: 1, createdAt: 1 })
+        .lean(),
+      Brand.find().sort({ createdAt: -1 }).limit(5)
+        .select({ name: 1, tags: 1, createdAt: 1, imageMime: 1 })
+        .lean(),
+      // Online now: sessions ainda válidas (expiresAt > now) E criadas/atualizadas na última hora
+      sessionsModel.aggregate([
+        { $match: {
+          expiresAt: { $gt: now },
+          $or: [{ updatedAt: { $gte: oneHourAgo } }, { createdAt: { $gte: oneHourAgo } }],
+        } },
+        { $group: { _id: "$userId" } },
+        { $count: "n" },
+      ]).toArray().catch(() => [{ n: 0 }]),
+      // DAU/WAU/MAU: usuários únicos com session.createdAt OU updatedAt na janela
+      sessionsModel.aggregate([
+        { $match: { $or: [{ updatedAt: { $gte: oneDayAgo } }, { createdAt: { $gte: oneDayAgo } }] } },
+        { $group: { _id: "$userId" } }, { $count: "n" },
+      ]).toArray().catch(() => [{ n: 0 }]),
+      sessionsModel.aggregate([
+        { $match: { $or: [{ updatedAt: { $gte: oneWeekAgo } }, { createdAt: { $gte: oneWeekAgo } }] } },
+        { $group: { _id: "$userId" } }, { $count: "n" },
+      ]).toArray().catch(() => [{ n: 0 }]),
+      sessionsModel.aggregate([
+        { $match: { $or: [{ updatedAt: { $gte: thirtyDaysAgo } }, { createdAt: { $gte: thirtyDaysAgo } }] } },
+        { $group: { _id: "$userId" } }, { $count: "n" },
+      ]).toArray().catch(() => [{ n: 0 }]),
+      // Total active sessions (não expiradas)
+      sessionsModel.countDocuments({ expiresAt: { $gt: now } }).catch(() => 0),
+      // Trends — selected range (daily buckets)
+      User.aggregate([
+        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
+      ]),
+      Message.aggregate([
+        { $match: { direction: "outbound", createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
+      ]),
+      Message.aggregate([
+        { $match: { direction: "inbound", createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
+      ]),
+      // Subscriptions by Stripe status
+      User.aggregate([
+        { $match: { "stripe.status": { $ne: null } } },
+        { $group: { _id: "$stripe.status", count: { $sum: 1 } } },
+      ]),
+      // New Pro upgrades in selected range — usa stripe.firstActiveAt (setado no webhook na 1ª ativação)
+      User.countDocuments({
+        "stripe.firstActiveAt": { $gte: rangeStart, $lte: rangeEnd },
+      }),
+      // Subs ending in next 7 days
+      User.countDocuments({
+        plan: "pro",
+        "stripe.status": "active",
+        "stripe.currentPeriodEnd": { $gte: now, $lte: dayjs(now).add(7, "day").toDate() },
+      }),
+      // Distinct tags across all brands (real count, não capado em 8)
+      Brand.distinct("tags").then((arr: any[]) => arr.filter(t => t && String(t).trim() !== "").length).catch(() => 0),
+    ]) as any
+
+    // Normaliza buckets
+    const roleMap: Record<string, number> = { Creator: 0, Adm: 0 }
+    for (const r of usersByRole as any[]) {
+      const k = String(r._id || "Unknown")
+      roleMap[k] = (roleMap[k] || 0) + r.count
+    }
+    const planMap: Record<string, number> = { free: 0, pro: 0 }
+    for (const p of usersByPlan as any[]) {
+      const k = String(p._id || "free")
+      planMap[k] = (planMap[k] || 0) + p.count
+    }
+    const convStatusMap: Record<string, number> = { open: 0, replied: 0, archived: 0, closed: 0 }
+    for (const c of conversationsByStatus as any[]) {
+      const k = String(c._id || "open")
+      convStatusMap[k] = (convStatusMap[k] || 0) + c.count
+    }
+
+    // Build trend arrays — one bucket per day in [rangeStart .. rangeEnd]
+    const trendDays: string[] = []
+    {
+      let cursor = dayjs(rangeStart).startOf("day")
+      const last = dayjs(rangeEnd).startOf("day")
+      while (!cursor.isAfter(last)) {
+        trendDays.push(cursor.format("YYYY-MM-DD"))
+        cursor = cursor.add(1, "day")
+      }
+    }
+    function bucket(agg: any[]): { date: string; count: number }[] {
+      const map = new Map<string, number>()
+      for (const r of agg) map.set(String(r._id), r.count)
+      return trendDays.map((d) => ({ date: d, count: map.get(d) || 0 }))
+    }
+    const trends = {
+      signups:  bucket(signupsTrendAgg),
+      outbound: bucket(outboundTrendAgg),
+      inbound:  bucket(inboundTrendAgg),
+    }
+
+    const brandEmailStats = (brandEmailsAgg as any[])[0] || { total: 0, brands: 0, avg: 0 }
+    const replyRate = totalConversations > 0
+      ? Math.round((conversationsWithReply / totalConversations) * 100)
+      : 0
+
+    // ===== Revenue — tenta Stripe real, fallback no estimado =====
+    const PRO_PRICE_FALLBACK = Number(process.env.PRO_PRICE_USD || 29)
+    const CURRENCY_FALLBACK  = process.env.PRO_PRICE_CURRENCY || "USD"
+    const subStatusMap: Record<string, number> = {
+      active: 0, trialing: 0, past_due: 0, canceled: 0, unpaid: 0, incomplete: 0, paused: 0,
+    }
+    for (const r of subsByStatusAgg as any[]) {
+      const k = String(r._id || "unknown")
+      subStatusMap[k] = (subStatusMap[k] || 0) + r.count
+    }
+    const localActiveSubs = subStatusMap.active || 0
+    const localTrialing   = subStatusMap.trialing || 0
+
+    // Stripe real (cacheado 5min)
+    const stripeRev = await getStripeRevenue().catch(() => null)
+    const usingStripe = !!stripeRev
+
+    const currency   = stripeRev?.currency ?? CURRENCY_FALLBACK
+    const proPrice   = PRO_PRICE_FALLBACK
+    const activeSubs = stripeRev?.activeSubscriptions ?? localActiveSubs
+    const trialing   = stripeRev?.trialing            ?? localTrialing
+    const mrr        = stripeRev?.mrr                 ?? (localActiveSubs * PRO_PRICE_FALLBACK)
+    const arr        = stripeRev?.arr                 ?? (mrr * 12)
+    const newProRevenue = newProInRange * PRO_PRICE_FALLBACK
+
+    return res.json({
+      generatedAt: now,
+      rangeDays,
+      rangeStart,
+      rangeEnd,
+      activity: {
+        onlineNow:           (onlineNowAgg as any[])[0]?.n || 0,
+        dau:                 (dau as any[])[0]?.n || 0,
+        wau:                 (wau as any[])[0]?.n || 0,
+        mau:                 (mau as any[])[0]?.n || 0,
+        activeSessionsTotal: activeSessionsCount,
+      },
+      users: {
+        total: totalUsers,
+        verified: verifiedUsers,
+        unverified: totalUsers - verifiedUsers,
+        newThisMonth: newUsersThisMonth,
+        newLastMonth: newUsersLastMonth,
+        byRole: roleMap,
+        byPlan: planMap,
+      },
+      brands: {
+        total: totalBrands,
+        newThisMonth: brandsThisMonth,
+        withProEmails: brandsWithProEmails,
+        totalEmailAddresses: brandEmailStats.total || 0,
+        avgEmailsPerBrand: brandEmailStats.brands ? Math.round((brandEmailStats.avg || 0) * 10) / 10 : 0,
+        uniqueTags:        uniqueTagsCount as number,
+        topTags: (topTagsAgg as any[]).map((t) => ({ tag: String(t._id), count: t.count })),
+      },
+      conversations: {
+        total: totalConversations,
+        newThisMonth: conversationsThisMonth,
+        byStatus: convStatusMap,
+        replyRate,
+        withFollowups: followupConvs,
+      },
+      messages: {
+        totalOutbound,
+        totalInbound,
+        outboundThisMonth,
+        inboundThisMonth,
+        failedThisMonth,
+      },
+      topBrands: (topBrandsAgg as any[]).map((b) => ({
+        brandId: String(b.brandId),
+        name: b.name || "(unknown)",
+        count: b.count,
+        imageUrl: b.imageMime ? `/brands/${b.brandId}/image/file` : null,
+      })),
+      topCreators: (topCreatorsAgg as any[]).map((u) => ({
+        userId: String(u.userId),
+        name:   u.name || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email || "(unknown)",
+        email:  u.email,
+        plan:   u.plan || "free",
+        sent:   u.sent,
+      })),
+      recentUsers: (recentUsers as any[]).map((u) => ({
+        id: String(u._id),
+        name: u.name || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email,
+        email: u.email,
+        role: u.role || "Creator",
+        plan: u.plan || "free",
+        createdAt: u.createdAt,
+      })),
+      recentBrands: (recentBrands as any[]).map((b) => ({
+        id: String(b._id),
+        name: b.name,
+        tags: Array.isArray(b.tags) ? b.tags : [],
+        imageUrl: b.imageMime ? `/brands/${b._id}/image/file` : null,
+        createdAt: b.createdAt,
+      })),
+      trends,
+      revenue: {
+        estimated:          !usingStripe,
+        source:             usingStripe ? "stripe" : "local",
+        fetchedAt:          stripeRev?.fetchedAt ?? null,
+        currency,
+        proPrice,
+        mrr,
+        arr,
+        activeSubscriptions: activeSubs,
+        trialing,
+        pastDue:             stripeRev?.pastDue  ?? (subStatusMap.past_due || 0),
+        canceled:            stripeRev?.canceled ?? (subStatusMap.canceled || 0),
+        byStatus:            subStatusMap,
+        byInterval:          stripeRev?.byInterval ?? null,
+        newProInRange,
+        newProRevenue,
+        endingSoon:          endingSoonCount,
+      },
+    })
+  } catch (err: any) {
+    console.error("[admin/overview] error:", err)
+    return res.status(500).json({ error: "failed_to_load_overview" })
+  }
+}
+
+/**
+ * GET /admin/conversations/:id
+ * Detalhe completo de qualquer conversation (read-only). Bypassa o
+ * filtro userId que o /inbox/conversations/:id aplica.
+ */
+export async function adminGetConversation(req: Request, res: Response) {
+  try {
+    let oid: mongoose.Types.ObjectId
+    try { oid = new mongoose.Types.ObjectId(req.params.id) }
+    catch { return res.status(400).json({ error: "invalid_id" }) }
+
+    const conv = await Conversation.findById(oid).lean() as any
+    if (!conv) return res.status(404).json({ error: "not_found" })
+
+    const [brand, owner, messages] = await Promise.all([
+      Brand.findById(conv.brandId).select({ name: 1, tags: 1, imageMime: 1 }).lean() as any,
+      User.findById(conv.userId).select({ email: 1, name: 1, firstName: 1, lastName: 1 }).lean() as any,
+      Message.find({ conversationId: conv._id })
+        .sort({ createdAt: 1 })
+        .select({ providerEvents: 0 })
+        .lean(),
+    ])
+
+    let outboundPos = 0
+    const enriched = (messages as any[]).map((m) => {
+      let isFollowup = false
+      let followupIndex: number | null = null
+      if (m.direction === "outbound") {
+        outboundPos++
+        if (outboundPos > 1) { isFollowup = true; followupIndex = outboundPos - 1 }
+      }
+      return {
+        id:           String(m._id),
+        direction:    m.direction,
+        fromName:     m.fromName,
+        fromAddress:  m.direction === "outbound" ? m.fromAddress : null,
+        subject:      m.subject,
+        html:         m.html,
+        text:         m.text,
+        status:       m.status,
+        createdAt:    m.createdAt,
+        isFollowup,
+        followupIndex,
+        firstOpenAt:  m.firstOpenAt || null,
+        openCount:    Array.isArray(m.openEvents) ? m.openEvents.length : 0,
+        error:        m.error || null,
+      }
+    })
+
+    return res.json({
+      conversation: {
+        id:                String(conv._id),
+        brandId:           String(conv.brandId),
+        brandName:         brand?.name || "(unknown)",
+        brandImageUrl:     brand?.imageMime ? `/brands/${conv.brandId}/image/file` : null,
+        brandTags:         brand?.tags || [],
+        brandEmail:        conv.brandEmail || null,
+        subject:           conv.subject,
+        status:            conv.status,
+        unreadCount:       conv.unreadCount,
+        lastMessageAt:     conv.lastMessageAt,
+        followupIndex:     conv.followupIndex || 0,
+        followupMax:       conv.followupMax || 0,
+        followupDelayDays: conv.followupDelayDays || null,
+        nextFollowupAt:    conv.nextFollowupAt || null,
+      },
+      owner: owner ? {
+        id:    String(owner._id),
+        email: owner.email,
+        name:  owner.name || [owner.firstName, owner.lastName].filter(Boolean).join(" ").trim(),
+      } : null,
+      messages: enriched,
+    })
+  } catch (err) {
+    console.error("[admin/conv:get] error:", err)
+    return res.status(500).json({ error: "failed_to_load_conversation" })
+  }
+}
+
+/**
+ * GET /admin/users
+ * Lista paginada com search (nome/email) + filtros role/plan/verified.
+ */
+export async function listAllUsers(req: Request, res: Response) {
+  try {
+    const q       = String((req.query.q as string) || "").trim()
+    const role    = String((req.query.role as string) || "").trim()
+    const plan    = String((req.query.plan as string) || "").trim()
+    const page    = Math.max(parseInt(String(req.query.page  || "1"), 10) || 1, 1)
+    const limit   = Math.min(Math.max(parseInt(String(req.query.limit || "20"), 10) || 20, 1), 100)
+
+    const filter: any = {}
+    if (q) {
+      const rx = new RegExp(escapeRegex(q), "i")
+      filter.$or = [{ email: rx }, { name: rx }, { firstName: rx }, { lastName: rx }]
+    }
+    if (role) filter.role = role
+    if (plan) filter.plan = plan
+
+    const [rows, total] = await Promise.all([
+      User.find(filter)
+        .select({ email: 1, name: 1, firstName: 1, lastName: 1, role: 1, plan: 1, emailVerified: 1, createdAt: 1, totalEmailsSent: 1 })
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      User.countDocuments(filter),
+    ])
+
+    return res.json({
+      data: (rows as any[]).map((u) => ({
+        id:            String(u._id),
+        email:         u.email,
+        name:          u.name || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email,
+        firstName:     u.firstName || "",
+        lastName:      u.lastName || "",
+        role:          u.role || "Creator",
+        plan:          u.plan || "free",
+        emailVerified: !!u.emailVerified,
+        totalEmailsSent: u.totalEmailsSent || 0,
+        createdAt:     u.createdAt,
+      })),
+      page, limit, total,
+      totalPages: Math.max(Math.ceil(total / limit), 1),
+    })
+  } catch (err) {
+    console.error("[admin/users:list] error:", err)
+    return res.status(500).json({ error: "failed_to_list_users" })
+  }
+}
+
+/**
+ * GET /admin/users/:id
+ * Detalhe completo: campos + stats agregadas + últimas mensagens outbound.
+ */
+export async function getUserDetail(req: Request, res: Response) {
+  try {
+    let oid: mongoose.Types.ObjectId
+    try { oid = new mongoose.Types.ObjectId(req.params.id) }
+    catch { return res.status(400).json({ error: "invalid_id" }) }
+
+    const user = await User.findById(oid).lean() as any
+    if (!user) return res.status(404).json({ error: "user_not_found" })
+
+    const [conversationCount, outboundCount, inboundCount, recentMessages, recentConvs] = await Promise.all([
+      Conversation.countDocuments({ userId: oid }),
+      Message.countDocuments({ userId: oid, direction: "outbound" }),
+      Message.countDocuments({ userId: oid, direction: "inbound"  }),
+      Message.find({ userId: oid, direction: "outbound" })
+        .sort({ createdAt: -1 }).limit(10)
+        .select({ subject: 1, toAddress: 1, status: 1, createdAt: 1, conversationId: 1 })
+        .lean(),
+      Conversation.find({ userId: oid })
+        .sort({ lastMessageAt: -1 }).limit(10)
+        .select({ brandId: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1 })
+        .lean(),
+    ])
+
+    // brand names das conversations (recentes + dos recentMessages)
+    const convIds = (recentMessages as any[]).map((m) => m.conversationId).filter(Boolean)
+    const convs = await Conversation.find({ _id: { $in: convIds } })
+      .select({ brandId: 1 })
+      .lean()
+    const allBrandIds = [
+      ...(convs as any[]).map((c) => c.brandId),
+      ...(recentConvs as any[]).map((c) => c.brandId),
+    ].filter(Boolean)
+    const brands = await Brand.find({ _id: { $in: allBrandIds } }).select({ name: 1 }).lean()
+    const convToBrand = new Map(
+      (convs as any[]).map((c) => [String(c._id), String(c.brandId)]),
+    )
+    const brandNameById = new Map(
+      (brands as any[]).map((b) => [String(b._id), b.name]),
+    )
+
+    return res.json({
+      user: {
+        id:            String(user._id),
+        email:         user.email,
+        name:          user.name || [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.email,
+        firstName:     user.firstName || "",
+        lastName:      user.lastName || "",
+        role:          user.role || "Creator",
+        plan:          user.plan || "free",
+        emailVerified: !!user.emailVerified,
+        phone:         user.phone || "",
+        country:       user.country || "",
+        city:          user.city || "",
+        address: {
+          street:       user.address?.street       || "",
+          number:       user.address?.number       || "",
+          complement:   user.address?.complement   || "",
+          neighborhood: user.address?.neighborhood || "",
+          state:        user.address?.state        || "",
+          zipCode:      user.address?.zipCode      || "",
+        },
+        birthday:      user.birthday || "",
+        status:        user.status || "active",
+        totalEmailsSent:         user.totalEmailsSent || 0,
+        totalFollowupEmailsSent: user.totalFollowupEmailsSent || 0,
+        emailUsage:              user.emailUsage || { sent: 0, monthKey: null },
+        followupSettings:        user.followupSettings || {},
+        followupTemplates:       Array.isArray(user.followupTemplates) ? user.followupTemplates : [],
+        templates:               Array.isArray(user.templates) ? user.templates : [],
+        notifications:           user.notifications || { forwardReplies: false },
+        createdAt:               user.createdAt,
+        updatedAt:               user.updatedAt,
+      },
+      stats: {
+        conversations: conversationCount,
+        outbound:      outboundCount,
+        inbound:       inboundCount,
+        templates:     Array.isArray(user.templates) ? user.templates.length : 0,
+      },
+      recentMessages: (recentMessages as any[]).map((m) => {
+        const brandIdStr = convToBrand.get(String(m.conversationId)) || ""
+        const brandName = brandNameById.get(brandIdStr) || ""
+        return {
+          id:        String(m._id),
+          subject:   m.subject,
+          to:        m.toAddress,
+          brandName,
+          status:    m.status,
+          createdAt: m.createdAt,
+        }
+      }),
+      recentConversations: (recentConvs as any[]).map((c) => ({
+        id:            String(c._id),
+        brandId:       String(c.brandId),
+        brandName:     brandNameById.get(String(c.brandId)) || "(unknown)",
+        subject:       c.subject || "",
+        status:        c.status,
+        unreadCount:   c.unreadCount || 0,
+        lastMessageAt: c.lastMessageAt,
+      })),
+    })
+  } catch (err) {
+    console.error("[admin/users:detail] error:", err)
+    return res.status(500).json({ error: "failed_to_load_user" })
+  }
+}
+
+/**
+ * PATCH /admin/users/:id
+ * Atualiza campos editáveis pelo admin: firstName/lastName, role, plan,
+ * emailVerified, phone, country, city.
+ */
+export async function updateUserByAdmin(req: Request, res: Response) {
+  try {
+    let oid: mongoose.Types.ObjectId
+    try { oid = new mongoose.Types.ObjectId(req.params.id) }
+    catch { return res.status(400).json({ error: "invalid_id" }) }
+
+    const allowed = ["firstName", "lastName", "role", "plan", "emailVerified", "phone", "country", "city"] as const
+    const $set: Record<string, any> = {}
+    for (const k of allowed) {
+      if (k in req.body) $set[k] = req.body[k]
+    }
+    // Address (dot-set granular)
+    if (req.body?.address && typeof req.body.address === "object") {
+      const a = req.body.address as Record<string, unknown>
+      for (const key of ["street", "number", "complement", "neighborhood", "state", "zipCode"] as const) {
+        if (typeof a[key] === "string") $set[`address.${key}`] = (a[key] as string).trim()
+      }
+    }
+    // Validações
+    if ($set.role && !["Creator", "Adm"].includes($set.role)) {
+      return res.status(400).json({ error: "invalid_role" })
+    }
+    if ($set.plan && !["free", "pro"].includes($set.plan)) {
+      return res.status(400).json({ error: "invalid_plan" })
+    }
+    if (typeof $set.emailVerified !== "undefined") {
+      $set.emailVerified = !!$set.emailVerified
+    }
+
+    // followupSettings — sanitização rígida (anti-spam)
+    if (req.body.followupSettings && typeof req.body.followupSettings === "object") {
+      const clean = sanitizeFollowupSettings(req.body.followupSettings)
+      $set["followupSettings.enabled"]      = clean.enabled
+      $set["followupSettings.delayDays"]    = clean.delayDays
+      $set["followupSettings.maxCount"]     = clean.maxCount
+      $set["followupSettings.monthlyLimit"] = clean.monthlyLimit
+    }
+
+    // notifications
+    if (req.body.notifications && typeof req.body.notifications === "object") {
+      if (typeof req.body.notifications.forwardReplies === "boolean") {
+        $set["notifications.forwardReplies"] = req.body.notifications.forwardReplies
+      }
+    }
+
+    // templates (array completo substitui)
+    if (Array.isArray(req.body.templates)) {
+      $set.templates = (req.body.templates as any[])
+        .map((t) => ({
+          id:    String(t?.id || ""),
+          name:  String(t?.name || "").trim(),
+          title: String(t?.title || "").trim(),
+          body:  String(t?.body || "").trim(),
+        }))
+        .filter((t) => t.name.length > 0)
+    }
+
+    // followupTemplates (array completo substitui)
+    if (Array.isArray(req.body.followupTemplates)) {
+      $set.followupTemplates = (req.body.followupTemplates as any[])
+        .map((t) => ({ id: t?.id || undefined, body: String(t?.body || "").trim() }))
+        .filter((t) => t.body.length > 0)
+    }
+    // Recalcula `name` se firstName/lastName foram alterados
+    if ($set.firstName !== undefined || $set.lastName !== undefined) {
+      const current = await User.findById(oid).select({ firstName: 1, lastName: 1 }).lean() as any
+      const fn = $set.firstName ?? current?.firstName ?? ""
+      const ln = $set.lastName  ?? current?.lastName  ?? ""
+      const composed = [fn, ln].filter(Boolean).join(" ").trim()
+      if (composed) $set.name = composed
+    }
+    if (Object.keys($set).length === 0) {
+      return res.status(400).json({ error: "no_fields_to_update" })
+    }
+
+    const doc = await User.findByIdAndUpdate(oid, { $set }, { new: true, runValidators: true })
+    if (!doc) return res.status(404).json({ error: "user_not_found" })
+
+    return res.json({ ok: true, user: (doc as any).toJSON ? (doc as any).toJSON() : doc })
+  } catch (err: any) {
+    console.error("[admin/users:update] error:", err)
+    return res.status(500).json({ error: "failed_to_update_user" })
+  }
+}
+
+/**
+ * GET /admin/emails
+ * Lista paginada de mensagens (in/out) com filtros.
+ */
+export async function listAllEmails(req: Request, res: Response) {
+  try {
+    const q         = String((req.query.q as string) || "").trim()
+    const direction = String((req.query.direction as string) || "").trim() // "outbound" | "inbound" | ""
+    const status    = String((req.query.status as string) || "").trim()
+    const userId    = String((req.query.userId as string) || "").trim()
+    const brandId   = String((req.query.brandId as string) || "").trim()
+    const fromStr   = String((req.query.from as string) || "").trim()
+    const toStr     = String((req.query.to   as string) || "").trim()
+    const page      = Math.max(parseInt(String(req.query.page  || "1"), 10) || 1, 1)
+    const limit     = Math.min(Math.max(parseInt(String(req.query.limit || "20"), 10) || 20, 1), 100)
+
+    const filter: any = {}
+    if (direction === "outbound" || direction === "inbound") filter.direction = direction
+    if (status) filter.status = status
+    if (userId)  { try { filter.userId  = new mongoose.Types.ObjectId(userId)  } catch {} }
+    if (brandId) {
+      try {
+        const convs = await Conversation.find({ brandId: new mongoose.Types.ObjectId(brandId) }).select({ _id: 1 }).lean()
+        filter.conversationId = { $in: convs.map((c: any) => c._id) }
+      } catch {}
+    }
+    if (q) {
+      const rx = new RegExp(escapeRegex(q), "i")
+      filter.$or = [{ subject: rx }, { fromAddress: rx }, { toAddress: rx }, { fromName: rx }]
+    }
+    if (fromStr && /^\d{4}-\d{2}-\d{2}$/.test(fromStr)) {
+      filter.createdAt = filter.createdAt || {}
+      filter.createdAt.$gte = dayjs(fromStr).startOf("day").toDate()
+    }
+    if (toStr && /^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
+      filter.createdAt = filter.createdAt || {}
+      filter.createdAt.$lte = dayjs(toStr).endOf("day").toDate()
+    }
+
+    const [rows, total] = await Promise.all([
+      Message.find(filter)
+        .select({ html: 0, text: 0, providerEvents: 0 })
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      Message.countDocuments(filter),
+    ])
+
+    // Lookup users + conversations + brands in batch
+    const userIds  = [...new Set(rows.map((r: any) => String(r.userId)))]
+    const convIds  = [...new Set(rows.map((r: any) => String(r.conversationId)))]
+    const [users, convs] = await Promise.all([
+      User.find({ _id: { $in: userIds } }).select({ email: 1, name: 1, firstName: 1, lastName: 1 }).lean(),
+      Conversation.find({ _id: { $in: convIds } }).select({ brandId: 1, subject: 1 }).lean(),
+    ])
+    const brandIds = [...new Set(convs.map((c: any) => String(c.brandId)))]
+    const brands = await Brand.find({ _id: { $in: brandIds } }).select({ name: 1, imageMime: 1 }).lean()
+
+    const uMap = new Map<string, any>(users.map((u: any) => [String(u._id), u]))
+    const cMap = new Map<string, any>(convs.map((c: any) => [String(c._id), c]))
+    const bMap = new Map<string, any>(brands.map((b: any) => [String(b._id), b]))
+
+    return res.json({
+      data: (rows as any[]).map((m) => {
+        const u = uMap.get(String(m.userId))
+        const c = cMap.get(String(m.conversationId))
+        const b = c ? bMap.get(String(c.brandId)) : null
+        return {
+          id:           String(m._id),
+          direction:    m.direction,
+          status:       m.status,
+          provider:     m.provider || null,
+          subject:      m.subject || "",
+          fromName:     m.fromName || "",
+          fromAddress:  m.fromAddress,
+          toAddress:    m.toAddress,
+          createdAt:    m.createdAt,
+          firstOpenAt:  m.firstOpenAt || null,
+          openCount:    Array.isArray(m.openEvents) ? m.openEvents.length : 0,
+          error:        m.error || null,
+          conversationId: String(m.conversationId),
+          user: u ? {
+            id: String(u._id),
+            email: u.email,
+            name:  u.name || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email,
+          } : null,
+          brand: b ? {
+            id:       String(b._id),
+            name:     b.name,
+            imageUrl: b.imageMime ? `/brands/${b._id}/image/file` : null,
+          } : null,
+        }
+      }),
+      page, limit, total,
+      totalPages: Math.max(Math.ceil(total / limit), 1),
+    })
+  } catch (err) {
+    console.error("[admin/emails:list] error:", err)
+    return res.status(500).json({ error: "failed_to_list_emails" })
+  }
+}
+
+/**
+ * GET /admin/emails/:id
+ * Detalhe completo de uma mensagem (html, text, events).
+ */
+export async function getEmailDetail(req: Request, res: Response) {
+  try {
+    let oid: mongoose.Types.ObjectId
+    try { oid = new mongoose.Types.ObjectId(req.params.id) }
+    catch { return res.status(400).json({ error: "invalid_id" }) }
+
+    const m = await Message.findById(oid).lean() as any
+    if (!m) return res.status(404).json({ error: "not_found" })
+
+    const [u, c] = await Promise.all([
+      User.findById(m.userId).select({ email: 1, name: 1, firstName: 1, lastName: 1 }).lean() as any,
+      Conversation.findById(m.conversationId).select({ brandId: 1, subject: 1 }).lean() as any,
+    ])
+    const b = c ? await Brand.findById(c.brandId).select({ name: 1, imageMime: 1 }).lean() as any : null
+
+    return res.json({
+      id:            String(m._id),
+      direction:     m.direction,
+      status:        m.status,
+      provider:      m.provider || null,
+      providerMsgId: m.providerMsgId || null,
+      providerEvents: Array.isArray(m.providerEvents) ? m.providerEvents.map((e: any) => ({
+        type: e.type, at: e.at,
+      })) : [],
+      subject:       m.subject || "",
+      fromName:      m.fromName || "",
+      fromAddress:   m.fromAddress,
+      toAddress:     m.toAddress,
+      html:          m.html || "",
+      text:          m.text || "",
+      messageId:     m.messageId || null,
+      inReplyTo:     m.inReplyTo || null,
+      references:    m.references || null,
+      createdAt:     m.createdAt,
+      firstOpenAt:   m.firstOpenAt || null,
+      openCount:     Array.isArray(m.openEvents) ? m.openEvents.length : 0,
+      openEvents:    Array.isArray(m.openEvents) ? m.openEvents.slice(0, 50).map((e: any) => ({
+        at: e.at, ip: e.ip || "", ua: e.ua || "",
+      })) : [],
+      error:         m.error || null,
+      conversationId: String(m.conversationId),
+      user: u ? {
+        id: String(u._id),
+        email: u.email,
+        name:  u.name || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email,
+      } : null,
+      brand: b ? {
+        id: String(b._id),
+        name: b.name,
+        imageUrl: b.imageMime ? `/brands/${b._id}/image/file` : null,
+      } : null,
+    })
+  } catch (err) {
+    console.error("[admin/email:get] error:", err)
+    return res.status(500).json({ error: "failed_to_load_email" })
+  }
+}

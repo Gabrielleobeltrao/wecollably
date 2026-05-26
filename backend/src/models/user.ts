@@ -33,6 +33,21 @@ const StripeSchema = new Schema(
     priceId:           { type: String, default: null },
     status:            { type: String, default: null }, // trialing | active | past_due | canceled | unpaid | incomplete | incomplete_expired | paused (se usar)
     currentPeriodEnd:  { type: Date,   default: null }, // para saber quando expira
+    cancelAtPeriodEnd: { type: Boolean, default: false },
+    trialEnd:          { type: Date,   default: null },
+    firstActiveAt:     { type: Date,   default: null }, // 1ª vez que a sub virou active/trialing — usado para "New Pro in range"
+  },
+  { _id: false }
+)
+
+const AddressSchema = new Schema(
+  {
+    street:       { type: String, default: "" },
+    number:       { type: String, default: "" },
+    complement:   { type: String, default: "" },
+    neighborhood: { type: String, default: "" },
+    state:        { type: String, default: "" },
+    zipCode:      { type: String, default: "" },
   },
   { _id: false }
 )
@@ -46,6 +61,7 @@ const userSchema = new Schema({
   phone:     { type: String },
   country:   { type: String },
   city:      { type: String },
+  address:   { type: AddressSchema, default: {} },
   role:      { type: String, required: true },
 
   // Controle de acesso principal do app
