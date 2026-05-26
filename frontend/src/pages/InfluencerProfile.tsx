@@ -148,11 +148,34 @@ export default function InfluencerProfile() {
       ? null
       : clamp(user.followupSettings.monthlyLimit, FU_LIMITS.monthlyLimit.min, FU_LIMITS.monthlyLimit.max),
   )
-  const [fuBody, setFuBody] = useState<string>(
-    Array.isArray(user?.followupTemplates) && user.followupTemplates[0]?.body
-      ? user.followupTemplates[0].body
-      : DEFAULT_FU_BODY,
-  )
+  // N templates personalizados — 1 body por step (FU#1, FU#2, FU#3)
+  const [fuBodies, setFuBodies] = useState<string[]>(() => {
+    const existing = Array.isArray(user?.followupTemplates) ? user.followupTemplates : []
+    const out: string[] = []
+    const initialMax = clamp(user?.followupSettings?.maxCount ?? FU_LIMITS.maxCount.default,
+                             FU_LIMITS.maxCount.min, FU_LIMITS.maxCount.max)
+    for (let i = 0; i < initialMax; i++) {
+      out.push(existing[i]?.body || (i === 0 ? DEFAULT_FU_BODY : ""))
+    }
+    return out
+  })
+  function setFuBodyAt(i: number, v: string) {
+    setFuBodies(prev => {
+      const copy = [...prev]
+      copy[i] = v
+      return copy
+    })
+  }
+  // Quando user muda maxCount, ajusta o array de bodies (cresce com vazio, encolhe descartando)
+  useEffect(() => {
+    setFuBodies(prev => {
+      if (prev.length === fuMaxCount) return prev
+      if (prev.length < fuMaxCount) {
+        return [...prev, ...Array(fuMaxCount - prev.length).fill("")]
+      }
+      return prev.slice(0, fuMaxCount)
+    })
+  }, [fuMaxCount])
   const [savingFu, setSavingFu] = useState(false)
 
   async function handleSaveFollowups() {
@@ -168,7 +191,9 @@ export default function InfluencerProfile() {
             ? null
             : clamp(Number(fuMonthlyLimit), FU_LIMITS.monthlyLimit.min, FU_LIMITS.monthlyLimit.max),
         },
-        followupTemplates: fuBody?.trim() ? [{ body: fuBody }] : [],
+        followupTemplates: fuBodies
+          .map(b => ({ body: (b || "").trim() }))
+          .filter(t => t.body.length > 0),
       })
       localStorage.setItem("user", JSON.stringify(updated))
       setToast({ type: "success", message: "Follow-up settings saved." })
@@ -465,17 +490,34 @@ export default function InfluencerProfile() {
             </div>
           </SectionCard>
 
-          {/* Body editor */}
+          {/* Body editors — one per follow-up step */}
           <SectionCard
             icon={<Mail size={14} />}
-            title="Follow-up message"
-            subtitle="Used for every automated follow-up. Supports HTML and variables."
+            title="Follow-up messages"
+            subtitle={`One message per step. Steps without a custom body will reuse the previous one.`}
             disabled={!isPro}
           >
-            <div className="rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
-              <SimpleEmailEditor value={fuBody} onChange={setFuBody} />
+            <div className="flex flex-col gap-5">
+              {fuBodies.map((body, i) => (
+                <div key={i} className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] uppercase tracking-wider font-bold text-[#6f6aa1] flex items-center gap-1.5">
+                      <Repeat size={11} /> Follow-up #{i + 1}
+                      <span className="text-[#98a2b3] font-semibold normal-case tracking-normal">
+                        · sends ~{fuDelayDays * (i + 1)} days after the initial email
+                      </span>
+                    </span>
+                    {body.trim() === "" && i > 0 && (
+                      <span className="text-[10px] font-bold text-[#98a2b3]">empty → reuses #{i}</span>
+                    )}
+                  </div>
+                  <div className="rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
+                    <SimpleEmailEditor value={body} onChange={(v) => setFuBodyAt(i, v)} />
+                  </div>
+                </div>
+              ))}
             </div>
-            <p className="text-[11px] text-[#98a2b3] mt-2">
+            <p className="text-[11px] text-[#98a2b3] mt-3">
               Variables: <code className="font-mono">{"{{firstName}}"}</code>{" "}
               <code className="font-mono">{"{{companyName}}"}</code>
             </p>

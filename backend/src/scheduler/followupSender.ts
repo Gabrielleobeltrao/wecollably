@@ -14,6 +14,14 @@ import {
 
 const MAX_CLAIMS_PER_RUN = 200
 const RESCHEDULE_ON_ERROR_MINUTES = 60
+const CLAIM_TTL_MINUTES = 5            // se worker crashar, retry após esse tempo
+const JITTER_MAX_HOURS  = 2            // espalha sends pra evitar bursts
+
+/** Calcula próximo nextFollowupAt com jitter ±JITTER_MAX_HOURS pra evitar bunching. */
+function nextWithJitter(delayDays: number): Date {
+  const jitterMs = (Math.random() * 2 - 1) * JITTER_MAX_HOURS * 60 * 60 * 1000
+  return dayjs().add(delayDays, "day").add(jitterMs, "millisecond").toDate()
+}
 
 function getMonthKey() {
   return dayjs().format("YYYY-MM")
@@ -69,19 +77,28 @@ async function processOneConversation(conv: any) {
   const delayDays  = Math.min(FOLLOWUP_LIMITS.delayDays.max, Math.max(FOLLOWUP_LIMITS.delayDays.min, rawDelayDays))
 
   if (!enabled || maxCount <= 0) {
-    await Conversation.updateOne({ _id: conv._id }, { $set: { nextFollowupAt: null } })
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { nextFollowupAt: null, stopReason: !enabled ? "disabled_by_user" : "max_count_zero" } },
+    )
     return
   }
 
   // Já recebeu reply? Não manda mais FU.
   if (conv.status === "replied" || conv.status === "archived" || conv.status === "closed") {
-    await Conversation.updateOne({ _id: conv._id }, { $set: { nextFollowupAt: null } })
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { nextFollowupAt: null, stopReason: `conversation_${conv.status}` } },
+    )
     return
   }
 
   // Já atingiu o cap?
   if ((conv.followupIndex || 0) >= maxCount) {
-    await Conversation.updateOne({ _id: conv._id }, { $set: { nextFollowupAt: null } })
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { nextFollowupAt: null, stopReason: "max_followups_reached" } },
+    )
     return
   }
 
@@ -116,7 +133,9 @@ async function processOneConversation(conv: any) {
   }
 
   const newIndex = (conv.followupIndex || 0) + 1
-  const fuTpl = Array.isArray(user.followupTemplates) ? user.followupTemplates[newIndex - 1] : null
+  // Template do step. Se user tem menos templates que maxCount, cai no último (mantém voz).
+  const allTpls = Array.isArray(user.followupTemplates) ? user.followupTemplates : []
+  const fuTpl = allTpls[newIndex - 1] || allTpls[allTpls.length - 1] || null
 
   const brand = conv.brandId ? await Brand.findById(conv.brandId).lean() as any : null
   const companyName = brand?.name || ""
@@ -194,7 +213,7 @@ async function processOneConversation(conv: any) {
     )
 
     const hasMore = newIndex < maxCount
-    const next = hasMore ? dayjs().add(delayDays, "day").toDate() : null
+    const next = hasMore ? nextWithJitter(delayDays) : null
     await Conversation.updateOne(
       { _id: conv._id },
       {
@@ -202,6 +221,7 @@ async function processOneConversation(conv: any) {
           followupIndex:  newIndex,
           nextFollowupAt: next,
           lastMessageAt:  new Date(),
+          stopReason:     null, // sucesso limpa qualquer reason anterior
         },
       },
     )
@@ -237,13 +257,16 @@ export async function runFollowupSender() {
   let processed = 0
 
   while (processed < MAX_CLAIMS_PER_RUN) {
-    // Claim atômico: pega uma conversa vencida e zera nextFollowupAt no mesmo update.
+    // Claim atômico crash-safe: empurra nextFollowupAt pra CLAIM_TTL_MINUTES à frente.
+    // Se o worker terminar, o handler reescreve com a próxima data real OU null.
+    // Se o worker crashar, depois de CLAIM_TTL_MINUTES outro tick pode pegar de novo.
+    const claimUntil = dayjs().add(CLAIM_TTL_MINUTES, "minute").toDate()
     const conv = await Conversation.findOneAndUpdate(
       {
         status: "open",
         nextFollowupAt: { $ne: null, $lte: new Date() },
       },
-      { $set: { nextFollowupAt: null } },
+      { $set: { nextFollowupAt: claimUntil } },
       { sort: { nextFollowupAt: 1 }, new: false },
     )
 

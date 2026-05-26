@@ -5,6 +5,7 @@ import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
 import { getMailer } from "../services/mailer/index.js"
 import { User } from "../models/user.js"
+import { checkCooldown } from "../services/manualCooldown.js"
 
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -66,6 +67,9 @@ export async function listConversationsHandler(req: Request, res: Response) {
       lastMessageAt:  c.lastMessageAt,
       lastDirection:  last?.direction || null,
       lastPreview:    (last?.text || "").slice(0, 140),
+      followupIndex:  c.followupIndex || 0,
+      followupMax:    c.followupMax   || 0,
+      nextFollowupAt: c.nextFollowupAt || null,
     }
   })
 
@@ -143,6 +147,7 @@ export async function getConversationHandler(req: Request, res: Response) {
       brandName:         brand?.name || "Unknown brand",
       brandImageUrl:     brandImageUrl(String(conv.brandId), !!brand?.imageData),
       brandTags:         brand?.tags || [],
+      brandEmail:        conv.brandEmail || null,
       subject:           conv.subject,
       status:            conv.status,
       unreadCount:       conv.unreadCount,
@@ -151,6 +156,7 @@ export async function getConversationHandler(req: Request, res: Response) {
       followupIndex:     conv.followupIndex || 0,
       followupMax:       conv.followupMax   || 0,
       followupDelayDays: conv.followupDelayDays || null,
+      stopReason:        conv.stopReason || null,
       nextFollowupAt:    conv.nextFollowupAt || null,
     },
     messages: enriched,
@@ -200,6 +206,63 @@ export async function archiveConversationHandler(req: Request, res: Response) {
 }
 
 /**
+ * POST /inbox/conversations/:id/followup-pause
+ * Para a sequência de follow-up dessa conversa (não desabilita o feature global do user).
+ */
+export async function pauseFollowupHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  let convId: mongoose.Types.ObjectId
+  try { convId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const r = await Conversation.updateOne(
+    { _id: convId, userId },
+    { $set: { nextFollowupAt: null, stopReason: "paused_by_user" } },
+  )
+  if (r.matchedCount === 0) return res.status(404).json({ error: "not_found" })
+  return res.json({ ok: true })
+}
+
+/**
+ * POST /inbox/conversations/:id/followup-resume
+ * Reativa o follow-up dessa conversa (se ainda tem follow-ups disponíveis e enabled).
+ */
+export async function resumeFollowupHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  let convId: mongoose.Types.ObjectId
+  try { convId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const conv = await Conversation.findOne({ _id: convId, userId })
+  if (!conv) return res.status(404).json({ error: "not_found" })
+  const user = await User.findById(userId).lean() as any
+  if (!user) return res.status(401).json({ error: "user_not_found" })
+
+  // Gate: precisa ser pro + follow-up enabled
+  if (user.plan !== "pro" || !user?.followupSettings?.enabled) {
+    return res.status(403).json({ error: "followups_disabled" })
+  }
+  if (conv.status !== "open") {
+    return res.status(400).json({ error: "conversation_not_open" })
+  }
+  const maxCount = Number(user.followupSettings?.maxCount || conv.followupMax || 0)
+  if ((conv.followupIndex || 0) >= maxCount) {
+    return res.status(400).json({ error: "max_followups_reached" })
+  }
+  const delayDays = Number(user.followupSettings?.delayDays || conv.followupDelayDays || 7)
+  // Reagenda pra delayDays no futuro com jitter pequeno (tira a "imediatice")
+  const nextAt = new Date(Date.now() + delayDays * 24 * 3600 * 1000 + (Math.random() * 2 - 1) * 2 * 3600 * 1000)
+
+  await Conversation.updateOne(
+    { _id: convId, userId },
+    { $set: { nextFollowupAt: nextAt, stopReason: null } },
+  )
+  return res.json({ ok: true, nextFollowupAt: nextAt })
+}
+
+/**
  * POST /inbox/conversations/:id/reply
  * Body: { html, text?, subject? }
  *
@@ -219,6 +282,19 @@ export async function replyToConversationHandler(req: Request, res: Response) {
 
   const conv = await Conversation.findOne({ _id: convId, userId })
   if (!conv) return res.status(404).json({ error: "not_found" })
+
+  // Anti-spam: bloqueia se já enviou pra esse email dentro da janela
+  const cool = await checkCooldown(userId, conv.brandEmail)
+  if (!cool.allowed) {
+    return res.status(429).json({
+      error: "manual_cooldown",
+      email: cool.email,
+      lastSentAt: cool.lastSentAt,
+      nextAllowedAt: cool.nextAllowedAt,
+      remainingMs: cool.remainingMs,
+      cooldownHours: cool.cooldownHours,
+    })
+  }
 
   const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim()
   if (!MAIL_FROM_DOMAIN) return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
