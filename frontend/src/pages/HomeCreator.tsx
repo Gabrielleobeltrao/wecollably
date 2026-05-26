@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { Link } from "react-router-dom"
+import { Mail, Repeat, Send, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
-import WelcomeMessage, { type WelcomeUser } from "../components/WelcomeMessage"
-import { fetchCurrentUser } from "../lib/api"
+import { fetchCurrentUser, listConversations, toPublicUrl, type ConversationListItem } from "../lib/api"
 import AchievementBadges from "../components/AchievementBadges"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
@@ -75,21 +75,12 @@ async function refreshMeToLocal() {
   }
 }
 
-function clampPct(n: number) {
-  return Math.max(0, Math.min(100, n))
-}
-
-function Progress({ pct }: { pct: number }) {
-  return (
-    <div className="h-2 w-full bg-white/30 rounded-full overflow-hidden">
-      <div className="h-2 bg-[#2f2b54]" style={{ width: `${clampPct(pct)}%` }} />
-    </div>
-  )
-}
-
 export default function Home() {
   const [user, setUser] = useState<UserInfo | null>(null)
   const [showUpgrade, setShowUpgrade] = useState(false)
+  const [conversations, setConversations] = useState<ConversationListItem[]>([])
+  const [totalUnread, setTotalUnread] = useState(0)
+  const [convLoading, setConvLoading] = useState(true)
 
   // destaque de brand
   const [featuredBrand, setFeaturedBrand] = useState<ApiBrand | null>(null)
@@ -102,8 +93,6 @@ export default function Home() {
   const [contactOpen, setContactOpen] = useState(false)
   const isDesktop = useIsDesktop() // mantém mesma lógica desktop/mobile
   const [suggestOpen, setSuggestOpen] = useState(false)
-
-  const navigate = useNavigate()
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -136,9 +125,19 @@ export default function Home() {
         await refreshMeToLocal()
         sessionStorage.removeItem("awaitStripeReturn")
       }
+      // Tenta localStorage primeiro (cache rápido), senão busca via /user/me
+      // (cookie BA cuida da auth).
+      let u: any = null
       const raw = localStorage.getItem("user")
-      if (!raw) return
-      const u = JSON.parse(raw)
+      if (raw) {
+        try { u = JSON.parse(raw) } catch {}
+      }
+      if (!u) {
+        u = await fetchCurrentUser()
+        if (u) localStorage.setItem("user", JSON.stringify(u))
+      }
+      if (!u) return
+
       const normalized: UserInfo = {
         id: u.id,
         firstName: u.firstName,
@@ -158,6 +157,33 @@ export default function Home() {
       setUser(normalized)
     }
     load()
+  }, [])
+
+  // Fetch conversations recentes pra Recent Replies
+  useEffect(() => {
+    let alive = true
+    ;(async () => {
+      try {
+        setConvLoading(true)
+        const data = await listConversations({ limit: 6 })
+        if (!alive) return
+        // Filtra archived (mantém open/replied) e ordena: unread primeiro, depois data
+        const items = data.items
+          .filter(c => c.status !== "archived")
+          .sort((a, b) => {
+            if ((b.unreadCount || 0) !== (a.unreadCount || 0)) return (b.unreadCount || 0) - (a.unreadCount || 0)
+            return +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt)
+          })
+          .slice(0, 5)
+        setConversations(items)
+        setTotalUnread(data.totalUnread || 0)
+      } catch {
+        if (alive) { setConversations([]); setTotalUnread(0) }
+      } finally {
+        if (alive) setConvLoading(false)
+      }
+    })()
+    return () => { alive = false }
   }, [])
 
   // recomendação de brand (fixa por dia em America/New_York)
@@ -249,7 +275,6 @@ export default function Home() {
   const {
     emailUsed,
     emailLimit,
-    emailRemaining,
     emailPct,
     fuUsed,
     fuLimit,
@@ -272,18 +297,31 @@ export default function Home() {
     return { emailUsed, emailLimit, emailRemaining, emailPct, fuUsed, fuLimit, fuRemaining, fuPct }
   }, [user])
 
-  const welcomeUser: WelcomeUser | null = user
-    ? {
-        firstName: user.firstName,
-        plan: user.plan,
-        monthEmailsSent: user.monthEmailsSent,
-        emailsPerMonthLimit: user.emailsPerMonthLimit,
-        monthFollowupsSent: user.monthFollowupsSent,
-      }
-    : null
+  // Saudação contextual baseada na hora local
+  const greeting = useMemo(() => {
+    const h = new Date().getHours()
+    if (h < 12) return "Good morning"
+    if (h < 18) return "Good afternoon"
+    return "Good evening"
+  }, [])
+
+  const subtitle = totalUnread > 0
+    ? `You have ${totalUnread} unread ${totalUnread === 1 ? "reply" : "replies"} waiting.`
+    : "All caught up — time to discover new brands."
+
+  function formatRelative(iso: string): string {
+    const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000)
+    if (m < 1) return "now"
+    if (m < 60) return `${m}m`
+    const h = Math.floor(m / 60)
+    if (h < 24) return `${h}h`
+    const d = Math.floor(h / 24)
+    if (d < 7) return `${d}d`
+    return new Date(iso).toLocaleDateString()
+  }
 
   return (
-    <div className="flex flex-col gap-7 my-10 mr-4 lg:mr-10">
+    <div className="flex flex-col gap-6 my-10 px-4 lg:px-10">
       {/* POPUP global */}
       <BrandPopup
         brand={selectedBrand}
@@ -293,204 +331,180 @@ export default function Home() {
         onCloseContact={closeContact}
         onOpenContact={() => {
           setContactOpen(true)
-          if (!isDesktop) setDetailsOpen(false) // mobile: fecha detalhes
+          if (!isDesktop) setDetailsOpen(false)
         }}
         onDismissAll={closeAll}
       />
       <SuggestBrandModal open={suggestOpen} onClose={() => setSuggestOpen(false)} />
 
-      {/* Header + CTA */}
-      <div className="flex flex-col sm:flex-row sm:justify-center sm:items-center gap-4 text-center sm:text-left">
-        <div className="sm:flex-1">
-          <WelcomeMessage user={welcomeUser} />
+      {/* ===== Header — greeting + unread + upgrade CTA ===== */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-[#2f2b54]">
+            {greeting}{user?.firstName ? `, ${user.firstName}` : ""} 👋
+          </h1>
+          <p className="text-sm text-[#64748b] mt-1">{subtitle}</p>
         </div>
-
         {user && user.plan !== "pro" && (
-          <div className="sm:flex sm:items-center sm:justify-center w-full sm:w-auto">
-            <button
-              onClick={() => setShowUpgrade(true)}
-              className="whitespace-nowrap mx-auto sm:mx-0 rounded-xl gradient-brand px-10 py-2 text-white font-medium hover:opacity-90 transition"
-            >
-              Upgrade to Pro
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Main stats */}
-      <div className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] w-full rounded-[30px] p-6 text-white">
-        {user ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Emails */}
-            <div className="rounded-[20px] p-5 bg-white/10 backdrop-blur-sm ring-1 ring-white/15">
-              {/* Header */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  {/* ícone */}
-                  <div className="h-9 w-9 grid place-items-center rounded-xl bg-white/15">
-                    <svg viewBox="0 0 24 24" className="h-5 w-5 opacity-90">
-                      <path fill="currentColor" d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2m0 2v.01L12 11L4 6.01V6zm0 12H4V8l8 5l8-5z"/>
-                    </svg>
-                  </div>
-                  <h3 className="text-lg font-semibold">Emails</h3>
-                </div>
-
-                {/* Plano */}
-                <span className="text-xs px-2.5 py-1.5 rounded-full bg-white/20 uppercase tracking-wide">
-                  Plan: <b>{user.plan}</b>
-                </span>
-              </div>
-
-              {/* Números principais */}
-              <div className="mt-4 grid grid-cols-2 gap-4">
-                <div className="rounded-2xl bg-white/8 p-4 ring-1 ring-white/10">
-                  <div className="text-xs opacity-80">Total sent</div>
-                  <div className="mt-1 text-2xl font-bold tabular-nums">{user.totalEmailsSent}</div>
-                </div>
-
-                <div className="rounded-2xl bg-white/8 p-4 ring-1 ring-white/10">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs opacity-80">This month</span>
-                  </div>
-                  <div className="mt-1 text-2xl font-bold tabular-nums">
-                    {emailUsed} <span className="opacity-70 text-sm">/ {emailLimit || "—"}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Barra + detalhes */}
-              <div className="mt-4">
-                <div className="mt-1">
-                  {/* mantém seu componente de barra */}
-                  <Progress pct={emailPct} />
-                </div>
-
-                <div className="mt-2 flex items-center justify-between text-xs">
-                  <span className="opacity-80">
-                    {emailLimit ? (
-                      <>
-                        <span className="font-medium">{emailRemaining}</span> remaining
-                      </>
-                    ) : (
-                      "No monthly limit configured"
-                    )}
-                  </span>
-
-                  {/* alerta suave próximo do limite */}
-                  {emailLimit && emailPct >= 80 && (
-                    <span className={`px-2 py-1 rounded-full ${
-                      emailPct >= 95 ? "bg-red-500/15 text-red-200" : "bg-amber-500/15 text-amber-100"
-                    }`}>
-                      {emailPct >= 95 ? "Near hard limit" : "High usage"}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Follow-ups */}
-            <div className="bg-white/10 backdrop-blur-sm rounded-[20px] p-5">
-              <h3 className="text-lg font-semibold">Follow-ups</h3>
-
-              <div className="mt-3 text-sm">
-                <div className="flex items-center justify-between">
-                  <span>Total follow-ups sent</span>
-                  <span className="font-semibold">{user.totalFollowupEmailsSent}</span>
-                </div>
-
-                <div className="mt-3">
-                  <div className="flex items-center justify-between">
-                    <span>Follow-ups this month</span>
-                    <span className="font-semibold">
-                      {fuUsed}
-                      {fuLimit !== null ? ` / ${fuLimit}` : ""}
-                    </span>
-                  </div>
-
-                  {fuLimit !== null ? (
-                    <>
-                      <div className="mt-2">
-                        <Progress pct={fuPct} />
-                        <div className="mt-1 text-xs opacity-80">{fuRemaining} remaining</div>
-                      </div>
-                      <div className="mt-2 text-xs opacity-90">
-                        * Follow-ups also count as regular emails and consume your monthly email limit.
-                      </div>
-                    </>
-                  ) : (
-                    <div className="mt-2 text-xs opacity-90">
-                      * Follow-ups don’t have a separate cap and <b>count toward the email monthly limit</b>.
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <p>Loading user data...</p>
-        )}
-      </div>
-
-      {/* Banner: brand suggestions */}
-      <div className="w-full rounded-[24px] border bg-white p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-[#2f2b54]">Suggest a brand</h2>
-            <p className="text-sm text-[#64748b]">
-              Know a brand we should add? Send your suggestion and we’ll review it.
-            </p>
-          </div>
           <button
-            onClick={() => setSuggestOpen(true)}
-            className="inline-flex items-center justify-center rounded-full bg-[#2f2b54] px-5 py-2 text-sm font-semibold text-white hover:opacity-90 transition"
+            onClick={() => setShowUpgrade(true)}
+            className="self-start sm:self-auto whitespace-nowrap inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-5 h-[40px] text-white text-sm font-bold hover:opacity-90 transition shadow-sm"
           >
-            Send suggestion
+            <Crown size={14} /> Upgrade to Pro
           </button>
-        </div>
+        )}
       </div>
 
-      {/* Featured Brand */}
-      <div className="flex flex-col">
-        {brandErr && (
-          <div className="rounded-[20px] border bg-white p-4 text-sm text-red-600">
-            {brandErr}
-          </div>
-        )}
-
-        {brandLoading && !brandErr && !featuredBrand && (
-          <div className="rounded-[20px] border bg-white p-4">
-            <div className="h-4 bg-gray-100 rounded animate-pulse mb-2" />
-            <div className="h-4 bg-gray-100 rounded animate-pulse mb-2" />
-            <div className="h-4 bg-gray-100 rounded animate-pulse" />
-          </div>
-        )}
-
-        {featuredBrand && (
-          <>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-base font-semibold text-[#2f2b54]">Featured Brand</h2>
-              <button
-                onClick={() => navigate("/brands")}
-                className="text-sm text-[#6f6aa1] font-medium hover:underline"
-              >
-                All brands
-              </button>
+      {/* ===== Recent replies (2/3) + Featured Brand (1/3) ===== */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Recent replies */}
+        <section className="lg:col-span-2 flex flex-col rounded-2xl border border-[#e6e8ec] bg-white">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
+            <div className="flex items-center gap-2">
+              <InboxIcon size={16} className="text-[#2f2b54]" />
+              <h2 className="text-sm font-bold text-[#2f2b54]">Recent replies</h2>
+              {totalUnread > 0 && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#2f2b54] text-white">
+                  {totalUnread}
+                </span>
+              )}
             </div>
+            <Link to="/inbox" className="text-xs font-semibold text-[#6f6aa1] hover:underline flex items-center gap-1">
+              View all <ArrowRight size={12} />
+            </Link>
+          </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3">
-              <div className="lg:col-span-1">
-                <BrandPreview
-                  brand={featuredBrand}
-                  onReadMore={() => handleReadMore(featuredBrand)}
-                  onContact={() => handleContact(featuredBrand)}
-                />
+          {convLoading ? (
+            <div className="px-5 py-4 space-y-3">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="flex items-center gap-3 animate-pulse">
+                  <div className="w-9 h-9 rounded-full bg-gray-100" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-3 w-1/3 bg-gray-100 rounded" />
+                    <div className="h-3 w-2/3 bg-gray-100 rounded" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : conversations.length === 0 ? (
+            <div className="flex flex-col items-center text-center px-5 py-12 gap-2">
+              <div className="w-12 h-12 rounded-full bg-[#f0f2f6] flex items-center justify-center text-[#64748b]">
+                <InboxIcon size={22} />
               </div>
+              <p className="text-sm font-semibold text-[#2f2b54]">No conversations yet</p>
+              <p className="text-xs text-[#64748b]">Start by contacting a brand from the Brands page.</p>
+              <Link to="/brands" className="mt-2 text-xs font-bold text-[#2f2b54] hover:underline flex items-center gap-1">
+                Browse brands <ArrowRight size={12} />
+              </Link>
             </div>
-          </>
-        )}
+          ) : (
+            <div className="flex flex-col divide-y divide-[#e6e8ec]">
+              {conversations.map(c => (
+                <Link
+                  key={c.id}
+                  to={`/inbox?conv=${c.id}`}
+                  className="flex items-center gap-3 px-5 py-3 hover:bg-[#f8f9fb] transition"
+                >
+                  <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center shrink-0 overflow-hidden">
+                    {c.brandImageUrl ? (
+                      <img src={toPublicUrl(c.brandImageUrl)} alt={c.brandName} loading="lazy" className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="text-white text-xs font-bold">{c.brandName.charAt(0)}</span>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`text-sm truncate ${c.unreadCount > 0 ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
+                        {c.brandName}
+                      </span>
+                      <span className="text-[11px] text-[#64748b] shrink-0">{formatRelative(c.lastMessageAt)}</span>
+                    </div>
+                    <div className="text-xs text-[#64748b] truncate mt-0.5">
+                      {c.lastDirection === "outbound" ? "You: " : ""}{c.lastPreview || c.subject}
+                    </div>
+                  </div>
+                  {c.unreadCount > 0 && (
+                    <span className="w-2 h-2 rounded-full bg-[#2f2b54] shrink-0" />
+                  )}
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Featured Brand */}
+        <section className="lg:col-span-1 flex flex-col">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-bold text-[#2f2b54]">Featured for you</h2>
+            <Link to="/brands" className="text-xs font-semibold text-[#6f6aa1] hover:underline flex items-center gap-1">
+              More <ArrowRight size={12} />
+            </Link>
+          </div>
+
+          {brandErr && (
+            <div className="rounded-2xl border bg-white p-4 text-sm text-red-600">{brandErr}</div>
+          )}
+
+          {brandLoading && !brandErr && !featuredBrand && (
+            <div className="rounded-2xl border bg-white p-4 h-[420px]">
+              <div className="h-full bg-gray-100 rounded animate-pulse" />
+            </div>
+          )}
+
+          {featuredBrand && (
+            <BrandPreview
+              brand={featuredBrand}
+              onReadMore={() => handleReadMore(featuredBrand)}
+              onContact={() => handleContact(featuredBrand)}
+            />
+          )}
+        </section>
       </div>
 
-      {/* Achievements */}
+      {/* ===== Stats strip (3 KPIs compactos) ===== */}
+      {user && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <StatTile
+            icon={<Mail size={14} />}
+            label="Emails this month"
+            value={emailLimit ? `${emailUsed} / ${emailLimit}` : String(emailUsed)}
+            pct={emailLimit ? emailPct : null}
+            warn={emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
+          />
+          <StatTile
+            icon={<Repeat size={14} />}
+            label="Follow-ups this month"
+            value={fuLimit !== null ? `${fuUsed} / ${fuLimit}` : String(fuUsed)}
+            pct={fuLimit !== null ? fuPct : null}
+            hint={fuLimit === null ? "No separate cap" : `${fuRemaining} remaining`}
+          />
+          <StatTile
+            icon={<Send size={14} />}
+            label="Total emails sent"
+            value={String(user.totalEmailsSent)}
+            hint="lifetime"
+          />
+        </div>
+      )}
+
+      {/* ===== Suggest brand banner (compacto) ===== */}
+      <button
+        onClick={() => setSuggestOpen(true)}
+        className="group flex items-center justify-between gap-4 rounded-2xl border border-[#e6e8ec] bg-white px-5 py-3 hover:border-[#2f2b54]/40 transition"
+      >
+        <div className="flex items-center gap-3 text-left">
+          <Lightbulb size={16} className="text-[#6f6aa1] shrink-0" />
+          <div>
+            <div className="text-sm font-bold text-[#2f2b54]">Know a brand we should add?</div>
+            <div className="text-xs text-[#64748b]">Send a suggestion and we'll review it.</div>
+          </div>
+        </div>
+        <span className="text-xs font-bold text-[#2f2b54] flex items-center gap-1 shrink-0">
+          Suggest <ArrowRight size={12} className="transition-transform group-hover:translate-x-1" />
+        </span>
+      </button>
+
+      {/* ===== Achievements (mantém) ===== */}
       {user && (
         <AchievementBadges
           plan={user.plan}
@@ -514,6 +528,39 @@ export default function Home() {
         }}
         ctaLabel="Upgrade to Pro"
       />
+    </div>
+  )
+}
+
+// ===== StatTile (inline) =====
+function StatTile({
+  icon, label, value, pct, hint, warn,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  pct?: number | null
+  hint?: string
+  warn?: "warn" | "danger" | null
+}) {
+  return (
+    <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 flex flex-col gap-2">
+      <div className="flex items-center gap-2 text-[#64748b]">
+        {icon}
+        <span className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">{label}</span>
+      </div>
+      <div className="text-lg font-bold text-[#2f2b54] tabular-nums">{value}</div>
+      {pct !== null && pct !== undefined && (
+        <div className="h-1.5 w-full bg-[#f0f2f6] rounded-full overflow-hidden">
+          <div
+            className={`h-full ${
+              warn === "danger" ? "bg-red-400" : warn === "warn" ? "bg-amber-400" : "bg-gradient-to-r from-[#2f2b54] to-[#6f6aa1]"
+            }`}
+            style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+          />
+        </div>
+      )}
+      {hint && <div className="text-[11px] text-[#98a2b3]">{hint}</div>}
     </div>
   )
 }
