@@ -56,8 +56,7 @@ EmailLogSchema.index({ threadId: 1, createdAt: 1 })
 EmailLogSchema.index({ userId: 1, replied: 1, nextFollowupAt: 1 })
 EmailLogSchema.index({ userId: 1, status: 1, createdAt: 1 })
 EmailLogSchema.index({ userId: 1, to: 1, createdAt: -1 })
-// tracking
-EmailLogSchema.index({ trackingId: 1 })
+// tracking (trackingId já tem `index: true` no field acima — não duplicar)
 EmailLogSchema.index({ firstOpenAt: 1 })
 EmailLogSchema.index({ replyAt: 1 })
 
