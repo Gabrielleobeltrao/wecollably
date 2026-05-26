@@ -605,7 +605,7 @@ export default function InfluencerProfile() {
         open={showUpgrade}
         onClose={() => setShowUpgrade(false)}
         user={{
-          plan: user?.plan,
+          plan: user?.plan === "pro" ? "pro" : "free",
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}

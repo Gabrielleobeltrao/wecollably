@@ -279,12 +279,12 @@ export type AdminTemplate = { id: string; name: string; title: string; body: str
 export type AdminFollowupTemplate = { id?: string; body: string }
 
 export type AddressFields = {
-  street: string
-  number: string
-  complement: string
-  neighborhood: string
-  state: string
-  zipCode: string
+  street?: string
+  number?: string
+  complement?: string
+  neighborhood?: string
+  state?: string
+  zipCode?: string
 }
 
 export type AdminUserDetail = {
