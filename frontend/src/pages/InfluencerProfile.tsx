@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
-import IconButton from "../components/IconButton"
-import InputText from "../components/InputText"
-import Button from "../components/Button"
+import {
+  User as UserIcon, Repeat, CreditCard, CheckCircle2, RefreshCw, Crown,
+  Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, Bell, AlertCircle, XCircle,
+} from "lucide-react"
 import {
   saveProfile,
   getBillingInfo,
@@ -14,6 +15,15 @@ import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
 
+type AddressForm = {
+  street?: string
+  number?: string
+  complement?: string
+  neighborhood?: string
+  state?: string
+  zipCode?: string
+}
+
 type User = {
   firstName?: string
   lastName?: string
@@ -22,10 +32,12 @@ type User = {
   email?: string
   country?: string
   city?: string
+  address?: AddressForm
   role?: string
   plan?: string
   monthEmailsSent?: number
   emailsPerMonthLimit?: number
+  notifications?: { forwardReplies?: boolean }
   followupSettings?: {
     enabled?: boolean
     delayDays?: number
@@ -35,43 +47,68 @@ type User = {
   followupTemplates?: { body: string }[]
 }
 
-// 🔥 campos que realmente aparecem nos <InputText /> do form de "Personal Information"
-type EditableUserField =
-  | "firstName"
-  | "lastName"
-  | "birthday"
-  | "phone"
-  | "email"
-  | "country"
-  | "city"
+type Tab = "personal" | "followups" | "billing"
 
-type PersonalInfoItem = {
-  id: string
-  field: EditableUserField
-  type?: string
-  className?: string
-  mask?: string
-}
+const DEFAULT_FU_BODY = `<p>Hi {{firstName}},</p>
+<p></p>
+<p>I hope this message finds you well!</p>
+<p></p>
+<p>I wanted to follow up on my previous email to see if you had a chance to consider my proposal and the possibility of being included in your PR list. I understand how busy things can get and wanted to reiterate my enthusiasm for your brand. I'm truly excited about the potential of collaborating with {{companyName}}.</p>
+<p></p>
+<p>Looking forward to hearing from you soon!</p>`
 
 export default function InfluencerProfile() {
-  const user = JSON.parse(localStorage.getItem("user") ?? "null")
+  const user: User = JSON.parse(localStorage.getItem("user") ?? "null") || {}
 
-  const [profileMenu, setProfileMenu] = useState<string>("Personal Information")
+  const [tab, setTab] = useState<Tab>("personal")
   const [showUpgrade, setShowUpgrade] = useState(false)
+  const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
+  // ===== Personal form =====
   const [form, setForm] = useState<User>({
     firstName: user?.firstName ?? "",
-    lastName: user?.lastName ?? "",
-    birthday: user?.birthday ?? "",
-    phone: user?.phone ?? "",
-    email: user?.email ?? "",
-    country: user?.country ?? "",
-    city: user?.city ?? "",
+    lastName:  user?.lastName ?? "",
+    birthday:  user?.birthday ?? "",
+    phone:     user?.phone ?? "",
+    email:     user?.email ?? "",
+    country:   user?.country ?? "",
+    city:      user?.city ?? "",
+    address: {
+      street:       user?.address?.street       ?? "",
+      number:       user?.address?.number       ?? "",
+      complement:   user?.address?.complement   ?? "",
+      neighborhood: user?.address?.neighborhood ?? "",
+      state:        user?.address?.state        ?? "",
+      zipCode:      user?.address?.zipCode      ?? "",
+    },
   })
+  const [savingPersonal, setSavingPersonal] = useState(false)
 
-  const [forwardReplies, setForwardReplies] = useState<boolean>(
-    !!user?.notifications?.forwardReplies,
-  )
+  function setField<K extends keyof User>(k: K, v: User[K]) {
+    setForm((p) => ({ ...p, [k]: v }))
+  }
+
+  function setAddr<K extends keyof AddressForm>(k: K, v: AddressForm[K]) {
+    setForm((p) => ({ ...p, address: { ...(p.address || {}), [k]: v } }))
+  }
+
+  async function handleSavePersonal(e: React.FormEvent) {
+    e.preventDefault()
+    setSavingPersonal(true)
+    try {
+      const updated = await saveProfile(form)
+      localStorage.setItem("user", JSON.stringify(updated))
+      setForm((p) => ({ ...p, ...updated }))
+      setToast({ type: "success", message: "Profile saved." })
+    } catch (e: any) {
+      setToast({ type: "error", message: e?.message || "Failed to save profile" })
+    } finally {
+      setSavingPersonal(false)
+    }
+  }
+
+  // ===== Notifications =====
+  const [forwardReplies, setForwardReplies] = useState<boolean>(!!user?.notifications?.forwardReplies)
   const [savingNotif, setSavingNotif] = useState(false)
 
   async function handleToggleForward(next: boolean) {
@@ -81,472 +118,488 @@ export default function InfluencerProfile() {
       const updated = await saveProfile({ notifications: { forwardReplies: next } })
       localStorage.setItem("user", JSON.stringify(updated))
     } catch (e: any) {
-      setForwardReplies(!next) // revert
+      setForwardReplies(!next)
       setToast({ type: "error", message: e?.message || "Failed to update notification setting" })
     } finally {
       setSavingNotif(false)
     }
   }
 
-  const [saving, setSaving] = useState(false)
-  const [msg, setMsg] = useState<string | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
+  // ===== Follow-ups =====
+  // Limites espelhados do backend (backend/src/lib/followupLimits.ts)
+  const FU_LIMITS = {
+    delayDays:    { min: 3,  max: 30,   default: 7 },
+    maxCount:     { min: 1,  max: 3,    default: 2 },
+    monthlyLimit: { min: 10, max: 5000 },  // null = unlimited
+  } as const
+  function clamp(n: number, min: number, max: number) {
+    if (!Number.isFinite(n)) return min
+    return Math.min(max, Math.max(min, Math.floor(n)))
+  }
+  const [fuEnabled, setFuEnabled] = useState<boolean>(!!user?.followupSettings?.enabled)
+  const [fuDelayDays, setFuDelayDays] = useState<number>(
+    clamp(user?.followupSettings?.delayDays ?? FU_LIMITS.delayDays.default, FU_LIMITS.delayDays.min, FU_LIMITS.delayDays.max),
+  )
+  const [fuMaxCount, setFuMaxCount] = useState<number>(
+    clamp(user?.followupSettings?.maxCount ?? FU_LIMITS.maxCount.default, FU_LIMITS.maxCount.min, FU_LIMITS.maxCount.max),
+  )
+  const [fuMonthlyLimit, setFuMonthlyLimit] = useState<number | null>(
+    user?.followupSettings?.monthlyLimit == null
+      ? null
+      : clamp(user.followupSettings.monthlyLimit, FU_LIMITS.monthlyLimit.min, FU_LIMITS.monthlyLimit.max),
+  )
+  const [fuBody, setFuBody] = useState<string>(
+    Array.isArray(user?.followupTemplates) && user.followupTemplates[0]?.body
+      ? user.followupTemplates[0].body
+      : DEFAULT_FU_BODY,
+  )
+  const [savingFu, setSavingFu] = useState(false)
 
-  // ===== Billing state =====
+  async function handleSaveFollowups() {
+    if (user?.plan !== "pro") { setShowUpgrade(true); return }
+    setSavingFu(true)
+    try {
+      const updated = await saveProfile({
+        followupSettings: {
+          enabled:      fuEnabled,
+          delayDays:    clamp(Number(fuDelayDays), FU_LIMITS.delayDays.min, FU_LIMITS.delayDays.max),
+          maxCount:     clamp(Number(fuMaxCount),  FU_LIMITS.maxCount.min,  FU_LIMITS.maxCount.max),
+          monthlyLimit: fuMonthlyLimit == null
+            ? null
+            : clamp(Number(fuMonthlyLimit), FU_LIMITS.monthlyLimit.min, FU_LIMITS.monthlyLimit.max),
+        },
+        followupTemplates: fuBody?.trim() ? [{ body: fuBody }] : [],
+      })
+      localStorage.setItem("user", JSON.stringify(updated))
+      setToast({ type: "success", message: "Follow-up settings saved." })
+    } catch (e: any) {
+      setToast({ type: "error", message: e?.message || "Failed to save follow-up" })
+    } finally {
+      setSavingFu(false)
+    }
+  }
+
+  // ===== Billing =====
   const [billing, setBilling] = useState<BillingInfo | null>(null)
   const [billingLoading, setBillingLoading] = useState(false)
-
-  function fmtDate(d?: string | null) {
-    if (!d) return "—"
-    const dt = new Date(d)
-    if (isNaN(+dt)) return "—"
-    return dt.toLocaleDateString()
-  }
+  const [billingErr, setBillingErr] = useState<string | null>(null)
 
   async function loadBilling() {
     if (billingLoading) return
     setBillingLoading(true)
+    setBillingErr(null)
     try {
       const data = await getBillingInfo()
       setBilling(data)
     } catch (e: any) {
-      setErr(e?.message || "Failed to load billing info")
+      setBillingErr(e?.message || "Failed to load billing info")
     } finally {
       setBillingLoading(false)
     }
   }
 
   useEffect(() => {
-    if (profileMenu === "Billing & Payments") {
-      loadBilling()
-    }
+    if (tab === "billing") loadBilling()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profileMenu])
-
-  // agora field é EditableUserField, então TS sabe que são só strings
-  const personalInformations: PersonalInfoItem[] = [
-    { id: "First Name", field: "firstName" },
-    { id: "Last Name", field: "lastName" },
-    { id: "Birthday (MM/DD/YYYY)", field: "birthday", className: "col-span-2", mask: "00/00/0000" },
-    { id: "Phone Number", field: "phone", type: "number" },
-    { id: "E-mail", field: "email", type: "email" },
-    { id: "Country", field: "country" },
-    { id: "City", field: "city" },
-  ]
-
-  function handleChange(field: EditableUserField, value: string) {
-    setForm((prev) => ({ ...prev, [field]: value }))
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
-    setErr(null)
-    setMsg(null)
-    setSaving(true)
-    try {
-      const updatedUser = await saveProfile(form)
-      localStorage.setItem("user", JSON.stringify(updatedUser))
-      setForm((prev) => ({ ...prev, ...updatedUser }))
-      setMsg("Perfil atualizado!")
-    } catch (e: any) {
-      setErr(e?.message || "Erro ao salvar")
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  // ===== Follow-up =====
-  const [fuEnabled, setFuEnabled] = useState<boolean>(!!user?.followupSettings?.enabled)
-  const [fuDelayDays, setFuDelayDays] = useState<number>(user?.followupSettings?.delayDays ?? 15)
-  const [fuMaxCount, setFuMaxCount] = useState<number>(user?.followupSettings?.maxCount ?? 0)
-  const [fuMonthlyLimit, setFuMonthlyLimit] = useState<number | null>(
-    user?.followupSettings?.monthlyLimit ?? null
-  )
-  const [fuBody, setFuBody] = useState<string>(
-    Array.isArray(user?.followupTemplates) && user.followupTemplates[0]?.body
-      ? user.followupTemplates[0].body
-      : `<p>Hi,{{firstName}}</p>
-        <p></p>
-        <p>I hope this message finds you well!</p>
-        <p></p>
-        <p>I wanted to follow up on my previous email to see if you had a chance to consider my proposal and the possibility of being included in your PR list. I understand how busy things can get and wanted to reiterate my enthusiasm for your brand.. I'm truly excited about the potential of collaborating with {{companyName}} and bringing our shared vision to life.</p>
-        <p></p>
-        <p>Looking forward to hearing from you soon!</p>`
-  )
-
-  async function handleSaveFollowups() {
-    setErr(null)
-    setMsg(null)
-
-    if (user?.plan !== "pro") {
-      setShowUpgrade(true)
-      return
-    }
-
-    try {
-      const updatedUser = await saveProfile({
-        followupSettings: {
-          enabled: fuEnabled,
-          delayDays: Math.max(1, Number(fuDelayDays || 1)),
-          maxCount: Math.max(0, Number(fuMaxCount || 0)),
-          monthlyLimit:
-            fuMonthlyLimit === null || (fuMonthlyLimit as unknown as string) === ""
-              ? null
-              : Math.max(0, Number(fuMonthlyLimit)),
-        },
-        followupTemplates: fuBody?.trim() ? [{ body: fuBody }] : [],
-      })
-
-      localStorage.setItem("user", JSON.stringify(updatedUser))
-      setMsg("Follow-up salvo!")
-    } catch (e: any) {
-      setErr(e?.message || "Erro ao salvar follow-up")
-    }
-  }
+  }, [tab])
 
   // ===== Render =====
+  const fullName = [form.firstName, form.lastName].filter(Boolean).join(" ").trim() || user?.email || "Profile"
+  const initial = (fullName || "?").charAt(0).toUpperCase()
+  const isPro = user?.plan === "pro"
+
   return (
-    <main className="flex flex-col lg:flex-row lg:h-screen">
-      <div className="py-0 lg:py-10 pt-10">
-        <section
-          className="flex flex-col bg-[#e6e8ec] h-fit lg:h-full lg:min-w-[350px] mr-4 lg:mr-10 rounded-[30px]"
-        >
-          <h1 className="text-lg text-[#2f2b54] font-bold self-center mt-10">
-            {user?.firstName} {user?.lastName}
-          </h1>
-          <h2 className="text-sm text-[#64748b] self-center mt-5">{user?.role}</h2>
-          <h2 className="text-sm text-[#2f2b54] self-center font-bold mt-5 mb-10">
-            {user?.plan}
-          </h2>
-
-          <div className="flex flex-col gap-[15px] w-full lg:mt-[75px] mb-5 px-10 py-[15px]">
-            <IconButton
-              icon={
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-                  <g fill="none" stroke="currentColor" strokeWidth="2.5">
-                    <path
-                      strokeLinejoin="round"
-                      d="M4 18a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"
-                    />
-                    <circle cx="12" cy="7" r="3" />
-                  </g>
-                </svg>
-              }
-              onClick={() => setProfileMenu("Personal Information")}
-              text="Personal Information"
-              className={`w-full gap-2 text-sm font-bold text-[#64748b] px-4 py-[10px] rounded-[20px] [&_svg]:w-5 [&_svg]:h-5
-              ${profileMenu === "Personal Information" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
-              `}
-            />
-
-            <IconButton
-              icon={
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-                  <path
-                    fill="currentColor"
-                    d="M3 4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h10.5a6.5 6.5 0 0 1-.5-2H3V8l8 5l8-5v3a7 7 0 0 1 .5 0a6.5 6.5 0 0 1 1.5.18V6c0-1.1-.9-2-2-2zm0 2h16l-8 5zm16 6l-2.25 2.25L19 16.5V15a2.5 2.5 0 0 1 2.5 2.5c0 .4-.09.78-.26 1.12l1.09 1.09c.42-.63.67-1.39.67-2.21c0-2.21-1.79-4-4-4zm-3.33 3.29c-.42.63-.67 1.39-.67 2.21c0 2.21 1.79 4 4 4V23l2.25-2.25L19 18.5V20a2.5 2.5 0 0 1-2.5-2.5c0-.4.09-.78.26-1.12z"
-                  />
-                </svg>
-              }
-              onClick={() => {
-                setProfileMenu("Follow-ups")
-                if (user?.plan === "free") setShowUpgrade(true)
-              }}
-              text={`Follow-ups${user?.plan === "free" ? " (PRO)" : ""}`}
-              className={`w-full gap-2 text-sm font-bold text-[#64748b] px-4 py-[10px] rounded-[20px] [&_svg]:w-5 [&_svg]:h-5
-              ${profileMenu === "Follow-ups" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
-              `}
-            />
-
-            <IconButton
-              icon={
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 32 32">
-                  <path
-                    fill="currentColor"
-                    d="M2 9.5A4.5 4.5 0 0 1 6.5 5h19A4.5 4.5 0 0 1 30 9.5v13a4.5 4.5 0 0 1-4.5 4.5h-19A4.5 4.5 0 0 1 2 22.5zM6.5 7A2.5 2.5 0 0 0 4 9.5V11h24V9.5A2.5 2.5 0 0 0 25.5 7zM4 22.5A2.5 2.5 0 0 0 6.5 25h19a2.5 2.5 0 0 0 2.5-2.5V13H4zM21 19h3a1 1 0 1 1 0 2h-3a1 1 0 1 1 0-2"
-                  />
-                </svg>
-              }
-              onClick={() => setProfileMenu("Billing & Payments")}
-              text="Billing & Payments"
-              className={`w-full gap-2 text-sm font-bold text-[#64748b] px-4 py-[10px] rounded-[20px] [&_svg]:w-5 [&_svg]:h-5
-              ${profileMenu === "Billing & Payments" ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white" : "hover:bg-gray-300 transition"}
-              `}
-            />
+    <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
+      {/* ===== Header card ===== */}
+      <section className="mt-10 rounded-3xl bg-white border-2 border-[#6f6aa1] p-6 lg:p-7 shadow-sm">
+        <div className="flex items-center gap-5 flex-wrap">
+          <div className="w-16 h-16 lg:w-20 lg:h-20 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-2xl lg:text-3xl font-bold shrink-0">
+            {initial}
           </div>
-        </section>
-      </div>
-
-      <section className="flex flex-col gap-10 w-full pr-4 lg:pr-10">
-        <div className="flex flex-col gap-5 h-full">
-          {err && <p className="text-red-500 text-center">{err}</p>}
-          {msg && <p className="text-green-600 text-center">{msg}</p>}
-
-          {profileMenu === "Personal Information" && (
-            <div className="flex flex-col gap-5 py-10">
-              <h2 className="text-lg text-[#2f2b54] font-bold">Personal Information</h2>
-
-              <form
-                onSubmit={handleSubmit}
-                className="flex flex-col lg:grid lg:grid-cols-2 gap-[20px]"
-              >
-                {personalInformations.map((item) => (
-                  <InputText
-                    key={item.id}
-                    text={item.id}
-                    className={item.className}
-                    mask={item.mask}
-                    value={form[item.field] ?? ""}
-                    onChange={(e) => handleChange(item.field, e.target.value)}
-                    type={item.type}
-                  />
-                ))}
-                <Button
-                  type="submit"
-                  text={saving ? "Saving..." : "Save"}
-                  className="col-span-2 mt-4"
-                  disabled={saving}
-                />
-              </form>
-
-              {/* Notifications */}
-              <div className="bg-[#f0f2f6] rounded-2xl p-4 flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-[#2f2b54]">Forward replies to my email</div>
-                  <div className="text-xs text-[#64748b] mt-1">
-                    When a brand replies, also send a copy to {form.email}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleToggleForward(!forwardReplies)}
-                  disabled={savingNotif}
-                  aria-pressed={forwardReplies}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition disabled:opacity-50 ${
-                    forwardReplies ? "bg-[#2f2b54]" : "bg-gray-300"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition ${
-                      forwardReplies ? "translate-x-5" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
-              </div>
-
-            </div>
-          )}
-
-          {profileMenu === "Follow-ups" && (
-            <div className="flex flex-col gap-5 max-h-full overflow-y-auto pr-2 py-10">
-              <div>
-                <h2 className="text-lg text-[#2f2b54] font-bold">Follow-ups</h2>
-
-                <h3 className="my-3 bg-white text-[#64748b] rounded-lg p-4 leading-relaxed text-sm">
-                  <strong className="text-[#2f2b54] font-semibold">How it works:</strong> The
-                  follow-up system automatically sends additional messages{" "}
-                  <strong className="text-[#2f2b54] font-semibold"> after your email has been sent</strong>, as long as the follow-up feature
-                  is active.
-                  <br />
-                  <br />
-                  Each follow-up counts as a <strong className="text-[#2f2b54] font-semibold">regular email</strong>, so it will{" "}
-                  <strong className="text-[#2f2b54] font-semibold">consume your monthly email limit</strong>.
-                  <br />
-                  <br />
-                  If the recipient <strong className="text-[#2f2b54] font-semibold">replies</strong> to your email at any time, the
-                  follow-up flow is <strong className="text-[#2f2b54] font-semibold">automatically stopped</strong> for that email — the
-                  system recognizes that no further follow-ups are needed.
-                </h3>
-              </div>
-
-              <div>
-                <label className="flex items-center gap-3 cursor-pointer mb-4">
-                  <div className="relative">
-                    <input
-                      type="checkbox"
-                      className="sr-only peer"
-                      checked={fuEnabled}
-                      onChange={(e) => setFuEnabled(e.target.checked)}
-                    />
-                    <div className="w-11 h-6 bg-gray-300 rounded-full peer-checked:bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] transition-colors" />
-                    <div className="absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform peer-checked:translate-x-5" />
-                  </div>
-                  <span className="text-gray-800">Enable automatic follow-ups</span>
-                </label>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-7">
-                  <InputText
-                    text="Delay (days)"
-                    type="number"
-                    className="no-spinner"
-                    min={1}
-                    value={fuDelayDays?.toString() ?? ""}
-                    onChange={(e) => setFuDelayDays(Math.max(1, Number(e.target.value || 1)))}
-                  />
-
-                  <InputText
-                    text="Max follow-ups per contact"
-                    type="number"
-                    className="no-spinner"
-                    min={0}
-                    value={fuMaxCount?.toString() ?? ""}
-                    onChange={(e) => setFuMaxCount(Math.max(0, Number(e.target.value || 0)))}
-                  />
-
-                  <InputText
-                    text="Monthly limit for follow-up"
-                    type="number"
-                    className="no-spinner"
-                    min={0}
-                    placeholder="empty = unlimited"
-                    value={fuMonthlyLimit?.toString() ?? ""}
-                    onChange={(e) => {
-                      const v = e.target.value
-                      setFuMonthlyLimit(v === "" ? null : Math.max(0, Number(v)))
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="mt-5">
-                <h3 className="font-bold text-[#2f2b54] mb-3 ">Follow-up Message</h3>
-                <p className="text-sm text-gray-600 mb-3">
-                  This text will be used in all automatic follow-ups. You can use HTML and variables.
-                </p>
-
-                <SimpleEmailEditor value={fuBody} onChange={setFuBody} />
-
-                <div className="flex justify-end mt-4">
-                  <Button type="button" text="Save Follow-ups" onClick={handleSaveFollowups} />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {profileMenu === "Billing & Payments" && (
-            <div className="flex flex-col gap-5 py-10">
-              <div className="flex items-center">
-                <h2 className="text-lg text-[#2f2b54] font-bold">Billing & Payments</h2>
-
-                {!!billing && (
-                  <IconButton
-                    icon={
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        width="20"
-                        height="20"
-                        viewBox="0 0 24 24"
-                        className={billingLoading ? "animate-spin" : undefined}
-                      >
-                        <path
-                          fill="currentColor"
-                          d="M22 12c0 5.523-4.477 10-10 10S2 17.523 2 12S6.477 2 12 2v2a8 8 0 1 0 4.5 1.385V8h-2V2h6v2H18a9.99 9.99 0 0 1 4 8"
-                        />
-                      </svg>
-                    }
-                    text={billingLoading ? "Refreshing..." : "Refresh"}
-                    onClick={loadBilling}
-                    disabled={billingLoading}
-                    className="ml-auto gap-2 font-bold text-[#2f2b54] hover:text-[#6f6aa1] transition disabled:opacity-50"
-                  />
-                )}
-              </div>
-
-              {billingLoading && (
-                <div className="text-sm text-[#64748b]">Loading billing info…</div>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-xl lg:text-2xl font-bold text-[#2f2b54] truncate">{fullName}</h1>
+            <p className="text-sm text-[#64748b] truncate">{user?.email}</p>
+            <div className="mt-2 flex items-center gap-2 flex-wrap">
+              {user?.role && (
+                <span className="text-[10px] font-bold rounded-full px-2.5 py-1 bg-[#f0f2f6] text-[#2f2b54] uppercase tracking-wider">{user.role}</span>
               )}
-
-              {!billingLoading && billing && (
-                <>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <div className="p-4 rounded-[20px] border bg-white">
-                      <div className="text-[#64748b] text-sm">Plan</div>
-                      <div className="text-[#2f2b54] font-semibold text-sm capitalize">
-                        {billing.plan}
-                      </div>
-                      <div className="text-xs mt-1 opacity-70">
-                        Status: {billing.status ?? "—"}
-                      </div>
-                    </div>
-
-                    <div className="p-4 rounded-[20px] border bg-white">
-                      <div className="text-[#64748b] text-sm">Paid through</div>
-                      <div className="text-[#2f2b54] font-semibold text-sm">
-                        {fmtDate(billing.paidThrough)}
-                      </div>
-                    </div>
-
-                    <div className="p-4 rounded-[20px] border bg-white">
-                      <div className="text-[#64748b] text-sm">Next charge</div>
-                      <div className="text-[#2f2b54] font-semibold text-sm">
-                        {fmtDate(billing.nextChargeAt)}
-                      </div>
-                      {billing.cancelAtPeriodEnd && (
-                        <div className="text-xs mt-1 text-[#2f2b54]">
-                          Will cancel at period end
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {!billingLoading && !!billing && (
-                    <div className="flex flex-wrap items-center gap-3 mt-2 justify-between">
-                      {billing.plan === "free" && (
-                        <Button
-                          type="button"
-                          text="Upgrade to Pro"
-                          onClick={() =>
-                            createProCheckoutSession().catch((e) =>
-                              setToast({ type: "error", message: e?.message || "Failed to start checkout." })
-                            )
-                          }
-                          className="gradient-brand"
-                        />
-                      )}
-
-                      {billing.plan === "pro" && (
-                        <Button
-                          type="button"
-                          text="Open Billing Portal"
-                          onClick={() =>
-                            openBillingPortal().catch((e) =>
-                              setToast({ type: "error", message: e?.message || "Failed to open billing portal." })
-                            )
-                          }
-                        />
-                      )}
-
-                      {billing.plan === "pro" && !billing.cancelAtPeriodEnd && (
-                        <IconButton
-                          icon=""
-                          text="Cancel at period end"
-                          className="font-bold text-red-400 ml-auto"
-                          onClick={async () => {
-                            try {
-                              await cancelAtPeriodEnd()
-                              await loadBilling()
-                              setToast({ type: "success", message: "Cancellation at period end activated." })
-                            } catch (e: any) {
-                              setToast({ type: "error", message: e?.message || "Failed to cancel." })
-                            }
-                          }}
-                        />
-                      )}
-                    </div>
-                  )}
-
-                  {billing.plan === "free" && billing.status === "past_due" && (
-                    <div className="mt-3 p-3 rounded-[16px] bg-[#fff6f6] border border-red-200 text-sm text-red-700">
-                      Payment failed. Please update your card in the Billing Portal to restore Pro access.
-                    </div>
-                  )}
-                </>
+              {isPro ? (
+                <span className="text-[10px] font-bold rounded-full px-2.5 py-1 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider">
+                  <Crown size={10} /> Pro
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold rounded-full px-2.5 py-1 bg-[#f0f2f6] text-[#64748b] uppercase tracking-wider">Free plan</span>
               )}
             </div>
+          </div>
+          {!isPro && (
+            <UpgradeButton onClick={() => setShowUpgrade(true)} />
           )}
         </div>
       </section>
+
+      {/* ===== Tabs ===== */}
+      <nav className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-1 flex items-center overflow-x-auto">
+        <TabButton active={tab === "personal"}  onClick={() => setTab("personal")}  icon={<UserIcon size={14} />}>Personal info</TabButton>
+        <TabButton active={tab === "followups"} onClick={() => setTab("followups")} icon={<Repeat size={14} />}>Follow-ups{!isPro && " (PRO)"}</TabButton>
+        <TabButton active={tab === "billing"}   onClick={() => setTab("billing")}   icon={<CreditCard size={14} />}>Billing & Payments</TabButton>
+      </nav>
+
+      {/* ===== Personal info ===== */}
+      {tab === "personal" && (
+        <form onSubmit={handleSavePersonal} className="mt-4 flex flex-col gap-4">
+          <SectionCard
+            icon={<UserIcon size={14} />}
+            title="Identity"
+            subtitle="The basics — how brands see you."
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="First name">
+                <TextInput value={form.firstName ?? ""} onChange={(v) => setField("firstName", v)} placeholder="Your first name" />
+              </Field>
+              <Field label="Last name">
+                <TextInput value={form.lastName ?? ""} onChange={(v) => setField("lastName", v)} placeholder="Your last name" />
+              </Field>
+              <Field label="Birthday" icon={<CalendarIcon size={12} />} hint="MM/DD/YYYY">
+                <MaskedInput value={form.birthday ?? ""} onChange={(v) => setField("birthday", v)} placeholder="MM/DD/YYYY" />
+              </Field>
+              <Field label="Phone number" icon={<Phone size={12} />}>
+                <TextInput value={form.phone ?? ""} onChange={(v) => setField("phone", v)} type="tel" placeholder="(11) 99999-9999" />
+              </Field>
+            </div>
+          </SectionCard>
+
+          <SectionCard
+            icon={<Mail size={14} />}
+            title="Contact"
+            subtitle="How brands reach you."
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="Email" icon={<Mail size={12} />} hint="Used for login and reply forwarding">
+                <TextInput value={form.email ?? ""} onChange={(v) => setField("email", v)} type="email" placeholder="you@email.com" />
+              </Field>
+            </div>
+          </SectionCard>
+
+          <SectionCard
+            icon={<MapPin size={14} />}
+            title="Address"
+            subtitle="Where you are based — used for tax docs and partnerships."
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-6 gap-4">
+              <div className="sm:col-span-2">
+                <Field label="Zip code">
+                  <TextInput value={form.address?.zipCode ?? ""} onChange={(v) => setAddr("zipCode", v)} placeholder="01310-100" />
+                </Field>
+              </div>
+              <div className="sm:col-span-4">
+                <Field label="Street">
+                  <TextInput value={form.address?.street ?? ""} onChange={(v) => setAddr("street", v)} placeholder="Av. Paulista" />
+                </Field>
+              </div>
+              <div className="sm:col-span-2">
+                <Field label="Number">
+                  <TextInput value={form.address?.number ?? ""} onChange={(v) => setAddr("number", v)} placeholder="1000" />
+                </Field>
+              </div>
+              <div className="sm:col-span-4">
+                <Field label="Complement">
+                  <TextInput value={form.address?.complement ?? ""} onChange={(v) => setAddr("complement", v)} placeholder="Apt 45" />
+                </Field>
+              </div>
+              <div className="sm:col-span-3">
+                <Field label="Neighborhood">
+                  <TextInput value={form.address?.neighborhood ?? ""} onChange={(v) => setAddr("neighborhood", v)} placeholder="Bela Vista" />
+                </Field>
+              </div>
+              <div className="sm:col-span-3">
+                <Field label="City" icon={<Building2 size={12} />}>
+                  <TextInput value={form.city ?? ""} onChange={(v) => setField("city", v)} placeholder="São Paulo" />
+                </Field>
+              </div>
+              <div className="sm:col-span-2">
+                <Field label="State / Province">
+                  <TextInput value={form.address?.state ?? ""} onChange={(v) => setAddr("state", v)} placeholder="SP" />
+                </Field>
+              </div>
+              <div className="sm:col-span-4">
+                <Field label="Country" icon={<MapPin size={12} />}>
+                  <TextInput value={form.country ?? ""} onChange={(v) => setField("country", v)} placeholder="Brazil" />
+                </Field>
+              </div>
+            </div>
+          </SectionCard>
+
+          <SectionCard
+            icon={<Bell size={14} />}
+            title="Notifications"
+            subtitle="Choose how you get pinged when brands reply."
+          >
+            <ToggleRow
+              title="Forward replies to my email"
+              description={`When a brand replies, also send a copy to ${form.email || "your email"}`}
+              checked={forwardReplies}
+              onChange={handleToggleForward}
+              loading={savingNotif}
+            />
+          </SectionCard>
+
+          {/* Sticky save bar */}
+          <div className="sticky bottom-4 z-10 mt-2 flex justify-end">
+            <div className="bg-white border border-[#e6e8ec] rounded-full shadow-lg px-2 py-2 flex items-center gap-2">
+              <span className="hidden sm:inline text-xs text-[#64748b] font-semibold px-2">Changes are not saved until you click Save.</span>
+              <button
+                type="submit"
+                disabled={savingPersonal}
+                className="h-10 px-6 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-2"
+              >
+                {savingPersonal ? "Saving…" : (<><CheckCircle2 size={14} /> Save changes</>)}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* ===== Follow-ups ===== */}
+      {tab === "followups" && (
+        <div className="mt-4 flex flex-col gap-4">
+          {/* Info banner */}
+          <div className={`rounded-2xl border p-5 flex gap-4 ${
+            isPro
+              ? "bg-blue-50 border-blue-100"
+              : "bg-gradient-to-br from-amber-50 via-orange-50 to-pink-50 border-pink-200"
+          }`}>
+            <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-sm ${
+              isPro
+                ? "bg-blue-500 text-white"
+                : "bg-gradient-to-br from-amber-400 to-pink-500 text-white"
+            }`}>
+              {isPro ? <Repeat size={18} /> : <Crown size={18} />}
+            </div>
+            <div className="flex-1 min-w-0 text-sm text-[#2f2b54]">
+              <div className="font-bold mb-1">{isPro ? "How follow-ups work" : "Pro feature"}</div>
+              {isPro ? (
+                <p className="text-[#64748b] leading-relaxed">
+                  Follow-ups are sent automatically <b>after your initial email</b>. Each one counts against your monthly email limit.
+                  If the recipient <b>replies at any time</b>, the follow-up flow stops automatically for that thread.
+                </p>
+              ) : (
+                <>
+                  <p className="text-[#64748b] leading-relaxed mb-3">
+                    Automatic follow-ups are part of the Pro plan. Upgrade to enable them.
+                  </p>
+                  <UpgradeButton onClick={() => setShowUpgrade(true)} size="sm" />
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Settings card */}
+          <SectionCard
+            icon={<Repeat size={14} />}
+            title="Cadence settings"
+            subtitle="When and how often to chase a reply. Limits below are enforced — anti-spam."
+            disabled={!isPro}
+          >
+            <ToggleRow
+              title="Enable automatic follow-ups"
+              description="When off, no follow-ups are scheduled."
+              checked={fuEnabled}
+              onChange={setFuEnabled}
+            />
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Field label="Delay (days)" hint={`Min ${FU_LIMITS.delayDays.min}, max ${FU_LIMITS.delayDays.max} · weeklong cadence recommended`}>
+                <NumberInput
+                  value={fuDelayDays}
+                  onChange={(v) => setFuDelayDays(clamp(v, FU_LIMITS.delayDays.min, FU_LIMITS.delayDays.max))}
+                  min={FU_LIMITS.delayDays.min}
+                  max={FU_LIMITS.delayDays.max}
+                />
+              </Field>
+              <Field label="Max per contact" hint={`Hard cap ${FU_LIMITS.maxCount.max} (after this, brands stop responding)`}>
+                <NumberInput
+                  value={fuMaxCount}
+                  onChange={(v) => setFuMaxCount(clamp(v, FU_LIMITS.maxCount.min, FU_LIMITS.maxCount.max))}
+                  min={FU_LIMITS.maxCount.min}
+                  max={FU_LIMITS.maxCount.max}
+                />
+              </Field>
+              <Field label="Monthly limit" hint={fuMonthlyLimit == null
+                ? "Unlimited — sending across many brands is fine"
+                : `${FU_LIMITS.monthlyLimit.min}–${FU_LIMITS.monthlyLimit.max} follow-ups / month`}>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={FU_LIMITS.monthlyLimit.min}
+                    max={FU_LIMITS.monthlyLimit.max}
+                    value={fuMonthlyLimit ?? ""}
+                    disabled={fuMonthlyLimit == null}
+                    placeholder="—"
+                    onChange={(e) => {
+                      const v = e.target.value
+                      setFuMonthlyLimit(v === "" ? null : clamp(Number(v), FU_LIMITS.monthlyLimit.min, FU_LIMITS.monthlyLimit.max))
+                    }}
+                    className="flex-1 min-w-0 h-10 px-4 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 focus:border-[#2f2b54]/40 disabled:bg-[#f0f2f6] disabled:text-[#98a2b3] no-spinner"
+                  />
+                  <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[#64748b] cursor-pointer shrink-0 select-none">
+                    <input
+                      type="checkbox"
+                      checked={fuMonthlyLimit == null}
+                      onChange={(e) => setFuMonthlyLimit(e.target.checked ? null : FU_LIMITS.monthlyLimit.min)}
+                      className="w-3.5 h-3.5 accent-[#2f2b54] cursor-pointer"
+                    />
+                    No limit
+                  </label>
+                </div>
+              </Field>
+            </div>
+
+            {/* Anti-spam summary */}
+            <div className="mt-4 rounded-2xl bg-amber-50 border border-amber-100 p-3 flex items-start gap-2.5">
+              <AlertCircle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+              <div className="text-[11px] text-amber-900 leading-relaxed">
+                <b>Anti-spam rules:</b> max <b>{FU_LIMITS.maxCount.max} follow-ups per contact</b> and at least
+                <b> {FU_LIMITS.delayDays.min} days</b> between sends — enforced on save and at send-time. If a brand
+                replies, follow-ups stop automatically. The monthly limit is just an optional safety cap.
+              </div>
+            </div>
+          </SectionCard>
+
+          {/* Body editor */}
+          <SectionCard
+            icon={<Mail size={14} />}
+            title="Follow-up message"
+            subtitle="Used for every automated follow-up. Supports HTML and variables."
+            disabled={!isPro}
+          >
+            <div className="rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
+              <SimpleEmailEditor value={fuBody} onChange={setFuBody} />
+            </div>
+            <p className="text-[11px] text-[#98a2b3] mt-2">
+              Variables: <code className="font-mono">{"{{firstName}}"}</code>{" "}
+              <code className="font-mono">{"{{companyName}}"}</code>
+            </p>
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={handleSaveFollowups}
+                disabled={savingFu}
+                className="h-10 px-6 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-2"
+              >
+                {savingFu ? "Saving…" : (<><CheckCircle2 size={14} /> Save follow-ups</>)}
+              </button>
+            </div>
+          </SectionCard>
+        </div>
+      )}
+
+      {/* ===== Billing ===== */}
+      {tab === "billing" && (
+        <div className="mt-4 flex flex-col gap-4">
+          {billingErr && (
+            <div className="rounded-2xl border border-red-100 bg-red-50 p-4 text-sm text-red-700 flex items-center gap-2">
+              <AlertCircle size={16} /> {billingErr}
+            </div>
+          )}
+
+          {/* Summary cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <BillingTile
+              label="Current plan"
+              value={billing?.plan ? <span className="capitalize">{billing.plan}</span> : "—"}
+              hint={billing?.status ? `Status: ${billing.status}` : "Loading…"}
+              accent={billing?.plan === "pro" ? "pro" : undefined}
+            />
+            <BillingTile
+              label="Paid through"
+              value={fmtDate(billing?.paidThrough)}
+              hint={billing ? "Period end" : "—"}
+            />
+            <BillingTile
+              label="Next charge"
+              value={fmtDate(billing?.nextChargeAt)}
+              hint={billing?.cancelAtPeriodEnd ? "Will cancel at period end" : "Auto-renew"}
+              accent={billing?.cancelAtPeriodEnd ? "warning" : undefined}
+            />
+          </div>
+
+          {/* Past due alert */}
+          {billing?.status === "past_due" && (
+            <div className="rounded-2xl border border-red-100 bg-red-50 p-4 text-sm text-red-700 flex items-start gap-3">
+              <AlertCircle size={18} className="shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">Payment failed</div>
+                <p className="mt-1 text-red-600">Please update your card in the Billing Portal to restore Pro access.</p>
+              </div>
+            </div>
+          )}
+
+          {/* Actions card */}
+          <SectionCard
+            icon={<CreditCard size={14} />}
+            title="Manage subscription"
+            subtitle="Change plan, update payment method or cancel."
+            actions={
+              <button
+                onClick={loadBilling}
+                disabled={billingLoading}
+                className="text-xs font-bold text-[#64748b] hover:text-[#2f2b54] inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw size={12} className={billingLoading ? "animate-spin" : undefined} />
+                {billingLoading ? "Refreshing…" : "Refresh"}
+              </button>
+            }
+          >
+            {billingLoading && !billing ? (
+              <p className="text-sm text-[#64748b]">Loading billing info…</p>
+            ) : billing ? (
+              <div className="flex items-center gap-3 flex-wrap">
+                {billing.plan === "free" && (
+                  <UpgradeButton
+                    onClick={() =>
+                      createProCheckoutSession().catch((e) =>
+                        setToast({ type: "error", message: e?.message || "Failed to start checkout." }),
+                      )
+                    }
+                  />
+                )}
+                {billing.plan === "pro" && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openBillingPortal().catch((e) =>
+                        setToast({ type: "error", message: e?.message || "Failed to open billing portal." }),
+                      )
+                    }
+                    className="h-10 px-6 rounded-full bg-[#2f2b54] text-white text-sm font-bold hover:opacity-90 inline-flex items-center gap-2"
+                  >
+                    <CreditCard size={14} /> Open billing portal
+                  </button>
+                )}
+                {billing.plan === "pro" && !billing.cancelAtPeriodEnd && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await cancelAtPeriodEnd()
+                        await loadBilling()
+                        setToast({ type: "success", message: "Cancellation at period end activated." })
+                      } catch (e: any) {
+                        setToast({ type: "error", message: e?.message || "Failed to cancel." })
+                      }
+                    }}
+                    className="h-10 px-5 rounded-full border border-red-200 text-red-500 text-sm font-bold hover:bg-red-50 inline-flex items-center gap-2 ml-auto"
+                  >
+                    <XCircle size={14} /> Cancel at period end
+                  </button>
+                )}
+              </div>
+            ) : (
+              <p className="text-sm text-[#64748b]">No billing info available.</p>
+            )}
+          </SectionCard>
+        </div>
+      )}
 
       <UpgradePlan
         open={showUpgrade}
@@ -556,9 +609,10 @@ export default function InfluencerProfile() {
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
-        reason="You need the Pro plan to use this feature. Upgrade to continue automated follow-up."
+        reason="You need the Pro plan to use this feature. Upgrade to continue."
         ctaLabel="Upgrade to Pro"
       />
+
       <Toast
         open={!!toast}
         type={toast?.type}
@@ -566,5 +620,225 @@ export default function InfluencerProfile() {
         onClose={() => setToast(null)}
       />
     </main>
+  )
+}
+
+// ===== Helpers =====
+
+function UpgradeButton({
+  onClick, label = "Upgrade to Pro", size = "md",
+}: {
+  onClick: () => void
+  label?: string
+  size?: "sm" | "md"
+}) {
+  const sizeCls = size === "sm" ? "h-9 px-4 text-xs gap-1.5" : "h-10 px-6 text-sm gap-2"
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`${sizeCls} rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-white font-bold hover:opacity-90 transition inline-flex items-center shadow-sm shrink-0`}
+    >
+      <Crown size={size === "sm" ? 12 : 14} /> {label}
+    </button>
+  )
+}
+
+function fmtDate(d?: string | null): string {
+  if (!d) return "—"
+  const dt = new Date(d)
+  if (isNaN(+dt)) return "—"
+  return dt.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
+}
+
+function TabButton({
+  active, onClick, icon, children,
+}: {
+  active: boolean
+  onClick: () => void
+  icon: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap rounded-xl transition ${
+        active
+          ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white shadow-sm"
+          : "text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54]"
+      }`}
+    >
+      {icon}
+      {children}
+    </button>
+  )
+}
+
+function SectionCard({
+  icon, title, subtitle, children, disabled, actions,
+}: {
+  icon: React.ReactNode
+  title: string
+  subtitle?: string
+  children: React.ReactNode
+  disabled?: boolean
+  actions?: React.ReactNode
+}) {
+  return (
+    <section className={`rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6 ${disabled ? "opacity-60" : ""}`}>
+      <header className="flex items-start justify-between gap-3 mb-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-full bg-[#f0f2f6] text-[#6f6aa1] flex items-center justify-center shrink-0">
+            {icon}
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-[#2f2b54]">{title}</h2>
+            {subtitle && <p className="text-xs text-[#64748b] mt-0.5">{subtitle}</p>}
+          </div>
+        </div>
+        {actions}
+      </header>
+      <div className={disabled ? "pointer-events-none" : ""}>
+        {children}
+      </div>
+    </section>
+  )
+}
+
+function Field({
+  label, icon, hint, children,
+}: {
+  label: string
+  icon?: React.ReactNode
+  hint?: string
+  children: React.ReactNode
+}) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3] flex items-center gap-1.5">
+        {icon} {label}
+      </span>
+      {children}
+      {hint && <span className="text-[10px] text-[#98a2b3]">{hint}</span>}
+    </label>
+  )
+}
+
+function TextInput({
+  value, onChange, type = "text", placeholder,
+}: {
+  value: string
+  onChange: (v: string) => void
+  type?: string
+  placeholder?: string
+}) {
+  return (
+    <input
+      type={type}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      className="w-full h-10 px-4 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 focus:border-[#2f2b54]/40"
+    />
+  )
+}
+
+function MaskedInput({
+  value, onChange, placeholder,
+}: {
+  value: string
+  onChange: (v: string) => void
+  placeholder?: string
+}) {
+  // Aplica máscara MM/DD/YYYY na digitação (10 chars máx)
+  function apply(raw: string) {
+    const digits = raw.replace(/\D/g, "").slice(0, 8)
+    let out = digits
+    if (digits.length > 2) out = `${digits.slice(0, 2)}/${digits.slice(2)}`
+    if (digits.length > 4) out = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`
+    return out
+  }
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      value={value}
+      onChange={(e) => onChange(apply(e.target.value))}
+      placeholder={placeholder}
+      maxLength={10}
+      className="w-full h-10 px-4 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 focus:border-[#2f2b54]/40"
+    />
+  )
+}
+
+function NumberInput({
+  value, onChange, min, max,
+}: {
+  value: number
+  onChange: (v: number) => void
+  min?: number
+  max?: number
+}) {
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value || 0))}
+      className="w-full h-10 px-4 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 focus:border-[#2f2b54]/40 no-spinner"
+    />
+  )
+}
+
+function ToggleRow({
+  title, description, checked, onChange, loading,
+}: {
+  title: string
+  description?: string
+  checked: boolean
+  onChange: (v: boolean) => void
+  loading?: boolean
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 rounded-2xl bg-[#f8f9fb] border border-[#e6e8ec] p-4">
+      <div className="min-w-0">
+        <div className="text-sm font-bold text-[#2f2b54]">{title}</div>
+        {description && <div className="text-xs text-[#64748b] mt-0.5 truncate">{description}</div>}
+      </div>
+      <button
+        type="button"
+        onClick={() => onChange(!checked)}
+        disabled={loading}
+        aria-pressed={checked}
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition disabled:opacity-50 ${
+          checked ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]" : "bg-gray-300"
+        }`}
+      >
+        <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition ${checked ? "translate-x-5" : "translate-x-0.5"}`} />
+      </button>
+    </div>
+  )
+}
+
+function BillingTile({
+  label, value, hint, accent,
+}: {
+  label: string
+  value: React.ReactNode
+  hint?: string
+  accent?: "pro" | "warning"
+}) {
+  const accentCls =
+    accent === "pro"     ? "from-amber-50 to-pink-50 border-amber-200"
+    : accent === "warning" ? "from-amber-50 to-amber-100 border-amber-200"
+    : "from-white to-white border-[#e6e8ec]"
+  return (
+    <div className={`rounded-2xl border bg-gradient-to-br ${accentCls} p-5`}>
+      <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">{label}</div>
+      <div className="mt-1 text-lg font-bold text-[#2f2b54] tabular-nums">{value}</div>
+      {hint && <div className="text-[11px] text-[#64748b] mt-1">{hint}</div>}
+    </div>
   )
 }

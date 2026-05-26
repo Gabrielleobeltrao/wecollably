@@ -1,5 +1,6 @@
 import dayjs from "dayjs"
 import { PLAN_LIMITS, User } from "../models/user.js"
+import { FOLLOWUP_LIMITS } from "../lib/followupLimits.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
@@ -19,8 +20,10 @@ function getMonthKey() {
 }
 
 function remainingFollowupsForUser(user: any) {
-  const monthlyLimit: number | null = user?.followupSettings?.monthlyLimit ?? null
-  if (monthlyLimit == null) return Infinity
+  const raw = user?.followupSettings?.monthlyLimit
+  // null/0 = sem teto específico de follow-up (ainda fica sujeito ao limite total do plano)
+  if (raw == null || Number(raw) <= 0) return Infinity
+  const monthlyLimit = Math.max(0, Number(raw))
   const mk = getMonthKey()
   const fu = user?.followupUsage || { monthKey: mk, sent: 0 }
   const used = fu.monthKey === mk ? (fu.sent || 0) : 0
@@ -59,9 +62,11 @@ async function processOneConversation(conv: any) {
   const fu = (user.followupSettings || {}) as { enabled?: boolean; delayDays?: number; maxCount?: number }
   const enabled = plan === "pro" && !!fu.enabled
 
-  // Configs vivas do usuário sobrescrevem o snapshot (caso ele tenha mudado configs após o start)
-  const maxCount   = Number.isFinite(fu.maxCount)  ? Number(fu.maxCount)  : conv.followupMax
-  const delayDays  = Number.isFinite(fu.delayDays) ? Number(fu.delayDays) : conv.followupDelayDays
+  // Configs vivas do usuário sobrescrevem o snapshot, sempre dentro dos limites anti-spam.
+  const rawMaxCount   = Number.isFinite(fu.maxCount)  ? Number(fu.maxCount)  : conv.followupMax
+  const rawDelayDays  = Number.isFinite(fu.delayDays) ? Number(fu.delayDays) : conv.followupDelayDays
+  const maxCount   = Math.min(FOLLOWUP_LIMITS.maxCount.max,  Math.max(0, rawMaxCount))
+  const delayDays  = Math.min(FOLLOWUP_LIMITS.delayDays.max, Math.max(FOLLOWUP_LIMITS.delayDays.min, rawDelayDays))
 
   if (!enabled || maxCount <= 0) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextFollowupAt: null } })

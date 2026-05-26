@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Crown } from "lucide-react"
 import { createProCheckoutSession } from "../lib/api"
 import Portal from "./Portal"
 import Toast from "./Toast"
@@ -89,9 +90,9 @@ export default function UpgradePlan({
               <button
                 onClick={handleUpgrade}
                 disabled={loading}
-                className="flex-1 rounded-xl gradient-brand px-4 py-2 font-medium text-white hover:opacity-90 disabled:opacity-60"
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-4 py-2.5 font-bold text-white hover:opacity-90 disabled:opacity-60 shadow-sm"
               >
-                {loading ? "Redirecting..." : ctaLabel}
+                <Crown size={14} /> {loading ? "Redirecting..." : ctaLabel}
               </button>
             </div>
           </div>

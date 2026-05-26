@@ -1,5 +1,6 @@
 import { Request, Response } from "express"
 import { User } from "../models/user.js"
+import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -56,18 +57,18 @@ export async function updateMe(req: Request, res: Response) {
   if (typeof req.body.country === "string")   basic.country   = req.body.country
   if (typeof req.body.city === "string")      basic.city      = req.body.city
 
+  // Address subdoc (todos os campos opcionais — granular via dot-set)
+  const addressSet: Record<string, string> = {}
+  if (req.body?.address && typeof req.body.address === "object") {
+    const a = req.body.address as Record<string, unknown>
+    for (const key of ["street", "number", "complement", "neighborhood", "state", "zipCode"] as const) {
+      if (typeof a[key] === "string") addressSet[`address.${key}`] = (a[key] as string).trim()
+    }
+  }
+
   let followupSettings: FollowupSettingsUpdates | undefined
   if (req.body && typeof req.body.followupSettings === "object") {
-    const st = req.body.followupSettings as any
-    followupSettings = {
-      enabled: !!st.enabled,
-      delayDays: Number.isFinite(Number(st.delayDays)) ? Math.max(1, Number(st.delayDays)) : 7,
-      maxCount: Number.isFinite(Number(st.maxCount)) ? Math.max(0, Number(st.maxCount)) : 1,
-      monthlyLimit:
-        st.monthlyLimit === null || st.monthlyLimit === ""
-          ? null
-          : (Number.isFinite(Number(st.monthlyLimit)) ? Math.max(0, Number(st.monthlyLimit)) : null),
-    }
+    followupSettings = sanitizeFollowupSettings(req.body.followupSettings)
   }
 
   let followupTemplates: FollowupTemplateInput[] | undefined
@@ -80,6 +81,9 @@ export async function updateMe(req: Request, res: Response) {
   const $set: Record<string, any> = {}
   for (const [k, v] of Object.entries(basic)) {
     if (v !== undefined) $set[k] = v
+  }
+  for (const [k, v] of Object.entries(addressSet)) {
+    $set[k] = v
   }
   if (followupSettings) $set["followupSettings"] = followupSettings
   if (followupTemplates) $set["followupTemplates"] = followupTemplates
