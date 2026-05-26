@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { Plus, Trash2, X, Upload, ImageIcon, Mail, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal } from "lucide-react"
 import InputText from "../components/InputText"
-import IconButton from "../components/IconButton"
 import BrandsSearch from "../components/Search"
+import BrandsFilter from "../components/BrandsFilter"
+import Portal from "../components/Portal"
 import Toast from "../components/Toast"
 import {
   isAdmin,
@@ -15,6 +17,11 @@ import {
   uploadBrandImage,
   toPublicUrl,
 } from "../lib/api"
+
+type ViewMode = "grid" | "list"
+const PER_PAGE_OPTIONS = [12, 24, 48]
+const LS_VIEW = "admBrandsView"
+const LS_PER_PAGE = "admBrandsPerPage"
 
 // debounce simples para o search
 function useDebounced<T>(value: T, delay = 300): T {
@@ -56,9 +63,22 @@ export default function AdmBrands() {
   const [uploading, setUploading] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
-  // search
+  // search + filtros + view/perPage
   const [q, setQ] = useState("")
   const debouncedQ = useDebounced(q, 300)
+  const [selectedTags, setSelectedTags] = useState<string[]>([])
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const saved = localStorage.getItem(LS_VIEW)
+    return saved === "list" ? "list" : "grid"
+  })
+  const [perPage, setPerPage] = useState<number>(() => {
+    const saved = Number(localStorage.getItem(LS_PER_PAGE))
+    return PER_PAGE_OPTIONS.includes(saved) ? saved : 12
+  })
+  useEffect(() => { localStorage.setItem(LS_VIEW, viewMode) }, [viewMode])
+  useEffect(() => { localStorage.setItem(LS_PER_PAGE, String(perPage)) }, [perPage])
+  useEffect(() => { setPage(1) }, [perPage, selectedTags])
 
   // ref para rolar topo da lista ao paginar
   const listRef = useRef<HTMLDivElement>(null)
@@ -75,9 +95,8 @@ export default function AdmBrands() {
       try {
         const ok = await isAdmin()
         if (!ok) {
-          localStorage.removeItem("accessToken")
-          localStorage.removeItem("user")
-          navigate("/*")
+          // Não desloga o user — só redireciona pra home (acesso negado).
+          navigate("/HomeCreator", { replace: true })
           return
         }
       } catch (e: any) {
@@ -98,7 +117,7 @@ export default function AdmBrands() {
     ;(async () => {
       try {
         setListLoading(true)
-        const resp = await listBrands({ page, q: debouncedQ })
+        const resp = await listBrands({ page, q: debouncedQ, tags: selectedTags, limit: perPage })
         if (!alive) return
         setPageBrands(resp.data)
         setTotalPages(resp.totalPages)
@@ -110,7 +129,7 @@ export default function AdmBrands() {
       }
     })()
     return () => { alive = false }
-  }, [page, debouncedQ, refreshKey])
+  }, [page, debouncedQ, selectedTags, perPage, refreshKey])
 
   // rolar lista para o topo quando paginar
   useEffect(() => {
@@ -279,249 +298,481 @@ export default function AdmBrands() {
     }
   }
 
-  if (loading) return <p className="p-6">Carregando…</p>
-  if (err) return <p className="p-6 text-red-500">{err}</p>
+  if (loading) return <p className="p-6 text-sm text-[#64748b]">Loading…</p>
+  if (err)     return <p className="p-6 text-sm text-red-500">{err}</p>
 
   return (
-    <main className="flex w-full h-full">
-      {/* COLUNA ESQUERDA */}
-      <section className="flex flex-col gap-[16px] w-1/3 my-10">
-        <h1 className="text-xl font-bold">Manage Brands</h1>
+    <main className="flex flex-col w-full h-full overflow-y-auto px-4 lg:px-10">
+      {/* ===== Header ===== */}
+      <div className="mt-10 flex items-center justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-3">
+          <h1 className="text-lg font-bold text-[#2f2b54]">Manage Brands</h1>
+          <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#f0f2f6] text-[#2f2b54]">
+            {total} total
+          </span>
+        </div>
+        <button
+          onClick={() => setSelectedBrand(newEmptyBrand())}
+          className="flex items-center gap-2 h-[40px] px-4 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
+        >
+          <Plus size={16} strokeWidth={2.5} />
+          New brand
+        </button>
+      </div>
 
-        {/* Search */}
-        <BrandsSearch value={q} onChange={setQ} />
-
-        <div ref={listRef} className="flex flex-col gap-1 overflow-y-auto max-h-[60vh] pr-1">
-          {pageBrands.map((brand) => (
-            <div
-              key={brand._id}
-              className="mb-[10px] cursor-pointer"
-              onClick={() => pickBrand(brand)}
-            >
-              <h3
-                className={`mb-[10px] text-sm ${
-                  selectedBrand?._id === brand._id ? "font-bold" : "font-normal"
-                }`}
-              >
-                {brand.name}
-              </h3>
-              <div
-                className={`w-full h-[3px] ${
-                  selectedBrand?._id === brand._id ? "bg-black" : "bg-gray-300"
-                }`}
-              />
-            </div>
-          ))}
-          {!listLoading && pageBrands.length === 0 && (
-            <p className="text-sm text-gray-500 mt-2">Nenhuma brand encontrada.</p>
-          )}
+      {/* ===== Toolbar: search + per-page + view toggle + filters ===== */}
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="flex-1 min-w-0">
+          <BrandsSearch value={q} onChange={setQ} />
         </div>
 
-        {/* Paginação simples */}
-        <div className="flex items-center justify-center gap-2">
+        <div className="flex items-center gap-2 sm:gap-3">
+          {/* Per-page */}
+          <div className="shrink-0 relative flex-1 sm:flex-none">
+            <select
+              value={perPage}
+              onChange={(e) => setPerPage(Number(e.target.value))}
+              className="appearance-none w-full h-[40px] pl-4 pr-9 rounded-2xl border-2 border-[#e6e8ec] bg-white text-[#2f2b54] text-sm font-bold cursor-pointer hover:border-[#2f2b54]/40 transition focus:outline-none"
+              aria-label="Brands per page"
+            >
+              {PER_PAGE_OPTIONS.map(n => (
+                <option key={n} value={n}>{n} / page</option>
+              ))}
+            </select>
+            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b] text-xs">▾</span>
+          </div>
+
+          {/* View toggle */}
+          <div className="shrink-0 inline-flex h-[40px] rounded-2xl border-2 border-[#e6e8ec] bg-white overflow-hidden">
+            <button
+              onClick={() => setViewMode("grid")}
+              aria-label="Grid view"
+              aria-pressed={viewMode === "grid"}
+              className={`px-3 flex items-center transition ${
+                viewMode === "grid"
+                  ? "bg-[#2f2b54] text-white"
+                  : "text-[#64748b] hover:text-[#2f2b54] hover:bg-[#f0f2f6]"
+              }`}
+            >
+              <LayoutGrid size={16} />
+            </button>
+            <button
+              onClick={() => setViewMode("list")}
+              aria-label="List view"
+              aria-pressed={viewMode === "list"}
+              className={`px-3 flex items-center transition border-l-2 border-[#e6e8ec] ${
+                viewMode === "list"
+                  ? "bg-[#2f2b54] text-white"
+                  : "text-[#64748b] hover:text-[#2f2b54] hover:bg-[#f0f2f6]"
+              }`}
+            >
+              <List size={16} />
+            </button>
+          </div>
+
+          {/* Filters */}
           <button
-            className="px-3 py-2 rounded border"
+            onClick={() => setFiltersOpen(true)}
+            aria-label="Filters"
+            className="shrink-0 flex items-center justify-center gap-2 h-[40px] w-[40px] sm:w-auto sm:px-4 rounded-2xl border-2 border-[#e6e8ec] bg-white text-[#2f2b54] text-sm font-bold hover:border-[#2f2b54]/40 transition relative"
+          >
+            <SlidersHorizontal size={16} />
+            <span className="hidden sm:inline">Filters</span>
+            {selectedTags.length > 0 && (
+              <span className="absolute -top-1 -right-1 sm:static text-[10px] sm:text-xs min-w-[18px] h-[18px] sm:h-auto px-1 sm:px-2 sm:py-0.5 rounded-full bg-[#2f2b54] text-white font-bold flex items-center justify-center">
+                {selectedTags.length}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* ===== Filters modal ===== */}
+      {filtersOpen && (
+        <Portal>
+          <div
+            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setFiltersOpen(false)}
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              className="relative flex flex-col w-full max-w-md max-h-[80vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+            >
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
+                <div className="flex items-center gap-2">
+                  <SlidersHorizontal size={18} className="text-[#2f2b54]" />
+                  <h2 className="text-base font-bold text-[#2f2b54]">Filters</h2>
+                  {selectedTags.length > 0 && (
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-[#2f2b54] text-white font-bold">
+                      {selectedTags.length}
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={() => setFiltersOpen(false)}
+                  className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+                <BrandsFilter
+                  q={debouncedQ}
+                  selectedTags={selectedTags}
+                  onToggleTag={(tag) =>
+                    setSelectedTags(prev =>
+                      prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]
+                    )
+                  }
+                  onClear={() => setSelectedTags([])}
+                />
+              </div>
+              <div className="border-t border-[#e6e8ec] px-5 py-3 flex justify-end gap-2">
+                {selectedTags.length > 0 && (
+                  <button
+                    onClick={() => setSelectedTags([])}
+                    className="px-4 py-2 text-sm font-semibold text-[#64748b] hover:text-[#2f2b54] transition"
+                  >
+                    Clear all
+                  </button>
+                )}
+                <button
+                  onClick={() => setFiltersOpen(false)}
+                  className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full px-5 py-2 text-sm font-bold hover:opacity-90 transition"
+                >
+                  Apply
+                </button>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      )}
+
+      {/* ===== Grid OU List ===== */}
+      <div ref={listRef} className="mt-6">
+        {listLoading && pageBrands.length === 0 && (
+          <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="rounded-2xl border border-[#e6e8ec] bg-white p-4 h-[160px] animate-pulse">
+                <div className="w-full h-full bg-gray-100 rounded" />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!listLoading && pageBrands.length === 0 && (
+          <div className="col-span-full flex flex-col items-center justify-center text-center py-16 gap-3">
+            <div className="w-16 h-16 rounded-full bg-[#f0f2f6] flex items-center justify-center text-[#64748b]">
+              <Sparkles size={28} />
+            </div>
+            <h2 className="text-base font-bold text-[#2f2b54]">No brands found</h2>
+            <p className="text-sm text-[#64748b]">
+              {q || selectedTags.length > 0
+                ? "Nothing matches the current search/filters."
+                : "Create your first brand to get started."}
+            </p>
+          </div>
+        )}
+
+        {pageBrands.length > 0 && viewMode === "grid" && (
+          <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+            {pageBrands.map((brand) => {
+              const tags = Array.isArray(brand.tags) ? brand.tags.filter(t => t && t.trim()) : []
+              const emailCount = Array.isArray(brand.emailList) ? brand.emailList.length : 0
+              return (
+                <button
+                  key={brand._id}
+                  onClick={() => pickBrand(brand)}
+                  className="text-left flex items-start gap-3 p-4 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-md transition"
+                >
+                  <div className="w-14 h-14 rounded-xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] shrink-0 overflow-hidden flex items-center justify-center">
+                    {brand.imageUrl ? (
+                      <img src={toPublicUrl(brand.imageUrl)} alt={brand.name} loading="lazy" className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="text-white text-xl font-bold">{brand.name.charAt(0)}</span>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-bold text-[#2f2b54] truncate">{brand.name}</div>
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {tags.slice(0, 2).map(t => (
+                        <span key={t} className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f0f2f6] text-[#64748b]">
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="text-[11px] text-[#98a2b3] mt-1.5 flex items-center gap-1">
+                      <Mail size={11} />
+                      {emailCount} {emailCount === 1 ? "email" : "emails"}
+                    </div>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {pageBrands.length > 0 && viewMode === "list" && (
+          <div className="flex flex-col gap-2">
+            {pageBrands.map((brand) => {
+              const tags = Array.isArray(brand.tags) ? brand.tags.filter(t => t && t.trim()) : []
+              const emailCount = Array.isArray(brand.emailList) ? brand.emailList.length : 0
+              return (
+                <button
+                  key={brand._id}
+                  onClick={() => pickBrand(brand)}
+                  className="group flex items-center gap-4 px-4 py-3 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:bg-[#f8f9fb] transition text-left"
+                >
+                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center shrink-0 overflow-hidden">
+                    {brand.imageUrl ? (
+                      <img src={toPublicUrl(brand.imageUrl)} alt={brand.name} loading="lazy" className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="text-white text-base font-bold">{brand.name.charAt(0)}</span>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-bold text-[#2f2b54] truncate">{brand.name}</span>
+                      {tags.slice(0, 2).map(t => (
+                        <span key={t} className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f0f2f6] text-[#64748b]">{t}</span>
+                      ))}
+                    </div>
+                    <div className="text-xs text-[#64748b] truncate mt-0.5">{brand.description}</div>
+                  </div>
+                  <div className="shrink-0 hidden sm:flex items-center gap-1.5 text-[11px] text-[#98a2b3]">
+                    <Mail size={11} />
+                    {emailCount}
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* ===== Paginação ===== */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-center gap-3 mt-6 mb-10">
+          <button
             disabled={page <= 1 || listLoading}
             onClick={() => setPage(p => Math.max(1, p - 1))}
+            className="w-9 h-9 rounded-full border border-[#e6e8ec] flex items-center justify-center hover:bg-[#f0f2f6] disabled:opacity-40 disabled:cursor-not-allowed transition"
           >
-            Prev
+            <ChevronLeft size={16} />
           </button>
-
-        <span className="text-sm">
-            Page {page} / {totalPages} — {total} total
+          <span className="text-sm text-[#64748b]">
+            Page <span className="font-bold text-[#2f2b54]">{page}</span> / {totalPages}
           </span>
-
           <button
-            className="px-3 py-2 rounded border"
             disabled={page >= totalPages || listLoading}
             onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+            className="w-9 h-9 rounded-full border border-[#e6e8ec] flex items-center justify-center hover:bg-[#f0f2f6] disabled:opacity-40 disabled:cursor-not-allowed transition"
           >
-            Next
+            <ChevronRight size={16} />
           </button>
         </div>
+      )}
 
-        <IconButton
-          icon={
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
-              viewBox="0 0 24 24">
-              <path fill="currentColor"
-                d="M18 10h-4V6a2 2 0 0 0-4 0l.071 4H6a2 2 0 0 0 0 4l4.071-.071L10 18a2 2 0 0 0 4 0v-4.071L18 14a2 2 0 0 0 0-4" />
-            </svg>
-          }
-          text="New Brand"
-          className="bg-black min-h-[51px] w-full rounded-full justify-center text-white text-sm font-bold px-5 gap-2 hover:bg-opacity-80 transition my-2"
-          onClick={() => setSelectedBrand(newEmptyBrand())}
-        />
-        
-      </section>
-
-      <div className="bg-gray-300 h-full w-[6px] mx-10 hidden md:flex" />
-
-      {/* PAINEL DIREITO */}
-      <section className="flex flex-col w-full mt-10 mr-10 gap-6 overflow-y-auto overflow-x-hidden">
-        {selectedBrand ? (
-          <>
-            {/* Cabeçalho + Delete */}
-            <div className="flex gap-2">
-              <InputText
-                placeholder="Brand Name"
-                className="w-full"
-                value={selectedBrand.name}
-                onChange={(e) => setField("name", e.target.value)}
-              />
-              <IconButton
-                icon={
-                  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
-                    viewBox="0 0 24 24">
-                    <path fill="none" stroke="currentColor"
-                      strokeLinecap="round" strokeLinejoin="round" strokeWidth="2"
-                      d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                  </svg>
-                }
-                text="Delete"
-                className="bg-black min-h-[51px] w-fit rounded-full justify-center text-white text-sm font-bold px-5 gap-2 hover:bg-opacity-80 transition"
-                onClick={handleDelete}
-              />
-            </div>
-
-            {/* Imagem */}
-            <div className="flex flex-col gap-2">
-              <h2 className="text-sm font-bold">Brand image</h2>
-              <div className="flex items-start gap-4">
-                <div className="w-[240px] h-[140px] bg-gray-200 rounded-xl overflow-hidden">
-                {previewUrl ? (
-                  <img src={previewUrl} alt="preview" className="w-full h-full object-cover" />
-                ) : selectedBrand.imageUrl ? (
-                  <img
-                    src={toPublicUrl(
-                      selectedBrand.imageUrl
-                        ? `${selectedBrand.imageUrl}?t=${selectedBrand._id || ""}-${Date.now()}`
-                        : ""
-                    )}
-                    alt="brand"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-gray-300" />
-                )}
+      {/* ===== EDIT MODAL ===== */}
+      {selectedBrand && (
+        <Portal>
+          <div
+            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setSelectedBrand(null)}
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              className="relative flex flex-col w-full max-w-2xl max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-[#2f2b54] truncate">
+                    {selectedBrand._id ? `Edit "${selectedBrand.name || "untitled"}"` : "New brand"}
+                  </h2>
+                  <p className="text-xs text-[#64748b] mt-0.5">All fields marked with * are required</p>
                 </div>
-                <div className="flex flex-col gap-2">
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
-                    onChange={(e) => {
-                      if (previewUrl) URL.revokeObjectURL(previewUrl)
-                      const f = e.target.files?.[0]
-                      setPreviewUrl(f ? URL.createObjectURL(f) : null)
-                    }}
+                <button
+                  onClick={() => setSelectedBrand(null)}
+                  aria-label="Close"
+                  className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] shrink-0"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Form body */}
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 flex flex-col gap-5">
+                {/* Name */}
+                <div>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Brand name *</label>
+                  <InputText
+                    placeholder="e.g. Glow Recipe"
+                    className="w-full"
+                    value={selectedBrand.name}
+                    onChange={(e) => setField("name", e.target.value)}
                   />
+                </div>
+
+                {/* Image — drop-zone style */}
+                <div>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Brand image</label>
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <div className="w-full sm:w-[180px] aspect-[16/10] rounded-2xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] overflow-hidden shrink-0 flex items-center justify-center">
+                      {previewUrl ? (
+                        <img src={previewUrl} alt="preview" className="w-full h-full object-cover" />
+                      ) : selectedBrand.imageUrl ? (
+                        <img
+                          src={toPublicUrl(selectedBrand.imageUrl)}
+                          alt="brand"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon size={28} className="text-white/40" />
+                      )}
+                    </div>
+                    <div className="flex flex-col gap-2 flex-1">
+                      <label className="cursor-pointer flex items-center justify-center gap-2 h-[40px] px-4 rounded-full border-2 border-dashed border-[#cbd5e1] text-[#64748b] text-sm font-semibold hover:border-[#2f2b54] hover:text-[#2f2b54] transition">
+                        <Upload size={14} />
+                        Choose file
+                        <input
+                          ref={fileRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          className="hidden"
+                          onChange={(e) => {
+                            if (previewUrl) URL.revokeObjectURL(previewUrl)
+                            const f = e.target.files?.[0]
+                            setPreviewUrl(f ? URL.createObjectURL(f) : null)
+                          }}
+                        />
+                      </label>
+                      <button
+                        onClick={handleUpload}
+                        disabled={!previewUrl || uploading || !selectedBrand?._id}
+                        className="h-[40px] px-4 rounded-full bg-[#2f2b54] text-white text-sm font-bold hover:opacity-90 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        {uploading ? "Uploading…" : "Upload"}
+                      </button>
+                      {!selectedBrand._id && (
+                        <p className="text-[11px] text-[#98a2b3]">Save the brand first to upload an image.</p>
+                      )}
+                      <p className="text-[11px] text-[#98a2b3]">PNG / JPG / WebP / GIF · auto-converted to WebP</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Description */}
+                <div>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Description *</label>
+                  <textarea
+                    className="w-full min-h-[120px] rounded-2xl border border-[#e6e8ec] bg-white p-4 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 resize-y"
+                    placeholder="What does this brand do? Tone of voice, ideal collab style…"
+                    value={selectedBrand.description}
+                    onChange={(e) => setField("description", e.target.value)}
+                  />
+                </div>
+
+                {/* Tags */}
+                <div>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Tags (exactly 2) *</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <InputText
+                      placeholder="e.g. beauty"
+                      value={selectedBrand.tags?.[0] ?? ""}
+                      onChange={(e) => setTag(0, e.target.value)}
+                    />
+                    <InputText
+                      placeholder="e.g. skincare"
+                      value={selectedBrand.tags?.[1] ?? ""}
+                      onChange={(e) => setTag(1, e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {/* Email list */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Email list</label>
+                    <button
+                      onClick={addEmailRow}
+                      className="flex items-center gap-1 text-xs font-bold text-[#2f2b54] hover:underline"
+                    >
+                      <Plus size={12} strokeWidth={2.5} /> Add email
+                    </button>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {selectedBrand.emailList.map((row, i) => (
+                      <div key={i} className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center p-3 rounded-2xl bg-[#f8f9fb] border border-[#e6e8ec]">
+                        <input
+                          type="email"
+                          placeholder="email@domain.com"
+                          value={row.email}
+                          onChange={(e) => setEmailField(i, "email", e.target.value)}
+                          className="flex-1 min-w-0 h-9 px-3 rounded-full bg-white border border-[#e6e8ec] text-sm focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
+                        />
+                        <input
+                          type="text"
+                          placeholder="First name (optional)"
+                          value={row.firstname ?? ""}
+                          onChange={(e) => setEmailField(i, "firstname", e.target.value)}
+                          className="sm:w-44 h-9 px-3 rounded-full bg-white border border-[#e6e8ec] text-sm focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
+                        />
+                        <label className="flex items-center gap-2 px-3 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={!!row.pro}
+                            onChange={(e) => setEmailField(i, "pro", e.target.checked)}
+                            className="h-4 w-4 accent-[#2f2b54]"
+                          />
+                          <span className="text-xs font-bold text-[#2f2b54]">PRO</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => removeEmailRow(i)}
+                          aria-label="Remove"
+                          className="w-9 h-9 shrink-0 rounded-full text-red-500 hover:bg-red-50 flex items-center justify-center self-end sm:self-center transition"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-4 flex items-center justify-between gap-3">
+                {selectedBrand._id ? (
                   <button
-                    onClick={handleUpload}
-                    disabled={!fileRef.current?.files?.length || uploading || !selectedBrand?._id}
-                    className="rounded-full border px-4 py-2 w-fit hover:bg-gray-50 disabled:opacity-50"
+                    onClick={handleDelete}
+                    className="flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-bold text-red-500 hover:bg-red-50 transition"
                   >
-                    {uploading ? "Uploading..." : "Upload image"}
+                    <Trash2 size={14} />
+                    Delete
+                  </button>
+                ) : <div />}
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setSelectedBrand(null)}
+                    className="px-4 h-10 rounded-full text-sm font-semibold text-[#64748b] hover:bg-[#f0f2f6] transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleSave}
+                    className="flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
+                  >
+                    {selectedBrand._id ? "Save changes" : "Create brand"}
                   </button>
                 </div>
               </div>
             </div>
-
-            {/* Description */}
-            <div className="flex flex-col gap-2">
-              <h2 className="text-sm font-bold">Description</h2>
-              <textarea
-                className="w-full min-h-[120px] rounded-md border border-gray-300 p-3 focus:outline-none focus:ring-2 focus:ring-black"
-                placeholder="Brand description"
-                value={selectedBrand.description}
-                onChange={(e) => setField("description", e.target.value)}
-              />
-            </div>
-
-            {/* Tags (2) */}
-            <div className="flex flex-col gap-2">
-              <h2 className="text-sm font-bold">Tags (2)</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <InputText
-                  placeholder="Tag 1"
-                  value={selectedBrand.tags?.[0] ?? ""}
-                  onChange={(e) => setTag(0, e.target.value)}
-                />
-                <InputText
-                  placeholder="Tag 2"
-                  value={selectedBrand.tags?.[1] ?? ""}
-                  onChange={(e) => setTag(1, e.target.value)}
-                />
-              </div>
-            </div>
-
-            {/* Email List */}
-            <div className="flex flex-col gap-2">
-              <h2 className="text-sm font-bold">Email list</h2>
-              <div className="flex flex-col gap-3">
-                {selectedBrand.emailList.map((row, i) => (
-                  <div key={i} className="flex flex-col md:flex-row gap-2 items-center">
-                    <InputText
-                      className="w-full md:w-6/12"
-                      placeholder="email@dominio.com"
-                      value={row.email}
-                      onChange={(e) => setEmailField(i, "email", e.target.value)}
-                    />
-                    <InputText
-                      className="w-full md:w-4/12"
-                      placeholder="Firstname (opcional)"
-                      value={row.firstname ?? ""}
-                      onChange={(e) => setEmailField(i, "firstname", e.target.value)}
-                    />
-                    <label className="flex items-center gap-2 w-full md:w-2/12">
-                      <input
-                        type="checkbox"
-                        checked={!!row.pro}
-                        onChange={(e) => setEmailField(i, "pro", e.target.checked)}
-                      />
-                      <span className="text-sm">Pro</span>
-                    </label>
-                    <IconButton
-                      icon={
-                        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-                          <path
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth="2"
-                            d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-                          />
-                        </svg>
-                      }
-                      className="bg-black w-full md:w-1/12 rounded-full justify-center text-white text-sm font-bold px-5 gap-2 hover:bg-opacity-80 transition md:self-stretch"
-                      onClick={() => removeEmailRow(i)}
-                    />
-                  </div>
-                ))}
-                <button
-                  className="rounded-full border px-4 py-2 w-fit hover:bg-gray-50"
-                  onClick={addEmailRow}
-                >
-                  + Add email
-                </button>
-              </div>
-            </div>
-
-            {/* Save */}
-            <button
-              className="bg-black min-h-[51px] w-2/3 rounded-full self-center text-white text-sm font-bold px-5 mb-10 gap-2 hover:bg-opacity-80 transition"
-              onClick={handleSave}
-            >
-              Save changes
-            </button>
-          </>
-        ) : (
-          <div className="flex items-center justify-center h-full text-gray-500 text-base font-medium">
-            Please select a brand to edit
           </div>
-        )}
-      </section>
+        </Portal>
+      )}
+
       <Toast
         open={!!toast}
         type={toast?.type}
