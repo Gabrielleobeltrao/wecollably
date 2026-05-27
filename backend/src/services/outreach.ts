@@ -136,9 +136,9 @@ function slugifyName(first?: string, last?: string): string {
  */
 export async function startOutreach(input: StartOutreachInput) {
   const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim()
-  const REPLY_DOMAIN     = (process.env.REPLY_DOMAIN || "").trim()
   if (!MAIL_FROM_DOMAIN) throw new Error("MAIL_FROM_DOMAIN not configured")
-  if (!REPLY_DOMAIN)     throw new Error("REPLY_DOMAIN not configured")
+  // REPLY_DOMAIN não é mais necessário: From e Reply-To compartilham MAIL_FROM_DOMAIN
+  // (roteamento de reply vai por In-Reply-To header / username smart match).
 
   const [user, brand] = await Promise.all([
     User.findById(input.userId).lean(),
