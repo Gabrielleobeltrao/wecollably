@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
-  User as UserIcon, Repeat, CreditCard, CheckCircle2, RefreshCw, Crown,
+  User as UserIcon, Repeat, CreditCard, RefreshCw, Crown,
   Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, Bell, AlertCircle, XCircle, LogOut,
 } from "lucide-react"
 import {
@@ -62,6 +62,55 @@ const DEFAULT_FU_BODY = `<p>Hi {{firstName}},</p>
 <p>I wanted to follow up on my previous email to see if you had a chance to consider my proposal and the possibility of being included in your PR list. I understand how busy things can get and wanted to reiterate my enthusiasm for your brand. I'm truly excited about the potential of collaborating with {{companyName}}.</p>
 <p></p>
 <p>Looking forward to hearing from you soon!</p>`
+
+// Auto-save: dispara `save(value)` 700ms (default) após qualquer mudança em `value`.
+// Estado idle → saving → saved (volta a idle em 1.5s) | error. Pula a 1ª render
+// pra não salvar o snapshot inicial vindo do localStorage.
+type AutoSaveState = "idle" | "saving" | "saved" | "error"
+function useAutoSave<T>(
+  value: T,
+  save: (v: T) => Promise<void>,
+  opts?: { delay?: number; enabled?: boolean },
+): AutoSaveState {
+  const delay = opts?.delay ?? 700
+  const enabled = opts?.enabled !== false
+  const [state, setState] = useState<AutoSaveState>("idle")
+  const firstRun = useRef(true)
+  // Stringify pra comparação estrutural barata (objetos rasos)
+  const key = JSON.stringify(value)
+
+  useEffect(() => {
+    if (firstRun.current) { firstRun.current = false; return }
+    if (!enabled) return
+    const t = setTimeout(async () => {
+      setState("saving")
+      try {
+        await save(value)
+        setState("saved")
+        setTimeout(() => setState((s) => (s === "saved" ? "idle" : s)), 1500)
+      } catch {
+        setState("error")
+      }
+    }, delay)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, enabled, delay])
+
+  return state
+}
+
+function AutoSaveIndicator({ state }: { state: AutoSaveState }) {
+  if (state === "idle") return null
+  const cfg =
+    state === "saving" ? { text: "Saving…", cls: "text-[#64748b] bg-[#f0f2f6]" }
+    : state === "saved" ? { text: "✓ Saved",   cls: "text-emerald-700 bg-emerald-50" }
+    :                     { text: "✗ Save failed", cls: "text-red-700 bg-red-50" }
+  return (
+    <span className={`text-[10px] font-bold rounded-full px-2.5 py-1 ${cfg.cls}`}>
+      {cfg.text}
+    </span>
+  )
+}
 
 export default function InfluencerProfile() {
   const user: User = JSON.parse(localStorage.getItem("user") ?? "null") || {}
@@ -131,30 +180,42 @@ export default function InfluencerProfile() {
     setForm((p) => ({ ...p, address: { ...(p.address || {}), [k]: v } }))
   }
 
-  async function handleSavePersonal(e: React.FormEvent) {
-    e.preventDefault()
-    // Bloqueia save se username mudou mas não passou no check
-    if ((form.username || "") !== (user?.username || "") && form.username) {
-      if (usernameStatus.state === "checking") {
-        setToast({ type: "info", message: "Wait — checking username availability…" }); return
-      }
-      if (usernameStatus.state === "taken" || usernameStatus.state === "invalid") {
-        setToast({ type: "error", message: `Username ${usernameStatus.state === "taken" ? "is already taken" : "is invalid"}.` })
-        return
-      }
+  // ===== Auto-save dos campos pessoais (tudo menos username) =====
+  // Username fica fora por causa do conflito de unicidade (409) — exige Check + Apply manual.
+  const personalAutoState = useAutoSave(
+    {
+      firstName: form.firstName ?? "",
+      lastName:  form.lastName ?? "",
+      birthday:  form.birthday ?? "",
+      phone:     form.phone ?? "",
+      country:   form.country ?? "",
+      city:      form.city ?? "",
+      address:   form.address ?? {},
+    },
+    async (payload) => {
+      const updated = await saveProfile(payload)
+      localStorage.setItem("user", JSON.stringify(updated))
+    },
+    { enabled: tab === "personal" },
+  )
+
+  // Apply username explícito — só funciona se o Check retornou "available"
+  async function handleApplyUsername() {
+    const candidate = (form.username || "").trim()
+    if (!candidate || candidate === (user?.username || "")) return
+    if (usernameStatus.state !== "available") {
+      setToast({ type: "error", message: "Click Check first to confirm availability." })
+      return
     }
     setSavingPersonal(true)
     try {
-      // Só envia username se mudou (evita 409 na própria conta)
-      const payload: any = { ...form }
-      if ((form.username || "") === (user?.username || "")) delete payload.username
-      const updated = await saveProfile(payload)
+      const updated = await saveProfile({ username: candidate })
       localStorage.setItem("user", JSON.stringify(updated))
       setForm((p) => ({ ...p, ...updated }))
       setUsernameStatus({ state: "idle" })
-      setToast({ type: "success", message: "Profile saved." })
+      setToast({ type: "success", message: "Username updated." })
     } catch (e: any) {
-      setToast({ type: "error", message: e?.message || "Failed to save profile" })
+      setToast({ type: "error", message: e?.message || "Failed to update username" })
     } finally {
       setSavingPersonal(false)
     }
@@ -229,33 +290,28 @@ export default function InfluencerProfile() {
       return prev.slice(0, fuMaxCount)
     })
   }, [fuMaxCount])
-  const [savingFu, setSavingFu] = useState(false)
-
-  async function handleSaveFollowups() {
-    if (user?.plan !== "pro") { setShowUpgrade(true); return }
-    setSavingFu(true)
-    try {
-      const updated = await saveProfile({
-        followupSettings: {
-          enabled:      fuEnabled,
-          delayDays:    clamp(Number(fuDelayDays), FU_LIMITS.delayDays.min, FU_LIMITS.delayDays.max),
-          maxCount:     clamp(Number(fuMaxCount),  FU_LIMITS.maxCount.min,  FU_LIMITS.maxCount.max),
-          monthlyLimit: fuMonthlyLimit == null
-            ? null
-            : clamp(Number(fuMonthlyLimit), FU_LIMITS.monthlyLimit.min, FU_LIMITS.monthlyLimit.max),
-        },
-        followupTemplates: fuBodies
-          .map(b => ({ body: (b || "").trim() }))
-          .filter(t => t.body.length > 0),
-      })
+  // ===== Auto-save dos follow-ups (settings + bodies) — só pra Pro =====
+  // Bodies são HTML longos → debounce maior (1500ms) pra não disparar a cada tecla.
+  const fuAutoState = useAutoSave(
+    {
+      followupSettings: {
+        enabled:      fuEnabled,
+        delayDays:    clamp(Number(fuDelayDays), FU_LIMITS.delayDays.min, FU_LIMITS.delayDays.max),
+        maxCount:     clamp(Number(fuMaxCount),  FU_LIMITS.maxCount.min,  FU_LIMITS.maxCount.max),
+        monthlyLimit: fuMonthlyLimit == null
+          ? null
+          : clamp(Number(fuMonthlyLimit), FU_LIMITS.monthlyLimit.min, FU_LIMITS.monthlyLimit.max),
+      },
+      followupTemplates: fuBodies
+        .map((b) => ({ body: (b || "").trim() }))
+        .filter((t) => t.body.length > 0),
+    },
+    async (payload) => {
+      const updated = await saveProfile(payload)
       localStorage.setItem("user", JSON.stringify(updated))
-      setToast({ type: "success", message: "Follow-up settings saved." })
-    } catch (e: any) {
-      setToast({ type: "error", message: e?.message || "Failed to save follow-up" })
-    } finally {
-      setSavingFu(false)
-    }
-  }
+    },
+    { enabled: tab === "followups" && user?.plan === "pro", delay: 1500 },
+  )
 
   // ===== Billing =====
   const [billing, setBilling] = useState<BillingInfo | null>(null)
@@ -340,7 +396,10 @@ export default function InfluencerProfile() {
 
       {/* ===== Personal info ===== */}
       {tab === "personal" && (
-        <form onSubmit={handleSavePersonal} className="mt-4 flex flex-col gap-4">
+        <div className="mt-4 flex flex-col gap-4">
+          <div className="flex justify-end -mb-2 h-5">
+            <AutoSaveIndicator state={personalAutoState} />
+          </div>
           <SectionCard
             icon={<UserIcon size={14} />}
             title="Identity"
@@ -371,7 +430,7 @@ export default function InfluencerProfile() {
               label="Username"
               hint={
                 usernameStatus.state === "checking" ? "Checking…"
-                : usernameStatus.state === "available" ? "✓ Available — click Save to apply"
+                : usernameStatus.state === "available" ? "✓ Available — click Apply to confirm"
                 : usernameStatus.state === "taken" ? "✗ Already taken — try another"
                 : usernameStatus.state === "invalid" ? `✗ Invalid (${usernameStatus.reason || "format"})`
                 : "3–30 chars · lowercase, numbers, hyphens"
@@ -408,6 +467,16 @@ export default function InfluencerProfile() {
                     : usernameStatus.state === "invalid" ? "✗ Invalid"
                     : "Check"}
                 </button>
+                {usernameStatus.state === "available" && (
+                  <button
+                    type="button"
+                    onClick={handleApplyUsername}
+                    disabled={savingPersonal}
+                    className="h-10 px-4 rounded-full text-xs font-bold transition shrink-0 inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
+                  >
+                    {savingPersonal ? "Applying…" : "Apply"}
+                  </button>
+                )}
               </div>
             </Field>
             <div className={`mt-3 rounded-xl border px-3 py-2 text-xs flex items-center gap-2 ${
@@ -495,25 +564,17 @@ export default function InfluencerProfile() {
             />
           </SectionCard>
 
-          {/* Sticky save bar */}
-          <div className="sticky bottom-4 z-10 mt-2 flex justify-end">
-            <div className="bg-white border border-[#e6e8ec] rounded-full shadow-lg px-2 py-2 flex items-center gap-2">
-              <span className="hidden sm:inline text-xs text-[#64748b] font-semibold px-2">Changes are not saved until you click Save.</span>
-              <button
-                type="submit"
-                disabled={savingPersonal}
-                className="h-10 px-6 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-2"
-              >
-                {savingPersonal ? "Saving…" : (<><CheckCircle2 size={14} /> Save changes</>)}
-              </button>
-            </div>
-          </div>
-        </form>
+        </div>
       )}
 
       {/* ===== Follow-ups ===== */}
       {tab === "followups" && (
         <div className="mt-4 flex flex-col gap-4">
+          {isPro && (
+            <div className="flex justify-end -mb-2 h-5">
+              <AutoSaveIndicator state={fuAutoState} />
+            </div>
+          )}
           {/* Info banner */}
           <div className={`rounded-2xl border p-5 flex gap-4 ${
             isPro
@@ -640,16 +701,6 @@ export default function InfluencerProfile() {
                   <SimpleEmailEditor value={body} onChange={(v) => setFuBodyAt(i, v)} />
                 </div>
               ))}
-            </div>
-            <div className="mt-4 flex justify-end">
-              <button
-                type="button"
-                onClick={handleSaveFollowups}
-                disabled={savingFu}
-                className="h-10 px-6 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-2"
-              >
-                {savingFu ? "Saving…" : (<><CheckCircle2 size={14} /> Save follow-ups</>)}
-              </button>
             </div>
           </SectionCard>
         </div>
