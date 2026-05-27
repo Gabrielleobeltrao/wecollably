@@ -326,9 +326,11 @@ export default function Inbox() {
         const hay = `${it.brandName} ${it.subject} ${it.lastPreview}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
-      if (filter === "awaiting_you")   return bucketFor(it) === "replied"
-      if (filter === "awaiting_brand") return bucketFor(it) === "awaiting"
-      if (filter === "followup")       return bucketFor(it) === "followup"
+      // "Sent" = qualquer conv onde a última mensagem foi sua.
+      // "Follow-up" = só convs onde já FOI enviado pelo menos 1 follow-up (followupIndex > 0).
+      if (filter === "awaiting_you")   return it.lastDirection === "inbound"
+      if (filter === "awaiting_brand") return it.lastDirection === "outbound"
+      if (filter === "followup")       return (it.followupIndex || 0) > 0
       return true
     })
   }, [items, query, filter])
@@ -341,9 +343,9 @@ export default function Inbox() {
 
   const filterCounts = useMemo(() => ({
     all:            items.length,
-    awaiting_you:   items.filter(i => bucketFor(i) === "replied").length,
-    awaiting_brand: items.filter(i => bucketFor(i) === "awaiting").length,
-    followup:       items.filter(i => bucketFor(i) === "followup").length,
+    awaiting_you:   items.filter(i => i.lastDirection === "inbound").length,
+    awaiting_brand: items.filter(i => i.lastDirection === "outbound").length,
+    followup:       items.filter(i => (i.followupIndex || 0) > 0).length,
   }), [items])
 
   const totalUnread = useMemo(
