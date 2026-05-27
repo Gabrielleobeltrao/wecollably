@@ -1,6 +1,14 @@
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react"
+import { Link } from "react-router-dom"
+import {
+  ArrowRight, Sparkles, Mail, Send, Repeat, Inbox, ShieldCheck, Layers, Zap, Users,
+  Star, Check, ChevronDown, Crown, Heart, Instagram,
+} from "lucide-react"
 
-const brandLogos = [
+// =====================================================================
+// Brand logos — used in the marquee
+// =====================================================================
+const BRAND_LOGOS = [
   "Fashion-Nova-Logo.jpg",
   "kiko_logo_standard_K_42328-1-scaled 10.00.46 PM.jpg",
   "Logo_Rhode_Banner_Para_Blog_Tu_Maquillaje 5.21.00 PM.png",
@@ -21,551 +29,1143 @@ const brandLogos = [
   "video-thumbnail.webp",
   "w768.png",
   "zv607obof5a.jpg",
-];
+]
 
-// ===== helpers pra fatiar =====
-
-// desktop/tablet: 2 linhas, cada uma com metade da lista
-const desktopRow1 = brandLogos.slice(0, Math.ceil(brandLogos.length / 2));
-const desktopRow2 = brandLogos.slice(Math.ceil(brandLogos.length / 2));
-
-// mobile: até 4 linhas, 8 logos por linha
-const mobileRow1 = brandLogos.slice(0, 8);
-const mobileRow2 = brandLogos.slice(8, 16);
-const mobileRow3 = brandLogos.slice(16, 24);
-const mobileRow4 = brandLogos.slice(24, 32);
-
-// ===== componentes visuais =====
-
-function BrandCard({ filename }: { filename: string }) {
-  return (
-    <div className="h-16 w-32 rounded-2xl bg-gray-200 border border-[#e9e3ff] shrink-0 overflow-hidden">
-      <img
-        src={`/brands/${filename}`}
-        alt={filename.replace(/\.\w+$/, "")}
-        className="h-full w-full object-cover"
-        draggable={false}
-      />
-    </div>
-  );
+// =====================================================================
+// Scroll-reveal hook (IntersectionObserver) — fades + slides into view
+// =====================================================================
+function useReveal<T extends HTMLElement>(opts?: { threshold?: number; rootMargin?: string }) {
+  const ref = useRef<T | null>(null)
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (typeof window === "undefined" || !("IntersectionObserver" in window)) {
+      setVisible(true)
+      return
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) {
+            setVisible(true)
+            io.disconnect()
+            break
+          }
+        }
+      },
+      { threshold: opts?.threshold ?? 0.15, rootMargin: opts?.rootMargin ?? "0px 0px -50px 0px" },
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [opts?.threshold, opts?.rootMargin])
+  return { ref, visible }
 }
 
-function BrandCardSm({ filename }: { filename: string }) {
+// =====================================================================
+// Small UI bits
+// =====================================================================
+function Reveal({
+  children, delay = 0, as: As = "div", className = "",
+}: { children: React.ReactNode; delay?: number; as?: any; className?: string }) {
+  const { ref, visible } = useReveal<HTMLDivElement>()
   return (
-    <div className="h-14 w-28 rounded-xl bg-gray-200 border border-[#e9e3ff] shrink-0 overflow-hidden">
-      <img
-        src={`/brands/${filename}`}
-        alt={filename.replace(/\.\w+$/, "")}
-        className="h-full w-full object-cover"
-        draggable={false}
-      />
-    </div>
-  );
+    <As
+      ref={ref as any}
+      className={`transition-all duration-700 ease-out will-change-transform ${
+        visible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6"
+      } ${className}`}
+      style={{ transitionDelay: `${delay}ms` }}
+    >
+      {children}
+    </As>
+  )
 }
 
-export default function LandingPage() {
+function GradientBlob({ className = "" }: { className?: string }) {
   return (
-    <section className="w-full font-sans text-[#2f2b54] bg-[#faf7ff] min-h-screen overflow-x-hidden">
-      {/* HEADER */}
-      <header className="flex items-center justify-between max-w-6xl mx-auto px-10 py-5">
-        <Link 
-          to="/"
-          className="text-2xl font-bold gradient-brand-text" 
-        >
-          WeCollably
-        </Link>
-        <Link
-          to="/login"
-          className="text-sm font-semibold text-white px-5 py-2.5 rounded-lg shadow hover:opacity-90 transition gradient-brand"
-        >
-          Login
-        </Link>
-      </header>
+    <div
+      aria-hidden
+      className={`pointer-events-none absolute rounded-full blur-3xl opacity-60 mix-blend-multiply ${className}`}
+    />
+  )
+}
 
-      {/* HERO */}
-      <div className="relative overflow-hidden gradient-brand">
-        <div className="max-w-6xl mx-auto px-10 py-14 lg:py-28 grid md:grid-cols-11 gap-10 items-center text-white">
-          <div className="md:col-span-6">
-            <h2 className="text-4xl sm:text-5xl font-bold leading-tight">
-              More than just emails. It's your creator journey.
-            </h2>
-            <p className="mt-4 text-base max-w-xl opacity-90">
-            Find verified brand emails, send your pitch in minutes, and let smart follow-ups get you on the brands PR lists. Your next collab could start today.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Link
-                to="/register"
-                className="bg-white text-[#2f2b54] px-6 py-3 rounded-xl font-semibold hover:opacity-90 transition"
+function Pill({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wide ${className}`}>
+      {children}
+    </span>
+  )
+}
+
+function BrandLogo({ filename }: { filename: string }) {
+  return (
+    <div className="h-14 w-32 rounded-2xl bg-white border border-[#efe7ff] shrink-0 overflow-hidden shadow-sm">
+      <img
+        src={`/brands/${filename}`}
+        alt=""
+        className="h-full w-full object-cover"
+        draggable={false}
+        loading="lazy"
+      />
+    </div>
+  )
+}
+
+// =====================================================================
+// Hero mockup — floating inbox-style preview
+// =====================================================================
+function HeroMockup() {
+  return (
+    <div className="relative w-full max-w-md mx-auto">
+      {/* glow */}
+      <div className="absolute -inset-8 bg-gradient-to-br from-pink-300/40 via-fuchsia-300/30 to-violet-300/40 blur-3xl rounded-full" />
+
+      {/* main card */}
+      <div className="relative animate-floatY rounded-[28px] bg-white/90 backdrop-blur-xl border border-white/60 shadow-2xl shadow-fuchsia-500/10 p-5">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <div className="h-8 w-8 rounded-full gradient-brand flex items-center justify-center text-white">
+              <Inbox size={14} />
+            </div>
+            <div className="text-[13px] font-bold text-[#2f2b54]">Your inbox</div>
+          </div>
+          <Pill className="bg-emerald-50 text-emerald-700">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            3 new replies
+          </Pill>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          {[
+            { brand: "Rhode Beauty", preview: "Love your vibe — sending you our PR list…", unread: true, color: "from-pink-400 to-rose-500" },
+            { brand: "Sol de Janeiro", preview: "Hi! Let's chat about a Body Mist collab ✨", unread: true, color: "from-amber-400 to-orange-500" },
+            { brand: "REVOLVE", preview: "Forwarded to our PR team — stay tuned!", unread: true, color: "from-violet-400 to-fuchsia-500" },
+            { brand: "OSEA", preview: "You: Hi! I'm a creator focused on clean…", unread: false, color: "from-teal-400 to-emerald-500" },
+          ].map((row, i) => (
+            <div
+              key={i}
+              className="flex items-center gap-3 rounded-2xl bg-white px-3 py-2.5 border border-[#f1eaff]"
+            >
+              <div className={`h-9 w-9 rounded-full bg-gradient-to-br ${row.color} flex items-center justify-center text-white text-xs font-bold shrink-0`}>
+                {row.brand.charAt(0)}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className={`text-[12px] truncate ${row.unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#64748b]"}`}>
+                    {row.brand}
+                  </div>
+                  {row.unread && (
+                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white uppercase tracking-wider">
+                      Reply
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11px] text-[#64748b] truncate mt-0.5">{row.preview}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 flex items-center justify-between text-[11px] text-[#98a2b3]">
+          <span className="flex items-center gap-1.5">
+            <Repeat size={11} className="text-[#6f6aa1]" />
+            Auto follow-up in 5d
+          </span>
+          <span className="flex items-center gap-1.5">
+            <Sparkles size={11} className="text-[#bf2d99]" />
+            12 brands matched today
+          </span>
+        </div>
+      </div>
+
+      {/* floating mini-cards */}
+      <div className="hidden sm:block absolute -left-10 top-12 animate-floatY [animation-delay:1s] rounded-2xl bg-white shadow-xl border border-white/60 p-3 text-[11px] font-bold text-[#2f2b54]">
+        <div className="flex items-center gap-2">
+          <div className="h-6 w-6 rounded-full bg-gradient-to-br from-pink-400 to-rose-500 flex items-center justify-center text-white">
+            <Heart size={11} />
+          </div>
+          New match
+        </div>
+      </div>
+      <div className="hidden sm:block absolute -right-6 bottom-16 animate-floatY [animation-delay:2s] rounded-2xl bg-white shadow-xl border border-white/60 p-3">
+        <div className="flex items-center gap-2 text-[11px] font-bold text-[#2f2b54]">
+          <div className="h-6 w-6 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700">
+            <Check size={12} strokeWidth={3} />
+          </div>
+          Sent in 30s
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// =====================================================================
+// MOCKUPS — JSX recreations of the actual app screens
+// (kept in sync with the current design system; no PNGs to rot)
+// =====================================================================
+function MockupShell({ children, label }: { children: React.ReactNode; label: string }) {
+  return (
+    <div className="relative rounded-3xl bg-gradient-to-br from-[#2f2b54]/5 via-[#bf2d99]/5 to-[#5e51a8]/5 p-3 border border-[#efe7ff] shadow-xl shadow-fuchsia-500/5">
+      {/* fake browser chrome */}
+      <div className="flex items-center justify-between px-3 pb-2">
+        <div className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-rose-300" />
+          <span className="h-2.5 w-2.5 rounded-full bg-amber-300" />
+          <span className="h-2.5 w-2.5 rounded-full bg-emerald-300" />
+        </div>
+        <span className="text-[10px] font-bold tracking-widest uppercase text-[#98a2b3]">
+          wecollably.com / {label}
+        </span>
+        <span className="w-10" />
+      </div>
+      <div className="rounded-2xl overflow-hidden bg-white border border-white/60">
+        {children}
+      </div>
+    </div>
+  )
+}
+
+// ---------- INBOX ----------
+function InboxMockup() {
+  const convs = [
+    { brand: "Rhode Beauty", img: "Logo_Rhode_Banner_Para_Blog_Tu_Maquillaje 5.21.00 PM.png", preview: "Love your vibe — sending you our PR list…", time: "2m", unread: true,  bucket: "reply" },
+    { brand: "Sol de Janeiro", img: "Sol_de_Janeiro_Logo.jpg", preview: "Hi! Let's chat about a collab ✨", time: "1h", unread: true,  bucket: "reply" },
+    { brand: "REVOLVE", img: "revolve__cover.jpeg", preview: "Forwarded to our PR team — stay tuned!", time: "3h", unread: false, bucket: "reply" },
+    { brand: "OSEA", img: "OSEA_logo.webp", preview: "You: Hi! I'm a creator focused on clean…", time: "1d", unread: false, bucket: "awaiting" },
+    { brand: "Rare Beauty", img: "Rare_beauty.png", preview: "You: Quick intro from a creator", time: "2d", unread: false, bucket: "followup" },
+  ]
+  return (
+    <div className="grid grid-cols-12 h-[420px] sm:h-[460px] text-[#2f2b54]">
+      {/* list */}
+      <aside className="col-span-5 border-r border-[#e6e8ec] flex flex-col">
+        <div className="px-3 py-3 border-b border-[#e6e8ec] flex items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <Inbox size={13} />
+            <span className="text-[12px] font-bold">Inbox</span>
+            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#2f2b54] text-white">3</span>
+          </div>
+        </div>
+        <div className="px-2 py-1.5 flex items-center gap-1 border-b border-[#e6e8ec] overflow-hidden">
+          {["Received", "Sent", "Follow-up"].map((f, i) => (
+            <span
+              key={f}
+              className={`text-[9px] font-bold px-2 h-5 inline-flex items-center rounded-full ${
+                i === 0 ? "bg-[#2f2b54] text-white" : "text-[#64748b]"
+              }`}
+            >
+              {f}
+            </span>
+          ))}
+        </div>
+        <div className="flex-1 overflow-hidden">
+          {convs.map((c, i) => (
+            <div
+              key={i}
+              className={`flex items-center gap-2 px-3 py-2.5 border-b border-[#e6e8ec] ${
+                i === 0 ? "bg-[#f0f2f6]" : ""
+              }`}
+            >
+              <div className="h-7 w-7 rounded-full bg-gray-200 overflow-hidden shrink-0 border border-white shadow-sm">
+                <img src={`/brands/${c.img}`} alt="" className="w-full h-full object-cover" loading="lazy" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-[11px] truncate ${c.unread ? "font-bold" : "font-semibold text-[#64748b]"}`}>
+                    {c.brand}
+                  </span>
+                  <span className="text-[9px] text-[#98a2b3] shrink-0">{c.time}</span>
+                </div>
+                <div className="text-[10px] text-[#98a2b3] truncate mt-0.5">{c.preview}</div>
+                {c.bucket === "reply" && c.unread && (
+                  <span className="mt-1 inline-block text-[8px] font-bold px-1.5 py-0.5 rounded bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white uppercase tracking-wider">
+                    Reply
+                  </span>
+                )}
+                {c.bucket === "followup" && (
+                  <span className="mt-1 inline-flex items-center gap-1 text-[8px] font-bold px-1.5 py-0.5 rounded bg-[#f0f2f6] text-[#6f6aa1] uppercase tracking-wider">
+                    <Repeat size={8} /> FU 1/2
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      {/* thread */}
+      <section className="col-span-7 flex flex-col">
+        <div className="px-4 py-3 border-b border-[#e6e8ec] flex items-center gap-2">
+          <div className="h-8 w-8 rounded-full overflow-hidden bg-gray-200 border border-white shadow-sm">
+            <img src="/brands/Logo_Rhode_Banner_Para_Blog_Tu_Maquillaje 5.21.00 PM.png" alt="" className="w-full h-full object-cover" loading="lazy" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[12px] font-bold truncate">Rhode Beauty</div>
+            <div className="text-[10px] text-[#98a2b3] truncate">partnerships@rhodeskin.com</div>
+          </div>
+        </div>
+        <div className="flex-1 px-4 py-3 space-y-2.5 overflow-hidden bg-[#fafbfc]">
+          <div className="text-[10px] font-semibold text-[#98a2b3]">Today</div>
+          <div className="bg-white rounded-2xl border border-[#e6e8ec] px-3 py-2.5">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[10px] font-bold text-[#6f6aa1]">You · 9:42 AM</span>
+              <span className="text-[9px] text-emerald-600 font-bold">Sent</span>
+            </div>
+            <div className="text-[11px] text-[#2f2b54] leading-relaxed line-clamp-3">
+              Hi Rhode team! I'm Sofia, a beauty creator with a community of 32k focused on clean skincare routines…
+            </div>
+          </div>
+          <div className="bg-gradient-to-br from-pink-50 to-violet-50 rounded-2xl border border-pink-100 px-3 py-2.5">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[10px] font-bold text-[#bf2d99]">Rhode Beauty · just now</span>
+              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white uppercase tracking-wider">
+                Reply
+              </span>
+            </div>
+            <div className="text-[11px] text-[#2f2b54] leading-relaxed">
+              Love your vibe — sending you our PR list and the latest drop. Welcome to the family ✨
+            </div>
+          </div>
+        </div>
+        <div className="px-4 py-2.5 border-t border-[#e6e8ec] bg-white flex items-center gap-2">
+          <div className="flex-1 h-8 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] px-3 flex items-center text-[10px] text-[#98a2b3]">
+            Write a reply…
+          </div>
+          <button className="h-8 px-3 rounded-full gradient-brand text-white text-[10px] font-bold inline-flex items-center gap-1">
+            <Send size={10} /> Send
+          </button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+// ---------- BRANDS ----------
+// Pool de brands reais (imagens em /public/landing/ exportadas da prod).
+// Os 3 cards visíveis trocam em loop a cada 3.5s.
+const BRANDS_POOL = [
+  { name: "SKKN by Kim",    img: "/landing/skkn-by-kim.webp",         tags: ["Skincare", "Luxury"],   desc: "Luxury 9-step skincare ritual founded by Kim Kardashian." },
+  { name: "Rare Beauty",    img: "/landing/rare-beauty.webp",         tags: ["Makeup", "Inclusive"],  desc: "Inclusive, high-performance makeup from Selena Gomez." },
+  { name: "Hourglass",      img: "/landing/hourglass-cosmetics.webp", tags: ["Luxury"],                desc: "Innovative, cruelty-free luxury cosmetics with cult-status palettes." },
+  { name: "Maison Margiela",img: "/landing/maison-margiela.webp",     tags: ["Fragrance", "Luxury"],   desc: "Iconic Replica fragrances and haute couture-inspired beauty." },
+  { name: "Milk Makeup",    img: "/landing/milk-makeup.webp",         tags: ["Makeup", "Clean"],       desc: "Cool-girl clean beauty made for layering and on-the-go." },
+  { name: "Kiehl's",        img: "/landing/kiehl-s.webp",             tags: ["Skincare", "Heritage"],  desc: "Apothecary-style skincare trusted for over 170 years." },
+  { name: "NARS",           img: "/landing/nars.webp",                tags: ["Makeup", "Iconic"],      desc: "High-impact color and the cult-favorite Orgasm blush." },
+  { name: "Mad Hippie",     img: "/landing/mad-hippie.webp",          tags: ["Skincare", "Vegan"],     desc: "Antioxidant-rich, cruelty-free actives that deliver." },
+  { name: "Sol de Janeiro", img: "/landing/sol-de-janeiro.webp",      tags: ["Body care", "Iconic"],   desc: "Brazilian-inspired body care with cult-status fragrances." },
+]
+
+function BrandsMockup() {
+  const [offset, setOffset] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => {
+      setOffset((o) => (o + 3) % BRANDS_POOL.length)
+    }, 6000)
+    return () => clearInterval(id)
+  }, [])
+  const cards = [0, 1, 2].map((i) => BRANDS_POOL[(offset + i) % BRANDS_POOL.length])
+  return (
+    <div className="h-[420px] sm:h-[460px] flex flex-col text-[#2f2b54] bg-white">
+      {/* Header — Title + search + per-page + view toggle + filters */}
+      <div className="px-4 pt-3 pb-3 border-b border-[#e6e8ec]">
+        <div className="flex items-center justify-between mb-2">
+          <h1 className="text-[13px] font-bold">Brands</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex-1 h-7 rounded-xl border-2 border-[#e6e8ec] bg-white px-2.5 flex items-center text-[10px] text-[#98a2b3]">
+            <Sparkles size={10} className="mr-1.5 text-[#98a2b3]" />
+            Search brands…
+          </div>
+          <div className="h-7 px-2 rounded-xl border-2 border-[#e6e8ec] bg-white flex items-center text-[9px] font-bold text-[#2f2b54]">
+            12 / page ▾
+          </div>
+          <div className="h-7 rounded-xl border-2 border-[#e6e8ec] bg-white overflow-hidden inline-flex">
+            <span className="h-full px-2 flex items-center bg-[#2f2b54] text-white">
+              {/* grid icon */}
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+            </span>
+            <span className="h-full px-2 flex items-center text-[#64748b] border-l-2 border-[#e6e8ec]">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+            </span>
+          </div>
+          <div className="h-7 px-2 rounded-xl border-2 border-[#e6e8ec] bg-white inline-flex items-center gap-1 text-[9px] font-bold text-[#2f2b54] relative">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+            <span className="hidden sm:inline">Filters</span>
+            <span className="absolute -top-1.5 -right-1.5 h-3.5 min-w-[14px] px-1 rounded-full bg-[#2f2b54] text-white text-[8px] font-bold flex items-center justify-center">2</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Grid of 3 hero-image cards (mirrors BrandPreview) */}
+      <div className="flex-1 p-3 grid grid-cols-3 gap-2.5 overflow-hidden">
+        {cards.map((c, i) => (
+          <div
+            key={`${c.name}-${offset}`}
+            className="relative rounded-2xl overflow-hidden border border-[#e6e8ec] bg-white flex flex-col animate-cardSwap"
+            style={{ animationDelay: `${i * 200}ms` }}
+          >
+            {/* Hero image with gradient overlay */}
+            <div className="relative flex-1 min-h-0 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] overflow-hidden">
+              <img
+                src={c.img}
+                alt=""
+                className="absolute inset-0 w-full h-full object-cover"
+                loading="lazy"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
+              <div className="absolute bottom-0 left-0 right-0 p-2 text-white">
+                <div className="text-[11px] font-bold tracking-tight drop-shadow truncate">{c.name}</div>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {c.tags.slice(0, 2).map((t) => (
+                    <span
+                      key={t}
+                      className="text-[8px] font-medium px-1.5 py-0.5 rounded-full bg-white/20 backdrop-blur border border-white/20"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+            {/* Footer: description + Contact button */}
+            <div className="p-2 flex flex-col gap-1.5 shrink-0">
+              <p
+                className="text-[9px] text-[#64748b] leading-snug"
+                style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}
               >
-                Try It Free
-              </Link>
-              <button
-                className="border border-white text-white px-6 py-3 rounded-xl font-semibold hover:bg-white/10 transition"
-                onClick={() =>
-                  document
-                    .getElementById("how-it-works")
-                    ?.scrollIntoView({ behavior: "smooth" })
-                }
-              >
-                See how it works
+                {c.desc}
+              </p>
+              <button className="h-6 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-[9px] font-bold inline-flex items-center justify-center gap-1">
+                <Mail size={9} /> Contact →
               </button>
             </div>
           </div>
+        ))}
+      </div>
 
-          <div className="mt-8 lg:mt-0 md:col-span-5">
-            <div className="rounded-3xl overflow-hidden bg-gray-200 aspect-[4/3]">
-              <img
-                src="/1-photo.jpg"
-                alt="Descrição"
-                className="w-full h-full object-cover"
-              />
+      {/* Pagination strip */}
+      <div className="px-4 py-2 border-t border-[#e6e8ec] flex items-center justify-center gap-2">
+        <span className="h-5 px-2.5 rounded-full border-2 border-[#2f2b54] text-[#2f2b54] text-[9px] font-bold flex items-center">Prev</span>
+        <span className="text-[9px] text-[#64748b]">Page</span>
+        <span className="h-5 w-9 rounded-full border-2 border-[#e6e8ec] text-[10px] font-bold flex items-center justify-center">1</span>
+        <span className="text-[9px] text-[#64748b]">of 42</span>
+        <span className="h-5 px-2.5 rounded-full bg-[#2f2b54] text-white text-[9px] font-bold flex items-center">Next</span>
+      </div>
+    </div>
+  )
+}
+
+// ---------- TEMPLATES ----------
+function TemplatesMockup() {
+  const templates = [
+    { name: "First outreach",       subject: "Quick intro from a creator", body: "Hi {{firstName}}, I'm Sofia — a 32k beauty creator focused on clean skincare. Love what {{companyName}} is doing…" },
+    { name: "Product seeding pitch", subject: "Loved your latest drop ✨",   body: "Hi {{firstName}}, just tried the new launch and had to write. Would love to feature it across my channels…" },
+    { name: "Paid partnership",      subject: "Collab proposal",            body: "Hi {{firstName}}, putting together my Q3 partnerships and {{companyName}} is at the top of my list…" },
+  ]
+  return (
+    <div className="h-[420px] sm:h-[460px] flex flex-col text-[#2f2b54] bg-white">
+      <div className="px-4 py-3 border-b border-[#e6e8ec] flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Layers size={13} className="text-[#5e51a8]" />
+          <span className="text-[12px] font-bold">Templates</span>
+          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#f0f2f6] text-[#2f2b54]">3/5</span>
+        </div>
+        <button className="h-7 px-3 rounded-full gradient-brand text-white text-[10px] font-bold inline-flex items-center gap-1">
+          + New
+        </button>
+      </div>
+      <div className="flex-1 p-3 grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-hidden">
+        {templates.map((t, i) => (
+          <div key={i} className={`rounded-2xl border p-3 flex flex-col ${i === 0 ? "border-[#2f2b54]/40 bg-gradient-to-br from-pink-50 to-violet-50" : "border-[#e6e8ec] bg-white"}`}>
+            <div className="text-[11px] font-bold truncate">{t.name}</div>
+            <div className="text-[10px] text-[#64748b] truncate mt-0.5">
+              <span className="font-semibold">Subject:</span> {t.subject}
+            </div>
+            <div className="mt-2 text-[10px] text-[#64748b] leading-relaxed line-clamp-3">{t.body}</div>
+            <div className="mt-auto pt-2 flex items-center justify-between">
+              <span className="text-[9px] text-[#98a2b3]">Updated 2d ago</span>
+              <span className="text-[9px] font-bold text-[#5e51a8]">Edit →</span>
             </div>
           </div>
+        ))}
+        <div className="rounded-2xl border-2 border-dashed border-[#cbd5e1] flex flex-col items-center justify-center text-[#98a2b3] text-[10px] font-bold gap-1">
+          <span className="text-2xl leading-none">+</span>
+          New template
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ---------- HOME ----------
+function HomeMockup() {
+  return (
+    <div className="h-[420px] sm:h-[460px] text-[#2f2b54] bg-white p-4 sm:p-5 flex flex-col gap-4 overflow-hidden">
+      <div className="flex items-center justify-between">
+        <div>
+          <div className="text-base sm:text-lg font-bold">Good morning, Sofia 👋</div>
+          <div className="text-[11px] text-[#64748b] mt-0.5">You have 3 unread replies waiting.</div>
+        </div>
+        <span className="text-[10px] font-bold rounded-full px-2.5 py-1 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider">
+          <Crown size={11} /> Pro
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="rounded-2xl border border-[#e6e8ec] p-3">
+          <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">This month</div>
+          <div className="text-xl font-bold mt-1">42<span className="text-[11px] font-bold text-[#98a2b3]">/400</span></div>
+          <div className="text-[10px] text-[#64748b]">emails sent</div>
+        </div>
+        <div className="rounded-2xl border border-[#e6e8ec] p-3">
+          <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">Replies</div>
+          <div className="text-xl font-bold mt-1">11</div>
+          <div className="text-[10px] text-[#64748b]">26% reply rate</div>
+        </div>
+        <div className="rounded-2xl border border-[#e6e8ec] p-3">
+          <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">Brand match</div>
+          <div className="text-[12px] font-bold mt-1 truncate">Sol de Janeiro</div>
+          <div className="text-[10px] text-[#64748b]">picked for you today</div>
         </div>
       </div>
 
-      {/* BRANDS CAROUSEL */}
-      <div className="w-full bg-white py-20 overflow-hidden">
-        <h3 className="text-2xl sm:text-3xl font-bold text-center mb-10">
-          Brands inside WeCollably
-        </h3>
-
-        {/* ====== DESKTOP / TABLET ====== */}
-        <div className="hidden sm:flex flex-col gap-10">
-          {/* linha de cima */}
-          <div className="relative w-full overflow-hidden">
-            <div className="flex gap-8 whitespace-nowrap animate-scroll-left">
-              {desktopRow1.map((logo, i) => (
-                <BrandCard key={i} filename={logo} />
-              ))}
-
-              {/* duplicação pra scroll infinito */}
-              {desktopRow1.map((logo, i) => (
-                <BrandCard key={`dup-top-${i}`} filename={logo} />
-              ))}
-            </div>
-          </div>
-
-          {/* linha de baixo */}
-          <div className="relative w-full overflow-hidden">
-            <div className="flex gap-8 whitespace-nowrap animate-scroll-right">
-              {desktopRow2.map((logo, i) => (
-                <BrandCard key={i} filename={logo} />
-              ))}
-
-              {/* duplicação pra scroll infinito */}
-              {desktopRow2.map((logo, i) => (
-                <BrandCard key={`dup-bottom-${i}`} filename={logo} />
-              ))}
-            </div>
-          </div>
+      <div className="rounded-2xl border border-[#e6e8ec] flex-1 flex flex-col overflow-hidden">
+        <div className="px-3 py-2 border-b border-[#e6e8ec] flex items-center gap-2">
+          <Inbox size={12} />
+          <span className="text-[11px] font-bold">Recent replies</span>
+          <span className="text-[9px] font-bold rounded-full px-1.5 bg-[#2f2b54] text-white">3</span>
         </div>
-
-        {/* ====== MOBILE (4 LINHAS) ====== */}
-        <div className="flex flex-col gap-6 sm:hidden">
-          {/* linha 1 */}
-          {mobileRow1.length > 0 && (
-            <div className="relative w-full overflow-hidden">
-              <div className="flex gap-4 whitespace-nowrap animate-scroll-left">
-                {mobileRow1.map((logo, i) => (
-                  <BrandCardSm key={i} filename={logo} />
-                ))}
-                {mobileRow1.map((logo, i) => (
-                  <BrandCardSm key={`dup-m1-${i}`} filename={logo} />
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* linha 2 */}
-          {mobileRow2.length > 0 && (
-            <div className="relative w-full overflow-hidden">
-              <div className="flex gap-4 whitespace-nowrap animate-scroll-right">
-                {mobileRow2.map((logo, i) => (
-                  <BrandCardSm key={i} filename={logo} />
-                ))}
-                {mobileRow2.map((logo, i) => (
-                  <BrandCardSm key={`dup-m2-${i}`} filename={logo} />
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* linha 3 */}
-          {mobileRow3.length > 0 && (
-            <div className="relative w-full overflow-hidden">
-              <div className="flex gap-4 whitespace-nowrap animate-scroll-left">
-                {mobileRow3.map((logo, i) => (
-                  <BrandCardSm key={i} filename={logo} />
-                ))}
-                {mobileRow3.map((logo, i) => (
-                  <BrandCardSm key={`dup-m3-${i}`} filename={logo} />
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* linha 4 */}
-          {mobileRow4.length > 0 && (
-            <div className="relative w-full overflow-hidden">
-              <div className="flex gap-4 whitespace-nowrap animate-scroll-right">
-                {mobileRow4.map((logo, i) => (
-                  <BrandCardSm key={i} filename={logo} />
-                ))}
-                {mobileRow4.map((logo, i) => (
-                  <BrandCardSm key={`dup-m4-${i}`} filename={logo} />
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <style>{`
-          @keyframes scroll-left {
-            0% { transform: translateX(0); }
-            100% { transform: translateX(-50%); }
-          }
-          @keyframes scroll-right {
-            0% { transform: translateX(-50%); }
-            100% { transform: translateX(0); }
-          }
-          .animate-scroll-left,
-          .animate-scroll-right {
-            display: flex;
-            width: max-content;
-            animation-timing-function: linear;
-            animation-iteration-count: infinite;
-          }
-          .animate-scroll-left {
-            animation-name: scroll-left;
-            animation-duration: 90s;
-          }
-          .animate-scroll-right {
-            animation-name: scroll-right;
-            animation-duration: 90s;
-          }
-
-          /* Em telas pequenas, acelera levemente pra deixar a leitura suave */
-          @media (max-width: 640px) {
-            .animate-scroll-left,
-            .animate-scroll-right {
-              animation-duration: 70s;
-            }
-          }
-        `}</style>
-      </div>
-
-      {/* HOW IT WORKS */}
-      <div id="how-it-works" className="max-w-6xl mx-auto px-10 py-24">
-        <h3 className="text-2xl sm:text-3xl font-bold text-center">
-          How it works
-        </h3>
-        <p className="text-center text-sm sm:text-base mt-2 text-[#615a8a]">
-          Find Brand Contacts Instantly
-        </p>
-
-        <div className="mt-12 grid md:grid-cols-3 gap-6">
+        <div className="divide-y divide-[#e6e8ec] overflow-hidden">
           {[
-            {
-              desc: "Find verified brand contacts instantly.Access thousands of updated PR and marketing emails, ready to connect with verified people who actually read your pitches.",
-              image: "/screenshots/Screenshot01.png",
-              alt: "Screenshot showing verified PR and marketing contacts",
-            },
-            {
-              desc: "Send perfect pitches with one click. Choose your saved template, select multiple verified contacts from the same brand, and send your pitch instantly — no copy-paste, no chaos.",
-            },
-            {
-              desc: "Automate your follow-ups effortlessly. Set it once and let WeCollably handle the timing — keeping your conversations alive while you focus on creating.",
-            },
-          ].map((step, i) => (
-            <div
-              key={i}
-              className="border rounded-3xl overflow-hidden bg-white shadow-sm"
-            >
-              <div className="p-6">
-                <div className="flex items-center gap-3 mb-2">
-                  <div className="h-8 w-8 grid place-items-center rounded-lg gradient-brand text-white text-sm font-bold">
-                    {i + 1}
-                  </div>
-                  <h4 className="font-semibold text-lg">Step {i + 1}</h4>
-                </div>
-                <p className="text-sm text-[#615a8a] leading-relaxed">
-                  {step.desc}
-                </p>
+            { brand: "Rhode Beauty",   img: "Logo_Rhode_Banner_Para_Blog_Tu_Maquillaje 5.21.00 PM.png", preview: "Love your vibe — sending you our PR list…", t: "2m" },
+            { brand: "Sol de Janeiro", img: "Sol_de_Janeiro_Logo.jpg",                                  preview: "Hi! Let's chat about a collab ✨",          t: "1h" },
+            { brand: "REVOLVE",        img: "revolve__cover.jpeg",                                      preview: "Forwarded to our PR team — stay tuned!",   t: "3h" },
+          ].map((r, i) => (
+            <div key={i} className="flex items-center gap-2 px-3 py-2">
+              <div className="h-7 w-7 rounded-full bg-gray-200 overflow-hidden shrink-0">
+                <img src={`/brands/${r.img}`} alt="" className="w-full h-full object-cover" loading="lazy" />
               </div>
-              {/*<img
-                src={step.image}
-                alt={step.alt}
-                className="w-full object-contain"
-              />*/}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold truncate">{r.brand}</span>
+                  <span className="text-[9px] text-[#98a2b3] shrink-0">{r.t}</span>
+                </div>
+                <div className="text-[10px] text-[#64748b] truncate">{r.preview}</div>
+              </div>
             </div>
           ))}
         </div>
       </div>
+    </div>
+  )
+}
 
-      {/* GALLERY */}
-      <div className="w-full bg-white py-24">
-        <div className="max-w-6xl mx-auto px-10 text-center">
-          <h3 className="text-2xl sm:text-3xl font-bold mb-3">
-            Explore your dashboard
-          </h3>
-          {/*
-          <p className="text-sm sm:text-base text-[#615a8a] max-w-2xl mx-auto">
-            Visualize your workspace
+// =====================================================================
+// FAQ accordion
+// =====================================================================
+function FAQItem({ q, a }: { q: string; a: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="rounded-2xl border border-[#efe7ff] bg-white overflow-hidden">
+      <button
+        onClick={() => setOpen((p) => !p)}
+        className="w-full flex items-center justify-between text-left px-5 py-4 hover:bg-[#faf7ff] transition"
+      >
+        <span className="text-sm font-bold text-[#2f2b54]">{q}</span>
+        <ChevronDown
+          size={16}
+          className={`text-[#6f6aa1] transition-transform duration-300 ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+      <div
+        className={`grid transition-all duration-300 ease-in-out ${
+          open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+        }`}
+      >
+        <div className="overflow-hidden">
+          <p className="px-5 pb-5 text-[13px] text-[#615a8a] leading-relaxed">{a}</p>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// =====================================================================
+// Page
+// =====================================================================
+export default function LandingPage() {
+  return (
+    <div className="w-full font-sans text-[#2f2b54] bg-[#fdfbff] overflow-x-hidden">
+      {/* ============== HEADER ============== */}
+      <header className="sticky top-0 z-50 backdrop-blur-xl bg-white/70 border-b border-white/40">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10 h-16 flex items-center justify-between">
+          <Link to="/" className="flex items-center gap-2">
+            <img src="/wecollably.svg" alt="" className="h-8 w-8" />
+            <span className="text-lg font-bold gradient-brand-text">WeCollably</span>
+          </Link>
+          <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-[#615a8a]">
+            <a href="#how" className="hover:text-[#2f2b54] transition">How it works</a>
+            <a href="#features" className="hover:text-[#2f2b54] transition">Features</a>
+            <a href="#pricing" className="hover:text-[#2f2b54] transition">Pricing</a>
+            <a href="#faq" className="hover:text-[#2f2b54] transition">FAQ</a>
+          </nav>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/login"
+              className="hidden sm:inline-flex text-sm font-semibold text-[#2f2b54] px-4 h-9 items-center rounded-full hover:bg-[#f0eaff] transition"
+            >
+              Login
+            </Link>
+            <Link
+              to="/register"
+              className="text-sm font-bold text-white px-4 h-9 inline-flex items-center gap-1.5 rounded-full gradient-brand hover:opacity-90 transition shadow-sm"
+            >
+              Start free <ArrowRight size={14} />
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      {/* ============== HERO ============== */}
+      <section className="relative pt-12 pb-20 lg:pt-20 lg:pb-32 overflow-hidden">
+        <GradientBlob className="bg-pink-300 w-[420px] h-[420px] -top-20 -left-20" />
+        <GradientBlob className="bg-violet-300 w-[480px] h-[480px] top-1/3 -right-32" />
+        <GradientBlob className="bg-amber-200 w-[300px] h-[300px] bottom-0 left-1/3" />
+
+        <div className="relative max-w-7xl mx-auto px-5 lg:px-10 grid lg:grid-cols-12 gap-12 items-center">
+          <Reveal className="lg:col-span-7" delay={0}>
+            <Pill className="bg-white/70 backdrop-blur border border-pink-200 text-[#bf2d99] mb-5">
+              <Sparkles size={12} /> Built for creators · Just launched
+            </Pill>
+            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] tracking-tight">
+              Land collabs with the brands{" "}
+              <span className="gradient-brand-text">you actually love.</span>
+            </h1>
+            <p className="mt-5 text-base sm:text-lg text-[#615a8a] max-w-2xl leading-relaxed">
+              The all-in-one outreach tool for fashion, beauty and lifestyle creators. Find verified PR contacts, send irresistible pitches in minutes, and let smart follow-ups land you on the lists you've been dreaming about.
+            </p>
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              <Link
+                to="/register"
+                className="inline-flex items-center gap-2 gradient-brand text-white px-6 h-12 rounded-full font-bold hover:opacity-90 transition shadow-lg shadow-fuchsia-500/20"
+              >
+                Start free — no card needed <ArrowRight size={16} />
+              </Link>
+              <a
+                href="#how"
+                className="inline-flex items-center gap-2 px-6 h-12 rounded-full font-bold text-[#2f2b54] bg-white/80 border border-[#e9e3ff] hover:bg-white transition"
+              >
+                See how it works
+              </a>
+            </div>
+            <div className="mt-8 flex items-center gap-5 text-xs text-[#615a8a]">
+              <div className="flex -space-x-2">
+                {["#fbcfe8", "#ddd6fe", "#fde68a", "#a7f3d0"].map((c, i) => (
+                  <div
+                    key={i}
+                    className="h-7 w-7 rounded-full border-2 border-white"
+                    style={{ background: c }}
+                  />
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <div className="flex gap-0.5">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <Star key={i} size={12} className="fill-amber-400 text-amber-400" />
+                  ))}
+                </div>
+                <span className="font-semibold text-[#2f2b54]">Loved by creators worldwide</span>
+              </div>
+            </div>
+          </Reveal>
+
+          <Reveal className="lg:col-span-5" delay={150}>
+            <HeroMockup />
+          </Reveal>
+        </div>
+      </section>
+
+      {/* ============== STATS STRIP ============== */}
+      <section className="relative">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <Reveal>
+            <div className="rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#5e51a8] text-white px-6 py-8 lg:px-10 lg:py-10 grid grid-cols-2 lg:grid-cols-4 gap-6 shadow-xl shadow-violet-500/10">
+              {[
+                { v: "10k+", l: "Verified contacts" },
+                { v: "500+", l: "Brands you'll love" },
+                { v: "5 min", l: "From signup to first pitch" },
+                { v: "3x",    l: "More replies vs. cold outreach" },
+              ].map((s, i) => (
+                <div key={i} className="text-center">
+                  <div className="text-3xl lg:text-4xl font-bold bg-gradient-to-br from-amber-200 to-pink-300 bg-clip-text text-transparent">
+                    {s.v}
+                  </div>
+                  <div className="text-xs lg:text-sm font-semibold text-white/70 mt-1">{s.l}</div>
+                </div>
+              ))}
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* ============== BRANDS MARQUEE ============== */}
+      <section className="py-16 lg:py-24">
+        <Reveal>
+          <p className="text-center text-xs font-bold tracking-widest text-[#98a2b3] uppercase mb-8">
+            Pitch the brands you already follow
           </p>
-          */}
+        </Reveal>
+        <div className="relative">
+          <div className="absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-[#fdfbff] to-transparent z-10" />
+          <div className="absolute inset-y-0 right-0 w-24 bg-gradient-to-l from-[#fdfbff] to-transparent z-10" />
+          <div className="overflow-hidden">
+            <div className="flex gap-5 whitespace-nowrap animate-scroll-left">
+              {[...BRAND_LOGOS, ...BRAND_LOGOS].map((logo, i) => (
+                <BrandLogo key={`m1-${i}`} filename={logo} />
+              ))}
+            </div>
+          </div>
+          <div className="overflow-hidden mt-5">
+            <div className="flex gap-5 whitespace-nowrap animate-scroll-right">
+              {[...BRAND_LOGOS, ...BRAND_LOGOS].map((logo, i) => (
+                <BrandLogo key={`m2-${i}`} filename={logo} />
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
 
-          <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-2 gap-6">
+      {/* ============== HOW IT WORKS ============== */}
+      <section id="how" className="relative py-20 lg:py-32">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <Reveal className="text-center max-w-2xl mx-auto">
+            <Pill className="bg-[#f0eaff] text-[#5e51a8] mb-4">
+              <Zap size={12} /> How it works
+            </Pill>
+            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
+              Land your first collab in <span className="gradient-brand-text">three steps</span>
+            </h2>
+            <p className="mt-4 text-[#615a8a] text-base">
+              No more digging on Instagram for the right email. No more "let me follow up next week" guilt. Just clean, modern outreach.
+            </p>
+          </Reveal>
+
+          <div className="mt-16 flex flex-col gap-20 lg:gap-28">
             {[
               {
-                image: "/screenshots/Screenshot01.png",
-                alt: "Dashboard showing brand replies overview",
+                step: "01",
+                title: "Discover verified brand contacts",
+                desc: "Browse hundreds of brands you already follow — fashion, beauty, lifestyle. Every PR and marketing email is verified, updated and routes to a real human.",
+                pill: "Verified weekly",
+                tint: "from-pink-200 to-rose-300",
+                label: "brands",
+                Mockup: BrandsMockup,
               },
               {
-                image: "/screenshots/Screenshot02.png",
-                alt: "Dashboard showing scheduled follow-ups",
+                step: "02",
+                title: "Send polished pitches in minutes",
+                desc: "Save your favorite templates, drop in the brand's verified contacts, and send. Multi-send to several contacts inside the same brand — no copy-paste chaos.",
+                pill: "5-minute pitch",
+                tint: "from-amber-200 to-orange-300",
+                label: "templates",
+                Mockup: TemplatesMockup,
               },
               {
-                image: "/screenshots/Screenshot03.png",
-                alt: "Dashboard showing conversation list",
+                step: "03",
+                title: "Let smart follow-ups close the loop",
+                desc: "Set your cadence once. WeCollably keeps the conversation warm while you focus on the content. When a brand replies, follow-ups stop automatically.",
+                pill: "Hands-off",
+                tint: "from-violet-200 to-fuchsia-300",
+                label: "inbox",
+                Mockup: InboxMockup,
               },
-              {
-                image: "/screenshots/Screenshot04.png",
-                alt: "Dashboard analytics section",
-              },
-            ].map((item, i) => (
-              <div
-                key={i}
-                className="rounded-3xl overflow-hidden border border-[#e9e3ff]"
-              >
-                <img
-                  src={item.image}
-                  alt={item.alt}
-                  className="w-full aspect-video object-cover object-center"
-                />
-              </div>
+            ].map((s, i) => (
+              <Reveal key={s.step} delay={i * 80}>
+                <div
+                  className={`grid lg:grid-cols-12 gap-8 lg:gap-14 items-center ${
+                    i % 2 === 1 ? "lg:[direction:rtl]" : ""
+                  }`}
+                >
+                  <div className="lg:col-span-5 [direction:ltr]">
+                    <div className="flex items-center gap-3 mb-4">
+                      <div className="text-5xl font-bold gradient-brand-text leading-none">{s.step}</div>
+                      <Pill className={`bg-gradient-to-br ${s.tint} text-[#2f2b54]`}>
+                        <Sparkles size={11} /> {s.pill}
+                      </Pill>
+                    </div>
+                    <h3 className="text-2xl lg:text-3xl font-bold leading-tight">{s.title}</h3>
+                    <p className="mt-3 text-[#615a8a] leading-relaxed">{s.desc}</p>
+                  </div>
+                  <div className="lg:col-span-7 [direction:ltr]">
+                    <MockupShell label={s.label}>
+                      <s.Mockup />
+                    </MockupShell>
+                  </div>
+                </div>
+              </Reveal>
             ))}
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* WHY WECOLLAB */}
-      <div className="max-w-6xl mx-auto px-10 py-24">
-        <h3 className="text-2xl sm:text-3xl font-bold text-center">
-          Why creators love WeCollably
-        </h3>
-        <p className="text-center text-sm sm:text-base mt-2 text-[#615a8a]">
-          We make outreach easy, smart, and human.
-        </p>
+      {/* ============== FEATURES GRID ============== */}
+      <section id="features" className="relative py-20 lg:py-32 bg-white">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <Reveal className="text-center max-w-2xl mx-auto">
+            <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-4">
+              <Heart size={12} /> Features you'll love
+            </Pill>
+            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
+              Everything you need to <span className="gradient-brand-text">go pro</span>
+            </h2>
+            <p className="mt-4 text-[#615a8a]">
+              Built with creators in mind — beautiful, fast, and finally something that respects your time.
+            </p>
+          </Reveal>
 
-        <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {[
-            {
-              title: "Verified contacts",
-              desc: "Every brand contact is verified and updated regularly — so your emails reach real people, not empty inboxes.If a contact ever stops working, just reach out — we’ll help you find a new verified one.",
-            },
-            {
-              title: "Auto follow-ups",
-              desc: "Keep your connections alive without lifting a finger. WeCollably sends follow-ups automatically while you focus on creating.",
-            },
-            {
-              title: "Pro templates",
-              desc: "What used to take you over an hour now takes less than 5 minutes. Create your templates once, select multiple verified contacts from the same brand, and send your pitch to all of them in one go.",
-            },
-          ].map(({ title, desc }) => (
-            <div
-              key={title}
-              className="border rounded-3xl p-6 bg-white text-left shadow-sm"
-            >
-              <svg
-                className="h-8 w-8 text-[#5e51a8] mb-3"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <path d="M9 12l2 2 4-4" />
-              </svg>
-              <h4 className="font-semibold mb-1">{title}</h4>
-              <p className="text-sm text-[#615a8a] leading-relaxed">{desc}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {false && (
-        <>
-          {/* TESTIMONIALS */}
-          <div className="w-full overflow-hidden py-24 bg-white">
-            <h3 className="text-2xl sm:text-3xl font-bold text-center mb-10">
-              What creators say
-            </h3>
-
-            {/* DESKTOP / TABLET */}
-            <div className="relative w-full hidden sm:block">
-              <div className="flex gap-6 animate-scroll-slower">
-                {[...Array(12)].map((_, i) => (
-                  <div
-                    key={i}
-                    className="min-w-[280px] sm:min-w-[320px] max-w-[320px] border rounded-3xl p-6 bg-[#faf7ff] shadow-sm"
-                  >
-                    <p className="text-sm sm:text-base leading-relaxed">
-                      “Before WeCollab, I’d send pitches and never know if anyone
-                      saw them. Now I track opens and keep conversations alive with
-                      the brands I love.”
-                    </p>
-                    <div className="mt-3 text-xs text-[#615a8a]">
-                      — Creator {i + 1}
-                    </div>
+          <div className="mt-14 grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {[
+              { icon: ShieldCheck, title: "Verified contacts",  desc: "Every PR & marketing email is verified and refreshed. Reach real people — not bounces.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-500" },
+              { icon: Layers,      title: "Reusable templates", desc: "Save your best pitches and ship them in seconds. Edit on the fly, never re-write.", tint: "from-violet-100 to-fuchsia-100", iconBg: "bg-violet-500" },
+              { icon: Send,        title: "Multi-send",         desc: "Pick several contacts inside the same brand and send to all in one go. No spam — just smart.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
+              { icon: Repeat,      title: "Auto follow-ups",    desc: "Set your cadence; we keep the thread warm. Brand replies? We stop automatically.", tint: "from-pink-100 to-rose-100", iconBg: "bg-pink-500" },
+              { icon: Inbox,       title: "All-in-one inbox",   desc: "Every reply, every thread, organized — no more scrolling through 200 Gmail tabs.", tint: "from-sky-100 to-blue-100", iconBg: "bg-sky-500" },
+              { icon: Sparkles,    title: "Daily brand match",  desc: "We surface a brand you should pitch today, picked for your niche.", tint: "from-yellow-100 to-amber-100", iconBg: "bg-amber-500" },
+            ].map((f, i) => (
+              <Reveal key={f.title} delay={i * 60}>
+                <div className="group relative rounded-3xl border border-[#efe7ff] bg-white p-6 hover:shadow-xl hover:shadow-fuchsia-500/5 hover:-translate-y-1 transition-all duration-300 overflow-hidden">
+                  <div className={`absolute -top-10 -right-10 w-32 h-32 rounded-full bg-gradient-to-br ${f.tint} opacity-60 blur-2xl group-hover:opacity-100 transition`} />
+                  <div className={`relative h-11 w-11 rounded-2xl ${f.iconBg} text-white flex items-center justify-center shadow-lg`}>
+                    <f.icon size={20} />
                   </div>
-                ))}
-              </div>
-            </div>
-
-            {/* MOBILE */}
-            <div className="relative w-full flex flex-col gap-6 sm:hidden">
-              {/* Linha 1 → esquerda */}
-              <div className="flex gap-4 animate-scroll-left">
-                {[...Array(6)].map((_, i) => (
-                  <div
-                    key={`row1-${i}`}
-                    className="min-w-[250px] max-w-[280px] border rounded-3xl p-5 bg-[#faf7ff] shadow-sm"
-                  >
-                    <p className="text-sm leading-relaxed">
-                      “Before WeCollab, I’d send pitches and never know if anyone
-                      saw them.”
-                    </p>
-                    <div className="mt-3 text-xs text-[#615a8a]">
-                      — Creator {i + 1}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Linha 2 → direita */}
-              <div className="flex gap-4 animate-scroll-right">
-                {[...Array(6)].map((_, i) => (
-                  <div
-                    key={`row2-${i}`}
-                    className="min-w-[250px] max-w-[280px] border rounded-3xl p-5 bg-[#faf7ff] shadow-sm"
-                  >
-                    <p className="text-sm leading-relaxed">
-                      “Now I track opens and keep conversations alive with the
-                      brands I love.”
-                    </p>
-                    <div className="mt-3 text-xs text-[#615a8a]">
-                      — Creator {i + 7}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <style>{`
-              @keyframes scroll-left {
-                0% { transform: translateX(0); }
-                100% { transform: translateX(-50%); }
-              }
-              @keyframes scroll-right {
-                0% { transform: translateX(-50%); }
-                100% { transform: translateX(0); }
-              }
-              .animate-scroll-slower {
-                display: flex;
-                width: max-content;
-                animation: scroll-left 120s linear infinite;
-              }
-              .animate-scroll-left {
-                display: flex;
-                width: max-content;
-                animation: scroll-left 100s linear infinite;
-              }
-              .animate-scroll-right {
-                display: flex;
-                width: max-content;
-                animation: scroll-right 100s linear infinite;
-              }
-            `}</style>
+                  <h3 className="relative mt-4 text-lg font-bold">{f.title}</h3>
+                  <p className="relative mt-1.5 text-sm text-[#615a8a] leading-relaxed">{f.desc}</p>
+                </div>
+              </Reveal>
+            ))}
           </div>
-        </>
-      )}
-
-      {/* CTA FINAL */}
-      <div className="w-full py-24 text-center gradient-brand px-6 lg:px-0">
-        <h3 className="text-3xl font-bold text-white">Ready to start?</h3>
-        <p className="mt-2 text-sm sm:text-base text-white/90 max-w-md mx-auto">
-          Create your free account, send your first pitch, and feel the
-          difference.
-        </p>
-        <Link
-          to="/register"
-          className="mt-6 inline-block bg-white text-[#2f2b54] px-8 py-3 rounded-xl font-semibold hover:opacity-90 transition"
-        >
-          Create free account
-        </Link>
-      </div>
-
-      {/* FOOTER */}
-      <footer className="flex flex-col sm:flex-row items-center justify-between max-w-6xl mx-auto px-10 py-10 text-sm text-[#615a8a]">
-        <div className="text-center sm:text-left">
-          © 2025 WeCollab ·{" "}
-          <a href="/privacy" className="hover:underline">
-            Privacy
-          </a>{" "}
-          ·{" "}
-          <a href="/terms" className="hover:underline">
-            Terms
-          </a>
         </div>
+      </section>
 
-        {/* ÍCONES SOCIAIS */}
-        <div className="flex gap-4 mt-4 sm:mt-0">
-          {/* Instagram */}
-          <a
-            href="https://www.instagram.com/wecollably/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="p-2 rounded-full gradient-brand text-white hover:opacity-90 transition"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-4 w-4"
+      {/* ============== SCREENSHOTS / GALLERY ============== */}
+      <section className="py-20 lg:py-32">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <Reveal className="text-center max-w-2xl mx-auto">
+            <Pill className="bg-[#f0eaff] text-[#5e51a8] mb-4">
+              <Inbox size={12} /> Inside the app
+            </Pill>
+            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
+              Your dashboard, your <span className="gradient-brand-text">creator era</span>
+            </h2>
+            <p className="mt-4 text-[#615a8a]">
+              Clean, fast, designed for people who care about how things look.
+            </p>
+          </Reveal>
+
+          <div className="mt-14 grid lg:grid-cols-2 gap-6">
+            {[
+              { label: "Home",      Mockup: HomeMockup },
+              { label: "Inbox",     Mockup: InboxMockup },
+              { label: "Brands",    Mockup: BrandsMockup },
+              { label: "Templates", Mockup: TemplatesMockup },
+            ].map((s, i) => (
+              <Reveal key={s.label} delay={i * 60}>
+                <MockupShell label={s.label.toLowerCase()}>
+                  <s.Mockup />
+                </MockupShell>
+              </Reveal>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ============== PRICING ============== */}
+      <section id="pricing" className="py-20 lg:py-32 bg-white">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <Reveal className="text-center max-w-2xl mx-auto">
+            <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-4">
+              <Crown size={12} /> Pricing
+            </Pill>
+            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
+              Start free. Upgrade when <span className="gradient-brand-text">the brands roll in.</span>
+            </h2>
+            <p className="mt-4 text-[#615a8a]">
+              No credit card required. Cancel anytime.
+            </p>
+          </Reveal>
+
+          <div className="mt-14 grid md:grid-cols-2 gap-6 max-w-4xl mx-auto">
+            {/* FREE */}
+            <Reveal>
+              <div className="h-full rounded-3xl border border-[#efe7ff] bg-white p-7 flex flex-col">
+                <div className="text-xs font-bold tracking-widest uppercase text-[#98a2b3]">Free</div>
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-5xl font-bold">$0</span>
+                  <span className="text-sm font-semibold text-[#98a2b3]">/ forever</span>
+                </div>
+                <p className="mt-2 text-sm text-[#615a8a]">Perfect to try it out and land your first replies.</p>
+                <ul className="mt-6 flex flex-col gap-3 text-sm">
+                  {[
+                    "15 emails / month",
+                    "2 reusable templates",
+                    "Verified brand directory",
+                    "All-in-one inbox",
+                  ].map((f) => (
+                    <li key={f} className="flex items-start gap-2.5">
+                      <span className="h-5 w-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                        <Check size={12} strokeWidth={3} />
+                      </span>
+                      <span className="text-[#2f2b54]">{f}</span>
+                    </li>
+                  ))}
+                </ul>
+                <Link
+                  to="/register"
+                  className="mt-auto pt-7 inline-flex items-center justify-center gap-2 h-12 rounded-full bg-[#f0eaff] text-[#2f2b54] font-bold hover:bg-[#e6dcff] transition"
+                >
+                  Get started free
+                </Link>
+              </div>
+            </Reveal>
+
+            {/* PRO */}
+            <Reveal delay={120}>
+              <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#bf2d99] p-7 text-white overflow-hidden flex flex-col shadow-2xl shadow-fuchsia-500/20">
+                <div className="absolute top-4 right-4">
+                  <Pill className="bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54]">
+                    <Crown size={11} /> Most popular
+                  </Pill>
+                </div>
+                <div className="text-xs font-bold tracking-widest uppercase text-white/70">Pro</div>
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-5xl font-bold">$19</span>
+                  <span className="text-sm font-semibold text-white/70">/ month</span>
+                </div>
+                <p className="mt-2 text-sm text-white/80">Everything you need to land collabs on autopilot.</p>
+                <ul className="mt-6 flex flex-col gap-3 text-sm">
+                  {[
+                    "400 emails / month",
+                    "5 reusable templates",
+                    "Automatic follow-ups",
+                    "Multi-send to several contacts",
+                    "Daily brand match",
+                    "Priority support",
+                  ].map((f) => (
+                    <li key={f} className="flex items-start gap-2.5">
+                      <span className="h-5 w-5 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0">
+                        <Check size={12} strokeWidth={3} />
+                      </span>
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+                <Link
+                  to="/register"
+                  className="mt-auto pt-7 inline-flex items-center justify-center gap-2 h-12 rounded-full bg-white text-[#2f2b54] font-bold hover:opacity-90 transition"
+                >
+                  Start your Pro journey <ArrowRight size={16} />
+                </Link>
+              </div>
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      {/* ============== TESTIMONIALS ============== */}
+      <section className="py-20 lg:py-32">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <Reveal className="text-center max-w-2xl mx-auto">
+            <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-4">
+              <Users size={12} /> Loved by creators
+            </Pill>
+            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
+              Real creators, <span className="gradient-brand-text">real wins</span>
+            </h2>
+          </Reveal>
+
+          <div className="mt-14 grid md:grid-cols-3 gap-5">
+            {[
+              {
+                name: "Camila R.",
+                niche: "Beauty · 84k",
+                quote: "I landed 3 PR list spots in my first month. Rare Beauty replied in 4 days. Game changer for someone who hates writing emails.",
+                color: "from-pink-400 to-rose-500",
+              },
+              {
+                name: "Sofia M.",
+                niche: "Fashion · 32k",
+                quote: "The follow-up automation is unreal. I used to forget. Now I get replies weeks after my first pitch — feels like cheating.",
+                color: "from-violet-400 to-fuchsia-500",
+              },
+              {
+                name: "Léa B.",
+                niche: "Lifestyle · 110k",
+                quote: "Everything's in one place. No more 47 Gmail tabs. The templates alone saved me 6 hours a week.",
+                color: "from-amber-400 to-orange-500",
+              },
+            ].map((t, i) => (
+              <Reveal key={t.name} delay={i * 80}>
+                <div className="h-full rounded-3xl border border-[#efe7ff] bg-white p-6 hover:-translate-y-1 transition duration-300 hover:shadow-xl hover:shadow-fuchsia-500/5">
+                  <div className="flex gap-0.5 mb-3">
+                    {Array.from({ length: 5 }).map((_, i) => (
+                      <Star key={i} size={14} className="fill-amber-400 text-amber-400" />
+                    ))}
+                  </div>
+                  <p className="text-[#2f2b54] leading-relaxed text-[15px]">"{t.quote}"</p>
+                  <div className="mt-5 flex items-center gap-3">
+                    <div className={`h-10 w-10 rounded-full bg-gradient-to-br ${t.color} text-white flex items-center justify-center font-bold`}>
+                      {t.name.charAt(0)}
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-[#2f2b54]">{t.name}</div>
+                      <div className="text-xs text-[#98a2b3]">{t.niche}</div>
+                    </div>
+                  </div>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ============== FAQ ============== */}
+      <section id="faq" className="py-20 lg:py-32 bg-white">
+        <div className="max-w-3xl mx-auto px-5 lg:px-10">
+          <Reveal className="text-center mb-12">
+            <Pill className="bg-[#f0eaff] text-[#5e51a8] mb-4">
+              <Mail size={12} /> Questions, answered
+            </Pill>
+            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
+              Things creators <span className="gradient-brand-text">always ask</span>
+            </h2>
+          </Reveal>
+
+          <Reveal>
+            <div className="flex flex-col gap-3">
+              {[
+                {
+                  q: "Do I need a big audience to start?",
+                  a: "No. Brands work with creators of all sizes — what matters is the quality of your pitch and the alignment with their brand. WeCollably gives you the tools to look polished from day one.",
+                },
+                {
+                  q: "Are the contacts really verified?",
+                  a: "Yes. Every PR and marketing email in our directory is verified and refreshed regularly. If one ever stops working, just message us — we'll find you a fresh one.",
+                },
+                {
+                  q: "How does sending work? Do emails come from my address?",
+                  a: "You get your own creator email at @wecollably.com — brands see a clean, professional sender. Replies route straight back into your WeCollably inbox.",
+                },
+                {
+                  q: "Can I cancel my Pro plan anytime?",
+                  a: "Of course. Cancel in one click from your billing settings. Your account stays active until the end of the period — no questions, no awkward retention emails.",
+                },
+                {
+                  q: "Will I look spammy with follow-ups?",
+                  a: "Never. Limits are baked in: max 3 follow-ups per contact, minimum 3 days between sends, and follow-ups stop the second a brand replies. Smart, not pushy.",
+                },
+              ].map((f) => (
+                <FAQItem key={f.q} q={f.q} a={f.a} />
+              ))}
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* ============== FINAL CTA ============== */}
+      <section className="relative py-20 lg:py-28 overflow-hidden">
+        <GradientBlob className="bg-pink-300 w-[420px] h-[420px] -top-32 left-1/4" />
+        <GradientBlob className="bg-violet-300 w-[420px] h-[420px] bottom-0 right-1/4" />
+
+        <Reveal className="relative max-w-4xl mx-auto px-5 lg:px-10">
+          <div className="relative rounded-[36px] overflow-hidden p-10 lg:p-16 text-center text-white gradient-brand shadow-2xl shadow-fuchsia-500/20">
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.25),transparent_60%)]" />
+            <div className="relative">
+              <Pill className="bg-white/15 backdrop-blur text-white mb-5 border border-white/20">
+                <Sparkles size={12} /> Your creator era starts here
+              </Pill>
+              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
+                Ready to land the collab?
+              </h2>
+              <p className="mt-4 text-white/85 max-w-xl mx-auto">
+                Create your free account, write your first pitch in 5 minutes, and watch the replies roll in.
+              </p>
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+                <Link
+                  to="/register"
+                  className="inline-flex items-center gap-2 bg-white text-[#2f2b54] px-7 h-12 rounded-full font-bold hover:opacity-90 transition shadow-xl"
+                >
+                  Create free account <ArrowRight size={16} />
+                </Link>
+                <Link
+                  to="/login"
+                  className="inline-flex items-center gap-2 border border-white/40 text-white px-7 h-12 rounded-full font-bold hover:bg-white/10 transition"
+                >
+                  I already have one
+                </Link>
+              </div>
+            </div>
+          </div>
+        </Reveal>
+      </section>
+
+      {/* ============== FOOTER ============== */}
+      <footer className="border-t border-[#efe7ff] bg-white">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10 py-10 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <img src="/wecollably.svg" alt="" className="h-6 w-6" />
+            <span className="text-sm font-bold gradient-brand-text">WeCollably</span>
+            <span className="text-xs text-[#98a2b3] ml-2">© {new Date().getFullYear()}</span>
+          </div>
+          <div className="flex items-center gap-5 text-xs font-semibold text-[#615a8a]">
+            <Link to="/privacy" className="hover:text-[#2f2b54] transition">Privacy</Link>
+            <Link to="/terms"   className="hover:text-[#2f2b54] transition">Terms</Link>
+            <a
+              href="https://www.instagram.com/wecollably/"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Instagram"
+              className="h-8 w-8 rounded-full gradient-brand text-white inline-flex items-center justify-center hover:opacity-90 transition"
             >
-              <rect x="3" y="3" width="18" height="18" rx="5" />
-              <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-              <circle
-                cx="17.5"
-                cy="6.5"
-                r="1"
-                fill="currentColor"
-                stroke="none"
-              />
-            </svg>
-          </a>
-
-          {/* TikTok */}
-          {/*
-          <a
-            href="https://tiktok.com/@seuPerfil"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="p-2 rounded-full gradient-brand text-white hover:opacity-90 transition"
-          >
-            <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4">
-              <path d="M21 8.5a7.5 7.5 0 0 1-5.2-2.1V16a6 6 0 1 1-6-6 6.5 6.5 0 0 0 .8 0v3a3 3 0 1 0 3 3V2h3a4.5 4.5 0 0 0 4.4 4.1V8.5z" />
-            </svg>
-          </a>
-          */}
+              <Instagram size={14} />
+            </a>
+          </div>
         </div>
       </footer>
-    </section>
-  );
+
+      {/* ============== KEYFRAMES ============== */}
+      <style>{`
+        @keyframes scroll-left {
+          0%   { transform: translateX(0); }
+          100% { transform: translateX(-50%); }
+        }
+        @keyframes scroll-right {
+          0%   { transform: translateX(-50%); }
+          100% { transform: translateX(0); }
+        }
+        .animate-scroll-left  { display: flex; width: max-content; animation: scroll-left 60s linear infinite; }
+        .animate-scroll-right { display: flex; width: max-content; animation: scroll-right 60s linear infinite; }
+
+        @keyframes floatY {
+          0%, 100% { transform: translateY(0); }
+          50%      { transform: translateY(-12px); }
+        }
+        .animate-floatY { animation: floatY 6s ease-in-out infinite; }
+
+        @keyframes cardSwap {
+          0%   { opacity: 0; transform: scale(0.995); }
+          100% { opacity: 1; transform: scale(1);     }
+        }
+        .animate-cardSwap {
+          animation: cardSwap 1200ms ease-in-out both;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .animate-scroll-left, .animate-scroll-right, .animate-floatY, .animate-cardSwap {
+            animation: none !important;
+          }
+        }
+      `}</style>
+    </div>
+  )
 }
