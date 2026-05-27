@@ -129,39 +129,54 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     } catch { /* ignore */ }
   }
 
-  // ===== Tier 4: Smart match — local-part é username → user → CRIA nova conversa =====
-  // Regra: se não casou via In-Reply-To (ou seja, não é continuação de uma thread),
-  // tratamos como uma nova conversa (mesmo que já exista uma com aquela brand).
-  // Cada thread de email = um chat independente.
+  // ===== Tier 4: local-part é username → CRIA nova conversa =====
+  // Regra: cada email recebido = um chat novo (a menos que seja reply de uma thread).
+  // Se a brand não existir no DB ainda, auto-cria pra que o email apareça no inbox.
   if (!conv && fromAddr) {
     const user = await User.findOne({ username: localPart }).select({ _id: 1 }).lean() as any
     if (user) {
-      // Acha a brand pelo email no emailList (qualquer entry casa)
-      const brand = await Brand.findOne({
+      // Tenta achar brand existente pelo email
+      let brand = await Brand.findOne({
         "emailList.email": fromAddr,
       }).select({ _id: 1, name: 1 }).lean() as any
-      if (brand) {
-        const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim() || "wecollably.com"
-        const newConvId = new mongoose.Types.ObjectId()
-        const newReplyAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
-        conv = await Conversation.create({
-          _id:           newConvId,
-          userId:        user._id,
-          brandId:       brand._id,
-          brandEmail:    fromAddr,
-          replyAddress:  newReplyAddress,
-          subject:       payload.Subject || "(no subject)",
-          lastMessageAt: new Date(),
-          // status "replied" = aguardando ação do creator (brand iniciou)
-          status:        "replied",
-          unreadCount:   0, // será incrementado no fluxo abaixo
-          followupIndex: 0,
-          followupMax:   0,           // sem follow-up auto pra threads que NÓS não iniciamos
-          followupDelayDays: 7,
-          nextFollowupAt: null,
-        }) as any
-        routingTier = "new-thread"
+
+      // Se não existe, auto-cria com nome derivado do sender
+      if (!brand) {
+        const fromName = (payload.FromFull?.Name || payload.FromName || "").trim()
+        const domain = fromAddr.split("@")[1] || ""
+        // Nome de display: prioridade -- FromName > domain capitalizado > "Unknown sender"
+        const inferredName = fromName
+          || (domain ? domain.split(".")[0].replace(/^\w/, c => c.toUpperCase()) : "Unknown sender")
+        const created = await Brand.create({
+          name:        inferredName,
+          description: `Auto-added from inbound email (${fromAddr})`,
+          tags:        ["inbound", "auto-added"],
+          emailList:   [{ email: fromAddr, firstname: fromName || undefined, pro: false }],
+        })
+        brand = { _id: created._id, name: created.name }
+        console.log(`[inboundReply] auto-created brand "${inferredName}" for sender ${fromAddr}`)
       }
+
+      const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim() || "wecollably.com"
+      const newConvId = new mongoose.Types.ObjectId()
+      const newReplyAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
+      conv = await Conversation.create({
+        _id:           newConvId,
+        userId:        user._id,
+        brandId:       brand._id,
+        brandEmail:    fromAddr,
+        replyAddress:  newReplyAddress,
+        subject:       payload.Subject || "(no subject)",
+        lastMessageAt: new Date(),
+        // status "replied" = aguardando ação do creator (brand iniciou)
+        status:        "replied",
+        unreadCount:   0, // será incrementado no fluxo abaixo
+        followupIndex: 0,
+        followupMax:   0,           // sem follow-up auto pra threads que NÓS não iniciamos
+        followupDelayDays: 7,
+        nextFollowupAt: null,
+      }) as any
+      routingTier = "new-thread"
     }
   }
 
