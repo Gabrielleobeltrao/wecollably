@@ -130,32 +130,15 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   }
 
   // ===== Tier 4: local-part é username → CRIA nova conversa =====
-  // Regra: cada email recebido = um chat novo (a menos que seja reply de uma thread).
-  // Se a brand não existir no DB ainda, auto-cria pra que o email apareça no inbox.
+  // Regra: cada email recebido = um chat novo (a menos que seja reply via header).
+  // Sender desconhecido: brandId fica null, display vira o próprio email do sender.
   if (!conv && fromAddr) {
     const user = await User.findOne({ username: localPart }).select({ _id: 1 }).lean() as any
     if (user) {
-      // Tenta achar brand existente pelo email
-      let brand = await Brand.findOne({
+      // Tenta achar brand existente pelo email (não cria nova se não achar)
+      const brand = await Brand.findOne({
         "emailList.email": fromAddr,
       }).select({ _id: 1, name: 1 }).lean() as any
-
-      // Se não existe, auto-cria com nome derivado do sender
-      if (!brand) {
-        const fromName = (payload.FromFull?.Name || payload.FromName || "").trim()
-        const domain = fromAddr.split("@")[1] || ""
-        // Nome de display: prioridade -- FromName > domain capitalizado > "Unknown sender"
-        const inferredName = fromName
-          || (domain ? domain.split(".")[0].replace(/^\w/, c => c.toUpperCase()) : "Unknown sender")
-        const created = await Brand.create({
-          name:        inferredName,
-          description: `Auto-added from inbound email (${fromAddr})`,
-          tags:        ["inbound", "auto-added"],
-          emailList:   [{ email: fromAddr, firstname: fromName || undefined, pro: false }],
-        })
-        brand = { _id: created._id, name: created.name }
-        console.log(`[inboundReply] auto-created brand "${inferredName}" for sender ${fromAddr}`)
-      }
 
       const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim() || "wecollably.com"
       const newConvId = new mongoose.Types.ObjectId()
@@ -163,20 +146,19 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       conv = await Conversation.create({
         _id:           newConvId,
         userId:        user._id,
-        brandId:       brand._id,
+        brandId:       brand?._id || null,   // null = sender desconhecido (mostra email no UI)
         brandEmail:    fromAddr,
         replyAddress:  newReplyAddress,
         subject:       payload.Subject || "(no subject)",
         lastMessageAt: new Date(),
-        // status "replied" = aguardando ação do creator (brand iniciou)
         status:        "replied",
-        unreadCount:   0, // será incrementado no fluxo abaixo
+        unreadCount:   0,
         followupIndex: 0,
-        followupMax:   0,           // sem follow-up auto pra threads que NÓS não iniciamos
+        followupMax:   0,
         followupDelayDays: 7,
         nextFollowupAt: null,
       }) as any
-      routingTier = "new-thread"
+      routingTier = brand ? "new-thread-known-brand" : "new-thread-unknown-sender"
     }
   }
 

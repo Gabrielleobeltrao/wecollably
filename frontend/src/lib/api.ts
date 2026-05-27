@@ -918,7 +918,7 @@ export async function sendBrandSuggestion(payload: {
 // ===================================================
 export type ConversationListItem = {
   id: string
-  brandId: string
+  brandId: string | null
   brandName: string
   brandImageUrl: string | null
   subject: string
@@ -934,7 +934,7 @@ export type ConversationListItem = {
 
 export type ConversationDetail = {
   id: string
-  brandId: string
+  brandId: string | null
   brandName: string
   brandImageUrl: string | null
   brandTags: string[]

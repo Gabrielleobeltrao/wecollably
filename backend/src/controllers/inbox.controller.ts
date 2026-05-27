@@ -36,11 +36,11 @@ export async function listConversationsHandler(req: Request, res: Response) {
     .limit(limit)
     .lean()
 
-  // Fetch brands em batch (sem expor brand.email — só nome + imagem)
-  const brandIds = Array.from(new Set(convs.map(c => String(c.brandId))))
-  const brands = await Brand.find({ _id: { $in: brandIds } })
-    .select({ name: 1, imageData: 1 })
-    .lean()
+  // Fetch brands em batch — pula convs sem brandId (inbound de sender desconhecido)
+  const brandIds = Array.from(new Set(convs.map(c => c.brandId ? String(c.brandId) : null).filter(Boolean)))
+  const brands = brandIds.length > 0
+    ? await Brand.find({ _id: { $in: brandIds } }).select({ name: 1, imageData: 1 }).lean()
+    : []
   const brandMap = new Map(brands.map(b => [String(b._id), b]))
 
   // Fetch last message preview por conversa (em paralelo)
@@ -59,8 +59,8 @@ export async function listConversationsHandler(req: Request, res: Response) {
     return {
       id:             String(c._id),
       brandId:        String(c.brandId),
-      brandName:      brand?.name || "Unknown brand",
-      brandImageUrl:  brandImageUrl(String(c.brandId), !!brand?.imageData),
+      brandName:      brand?.name || c.brandEmail || "Unknown sender",
+      brandImageUrl:  c.brandId ? brandImageUrl(String(c.brandId), !!brand?.imageData) : null,
       subject:        c.subject,
       status:         c.status,
       unreadCount:    c.unreadCount,
@@ -98,9 +98,9 @@ export async function getConversationHandler(req: Request, res: Response) {
   const conv = await Conversation.findOne({ _id: convId, userId }).lean()
   if (!conv) return res.status(404).json({ error: "not_found" })
 
-  const brand = await Brand.findById(conv.brandId)
-    .select({ name: 1, imageData: 1, tags: 1 })
-    .lean() as any
+  const brand = conv.brandId
+    ? await Brand.findById(conv.brandId).select({ name: 1, imageData: 1, tags: 1 }).lean() as any
+    : null
 
   const messages = await Message.find({ conversationId: conv._id })
     .sort({ createdAt: 1 })
@@ -136,8 +136,8 @@ export async function getConversationHandler(req: Request, res: Response) {
     conversation: {
       id:                String(conv._id),
       brandId:           String(conv.brandId),
-      brandName:         brand?.name || "Unknown brand",
-      brandImageUrl:     brandImageUrl(String(conv.brandId), !!brand?.imageData),
+      brandName:         brand?.name || conv.brandEmail || "Unknown sender",
+      brandImageUrl:     conv.brandId ? brandImageUrl(String(conv.brandId), !!brand?.imageData) : null,
       brandTags:         brand?.tags || [],
       brandEmail:        conv.brandEmail || null,
       subject:           conv.subject,

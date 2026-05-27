@@ -3,7 +3,9 @@ import { Schema, model, InferSchemaType, Types } from "mongoose"
 const ConversationSchema = new Schema(
   {
     userId:  { type: Schema.Types.ObjectId, ref: "User",  required: true },
-    brandId: { type: Schema.Types.ObjectId, ref: "Brand", required: true },
+    // brandId é opcional: emails inbound de senders desconhecidos criam conv sem brand.
+    // Nesses casos brandEmail é usado como display name no UI.
+    brandId: { type: Schema.Types.ObjectId, ref: "Brand", default: null },
 
     // Email real da marca (protegido server-side; nunca exposto ao frontend).
     brandEmail: { type: String, required: true, lowercase: true, trim: true },
