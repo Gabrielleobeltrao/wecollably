@@ -7,6 +7,7 @@ import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { getStripeRevenue } from "../services/stripeRevenue.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
+import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
 
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -552,6 +553,7 @@ export async function getUserDetail(req: Request, res: Response) {
       user: {
         id:            String(user._id),
         email:         user.email,
+        username:      user.username || "",
         name:          user.name || [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.email,
         firstName:     user.firstName || "",
         lastName:      user.lastName || "",
@@ -630,6 +632,15 @@ export async function updateUserByAdmin(req: Request, res: Response) {
     const $set: Record<string, any> = {}
     for (const k of allowed) {
       if (k in req.body) $set[k] = req.body[k]
+    }
+    // Username (admin pode forçar com validação + check de colisão)
+    if (typeof req.body.username === "string") {
+      const next = normalizeUsername(req.body.username)
+      const v = validateUsername(next)
+      if (!v.ok) return res.status(400).json({ error: "invalid_username", reason: v.reason })
+      const free = await isUsernameAvailable(next, String(oid))
+      if (!free) return res.status(409).json({ error: "username_taken" })
+      $set.username = next
     }
     // Address (dot-set granular)
     if (req.body?.address && typeof req.body.address === "object") {

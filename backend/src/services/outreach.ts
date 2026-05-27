@@ -52,6 +52,18 @@ export function injectOpenPixel(html: string, baseUrl: string, trackingId: strin
     : html + pixel
 }
 
+/**
+ * Token de 10 chars base36 (a-z 0-9) — local-part curto e legível pro Reply-To VERP.
+ * 36^10 ≈ 3.6e15 combinações: chance de colisão desprezível em qualquer escala realista.
+ */
+function generateReplyToken(): string {
+  // crypto.randomBytes(8) ≈ 13 chars base36; cortamos pra 10.
+  const buf = crypto.randomBytes(8)
+  let n = 0n
+  for (const b of buf) n = (n << 8n) | BigInt(b)
+  return n.toString(36).slice(0, 10).padStart(10, "0")
+}
+
 type StartOutreachInput = {
   userId: string
   brandId: string
@@ -60,6 +72,7 @@ type StartOutreachInput = {
   html: string
   text?: string
   trackingId?: string
+  attachments?: Array<{ filename: string; content: string; contentType?: string }>
 }
 
 export type BatchOutreachResult = {
@@ -143,14 +156,20 @@ export async function startOutreach(input: StartOutreachInput) {
   })
   if (!match) throw new Error("brand_email_not_in_list")
 
-  // Pré-gera _id da conversation (usado como local-part do Reply-To VERP).
+  // Pré-gera _id + token curto (mantido por compat — convos antigas usavam ele no Reply-To).
   const convId = new mongoose.Types.ObjectId()
-  const replyAddress = `${convId.toString()}@${REPLY_DOMAIN}`
+  const replyToken = generateReplyToken()
 
-  // From: "Sarah Smith <sarah-smith@mail.wecollably.com>"
-  const fromLocal = slugifyName((user as any).firstName, (user as any).lastName)
-  const fromAddress = `${fromLocal}@${MAIL_FROM_DOMAIN}`
+  // Username é a fonte de verdade do local-part. Se não tem (legacy), cai pro slug do nome.
+  const localPart = (user as any).username
+    || slugifyName((user as any).firstName, (user as any).lastName)
+  const fromAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
   const fromName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
+
+  // Reply-To agora é o mesmo endereço do From (sem subdomínio).
+  // Roteamento da reply usa In-Reply-To header (Tier 1) → fallback smart match (Tier 2).
+  // Legacy: convos antigas têm replyAddress em reply.wecollably.com — webhook trata.
+  const replyAddress = fromAddress
 
   // ===== Follow-up snapshot =====
   // Lê settings do user no momento do start. Só agenda primeiro FU se plan=pro + enabled.
@@ -173,6 +192,7 @@ export async function startOutreach(input: StartOutreachInput) {
     brandId:       input.brandId,
     brandEmail,
     replyAddress,
+    replyToken,
     subject:       input.subject,
     lastMessageAt: new Date(),
     status:        "open",
@@ -210,6 +230,7 @@ export async function startOutreach(input: StartOutreachInput) {
         conversationId: conv._id.toString(),
         messageId:      msg._id.toString(),
       },
+      ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
     })
 
     await Message.updateOne(

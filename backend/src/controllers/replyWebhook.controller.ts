@@ -32,22 +32,17 @@ function pickHeader(headers: InboundPayload["Headers"], name: string): string | 
 }
 
 /**
- * Extrai o ObjectId da Conversation (ou do EmailLog legado) a partir do endereço
- * pra qual o reply foi enviado.
- * Suporta:
- *   - <id>@reply.dominio.com         (formato preferido)
- *   - reply+<id>@dominio.com         (plus-addressing, fallback)
- *   - Postmark MailboxHash (quando configurado com wildcard)
+ * Extrai o local-part do email destino. Pode ser:
+ *   - username (gabriel@wecollably.com — fluxo novo)
+ *   - replyToken curto (8x3k9pq2nm@reply.wecollably.com — fluxo recente)
+ *   - ObjectId 24 chars (legacy migração inicial)
+ *   - Postmark MailboxHash (algum setup com wildcard)
  */
-function extractRoutingId(payload: InboundPayload): string | null {
-  if (payload.MailboxHash && /^[a-f0-9]{24}$/i.test(payload.MailboxHash)) {
-    return payload.MailboxHash.toLowerCase()
-  }
+function extractLocalPart(payload: InboundPayload): string | null {
+  if (payload.MailboxHash) return String(payload.MailboxHash).toLowerCase()
   if (Array.isArray(payload.ToFull)) {
     for (const t of payload.ToFull) {
-      if (t?.MailboxHash && /^[a-f0-9]{24}$/i.test(t.MailboxHash)) {
-        return t.MailboxHash.toLowerCase()
-      }
+      if (t?.MailboxHash) return String(t.MailboxHash).toLowerCase()
     }
   }
   const candidates: string[] = []
@@ -58,9 +53,7 @@ function extractRoutingId(payload: InboundPayload): string | null {
   }
   for (const addr of candidates) {
     const local = String(addr).toLowerCase().match(/<?([^<>@\s]+)@/)?.[1] || ""
-    if (/^[a-f0-9]{24}$/.test(local)) return local
-    const plus = local.match(/^reply\+([a-f0-9]{24})$/)
-    if (plus) return plus[1]
+    if (local) return local
   }
   return null
 }
@@ -94,24 +87,63 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   }
 
   const payload = (req.body || {}) as InboundPayload
-  const routingId = extractRoutingId(payload)
-  if (!routingId) {
-    console.warn("[inboundReply] missing/invalid routing id in payload", {
+  const localPart = extractLocalPart(payload)
+  if (!localPart) {
+    console.warn("[inboundReply] missing local part", {
       to: payload.To, original: payload.OriginalRecipient, hash: payload.MailboxHash,
     })
-    return res.json({ ok: true, ignored: "no_routing_id" })
+    return res.json({ ok: true, ignored: "no_local_part" })
   }
 
-  let oid: mongoose.Types.ObjectId
-  try {
-    oid = new mongoose.Types.ObjectId(routingId)
-  } catch {
-    return res.json({ ok: true, ignored: "invalid_id" })
+  const inReplyToHeader = pickHeader(payload.Headers, "In-Reply-To")
+  const fromAddr = extractEmail(payload.FromFull?.Email || payload.From)
+
+  // ===== Tier 1: In-Reply-To header → Message → Conversation (mais preciso) =====
+  let conv: any = null
+  let routingTier = ""
+  if (inReplyToHeader) {
+    // Header pode vir com <...> ao redor
+    const cleanMsgId = inReplyToHeader.replace(/[<>]/g, "").trim()
+    if (cleanMsgId) {
+      const origMsg = await Message.findOne({ messageId: cleanMsgId, direction: "outbound" }).select({ conversationId: 1 }).lean() as any
+      if (origMsg) {
+        conv = await Conversation.findById(origMsg.conversationId)
+        if (conv) routingTier = "in-reply-to-header"
+      }
+    }
   }
 
-  // ===== Caminho novo: Conversation =====
-  const conv = await Conversation.findById(oid)
+  // ===== Tier 2: replyToken curto (convos do meio do caminho) =====
+  let oid: mongoose.Types.ObjectId | null = null
+  if (!conv) {
+    conv = await Conversation.findOne({ replyToken: localPart })
+    if (conv) routingTier = "reply-token"
+  }
+
+  // ===== Tier 3: ObjectId legacy (convos iniciais pré-migration) =====
+  if (!conv && /^[a-f0-9]{24}$/i.test(localPart)) {
+    try {
+      oid = new mongoose.Types.ObjectId(localPart)
+      conv = await Conversation.findById(oid)
+      if (conv) routingTier = "legacy-objectid"
+    } catch { /* ignore */ }
+  }
+
+  // ===== Tier 4: Smart match — local-part é username → user → conv ativa com aquela brand =====
+  if (!conv && fromAddr) {
+    const user = await User.findOne({ username: localPart }).select({ _id: 1 }).lean() as any
+    if (user) {
+      conv = await Conversation.findOne({
+        userId: user._id,
+        brandEmail: fromAddr,
+        status: { $in: ["open", "replied"] },
+      }).sort({ lastMessageAt: -1 })
+      if (conv) routingTier = "smart-match"
+    }
+  }
+
   if (conv) {
+    if (routingTier) console.log(`[inboundReply] routed via ${routingTier}: conv=${conv._id}`)
     const inboundMsgId = pickHeader(payload.Headers, "Message-Id") || payload.MessageID || null
 
     // Idempotência: se já gravamos esse Message-Id pra essa conversa, ignora.
@@ -197,7 +229,13 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   }
 
   // ===== Caminho legado: EmailLog (threads pré-migração Gmail) =====
-  const originalLog = await EmailLog.findById(oid).lean()
+  if (!oid) {
+    console.warn("[inboundReply] unrouted message", {
+      localPart, from: fromAddr, inReplyTo: inReplyToHeader, subject: payload.Subject,
+    })
+    return res.json({ ok: true, ignored: "unrouted" })
+  }
+  const originalLog = await EmailLog.findById(oid).lean() as any
   if (!originalLog) return res.json({ ok: true, ignored: "id_not_found" })
 
   const now = new Date()

@@ -28,6 +28,7 @@ export type FollowupSettings = {
 export type FullUser = User & {
   firstName?: string
   lastName?: string
+  username?: string
   birthday?: string
   phone?: string
   country?: string
@@ -63,6 +64,18 @@ export type BillingInfo = {
 // `lib/authClient.ts` (better-auth client). Aqui mantemos só o fetch do
 // /user/me que devolve o User completo (com plan, role, templates, etc.) —
 // autenticado via cookie BA enviado automaticamente pelo apiFetch.
+export type UsernameCheckResult = {
+  available: boolean
+  reason?: string
+  username?: string
+}
+export async function checkUsernameAvailable(username: string): Promise<UsernameCheckResult> {
+  const u = encodeURIComponent(username)
+  const res = await apiFetch(`${BASE_URL}/user/username-available?username=${u}`, { method: "GET" })
+  if (!res.ok) return { available: false, reason: "request_failed" }
+  return await res.json() as UsernameCheckResult
+}
+
 export async function fetchCurrentUser(): Promise<any | null> {
   const res = await apiFetch(`${BASE_URL}/user/me`, { method: "GET" })
   if (!res.ok) return null
@@ -101,6 +114,7 @@ type TemplatePayload = {
   name: string
   title: string
   body: string
+  attachments?: Array<{ filename: string; contentType?: string; content: string; size?: number }>
 }
 
 export async function saveTemplate(payload: TemplatePayload) {
@@ -732,7 +746,9 @@ export type SendBrandEmailsPayload = {
   }
 }
 
-export async function sendBrandEmails(payload: SendBrandEmailsPayload) {
+export type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
+
+export async function sendBrandEmails(payload: SendBrandEmailsPayload & { attachments?: TemplateAttachment[] }) {
   const token = localStorage.getItem("accessToken")
 
   // Caminho novo (Resend-based). Mapeia o shape antigo (template.title/body) pro novo
@@ -747,6 +763,7 @@ export async function sendBrandEmails(payload: SendBrandEmailsPayload) {
       brandId:     payload.brandId,
       brandEmails: payload.emails,
       subject:     payload.template.title,
+      ...(payload.attachments && payload.attachments.length > 0 ? { attachments: payload.attachments } : {}),
       html:        payload.template.body,
     }),
   })
@@ -1017,7 +1034,14 @@ export async function resumeFollowup(id: string) {
   return data as { ok: true; nextFollowupAt: string }
 }
 
-export async function replyToConversation(id: string, payload: { html: string; text?: string; subject?: string }) {
+export type ReplyAttachment = { filename: string; content: string; contentType?: string }
+
+export async function replyToConversation(id: string, payload: {
+  html: string
+  text?: string
+  subject?: string
+  attachments?: ReplyAttachment[]
+}) {
   const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/reply`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },

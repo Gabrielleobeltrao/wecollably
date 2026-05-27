@@ -277,8 +277,32 @@ export async function replyToConversationHandler(req: Request, res: Response) {
   try { convId = new mongoose.Types.ObjectId(req.params.id) }
   catch { return res.status(400).json({ error: "invalid_id" }) }
 
-  const { html, text, subject } = req.body || {}
+  const { html, text, subject, attachments } = req.body || {}
   if (!html) return res.status(400).json({ error: "missing_html" })
+
+  // Sanitiza anexos: cap em 5 arquivos, total ~10MB (base64 ~33% maior que binário)
+  const MAX_ATTACHMENTS  = 5
+  const MAX_TOTAL_BYTES  = 10 * 1024 * 1024 // 10MB binary
+  const cleanAttachments: Array<{ filename: string; content: string; contentType?: string }> = []
+  if (Array.isArray(attachments)) {
+    if (attachments.length > MAX_ATTACHMENTS) {
+      return res.status(400).json({ error: "too_many_attachments", max: MAX_ATTACHMENTS })
+    }
+    let totalBytes = 0
+    for (const raw of attachments) {
+      if (!raw || typeof raw !== "object") continue
+      const filename = String(raw.filename || "").trim().slice(0, 200)
+      const content  = String(raw.content || "")
+      const contentType = raw.contentType ? String(raw.contentType).slice(0, 120) : undefined
+      if (!filename || !content) continue
+      // tamanho binário aproximado a partir da string base64
+      totalBytes += Math.floor(content.length * 0.75)
+      if (totalBytes > MAX_TOTAL_BYTES) {
+        return res.status(400).json({ error: "attachments_too_large", maxBytes: MAX_TOTAL_BYTES })
+      }
+      cleanAttachments.push({ filename, content, contentType })
+    }
+  }
 
   const conv = await Conversation.findOne({ _id: convId, userId })
   if (!conv) return res.status(404).json({ error: "not_found" })
@@ -310,15 +334,15 @@ export async function replyToConversationHandler(req: Request, res: Response) {
   const inReplyTo = last?.messageId || null
   const refs = [last?.references, last?.messageId].filter(Boolean).join(" ") || null
 
-  // Slug determinístico do nome (igual ao startOutreach pra manter From estável)
-  const slug = `${user.firstName || ""}-${user.lastName || ""}`
+  // Username é a fonte de verdade — fallback no slug se ainda não foi setado.
+  const localPart = (user.username || (`${user.firstName || ""}-${user.lastName || ""}`
     .toLowerCase()
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .replace(/-{2,}/g, "-") || "creator"
-  const fromAddress = `${slug}@${MAIL_FROM_DOMAIN}`
+    .replace(/-{2,}/g, "-"))) || "creator"
+  const fromAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
   const fromName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
 
   const finalSubject = (subject && String(subject).trim()) ||
@@ -355,6 +379,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
         conversationId: conv._id.toString(),
         messageId:      msg._id.toString(),
       },
+      ...(cleanAttachments.length > 0 ? { attachments: cleanAttachments } : {}),
     })
 
     await Message.updateOne(

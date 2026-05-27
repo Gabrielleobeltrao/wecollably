@@ -8,8 +8,12 @@ const ConversationSchema = new Schema(
     // Email real da marca (protegido server-side; nunca exposto ao frontend).
     brandEmail: { type: String, required: true, lowercase: true, trim: true },
 
-    // Endereço VERP único usado como Reply-To. Local-part = _id desta conversa.
-    replyAddress: { type: String, required: true, lowercase: true, trim: true, unique: true },
+    // Reply-To header. Em convos novas = `${username}@wecollably.com` (compartilhado
+    // entre convos do mesmo user — roteamento via In-Reply-To header). Em legacy:
+    // VERP único em reply.wecollably.com.
+    replyAddress: { type: String, required: true, lowercase: true, trim: true },
+    // Token curto mantido pra compat de webhook legacy.
+    replyToken:   { type: String, default: null, index: true },
 
     subject:       { type: String, default: "" },
     lastMessageAt: { type: Date, default: Date.now },

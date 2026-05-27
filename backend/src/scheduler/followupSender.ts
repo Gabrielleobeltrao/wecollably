@@ -163,7 +163,8 @@ async function processOneConversation(conv: any) {
     console.error("[followupSender] MAIL_FROM_DOMAIN not configured")
     return
   }
-  const fromAddress = `${slugifyName(user.firstName, user.lastName)}@${MAIL_FROM_DOMAIN}`
+  const localPart = (user as any).username || slugifyName(user.firstName, user.lastName)
+  const fromAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
   const fromName    = [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
   const subject     = (lastOutbound.subject || conv.subject || "").startsWith("Re:")
     ? (lastOutbound.subject || conv.subject)

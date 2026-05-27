@@ -8,11 +8,22 @@ export const PLAN_LIMITS = {
 export type PlanName = keyof typeof PLAN_LIMITS // "free" | "pro"
 
 // ===== Templates do envio inicial =====
+const TemplateAttachmentSchema = new Schema(
+  {
+    filename:    { type: String, required: true },
+    contentType: { type: String, default: "application/octet-stream" },
+    content:     { type: String, required: true }, // base64
+    size:        { type: Number, default: 0 },     // tamanho binário, pra UI
+  },
+  { _id: false }
+)
+
 const TemplateSchema = new Schema(
   {
     name:  { type: String, required: true, trim: true },
     title: { type: String, required: true, trim: true },
     body:  { type: String, required: true },
+    attachments: { type: [TemplateAttachmentSchema], default: [] },
   },
   { timestamps: true }
 )
@@ -56,6 +67,10 @@ const userSchema = new Schema({
   firstName: { type: String, minlength: 2 },
   lastName:  { type: String, minlength: 2 },
   email:     { type: String, required: true, unique: true, lowercase: true, trim: true },
+  // Username único — vira local-part do email <username>@wecollably.com.
+  // Opcional no schema pra permitir backfill incremental (legacy users ainda não têm).
+  // Quando preenchido, deve ser único e seguir regex (validado em lib/username.ts).
+  username:  { type: String, default: null, lowercase: true, trim: true, sparse: true, index: true, unique: true },
   passwordHash: { type: String },
   birthday:  { type: String },
   phone:     { type: String },

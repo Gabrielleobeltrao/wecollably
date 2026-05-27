@@ -1,6 +1,7 @@
 import { Request, Response } from "express"
 import { User } from "../models/user.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
+import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
 
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -57,6 +58,17 @@ export async function updateMe(req: Request, res: Response) {
   if (typeof req.body.country === "string")   basic.country   = req.body.country
   if (typeof req.body.city === "string")      basic.city      = req.body.city
 
+  // Username (opcional): valida formato + unicidade antes de aceitar
+  let usernameToSet: string | undefined
+  if (typeof req.body.username === "string") {
+    const next = normalizeUsername(req.body.username)
+    const v = validateUsername(next)
+    if (!v.ok) return res.status(400).json({ error: "invalid_username", reason: v.reason })
+    const free = await isUsernameAvailable(next, String(authUser._id))
+    if (!free) return res.status(409).json({ error: "username_taken" })
+    usernameToSet = next
+  }
+
   // Address subdoc (todos os campos opcionais — granular via dot-set)
   const addressSet: Record<string, string> = {}
   if (req.body?.address && typeof req.body.address === "object") {
@@ -85,7 +97,8 @@ export async function updateMe(req: Request, res: Response) {
   for (const [k, v] of Object.entries(addressSet)) {
     $set[k] = v
   }
-  if (followupSettings) $set["followupSettings"] = followupSettings
+  if (usernameToSet)     $set.username = usernameToSet
+  if (followupSettings)  $set["followupSettings"] = followupSettings
   if (followupTemplates) $set["followupTemplates"] = followupTemplates
 
   if (req.body && typeof req.body.notifications === "object") {
@@ -111,6 +124,20 @@ export async function updateMe(req: Request, res: Response) {
     console.error("updateMe error:", err)
     return res.status(500).json({ error: "Failed to update profile" })
   }
+}
+
+/**
+ * GET /user/username-available?username=foo
+ * Retorna { available: true/false, reason?: string } pra validação ao vivo no form.
+ */
+export async function checkUsernameAvailability(req: Request, res: Response) {
+  const authUser = (req as any).user
+  const raw = typeof req.query.username === "string" ? req.query.username : ""
+  const v = validateUsername(raw)
+  if (!v.ok) return res.json({ available: false, reason: v.reason })
+  const u = normalizeUsername(raw)
+  const free = await isUsernameAvailable(u, authUser?._id ? String(authUser._id) : undefined)
+  return res.json({ available: free, reason: free ? undefined : "username_taken", username: u })
 }
 
 export async function listUsers(req: Request, res: Response) {

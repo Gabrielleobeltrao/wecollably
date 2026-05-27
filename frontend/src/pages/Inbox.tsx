@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText } from "lucide-react"
+import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import {
   listConversations,
   getConversation,
@@ -59,6 +60,26 @@ function formatRelativeFuture(iso: string): string {
   const days = Math.floor(h / 24)
   if (days < 30) return `in ${days}d`
   return new Date(iso).toLocaleDateString()
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = String(reader.result || "")
+      // FileReader retorna "data:<mime>;base64,<content>" — pegamos só o conteúdo
+      const idx = result.indexOf("base64,")
+      resolve(idx >= 0 ? result.slice(idx + 7) : result)
+    }
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
+function fmtSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 function ConversationRow({
@@ -155,9 +176,42 @@ export default function Inbox() {
   const [detailErr, setDetailErr] = useState<string | null>(null)
 
   const [replyText, setReplyText] = useState("")
+  const [replyHtml, setReplyHtml] = useState("<p></p>")
+  const [composerMode, setComposerMode] = useState<"text" | "rich">("text")
+  const [attachments, setAttachments] = useState<Array<{ name: string; size: number; type: string; content: string }>>([])
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [sending, setSending] = useState(false)
   const [sendErr, setSendErr] = useState<string | null>(null)
   const threadEndRef = useRef<HTMLDivElement | null>(null)
+
+  function pickFiles() { fileInputRef.current?.click() }
+  function removeAttachment(idx: number) {
+    setAttachments(prev => prev.filter((_, i) => i !== idx))
+  }
+  async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || [])
+    e.target.value = "" // reset pra permitir re-select do mesmo arquivo
+    const MAX_TOTAL_BYTES = 10 * 1024 * 1024
+    const MAX_FILES = 5
+    const existingBytes = attachments.reduce((s, a) => s + a.size, 0)
+    const remainingSlots = MAX_FILES - attachments.length
+    if (remainingSlots <= 0) {
+      setSendErr(`Max ${MAX_FILES} files per message.`)
+      return
+    }
+    const toAdd: typeof attachments = []
+    let runningBytes = existingBytes
+    for (const f of files.slice(0, remainingSlots)) {
+      if (runningBytes + f.size > MAX_TOTAL_BYTES) {
+        setSendErr(`Attachments exceed 10MB total.`)
+        break
+      }
+      runningBytes += f.size
+      const b64 = await fileToBase64(f)
+      toAdd.push({ name: f.name, size: f.size, type: f.type || "application/octet-stream", content: b64 })
+    }
+    if (toAdd.length > 0) setAttachments(prev => [...prev, ...toAdd])
+  }
 
   // Fetch list
   useEffect(() => {
@@ -277,7 +331,11 @@ export default function Inbox() {
   )
 
   async function handleSend() {
-    if (!activeId || !replyText.trim() || sending) return
+    if (!activeId || sending) return
+    // valida conteúdo: depende do modo
+    const isRich = composerMode === "rich"
+    const stripped = isRich ? replyHtml.replace(/<[^>]+>/g, "").trim() : replyText.trim()
+    if (!stripped) return
     if (cooldown && !cooldown.allowed) {
       setSendErr("Cooldown active — wait for the timer to finish before sending again.")
       return
@@ -285,9 +343,16 @@ export default function Inbox() {
     setSending(true)
     setSendErr(null)
     try {
-      const html = `<p>${replyText.replace(/\n/g, "<br/>")}</p>`
-      await replyToConversation(activeId, { html, text: replyText })
+      const html = isRich ? replyHtml : `<p>${replyText.replace(/\n/g, "<br/>")}</p>`
+      const text = isRich ? stripped : replyText
+      await replyToConversation(activeId, {
+        html,
+        text,
+        ...(attachments.length > 0 ? { attachments: attachments.map(a => ({ filename: a.name, content: a.content, contentType: a.type })) } : {}),
+      })
       setReplyText("")
+      setReplyHtml("<p></p>")
+      setAttachments([])
       // refetch the thread
       const data = await getConversation(activeId)
       setDetail(data.conversation)
@@ -296,7 +361,7 @@ export default function Inbox() {
       setItems(prev => {
         const updated = prev.map(it =>
           it.id === activeId
-            ? { ...it, lastMessageAt: new Date().toISOString(), lastDirection: "outbound" as const, lastPreview: replyText.slice(0, 140) }
+            ? { ...it, lastMessageAt: new Date().toISOString(), lastDirection: "outbound" as const, lastPreview: stripped.slice(0, 140) }
             : it,
         )
         updated.sort((a, b) => +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt))
@@ -359,13 +424,13 @@ export default function Inbox() {
   }
 
   return (
-    <main className="flex w-full h-full overflow-hidden pl-4 lg:pl-10 pt-4 lg:pt-10">
+    <main className="flex w-full h-full overflow-hidden px-4 lg:pl-10 lg:pr-0 pt-4 lg:pt-10">
       {/* LIST — mobile: visível só quando não tem activeId; desktop: sempre visível */}
-      <section className={`${activeId ? "hidden md:flex" : "flex"} flex-col w-full md:w-[360px] border-r border-[#e6e8ec] h-full`}>
-        <div className="flex items-center justify-between pr-5 pb-4 border-b border-[#e6e8ec]">
+      <section className={`${activeId ? "hidden md:flex" : "flex"} flex-col w-full md:w-[360px] md:border-r border-[#e6e8ec] h-full`}>
+        <div className="flex items-center justify-between md:pr-5 pb-3 md:pb-4 border-b border-[#e6e8ec]">
           <h1 className="text-lg font-bold text-[#2f2b54]">Inbox</h1>
           {totalUnread > 0 && (
-            <span className="text-xs bg-[#2f2b54] text-white rounded-full px-2 py-0.5">
+            <span className="text-xs font-bold bg-[#2f2b54] text-white rounded-full px-2 py-0.5 tabular-nums">
               {totalUnread}
             </span>
           )}
@@ -472,18 +537,18 @@ export default function Inbox() {
           </div>
         ) : (
           <>
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 md:px-6 py-4 border-b border-[#e6e8ec]">
-              <div className="flex items-center gap-2 md:gap-3 min-w-0">
-                {/* Back arrow mobile-only — volta pra lista */}
+            {/* Header — compacto no mobile, full no desktop */}
+            <div className="flex items-center justify-between gap-2 px-2 md:px-6 py-3 md:py-4 border-b border-[#e6e8ec]">
+              <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1">
+                {/* Back arrow mobile-only */}
                 <button
                   onClick={() => setActiveId(null)}
                   aria-label="Back to list"
                   className="md:hidden w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] shrink-0"
                 >
-                  <ArrowLeft size={18} />
+                  <ArrowLeft size={20} />
                 </button>
-                <div className="w-10 h-10 rounded-full bg-gray-300 overflow-hidden shrink-0">
+                <div className="w-9 h-9 md:w-10 md:h-10 rounded-full bg-gray-300 overflow-hidden shrink-0">
                   {detail?.brandImageUrl && (
                     <img
                       src={toPublicUrl(detail.brandImageUrl)}
@@ -493,66 +558,68 @@ export default function Inbox() {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-base font-bold text-[#2f2b54] truncate">
+                  <div className="text-sm md:text-base font-bold text-[#2f2b54] truncate leading-tight">
                     {detail?.brandName || "…"}
                   </div>
-                  <div className="text-xs text-[#64748b] truncate">{detail?.subject}</div>
-                  {/* Follow-up indicator */}
+                  {/* Subject só no desktop pra economizar espaço vertical no mobile */}
+                  <div className="hidden md:block text-xs text-[#64748b] truncate">{detail?.subject}</div>
+                  {/* Follow-up indicator (compacto no mobile) */}
                   {detail && detail.followupMax > 0 && (
-                    <div className="text-xs text-[#64748b] mt-1 flex items-center gap-1.5">
-                      <Clock size={12} />
-                      {detail.nextFollowupAt ? (
-                        <span>
-                          Next follow-up {formatRelativeFuture(detail.nextFollowupAt)}
-                          {" · "}
-                          <span className="text-[#98a2b3]">
-                            #{detail.followupIndex + 1} of {detail.followupMax}
-                          </span>
-                        </span>
-                      ) : detail.stopReason ? (
-                        <span className="text-[#98a2b3]">{formatStopReason(detail.stopReason)}</span>
-                      ) : detail.followupIndex >= detail.followupMax ? (
-                        <span className="text-[#98a2b3]">
-                          Follow-up sequence complete ({detail.followupIndex}/{detail.followupMax})
-                        </span>
-                      ) : null}
+                    <div className="text-[11px] md:text-xs text-[#64748b] mt-0.5 md:mt-1 flex items-center gap-1.5 truncate">
+                      <Clock size={11} className="shrink-0" />
+                      <span className="truncate">
+                        {detail.nextFollowupAt ? (
+                          <>
+                            FU {formatRelativeFuture(detail.nextFollowupAt)}
+                            <span className="text-[#98a2b3]"> · #{detail.followupIndex + 1}/{detail.followupMax}</span>
+                          </>
+                        ) : detail.stopReason ? (
+                          <span className="text-[#98a2b3]">{formatStopReason(detail.stopReason)}</span>
+                        ) : detail.followupIndex >= detail.followupMax ? (
+                          <span className="text-[#98a2b3]">Sequence complete ({detail.followupIndex}/{detail.followupMax})</span>
+                        ) : null}
+                      </span>
                     </div>
                   )}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+
+              {/* Ações: icon-only no mobile, com label no desktop */}
+              <div className="flex items-center gap-1 md:gap-2 shrink-0">
                 {detail && (
                   detail.nextFollowupAt ? (
                     <button
                       onClick={handlePauseFollowup}
-                      className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#f0f2f6] transition"
-                      title="Pause follow-up sequence for this conversation"
+                      className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg md:rounded-lg hover:bg-[#f0f2f6] transition justify-center"
+                      title="Pause follow-up sequence"
                     >
-                      <Repeat size={16} /> Pause FU
+                      <Repeat size={16} />
+                      <span className="hidden md:inline">Pause FU</span>
                     </button>
                   ) : detail.stopReason === "paused_by_user" && detail.status === "open" && detail.followupIndex < detail.followupMax ? (
                     <button
                       onClick={handleResumeFollowup}
-                      className="text-sm text-[#6f6aa1] hover:text-[#2f2b54] flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#f0f2f6] transition"
+                      className="text-sm text-[#6f6aa1] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-[#f0f2f6] transition justify-center"
                       title="Resume follow-up sequence"
                     >
-                      <Repeat size={16} /> Resume FU
+                      <Repeat size={16} />
+                      <span className="hidden md:inline">Resume FU</span>
                     </button>
                   ) : null
                 )}
                 <button
                   onClick={() => handleArchive(detail?.status !== "archived")}
-                  className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#f0f2f6] transition"
+                  className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-[#f0f2f6] transition justify-center"
                   title={detail?.status === "archived" ? "Unarchive" : "Archive"}
                 >
                   {detail?.status === "archived" ? <RotateCcw size={16} /> : <Archive size={16} />}
-                  {detail?.status === "archived" ? "Unarchive" : "Archive"}
+                  <span className="hidden md:inline">{detail?.status === "archived" ? "Unarchive" : "Archive"}</span>
                 </button>
               </div>
             </div>
 
             {/* Thread */}
-            <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+            <div className="flex-1 overflow-y-auto px-3 md:px-6 py-3 md:py-4 space-y-3 md:space-y-4">
               {loadingDetail && <p className="text-sm text-[#64748b]">Loading…</p>}
               {detailErr && <p className="text-sm text-red-600">{detailErr}</p>}
               {messages.map(m => {
@@ -560,7 +627,7 @@ export default function Inbox() {
                 return (
                   <div key={m.id} className={`flex flex-col ${isOut ? "items-end" : "items-start"}`}>
                     <div
-                      className={`max-w-[80%] rounded-2xl px-4 py-3 ${
+                      className={`max-w-[90%] md:max-w-[80%] rounded-2xl px-3.5 md:px-4 py-2.5 md:py-3 ${
                         isOut
                           ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white"
                           : "bg-[#f0f2f6] text-[#2f2b54]"
@@ -617,8 +684,8 @@ export default function Inbox() {
               <div ref={threadEndRef} />
             </div>
 
-            {/* Composer */}
-            <div className="border-t border-[#e6e8ec] px-6 py-4">
+            {/* Composer — Layout já cuida do clearance da bottom nav */}
+            <div className="border-t border-[#e6e8ec] px-3 md:px-6 py-3 md:py-4 bg-white">
               {sendErr && <p className="text-sm text-red-600 mb-2">{sendErr}</p>}
               {cooldown && !cooldown.allowed && cooldown.nextAllowedAt && (
                 <div className="mb-2 flex items-center gap-2 text-xs text-[#6f6aa1] bg-[#f0f2f6] border border-[#e6e8ec] rounded-xl px-3 py-2">
@@ -630,14 +697,39 @@ export default function Inbox() {
                   />
                 </div>
               )}
-              <div className="flex items-end gap-2">
+
+              {/* Attachment chips */}
+              {attachments.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-2">
+                  {attachments.map((a, i) => (
+                    <div key={i} className="inline-flex items-center gap-1.5 bg-[#f0f2f6] border border-[#e6e8ec] rounded-full pl-2.5 pr-1 py-1 text-xs">
+                      <FileText size={12} className="text-[#6f6aa1]" />
+                      <span className="font-semibold text-[#2f2b54] max-w-[180px] truncate">{a.name}</span>
+                      <span className="text-[#98a2b3] tabular-nums">{fmtSize(a.size)}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeAttachment(i)}
+                        aria-label="Remove attachment"
+                        className="w-5 h-5 rounded-full hover:bg-white flex items-center justify-center text-[#64748b]"
+                      >
+                        <X size={11} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Input area */}
+              {composerMode === "rich" ? (
+                <SimpleEmailEditor value={replyHtml} onChange={setReplyHtml} />
+              ) : (
                 <textarea
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
-                  rows={2}
+                  rows={3}
                   placeholder={cooldown && !cooldown.allowed ? "Cooldown active — wait for the timer to finish" : "Reply…"}
                   disabled={!!(cooldown && !cooldown.allowed)}
-                  className="flex-1 resize-none rounded-2xl border border-[#e6e8ec] bg-white px-4 py-2 text-sm focus:outline-none disabled:bg-[#f8f9fb] disabled:text-[#98a2b3]"
+                  className="w-full resize-none rounded-2xl border border-[#e6e8ec] bg-white px-4 py-2.5 text-sm focus:outline-none focus:border-[#2f2b54]/40 disabled:bg-[#f8f9fb] disabled:text-[#98a2b3]"
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                       e.preventDefault()
@@ -645,16 +737,50 @@ export default function Inbox() {
                     }
                   }}
                 />
+              )}
+
+              {/* Toolbar — Format toggle · Attach · Send */}
+              <div className="mt-2 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setComposerMode(m => m === "rich" ? "text" : "rich")}
+                  className={`inline-flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold transition ${
+                    composerMode === "rich"
+                      ? "bg-[#2f2b54] text-white"
+                      : "text-[#64748b] hover:bg-[#f0f2f6]"
+                  }`}
+                  title={composerMode === "rich" ? "Switch to plain text" : "Switch to rich editor"}
+                >
+                  <Type size={13} /> <span className="hidden sm:inline">Format</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={pickFiles}
+                  disabled={attachments.length >= 5}
+                  className="inline-flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Attach files (max 5 · 10MB total)"
+                >
+                  <Paperclip size={13} /> <span className="hidden sm:inline">Attach</span>
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={handleFilesSelected}
+                />
+
+                <div className="flex-1" />
+
                 <button
                   onClick={handleSend}
-                  disabled={!replyText.trim() || sending || !!(cooldown && !cooldown.allowed)}
-                  className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-10 px-5 text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition hover:opacity-90"
+                  disabled={sending || !!(cooldown && !cooldown.allowed)}
+                  className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-9 px-5 text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition hover:opacity-90"
                 >
-                  <Send size={16} />
+                  <Send size={14} />
                   {sending ? "Sending…" : "Send"}
                 </button>
               </div>
-              <div className="text-xs text-[#98a2b3] mt-1.5">⌘/Ctrl+Enter to send</div>
             </div>
           </>
         )}

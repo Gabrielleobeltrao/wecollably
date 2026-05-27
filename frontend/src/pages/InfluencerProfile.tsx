@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
+import { useNavigate } from "react-router-dom"
 import {
   User as UserIcon, Repeat, CreditCard, CheckCircle2, RefreshCw, Crown,
-  Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, Bell, AlertCircle, XCircle,
+  Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, Bell, AlertCircle, XCircle, LogOut,
 } from "lucide-react"
 import {
   saveProfile,
@@ -9,11 +10,15 @@ import {
   openBillingPortal,
   createProCheckoutSession,
   cancelAtPeriodEnd,
+  checkUsernameAvailable,
 } from "../lib/api"
 import type { BillingInfo } from "../lib/api"
+import { authClient } from "../lib/authClient"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
+
+const MAIL_DOMAIN = "wecollably.com"
 
 type AddressForm = {
   street?: string
@@ -27,6 +32,7 @@ type AddressForm = {
 type User = {
   firstName?: string
   lastName?: string
+  username?: string
   birthday?: string
   phone?: string
   email?: string
@@ -59,15 +65,23 @@ const DEFAULT_FU_BODY = `<p>Hi {{firstName}},</p>
 
 export default function InfluencerProfile() {
   const user: User = JSON.parse(localStorage.getItem("user") ?? "null") || {}
+  const navigate = useNavigate()
 
   const [tab, setTab] = useState<Tab>("personal")
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
+  async function handleLogout() {
+    try { await authClient.signOut() } catch {}
+    localStorage.removeItem("user")
+    navigate("/login", { replace: true })
+  }
+
   // ===== Personal form =====
   const [form, setForm] = useState<User>({
     firstName: user?.firstName ?? "",
     lastName:  user?.lastName ?? "",
+    username:  user?.username ?? "",
     birthday:  user?.birthday ?? "",
     phone:     user?.phone ?? "",
     email:     user?.email ?? "",
@@ -84,6 +98,25 @@ export default function InfluencerProfile() {
   })
   const [savingPersonal, setSavingPersonal] = useState(false)
 
+  // Username availability check — debounced
+  const [usernameStatus, setUsernameStatus] = useState<{ state: "idle" | "checking" | "available" | "taken" | "invalid"; reason?: string }>({ state: "idle" })
+  useEffect(() => {
+    const candidate = (form.username || "").trim().toLowerCase()
+    // Se igual ao do user atual → idle (não mostra check). Se vazio → idle.
+    if (!candidate || candidate === (user?.username || "").toLowerCase()) {
+      setUsernameStatus({ state: "idle" })
+      return
+    }
+    setUsernameStatus({ state: "checking" })
+    const id = setTimeout(async () => {
+      const r = await checkUsernameAvailable(candidate)
+      if (r.available) setUsernameStatus({ state: "available" })
+      else if (r.reason === "username_taken") setUsernameStatus({ state: "taken" })
+      else setUsernameStatus({ state: "invalid", reason: r.reason })
+    }, 400)
+    return () => clearTimeout(id)
+  }, [form.username, user?.username])
+
   function setField<K extends keyof User>(k: K, v: User[K]) {
     setForm((p) => ({ ...p, [k]: v }))
   }
@@ -94,11 +127,25 @@ export default function InfluencerProfile() {
 
   async function handleSavePersonal(e: React.FormEvent) {
     e.preventDefault()
+    // Bloqueia save se username mudou mas não passou no check
+    if ((form.username || "") !== (user?.username || "") && form.username) {
+      if (usernameStatus.state === "checking") {
+        setToast({ type: "info", message: "Wait — checking username availability…" }); return
+      }
+      if (usernameStatus.state === "taken" || usernameStatus.state === "invalid") {
+        setToast({ type: "error", message: `Username ${usernameStatus.state === "taken" ? "is already taken" : "is invalid"}.` })
+        return
+      }
+    }
     setSavingPersonal(true)
     try {
-      const updated = await saveProfile(form)
+      // Só envia username se mudou (evita 409 na própria conta)
+      const payload: any = { ...form }
+      if ((form.username || "") === (user?.username || "")) delete payload.username
+      const updated = await saveProfile(payload)
       localStorage.setItem("user", JSON.stringify(updated))
       setForm((p) => ({ ...p, ...updated }))
+      setUsernameStatus({ state: "idle" })
       setToast({ type: "success", message: "Profile saved." })
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Failed to save profile" })
@@ -236,31 +283,46 @@ export default function InfluencerProfile() {
   return (
     <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
       {/* ===== Header card ===== */}
-      <section className="mt-10 rounded-3xl bg-white border-2 border-[#6f6aa1] p-6 lg:p-7 shadow-sm">
-        <div className="flex items-center gap-5 flex-wrap">
-          <div className="w-16 h-16 lg:w-20 lg:h-20 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-2xl lg:text-3xl font-bold shrink-0">
+      <section className="mt-10 rounded-3xl bg-white border-2 border-[#6f6aa1] p-4 lg:p-7 shadow-sm">
+        <div className="flex items-start gap-3 lg:gap-5">
+          <div className="w-12 h-12 lg:w-20 lg:h-20 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-lg lg:text-3xl font-bold shrink-0">
             {initial}
           </div>
           <div className="flex-1 min-w-0">
-            <h1 className="text-xl lg:text-2xl font-bold text-[#2f2b54] truncate">{fullName}</h1>
-            <p className="text-sm text-[#64748b] truncate">{user?.email}</p>
-            <div className="mt-2 flex items-center gap-2 flex-wrap">
+            <h1 className="text-base lg:text-2xl font-bold text-[#2f2b54] truncate">{fullName}</h1>
+            <p className="text-xs lg:text-sm text-[#64748b] truncate">{user?.email}</p>
+            <div className="mt-2 flex items-center gap-1.5 flex-wrap">
               {user?.role && (
-                <span className="text-[10px] font-bold rounded-full px-2.5 py-1 bg-[#f0f2f6] text-[#2f2b54] uppercase tracking-wider">{user.role}</span>
+                <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#2f2b54] uppercase tracking-wider">{user.role}</span>
               )}
               {isPro ? (
-                <span className="text-[10px] font-bold rounded-full px-2.5 py-1 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider">
+                <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider">
                   <Crown size={10} /> Pro
                 </span>
               ) : (
-                <span className="text-[10px] font-bold rounded-full px-2.5 py-1 bg-[#f0f2f6] text-[#64748b] uppercase tracking-wider">Free plan</span>
+                <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#64748b] uppercase tracking-wider">Free plan</span>
               )}
             </div>
           </div>
+          {/* Desktop: botão na mesma linha à direita */}
           {!isPro && (
-            <UpgradeButton onClick={() => setShowUpgrade(true)} />
+            <div className="hidden lg:block">
+              <UpgradeButton onClick={() => setShowUpgrade(true)} />
+            </div>
           )}
         </div>
+        {/* Mobile: botão full-width abaixo */}
+        {!isPro && (
+          <div className="lg:hidden mt-4">
+            <button
+              type="button"
+              onClick={() => setShowUpgrade(true)}
+              className="w-full h-10 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 shadow-sm"
+            >
+              <Crown size={14} /> Upgrade to Pro
+            </button>
+          </div>
+        )}
       </section>
 
       {/* ===== Tabs ===== */}
@@ -291,6 +353,44 @@ export default function InfluencerProfile() {
               <Field label="Phone number" icon={<Phone size={12} />}>
                 <TextInput value={form.phone ?? ""} onChange={(v) => setField("phone", v)} type="tel" placeholder="(11) 99999-9999" />
               </Field>
+            </div>
+          </SectionCard>
+
+          <SectionCard
+            icon={<Mail size={14} />}
+            title="Email handle"
+            subtitle="Brands receive your emails from this address — and replies route back here."
+          >
+            <Field
+              label="Username"
+              hint={
+                usernameStatus.state === "checking" ? "Checking…"
+                : usernameStatus.state === "available" ? "✓ Available"
+                : usernameStatus.state === "taken" ? "✗ Already taken"
+                : usernameStatus.state === "invalid" ? `✗ Invalid (${usernameStatus.reason || "format"})`
+                : "3–30 chars · lowercase, numbers, hyphens"
+              }
+            >
+              <div className="flex items-center rounded-full border border-[#e6e8ec] bg-white overflow-hidden focus-within:ring-2 focus-within:ring-[#2f2b54]/20 focus-within:border-[#2f2b54]/40">
+                <input
+                  value={form.username ?? ""}
+                  onChange={(e) => setField("username", e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
+                  placeholder="your-name"
+                  maxLength={30}
+                  className="flex-1 min-w-0 h-10 px-4 text-sm text-[#2f2b54] bg-transparent focus:outline-none"
+                />
+                <span className="pr-4 pl-2 text-sm text-[#98a2b3] font-mono whitespace-nowrap">
+                  @{MAIL_DOMAIN}
+                </span>
+              </div>
+            </Field>
+            <div className={`mt-3 rounded-xl border px-3 py-2 text-xs flex items-center gap-2 ${
+              usernameStatus.state === "taken" || usernameStatus.state === "invalid"
+                ? "border-red-200 bg-red-50 text-red-700"
+                : "border-[#e6e8ec] bg-[#f8f9fb] text-[#64748b]"
+            }`}>
+              <Mail size={12} className="shrink-0" />
+              <span>Your email will be: <b className="text-[#2f2b54]">{(form.username || user?.username || "your-name").trim() || "your-name"}@{MAIL_DOMAIN}</b></span>
             </div>
           </SectionCard>
 
@@ -511,16 +611,10 @@ export default function InfluencerProfile() {
                       <span className="text-[10px] font-bold text-[#98a2b3]">empty → reuses #{i}</span>
                     )}
                   </div>
-                  <div className="rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
-                    <SimpleEmailEditor value={body} onChange={(v) => setFuBodyAt(i, v)} />
-                  </div>
+                  <SimpleEmailEditor value={body} onChange={(v) => setFuBodyAt(i, v)} />
                 </div>
               ))}
             </div>
-            <p className="text-[11px] text-[#98a2b3] mt-3">
-              Variables: <code className="font-mono">{"{{firstName}}"}</code>{" "}
-              <code className="font-mono">{"{{companyName}}"}</code>
-            </p>
             <div className="mt-4 flex justify-end">
               <button
                 type="button"
@@ -642,6 +736,17 @@ export default function InfluencerProfile() {
           </SectionCard>
         </div>
       )}
+
+      {/* ===== Sign out (sempre visível, abaixo das tabs) ===== */}
+      <div className="mt-8 flex justify-center">
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="inline-flex items-center gap-2 h-10 px-5 rounded-full border border-[#e6e8ec] bg-white text-[#64748b] text-sm font-bold hover:text-red-500 hover:border-red-200 hover:bg-red-50 transition"
+        >
+          <LogOut size={14} /> Sign out
+        </button>
+      </div>
 
       <UpgradePlan
         open={showUpgrade}
