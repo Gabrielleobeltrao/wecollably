@@ -63,19 +63,19 @@ export default function UpgradePlan({
                 <div className="flex items-center justify-between">
                   <span>Monthly emails</span>
                   <span className="font-medium">
-                    {month}/400
+                    {month}/300
                   </span>
                 </div>
               )}
               <ul className="mt-2 list-disc pl-5 text-gray-700">
-                <li>Send up to 400 emails/month</li>
+                <li>Send up to 300 emails/month</li>
                 <li>Create up to 5 templates</li>
                 <li>Access email with the <span className="font-bold rounded-lg text-white gradient-brand px-2 py-1">Pro</span> tag</li>
                 <li>Unlock fully automated follow-ups</li>
               </ul>
               <div className="mt-4 border-t border-gray-200 pt-3 text-center">
                 <span className="text-[#2f2b54] font-bold text-sm">
-                  Upgrade for only $9.99/month
+                  Upgrade for only $19.99/month
                 </span>
               </div>
             </div>

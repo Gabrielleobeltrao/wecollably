@@ -953,13 +953,13 @@ export default function LandingPage() {
                 </div>
                 <div className="text-xs font-bold tracking-widest uppercase text-white/70">Pro</div>
                 <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-5xl font-bold">$19</span>
+                  <span className="text-5xl font-bold">$19.99</span>
                   <span className="text-sm font-semibold text-white/70">/ month</span>
                 </div>
                 <p className="mt-2 text-sm text-white/80">Everything you need to land collabs on autopilot.</p>
                 <ul className="mt-6 flex flex-col gap-3 text-sm">
                   {[
-                    "400 emails / month",
+                    "300 emails / month",
                     "5 reusable templates",
                     "Automatic follow-ups",
                     "Multi-send to several contacts",
