@@ -11,6 +11,7 @@ import SuggestBrandModal from "../components/SuggestBrandModal"
 
 import type { Brand as ApiBrand } from "../lib/api"
 import { recommendFeaturedBrand } from "../lib/brand-reco"
+import { gradientFromString, initialOf } from "../lib/brandAvatar"
 
 // ---------------- helpers: fixa a brand por DIA (America/New_York) ----------------
 function todayInTZ(tz: string) {
@@ -451,11 +452,17 @@ export default function Home() {
                   to={`/inbox?conv=${c.id}`}
                   className="flex items-center gap-3 px-5 py-3 hover:bg-[#f8f9fb] transition"
                 >
-                  <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center shrink-0 overflow-hidden">
+                  <div
+                    className={`w-9 h-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+                      c.brandImageUrl
+                        ? "bg-gray-200"
+                        : `bg-gradient-to-br ${gradientFromString(c.brandName)}`
+                    }`}
+                  >
                     {c.brandImageUrl ? (
                       <img src={toPublicUrl(c.brandImageUrl)} alt={c.brandName} loading="lazy" className="w-full h-full object-cover" />
                     ) : (
-                      <span className="text-white text-xs font-bold">{c.brandName.charAt(0)}</span>
+                      <span className="text-white text-xs font-bold">{initialOf(c.brandName)}</span>
                     )}
                   </div>
                   <div className="flex-1 min-w-0">

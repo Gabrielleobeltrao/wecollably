@@ -21,6 +21,7 @@ import {
   type ManualCooldownStatus,
 } from "../lib/api"
 import CountdownPill from "../components/CountdownPill"
+import { gradientFromString, initialOf } from "../lib/brandAvatar"
 
 type Tab = "open" | "archived" | "trash"
 type FilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup"
@@ -107,9 +108,17 @@ function ConversationRow({
       }`}
     >
       <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-full bg-gray-300 overflow-hidden shrink-0 relative">
-          {it.brandImageUrl && (
+        <div
+          className={`w-9 h-9 rounded-full overflow-hidden shrink-0 relative ${
+            it.brandImageUrl
+              ? "bg-gray-200"
+              : `bg-gradient-to-br ${gradientFromString(it.brandName)} flex items-center justify-center`
+          }`}
+        >
+          {it.brandImageUrl ? (
             <img src={toPublicUrl(it.brandImageUrl)} alt={it.brandName} className="w-full h-full object-cover" />
+          ) : (
+            <span className="text-white text-sm font-bold">{initialOf(it.brandName)}</span>
           )}
           {it.unreadCount > 0 && (
             <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#2f2b54] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
@@ -142,7 +151,7 @@ function ConversationRow({
           {/* Tag chips: brand replied / FU progress / trash countdown */}
           <div className="flex items-center gap-1.5 mt-1">
             {bucket === "replied" && (
-              <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white uppercase tracking-wider">Reply</span>
+              <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-gradient-to-br from-pink-50 to-violet-50 border border-pink-100 text-[#bf2d99] uppercase tracking-wider">Reply</span>
             )}
             {it.followupMax > 0 && it.nextFollowupAt && (
               <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#6f6aa1] uppercase tracking-wider inline-flex items-center gap-1">
@@ -603,13 +612,21 @@ export default function Inbox() {
                 >
                   <ArrowLeft size={20} />
                 </button>
-                <div className="w-9 h-9 md:w-10 md:h-10 rounded-full bg-gray-300 overflow-hidden shrink-0">
-                  {detail?.brandImageUrl && (
+                <div
+                  className={`w-9 h-9 md:w-10 md:h-10 rounded-full overflow-hidden shrink-0 ${
+                    detail?.brandImageUrl
+                      ? "bg-gray-200"
+                      : `bg-gradient-to-br ${gradientFromString(detail?.brandName || "")} flex items-center justify-center`
+                  }`}
+                >
+                  {detail?.brandImageUrl ? (
                     <img
                       src={toPublicUrl(detail.brandImageUrl)}
                       alt={detail.brandName}
                       className="w-full h-full object-cover"
                     />
+                  ) : (
+                    <span className="text-white text-base font-bold">{initialOf(detail?.brandName || "")}</span>
                   )}
                 </div>
                 <div className="min-w-0">
@@ -716,12 +733,12 @@ export default function Inbox() {
                     <div
                       className={`max-w-[90%] md:max-w-[80%] rounded-2xl px-3.5 md:px-4 py-2.5 md:py-3 ${
                         isOut
-                          ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white"
+                          ? "bg-white border border-[#e6e8ec] text-[#2f2b54]"
                           : "bg-gradient-to-br from-pink-50 to-violet-50 border border-pink-100 text-[#2f2b54]"
                       }`}
                     >
-                      <div className={`text-xs mb-1 flex items-center flex-wrap gap-2 ${
-                        isOut ? "opacity-80" : "font-bold text-[#bf2d99]"
+                      <div className={`text-xs mb-1 flex items-center flex-wrap gap-2 font-bold ${
+                        isOut ? "text-[#6f6aa1]" : "text-[#bf2d99]"
                       }`}>
                         <span>
                           {isOut ? "You" : m.fromName || "Brand"} ·{" "}
@@ -729,9 +746,7 @@ export default function Inbox() {
                         </span>
                         {/* Follow-up label */}
                         {m.isFollowup && (
-                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            isOut ? "bg-white/20 text-white" : "bg-[#2f2b54]/10 text-[#2f2b54]"
-                          }`}>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#2f2b54]/10 text-[#2f2b54]">
                             <Repeat size={10} />
                             Follow-up #{m.followupIndex}
                           </span>
@@ -740,7 +755,7 @@ export default function Inbox() {
 
                       {m.html ? (
                         <div
-                          className={`prose prose-sm max-w-none ${isOut ? "prose-invert" : ""}`}
+                          className="prose prose-sm max-w-none"
                           dangerouslySetInnerHTML={{ __html: m.html }}
                         />
                       ) : (
