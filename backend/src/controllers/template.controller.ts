@@ -11,21 +11,52 @@ function getUserId(req: Request): string {
   return String(id)
 }
 
+type TemplateAttachmentPayload = {
+  filename: string
+  contentType?: string
+  content: string  // base64
+  size?: number
+}
+
 type TemplatePayload = {
   id?: string
   name: string
   title: string
   body: string
+  attachments?: TemplateAttachmentPayload[]
+}
+
+const MAX_TPL_ATTACHMENTS  = 5
+const MAX_TPL_ATTACH_BYTES = 10 * 1024 * 1024
+
+function sanitizeTplAttachments(raw: unknown): TemplateAttachmentPayload[] {
+  if (!Array.isArray(raw)) return []
+  const out: TemplateAttachmentPayload[] = []
+  let total = 0
+  for (const a of raw.slice(0, MAX_TPL_ATTACHMENTS)) {
+    if (!a || typeof a !== "object") continue
+    const filename = String((a as any).filename || "").trim().slice(0, 200)
+    const content  = String((a as any).content || "")
+    const contentType = (a as any).contentType ? String((a as any).contentType).slice(0, 120) : undefined
+    const size = Number((a as any).size) || Math.floor(content.length * 0.75)
+    if (!filename || !content) continue
+    total += size
+    if (total > MAX_TPL_ATTACH_BYTES) break
+    out.push({ filename, content, contentType, size })
+  }
+  return out
 }
 
 export async function upsertTemplate(req: Request, res: Response) {
   try {
     const userId = getUserId(req)
-    const { id, name, title, body } = (req.body || {}) as Partial<TemplatePayload>
+    const { id, name, title, body, attachments } = (req.body || {}) as Partial<TemplatePayload>
 
     if (!name || !title || !body) {
       return res.status(400).json({ error: "name, title e body são obrigatórios" })
     }
+
+    const cleanAttachments = sanitizeTplAttachments(attachments)
 
     const user = await User.findById(userId)
     if (!user) return res.status(404).json({ error: "User not found" })
@@ -42,7 +73,7 @@ export async function upsertTemplate(req: Request, res: Response) {
           .json({ error: "template_limit_reached", message: "Você atingiu o limite de templates do seu plano." })
       }
 
-      const created = user.templates.create({ name, title, body })
+      const created = user.templates.create({ name, title, body, attachments: cleanAttachments })
       user.templates.push(created)
       await user.save()
       return res.status(200).json({ user: (user as any).toJSON() })
@@ -57,7 +88,7 @@ export async function upsertTemplate(req: Request, res: Response) {
       return res.status(404).json({ error: "Template não encontrado" })
     }
 
-    existing.set({ name, title, body })
+    existing.set({ name, title, body, attachments: cleanAttachments })
     await user.save()
 
     return res.status(200).json({ user: (user as any).toJSON() })

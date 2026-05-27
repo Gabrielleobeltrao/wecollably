@@ -4,6 +4,11 @@ import Underline from "@tiptap/extension-underline"
 import Link from "@tiptap/extension-link"
 import TextAlign from "@tiptap/extension-text-align"
 import { useEffect } from "react"
+import {
+  Heading2, Heading3, Bold, Italic, Underline as UnderlineIcon, Strikethrough,
+  List, ListOrdered, AlignLeft, AlignCenter, AlignRight, Link as LinkIcon,
+  Undo2, Redo2,
+} from "lucide-react"
 
 type Props = {
   value: string
@@ -13,8 +18,8 @@ type Props = {
 export default function SimpleEmailEditor({ value, onChange }: Props) {
   const editor = useEditor({
     extensions: [
-      StarterKit,                    // negrito, itálico, listas, títulos, etc.
-      Underline,                     // sublinhado
+      StarterKit,
+      Underline,
       Link.configure({
         openOnClick: false,
         linkOnPaste: true,
@@ -22,12 +27,12 @@ export default function SimpleEmailEditor({ value, onChange }: Props) {
       }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
     ],
-    content: value || "<p>Email text</p>",
+    content: value || "<p></p>",
     onUpdate: ({ editor }) => onChange(editor.getHTML()),
     editorProps: {
       attributes: {
         class:
-          "min-h-[220px] p-3 border rounded-xl bg-gray-200 focus:outline-none prose max-w-none text-gray-600",
+          "min-h-[180px] px-4 py-3 bg-white focus:outline-none prose prose-sm max-w-none text-[#2f2b54]",
       },
     },
   })
@@ -39,156 +44,101 @@ export default function SimpleEmailEditor({ value, onChange }: Props) {
   }, [value, editor])
 
   const insertVariable = (name: "firstName" | "companyName") => {
-    if (!editor) return;
-    const token = `{{${name}}}`;
-    editor.chain().focus().insertContent(token).run();
+    if (!editor) return
+    editor.chain().focus().insertContent(`{{${name}}}`).run()
   }
 
   const setLink = () => {
     if (!editor) return
-    const prev = editor.getAttributes("link").href as string | undefined;
-    const url = window.prompt("URL do link:", prev || "https://")
-    if (url === null) return // cancelou
-    if (url === "") {
-      editor.chain().focus().extendMarkRange("link").unsetLink().run()
-    } else {
-      editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run()
-    }
+    const prev = editor.getAttributes("link").href as string | undefined
+    const url = window.prompt("URL:", prev || "https://")
+    if (url === null) return
+    if (url === "") editor.chain().focus().extendMarkRange("link").unsetLink().run()
+    else editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run()
   }
 
   if (!editor) return null
 
-  const Btn = (props: any) => (
-    <button
-      {...props}
-      className={
-        "px-3 py-1.5 text-sm rounded-xl border shadow-sm transition " +
-        (props["data-active"]
-          ? "bg-black text-white border-black"
-          : "bg-white text-gray-900 border-gray-300 hover:bg-gray-50")
-      }
-    />
-  )
-
-  const Sep = () => <div className="h-5 w-px bg-gray-200 mx-1" />
-
   return (
-    <div className="space-y-2">
-      {/* Toolbar mínima */}
-      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-1 rounded-xl border bg-gray-200 p-2 backdrop-blur">
-        <Btn
-          onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-          data-active={editor.isActive("heading", { level: 2 })}
-        >
-          H2
+    <div className="rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
+      {/* Toolbar — discreta, em linha */}
+      <div className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 border-b border-[#f0f2f6] bg-[#f8f9fb]">
+        <Btn onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} active={editor.isActive("heading", { level: 2 })} title="Heading 2">
+          <Heading2 size={14} />
         </Btn>
-        <Btn
-          onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
-          data-active={editor.isActive("heading", { level: 3 })}
-        >
-          H3
+        <Btn onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()} active={editor.isActive("heading", { level: 3 })} title="Heading 3">
+          <Heading3 size={14} />
         </Btn>
-
         <Sep />
-
-        <Btn
-          onClick={() => editor.chain().focus().toggleBold().run()}
-          data-active={editor.isActive("bold")}
-        >
-          B
-        </Btn>
-        <Btn
-          onClick={() => editor.chain().focus().toggleItalic().run()}
-          data-active={editor.isActive("italic")}
-        >
-          I
-        </Btn>
-        <Btn
-          onClick={() => editor.chain().focus().toggleUnderline().run()}
-          data-active={editor.isActive("underline")}
-        >
-          U
-        </Btn>
-        <Btn
-          onClick={() => editor.chain().focus().toggleStrike().run()}
-          data-active={editor.isActive("strike")}
-        >
-          S
-        </Btn>
-
+        <Btn onClick={() => editor.chain().focus().toggleBold().run()}      active={editor.isActive("bold")}      title="Bold">      <Bold size={14} /></Btn>
+        <Btn onClick={() => editor.chain().focus().toggleItalic().run()}    active={editor.isActive("italic")}    title="Italic">    <Italic size={14} /></Btn>
+        <Btn onClick={() => editor.chain().focus().toggleUnderline().run()} active={editor.isActive("underline")} title="Underline"> <UnderlineIcon size={14} /></Btn>
+        <Btn onClick={() => editor.chain().focus().toggleStrike().run()}    active={editor.isActive("strike")}    title="Strike">    <Strikethrough size={14} /></Btn>
         <Sep />
-
-        <Btn
-          onClick={() => editor.chain().focus().toggleBulletList().run()}
-          data-active={editor.isActive("bulletList")}
-        >
-          • Lista
-        </Btn>
-        <Btn
-          onClick={() => editor.chain().focus().toggleOrderedList().run()}
-          data-active={editor.isActive("orderedList")}
-        >
-          1. Lista
-        </Btn>
-
+        <Btn onClick={() => editor.chain().focus().toggleBulletList().run()}  active={editor.isActive("bulletList")}  title="Bullet list">  <List size={14} /></Btn>
+        <Btn onClick={() => editor.chain().focus().toggleOrderedList().run()} active={editor.isActive("orderedList")} title="Ordered list"> <ListOrdered size={14} /></Btn>
         <Sep />
-
-        <Btn
-          onClick={() => editor.chain().focus().setTextAlign("left").run()}
-          data-active={editor.isActive({ textAlign: "left" } as any)}
-        >
-          ⟸
-        </Btn>
-        <Btn
-          onClick={() => editor.chain().focus().setTextAlign("center").run()}
-          data-active={editor.isActive({ textAlign: "center" } as any)}
-        >
-          ⟺
-        </Btn>
-        <Btn
-          onClick={() => editor.chain().focus().setTextAlign("right").run()}
-          data-active={editor.isActive({ textAlign: "right" } as any)}
-        >
-          ⟹
-        </Btn>
-
+        <Btn onClick={() => editor.chain().focus().setTextAlign("left").run()}   active={editor.isActive({ textAlign: "left" } as any)}   title="Align left">  <AlignLeft size={14} /></Btn>
+        <Btn onClick={() => editor.chain().focus().setTextAlign("center").run()} active={editor.isActive({ textAlign: "center" } as any)} title="Align center"><AlignCenter size={14} /></Btn>
+        <Btn onClick={() => editor.chain().focus().setTextAlign("right").run()}  active={editor.isActive({ textAlign: "right" } as any)}  title="Align right"> <AlignRight size={14} /></Btn>
         <Sep />
-
-        <Btn onClick={setLink} data-active={editor.isActive("link")}>
-          Link
-        </Btn>
-
+        <Btn onClick={setLink} active={editor.isActive("link")} title="Link"><LinkIcon size={14} /></Btn>
         <Sep />
+        <Btn onClick={() => editor.chain().focus().undo().run()} title="Undo"><Undo2 size={14} /></Btn>
+        <Btn onClick={() => editor.chain().focus().redo().run()} title="Redo"><Redo2 size={14} /></Btn>
 
-        <Btn onClick={() => editor.chain().focus().undo().run()}>↶</Btn>
-        <Btn onClick={() => editor.chain().focus().redo().run()}>↷</Btn>
+        {/* Variables — chips à direita */}
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => insertVariable("firstName")}
+            title="Insert {{firstName}}"
+            className="text-[10px] font-bold rounded-full px-2 h-7 bg-[#f0f2f6] text-[#6f6aa1] hover:bg-[#2f2b54] hover:text-white transition font-mono"
+          >
+            {"{{firstName}}"}
+          </button>
+          <button
+            type="button"
+            onClick={() => insertVariable("companyName")}
+            title="Insert {{companyName}}"
+            className="text-[10px] font-bold rounded-full px-2 h-7 bg-[#f0f2f6] text-[#6f6aa1] hover:bg-[#2f2b54] hover:text-white transition font-mono"
+          >
+            {"{{companyName}}"}
+          </button>
+        </div>
       </div>
 
       {/* Editor */}
       <EditorContent editor={editor} />
-
-      {/* Rodapé com instrução + botões de variáveis */}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span className="text-sm text-gray-600">
-          Add variables:
-        </span>
-
-        <button
-          type="button"
-          onClick={() => insertVariable("firstName")}
-          className="rounded-xl border border-gray-300 bg-white px-3 py-1.5 text-sm shadow-sm transition hover:bg-gray-50"
-        >
-          {"{{firstName}}"}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => insertVariable("companyName")}
-          className="rounded-xl border border-gray-300 bg-white px-3 py-1.5 text-sm shadow-sm transition hover:bg-gray-50"
-        >
-          {"{{companyName}}"}
-        </button>
-      </div>
     </div>
   )
+}
+
+function Btn({
+  onClick, active, title, children,
+}: {
+  onClick: () => void
+  active?: boolean
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-label={title}
+      className={`w-7 h-7 rounded-md flex items-center justify-center transition ${
+        active
+          ? "bg-[#2f2b54] text-white"
+          : "text-[#64748b] hover:bg-white hover:text-[#2f2b54]"
+      }`}
+    >
+      {children}
+    </button>
+  )
+}
+
+function Sep() {
+  return <div className="h-4 w-px bg-[#e6e8ec] mx-1" />
 }

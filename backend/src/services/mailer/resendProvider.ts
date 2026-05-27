@@ -30,6 +30,12 @@ export class ResendProvider implements EmailProvider {
     if (input.inReplyTo)  headers["In-Reply-To"]  = input.inReplyTo
     if (input.references) headers["References"]   = input.references
 
+    const attachments = (input.attachments || []).map(a => ({
+      filename:    a.filename,
+      content:     a.content,        // Resend aceita base64 string direto
+      contentType: a.contentType,
+    }))
+
     const res = await this.client.emails.send({
       from:    fromHeader,
       to:      effectiveTo,
@@ -41,6 +47,7 @@ export class ResendProvider implements EmailProvider {
       tags: input.tags
         ? Object.entries(input.tags).map(([name, value]) => ({ name, value }))
         : undefined,
+      ...(attachments.length > 0 ? { attachments } : {}),
     } as any)
 
     if ((res as any)?.error) {

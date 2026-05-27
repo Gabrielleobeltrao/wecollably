@@ -12,6 +12,35 @@ import { User, PLAN_LIMITS } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
 
+const MAX_ATTACHMENTS = 5
+const MAX_ATTACH_BYTES = 10 * 1024 * 1024 // 10MB binário
+
+/**
+ * Sanitiza anexos vindos do body. Retorna { attachments, error }.
+ * - cap em count + tamanho total.
+ * - cada item precisa ter filename e content (base64).
+ */
+function sanitizeAttachments(raw: unknown): {
+  attachments: Array<{ filename: string; content: string; contentType?: string }>
+  error?: { code: string; max?: number; maxBytes?: number }
+} {
+  if (!Array.isArray(raw)) return { attachments: [] }
+  if (raw.length > MAX_ATTACHMENTS) return { attachments: [], error: { code: "too_many_attachments", max: MAX_ATTACHMENTS } }
+  const out: Array<{ filename: string; content: string; contentType?: string }> = []
+  let total = 0
+  for (const a of raw) {
+    if (!a || typeof a !== "object") continue
+    const filename = String((a as any).filename || "").trim().slice(0, 200)
+    const content  = String((a as any).content || "")
+    const contentType = (a as any).contentType ? String((a as any).contentType).slice(0, 120) : undefined
+    if (!filename || !content) continue
+    total += Math.floor(content.length * 0.75)
+    if (total > MAX_ATTACH_BYTES) return { attachments: [], error: { code: "attachments_too_large", maxBytes: MAX_ATTACH_BYTES } }
+    out.push({ filename, content, contentType })
+  }
+  return { attachments: out }
+}
+
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
 }
@@ -20,10 +49,13 @@ export async function sendOutreachHandler(req: Request, res: Response) {
   const userId = getUserId(req)
   if (!userId) return res.status(401).json({ error: "unauthorized" })
 
-  const { brandId, brandEmail, subject, html, text } = req.body || {}
+  const { brandId, brandEmail, subject, html, text, attachments: rawAttachments } = req.body || {}
   if (!brandId || !brandEmail || !subject || !html) {
     return res.status(400).json({ error: "missing_fields", required: ["brandId", "brandEmail", "subject", "html"] })
   }
+
+  const att = sanitizeAttachments(rawAttachments)
+  if (att.error) return res.status(400).json({ error: att.error.code, ...att.error })
 
   // Anti-spam: bloqueia reenvio dentro da janela de cooldown
   const cool = await checkCooldown(userId, String(brandEmail))
@@ -46,6 +78,7 @@ export async function sendOutreachHandler(req: Request, res: Response) {
       subject:    String(subject),
       html:       String(html),
       text:       text ? String(text) : undefined,
+      ...(att.attachments.length > 0 ? { attachments: att.attachments } : {}),
     })
     return res.json({ ok: true, ...out })
   } catch (e: any) {
@@ -68,13 +101,16 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   const userId = getUserId(req)
   if (!userId) return res.status(401).json({ error: "unauthorized" })
 
-  const { brandId, brandEmails, subject, html, text } = req.body || {}
+  const { brandId, brandEmails, subject, html, text, attachments: rawAttachments } = req.body || {}
   if (!brandId || !Array.isArray(brandEmails) || brandEmails.length === 0 || !subject || !html) {
     return res.status(400).json({
       error: "missing_fields",
       required: ["brandId", "brandEmails (array)", "subject", "html"],
     })
   }
+
+  const att = sanitizeAttachments(rawAttachments)
+  if (att.error) return res.status(400).json({ error: att.error.code, ...att.error })
 
   const user = await User.findById(userId).lean() as any
   if (!user) return res.status(401).json({ error: "user_not_found" })
@@ -167,6 +203,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
         html:       trackedHtml,
         text:       text ? fillPlaceholders(String(text), { firstName, companyName: brand.name }) : undefined,
         trackingId,
+        ...(att.attachments.length > 0 ? { attachments: att.attachments } : {}),
       })
       result.sent++
       result.conversationIds.push(r.conversationId)

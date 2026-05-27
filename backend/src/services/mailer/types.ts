@@ -1,14 +1,21 @@
+export type MailAttachment = {
+  filename:    string
+  content:     string  // base64-encoded
+  contentType?: string // MIME, opcional
+}
+
 export type SendEmailInput = {
-  from:        { address: string; name?: string }
-  to:          string
-  replyTo?:    string
-  subject:     string
-  html:        string
-  text?:       string
-  inReplyTo?:  string // SMTP Message-Id do anterior (threading)
-  references?: string // chain de Message-Ids
-  headers?:    Record<string, string>
-  tags?:       Record<string, string> // metadata pro provider (ex: conversationId)
+  from:         { address: string; name?: string }
+  to:           string
+  replyTo?:     string
+  subject:      string
+  html:         string
+  text?:        string
+  inReplyTo?:   string // SMTP Message-Id do anterior (threading)
+  references?:  string // chain de Message-Ids
+  headers?:     Record<string, string>
+  tags?:        Record<string, string> // metadata pro provider (ex: conversationId)
+  attachments?: MailAttachment[]
 }
 
 export type SendEmailResult = {

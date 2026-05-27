@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles } from "lucide-react"
+import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip } from "lucide-react"
 import InputText from "./InputText"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 import { sendBrandEmails, toPublicUrl, fetchManualCooldown, type ManualCooldownStatus } from "../lib/api"
@@ -8,11 +8,13 @@ import Portal from "./Portal"
 import Toast from "./Toast"
 import CountdownPill from "./CountdownPill"
 
+type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
 type Template = {
   id: string
   name: string
   title: string
   body: string
+  attachments?: TemplateAttachment[]
 }
 
 export type BrandEmail = {
@@ -71,6 +73,34 @@ export default function BrandPopup({
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [user, setUser] = useState<{ plan: "free" | "pro"; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
+
+  // Anexos manuais + ref pro input file
+  const [extraAttachments, setExtraAttachments] = useState<TemplateAttachment[]>([])
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  function pickFiles() { fileInputRef.current?.click() }
+  function removeAttachment(idx: number) {
+    setExtraAttachments(prev => prev.filter((_, i) => i !== idx))
+  }
+  async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ""
+    const MAX_TOTAL = 10 * 1024 * 1024
+    const MAX_FILES = 5
+    const currentTotal = combinedAttachments.reduce((s, a) => s + (a.size || 0), 0)
+    const remaining = MAX_FILES - combinedAttachments.length
+    if (remaining <= 0) { setToast({ type: "info", message: `Max ${MAX_FILES} files.` }); return }
+    const toAdd: TemplateAttachment[] = []
+    let running = currentTotal
+    for (const f of files.slice(0, remaining)) {
+      if (running + f.size > MAX_TOTAL) {
+        setToast({ type: "info", message: "Attachments exceed 10MB total." }); break
+      }
+      running += f.size
+      const content = await fileToBase64(f)
+      toAdd.push({ filename: f.name, contentType: f.type || "application/octet-stream", content, size: f.size })
+    }
+    if (toAdd.length > 0) setExtraAttachments(prev => [...prev, ...toAdd])
+  }
 
   // Anti-spam: cooldown por email (map para lookup rápido)
   const [cooldownMap, setCooldownMap] = useState<Map<string, ManualCooldownStatus>>(new Map())
@@ -181,6 +211,11 @@ export default function BrandPopup({
   }, [templateMenuOpen])
 
   const currentTemplate = allTemplates.find(t => t.id === selectedId) || null
+  // Anexos efetivos = os do template selecionado + os adicionados manualmente
+  const combinedAttachments: TemplateAttachment[] = [
+    ...((selectedTemplate?.attachments || currentTemplate?.attachments || []) as TemplateAttachment[]),
+    ...extraAttachments,
+  ]
 
   // 👇 novo: envio chamando a API do backend
   async function handleSend() {
@@ -210,6 +245,7 @@ export default function BrandPopup({
         brandId: brand._id,
         emails: unique,
         template: { title, body },
+        ...(combinedAttachments.length > 0 ? { attachments: combinedAttachments } : {}),
       })
   
       // Atualiza cooldownMap com os bloqueados retornados (UI mostra timer)
@@ -580,19 +616,64 @@ export default function BrandPopup({
             </div>
 
             {/* Send sticky bottom */}
-            <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-4">
-              <button
-                disabled={selectedEmails.length === 0 || sending}
-                onClick={handleSend}
-                className="flex w-full items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition disabled:opacity-50"
-              >
-                <Send size={16} />
-                {selectedEmails.length === 0
-                  ? "Select a recipient"
-                  : sending
-                    ? "Sending…"
-                    : `Send to ${selectedEmails.length} ${selectedEmails.length === 1 ? "recipient" : "recipients"}`}
-              </button>
+            <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3 flex flex-col gap-2.5">
+              {/* Attachment chips */}
+              {combinedAttachments.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {combinedAttachments.map((a, i) => {
+                    const isFromTemplate = i < combinedAttachments.length - extraAttachments.length
+                    return (
+                      <div key={i} className="inline-flex items-center gap-1.5 bg-[#f0f2f6] border border-[#e6e8ec] rounded-full pl-2.5 pr-1 py-1 text-xs">
+                        <FileText size={11} className="text-[#6f6aa1]" />
+                        <span className="font-semibold text-[#2f2b54] max-w-[180px] truncate">{a.filename}</span>
+                        {a.size != null && <span className="text-[#98a2b3] tabular-nums">{fmtSize(a.size)}</span>}
+                        {!isFromTemplate && (
+                          <button
+                            type="button"
+                            onClick={() => removeAttachment(i - (combinedAttachments.length - extraAttachments.length))}
+                            aria-label="Remove attachment"
+                            className="w-5 h-5 rounded-full hover:bg-white flex items-center justify-center text-[#64748b]"
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* Attach + Send row */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={pickFiles}
+                  disabled={combinedAttachments.length >= 5}
+                  className="inline-flex items-center gap-1.5 px-3 h-[44px] rounded-full text-xs font-bold text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+                  title="Attach files (max 5 · 10MB total)"
+                >
+                  <Paperclip size={14} /> <span className="hidden sm:inline">Attach</span>
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={handleFilesSelected}
+                />
+                <button
+                  disabled={selectedEmails.length === 0 || sending}
+                  onClick={handleSend}
+                  className="flex flex-1 items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition disabled:opacity-50"
+                >
+                  <Send size={16} />
+                  {selectedEmails.length === 0
+                    ? "Select a recipient"
+                    : sending
+                      ? "Sending…"
+                      : `Send to ${selectedEmails.length} ${selectedEmails.length === 1 ? "recipient" : "recipients"}`}
+                </button>
+              </div>
             </div>
           </>
         )}
@@ -618,4 +699,23 @@ export default function BrandPopup({
     />
     </Portal>
   )
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => {
+      const s = String(r.result || "")
+      const i = s.indexOf("base64,")
+      resolve(i >= 0 ? s.slice(i + 7) : s)
+    }
+    r.onerror = () => reject(r.error)
+    r.readAsDataURL(file)
+  })
+}
+
+function fmtSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }

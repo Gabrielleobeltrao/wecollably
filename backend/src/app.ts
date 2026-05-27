@@ -60,8 +60,8 @@ app.all("/api/auth/*splat", toNodeHandler(auth))
 // Stripe (raw body) ANTES do express.json()
 app.use(stripeRouter)
 
-// JSON parser (depois do Stripe e do better-auth)
-app.use(express.json())
+// JSON parser (depois do Stripe e do better-auth) — 20MB pra suportar anexos base64 no reply
+app.use(express.json({ limit: "20mb" }))
 
 // Rotas
 app.use("/user", userRoutes)

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react"
-import { Plus, Trash2, X, FileText } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { Plus, Trash2, X, FileText, Paperclip } from "lucide-react"
 import InputText from "../components/InputText"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
@@ -7,11 +7,14 @@ import { deleteTemplate, saveTemplate } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
 
+type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
+
 type Template = {
   id: string
   name: string
   title: string
   body: string
+  attachments?: TemplateAttachment[]
 }
 
 const EMPTY_TEMPLATE: Template = {
@@ -19,6 +22,7 @@ const EMPTY_TEMPLATE: Template = {
   name: "",
   title: "",
   body: "<p>Email text</p>",
+  attachments: [],
 }
 
 function htmlPreview(html: string, maxLen = 140): string {
@@ -84,6 +88,36 @@ export default function InfluencerTemplate() {
     setConfirmDelete(false)
   }
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  function pickFiles() { fileInputRef.current?.click() }
+  function removeAttachment(idx: number) {
+    setEditing(prev => prev ? ({ ...prev, attachments: (prev.attachments || []).filter((_, i) => i !== idx) }) : prev)
+  }
+  async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ""
+    if (!editing) return
+    const MAX_TOTAL = 10 * 1024 * 1024
+    const MAX_FILES = 5
+    const current = editing.attachments || []
+    const currentBytes = current.reduce((s, a) => s + (a.size || 0), 0)
+    const remaining = MAX_FILES - current.length
+    if (remaining <= 0) { setToast({ type: "info", message: `Max ${MAX_FILES} files per template.` }); return }
+    const toAdd: TemplateAttachment[] = []
+    let running = currentBytes
+    for (const f of files.slice(0, remaining)) {
+      if (running + f.size > MAX_TOTAL) {
+        setToast({ type: "info", message: "Attachments exceed 10MB total." }); break
+      }
+      running += f.size
+      const content = await fileToBase64(f)
+      toAdd.push({ filename: f.name, contentType: f.type || "application/octet-stream", content, size: f.size })
+    }
+    if (toAdd.length > 0) {
+      setEditing(prev => prev ? ({ ...prev, attachments: [...(prev.attachments || []), ...toAdd] }) : prev)
+    }
+  }
+
   async function handleSave() {
     if (!editing) return
     const isCreating = !editing.id
@@ -102,6 +136,7 @@ export default function InfluencerTemplate() {
         name: editing.name,
         title: editing.title,
         body: editing.body,
+        attachments: editing.attachments || [],
       })
       setEditing(null)
       setRefreshKey(k => k + 1)
@@ -279,6 +314,56 @@ export default function InfluencerTemplate() {
                     onChange={(html) => setEditing(prev => prev && { ...prev, body: html })}
                   />
                 </div>
+
+                {/* Attachments */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">
+                      Attachments
+                      <span className="ml-2 normal-case text-[10px] font-semibold text-[#98a2b3]">
+                        max 5 · 10MB total · saved with the template
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={pickFiles}
+                      disabled={(editing.attachments || []).length >= 5}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#6f6aa1] hover:text-[#2f2b54] disabled:opacity-50"
+                    >
+                      <Paperclip size={12} /> Add file
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      className="hidden"
+                      onChange={handleFilesSelected}
+                    />
+                  </div>
+                  {(editing.attachments || []).length === 0 ? (
+                    <div className="border-2 border-dashed border-[#e6e8ec] rounded-2xl p-4 text-center text-xs text-[#98a2b3]">
+                      No attachments yet — they go out with every email sent using this template.
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(editing.attachments || []).map((a, i) => (
+                        <div key={i} className="inline-flex items-center gap-1.5 bg-[#f0f2f6] border border-[#e6e8ec] rounded-full pl-2.5 pr-1 py-1 text-xs">
+                          <FileText size={11} className="text-[#6f6aa1]" />
+                          <span className="font-semibold text-[#2f2b54] max-w-[200px] truncate">{a.filename}</span>
+                          {a.size != null && <span className="text-[#98a2b3] tabular-nums">{fmtSize(a.size)}</span>}
+                          <button
+                            type="button"
+                            onClick={() => removeAttachment(i)}
+                            aria-label="Remove attachment"
+                            className="w-5 h-5 rounded-full hover:bg-white flex items-center justify-center text-[#64748b]"
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Footer */}
@@ -356,4 +441,23 @@ export default function InfluencerTemplate() {
       />
     </main>
   )
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => {
+      const s = String(r.result || "")
+      const i = s.indexOf("base64,")
+      resolve(i >= 0 ? s.slice(i + 7) : s)
+    }
+    r.onerror = () => reject(r.error)
+    r.readAsDataURL(file)
+  })
+}
+
+function fmtSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
