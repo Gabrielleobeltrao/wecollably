@@ -37,6 +37,11 @@ const MessageSchema = new Schema(
     },
     error: { type: String, default: null },
 
+    // ===== Tipo do outbound — distingue follow-up automático de reply manual =====
+    // null/undefined = inicial ou reply manual; true = enviado pelo followupSender.
+    isFollowup:    { type: Boolean, default: false },
+    followupIndex: { type: Number,  default: null },
+
     // ===== Tracking opens (para outbound) =====
     trackingId:  { type: String, default: null, index: true },
     firstOpenAt: { type: Date,   default: null },

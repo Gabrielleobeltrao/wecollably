@@ -107,18 +107,10 @@ export async function getConversationHandler(req: Request, res: Response) {
     .select({ providerEvents: 0 }) // payload pesado, omite na lista
     .lean()
 
-  // Conta posição entre outbounds pra marcar follow-ups (1ª outbound = original; 2ª+ = FU#1, FU#2...)
-  let outboundPos = 0
+  // Lê isFollowup direto do doc (setado pelo scheduler). Reply manual NÃO é follow-up.
   const enriched = messages.map((m: any) => {
-    let isFollowup = false
-    let followupIndex: number | null = null
-    if (m.direction === "outbound") {
-      outboundPos++
-      if (outboundPos > 1) {
-        isFollowup = true
-        followupIndex = outboundPos - 1
-      }
-    }
+    const isFollowup = m.direction === "outbound" && !!m.isFollowup
+    const followupIndex: number | null = isFollowup ? (m.followupIndex || null) : null
     return {
       id:           String(m._id),
       direction:    m.direction,

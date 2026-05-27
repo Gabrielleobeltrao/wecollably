@@ -174,6 +174,7 @@ async function processOneConversation(conv: any) {
   const references = [lastOutbound.references, lastOutbound.messageId].filter(Boolean).join(" ") || undefined
 
   // Cria o Message ANTES de tentar enviar — fica em "queued" e atualiza pra "sent"/"failed".
+  // Flags isFollowup/followupIndex marcam que é envio do scheduler (não reply manual).
   const msg = await Message.create({
     conversationId: conv._id,
     userId:         conv.userId,
@@ -189,6 +190,8 @@ async function processOneConversation(conv: any) {
     references:     references || null,
     status:         "queued",
     trackingId,
+    isFollowup:     true,
+    followupIndex:  newIndex,
   })
 
   try {

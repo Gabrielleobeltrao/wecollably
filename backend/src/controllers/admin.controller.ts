@@ -397,14 +397,9 @@ export async function adminGetConversation(req: Request, res: Response) {
         .lean(),
     ])
 
-    let outboundPos = 0
     const enriched = (messages as any[]).map((m) => {
-      let isFollowup = false
-      let followupIndex: number | null = null
-      if (m.direction === "outbound") {
-        outboundPos++
-        if (outboundPos > 1) { isFollowup = true; followupIndex = outboundPos - 1 }
-      }
+      const isFollowup = m.direction === "outbound" && !!m.isFollowup
+      const followupIndex: number | null = isFollowup ? (m.followupIndex || null) : null
       return {
         id:           String(m._id),
         direction:    m.direction,
