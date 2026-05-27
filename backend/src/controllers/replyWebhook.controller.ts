@@ -88,6 +88,8 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
 
   const payload = (req.body || {}) as InboundPayload
   const localPart = extractLocalPart(payload)
+  const fromAddr = extractEmail(payload.FromFull?.Email || payload.From)
+  console.log(`[inboundReply] received from=${fromAddr} to=${payload.To} local=${localPart} subj="${(payload.Subject||"").slice(0,40)}"`)
   if (!localPart) {
     console.warn("[inboundReply] missing local part", {
       to: payload.To, original: payload.OriginalRecipient, hash: payload.MailboxHash,
@@ -96,7 +98,6 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   }
 
   const inReplyToHeader = pickHeader(payload.Headers, "In-Reply-To")
-  const fromAddr = extractEmail(payload.FromFull?.Email || payload.From)
 
   // ===== Tier 1: In-Reply-To header → Message → Conversation (mais preciso) =====
   let conv: any = null
@@ -134,6 +135,9 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   // Sender desconhecido: brandId fica null, display vira o próprio email do sender.
   if (!conv && fromAddr) {
     const user = await User.findOne({ username: localPart }).select({ _id: 1 }).lean() as any
+    if (!user) {
+      console.warn(`[inboundReply] Tier 4: no user with username="${localPart}"`)
+    }
     if (user) {
       // Tenta achar brand existente pelo email (não cria nova se não achar)
       const brand = await Brand.findOne({
@@ -143,22 +147,27 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim() || "wecollably.com"
       const newConvId = new mongoose.Types.ObjectId()
       const newReplyAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
-      conv = await Conversation.create({
-        _id:           newConvId,
-        userId:        user._id,
-        brandId:       brand?._id || null,   // null = sender desconhecido (mostra email no UI)
-        brandEmail:    fromAddr,
-        replyAddress:  newReplyAddress,
-        subject:       payload.Subject || "(no subject)",
-        lastMessageAt: new Date(),
-        status:        "replied",
-        unreadCount:   0,
-        followupIndex: 0,
-        followupMax:   0,
-        followupDelayDays: 7,
-        nextFollowupAt: null,
-      }) as any
-      routingTier = brand ? "new-thread-known-brand" : "new-thread-unknown-sender"
+      try {
+        conv = await Conversation.create({
+          _id:           newConvId,
+          userId:        user._id,
+          brandId:       brand?._id || null,   // null = sender desconhecido (mostra email no UI)
+          brandEmail:    fromAddr,
+          replyAddress:  newReplyAddress,
+          subject:       payload.Subject || "(no subject)",
+          lastMessageAt: new Date(),
+          status:        "replied",
+          unreadCount:   0,
+          followupIndex: 0,
+          followupMax:   0,
+          followupDelayDays: 7,
+          nextFollowupAt: null,
+        }) as any
+        routingTier = brand ? "new-thread-known-brand" : "new-thread-unknown-sender"
+        console.log(`[inboundReply] Tier 4 created conv ${conv._id} (brandId=${brand?._id || "null"})`)
+      } catch (e: any) {
+        console.error(`[inboundReply] Tier 4 create failed:`, e?.message || e, e?.errors)
+      }
     }
   }
 
