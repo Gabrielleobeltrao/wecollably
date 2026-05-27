@@ -767,8 +767,11 @@ export async function listAllEmails(req: Request, res: Response) {
       User.find({ _id: { $in: userIds } }).select({ email: 1, name: 1, firstName: 1, lastName: 1 }).lean(),
       Conversation.find({ _id: { $in: convIds } }).select({ brandId: 1, subject: 1 }).lean(),
     ])
-    const brandIds = [...new Set(convs.map((c: any) => String(c.brandId)))]
-    const brands = await Brand.find({ _id: { $in: brandIds } }).select({ name: 1, imageMime: 1 }).lean()
+    // Pula convs sem brandId (sender desconhecido) — String(null)="null" quebra ObjectId cast
+    const brandIds = [...new Set(convs.map((c: any) => c.brandId ? String(c.brandId) : null).filter(Boolean))]
+    const brands = brandIds.length > 0
+      ? await Brand.find({ _id: { $in: brandIds } }).select({ name: 1, imageMime: 1 }).lean()
+      : []
 
     const uMap = new Map<string, any>(users.map((u: any) => [String(u._id), u]))
     const cMap = new Map<string, any>(convs.map((c: any) => [String(c._id), c]))
