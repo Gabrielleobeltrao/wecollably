@@ -14,6 +14,10 @@ import {
   scheduleFollowups,
   runFollowupsOnBoot
 } from "./scheduler/followup.js"
+import {
+  scheduleTrashPurger,
+  runTrashPurgerOnBoot
+} from "./scheduler/trashPurger.js"
 // import {
 //   scheduleReplyPoller,
 //   runReplyPollerOnBoot
@@ -30,6 +34,10 @@ import {
     // ===== Follow-ups =====
     await runFollowupsOnBoot()
     scheduleFollowups()
+
+    // ===== Trash purger (auto-delete > 15d) =====
+    await runTrashPurgerOnBoot()
+    scheduleTrashPurger()
 
     // ===== Replies ===== (desativado)
     // await runReplyPollerOnBoot()

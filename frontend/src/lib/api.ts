@@ -921,6 +921,7 @@ export type ConversationListItem = {
   brandId: string | null
   brandName: string
   brandImageUrl: string | null
+  brandEmail: string | null
   subject: string
   status: "open" | "replied" | "archived" | "closed"
   unreadCount: number
@@ -930,6 +931,7 @@ export type ConversationListItem = {
   followupIndex: number
   followupMax: number
   nextFollowupAt: string | null
+  deletedAt: string | null
 }
 
 export type ConversationDetail = {
@@ -972,9 +974,10 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
-export async function listConversations(opts?: { status?: string; limit?: number; before?: string }) {
+export async function listConversations(opts?: { status?: string; trash?: boolean; limit?: number; before?: string }) {
   const qs = new URLSearchParams()
   if (opts?.status) qs.set("status", opts.status)
+  if (opts?.trash)  qs.set("trash", "true")
   if (opts?.limit)  qs.set("limit", String(opts.limit))
   if (opts?.before) qs.set("before", opts.before)
   const res = await apiFetch(`${API_ORIGIN}/inbox/conversations?${qs.toString()}`, {
@@ -983,6 +986,31 @@ export async function listConversations(opts?: { status?: string; limit?: number
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to load conversations")
   return data as { items: ConversationListItem[]; totalUnread: number }
+}
+
+export async function trashConversation(id: string) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/trash`, {
+    method: "POST", headers: { ...authHeaders() },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to move to trash")
+  return data as { ok: true }
+}
+export async function restoreConversation(id: string) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/restore`, {
+    method: "POST", headers: { ...authHeaders() },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to restore")
+  return data as { ok: true }
+}
+export async function deleteConversationForever(id: string) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}`, {
+    method: "DELETE", headers: { ...authHeaders() },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to delete")
+  return data as { ok: true }
 }
 
 export async function getConversation(id: string) {

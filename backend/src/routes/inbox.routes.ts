@@ -8,6 +8,9 @@ import {
   replyToConversationHandler,
   pauseFollowupHandler,
   resumeFollowupHandler,
+  trashConversationHandler,
+  restoreConversationHandler,
+  deleteConversationHandler,
 } from "../controllers/inbox.controller.js"
 
 const router = Router()
@@ -19,5 +22,8 @@ router.post  ("/inbox/conversations/:id/archive",          requireAuth, archiveC
 router.post  ("/inbox/conversations/:id/reply",            requireAuth, replyToConversationHandler)
 router.post  ("/inbox/conversations/:id/followup-pause",   requireAuth, pauseFollowupHandler)
 router.post  ("/inbox/conversations/:id/followup-resume",  requireAuth, resumeFollowupHandler)
+router.post  ("/inbox/conversations/:id/trash",            requireAuth, trashConversationHandler)
+router.post  ("/inbox/conversations/:id/restore",          requireAuth, restoreConversationHandler)
+router.delete("/inbox/conversations/:id",                  requireAuth, deleteConversationHandler)
 
 export default router

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2 } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import {
   listConversations,
@@ -10,6 +10,9 @@ import {
   replyToConversation,
   pauseFollowup,
   resumeFollowup,
+  trashConversation,
+  restoreConversation,
+  deleteConversationForever,
   fetchManualCooldown,
   toPublicUrl,
   type ConversationListItem,
@@ -19,7 +22,7 @@ import {
 } from "../lib/api"
 import CountdownPill from "../components/CountdownPill"
 
-type Tab = "open" | "archived"
+type Tab = "open" | "archived" | "trash"
 type FilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup"
 
 type Bucket = "replied" | "awaiting" | "followup" | "cold"
@@ -62,6 +65,12 @@ function formatRelativeFuture(iso: string): string {
   return new Date(iso).toLocaleDateString()
 }
 
+function daysUntilPurge(deletedAtISO: string, ttlDays = 15): number {
+  const deleted = new Date(deletedAtISO).getTime()
+  const purgeAt = deleted + ttlDays * 24 * 60 * 60 * 1000
+  return Math.max(0, Math.ceil((purgeAt - Date.now()) / (24 * 60 * 60 * 1000)))
+}
+
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -90,15 +99,10 @@ function ConversationRow({
   onClick: () => void
   bucket: Bucket
 }) {
-  const accent =
-    bucket === "replied" ? "border-l-emerald-400"
-    : bucket === "followup" ? "border-l-[#6f6aa1]"
-    : bucket === "awaiting" ? "border-l-[#e6e8ec]"
-    : "border-l-transparent"
   return (
     <button
       onClick={onClick}
-      className={`w-full text-left pl-3 pr-4 py-3 border-b border-[#e6e8ec] border-l-2 ${accent} hover:bg-[#f0f2f6] transition ${
+      className={`w-full text-left pl-3 pr-4 py-3 border-b border-[#e6e8ec] hover:bg-[#f0f2f6] transition ${
         active ? "bg-[#f0f2f6]" : ""
       }`}
     >
@@ -120,23 +124,34 @@ function ConversationRow({
             </span>
             <span className="text-[11px] text-[#98a2b3] shrink-0">{formatRelative(it.lastMessageAt)}</span>
           </div>
+          {/* Email específico do chat — só mostra quando brand existe e o email é diferente do nome */}
+          {it.brandEmail && it.brandEmail !== it.brandName && (
+            <div className="text-[11px] text-[#6f6aa1] truncate mt-0.5 font-mono">
+              {it.brandEmail}
+            </div>
+          )}
           {it.subject && (
-            <div className="text-[11px] text-[#6f6aa1] truncate mt-0.5 font-semibold">
+            <div className="text-[11px] text-[#64748b] truncate mt-0.5 font-semibold">
               {it.subject}
             </div>
           )}
-          <div className="text-xs text-[#64748b] truncate mt-0.5">
+          <div className="text-xs text-[#98a2b3] truncate mt-0.5">
             {it.lastDirection === "outbound" ? "You: " : ""}
             {it.lastPreview || ""}
           </div>
-          {/* Tag chips: brand replied / FU progress */}
+          {/* Tag chips: brand replied / FU progress / trash countdown */}
           <div className="flex items-center gap-1.5 mt-1">
             {bucket === "replied" && (
-              <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-emerald-50 text-emerald-600 uppercase tracking-wider">Reply</span>
+              <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white uppercase tracking-wider">Reply</span>
             )}
             {it.followupMax > 0 && it.nextFollowupAt && (
               <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#6f6aa1] uppercase tracking-wider inline-flex items-center gap-1">
                 <Repeat size={9} /> FU {it.followupIndex + 1}/{it.followupMax}
+              </span>
+            )}
+            {it.deletedAt && (
+              <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-red-50 text-red-600 uppercase tracking-wider inline-flex items-center gap-1">
+                <Trash2 size={9} /> Deletes in {daysUntilPurge(it.deletedAt)}d
               </span>
             )}
           </div>
@@ -170,7 +185,7 @@ export default function Inbox() {
   const [loadingList, setLoadingList] = useState(false)
   const [listErr, setListErr] = useState<string | null>(null)
   const [query, setQuery] = useState("")
-  const [filter, setFilter] = useState<FilterKey>("all")
+  const [filter, setFilter] = useState<FilterKey>("awaiting_you")
 
   // Pré-seleciona a conversa via ?conv=... (vindo da home)
   const [activeId, setActiveId] = useState<string | null>(initialConv)
@@ -227,6 +242,7 @@ export default function Inbox() {
       try {
         const data = await listConversations({
           status: tab === "archived" ? "archived" : undefined,
+          trash:  tab === "trash",
           limit: 100,
         })
         if (!alive) return
@@ -417,6 +433,38 @@ export default function Inbox() {
     }
   }
 
+  async function handleTrash() {
+    if (!activeId) return
+    try {
+      await trashConversation(activeId)
+      setItems(prev => prev.filter(it => it.id !== activeId))
+      setActiveId(null)
+    } catch (e: any) {
+      setSendErr(e?.message || "Failed to move to trash")
+    }
+  }
+  async function handleRestore() {
+    if (!activeId) return
+    try {
+      await restoreConversation(activeId)
+      setItems(prev => prev.filter(it => it.id !== activeId))
+      setActiveId(null)
+    } catch (e: any) {
+      setSendErr(e?.message || "Failed to restore")
+    }
+  }
+  async function handleDeleteForever() {
+    if (!activeId) return
+    if (!window.confirm("Delete this conversation forever? This cannot be undone.")) return
+    try {
+      await deleteConversationForever(activeId)
+      setItems(prev => prev.filter(it => it.id !== activeId))
+      setActiveId(null)
+    } catch (e: any) {
+      setSendErr(e?.message || "Failed to delete")
+    }
+  }
+
   async function handleArchive(archived: boolean) {
     if (!activeId) return
     try {
@@ -443,7 +491,7 @@ export default function Inbox() {
 
         {/* Tabs */}
         <div className="flex border-b border-[#e6e8ec]">
-          {(["open", "archived"] as const).map(t => (
+          {(["open", "archived", "trash"] as const).map(t => (
             <button
               key={t}
               onClick={() => { setTab(t); setActiveId(null) }}
@@ -453,7 +501,7 @@ export default function Inbox() {
                   : "text-[#64748b] hover:text-[#2f2b54]"
               }`}
             >
-              {t === "open" ? "Active" : "Archived"}
+              {t === "open" ? "Active" : t === "archived" ? "Archived" : "Trash"}
             </button>
           ))}
         </div>
@@ -475,9 +523,8 @@ export default function Inbox() {
         {tab === "open" && (
           <div className="flex items-center gap-1 px-3 py-2 overflow-x-auto">
             {([
-              { k: "all",            label: "All" },
-              { k: "awaiting_you",   label: "Your turn" },
-              { k: "awaiting_brand", label: "Awaiting" },
+              { k: "awaiting_you",   label: "Received" },
+              { k: "awaiting_brand", label: "Sent" },
               { k: "followup",       label: "Follow-up" },
             ] as Array<{ k: FilterKey; label: string }>).map(({ k, label }) => (
               <button
@@ -506,6 +553,7 @@ export default function Inbox() {
               <InboxIcon size={28} className="text-[#98a2b3]" />
               <p className="text-sm text-[#64748b]">
                 {tab === "archived" ? "No archived conversations."
+                  : tab === "trash"  ? "Trash is empty."
                   : query || filter !== "all" ? "No matches for the current filter."
                   : "No conversations yet."}
               </p>
@@ -612,14 +660,46 @@ export default function Inbox() {
                     </button>
                   ) : null
                 )}
-                <button
-                  onClick={() => handleArchive(detail?.status !== "archived")}
-                  className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-[#f0f2f6] transition justify-center"
-                  title={detail?.status === "archived" ? "Unarchive" : "Archive"}
-                >
-                  {detail?.status === "archived" ? <RotateCcw size={16} /> : <Archive size={16} />}
-                  <span className="hidden md:inline">{detail?.status === "archived" ? "Unarchive" : "Archive"}</span>
-                </button>
+                {/* Tab-specific actions */}
+                {tab === "trash" ? (
+                  <>
+                    <button
+                      onClick={handleRestore}
+                      className="text-sm text-[#6f6aa1] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-[#f0f2f6] transition justify-center"
+                      title="Restore conversation"
+                    >
+                      <RotateCcw size={16} />
+                      <span className="hidden md:inline">Restore</span>
+                    </button>
+                    <button
+                      onClick={handleDeleteForever}
+                      className="text-sm text-red-500 hover:text-red-700 flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-red-50 transition justify-center"
+                      title="Delete forever"
+                    >
+                      <Trash2 size={16} />
+                      <span className="hidden md:inline">Delete forever</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => handleArchive(detail?.status !== "archived")}
+                      className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-[#f0f2f6] transition justify-center"
+                      title={detail?.status === "archived" ? "Unarchive" : "Archive"}
+                    >
+                      {detail?.status === "archived" ? <RotateCcw size={16} /> : <Archive size={16} />}
+                      <span className="hidden md:inline">{detail?.status === "archived" ? "Unarchive" : "Archive"}</span>
+                    </button>
+                    <button
+                      onClick={handleTrash}
+                      className="text-sm text-[#64748b] hover:text-red-500 flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-red-50 transition justify-center"
+                      title="Move to trash (auto-delete in 15 days)"
+                    >
+                      <Trash2 size={16} />
+                      <span className="hidden md:inline">Trash</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 

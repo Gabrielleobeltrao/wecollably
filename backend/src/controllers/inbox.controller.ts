@@ -24,11 +24,18 @@ export async function listConversationsHandler(req: Request, res: Response) {
   if (!userId) return res.status(401).json({ error: "unauthorized" })
 
   const status = typeof req.query.status === "string" ? req.query.status : null
+  const trash  = String(req.query.trash || "") === "true"
   const limit  = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200)
   const before = typeof req.query.before === "string" ? new Date(req.query.before) : null
 
   const q: any = { userId }
-  if (status) q.status = status
+  // Trash: só convs com deletedAt setado. Caso contrário, exclui as trash.
+  if (trash) {
+    q.deletedAt = { $ne: null }
+  } else {
+    q.deletedAt = null
+    if (status) q.status = status
+  }
   if (before && !isNaN(before.getTime())) q.lastMessageAt = { $lt: before }
 
   const convs = await Conversation.find(q)
@@ -58,9 +65,10 @@ export async function listConversationsHandler(req: Request, res: Response) {
     const last = previews[i] as any
     return {
       id:             String(c._id),
-      brandId:        String(c.brandId),
+      brandId:        c.brandId ? String(c.brandId) : null,
       brandName:      brand?.name || c.brandEmail || "Unknown sender",
       brandImageUrl:  c.brandId ? brandImageUrl(String(c.brandId), !!brand?.imageData) : null,
+      brandEmail:     c.brandEmail || null,   // ← email específico do chat
       subject:        c.subject,
       status:         c.status,
       unreadCount:    c.unreadCount,
@@ -70,6 +78,7 @@ export async function listConversationsHandler(req: Request, res: Response) {
       followupIndex:  c.followupIndex || 0,
       followupMax:    c.followupMax   || 0,
       nextFollowupAt: c.nextFollowupAt || null,
+      deletedAt:      c.deletedAt || null,
     }
   })
 
@@ -195,6 +204,62 @@ export async function archiveConversationHandler(req: Request, res: Response) {
   )
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_found" })
   return res.json({ ok: true, status: next })
+}
+
+export const TRASH_TTL_DAYS = 15
+
+/**
+ * POST /inbox/conversations/:id/trash
+ * Soft-delete: marca a conversa pra ser purgada em 15 dias.
+ */
+export async function trashConversationHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  let convId: mongoose.Types.ObjectId
+  try { convId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+  const r = await Conversation.updateOne(
+    { _id: convId, userId, deletedAt: null },
+    { $set: { deletedAt: new Date(), nextFollowupAt: null } },
+  )
+  if (r.matchedCount === 0) return res.status(404).json({ error: "not_found_or_already_trashed" })
+  return res.json({ ok: true })
+}
+
+/**
+ * POST /inbox/conversations/:id/restore
+ * Restaura conversa do trash (zera deletedAt).
+ */
+export async function restoreConversationHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  let convId: mongoose.Types.ObjectId
+  try { convId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+  const r = await Conversation.updateOne(
+    { _id: convId, userId, deletedAt: { $ne: null } },
+    { $set: { deletedAt: null } },
+  )
+  if (r.matchedCount === 0) return res.status(404).json({ error: "not_in_trash" })
+  return res.json({ ok: true })
+}
+
+/**
+ * DELETE /inbox/conversations/:id
+ * Hard delete — só permitido se já estiver na trash. Apaga conv + messages.
+ */
+export async function deleteConversationHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  let convId: mongoose.Types.ObjectId
+  try { convId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+  const conv = await Conversation.findOne({ _id: convId, userId }).select({ deletedAt: 1 }).lean() as any
+  if (!conv) return res.status(404).json({ error: "not_found" })
+  if (!conv.deletedAt) return res.status(400).json({ error: "must_be_in_trash_first" })
+  await Message.deleteMany({ conversationId: convId })
+  await Conversation.deleteOne({ _id: convId, userId })
+  return res.json({ ok: true })
 }
 
 /**

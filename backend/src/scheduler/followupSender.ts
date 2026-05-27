@@ -268,6 +268,7 @@ export async function runFollowupSender() {
     const conv = await Conversation.findOneAndUpdate(
       {
         status: "open",
+        deletedAt: null,                        // pula convs na trash
         nextFollowupAt: { $ne: null, $lte: new Date() },
       },
       { $set: { nextFollowupAt: claimUntil } },
