@@ -1,7 +1,8 @@
 import { useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
+import { Mail, Lock, User as UserIcon, Eye, EyeOff, AlertCircle, ArrowRight, Check } from "lucide-react"
 import { authClient } from "../lib/authClient"
-import InputText from "../components/InputText"
+import AuthLayout from "../components/AuthLayout"
 
 const ERR_MAP: Record<string, string> = {
   USER_ALREADY_EXISTS: "An account with this email already exists. Try logging in.",
@@ -16,19 +17,19 @@ export default function Register() {
   const [lastName,  setLastName]  = useState("")
   const [email,     setEmail]     = useState("")
   const [password,  setPassword]  = useState("")
-  const [phone,     setPhone]     = useState("")
-  const [country,   setCountry]   = useState("")
-  const [city,      setCity]      = useState("")
+  const [showPwd,   setShowPwd]   = useState(false)
 
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+
+  const pwdLongEnough = password.length >= 8
 
   async function onSubmit(ev: React.FormEvent) {
     ev.preventDefault()
     setErr(null)
 
     if (!firstName.trim() || !lastName.trim() || !email.trim() || password.length < 8) {
-      setErr("Fill in name, email and a password with at least 8 characters.")
+      setErr("Fill in name, email, and a password with at least 8 characters.")
       return
     }
 
@@ -42,9 +43,6 @@ export default function Register() {
         name:      fullName,
         firstName: firstName.trim(),
         lastName:  lastName.trim(),
-        phone:     phone || undefined,
-        country:   country || undefined,
-        city:      city || undefined,
       } as any)
 
       if (error) {
@@ -65,39 +63,129 @@ export default function Register() {
     }
   }
 
-  // ===== Formulário de signup =====
   return (
-    <main className="flex w-full h-dvh justify-center items-center">
-      <div className="flex flex-col items-center m-10 pb-[80px] w-full lg:w-1/3">
-        <img src="/wecollably.svg" className="h-[96px] w-[96px]" />
-        <h2 className="text-xl font-bold mb-5 mt-6">Create your account</h2>
+    <AuthLayout
+      marketingTitle="Join the creators landing collabs on autopilot."
+      marketingSubtitle="Free to start. No credit card. Five minutes to your first verified pitch."
+    >
+      <h1 className="text-2xl sm:text-3xl font-bold text-[#2f2b54] tracking-tight">
+        Create your account
+      </h1>
+      <p className="mt-1.5 text-sm text-[#615a8a]">
+        Free forever. Upgrade when the brands roll in.
+      </p>
 
-        <form className="flex flex-col w-full gap-4" onSubmit={onSubmit}>
-          {err && <p className="text-sm text-red-500 text-center">{err}</p>}
+      {err && (
+        <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-red-50 border border-red-100 px-4 py-3 text-sm text-red-700">
+          <AlertCircle size={16} className="shrink-0 mt-0.5" />
+          <span>{err}</span>
+        </div>
+      )}
 
-          <div className="flex md:flex-row flex-col gap-4">
-            <InputText text="First name*" placeholder="First name" className="w-full" required value={firstName} onChange={(e: any) => setFirstName(e.target.value)} />
-            <InputText text="Last name*"  placeholder="Last name"  className="w-full" required value={lastName}  onChange={(e: any) => setLastName(e.target.value)} />
+      <form onSubmit={onSubmit} className="mt-7 flex flex-col gap-4">
+        {/* First + Last name */}
+        <div className="grid grid-cols-2 gap-3">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">First name</span>
+            <div className="relative">
+              <UserIcon size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
+              <input
+                type="text"
+                autoComplete="given-name"
+                required
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                placeholder="Sofia"
+                className="w-full h-12 pl-11 pr-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
+              />
+            </div>
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Last name</span>
+            <input
+              type="text"
+              autoComplete="family-name"
+              required
+              value={lastName}
+              onChange={(e) => setLastName(e.target.value)}
+              placeholder="Martins"
+              className="w-full h-12 px-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
+            />
+          </label>
+        </div>
+
+        {/* Email */}
+        <label className="flex flex-col gap-1.5">
+          <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Email</span>
+          <div className="relative">
+            <Mail size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
+            <input
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="w-full h-12 pl-11 pr-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
+            />
           </div>
+        </label>
 
-          <InputText text="Email*" type="email" placeholder="you@example.com" className="w-full" required value={email} onChange={(e: any) => setEmail(e.target.value)} />
-          <InputText text="Password* (min 8 chars)" type="password" placeholder="Password" className="w-full" required value={password} onChange={(e: any) => setPassword(e.target.value)} />
-
-          <div className="flex md:flex-row flex-col gap-4">
-            <InputText text="Phone"   placeholder="(optional)" className="w-full" value={phone}   onChange={(e: any) => setPhone(e.target.value)} />
-            <InputText text="Country" placeholder="(optional)" className="w-full" value={country} onChange={(e: any) => setCountry(e.target.value)} />
-            <InputText text="City"    placeholder="(optional)" className="w-full" value={city}    onChange={(e: any) => setCity(e.target.value)} />
+        {/* Password */}
+        <label className="flex flex-col gap-1.5">
+          <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Password</span>
+          <div className="relative">
+            <Lock size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
+            <input
+              type={showPwd ? "text" : "password"}
+              autoComplete="new-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="At least 8 characters"
+              className="w-full h-12 pl-11 pr-12 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPwd((p) => !p)}
+              aria-label={showPwd ? "Hide password" : "Show password"}
+              className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full text-[#98a2b3] hover:text-[#2f2b54] hover:bg-[#f0f2f6] flex items-center justify-center transition"
+            >
+              {showPwd ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
           </div>
+          <div className={`text-[11px] flex items-center gap-1.5 font-semibold transition ${
+            password.length === 0 ? "text-[#98a2b3]"
+              : pwdLongEnough ? "text-emerald-600"
+              : "text-amber-600"
+          }`}>
+            <Check size={12} strokeWidth={3} className={pwdLongEnough ? "opacity-100" : "opacity-40"} />
+            At least 8 characters
+          </div>
+        </label>
 
-          <button type="submit" disabled={loading} className="mt-4 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold disabled:opacity-50">
-            {loading ? "Creating…" : "Sign up"}
-          </button>
+        <button
+          type="submit"
+          disabled={loading}
+          className="mt-2 h-12 inline-flex items-center justify-center gap-2 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 disabled:opacity-50 transition shadow-lg shadow-fuchsia-500/20"
+        >
+          {loading ? "Creating account…" : (<>Create free account <ArrowRight size={16} /></>)}
+        </button>
 
-          <p className="text-center text-sm text-[#64748b] mt-2">
-            Already have an account? <Link to="/login" className="text-[#2f2b54] font-bold hover:underline">Log in</Link>
-          </p>
-        </form>
-      </div>
-    </main>
+        <p className="text-[11px] text-center text-[#98a2b3] leading-relaxed">
+          By creating an account you agree to our{" "}
+          <Link to="/terms" className="text-[#5e51a8] font-semibold hover:underline">Terms</Link>{" "}
+          and{" "}
+          <Link to="/privacy" className="text-[#5e51a8] font-semibold hover:underline">Privacy Policy</Link>.
+        </p>
+
+        <p className="text-center text-sm text-[#615a8a] mt-2">
+          Already have an account?{" "}
+          <Link to="/login" className="text-[#2f2b54] font-bold hover:underline">
+            Log in
+          </Link>
+        </p>
+      </form>
+    </AuthLayout>
   )
 }

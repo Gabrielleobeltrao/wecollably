@@ -1,7 +1,8 @@
 import { useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
+import { Mail, Lock, Eye, EyeOff, AlertCircle, ArrowRight } from "lucide-react"
 import { authClient } from "../lib/authClient"
-import InputText from "../components/InputText"
+import AuthLayout from "../components/AuthLayout"
 
 const ERR_MAP: Record<string, string> = {
   INVALID_EMAIL_OR_PASSWORD: "Invalid email or password.",
@@ -11,8 +12,9 @@ const ERR_MAP: Record<string, string> = {
 export default function Login() {
   const navigate = useNavigate()
 
-  const [email, setEmail] = useState<string>("")
-  const [password, setPassword] = useState<string>("")
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
+  const [showPwd, setShowPwd] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -27,8 +29,7 @@ export default function Login() {
         setError(ERR_MAP[code] || error.message || "Sign in failed")
         return
       }
-      // Força BA a buscar/cachear a session antes de navegar — evita race
-      // em que ProtectedRoute.useSession ainda devolve null e redireciona pra /login.
+      // Força BA a cachear a session antes de navegar — evita race com ProtectedRoute.
       await authClient.getSession()
       navigate("/HomeCreator", { replace: true })
     } catch (e: any) {
@@ -39,45 +40,90 @@ export default function Login() {
   }
 
   return (
-    <main className="flex w-full h-dvh justify-center items-center">
-      <div className="flex flex-col items-center m-10 pb-[80px] w-full lg:w-1/3">
-        <img src="/wecollably.svg" className="h-[128px] w-[128px]" />
-        <h2 className="text-xl font-bold mb-5 mt-10">Welcome Back</h2>
-        {error && <p className="text-sm text-red-500 text-center mb-3">{error}</p>}
-        <form onSubmit={onSubmit} className="flex flex-col w-full gap-4">
-          <InputText
-            placeholder="Email"
-            type="email"
-            value={email}
-            required
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          <InputText
-            placeholder="Password"
-            type="password"
-            value={password}
-            required
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <button
-            type="button"
-            className="self-end text-sm hover:underline"
-            onClick={() => navigate("/forgot-password")}
-          >
-            Forgot your password?
-          </button>
-          <button
-            type="submit"
-            disabled={loading}
-            className="gradient-brand text-white rounded-full h-[40px] px-5 text-base font-bold hover:opacity-90 disabled:opacity-50"
-          >
-            {loading ? "Loading..." : "Sign in"}
-          </button>
-          <p className="text-center text-sm text-[#64748b] mt-2">
-            New here? <Link to="/register" className="text-[#2f2b54] font-bold hover:underline">Create an account</Link>
-          </p>
-        </form>
-      </div>
-    </main>
+    <AuthLayout
+      marketingTitle="Welcome back. Your creator era keeps growing."
+      marketingSubtitle="Pick up where you left off — check your inbox, fire off a fresh pitch, and let follow-ups do their thing."
+    >
+      <h1 className="text-2xl sm:text-3xl font-bold text-[#2f2b54] tracking-tight">
+        Sign in
+      </h1>
+      <p className="mt-1.5 text-sm text-[#615a8a]">
+        Welcome back — let's keep the collabs rolling.
+      </p>
+
+      {error && (
+        <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-red-50 border border-red-100 px-4 py-3 text-sm text-red-700">
+          <AlertCircle size={16} className="shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <form onSubmit={onSubmit} className="mt-7 flex flex-col gap-4">
+        {/* Email */}
+        <label className="flex flex-col gap-1.5">
+          <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Email</span>
+          <div className="relative">
+            <Mail size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
+            <input
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="w-full h-12 pl-11 pr-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
+            />
+          </div>
+        </label>
+
+        {/* Password */}
+        <label className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Password</span>
+            <Link
+              to="/forgot-password"
+              className="text-[11px] font-bold text-[#5e51a8] hover:text-[#bf2d99] transition"
+            >
+              Forgot?
+            </Link>
+          </div>
+          <div className="relative">
+            <Lock size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
+            <input
+              type={showPwd ? "text" : "password"}
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className="w-full h-12 pl-11 pr-12 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPwd((p) => !p)}
+              aria-label={showPwd ? "Hide password" : "Show password"}
+              className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full text-[#98a2b3] hover:text-[#2f2b54] hover:bg-[#f0f2f6] flex items-center justify-center transition"
+            >
+              {showPwd ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
+        </label>
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="mt-2 h-12 inline-flex items-center justify-center gap-2 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 disabled:opacity-50 transition shadow-lg shadow-fuchsia-500/20"
+        >
+          {loading ? "Signing in…" : (<>Sign in <ArrowRight size={16} /></>)}
+        </button>
+
+        <p className="text-center text-sm text-[#615a8a] mt-2">
+          New here?{" "}
+          <Link to="/register" className="text-[#2f2b54] font-bold hover:underline">
+            Create an account
+          </Link>
+        </p>
+      </form>
+    </AuthLayout>
   )
 }
