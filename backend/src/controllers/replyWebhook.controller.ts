@@ -129,16 +129,39 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     } catch { /* ignore */ }
   }
 
-  // ===== Tier 4: Smart match — local-part é username → user → conv ativa com aquela brand =====
+  // ===== Tier 4: Smart match — local-part é username → user → CRIA nova conversa =====
+  // Regra: se não casou via In-Reply-To (ou seja, não é continuação de uma thread),
+  // tratamos como uma nova conversa (mesmo que já exista uma com aquela brand).
+  // Cada thread de email = um chat independente.
   if (!conv && fromAddr) {
     const user = await User.findOne({ username: localPart }).select({ _id: 1 }).lean() as any
     if (user) {
-      conv = await Conversation.findOne({
-        userId: user._id,
-        brandEmail: fromAddr,
-        status: { $in: ["open", "replied"] },
-      }).sort({ lastMessageAt: -1 })
-      if (conv) routingTier = "smart-match"
+      // Acha a brand pelo email no emailList (qualquer entry casa)
+      const brand = await Brand.findOne({
+        "emailList.email": fromAddr,
+      }).select({ _id: 1, name: 1 }).lean() as any
+      if (brand) {
+        const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim() || "wecollably.com"
+        const newConvId = new mongoose.Types.ObjectId()
+        const newReplyAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
+        conv = await Conversation.create({
+          _id:           newConvId,
+          userId:        user._id,
+          brandId:       brand._id,
+          brandEmail:    fromAddr,
+          replyAddress:  newReplyAddress,
+          subject:       payload.Subject || "(no subject)",
+          lastMessageAt: new Date(),
+          // status "replied" = aguardando ação do creator (brand iniciou)
+          status:        "replied",
+          unreadCount:   0, // será incrementado no fluxo abaixo
+          followupIndex: 0,
+          followupMax:   0,           // sem follow-up auto pra threads que NÓS não iniciamos
+          followupDelayDays: 7,
+          nextFollowupAt: null,
+        }) as any
+        routingTier = "new-thread"
+      }
     }
   }
 

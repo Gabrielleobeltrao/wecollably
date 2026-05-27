@@ -120,9 +120,14 @@ function ConversationRow({
             </span>
             <span className="text-[11px] text-[#98a2b3] shrink-0">{formatRelative(it.lastMessageAt)}</span>
           </div>
+          {it.subject && (
+            <div className="text-[11px] text-[#6f6aa1] truncate mt-0.5 font-semibold">
+              {it.subject}
+            </div>
+          )}
           <div className="text-xs text-[#64748b] truncate mt-0.5">
             {it.lastDirection === "outbound" ? "You: " : ""}
-            {it.lastPreview || it.subject}
+            {it.lastPreview || ""}
           </div>
           {/* Tag chips: brand replied / FU progress */}
           <div className="flex items-center gap-1.5 mt-1">
