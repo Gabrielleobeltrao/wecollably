@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
+import { gradientFromString, initialOf } from "../lib/brandAvatar"
 import {
   ArrowRight, Sparkles, Mail, Send, Repeat, Inbox, ShieldCheck, Layers, Zap, Users,
   Star, Check, ChevronDown, Crown, Heart, Instagram,
@@ -127,7 +128,7 @@ function HeroMockup() {
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
             <div className="h-8 w-8 rounded-full gradient-brand flex items-center justify-center text-white">
-              <Inbox size={14} />
+              <Mail size={14} />
             </div>
             <div className="text-[13px] font-bold text-[#2f2b54]">Your inbox</div>
           </div>
@@ -139,17 +140,27 @@ function HeroMockup() {
 
         <div className="flex flex-col gap-2.5">
           {[
-            { brand: "Rhode Beauty", preview: "Love your vibe — sending you our PR list…", unread: true, color: "from-pink-400 to-rose-500" },
-            { brand: "Sol de Janeiro", preview: "Hi! Let's chat about a Body Mist collab ✨", unread: true, color: "from-amber-400 to-orange-500" },
-            { brand: "REVOLVE", preview: "Forwarded to our PR team — stay tuned!", unread: true, color: "from-violet-400 to-fuchsia-500" },
-            { brand: "OSEA", preview: "You: Hi! I'm a creator focused on clean…", unread: false, color: "from-teal-400 to-emerald-500" },
+            // brand cadastrada → foto real
+            { brand: "Rare Beauty",     img: "/landing/rare-beauty.webp",         preview: "Love your vibe — sending you our PR list…", unread: true },
+            { brand: "Maison Margiela", img: "/landing/maison-margiela.webp",     preview: "Hi! Let's chat about a Replica collab ✨", unread: true },
+            { brand: "Hourglass",       img: "/landing/hourglass-cosmetics.webp", preview: "Forwarded to our PR team — stay tuned!", unread: true },
+            // sender não cadastrado → círculo colorido com inicial (hash do nome)
+            { brand: "ana@bloomdaily.com", img: null, preview: "You: Hi! I'm a creator focused on clean…", unread: false },
           ].map((row, i) => (
             <div
               key={i}
               className="flex items-center gap-3 rounded-2xl bg-white px-3 py-2.5 border border-[#f1eaff]"
             >
-              <div className={`h-9 w-9 rounded-full bg-gradient-to-br ${row.color} flex items-center justify-center text-white text-xs font-bold shrink-0`}>
-                {row.brand.charAt(0)}
+              <div
+                className={`h-9 w-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+                  row.img ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(row.brand)}`
+                }`}
+              >
+                {row.img ? (
+                  <img src={row.img} alt="" className="w-full h-full object-cover" />
+                ) : (
+                  <span className="text-white text-xs font-bold">{initialOf(row.brand)}</span>
+                )}
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
@@ -157,7 +168,7 @@ function HeroMockup() {
                     {row.brand}
                   </div>
                   {row.unread && (
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white uppercase tracking-wider">
+                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gradient-to-br from-pink-50 to-violet-50 border border-pink-100 text-[#bf2d99] uppercase tracking-wider">
                       Reply
                     </span>
                   )}
@@ -184,9 +195,9 @@ function HeroMockup() {
       <div className="hidden sm:block absolute -left-10 top-12 animate-floatY [animation-delay:1s] rounded-2xl bg-white shadow-xl border border-white/60 p-3 text-[11px] font-bold text-[#2f2b54]">
         <div className="flex items-center gap-2">
           <div className="h-6 w-6 rounded-full bg-gradient-to-br from-pink-400 to-rose-500 flex items-center justify-center text-white">
-            <Heart size={11} />
+            <Mail size={11} />
           </div>
-          New match
+          Added to PR list
         </div>
       </div>
       <div className="hidden sm:block absolute -right-6 bottom-16 animate-floatY [animation-delay:2s] rounded-2xl bg-white shadow-xl border border-white/60 p-3">
@@ -229,20 +240,21 @@ function MockupShell({ children, label }: { children: React.ReactNode; label: st
 
 // ---------- INBOX ----------
 function InboxMockup() {
+  // img:null → sender não cadastrado → círculo colorido com inicial (igual ao sistema)
   const convs = [
-    { brand: "Rhode Beauty", img: "Logo_Rhode_Banner_Para_Blog_Tu_Maquillaje 5.21.00 PM.png", preview: "Love your vibe — sending you our PR list…", time: "2m", unread: true,  bucket: "reply" },
-    { brand: "Sol de Janeiro", img: "Sol_de_Janeiro_Logo.jpg", preview: "Hi! Let's chat about a collab ✨", time: "1h", unread: true,  bucket: "reply" },
-    { brand: "REVOLVE", img: "revolve__cover.jpeg", preview: "Forwarded to our PR team — stay tuned!", time: "3h", unread: false, bucket: "reply" },
-    { brand: "OSEA", img: "OSEA_logo.webp", preview: "You: Hi! I'm a creator focused on clean…", time: "1d", unread: false, bucket: "awaiting" },
-    { brand: "Rare Beauty", img: "Rare_beauty.png", preview: "You: Quick intro from a creator", time: "2d", unread: false, bucket: "followup" },
+    { brand: "Rare Beauty",         img: "/landing/rare-beauty.webp",         preview: "Love your vibe — sending you our PR list…", time: "2m", unread: true,  bucket: "reply" },
+    { brand: "Kiehl's",             img: "/landing/kiehl-s.webp",             preview: "Hi! Let's chat about a collab ✨",          time: "1h", unread: true,  bucket: "reply" },
+    { brand: "Hourglass",           img: "/landing/hourglass-cosmetics.webp", preview: "Forwarded to our PR team — stay tuned!",    time: "3h", unread: false, bucket: "reply" },
+    { brand: "ana@bloomdaily.com",  img: null,                                preview: "You: Hi! I'm a creator focused on clean…",  time: "1d", unread: false, bucket: "awaiting" },
+    { brand: "SKKN by Kim",         img: "/landing/skkn-by-kim.webp",         preview: "You: Quick intro from a creator",            time: "2d", unread: false, bucket: "followup" },
   ]
   return (
     <div className="grid grid-cols-12 h-[420px] sm:h-[460px] text-[#2f2b54]">
-      {/* list */}
-      <aside className="col-span-5 border-r border-[#e6e8ec] flex flex-col">
+      {/* list — mobile = full width (sem thread). Desktop md+ = split 5/7. */}
+      <aside className="col-span-12 md:col-span-5 border-r border-[#e6e8ec] flex flex-col">
         <div className="px-3 py-3 border-b border-[#e6e8ec] flex items-center justify-between">
           <div className="flex items-center gap-1.5">
-            <Inbox size={13} />
+            <Mail size={13} className="text-[#bf2d99]" />
             <span className="text-[12px] font-bold">Inbox</span>
             <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#2f2b54] text-white">3</span>
           </div>
@@ -267,8 +279,16 @@ function InboxMockup() {
                 i === 0 ? "bg-[#f0f2f6]" : ""
               }`}
             >
-              <div className="h-7 w-7 rounded-full bg-gray-200 overflow-hidden shrink-0 border border-white shadow-sm">
-                <img src={`/brands/${c.img}`} alt="" className="w-full h-full object-cover" loading="lazy" />
+              <div
+                className={`h-7 w-7 rounded-full shrink-0 border border-white shadow-sm overflow-hidden flex items-center justify-center ${
+                  c.img ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(c.brand)}`
+                }`}
+              >
+                {c.img ? (
+                  <img src={c.img} alt="" className="w-full h-full object-cover" loading="lazy" />
+                ) : (
+                  <span className="text-white text-[10px] font-bold">{initialOf(c.brand)}</span>
+                )}
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
@@ -279,7 +299,7 @@ function InboxMockup() {
                 </div>
                 <div className="text-[10px] text-[#98a2b3] truncate mt-0.5">{c.preview}</div>
                 {c.bucket === "reply" && c.unread && (
-                  <span className="mt-1 inline-block text-[8px] font-bold px-1.5 py-0.5 rounded bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white uppercase tracking-wider">
+                  <span className="mt-1 inline-block text-[8px] font-bold px-1.5 py-0.5 rounded bg-gradient-to-br from-pink-50 to-violet-50 border border-pink-100 text-[#bf2d99] uppercase tracking-wider">
                     Reply
                   </span>
                 )}
@@ -294,15 +314,15 @@ function InboxMockup() {
         </div>
       </aside>
 
-      {/* thread */}
-      <section className="col-span-7 flex flex-col">
+      {/* thread — escondido no mobile (UX igual ao /inbox real: lista OU thread, nunca os 2) */}
+      <section className="hidden md:flex col-span-7 flex-col">
         <div className="px-4 py-3 border-b border-[#e6e8ec] flex items-center gap-2">
           <div className="h-8 w-8 rounded-full overflow-hidden bg-gray-200 border border-white shadow-sm">
-            <img src="/brands/Logo_Rhode_Banner_Para_Blog_Tu_Maquillaje 5.21.00 PM.png" alt="" className="w-full h-full object-cover" loading="lazy" />
+            <img src="/landing/rare-beauty.webp" alt="" className="w-full h-full object-cover" loading="lazy" />
           </div>
           <div className="min-w-0">
-            <div className="text-[12px] font-bold truncate">Rhode Beauty</div>
-            <div className="text-[10px] text-[#98a2b3] truncate">partnerships@rhodeskin.com</div>
+            <div className="text-[12px] font-bold truncate">Rare Beauty</div>
+            <div className="text-[10px] text-[#98a2b3] truncate">pr@rarebeauty.com</div>
           </div>
         </div>
         <div className="flex-1 px-4 py-3 space-y-2.5 overflow-hidden bg-[#fafbfc]">
@@ -313,13 +333,13 @@ function InboxMockup() {
               <span className="text-[9px] text-emerald-600 font-bold">Sent</span>
             </div>
             <div className="text-[11px] text-[#2f2b54] leading-relaxed line-clamp-3">
-              Hi Rhode team! I'm Sofia, a beauty creator with a community of 32k focused on clean skincare routines…
+              Hi Rare Beauty team! I'm Sofia, a beauty creator with a community of 32k focused on clean skincare routines…
             </div>
           </div>
           <div className="bg-gradient-to-br from-pink-50 to-violet-50 rounded-2xl border border-pink-100 px-3 py-2.5">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-[10px] font-bold text-[#bf2d99]">Rhode Beauty · just now</span>
-              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-[#bf2d99]">Rare Beauty · just now</span>
+              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gradient-to-br from-pink-50 to-violet-50 border border-pink-100 text-[#bf2d99] uppercase tracking-wider">
                 Reply
               </span>
             </div>
@@ -353,7 +373,7 @@ const BRANDS_POOL = [
   { name: "Kiehl's",        img: "/landing/kiehl-s.webp",             tags: ["Skincare", "Heritage"],  desc: "Apothecary-style skincare trusted for over 170 years." },
   { name: "NARS",           img: "/landing/nars.webp",                tags: ["Makeup", "Iconic"],      desc: "High-impact color and the cult-favorite Orgasm blush." },
   { name: "Mad Hippie",     img: "/landing/mad-hippie.webp",          tags: ["Skincare", "Vegan"],     desc: "Antioxidant-rich, cruelty-free actives that deliver." },
-  { name: "Sol de Janeiro", img: "/landing/sol-de-janeiro.webp",      tags: ["Body care", "Iconic"],   desc: "Brazilian-inspired body care with cult-status fragrances." },
+  { name: "Maybelline",     img: "/landing/maybelline.webp",          tags: ["Makeup", "Drugstore"],   desc: "Iconic drugstore makeup with cult products like Sky High mascara." },
 ]
 
 function BrandsMockup() {
@@ -377,10 +397,11 @@ function BrandsMockup() {
             <Sparkles size={10} className="mr-1.5 text-[#98a2b3]" />
             Search brands…
           </div>
-          <div className="h-7 px-2 rounded-xl border-2 border-[#e6e8ec] bg-white flex items-center text-[9px] font-bold text-[#2f2b54]">
+          {/* Controles compactos — só sm+ pra não estourar no mobile */}
+          <div className="hidden sm:flex h-7 px-2 rounded-xl border-2 border-[#e6e8ec] bg-white items-center text-[9px] font-bold text-[#2f2b54]">
             12 / page ▾
           </div>
-          <div className="h-7 rounded-xl border-2 border-[#e6e8ec] bg-white overflow-hidden inline-flex">
+          <div className="hidden sm:inline-flex h-7 rounded-xl border-2 border-[#e6e8ec] bg-white overflow-hidden">
             <span className="h-full px-2 flex items-center bg-[#2f2b54] text-white">
               {/* grid icon */}
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
@@ -397,12 +418,14 @@ function BrandsMockup() {
         </div>
       </div>
 
-      {/* Grid of 3 hero-image cards (mirrors BrandPreview) */}
-      <div className="flex-1 p-3 grid grid-cols-3 gap-2.5 overflow-hidden">
+      {/* Grid of 3 hero-image cards (mirrors BrandPreview) — mobile = 1 card, sm+ = 3 */}
+      <div className="flex-1 p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5 overflow-hidden">
         {cards.map((c, i) => (
           <div
             key={`${c.name}-${offset}`}
-            className="relative rounded-2xl overflow-hidden border border-[#e6e8ec] bg-white flex flex-col animate-cardSwap"
+            className={`relative rounded-2xl overflow-hidden border border-[#e6e8ec] bg-white flex flex-col animate-cardSwap ${
+              i > 0 ? "hidden sm:flex" : ""
+            }`}
             style={{ animationDelay: `${i * 200}ms` }}
           >
             {/* Hero image with gradient overlay */}
@@ -525,7 +548,7 @@ function HomeMockup() {
         </div>
         <div className="rounded-2xl border border-[#e6e8ec] p-3">
           <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">Brand match</div>
-          <div className="text-[12px] font-bold mt-1 truncate">Sol de Janeiro</div>
+          <div className="text-[12px] font-bold mt-1 truncate">Rare Beauty</div>
           <div className="text-[10px] text-[#64748b]">picked for you today</div>
         </div>
       </div>
@@ -538,13 +561,21 @@ function HomeMockup() {
         </div>
         <div className="divide-y divide-[#e6e8ec] overflow-hidden">
           {[
-            { brand: "Rhode Beauty",   img: "Logo_Rhode_Banner_Para_Blog_Tu_Maquillaje 5.21.00 PM.png", preview: "Love your vibe — sending you our PR list…", t: "2m" },
-            { brand: "Sol de Janeiro", img: "Sol_de_Janeiro_Logo.jpg",                                  preview: "Hi! Let's chat about a collab ✨",          t: "1h" },
-            { brand: "REVOLVE",        img: "revolve__cover.jpeg",                                      preview: "Forwarded to our PR team — stay tuned!",   t: "3h" },
+            { brand: "Rare Beauty",         img: "/landing/rare-beauty.webp", preview: "Love your vibe — sending you our PR list…", t: "2m" },
+            { brand: "ana@bloomdaily.com",  img: null,                        preview: "Hi! Let's chat about a collab ✨",          t: "1h" },
+            { brand: "Hourglass",           img: "/landing/hourglass-cosmetics.webp", preview: "Forwarded to our PR team — stay tuned!", t: "3h" },
           ].map((r, i) => (
             <div key={i} className="flex items-center gap-2 px-3 py-2">
-              <div className="h-7 w-7 rounded-full bg-gray-200 overflow-hidden shrink-0">
-                <img src={`/brands/${r.img}`} alt="" className="w-full h-full object-cover" loading="lazy" />
+              <div
+                className={`h-7 w-7 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+                  r.img ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(r.brand)}`
+                }`}
+              >
+                {r.img ? (
+                  <img src={r.img} alt="" className="w-full h-full object-cover" loading="lazy" />
+                ) : (
+                  <span className="text-white text-[10px] font-bold">{initialOf(r.brand)}</span>
+                )}
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
@@ -658,25 +689,6 @@ export default function LandingPage() {
               >
                 See how it works
               </a>
-            </div>
-            <div className="mt-8 flex items-center gap-5 text-xs text-[#615a8a]">
-              <div className="flex -space-x-2">
-                {["#fbcfe8", "#ddd6fe", "#fde68a", "#a7f3d0"].map((c, i) => (
-                  <div
-                    key={i}
-                    className="h-7 w-7 rounded-full border-2 border-white"
-                    style={{ background: c }}
-                  />
-                ))}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <div className="flex gap-0.5">
-                  {Array.from({ length: 5 }).map((_, i) => (
-                    <Star key={i} size={12} className="fill-amber-400 text-amber-400" />
-                  ))}
-                </div>
-                <span className="font-semibold text-[#2f2b54]">Loved by creators worldwide</span>
-              </div>
             </div>
           </Reveal>
 
@@ -920,12 +932,14 @@ export default function LandingPage() {
                     </li>
                   ))}
                 </ul>
-                <Link
-                  to="/register"
-                  className="mt-auto pt-7 inline-flex items-center justify-center gap-2 h-12 rounded-full bg-[#f0eaff] text-[#2f2b54] font-bold hover:bg-[#e6dcff] transition"
-                >
-                  Get started free
-                </Link>
+                <div className="mt-auto pt-7">
+                  <Link
+                    to="/register"
+                    className="w-full inline-flex items-center justify-center gap-2 h-12 rounded-full bg-[#f0eaff] text-[#2f2b54] font-bold hover:bg-[#e6dcff] transition"
+                  >
+                    Get started free
+                  </Link>
+                </div>
               </div>
             </Reveal>
 
@@ -960,12 +974,14 @@ export default function LandingPage() {
                     </li>
                   ))}
                 </ul>
-                <Link
-                  to="/register"
-                  className="mt-auto pt-7 inline-flex items-center justify-center gap-2 h-12 rounded-full bg-white text-[#2f2b54] font-bold hover:opacity-90 transition"
-                >
-                  Start your Pro journey <ArrowRight size={16} />
-                </Link>
+                <div className="mt-auto pt-7">
+                  <Link
+                    to="/register"
+                    className="w-full inline-flex items-center justify-center gap-2 h-12 rounded-full bg-white text-[#2f2b54] font-bold hover:opacity-90 transition"
+                  >
+                    Start your Pro journey <ArrowRight size={16} />
+                  </Link>
+                </div>
               </div>
             </Reveal>
           </div>
