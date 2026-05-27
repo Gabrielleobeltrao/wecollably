@@ -83,20 +83,13 @@ export async function fetchCurrentUser(): Promise<any | null> {
 }
 
 export async function saveProfile(form: any) {
-  const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("Not authenticated")
-
   const res = await apiFetch(`${BASE_URL}/user/me`, {
     method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(form),
   })
 
   if (res.status === 401) {
-    localStorage.removeItem("accessToken")
     localStorage.removeItem("user")
     throw new Error("Session expired. Please log in again.")
   }
@@ -118,15 +111,9 @@ type TemplatePayload = {
 }
 
 export async function saveTemplate(payload: TemplatePayload) {
-  const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("User not authenticated")
-
   const res = await apiFetch(`${BASE_URL}/templates`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   })
 
@@ -146,12 +133,8 @@ export async function saveTemplate(payload: TemplatePayload) {
 }
 
 export async function deleteTemplate(id: string) {
-  const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("User not authenticated")
-
   const res = await apiFetch(`${BASE_URL}/templates/${id}`, {
     method: "DELETE",
-    headers: { Authorization: `Bearer ${token}` },
   })
 
   const text = await res.text().catch(() => "")
@@ -536,15 +519,9 @@ export async function createBrand(payload: {
   tags: [string, string]
   emailList?: BrandEmail[]
 }): Promise<Brand> {
-  const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("Not authenticated")
-
   const res = await apiFetch(`${BASE_URL}/brands`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       ...payload,
       emailList: (payload.emailList ?? []).map(e => ({
@@ -564,14 +541,9 @@ export async function updateBrand(
   id: string,
   payload: Partial<{ name: string; description: string; tags: [string, string]; emailList: BrandEmail[] }>
 ): Promise<Brand> {
-  const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("Not authenticated")
-
   const res = await apiFetch(`${BASE_URL}/brands/${id}`, {
     method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}` },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(
       payload.emailList
         ? {
@@ -592,12 +564,8 @@ export async function updateBrand(
 
 // DELETE /brands/:id (Admin)
 export async function deleteBrand(id: string): Promise<{ ok: true }> {
-  const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("Not authenticated")
-
   const res = await apiFetch(`${BASE_URL}/brands/${id}`, {
     method: "DELETE",
-    headers: { Authorization: `Bearer ${token}` },
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to delete brand")
@@ -606,18 +574,12 @@ export async function deleteBrand(id: string): Promise<{ ok: true }> {
 
 // POST /brands/:id (Admin)
 export async function uploadBrandImage(id: string, file: File): Promise<Brand> {
-  const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("Not authenticated")
-
   const form = new FormData()
   form.append("image", file)
 
   const res = await apiFetch(`${BASE_URL}/brands/${id}/image`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      // NÃO põe Content-Type manualmente aqui, deixa o browser setar boundary do multipart
-    },
+    // NÃO põe Content-Type manualmente aqui, deixa o browser setar boundary do multipart
     body: form,
   })
 
@@ -642,9 +604,6 @@ export type UsersPage = {
 export async function listUsers(
   params: { page?: number; limit?: number; q?: string } = {}
 ): Promise<UsersPage> {
-  const token = localStorage.getItem("accessToken")
-  if (!token) throw new Error("Not authenticated")
-
   const qsp = new URLSearchParams({
     page: String(params.page ?? 1),
     limit: String(params.limit ?? 20),
@@ -654,10 +613,7 @@ export async function listUsers(
 
   const res = await apiFetch(`${BASE_URL}/user/users-list?${qsp.toString()}`, {
     method: "GET",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { "Content-Type": "application/json" },
   })
 
   const data = await res.json().catch(() => ({}))

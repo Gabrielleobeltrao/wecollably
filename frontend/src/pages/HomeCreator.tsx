@@ -67,10 +67,9 @@ type UserInfo = {
 }
 
 async function refreshMeToLocal() {
-  const token = localStorage.getItem("accessToken")
-  if (!token) return
   const res = await fetch(`${import.meta.env.VITE_API_URL}/user/me`, {
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
   })
   const data = await res.json().catch(() => ({}))
   if (res.ok && data?.user) {
