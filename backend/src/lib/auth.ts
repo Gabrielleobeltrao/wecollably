@@ -38,7 +38,8 @@ export const auth = betterAuth({
   // ===== Email + senha =====
   emailAndPassword: {
     enabled: true,
-    requireEmailVerification: true,
+    // Login não exige email verificado — banner no /HomeCreator pede para o usuário verificar.
+    requireEmailVerification: false,
     minPasswordLength: 8,
     sendResetPassword: async ({ user, url }) => {
       await sendSystemEmail(

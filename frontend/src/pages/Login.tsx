@@ -6,7 +6,6 @@ import InputText from "../components/InputText"
 const ERR_MAP: Record<string, string> = {
   INVALID_EMAIL_OR_PASSWORD: "Invalid email or password.",
   USER_NOT_FOUND: "Account not found. Try signing up.",
-  EMAIL_NOT_VERIFIED: "Verify your email before logging in. Check your inbox.",
 }
 
 export default function Login() {

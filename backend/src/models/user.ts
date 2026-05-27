@@ -67,6 +67,7 @@ const userSchema = new Schema({
   firstName: { type: String, minlength: 2 },
   lastName:  { type: String, minlength: 2 },
   email:     { type: String, required: true, unique: true, lowercase: true, trim: true },
+  emailVerified: { type: Boolean, default: false },
   // Username único — vira local-part do email <username>@wecollably.com.
   // Opcional no schema pra permitir backfill incremental (legacy users ainda não têm).
   // Quando preenchido, deve ser único e seguir regex (validado em lib/username.ts).

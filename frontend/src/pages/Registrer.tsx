@@ -1,6 +1,5 @@
 import { useState } from "react"
-import { Link } from "react-router-dom"
-import { Mail, CheckCircle2 } from "lucide-react"
+import { Link, useNavigate } from "react-router-dom"
 import { authClient } from "../lib/authClient"
 import InputText from "../components/InputText"
 
@@ -11,6 +10,8 @@ const ERR_MAP: Record<string, string> = {
 }
 
 export default function Register() {
+  const navigate = useNavigate()
+
   const [firstName, setFirstName] = useState("")
   const [lastName,  setLastName]  = useState("")
   const [email,     setEmail]     = useState("")
@@ -21,7 +22,6 @@ export default function Register() {
 
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [verifyEmail, setVerifyEmail] = useState<string | null>(null)
 
   async function onSubmit(ev: React.FormEvent) {
     ev.preventDefault()
@@ -34,9 +34,10 @@ export default function Register() {
 
     try {
       setLoading(true)
+      const normEmail = email.trim().toLowerCase()
       const fullName = `${firstName.trim()} ${lastName.trim()}`.trim()
       const { error } = await authClient.signUp.email({
-        email:     email.trim().toLowerCase(),
+        email:     normEmail,
         password,
         name:      fullName,
         firstName: firstName.trim(),
@@ -52,41 +53,16 @@ export default function Register() {
         return
       }
 
-      // Email verification required — mostra tela "check your inbox"
-      setVerifyEmail(email.trim().toLowerCase())
+      // Garantia: signup já cria sessão por padrão, mas pedimos signIn explícito
+      // pra cobrir o caso de BA não auto-logar.
+      await authClient.signIn.email({ email: normEmail, password }).catch(() => null)
+      await authClient.getSession()
+      navigate("/HomeCreator", { replace: true })
     } catch (e: any) {
       setErr(e?.message || "Sign up failed")
     } finally {
       setLoading(false)
     }
-  }
-
-  // ===== Estado pós-signup: aguardando verificação =====
-  if (verifyEmail) {
-    return (
-      <main className="flex w-full h-dvh justify-center items-center px-4">
-        <div className="flex flex-col items-center text-center max-w-md">
-          <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white mb-6">
-            <Mail size={28} />
-          </div>
-          <h2 className="text-xl font-bold text-[#2f2b54] mb-3">Check your email</h2>
-          <p className="text-sm text-[#64748b] mb-6">
-            We sent a verification link to <span className="font-semibold text-[#2f2b54]">{verifyEmail}</span>.
-            Click it to finish creating your account.
-          </p>
-          <div className="flex gap-2 items-center text-xs text-[#98a2b3] mb-6">
-            <CheckCircle2 size={14} />
-            <span>You'll be signed in automatically once verified.</span>
-          </div>
-          <Link
-            to="/login"
-            className="text-sm text-[#2f2b54] font-bold hover:underline"
-          >
-            Go to login
-          </Link>
-        </div>
-      </main>
-    )
   }
 
   // ===== Formulário de signup =====

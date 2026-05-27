@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { Mail, Repeat, Send, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown } from "lucide-react"
+import { Mail, Repeat, Send, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
+import { authClient } from "../lib/authClient"
 import { fetchCurrentUser, listConversations, toPublicUrl, type ConversationListItem } from "../lib/api"
 import AchievementBadges from "../components/AchievementBadges"
 import BrandPreview from "../components/BrandPreview"
@@ -53,7 +54,9 @@ function useIsDesktop(breakpoint = 1024) {
 
 type UserInfo = {
   id: string
+  email?: string
   firstName?: string
+  emailVerified?: boolean
   plan: "free" | "pro"
   totalEmailsSent: number
   monthEmailsSent: number
@@ -94,6 +97,22 @@ export default function Home() {
   const isDesktop = useIsDesktop() // mantém mesma lógica desktop/mobile
   const [suggestOpen, setSuggestOpen] = useState(false)
 
+  // ===== Email verification banner =====
+  const [verifyState, setVerifyState] = useState<"idle" | "sending" | "sent" | "error">("idle")
+  async function handleResendVerification() {
+    if (!user?.email || verifyState === "sending") return
+    setVerifyState("sending")
+    try {
+      const { error } = await authClient.sendVerificationEmail({
+        email: user.email,
+        callbackURL: `${window.location.origin}/HomeCreator`,
+      })
+      setVerifyState(error ? "error" : "sent")
+    } catch {
+      setVerifyState("error")
+    }
+  }
+
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     const fromCheckout = params.get("fromCheckout") === "1"
@@ -125,22 +144,25 @@ export default function Home() {
         await refreshMeToLocal()
         sessionStorage.removeItem("awaitStripeReturn")
       }
-      // Tenta localStorage primeiro (cache rápido), senão busca via /user/me
-      // (cookie BA cuida da auth).
+      // Cache do localStorage só pra render inicial rápido — sempre refaz o
+      // fetch pra garantir campos novos (emailVerified, etc).
       let u: any = null
       const raw = localStorage.getItem("user")
       if (raw) {
         try { u = JSON.parse(raw) } catch {}
       }
-      if (!u) {
-        u = await fetchCurrentUser()
-        if (u) localStorage.setItem("user", JSON.stringify(u))
+      const fresh = await fetchCurrentUser()
+      if (fresh) {
+        u = fresh
+        localStorage.setItem("user", JSON.stringify(fresh))
       }
       if (!u) return
 
       const normalized: UserInfo = {
         id: u.id,
+        email: u.email,
         firstName: u.firstName,
+        emailVerified: !!u.emailVerified,
         plan: (u.plan === "pro" ? "pro" : "free") as "free" | "pro",
         totalEmailsSent: u.totalEmailsSent ?? 0,
         monthEmailsSent: u.monthEmailsSent ?? 0,
@@ -332,6 +354,35 @@ export default function Home() {
         onDismissAll={closeAll}
       />
       <SuggestBrandModal open={suggestOpen} onClose={() => setSuggestOpen(false)} />
+
+      {/* ===== Verify email banner ===== */}
+      {user && !user.emailVerified && (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <AlertTriangle size={18} />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-[#2f2b54]">Verify your email</p>
+              <p className="text-xs text-[#64748b] mt-0.5">
+                We sent a verification link to <span className="font-semibold text-[#2f2b54]">{user.email}</span>. Check your inbox (and spam) to confirm your account.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleResendVerification}
+            disabled={verifyState === "sending" || verifyState === "sent"}
+            className="self-start sm:self-auto whitespace-nowrap inline-flex items-center gap-2 rounded-full bg-[#2f2b54] hover:bg-[#3b3768] disabled:opacity-50 text-white text-xs font-bold px-4 h-[36px] transition"
+          >
+            <Mail size={14} />
+            {verifyState === "sending" ? "Sending…"
+              : verifyState === "sent" ? "Email sent ✓"
+              : verifyState === "error" ? "Try again"
+              : "Resend email"}
+          </button>
+        </div>
+      )}
 
       {/* ===== Header — greeting + unread + upgrade CTA ===== */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
