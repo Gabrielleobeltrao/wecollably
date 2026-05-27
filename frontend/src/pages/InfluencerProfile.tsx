@@ -98,24 +98,30 @@ export default function InfluencerProfile() {
   })
   const [savingPersonal, setSavingPersonal] = useState(false)
 
-  // Username availability check — debounced
+  // Username availability check — manual via botão
   const [usernameStatus, setUsernameStatus] = useState<{ state: "idle" | "checking" | "available" | "taken" | "invalid"; reason?: string }>({ state: "idle" })
+  // Reset status quando o input muda (evita mostrar resultado obsoleto)
   useEffect(() => {
+    setUsernameStatus({ state: "idle" })
+  }, [form.username])
+
+  async function handleCheckUsername() {
     const candidate = (form.username || "").trim().toLowerCase()
-    // Se igual ao do user atual → idle (não mostra check). Se vazio → idle.
-    if (!candidate || candidate === (user?.username || "").toLowerCase()) {
+    if (!candidate) {
+      setUsernameStatus({ state: "invalid", reason: "empty" })
+      return
+    }
+    if (candidate === (user?.username || "").toLowerCase()) {
       setUsernameStatus({ state: "idle" })
+      setToast({ type: "info", message: "That's your current username." })
       return
     }
     setUsernameStatus({ state: "checking" })
-    const id = setTimeout(async () => {
-      const r = await checkUsernameAvailable(candidate)
-      if (r.available) setUsernameStatus({ state: "available" })
-      else if (r.reason === "username_taken") setUsernameStatus({ state: "taken" })
-      else setUsernameStatus({ state: "invalid", reason: r.reason })
-    }, 400)
-    return () => clearTimeout(id)
-  }, [form.username, user?.username])
+    const r = await checkUsernameAvailable(candidate)
+    if (r.available) setUsernameStatus({ state: "available" })
+    else if (r.reason === "username_taken") setUsernameStatus({ state: "taken" })
+    else setUsernameStatus({ state: "invalid", reason: r.reason })
+  }
 
   function setField<K extends keyof User>(k: K, v: User[K]) {
     setForm((p) => ({ ...p, [k]: v }))
@@ -365,23 +371,43 @@ export default function InfluencerProfile() {
               label="Username"
               hint={
                 usernameStatus.state === "checking" ? "Checking…"
-                : usernameStatus.state === "available" ? "✓ Available"
-                : usernameStatus.state === "taken" ? "✗ Already taken"
+                : usernameStatus.state === "available" ? "✓ Available — click Save to apply"
+                : usernameStatus.state === "taken" ? "✗ Already taken — try another"
                 : usernameStatus.state === "invalid" ? `✗ Invalid (${usernameStatus.reason || "format"})`
                 : "3–30 chars · lowercase, numbers, hyphens"
               }
             >
-              <div className="flex items-center rounded-full border border-[#e6e8ec] bg-white overflow-hidden focus-within:ring-2 focus-within:ring-[#2f2b54]/20 focus-within:border-[#2f2b54]/40">
-                <input
-                  value={form.username ?? ""}
-                  onChange={(e) => setField("username", e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
-                  placeholder="your-name"
-                  maxLength={30}
-                  className="flex-1 min-w-0 h-10 px-4 text-sm text-[#2f2b54] bg-transparent focus:outline-none"
-                />
-                <span className="pr-4 pl-2 text-sm text-[#98a2b3] font-mono whitespace-nowrap">
-                  @{MAIL_DOMAIN}
-                </span>
+              <div className="flex items-stretch gap-2">
+                <div className="flex flex-1 min-w-0 items-center rounded-full border border-[#e6e8ec] bg-white overflow-hidden focus-within:ring-2 focus-within:ring-[#2f2b54]/20 focus-within:border-[#2f2b54]/40">
+                  <input
+                    value={form.username ?? ""}
+                    onChange={(e) => setField("username", e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
+                    placeholder="your-name"
+                    maxLength={30}
+                    className="flex-1 min-w-0 h-10 px-4 text-sm text-[#2f2b54] bg-transparent focus:outline-none"
+                  />
+                  <span className="pr-4 pl-2 text-sm text-[#98a2b3] font-mono whitespace-nowrap">
+                    @{MAIL_DOMAIN}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCheckUsername}
+                  disabled={usernameStatus.state === "checking" || !form.username?.trim()}
+                  className={`h-10 px-4 rounded-full text-xs font-bold transition shrink-0 inline-flex items-center gap-1.5 ${
+                    usernameStatus.state === "available"
+                      ? "bg-emerald-100 text-emerald-700"
+                      : usernameStatus.state === "taken" || usernameStatus.state === "invalid"
+                        ? "bg-red-100 text-red-700"
+                        : "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white hover:opacity-90"
+                  } disabled:opacity-50 disabled:cursor-not-allowed`}
+                >
+                  {usernameStatus.state === "checking" ? "Checking…"
+                    : usernameStatus.state === "available" ? "✓ Free"
+                    : usernameStatus.state === "taken" ? "✗ Taken"
+                    : usernameStatus.state === "invalid" ? "✗ Invalid"
+                    : "Check"}
+                </button>
               </div>
             </Field>
             <div className={`mt-3 rounded-xl border px-3 py-2 text-xs flex items-center gap-2 ${
