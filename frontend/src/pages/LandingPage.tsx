@@ -644,7 +644,7 @@ export default function LandingPage() {
           <div className="flex items-center gap-2">
             <Link
               to="/login"
-              className="hidden sm:inline-flex text-sm font-semibold text-[#2f2b54] px-4 h-9 items-center rounded-full hover:bg-[#f0eaff] transition"
+              className="inline-flex text-sm font-semibold text-[#2f2b54] px-3 sm:px-4 h-9 items-center rounded-full hover:bg-[#f0eaff] transition"
             >
               Login
             </Link>
