@@ -139,7 +139,6 @@ export default function AdmUsers() {
             zipCode:      d.user.address?.zipCode      || "",
           },
           followupSettings: d.user.followupSettings || {},
-          notifications:    d.user.notifications    || { forwardReplies: false },
           templates:        d.user.templates        || [],
         })
       } catch (e: any) {
@@ -478,7 +477,6 @@ export default function AdmUsers() {
                             <UsageRow label="This month"            value={detail.user.emailUsage?.sent || 0} />
                             <UsageRow label="Account created"       value={fmt(detail.user.createdAt)} />
                             <UsageRow label="Last updated"          value={fmt(detail.user.updatedAt)} />
-                            <UsageRow label="Forward replies"       value={detail.user.notifications?.forwardReplies ? "on" : "off"} />
                           </div>
                         </section>
 
@@ -631,21 +629,6 @@ export default function AdmUsers() {
                           </div>
                         </section>
 
-                        <section>
-                          <Label>Notifications</Label>
-                          <div className="rounded-2xl border border-[#e6e8ec] p-4 flex items-center justify-between">
-                            <div className="min-w-0">
-                              <div className="text-sm font-semibold text-[#2f2b54]">Forward replies to email</div>
-                              <div className="text-[11px] text-[#64748b] truncate">
-                                When a brand replies, also send a copy to {detail.user.email}
-                              </div>
-                            </div>
-                            <Toggle
-                              checked={!!editing.notifications?.forwardReplies}
-                              onChange={(v) => setEditing(p => ({ ...p, notifications: { ...p.notifications, forwardReplies: v } }))}
-                            />
-                          </div>
-                        </section>
                       </>
                     )}
                   </div>

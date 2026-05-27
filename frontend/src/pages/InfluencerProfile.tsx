@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   User as UserIcon, Repeat, CreditCard, RefreshCw, Crown,
-  Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, Bell, AlertCircle, XCircle, LogOut,
+  Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, AlertCircle, XCircle, LogOut,
 } from "lucide-react"
 import {
   saveProfile,
@@ -43,7 +43,6 @@ type User = {
   plan?: string
   monthEmailsSent?: number
   emailsPerMonthLimit?: number
-  notifications?: { forwardReplies?: boolean }
   followupSettings?: {
     enabled?: boolean
     delayDays?: number
@@ -218,24 +217,6 @@ export default function InfluencerProfile() {
       setToast({ type: "error", message: e?.message || "Failed to update username" })
     } finally {
       setSavingPersonal(false)
-    }
-  }
-
-  // ===== Notifications =====
-  const [forwardReplies, setForwardReplies] = useState<boolean>(!!user?.notifications?.forwardReplies)
-  const [savingNotif, setSavingNotif] = useState(false)
-
-  async function handleToggleForward(next: boolean) {
-    setForwardReplies(next)
-    setSavingNotif(true)
-    try {
-      const updated = await saveProfile({ notifications: { forwardReplies: next } })
-      localStorage.setItem("user", JSON.stringify(updated))
-    } catch (e: any) {
-      setForwardReplies(!next)
-      setToast({ type: "error", message: e?.message || "Failed to update notification setting" })
-    } finally {
-      setSavingNotif(false)
     }
   }
 
@@ -548,20 +529,6 @@ export default function InfluencerProfile() {
                 </Field>
               </div>
             </div>
-          </SectionCard>
-
-          <SectionCard
-            icon={<Bell size={14} />}
-            title="Notifications"
-            subtitle="Choose how you get pinged when brands reply."
-          >
-            <ToggleRow
-              title="Forward replies to my email"
-              description={`When a brand replies, also send a copy to ${form.email || "your email"}`}
-              checked={forwardReplies}
-              onChange={handleToggleForward}
-              loading={savingNotif}
-            />
           </SectionCard>
 
         </div>

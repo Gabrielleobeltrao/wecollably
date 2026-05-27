@@ -574,7 +574,6 @@ export async function getUserDetail(req: Request, res: Response) {
         followupSettings:        user.followupSettings || {},
         followupTemplates:       Array.isArray(user.followupTemplates) ? user.followupTemplates : [],
         templates:               Array.isArray(user.templates) ? user.templates : [],
-        notifications:           user.notifications || { forwardReplies: false },
         createdAt:               user.createdAt,
         updatedAt:               user.updatedAt,
       },
@@ -662,13 +661,6 @@ export async function updateUserByAdmin(req: Request, res: Response) {
       $set["followupSettings.delayDays"]    = clean.delayDays
       $set["followupSettings.maxCount"]     = clean.maxCount
       $set["followupSettings.monthlyLimit"] = clean.monthlyLimit
-    }
-
-    // notifications
-    if (req.body.notifications && typeof req.body.notifications === "object") {
-      if (typeof req.body.notifications.forwardReplies === "boolean") {
-        $set["notifications.forwardReplies"] = req.body.notifications.forwardReplies
-      }
     }
 
     // templates (array completo substitui)

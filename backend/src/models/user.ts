@@ -108,12 +108,6 @@ const userSchema = new Schema({
     monthlyLimit: { type: Number,   default: null },
   },
 
-  // notificações por email (toggles)
-  notifications: {
-    // Quando true, espelha cada reply inbound pro email pessoal do creator.
-    forwardReplies: { type: Boolean, default: false },
-  },
-
   // templates do primeiro envio
   templates: { type: [TemplateSchema], default: [] },
 

@@ -314,7 +314,6 @@ export type AdminUserDetail = {
     followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
     followupTemplates: AdminFollowupTemplate[]
     templates: AdminTemplate[]
-    notifications: { forwardReplies: boolean }
     updatedAt: string
   }
   stats: { conversations: number; outbound: number; inbound: number; templates: number }
@@ -438,7 +437,6 @@ export async function updateAdminUser(
     city: string
     address: Partial<AddressFields>
     followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
-    notifications: { forwardReplies?: boolean }
     templates: AdminTemplate[]
     followupTemplates: AdminFollowupTemplate[]
   }>,

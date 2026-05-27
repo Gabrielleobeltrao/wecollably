@@ -101,13 +101,6 @@ export async function updateMe(req: Request, res: Response) {
   if (followupSettings)  $set["followupSettings"] = followupSettings
   if (followupTemplates) $set["followupTemplates"] = followupTemplates
 
-  if (req.body && typeof req.body.notifications === "object") {
-    const n = req.body.notifications as any
-    if (typeof n.forwardReplies === "boolean") {
-      $set["notifications.forwardReplies"] = n.forwardReplies
-    }
-  }
-
   if (Object.keys($set).length === 0) {
     const doc = await User.findById(authUser._id)
     return res.json({ user: doc ? (doc as any).toJSON() : null })

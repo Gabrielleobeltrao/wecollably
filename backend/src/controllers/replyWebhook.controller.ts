@@ -6,7 +6,6 @@ import { EmailLog } from "../models/emailLog.js"
 import { User } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
-import { sendSystemEmail } from "../services/mailer/system.js"
 
 // Payload simplificado (compatível com Postmark Inbound; ajustar parser se trocar provider).
 type InboundPayload = {
@@ -225,34 +224,6 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         $inc: { unreadCount: 1 },
       },
     )
-
-    // ===== Forward opcional pro email pessoal do creator =====
-    // Roda em fire-and-forget pra não atrasar a resposta do webhook.
-    try {
-      const user = await User.findById(conv.userId).lean() as any
-      if (user?.notifications?.forwardReplies && user.email) {
-        const brand = await Brand.findById(conv.brandId).select({ name: 1 }).lean() as any
-        const brandName = brand?.name || "a brand"
-        const cleanText = stripQuotedText(payload.StrippedTextReply || payload.TextBody || "")
-        const cleanHtml = stripQuotedHtml(payload.HtmlBody || "")
-        const previewBody = cleanHtml || `<pre style="font-family:inherit;white-space:pre-wrap;margin:0;">${cleanText.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>`
-        const fwdHtml = `
-          <div style="font-family:Inter,Arial,sans-serif;color:#222;max-width:560px;">
-            <div style="background:#f5f5f5;border-left:3px solid #bf2d99;padding:12px 14px;margin-bottom:16px;font-size:13px;color:#444;">
-              <strong>${fromName || brandName}</strong> replied to your outreach to <em>${brandName}</em>.<br/>
-              <span style="color:#777;">Reply visible in your WeCollably inbox.</span>
-            </div>
-            ${previewBody}
-          </div>
-        `
-        // Não bloqueia a resposta do webhook
-        sendSystemEmail(user.email, `New reply from ${brandName}`, fwdHtml).catch(err => {
-          console.error("[inboundReply] forward failed:", err?.message || err)
-        })
-      }
-    } catch (err: any) {
-      console.error("[inboundReply] forward check failed:", err?.message || err)
-    }
 
     return res.json({ ok: true, conversationId: conv._id.toString() })
   }
