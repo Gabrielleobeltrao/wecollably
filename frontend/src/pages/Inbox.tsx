@@ -717,10 +717,12 @@ export default function Inbox() {
                       className={`max-w-[90%] md:max-w-[80%] rounded-2xl px-3.5 md:px-4 py-2.5 md:py-3 ${
                         isOut
                           ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white"
-                          : "bg-[#f0f2f6] text-[#2f2b54]"
+                          : "bg-gradient-to-br from-pink-50 to-violet-50 border border-pink-100 text-[#2f2b54]"
                       }`}
                     >
-                      <div className="text-xs opacity-80 mb-1 flex items-center flex-wrap gap-2">
+                      <div className={`text-xs mb-1 flex items-center flex-wrap gap-2 ${
+                        isOut ? "opacity-80" : "font-bold text-[#bf2d99]"
+                      }`}>
                         <span>
                           {isOut ? "You" : m.fromName || "Brand"} ·{" "}
                           {formatRelative(m.createdAt)}
@@ -862,7 +864,7 @@ export default function Inbox() {
                 <button
                   onClick={handleSend}
                   disabled={sending || !!(cooldown && !cooldown.allowed)}
-                  className="bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-9 px-5 text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition hover:opacity-90"
+                  className="gradient-brand text-white rounded-full h-9 px-5 text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
                 >
                   <Send size={14} />
                   {sending ? "Sending…" : "Send"}

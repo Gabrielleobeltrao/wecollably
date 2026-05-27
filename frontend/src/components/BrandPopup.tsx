@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip } from "lucide-react"
-import InputText from "./InputText"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 import { sendBrandEmails, toPublicUrl, fetchManualCooldown, type ManualCooldownStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
@@ -586,19 +585,22 @@ export default function BrandPopup({
 
               {/* Subject + body */}
               <div className="flex flex-col gap-3">
-                <InputText
-                  text="Subject"
-                  placeholder="Email subject"
-                  className="w-full font-normal"
-                  value={selectedTemplate?.title ?? draftTitle}
-                  onChange={(e) => {
-                    if (selectedTemplate) {
-                      setSelectedTemplate((prev) => (prev ? { ...prev, title: e.target.value } : prev))
-                    } else {
-                      setDraftTitle(e.target.value)
-                    }
-                  }}
-                />
+                <div>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Subject</label>
+                  <input
+                    type="text"
+                    placeholder="Email subject"
+                    value={selectedTemplate?.title ?? draftTitle}
+                    onChange={(e) => {
+                      if (selectedTemplate) {
+                        setSelectedTemplate((prev) => (prev ? { ...prev, title: e.target.value } : prev))
+                      } else {
+                        setDraftTitle(e.target.value)
+                      }
+                    }}
+                    className="w-full h-11 px-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
+                  />
+                </div>
                 <div>
                   <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Message</label>
                   <SimpleEmailEditor
