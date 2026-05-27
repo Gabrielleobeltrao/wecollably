@@ -1,26 +1,18 @@
 import { useEffect, useState } from "react"
-import { Link, useLocation, useNavigate } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LogOut, LayoutDashboard, Users, Mail } from "lucide-react"
+import { Link, useLocation } from "react-router-dom"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Users, Mail, MoreHorizontal } from "lucide-react"
+import Portal from "../Portal"
 import IconButton from "../IconButton"
-import { authClient, useSession } from "../../lib/authClient"
+import { useSession } from "../../lib/authClient"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
 
 export default function Menu() {
   const location = useLocation()
-  const navigate = useNavigate()
   // Role vem do session do BA (additionalFields incluem role/firstName/etc).
   // Fallback pro localStorage cobre o tick antes da session resolver.
   const { data: session } = useSession()
   const [role, setRole] = useState<string | null>(null)
-
-  async function handleLogout() {
-    try {
-      await authClient.signOut()
-    } catch {}
-    localStorage.removeItem("user")
-    navigate("/login", { replace: true })
-  }
 
   useEffect(() => {
     const sessionRole = (session?.user as { role?: string } | undefined)?.role
@@ -156,14 +148,6 @@ export default function Menu() {
                   }`}
                 />
               </Link>
-              <button
-                onClick={handleLogout}
-                title="Logout"
-                className="flex w-full h-[44px] justify-center items-center"
-              >
-                <IconButton icon={<LogOut {...ICON_PROPS} />} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
-                <div className="h-full w-[5px] rounded-l-[3px] ml-auto bg-opacity-0" />
-              </button>
             </div>
           )}
         </div>
@@ -177,13 +161,21 @@ export default function Menu() {
   function BottomNavMobile() {
     const isAdm = role === "Adm"
 
-    // Esquerda: logo + main nav. Adm tem ManageBrands a mais.
+    // Esquerda: logo + main nav (mesma ordem do desktop: Home → Inbox → Brands → Templates).
     const leftGroup: Array<{ key: string; render: React.ReactNode }> = [
       {
         key: "logo",
         render: (
           <Link to={pageHome.path} className="flex items-center justify-center w-[40px] h-[40px]">
             <img src="/wecollably-white.svg" className="h-[28px] w-auto" />
+          </Link>
+        ),
+      },
+      {
+        key: pageInbox.key,
+        render: (
+          <Link to={pageInbox.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
+            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageInbox.icon}</div>
           </Link>
         ),
       },
@@ -203,51 +195,34 @@ export default function Menu() {
           </Link>
         ),
       },
-      {
-        key: pageInbox.key,
-        render: (
-          <Link to={pageInbox.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageInbox.icon}</div>
-          </Link>
-        ),
-      },
     ]
+    const [moreOpen, setMoreOpen] = useState(false)
+    const admPages = [pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmManageBrands]
+    const admLabels: Record<string, string> = {
+      [pageAdmDashboard.key]:    "Overview",
+      [pageAdmUsers.key]:        "Users",
+      [pageAdmEmails.key]:       "Email logs",
+      [pageAdmManageBrands.key]: "Manage brands",
+    }
+
     if (isAdm) {
       leftGroup.push({
-        key: pageAdmDashboard.key,
+        key: "more-adm",
         render: (
-          <Link to={pageAdmDashboard.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageAdmDashboard.icon}</div>
-          </Link>
-        ),
-      })
-      leftGroup.push({
-        key: pageAdmUsers.key,
-        render: (
-          <Link to={pageAdmUsers.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageAdmUsers.icon}</div>
-          </Link>
-        ),
-      })
-      leftGroup.push({
-        key: pageAdmEmails.key,
-        render: (
-          <Link to={pageAdmEmails.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageAdmEmails.icon}</div>
-          </Link>
-        ),
-      })
-      leftGroup.push({
-        key: pageAdmManageBrands.key,
-        render: (
-          <Link to={pageAdmManageBrands.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageAdmManageBrands.icon}</div>
-          </Link>
+          <button
+            type="button"
+            onClick={() => setMoreOpen(v => !v)}
+            aria-label="More admin pages"
+            className="relative flex items-center justify-center w-[40px] h-[40px] text-white"
+          >
+            <MoreHorizontal {...ICON_PROPS} />
+            {moreOpen && <span className="absolute inset-0 rounded-full bg-white/15" />}
+          </button>
         ),
       })
     }
 
-    // Direita: Profile + Logout
+    // Direita: só Profile (logout vive no Profile page)
     const rightGroup: Array<{ key: string; render: React.ReactNode }> = [
       {
         key: pageProfile.key,
@@ -257,37 +232,67 @@ export default function Menu() {
           </Link>
         ),
       },
-      {
-        key: "logout",
-        render: (
-          <button
-            onClick={handleLogout}
-            aria-label="Logout"
-            className="flex items-center justify-center w-[40px] h-[40px] text-white"
-          >
-            <LogOut {...ICON_PROPS} />
-          </button>
-        ),
-      },
     ]
 
     return (
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-[200]">
-        <div className="mx-auto max-w-[420px] px-3 pt-[8px] pb-[8px]">
-          <div className="rounded-[18px] gradient-brand text-white shadow-xl flex items-center justify-between px-3 py-1.5">
-            <div className="flex items-center gap-2">
-              {leftGroup.map(col => (
-                <div key={col.key} className="flex items-center justify-center">{col.render}</div>
-              ))}
-            </div>
-            <div className="flex items-center gap-2">
-              {rightGroup.map(col => (
-                <div key={col.key} className="flex items-center justify-center">{col.render}</div>
-              ))}
+      <>
+        <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-[200]">
+          <div className="mx-auto max-w-[420px] px-3 pt-[8px] pb-[8px]">
+            <div className="rounded-[18px] gradient-brand text-white shadow-xl flex items-center justify-between px-3 py-1.5">
+              <div className="flex items-center gap-2">
+                {leftGroup.map(col => (
+                  <div key={col.key} className="flex items-center justify-center">{col.render}</div>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                {rightGroup.map(col => (
+                  <div key={col.key} className="flex items-center justify-center">{col.render}</div>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
-      </nav>
+        </nav>
+
+        {/* Admin "More" popover — slides up above the bottom bar */}
+        {moreOpen && isAdm && (
+          <Portal>
+            <div
+              className="lg:hidden fixed inset-0 z-[199] bg-black/30"
+              onClick={() => setMoreOpen(false)}
+            />
+            <div className="lg:hidden fixed bottom-[64px] left-0 right-0 z-[201] px-3 pb-2">
+              <div className="mx-auto max-w-[420px] rounded-[18px] bg-white border border-[#e6e8ec] shadow-2xl overflow-hidden">
+                <div className="px-4 pt-3 pb-2 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
+                  Admin
+                </div>
+                <ul>
+                  {admPages.map(p => {
+                    const isActive = location.pathname === p.path
+                    return (
+                      <li key={p.key}>
+                        <Link
+                          to={p.path}
+                          onClick={() => setMoreOpen(false)}
+                          className={`flex items-center gap-3 px-4 py-3 text-sm font-semibold transition ${
+                            isActive
+                              ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white"
+                              : "text-[#2f2b54] hover:bg-[#f0f2f6]"
+                          }`}
+                        >
+                          <div className={`[&_svg]:w-5 [&_svg]:h-5 ${isActive ? "text-white" : "text-[#6f6aa1]"}`}>
+                            {p.icon}
+                          </div>
+                          {admLabels[p.key] || p.key}
+                        </Link>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            </div>
+          </Portal>
+        )}
+      </>
     )
   }
 

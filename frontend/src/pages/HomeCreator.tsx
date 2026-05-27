@@ -245,16 +245,12 @@ export default function Home() {
   }
 
   function handleContact(brand: ApiBrand) {
+    // Sempre abre só o contact (o BrandPopup renderiza uma view por vez).
+    // Antes setávamos detailsOpen=true no desktop, mas o popup só mostra contact
+    // por precedência — resultado era "ao fechar o X aparecia o details por trás".
     setSelectedBrand(brand)
-    if (isDesktop) {
-      // Desktop: mantém detalhes e abre contato ao lado
-      setDetailsOpen(true)
-      setContactOpen(true)
-    } else {
-      // Mobile: fecha detalhes e abre só contato
-      setDetailsOpen(false)
-      setContactOpen(true)
-    }
+    setDetailsOpen(false)
+    setContactOpen(true)
   }
 
   function closeDetails() {
