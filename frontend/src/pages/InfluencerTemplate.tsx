@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Plus, Trash2, X, FileText, Paperclip } from "lucide-react"
-import InputText from "../components/InputText"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
 import { deleteTemplate, saveTemplate } from "../lib/api"
@@ -15,6 +14,8 @@ type Template = {
   title: string
   body: string
   attachments?: TemplateAttachment[]
+  updatedAt?: string
+  createdAt?: string
 }
 
 const EMPTY_TEMPLATE: Template = {
@@ -28,6 +29,18 @@ const EMPTY_TEMPLATE: Template = {
 function htmlPreview(html: string, maxLen = 140): string {
   const text = (html || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
   return text.length > maxLen ? text.slice(0, maxLen) + "…" : text
+}
+
+function formatRelative(iso?: string): string {
+  if (!iso) return ""
+  const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000)
+  if (m < 1)  return "just now"
+  if (m < 60) return `${m}m ago`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}h ago`
+  const d = Math.floor(h / 24)
+  if (d < 30) return `${d}d ago`
+  return new Date(iso).toLocaleDateString()
 }
 
 export default function InfluencerTemplate() {
@@ -181,7 +194,7 @@ export default function InfluencerTemplate() {
         </div>
         <button
           onClick={openNew}
-          className="flex items-center gap-2 h-[40px] px-4 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
+          className="flex items-center gap-2 h-[40px] px-4 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20"
         >
           <Plus size={16} strokeWidth={2.5} />
           New template
@@ -200,7 +213,7 @@ export default function InfluencerTemplate() {
           </p>
           <button
             onClick={openNew}
-            className="mt-2 flex items-center gap-2 h-[40px] px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
+            className="mt-2 flex items-center gap-2 h-[40px] px-5 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20"
           >
             <Plus size={16} strokeWidth={2.5} />
             New template
@@ -215,7 +228,7 @@ export default function InfluencerTemplate() {
               <button
                 key={t.id}
                 onClick={() => openEdit(t)}
-                className="text-left flex flex-col gap-2 p-5 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-md transition"
+                className="group text-left flex flex-col gap-2 p-5 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-md transition min-h-[200px]"
               >
                 <h3 className="text-sm font-bold text-[#2f2b54] truncate">
                   {t.name || "(no name)"}
@@ -231,6 +244,14 @@ export default function InfluencerTemplate() {
                 >
                   {bodyPreview || "(empty)"}
                 </p>
+                <div className="mt-auto pt-3 w-full flex items-center justify-between gap-3">
+                  <span className="text-[11px] text-[#98a2b3] truncate min-w-0">
+                    {t.updatedAt ? `Updated ${formatRelative(t.updatedAt)}` : "—"}
+                  </span>
+                  <span className="text-[11px] font-bold text-[#5e51a8] inline-flex items-center gap-0.5 shrink-0 transition-all group-hover:gap-1.5">
+                    Edit <span aria-hidden>→</span>
+                  </span>
+                </div>
               </button>
             )
           })}
@@ -285,11 +306,12 @@ export default function InfluencerTemplate() {
                   <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
                     Template name
                   </label>
-                  <InputText
+                  <input
+                    type="text"
                     placeholder="e.g. First outreach"
-                    className="w-full"
                     value={editing.name}
                     onChange={(e) => setEditing(prev => prev && { ...prev, name: e.target.value })}
+                    className="w-full h-11 px-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
                   />
                 </div>
 
@@ -297,11 +319,12 @@ export default function InfluencerTemplate() {
                   <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
                     Email subject
                   </label>
-                  <InputText
+                  <input
+                    type="text"
                     placeholder="e.g. Quick intro — {{firstName}}"
-                    className="w-full"
                     value={editing.title}
                     onChange={(e) => setEditing(prev => prev && { ...prev, title: e.target.value })}
+                    className="w-full h-11 px-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
                   />
                 </div>
 
