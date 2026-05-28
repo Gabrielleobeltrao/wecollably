@@ -287,8 +287,7 @@ export default function InfluencerTemplate() {
                     {editing.id ? `Edit "${editing.name || "untitled"}"` : "New template"}
                   </h2>
                   <p className="text-xs text-[#64748b] mt-0.5">
-                    Use <code className="font-mono bg-[#f0f2f6] px-1 rounded text-[10px]">{"{{firstName}}"}</code>{" "}
-                    and <code className="font-mono bg-[#f0f2f6] px-1 rounded text-[10px]">{"{{companyName}}"}</code> to personalize
+                    Click <span className="font-bold text-[#5e51a8]">✨ Insert variable</span> in the editor toolbar to personalize with brand &amp; creator data.
                   </p>
                 </div>
                 <button
