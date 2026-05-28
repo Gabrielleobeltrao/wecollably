@@ -921,16 +921,23 @@ export default function LandingPage() {
                   {[
                     "15 emails / month",
                     "2 reusable templates",
-                    "Verified brand directory",
+                    "Standard verified contacts",
                     "All-in-one inbox",
-                  ].map((f) => (
-                    <li key={f} className="flex items-start gap-2.5">
+                  ].map((f, i) => (
+                    <li key={i} className="flex items-start gap-2.5">
                       <span className="h-5 w-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
                         <Check size={12} strokeWidth={3} />
                       </span>
                       <span className="text-[#2f2b54]">{f}</span>
                     </li>
                   ))}
+                  <li className="flex items-start gap-2.5 opacity-60">
+                    <span className="h-5 w-5 rounded-full bg-[#f0f2f6] text-[#98a2b3] flex items-center justify-center shrink-0 text-[10px] font-bold">×</span>
+                    <span className="text-[#615a8a]">
+                      <span className="font-bold text-[10px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-[#f0f2f6] text-[#98a2b3]">Pro</span>
+                      contacts locked
+                    </span>
+                  </li>
                 </ul>
                 <div className="mt-auto pt-7">
                   <Link
@@ -958,6 +965,16 @@ export default function LandingPage() {
                 </div>
                 <p className="mt-2 text-sm text-white/80">Everything you need to land collabs on autopilot.</p>
                 <ul className="mt-6 flex flex-col gap-3 text-sm">
+                  {/* Destaque do que diferencia o Pro: contatos PRO desbloqueados */}
+                  <li className="flex items-start gap-2.5">
+                    <span className="h-5 w-5 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0">
+                      <Check size={12} strokeWidth={3} />
+                    </span>
+                    <span>
+                      <span className="font-bold text-[10px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54]">Pro</span>
+                      contacts unlocked — direct PR & marketing leads
+                    </span>
+                  </li>
                   {[
                     "300 emails / month",
                     "5 reusable templates",
@@ -965,8 +982,8 @@ export default function LandingPage() {
                     "Multi-send to several contacts",
                     "Daily brand match",
                     "Priority support",
-                  ].map((f) => (
-                    <li key={f} className="flex items-start gap-2.5">
+                  ].map((f, i) => (
+                    <li key={i} className="flex items-start gap-2.5">
                       <span className="h-5 w-5 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0">
                         <Check size={12} strokeWidth={3} />
                       </span>

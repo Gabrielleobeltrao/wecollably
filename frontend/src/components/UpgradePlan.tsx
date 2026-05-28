@@ -70,8 +70,8 @@ export default function UpgradePlan({
               <ul className="mt-2 list-disc pl-5 text-gray-700">
                 <li>Send up to 300 emails/month</li>
                 <li>Create up to 5 templates</li>
-                <li>Access email with the <span className="font-bold rounded-lg text-white gradient-brand px-2 py-1">Pro</span> tag</li>
-                <li>Unlock fully automated follow-ups</li>
+                <li>Unlock contacts with the <span className="font-bold rounded-lg text-white gradient-brand px-2 py-1">PRO</span> tag — direct PR &amp; marketing leads</li>
+                <li>Fully automated follow-ups</li>
               </ul>
               <div className="mt-4 border-t border-gray-200 pt-3 text-center">
                 <span className="text-[#2f2b54] font-bold text-sm">
