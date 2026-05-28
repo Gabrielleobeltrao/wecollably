@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
-  User as UserIcon, Repeat, CreditCard, RefreshCw, Crown,
+  User as UserIcon, Repeat, CreditCard, RefreshCw, Crown, Sparkles,
   Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, AlertCircle, XCircle, LogOut,
+  CheckCircle2, Instagram, Youtube, Music, Plug,
 } from "lucide-react"
 import {
   saveProfile,
@@ -11,6 +12,12 @@ import {
   createProCheckoutSession,
   cancelAtPeriodEnd,
   checkUsernameAvailable,
+  disconnectSocial,
+  syncSocial,
+  socialConnectUrl,
+  fetchCurrentUser,
+  type SocialPlatform,
+  type SocialAccount,
 } from "../lib/api"
 import type { BillingInfo } from "../lib/api"
 import { authClient } from "../lib/authClient"
@@ -52,7 +59,7 @@ type User = {
   followupTemplates?: { body: string }[]
 }
 
-type Tab = "personal" | "followups" | "billing"
+type Tab = "personal" | "social" | "followups" | "billing"
 
 const DEFAULT_FU_BODY = `<p>Hi {{firstName}},</p>
 <p></p>
@@ -118,6 +125,71 @@ export default function InfluencerProfile() {
   const [tab, setTab] = useState<Tab>("personal")
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
+
+  // ===== Social accounts =====
+  type Accounts = { instagram: SocialAccount; tiktok: SocialAccount; youtube: SocialAccount }
+  const emptyAcc: SocialAccount = { connected: false, source: null, verified: false, handle: null, followers: 0 }
+  const [socialAccounts, setSocialAccounts] = useState<Accounts>(() => {
+    const s = (user as any)?.socialAccounts || {}
+    return {
+      instagram: { ...emptyAcc, ...(s.instagram || {}) },
+      tiktok:    { ...emptyAcc, ...(s.tiktok    || {}) },
+      youtube:   { ...emptyAcc, ...(s.youtube   || {}) },
+    }
+  })
+
+  // ===== Creator profile (niche, content style, bio, languages) — auto-save =====
+  const initialCP = (user as any)?.creatorProfile || {}
+  const [creatorProfile, setCreatorProfile] = useState({
+    niche:        initialCP.niche        || "",
+    contentStyle: initialCP.contentStyle || "",
+    bio:          initialCP.bio          || "",
+    languagesStr: Array.isArray(initialCP.languages) ? initialCP.languages.join(", ") : "",
+  })
+  const creatorAutoState = useAutoSave(
+    creatorProfile,
+    async (p) => {
+      const updated = await saveProfile({
+        creatorProfile: {
+          niche:        p.niche,
+          contentStyle: p.contentStyle,
+          bio:          p.bio,
+          languages:    p.languagesStr.split(",").map(s => s.trim()).filter(Boolean),
+        },
+      })
+      if (updated) localStorage.setItem("user", JSON.stringify(updated))
+    },
+    { enabled: tab === "social", delay: 900 },
+  )
+  async function refreshSocialAccounts() {
+    const u = await fetchCurrentUser()
+    if (u) {
+      localStorage.setItem("user", JSON.stringify(u))
+      const s = u.socialAccounts || {}
+      setSocialAccounts({
+        instagram: { ...emptyAcc, ...(s.instagram || {}) },
+        tiktok:    { ...emptyAcc, ...(s.tiktok    || {}) },
+        youtube:   { ...emptyAcc, ...(s.youtube   || {}) },
+      })
+    }
+  }
+  // Detecta retorno do OAuth callback (?social=connected|error)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    const status = params.get("social")
+    const platform = params.get("platform")
+    if (status === "connected" && platform) {
+      setToast({ type: "success", message: `${platform[0].toUpperCase() + platform.slice(1)} connected ✓` })
+      setTab("social")
+      refreshSocialAccounts()
+      window.history.replaceState({}, "", window.location.pathname)
+    } else if (status === "error") {
+      setToast({ type: "error", message: `Failed to connect ${platform || "account"}. Try again.` })
+      setTab("social")
+      window.history.replaceState({}, "", window.location.pathname)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   async function handleLogout() {
     try { await authClient.signOut() } catch {}
@@ -371,6 +443,7 @@ export default function InfluencerProfile() {
       {/* ===== Tabs ===== */}
       <nav className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-1 flex items-center overflow-x-auto">
         <TabButton active={tab === "personal"}  onClick={() => setTab("personal")}  icon={<UserIcon size={14} />}>Personal info</TabButton>
+        <TabButton active={tab === "social"}    onClick={() => setTab("social")}    icon={<Sparkles size={14} />}>Social accounts</TabButton>
         <TabButton active={tab === "followups"} onClick={() => setTab("followups")} icon={<Repeat size={14} />}>Follow-ups{!isPro && " (PRO)"}</TabButton>
         <TabButton active={tab === "billing"}   onClick={() => setTab("billing")}   icon={<CreditCard size={14} />}>Billing & Payments</TabButton>
       </nav>
@@ -532,6 +605,18 @@ export default function InfluencerProfile() {
           </SectionCard>
 
         </div>
+      )}
+
+      {/* ===== Social accounts ===== */}
+      {tab === "social" && (
+        <SocialAccountsTab
+          accounts={socialAccounts}
+          onChanged={refreshSocialAccounts}
+          onToast={setToast}
+          creatorProfile={creatorProfile}
+          onCreatorProfileChange={setCreatorProfile}
+          creatorAutoState={creatorAutoState}
+        />
       )}
 
       {/* ===== Follow-ups ===== */}
@@ -842,6 +927,324 @@ function fmtDate(d?: string | null): string {
   return dt.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
 }
 
+function fmtFollowers(n: number): string {
+  if (!n || n < 0) return "0"
+  if (n < 1000) return String(n)
+  if (n < 1_000_000) {
+    const k = n / 1000
+    return k >= 10 ? `${Math.round(k)}k` : `${k.toFixed(1).replace(/\.0$/, "")}k`
+  }
+  const m = n / 1_000_000
+  return m >= 10 ? `${Math.round(m)}M` : `${m.toFixed(1).replace(/\.0$/, "")}M`
+}
+
+const PLATFORM_META: Record<SocialPlatform, { label: string; icon: React.ReactNode; brand: string; comingSoon?: boolean }> = {
+  instagram: { label: "Instagram", icon: <Instagram size={18} />,  brand: "from-amber-400 via-pink-500 to-fuchsia-500", comingSoon: true },
+  tiktok:    { label: "TikTok",    icon: <Music size={18} />,      brand: "from-cyan-400 to-pink-500" },
+  youtube:   { label: "YouTube",   icon: <Youtube size={18} />,    brand: "from-red-500 to-red-700" },
+}
+
+type CreatorProfileForm = { niche: string; contentStyle: string; bio: string; languagesStr: string }
+
+function SocialAccountsTab({
+  accounts, onChanged, onToast,
+  creatorProfile, onCreatorProfileChange, creatorAutoState,
+}: {
+  accounts: { instagram: SocialAccount; tiktok: SocialAccount; youtube: SocialAccount }
+  onChanged: () => Promise<void> | void
+  onToast: (t: { type: "success" | "error" | "info"; message: string }) => void
+  creatorProfile: CreatorProfileForm
+  onCreatorProfileChange: React.Dispatch<React.SetStateAction<CreatorProfileForm>>
+  creatorAutoState: AutoSaveState
+}) {
+  function setCP<K extends keyof CreatorProfileForm>(k: K, v: CreatorProfileForm[K]) {
+    onCreatorProfileChange((p) => ({ ...p, [k]: v }))
+  }
+  return (
+    <div className="mt-4 flex flex-col gap-4">
+      <div className="flex justify-end -mb-2 h-5">
+        <AutoSaveIndicator state={creatorAutoState} />
+      </div>
+
+      {/* Creator pitch profile */}
+      <div className="rounded-2xl border border-[#e6e8ec] bg-white p-5">
+        <div className="flex items-center gap-2 mb-4">
+          <div className="h-9 w-9 rounded-2xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white flex items-center justify-center shrink-0">
+            <Sparkles size={16} />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-[#2f2b54]">Pitch profile</h3>
+            <p className="text-[11px] text-[#64748b]">Context shared across all platforms — used in email templates as variables.</p>
+          </div>
+        </div>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <ManualField label="Niche" placeholder="Beauty, Fashion, Lifestyle…" value={creatorProfile.niche} onChange={(v) => setCP("niche", v)} />
+          <ManualField label="Languages (comma-separated)" placeholder="English, Portuguese" value={creatorProfile.languagesStr} onChange={(v) => setCP("languagesStr", v)} />
+          <div className="sm:col-span-2">
+            <ManualField label="Content style" placeholder="GRWM, hauls, clean skincare routines" value={creatorProfile.contentStyle} onChange={(v) => setCP("contentStyle", v)} />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-bold text-[#2f2b54] uppercase tracking-wide">Bio (one-liner)</span>
+              <textarea
+                placeholder="Beauty creator focused on clean skincare for sensitive skin."
+                value={creatorProfile.bio}
+                onChange={(e) => setCP("bio", e.target.value)}
+                rows={2}
+                maxLength={200}
+                className="px-3.5 py-2.5 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition resize-none"
+              />
+              <span className="text-[10px] text-[#98a2b3] self-end">{creatorProfile.bio.length}/200</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      {/* Info banner */}
+      <div className="rounded-2xl border border-[#efe7ff] bg-gradient-to-br from-[#f8f5ff] to-[#fef3f9] p-5 flex gap-4">
+        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white flex items-center justify-center shrink-0">
+          <Sparkles size={18} />
+        </div>
+        <div className="text-sm text-[#2f2b54]">
+          <div className="font-bold mb-1">Why connect your socials?</div>
+          <p className="text-[#615a8a] leading-relaxed">
+            Pull real-time stats into your email templates with variables like
+            {" "}<code className="bg-white px-1.5 py-0.5 rounded text-[11px] font-mono text-[#bf2d99]">{"{{instagramFollowers}}"}</code>.
+            Every connection adds a <b className="text-[#5e51a8]">Verified ✓</b> badge to your emails that brands trust —
+            no manual numbers, no guessing.
+          </p>
+        </div>
+      </div>
+
+      {(["instagram", "tiktok", "youtube"] as SocialPlatform[]).map((p) => (
+        <SocialCard key={p} platform={p} account={accounts[p]} onChanged={onChanged} onToast={onToast} />
+      ))}
+
+      {/* Template variables helper */}
+      <div className="rounded-2xl border border-[#e6e8ec] bg-white p-5">
+        <div className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide mb-3">Template variables</div>
+        <div className="space-y-3">
+          <div>
+            <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-1.5">Creator profile</div>
+            <div className="grid sm:grid-cols-3 gap-1.5">
+              {["{{niche}}", "{{contentStyle}}", "{{bio}}", "{{languages}}", "{{location}}", "{{totalReach}}"].map((v) => (
+                <code key={v} className="font-mono bg-[#f0eaff] text-[#5e51a8] px-2 py-1 rounded text-[11px]">{v}</code>
+              ))}
+            </div>
+          </div>
+          {(["instagram", "tiktok", "youtube"] as const).map((p) => {
+            const cap = p[0].toUpperCase() + p.slice(1)
+            const base = p === "youtube"
+              ? ["youtubeChannel", "youtubeSubscribers"]
+              : [`${p}Handle`, `${p}Followers`]
+            return (
+              <div key={p}>
+                <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-1.5">{cap}</div>
+                <div className="grid sm:grid-cols-3 gap-1.5">
+                  {[
+                    ...base,
+                    `${p}AvgViews`, `${p}Engagement`,
+                    `${p}TopCountry`, `${p}AgeRange`, `${p}GenderSplit`,
+                    `${p}Verified`,
+                  ].map((k) => (
+                    <code key={k} className="font-mono bg-[#f0eaff] text-[#5e51a8] px-2 py-1 rounded text-[11px]">{`{{${k}}}`}</code>
+                  ))}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+        <p className="mt-4 text-[11px] text-[#98a2b3] leading-relaxed">
+          <b className="text-[#bf2d99]">Verified</b> variables only render content when the account is OAuth-connected — they show a "✓ Verified" badge in the email.
+          Empty variables get cleaned up (with the leading space), so you can sprinkle them everywhere safely.
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function SocialCard({
+  platform, account, onChanged, onToast,
+}: {
+  platform: SocialPlatform
+  account: SocialAccount
+  onChanged: () => Promise<void> | void
+  onToast: (t: { type: "success" | "error" | "info"; message: string }) => void
+}) {
+  const meta = PLATFORM_META[platform]
+  const [syncing, setSyncing] = useState(false)
+  const [disconnecting, setDisconnecting] = useState(false)
+
+  async function handleDisconnect() {
+    if (!window.confirm(`Disconnect ${meta.label}? You can reconnect anytime.`)) return
+    setDisconnecting(true)
+    try {
+      await disconnectSocial(platform)
+      await onChanged()
+      onToast({ type: "info", message: `${meta.label} disconnected` })
+    } catch (e: any) {
+      onToast({ type: "error", message: e?.message || "Failed" })
+    } finally {
+      setDisconnecting(false)
+    }
+  }
+
+  async function handleSync() {
+    setSyncing(true)
+    try {
+      await syncSocial(platform)
+      await onChanged()
+      onToast({ type: "success", message: `${meta.label} synced` })
+    } catch (e: any) {
+      onToast({ type: "error", message: e?.message || "Sync failed" })
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  return (
+    <div className={`rounded-2xl border border-[#e6e8ec] bg-white p-5 ${meta.comingSoon ? "opacity-70" : ""}`}>
+      <div className="flex items-start gap-3">
+        <div className={`h-11 w-11 rounded-2xl bg-gradient-to-br ${meta.brand} text-white flex items-center justify-center shrink-0 shadow-sm`}>
+          {meta.icon}
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h3 className="text-base font-bold text-[#2f2b54]">{meta.label}</h3>
+            {meta.comingSoon && (
+              <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-800 inline-flex items-center gap-1 uppercase tracking-wider border border-amber-200">
+                Coming soon
+              </span>
+            )}
+            {!meta.comingSoon && account.connected && (
+              <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] inline-flex items-center gap-1 uppercase tracking-wider border border-[#e9e3ff]">
+                <CheckCircle2 size={11} /> Verified
+              </span>
+            )}
+            {!meta.comingSoon && account.connected && account.platformVerified && (
+              <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#1d9bf0] text-white inline-flex items-center gap-1 uppercase tracking-wider">
+                <CheckCircle2 size={11} /> {meta.label} Official
+              </span>
+            )}
+          </div>
+          {meta.comingSoon ? (
+            <p className="text-sm text-[#64748b] mt-0.5">We're putting the final touches — connection will be live soon.</p>
+          ) : account.connected ? (
+            <div className="text-sm text-[#64748b] mt-0.5">
+              <span className="font-semibold text-[#2f2b54]">{account.handle || "—"}</span>
+              {account.lastSyncedAt && (
+                <span className="text-[11px] text-[#98a2b3] ml-2">last synced {fmtDate(account.lastSyncedAt)}</span>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-[#64748b] mt-0.5">Not connected.</p>
+          )}
+        </div>
+      </div>
+
+      {/* Stats — campos suportados variam por plataforma. TikTok não expõe
+          demographics via API (pública), então escondemos esses fields. */}
+      {!meta.comingSoon && account.connected && (
+        <div className="mt-4">
+          <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-2">
+            What brands will see in your emails
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+            <NumStat label={platform === "youtube" ? "Subscribers" : "Followers"} value={account.followers} />
+            <NumStat label={platform === "youtube" || platform === "tiktok" ? "Videos" : "Posts"} value={account.mediaCount} />
+            {platform === "youtube" && <NumStat label="Total views" value={account.viewsCount} />}
+            {platform === "tiktok"  && <NumStat label="Total likes" value={account.likesCount} />}
+            <NumStat label="Avg views" value={account.avgViews} />
+            <NumStat label="Engagement" value={account.engagementRate} suffix="%" />
+            {/* Métricas TikTok-specific */}
+            {platform === "tiktok" && (
+              <>
+                <NumStat label="Like ratio" value={account.likeRatio} suffix="%" />
+                <NumStat
+                  label="Avg likes/video"
+                  value={account.mediaCount && account.likesCount != null
+                    ? Math.round(account.likesCount / account.mediaCount)
+                    : null}
+                />
+              </>
+            )}
+            {/* Métricas YouTube-specific */}
+            {platform === "youtube" && (
+              <>
+                <NumStat
+                  label="Views per sub"
+                  value={account.followers && account.viewsCount != null
+                    ? Math.round(account.viewsCount / account.followers)
+                    : null}
+                />
+                <NumStat label="Avg likes/video"    value={account.avgLikes} />
+                <NumStat label="Avg comments/video" value={account.avgComments} />
+                <NumStat label="Watch time (min)"   value={account.watchTimeMinutes} />
+                <NumStat label="Avg view duration"  value={account.avgViewDurationSeconds} suffix="s" />
+                <StrStat label="Channel country"    value={account.country} />
+                <StrStat label="Last upload"        value={account.lastUploadAt ? fmtDate(account.lastUploadAt) : null} />
+                <StrStat label="Channel created"    value={account.channelCreatedAt ? fmtDate(account.channelCreatedAt) : null} />
+              </>
+            )}
+            {/* Demographics — TikTok não expõe via API, então não mostra os 3 */}
+            {platform !== "tiktok" && (
+              <>
+                <StrStat label="Top country"  value={account.topCountry} />
+                <StrStat label="Age range"    value={account.ageRange} />
+                <StrStat label="Gender split" value={account.genderSplit} />
+              </>
+            )}
+          </div>
+          {platform !== "tiktok" && (!account.topCountry || !account.ageRange || !account.genderSplit) && (
+            <p className="mt-2 text-[10px] text-[#98a2b3]">
+              Some fields say "Not provided" because {meta.label} Analytics didn't return them
+              (channel too small or API limit). They'll fill in automatically as your account grows.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Actions */}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {meta.comingSoon && (
+          <button
+            disabled
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full text-xs font-bold text-[#98a2b3] bg-[#f0f2f6] cursor-not-allowed"
+          >
+            <Plug size={13} /> Coming soon
+          </button>
+        )}
+        {!meta.comingSoon && !account.connected && (
+          <a
+            href={socialConnectUrl(platform)}
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full text-xs font-bold text-white gradient-brand hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20"
+          >
+            <Plug size={13} /> Connect with {meta.label}
+          </a>
+        )}
+        {account.connected && (
+          <>
+            <button
+              onClick={handleSync}
+              disabled={syncing}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-semibold text-[#5e51a8] hover:bg-[#f0eaff] transition"
+            >
+              <RefreshCw size={12} className={syncing ? "animate-spin" : ""} /> {syncing ? "Syncing…" : "Sync now"}
+            </button>
+            <button
+              onClick={handleDisconnect}
+              disabled={disconnecting}
+              className="ml-auto inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-semibold text-red-500 hover:bg-red-50 transition"
+            >
+              {disconnecting ? "Disconnecting…" : "Disconnect"}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function TabButton({
   active, onClick, icon, children,
 }: {
@@ -980,6 +1383,54 @@ function NumberInput({
       onChange={(e) => onChange(Number(e.target.value || 0))}
       className="w-full h-10 px-4 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 focus:border-[#2f2b54]/40 no-spinner"
     />
+  )
+}
+
+function Stat({ label, value, muted = false }: { label: string; value: string; muted?: boolean }) {
+  return (
+    <div className="rounded-xl border border-[#e6e8ec] bg-[#fafbfc] px-3 py-2">
+      <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">{label}</div>
+      <div className={`text-xs font-bold mt-0.5 truncate ${muted ? "text-[#98a2b3] font-medium italic" : "text-[#2f2b54]"}`}>{value}</div>
+    </div>
+  )
+}
+
+// Numérico — 0 é valor real, sempre renderiza o número. null/undefined = "Not provided".
+function NumStat({ label, value, suffix = "" }: { label: string; value: number | null | undefined; suffix?: string }) {
+  if (value === null || value === undefined) {
+    return <Stat label={label} value="Not provided" muted />
+  }
+  return <Stat label={label} value={`${fmtFollowers(value)}${suffix}`} />
+}
+
+// String — null ou "" = "Not provided".
+function StrStat({ label, value }: { label: string; value: string | null | undefined }) {
+  const v = (value ?? "").trim()
+  if (!v) return <Stat label={label} value="Not provided" muted />
+  return <Stat label={label} value={v} />
+}
+
+function ManualField({
+  label, placeholder, value, onChange, type = "text",
+}: {
+  label: string
+  placeholder?: string
+  value: string
+  onChange: (v: string) => void
+  type?: "text" | "number"
+}) {
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-[11px] font-bold text-[#2f2b54] uppercase tracking-wide">{label}</span>
+      <input
+        type={type}
+        min={type === "number" ? 0 : undefined}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-10 px-3.5 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition no-spinner"
+      />
+    </label>
   )
 }
 

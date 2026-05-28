@@ -1033,3 +1033,67 @@ export async function replyToConversation(id: string, payload: {
   if (!res.ok) throw new Error(data?.error || "Failed to send reply")
   return data as { ok: true; messageId: string }
 }
+
+// ===== Social accounts =====
+export type SocialPlatform = "instagram" | "tiktok" | "youtube"
+
+export type SocialAccount = {
+  connected: boolean
+  source: "manual" | "oauth" | null
+  verified: boolean
+  handle: string | null
+  followers: number
+  mediaCount?: number
+  likesCount?: number
+  viewsCount?: number
+  accountType?: string | null
+  lastSyncedAt?: string | null
+  connectedAt?: string | null
+  // Performance & audience (brands care)
+  avgViews?: number
+  engagementRate?: number
+  likeRatio?: number
+  platformVerified?: boolean
+  topCountry?: string | null
+  ageRange?: string | null
+  genderSplit?: string | null
+  // Perfil
+  bio?: string | null
+  country?: string | null
+  topics?: string[]
+  channelCreatedAt?: string | null
+  lastUploadAt?: string | null
+  // Vídeos
+  avgLikes?: number
+  avgComments?: number
+  // YouTube Analytics deep
+  watchTimeMinutes?: number
+  avgViewDurationSeconds?: number
+  subsGained30d?: number
+}
+
+export type CreatorProfile = {
+  niche?: string
+  contentStyle?: string
+  bio?: string
+  languages?: string[]
+}
+
+// URL pra iniciar OAuth (redireciona pro provider). Usado como href num <a>.
+export function socialConnectUrl(platform: SocialPlatform): string {
+  return `${BASE_URL}/social/${platform}/connect`
+}
+
+export async function disconnectSocial(platform: SocialPlatform) {
+  const res = await apiFetch(`${BASE_URL}/social/${platform}/disconnect`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to disconnect")
+  return data
+}
+
+export async function syncSocial(platform: SocialPlatform) {
+  const res = await apiFetch(`${BASE_URL}/social/${platform}/sync`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to sync")
+  return data as { ok: true; followers: number }
+}
