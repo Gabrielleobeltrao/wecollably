@@ -5,6 +5,7 @@ import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { getMailer } from "../services/mailer/index.js"
+import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import {
   fillPlaceholders,
   inferFirstNameFromEmail,
@@ -152,7 +153,8 @@ async function processOneConversation(conv: any) {
 <p>Just following up on my previous email about {{companyName}}. I'd love to hear your thoughts when you have a moment.</p>
 <p>Best,<br/>${[user.firstName, user.lastName].filter(Boolean).join(" ")}</p>`
 
-  const renderedHtml = fillPlaceholders(rawHtml, { firstName, companyName })
+  const vars = { firstName, companyName, ...buildSocialVars(user as any) }
+  const renderedHtml = fillPlaceholders(rawHtml, vars)
 
   const BASE = process.env.PUBLIC_API_BASE_URL || "http://localhost:3000"
   const trackingId = newTrackingId()

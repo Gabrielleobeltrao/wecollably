@@ -63,6 +63,62 @@ const AddressSchema = new Schema(
   { _id: false }
 )
 
+// ===== Subdoc social — modo dual: "manual" (creator preenche) ou "oauth"
+// (autenticado direto na plataforma → recebe selo "Verified"). Tokens são
+// armazenados criptografados via lib/socialTokens.ts e NUNCA expostos no toJSON.
+const SocialAccountSchema = new Schema(
+  {
+    connected:        { type: Boolean, default: false },
+    source:           { type: String, enum: ["manual", "oauth", null], default: null },
+    verified:         { type: Boolean, default: false }, // true só quando source === "oauth"
+    handle:           { type: String, default: null },   // @username
+    followers:        { type: Number, default: 0 },
+    // OAuth-only fields (não populados em modo manual)
+    accountId:        { type: String, default: null },   // ID externo da plataforma
+    accessToken:      { type: String, default: null },   // encriptado
+    refreshToken:     { type: String, default: null },   // encriptado (TikTok/YT)
+    tokenExpiresAt:   { type: Date,   default: null },
+    lastSyncedAt:     { type: Date,   default: null },
+    // Métricas extras (variam por plataforma)
+    mediaCount:       { type: Number, default: 0 },      // IG: posts; TikTok: videos; YT: videos
+    likesCount:       { type: Number, default: 0 },      // TikTok
+    viewsCount:       { type: Number, default: 0 },      // YouTube
+    accountType:      { type: String, default: null },   // IG: BUSINESS/CREATOR/PERSONAL
+    connectedAt:      { type: Date,   default: null },
+    // ===== Performance & audience (manual ou OAuth Insights/Analytics) =====
+    avgViews:               { type: Number, default: 0 },     // média de views por post/vídeo
+    engagementRate:         { type: Number, default: 0 },     // % (0-100), ex: 4.5
+    likeRatio:              { type: Number, default: 0 },     // % likes/views — TikTok-specific
+    platformVerified:       { type: Boolean, default: false }, // selo oficial (TT blue check, IG verified)
+    topCountry:             { type: String, default: null },  // país da AUDIÊNCIA (ex: "US")
+    ageRange:               { type: String, default: null },  // ex: "18-34"
+    genderSplit:             { type: String, default: null },  // ex: "70% F / 30% M"
+    // ===== Snippet/perfil =====
+    bio:                    { type: String, default: null },  // bio/description do canal
+    country:                { type: String, default: null },  // país do CANAL (snippet.country)
+    topics:                 { type: [String], default: [] },  // categorias/temas
+    channelCreatedAt:       { type: Date,   default: null },  // quando o canal foi criado
+    lastUploadAt:           { type: Date,   default: null },  // último upload (atividade)
+    // ===== Métricas computadas a partir de vídeos =====
+    avgLikes:               { type: Number, default: 0 },     // avg likes/vídeo
+    avgComments:            { type: Number, default: 0 },     // avg comentários/vídeo
+    // ===== YouTube Analytics =====
+    watchTimeMinutes:       { type: Number, default: 0 },     // últimos 28d
+    avgViewDurationSeconds: { type: Number, default: 0 },     // seg.
+    subsGained30d:          { type: Number, default: 0 },     // inscritos ganhos últimos 30d
+  },
+  { _id: false }
+)
+
+const SocialAccountsSchema = new Schema(
+  {
+    instagram: { type: SocialAccountSchema, default: () => ({}) },
+    tiktok:    { type: SocialAccountSchema, default: () => ({}) },
+    youtube:   { type: SocialAccountSchema, default: () => ({}) },
+  },
+  { _id: false }
+)
+
 const userSchema = new Schema({
   firstName: { type: String, minlength: 2 },
   lastName:  { type: String, minlength: 2 },
@@ -107,6 +163,18 @@ const userSchema = new Schema({
     maxCount:     { type: Number,   default: 1 },
     monthlyLimit: { type: Number,   default: null },
   },
+
+  // Perfil de creator pra pitches — campos compartilhados entre plataformas.
+  // Viram variáveis nos templates: {{niche}}, {{contentStyle}}, {{bio}}, {{languages}}.
+  creatorProfile: {
+    niche:        { type: String, default: "" },  // ex: "Beauty"
+    contentStyle: { type: String, default: "" },  // ex: "GRWM, hauls, clean skincare"
+    bio:          { type: String, default: "" },  // one-liner compartilhada
+    languages:    { type: [String], default: [] }, // ex: ["English", "Portuguese"]
+  },
+
+  // Contas sociais (manual + OAuth) — alimentam variáveis dos templates e selo "Verified"
+  socialAccounts: { type: SocialAccountsSchema, default: () => ({}) },
 
   // templates do primeiro envio
   templates: { type: [TemplateSchema], default: [] },
@@ -196,6 +264,18 @@ userSchema.set("toJSON", {
       delete ret.stripe.customerId
       delete ret.stripe.subscriptionId
       delete ret.stripe.priceId
+    }
+
+    // Nunca expor tokens criptografados nem IDs internos das contas sociais
+    if (ret.socialAccounts) {
+      for (const k of ["instagram", "tiktok", "youtube"] as const) {
+        const acc = ret.socialAccounts[k]
+        if (!acc) continue
+        delete acc.accessToken
+        delete acc.refreshToken
+        delete acc.accountId
+        delete acc.tokenExpiresAt
+      }
     }
 
     return ret

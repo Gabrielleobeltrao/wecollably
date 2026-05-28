@@ -101,6 +101,20 @@ export async function updateMe(req: Request, res: Response) {
   if (followupSettings)  $set["followupSettings"] = followupSettings
   if (followupTemplates) $set["followupTemplates"] = followupTemplates
 
+  // creatorProfile (niche / contentStyle / bio / languages) — usados como
+  // variáveis de template e exibidos como contexto pra brands.
+  if (req.body?.creatorProfile && typeof req.body.creatorProfile === "object") {
+    const cp = req.body.creatorProfile as any
+    if (typeof cp.niche === "string")        $set["creatorProfile.niche"]        = cp.niche.trim()
+    if (typeof cp.contentStyle === "string") $set["creatorProfile.contentStyle"] = cp.contentStyle.trim()
+    if (typeof cp.bio === "string")          $set["creatorProfile.bio"]          = cp.bio.trim()
+    if (Array.isArray(cp.languages)) {
+      $set["creatorProfile.languages"] = cp.languages
+        .map((l: any) => String(l || "").trim())
+        .filter(Boolean)
+    }
+  }
+
   if (Object.keys($set).length === 0) {
     const doc = await User.findById(authUser._id)
     return res.json({ user: doc ? (doc as any).toJSON() : null })

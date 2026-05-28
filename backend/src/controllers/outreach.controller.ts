@@ -11,6 +11,7 @@ import {
 import { User, PLAN_LIMITS } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
+import { buildSocialVars } from "../lib/socialTemplateVars.js"
 
 const MAX_ATTACHMENTS = 5
 const MAX_ATTACH_BYTES = 10 * 1024 * 1024 // 10MB binário
@@ -189,8 +190,10 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
     }
     const info = infoByEmail.get(to)
     const firstName = info?.firstname || inferFirstNameFromEmail(to)
-    const renderedSubject = fillPlaceholders(String(subject), { firstName, companyName: brand.name })
-    const renderedHtml    = fillPlaceholders(String(html),    { firstName, companyName: brand.name })
+    // Vars de template: básicas (firstName/companyName) + sociais (handle, followers, badge Verified)
+    const vars = { firstName, companyName: brand.name, ...buildSocialVars(user as any) }
+    const renderedSubject = fillPlaceholders(String(subject), vars)
+    const renderedHtml    = fillPlaceholders(String(html),    vars)
     const trackingId = newTrackingId()
     const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)
 
@@ -201,7 +204,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
         brandEmail: to,
         subject:    renderedSubject,
         html:       trackedHtml,
-        text:       text ? fillPlaceholders(String(text), { firstName, companyName: brand.name }) : undefined,
+        text:       text ? fillPlaceholders(String(text), vars) : undefined,
         trackingId,
         ...(att.attachments.length > 0 ? { attachments: att.attachments } : {}),
       })
