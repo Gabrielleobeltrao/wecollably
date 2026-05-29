@@ -480,8 +480,8 @@ function TemplateSection({
 
   return (
     <section className="mt-8">
-      {/* Header da seção */}
-      <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
+      {/* Header da seção — em mobile, button vai full-width abaixo do título; desktop fica inline à direita */}
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-bold text-[#2f2b54]">{title}</h2>
@@ -494,9 +494,9 @@ function TemplateSection({
         {canCreate && (
           <button
             onClick={onCreate}
-            className="flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff] transition shrink-0"
+            className="flex items-center justify-center gap-2 h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20 shrink-0 w-full sm:w-auto"
           >
-            <Plus size={14} strokeWidth={2.5} />
+            <Plus size={16} strokeWidth={2.5} />
             New {accent === "pink" ? "follow-up" : "initial"} template
           </button>
         )}
@@ -508,9 +508,9 @@ function TemplateSection({
           {canCreate && (
             <button
               onClick={onCreate}
-              className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-[#5e51a8] hover:text-[#bf2d99] transition"
+              className="mt-4 inline-flex items-center justify-center gap-2 h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20"
             >
-              <Plus size={12} strokeWidth={2.5} />
+              <Plus size={14} strokeWidth={2.5} />
               Create the first one
             </button>
           )}
