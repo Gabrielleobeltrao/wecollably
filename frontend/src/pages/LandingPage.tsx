@@ -977,7 +977,7 @@ export default function LandingPage() {
                   </li>
                   {[
                     "300 emails / month",
-                    "5 reusable templates",
+                    "10 reusable templates",
                     "Automatic follow-ups",
                     "Multi-send to several contacts",
                     "Daily brand match",

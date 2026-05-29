@@ -2,7 +2,7 @@ import { Schema, model, InferSchemaType } from "mongoose"
 
 export const PLAN_LIMITS = {
   free: { templates: 2,  emailsPerMonth: 15  },
-  pro:  { templates: 5, emailsPerMonth: 300 },
+  pro:  { templates: 10, emailsPerMonth: 300 },
 } as const
 
 export type PlanName = keyof typeof PLAN_LIMITS // "free" | "pro"

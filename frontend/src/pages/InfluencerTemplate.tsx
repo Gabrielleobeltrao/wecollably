@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Plus, Trash2, X, FileText, Paperclip } from "lucide-react"
+import { Plus, Trash2, X, FileText, Paperclip, AlertTriangle, Crown } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
 import { deleteTemplate, saveTemplate } from "../lib/api"
@@ -201,6 +201,34 @@ export default function InfluencerTemplate() {
           </span>
         </div>
       </div>
+
+      {/* ===== Limit reached warning ===== */}
+      {!canCreate && (
+        <div className="mt-5 rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 p-4 flex items-start gap-3">
+          <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <AlertTriangle size={16} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm font-bold text-[#2f2b54]">
+              You hit your {plan === "pro" ? "Pro" : "Free"} plan template limit ({used}/{templateLimit})
+            </h3>
+            <p className="text-xs text-[#64748b] mt-0.5">
+              {plan === "free"
+                ? "Upgrade to Pro to create up to 10 templates and unlock automatic follow-ups."
+                : "Delete an existing template to free up a slot, or contact us if you need a higher limit."}
+            </p>
+          </div>
+          {plan === "free" && (
+            <button
+              type="button"
+              onClick={() => setShowUpgrade(true)}
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-white text-xs font-bold hover:opacity-90 shadow-sm shrink-0"
+            >
+              <Crown size={12} /> Upgrade
+            </button>
+          )}
+        </div>
+      )}
 
       {/* ===== Initial outreach templates ===== */}
       <TemplateSection
