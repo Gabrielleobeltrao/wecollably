@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2 } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import {
   listConversations,
@@ -9,6 +9,7 @@ import {
   archiveConversation,
   replyToConversation,
   pauseFollowup,
+  pauseAllFollowups,
   resumeFollowup,
   trashConversation,
   restoreConversation,
@@ -28,16 +29,27 @@ type FilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup"
 
 type Bucket = "replied" | "awaiting" | "followup" | "cold"
 const BUCKET_LABEL: Record<Bucket, string> = {
-  replied:   "Brand replied · your turn",
+  replied:   "Brand replied",
   awaiting:  "Awaiting brand reply",
   followup:  "Follow-up in progress",
   cold:      "No activity",
 }
+const LS_COLLAPSED_BUCKETS = "wecollably.inbox.collapsedBuckets"
 function bucketFor(it: ConversationListItem): Bucket {
   if (it.lastDirection === "inbound") return "replied"
   if (it.nextFollowupAt) return "followup"
   if (it.lastDirection === "outbound") return "awaiting"
   return "cold"
+}
+
+// Mascara um email: "sarahbeauty@brand.com" → "sar***@brand.com" (privacidade
+// do contato real da brand — mesmo padrão do BrandPopup).
+// Aplicado SÓ pra emails de brands registradas; sender desconhecido continua raw
+// pra usuário conseguir identificar de quem é o email.
+function maskEmail(email: string): string {
+  if (!email || !email.includes("@")) return email || ""
+  const [user, domain] = email.split("@")
+  return user.slice(0, 3) + "***@" + domain
 }
 
 function formatRelative(iso: string): string {
@@ -129,14 +141,17 @@ function ConversationRow({
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className={`text-sm truncate ${it.unreadCount > 0 ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
+              {/* Brand registrada: brandName é o nome real (sem @). Unknown sender:
+                  brandName é o email cru — NÃO mascara, senão usuário não identifica. */}
               {it.brandName}
             </span>
             <span className="text-[11px] text-[#98a2b3] shrink-0">{formatRelative(it.lastMessageAt)}</span>
           </div>
-          {/* Email específico do chat — só mostra quando brand existe e o email é diferente do nome */}
-          {it.brandEmail && it.brandEmail !== it.brandName && (
+          {/* Email do contato — mascarado SÓ pra brands registradas (proteção do
+              contato real). Sender desconhecido aparece raw no brandName acima. */}
+          {it.brandId && it.brandEmail && it.brandEmail !== it.brandName && (
             <div className="text-[11px] text-[#6f6aa1] truncate mt-0.5 font-mono">
-              {it.brandEmail}
+              {maskEmail(it.brandEmail)}
             </div>
           )}
           {it.subject && (
@@ -199,6 +214,24 @@ export default function Inbox() {
   // Pré-seleciona a conversa via ?conv=... (vindo da home)
   const [activeId, setActiveId] = useState<string | null>(initialConv)
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
+  // Buckets colapsados — persiste em localStorage entre sessões
+  const [collapsedBuckets, setCollapsedBuckets] = useState<Set<Bucket>>(() => {
+    try {
+      const arr = JSON.parse(localStorage.getItem(LS_COLLAPSED_BUCKETS) || "[]") as Bucket[]
+      return new Set(Array.isArray(arr) ? arr : [])
+    } catch {
+      return new Set()
+    }
+  })
+  function toggleBucket(b: Bucket) {
+    setCollapsedBuckets((prev) => {
+      const next = new Set(prev)
+      if (next.has(b)) next.delete(b)
+      else next.add(b)
+      try { localStorage.setItem(LS_COLLAPSED_BUCKETS, JSON.stringify([...next])) } catch {}
+      return next
+    })
+  }
   const [messages, setMessages] = useState<ThreadMessage[]>([])
   const [cooldown, setCooldown] = useState<ManualCooldownStatus | null>(null)
   const [loadingDetail, setLoadingDetail] = useState(false)
@@ -434,6 +467,29 @@ export default function Inbox() {
     }
   }
 
+  async function handlePauseAllFollowups() {
+    const scheduledCount = items.filter(it => !!it.nextFollowupAt).length
+    if (scheduledCount === 0) return
+    const ok = window.confirm(
+      `Pause all ${scheduledCount} scheduled follow-up${scheduledCount > 1 ? "s" : ""}? You can resume any of them individually later.`,
+    )
+    if (!ok) return
+    try {
+      await pauseAllFollowups()
+      // Atualiza otimisticamente — apaga nextFollowupAt e marca como pausado
+      setItems(prev => prev.map(it => it.nextFollowupAt
+        ? { ...it, nextFollowupAt: null }
+        : it,
+      ))
+      setDetail(d => d && d.nextFollowupAt
+        ? { ...d, nextFollowupAt: null, stopReason: "paused_by_user" }
+        : d,
+      )
+    } catch (e: any) {
+      setSendErr(e?.message || "Failed to pause all follow-ups")
+    }
+  }
+
   async function handleResumeFollowup() {
     if (!activeId) return
     try {
@@ -576,13 +632,42 @@ export default function Inbox() {
             (["replied", "awaiting", "followup", "cold"] as Bucket[]).map(b => {
               const list = grouped[b]
               if (list.length === 0) return null
+              const collapsed = collapsedBuckets.has(b)
+              // Conta quantas convs nesse bucket têm FU ativo agendado (pra mostrar Pause all)
+              const scheduledFuCount = b === "followup" ? list.filter(it => !!it.nextFollowupAt).length : 0
               return (
                 <div key={b}>
-                  <div className="sticky top-0 z-10 bg-[#f8f9fb] px-4 py-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] border-b border-[#e6e8ec] flex items-center justify-between">
-                    <span>{BUCKET_LABEL[b]}</span>
-                    <span className="tabular-nums">{list.length}</span>
+                  <div className="sticky top-0 z-10 w-full bg-[#f8f9fb] border-b border-[#e6e8ec] flex items-stretch">
+                    <button
+                      type="button"
+                      onClick={() => toggleBucket(b)}
+                      aria-expanded={!collapsed}
+                      className="flex-1 min-w-0 px-4 py-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] flex items-center justify-between gap-2 hover:bg-[#f0f2f6] transition"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <ChevronDown
+                          size={12}
+                          className={`transition-transform ${collapsed ? "-rotate-90" : ""}`}
+                        />
+                        {BUCKET_LABEL[b]}
+                      </span>
+                      <span className="tabular-nums">{list.length}</span>
+                    </button>
+                    {scheduledFuCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handlePauseAllFollowups}
+                        title={`Pause all ${scheduledFuCount} scheduled follow-up${scheduledFuCount > 1 ? "s" : ""}`}
+                        className="px-3 text-[10px] uppercase tracking-wider font-bold text-[#6f6aa1] hover:text-[#2f2b54] hover:bg-[#f0f2f6] transition border-l border-[#e6e8ec] flex items-center gap-1"
+                      >
+                        <Clock size={11} />
+                        <span className="hidden sm:inline">Pause all</span>
+                      </button>
+                    )}
                   </div>
-                  {list.map(it => <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} />)}
+                  {!collapsed && list.map(it =>
+                    <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} />,
+                  )}
                 </div>
               )
             })
@@ -659,7 +744,7 @@ export default function Inbox() {
               {/* Ações: icon-only no mobile, com label no desktop */}
               <div className="flex items-center gap-1 md:gap-2 shrink-0">
                 {detail && (
-                  detail.nextFollowupAt ? (
+                  detail.nextFollowupAt && detail.followupIndex < detail.followupMax ? (
                     <button
                       onClick={handlePauseFollowup}
                       className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg md:rounded-lg hover:bg-[#f0f2f6] transition justify-center"

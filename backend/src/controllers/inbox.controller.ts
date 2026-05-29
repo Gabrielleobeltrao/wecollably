@@ -298,6 +298,23 @@ export async function pauseFollowupHandler(req: Request, res: Response) {
 }
 
 /**
+ * POST /inbox/followup-pause-all
+ * Pausa TODAS as sequências de follow-up agendadas (nextFollowupAt != null) do user.
+ * Útil quando o usuário sai de férias ou quer "freezar" tudo de uma vez.
+ * Retorna { paused: <count> }.
+ */
+export async function pauseAllFollowupsHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  const r = await Conversation.updateMany(
+    { userId, nextFollowupAt: { $ne: null } },
+    { $set: { nextFollowupAt: null, stopReason: "paused_by_user" } },
+  )
+  return res.json({ ok: true, paused: r.modifiedCount })
+}
+
+/**
  * POST /inbox/conversations/:id/followup-resume
  * Reativa o follow-up dessa conversa (se ainda tem follow-ups disponíveis e enabled).
  */

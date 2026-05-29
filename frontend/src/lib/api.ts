@@ -1020,6 +1020,16 @@ export async function pauseFollowup(id: string) {
   return data as { ok: true }
 }
 
+export async function pauseAllFollowups() {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/followup-pause-all`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to pause all follow-ups")
+  return data as { ok: true; paused: number }
+}
+
 export async function resumeFollowup(id: string) {
   const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/followup-resume`, {
     method: "POST",

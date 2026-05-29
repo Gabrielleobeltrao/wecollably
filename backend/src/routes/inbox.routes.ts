@@ -7,6 +7,7 @@ import {
   archiveConversationHandler,
   replyToConversationHandler,
   pauseFollowupHandler,
+  pauseAllFollowupsHandler,
   resumeFollowupHandler,
   trashConversationHandler,
   restoreConversationHandler,
@@ -20,6 +21,7 @@ router.get   ("/inbox/conversations/:id",                  requireAuth, getConve
 router.post  ("/inbox/conversations/:id/read",             requireAuth, markReadHandler)
 router.post  ("/inbox/conversations/:id/archive",          requireAuth, archiveConversationHandler)
 router.post  ("/inbox/conversations/:id/reply",            requireAuth, replyToConversationHandler)
+router.post  ("/inbox/followup-pause-all",                 requireAuth, pauseAllFollowupsHandler)
 router.post  ("/inbox/conversations/:id/followup-pause",   requireAuth, pauseFollowupHandler)
 router.post  ("/inbox/conversations/:id/followup-resume",  requireAuth, resumeFollowupHandler)
 router.post  ("/inbox/conversations/:id/trash",            requireAuth, trashConversationHandler)
