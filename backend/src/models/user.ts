@@ -176,6 +176,19 @@ const userSchema = new Schema({
     updatedAt:   { type: Date,      default: null },
   },
 
+  // Última config usada no AI Template Generator (popup de Templates).
+  // Strings vazias = "Auto". Persistência silenciosa: salva no successful generate
+  // e o modal hidrata daqui na próxima abertura (sync entre devices).
+  aiGeneratorDefaults: {
+    tone:      { type: String, default: "" },
+    length:    { type: String, default: "" },
+    goal:      { type: String, default: "" },
+    language:  { type: String, default: "" },
+    format:    { type: String, default: "" },
+    emoji:     { type: String, default: "" },
+    updatedAt: { type: Date,   default: null },
+  },
+
   // Perfil de creator pra pitches — campos compartilhados entre plataformas.
   // Viram variáveis nos templates: {{niche}}, {{contentStyle}}, {{bio}}, {{languages}}.
   creatorProfile: {

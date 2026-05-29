@@ -1,6 +1,13 @@
 import { Request, Response } from "express"
 import { Types } from "mongoose"
 import { User } from "../models/user.js"
+import {
+  generateTemplate,
+  TONE_VALUES, LENGTH_VALUES, GOAL_VALUES,
+  LANGUAGE_VALUES, FORMAT_VALUES, EMOJI_VALUES,
+  type TemplateTone, type TemplateLength, type TemplateGoal,
+  type TemplateLanguage, type TemplateFormat, type TemplateEmoji,
+} from "../services/aiTemplateGenerator.js"
 
 function getUserId(req: Request): string {
   const id =
@@ -102,6 +109,94 @@ export async function upsertTemplate(req: Request, res: Response) {
   } catch (e: any) {
     const msg = e?.message === "Unauthorized" ? "Unauthorized" : "Internal error"
     return res.status(msg === "Unauthorized" ? 401 : 500).json({ error: msg })
+  }
+}
+
+/**
+ * POST /templates/ai-generate
+ * Body: { prompt: string, type: "initial" | "followup" }
+ *
+ * Gera um template via OpenAI a partir do prompt. Não persiste — apenas
+ * devolve { name, subject, body } pra UI popular o editor e o user revisar
+ * antes de salvar (que vai pelo POST / normal). Pro-only por agora.
+ */
+export async function aiGenerateTemplateHandler(req: Request, res: Response) {
+  try {
+    const userId = getUserId(req)
+    const user = await User.findById(userId).lean() as any
+    if (!user) return res.status(404).json({ error: "user_not_found" })
+
+    if (user.plan !== "pro") {
+      return res.status(403).json({ error: "pro_only", message: "AI template generation requires the Pro plan." })
+    }
+
+    const apiKey = process.env.OPENAI_API_KEY
+    if (!apiKey) {
+      console.error("[ai-template] OPENAI_API_KEY not configured")
+      return res.status(503).json({ error: "ai_not_configured" })
+    }
+
+    const body = req.body || {}
+    const rawPrompt = String(body.prompt || "").trim()
+    const rawType   = String(body.type   || "initial").trim()
+    if (!rawPrompt || rawPrompt.length < 5) {
+      return res.status(400).json({ error: "prompt_too_short", min: 5 })
+    }
+    if (rawPrompt.length > 800) {
+      return res.status(400).json({ error: "prompt_too_long", max: 800 })
+    }
+    const type = rawType === "followup" ? "followup" : "initial"
+
+    // Opcionais — só passam pro gerador se vierem com valor válido
+    const tone     = TONE_VALUES.includes(body.tone)         ? body.tone     as TemplateTone     : undefined
+    const length   = LENGTH_VALUES.includes(body.length)     ? body.length   as TemplateLength   : undefined
+    const goal     = GOAL_VALUES.includes(body.goal)         ? body.goal     as TemplateGoal     : undefined
+    const language = LANGUAGE_VALUES.includes(body.language) ? body.language as TemplateLanguage : undefined
+    const format   = FORMAT_VALUES.includes(body.format)     ? body.format   as TemplateFormat   : undefined
+    const emoji    = EMOJI_VALUES.includes(body.emoji)       ? body.emoji    as TemplateEmoji    : undefined
+
+    const generated = await generateTemplate({
+      prompt: rawPrompt, type,
+      tone, length, goal, language, format, emoji,
+      apiKey,
+    })
+
+    // Silent persistence: salva a config usada como defaults pro próximo abrir.
+    // Strings vazias = "Auto". `type` não é persistido (vem do contexto de criação).
+    await User.updateOne(
+      { _id: userId },
+      {
+        $set: {
+          "aiGeneratorDefaults.tone":      tone     || "",
+          "aiGeneratorDefaults.length":    length   || "",
+          "aiGeneratorDefaults.goal":      goal     || "",
+          "aiGeneratorDefaults.language":  language || "",
+          "aiGeneratorDefaults.format":    format   || "",
+          "aiGeneratorDefaults.emoji":     emoji    || "",
+          "aiGeneratorDefaults.updatedAt": new Date(),
+        },
+      },
+    ).catch((err) => console.error("[ai-template] aiGeneratorDefaults update error:", err))
+
+    // Devolve user fresco pro frontend atualizar localStorage e refletir tudo em sync.
+    let freshUser: any = null
+    try {
+      const doc = await User.findById(userId)
+      freshUser = doc ? doc.toJSON() : null
+    } catch {}
+
+    return res.json({ ok: true, template: { ...generated, type }, ...(freshUser ? { user: freshUser } : {}) })
+  } catch (e: any) {
+    const code = e?.code
+    if (code === "rate_limited")    return res.status(429).json({ error: "rate_limited" })
+    if (code === "upstream_error")  return res.status(502).json({ error: "upstream_error" })
+    if (code === "refused")         return res.status(422).json({ error: "ai_refused", detail: e?.detail })
+    if (code === "invalid_json" || code === "missing_fields" || code === "empty_response") {
+      return res.status(502).json({ error: "ai_invalid_response", detail: code })
+    }
+    if (e?.message === "Unauthorized") return res.status(401).json({ error: "Unauthorized" })
+    console.error("[ai-template] failed:", e)
+    return res.status(500).json({ error: "ai_generation_failed" })
   }
 }
 
