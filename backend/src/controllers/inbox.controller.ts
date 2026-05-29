@@ -6,6 +6,7 @@ import { Brand } from "../models/brand.js"
 import { getMailer } from "../services/mailer/index.js"
 import { User } from "../models/user.js"
 import { checkCooldown } from "../services/manualCooldown.js"
+import { injectOpenPixel, newTrackingId } from "./../services/outreach.js"
 
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -50,25 +51,37 @@ export async function listConversationsHandler(req: Request, res: Response) {
     : []
   const brandMap = new Map(brands.map(b => [String(b._id), b]))
 
-  // Fetch last message preview por conversa (em paralelo)
-  const previews = await Promise.all(
-    convs.map(c =>
-      Message.findOne({ conversationId: c._id })
-        .sort({ createdAt: -1 })
-        .select({ direction: 1, subject: 1, text: 1, createdAt: 1 })
-        .lean(),
+  // Fetch (em paralelo): última mensagem da conv + última outbound (pra sinalizar
+  // abertura via pixel de tracking). Duas queries por conv mas indexadas — barato.
+  const [previews, lastOutbounds] = await Promise.all([
+    Promise.all(
+      convs.map(c =>
+        Message.findOne({ conversationId: c._id })
+          .sort({ createdAt: -1 })
+          .select({ direction: 1, subject: 1, text: 1, createdAt: 1 })
+          .lean(),
+      ),
     ),
-  )
+    Promise.all(
+      convs.map(c =>
+        Message.findOne({ conversationId: c._id, direction: "outbound" })
+          .sort({ createdAt: -1 })
+          .select({ firstOpenAt: 1, openEvents: 1 })
+          .lean(),
+      ),
+    ),
+  ])
 
   const items = convs.map((c, i) => {
     const brand = brandMap.get(String(c.brandId)) as any
     const last = previews[i] as any
+    const lastOut = lastOutbounds[i] as any
     return {
       id:             String(c._id),
       brandId:        c.brandId ? String(c.brandId) : null,
       brandName:      brand?.name || c.brandEmail || "Unknown sender",
       brandImageUrl:  c.brandId ? brandImageUrl(String(c.brandId), !!brand?.imageData) : null,
-      brandEmail:     c.brandEmail || null,   // ← email específico do chat
+      brandEmail:     c.brandEmail || null,
       subject:        c.subject,
       status:         c.status,
       unreadCount:    c.unreadCount,
@@ -79,6 +92,9 @@ export async function listConversationsHandler(req: Request, res: Response) {
       followupMax:    c.followupMax   || 0,
       nextFollowupAt: c.nextFollowupAt || null,
       deletedAt:      c.deletedAt || null,
+      // Open tracking do último outbound (null se nunca foi aberto OU nunca enviou)
+      lastOutboundOpenedAt:  lastOut?.firstOpenAt || null,
+      lastOutboundOpenCount: Array.isArray(lastOut?.openEvents) ? lastOut.openEvents.length : 0,
     }
   })
 
@@ -405,6 +421,11 @@ export async function replyToConversationHandler(req: Request, res: Response) {
   const finalSubject = (subject && String(subject).trim()) ||
     (conv.subject.startsWith("Re:") ? conv.subject : `Re: ${conv.subject}`.trim())
 
+  // Pixel de tracking pra abrir a métrica de "Opened" no reply também
+  const trackingId = newTrackingId()
+  const BASE = process.env.PUBLIC_API_BASE_URL || "http://localhost:3000"
+  const trackedHtml = injectOpenPixel(html, BASE, trackingId)
+
   const msg = await Message.create({
     conversationId: conv._id,
     userId,
@@ -413,12 +434,13 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     fromName,
     toAddress:  conv.brandEmail,
     subject:    finalSubject,
-    html,
+    html:       trackedHtml,
     text:       text || "",
     provider:   "resend",
     inReplyTo,
     references: refs,
     status:     "queued",
+    trackingId,
   })
 
   try {
@@ -428,7 +450,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
       to:         conv.brandEmail,
       replyTo:    conv.replyAddress,
       subject:    finalSubject,
-      html,
+      html:       trackedHtml,
       text:       text || undefined,
       inReplyTo:  inReplyTo || undefined,
       references: refs || undefined,

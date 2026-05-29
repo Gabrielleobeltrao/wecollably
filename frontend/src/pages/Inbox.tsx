@@ -761,25 +761,33 @@ export default function Inbox() {
                       ) : (
                         <div className="text-sm whitespace-pre-wrap">{m.text}</div>
                       )}
+
+                      {/* Open indicator — inline, alinhado à direita */}
+                      {isOut && m.openCount > 0 && (
+                        <div
+                          className="mt-2 flex items-center justify-end gap-1 text-[10px] text-[#6f6aa1]"
+                          title={m.firstOpenAt
+                            ? `Opened on ${new Date(m.firstOpenAt).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
+                            : "Opened"}
+                        >
+                          <Eye size={10} />
+                          {m.firstOpenAt && (
+                            <span>
+                              {new Date(m.firstOpenAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    {/* Status footer (outbound only) */}
-                    {isOut && (
-                      <div className="text-xs text-[#98a2b3] mt-1 mr-1 flex items-center gap-2">
-                        {(m.status === "bounced" || m.status === "failed") && (
-                          <span className="flex items-center gap-1 text-red-500">
-                            <AlertCircle size={12} />
-                            {m.status === "bounced" ? "Bounced" : "Failed"}
-                            {m.error ? `: ${m.error.slice(0, 60)}` : ""}
-                          </span>
-                        )}
-                        {m.openCount > 0 && (
-                          <span className="flex items-center gap-1" title={m.firstOpenAt ? `First opened ${new Date(m.firstOpenAt).toLocaleString()}` : ""}>
-                            <Eye size={12} />
-                            Opened
-                            {m.openCount > 1 && ` ${m.openCount}x`}
-                          </span>
-                        )}
+                    {/* Status footer (outbound only) — só erros agora */}
+                    {isOut && (m.status === "bounced" || m.status === "failed") && (
+                      <div className="text-xs mt-1 mr-1 flex items-center gap-2">
+                        <span className="flex items-center gap-1 text-red-500">
+                          <AlertCircle size={12} />
+                          {m.status === "bounced" ? "Bounced" : "Failed"}
+                          {m.error ? `: ${m.error.slice(0, 60)}` : ""}
+                        </span>
                       </div>
                     )}
                   </div>
