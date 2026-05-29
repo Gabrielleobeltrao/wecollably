@@ -135,6 +135,68 @@ export async function saveTemplate(payload: TemplatePayload) {
   return data.user
 }
 
+export type AiGeneratedTemplate = {
+  name: string
+  subject: string
+  body: string
+  type: TemplateType
+}
+
+export type AiTone =
+  | "friendly" | "professional" | "playful" | "formal"
+  | "bold" | "casual" | "enthusiastic" | "storytelling"
+export type AiLength = "tiny" | "short" | "medium" | "long"
+export type AiGoal =
+  | "free_product" | "paid_collab" | "intro_call" | "just_say_hi"
+  | "event_invite" | "affiliate" | "ugc_pitch" | "reintroduction"
+export type AiLanguage = "en" | "pt" | "es"
+export type AiFormat   = "prose" | "bullets" | "mixed"
+export type AiEmoji    = "none" | "light" | "heavy"
+
+export type AiGenerateOptions = {
+  tone?:     AiTone
+  length?:   AiLength
+  goal?:     AiGoal
+  language?: AiLanguage
+  format?:   AiFormat
+  emoji?:    AiEmoji
+}
+
+export async function aiGenerateTemplate(
+  prompt: string,
+  type: TemplateType,
+  opts: AiGenerateOptions = {},
+): Promise<{ template: AiGeneratedTemplate; user: any | null }> {
+  const res = await apiFetch(`${BASE_URL}/templates/ai-generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt, type, ...opts }),
+  })
+
+  const text = await res.text().catch(() => "")
+  let data: any = {}
+  try { data = text ? JSON.parse(text) : {} } catch {}
+
+  if (!res.ok) {
+    const code = data?.error || "ai_generation_failed"
+    const msg =
+      code === "pro_only"           ? "AI template generation requires the Pro plan."
+      : code === "rate_limited"     ? "Too many requests. Wait a moment and try again."
+      : code === "prompt_too_short" ? "Tell me a bit more about what you want."
+      : code === "prompt_too_long"  ? "Prompt is too long (max 800 chars)."
+      : code === "ai_not_configured" ? "AI is not configured yet — contact support."
+      : code === "ai_refused"       ? "AI declined this prompt — try rephrasing it."
+      : code === "upstream_error" || code === "ai_invalid_response" ? "AI service is acting up. Try again."
+      : "Failed to generate template."
+    const err: any = new Error(msg); err.code = code
+    throw err
+  }
+  // Backend devolve user atualizado (com aiGeneratorDefaults) — refresca localStorage
+  // antes de devolver, pra outros readers já pegarem o estado novo.
+  if (data.user) localStorage.setItem("user", JSON.stringify(data.user))
+  return { template: data.template as AiGeneratedTemplate, user: data.user ?? null }
+}
+
 export async function deleteTemplate(id: string) {
   const res = await apiFetch(`${BASE_URL}/templates/${id}`, {
     method: "DELETE",
