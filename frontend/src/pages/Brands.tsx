@@ -155,12 +155,12 @@ export default function Brands() {
       {filtersOpen && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
             onClick={() => setFiltersOpen(false)}
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-md max-h-[80vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-md max-h-[calc(100svh-1rem)] sm:max-h-[80vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
                 <div className="flex items-center gap-2">
