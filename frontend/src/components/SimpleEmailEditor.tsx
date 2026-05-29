@@ -227,46 +227,8 @@ function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
   const anySocial   = igConnected || ttConnected || ytConnected
   const cpHasAny    = !!(user?.creatorProfile?.niche || user?.creatorProfile?.contentStyle || user?.creatorProfile?.bio || (user?.creatorProfile?.languages?.length))
 
-  // TikTok não expõe demographics via API (pública), então removemos esses 3
-  // fields da lista pro user não usar variáveis que sempre ficariam vazias.
-  const platformVars = (prefix: string): VarItem[] => {
-    const all: VarItem[] = [
-      { key: `${prefix}Handle`,      label: "Handle",       hint: "@username" },
-      { key: `${prefix}Followers`,   label: "Followers",    hint: "12k" },
-      { key: `${prefix}AvgViews`,    label: "Avg views",    hint: "8.5k" },
-      { key: `${prefix}Engagement`,  label: "Engagement",   hint: "4.2%" },
-      { key: `${prefix}TopCountry`,  label: "Top country",  hint: "US" },
-      { key: `${prefix}AgeRange`,    label: "Age range",    hint: "18-34" },
-      { key: `${prefix}GenderSplit`, label: "Gender split", hint: "70% F / 30% M" },
-      { key: `${prefix}Verified`,    label: "Verified badge", hint: "✓ Verified" },
-      { key: `${prefix}BlueCheck`,   label: "Official badge", hint: "✓ Official (TT/IG blue check)" },
-    ]
-    // Métricas computadas por plataforma
-    if (prefix === "tiktok") {
-      const filtered = all.filter((v) => !["TopCountry", "AgeRange", "GenderSplit"].some((s) => v.key.endsWith(s)))
-      filtered.push(
-        { key: "tiktokLikeRatio", label: "Like ratio",     hint: "12.3%" },
-        { key: "tiktokAvgLikes",  label: "Avg likes/video", hint: "120" },
-      )
-      return filtered
-    }
-    if (prefix === "youtube") {
-      return [
-        ...all,
-        { key: "youtubeViewsPerSub",         label: "Views per subscriber", hint: "12.4" },
-        { key: "youtubeAvgLikes",            label: "Avg likes/video",      hint: "230" },
-        { key: "youtubeAvgComments",         label: "Avg comments/video",   hint: "18" },
-        { key: "youtubeDaysSinceLastUpload", label: "Last upload",          hint: "3 days ago" },
-        { key: "youtubeChannelAge",          label: "Channel age",          hint: "5 years" },
-        { key: "youtubeCountry",             label: "Channel country",      hint: "BR" },
-        { key: "youtubeBio",                 label: "Channel bio",          hint: "Tech reviews…" },
-        { key: "youtubeTopics",              label: "Channel topics",       hint: "Beauty, Lifestyle" },
-        { key: "youtubeWatchTime",           label: "Watch time (28d)",     hint: "120h" },
-        { key: "youtubeAvgViewDuration",     label: "Avg view duration",    hint: "3m 42s" },
-      ]
-    }
-    return all
-  }
+  // platformVars helper removido junto com os grupos sociais (coming soon).
+  // Restaurar: `git show 522ad88:frontend/src/components/SimpleEmailEditor.tsx`
 
   type Group = { title: string; enabled: boolean; lockedReason?: string; items: VarItem[] }
   const groups: Group[] = [
@@ -291,10 +253,14 @@ function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
         { key: "totalReach",   label: "Total reach",    hint: anySocial ? "Sum of all followers" : "Connect a social first" },
       ],
     },
+    // Grupos sociais — desabilitados até liberarmos as integrações
+    // (Instagram / TikTok / YouTube). Descomenta cada bloco quando a respectiva
+    // conexão estiver pronta pra produção.
+    /*
     {
       title: "Instagram",
-      enabled: false,
-      lockedReason: "Instagram connection coming soon.",
+      enabled: igConnected,
+      lockedReason: "Connect Instagram in /profile-influencer → Social accounts.",
       items: platformVars("instagram"),
     },
     {
@@ -315,6 +281,7 @@ function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
         return v
       })(),
     },
+    */
   ]
 
   const q = query.trim().toLowerCase()

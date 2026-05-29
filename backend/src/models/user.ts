@@ -21,8 +21,10 @@ const TemplateAttachmentSchema = new Schema(
 const TemplateSchema = new Schema(
   {
     name:  { type: String, required: true, trim: true },
-    title: { type: String, required: true, trim: true },
+    title: { type: String, default: "", trim: true },   // só obrigatório pra "initial" (validado no controller)
     body:  { type: String, required: true },
+    // "initial" = primeiro contato (subject obrigatório); "followup" = ping na thread (subject opcional)
+    type:  { type: String, enum: ["initial", "followup"], default: "initial", index: true },
     attachments: { type: [TemplateAttachmentSchema], default: [] },
   },
   { timestamps: true }
@@ -164,6 +166,16 @@ const userSchema = new Schema({
     monthlyLimit: { type: Number,   default: null },
   },
 
+  // Última config de follow-up usada (snapshot do BrandPopup). Atualizada
+  // automaticamente em cada envio — o popup hidrata daqui pra próximo envio,
+  // sincronizando entre devices. SEM UI dedicada — é silent persistence.
+  followupDefaults: {
+    enabled:     { type: Boolean,   default: false },
+    delayDays:   { type: Number,    default: 7 },
+    templateIds: { type: [String],  default: [] },
+    updatedAt:   { type: Date,      default: null },
+  },
+
   // Perfil de creator pra pitches — campos compartilhados entre plataformas.
   // Viram variáveis nos templates: {{niche}}, {{contentStyle}}, {{bio}}, {{languages}}.
   creatorProfile: {
@@ -221,6 +233,7 @@ userSchema.set("toJSON", {
         name: t.name,
         title: t.title,
         body: t.body,
+        type: t.type || "initial",
         createdAt: t.createdAt,
         updatedAt: t.updatedAt,
       }))

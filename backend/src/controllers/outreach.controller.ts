@@ -91,6 +91,26 @@ export async function sendOutreachHandler(req: Request, res: Response) {
   }
 }
 
+// Limites do follow-up — espelhados do lib/followupLimits.ts pra validar input do popup.
+const FU_MIN_DELAY_DAYS = 3
+const FU_MAX_DELAY_DAYS = 30
+const FU_MAX_COUNT      = 3
+
+function sanitizeFollowupConfig(raw: any): { enabled: boolean; delayDays: number; templateIds: string[] } {
+  if (!raw || typeof raw !== "object") return { enabled: false, delayDays: 7, templateIds: [] }
+  const ids = Array.isArray(raw.templateIds)
+    ? raw.templateIds.map((x: any) => String(x || "").trim()).filter(Boolean).slice(0, FU_MAX_COUNT)
+    : []
+  let delay = Number(raw.delayDays)
+  if (!Number.isFinite(delay)) delay = 7
+  delay = Math.max(FU_MIN_DELAY_DAYS, Math.min(FU_MAX_DELAY_DAYS, Math.floor(delay)))
+  return {
+    enabled: !!raw.enabled && ids.length > 0,
+    delayDays: delay,
+    templateIds: ids,
+  }
+}
+
 /**
  * POST /outreach/send-batch
  * Body: { brandId, brandEmails: string[], subject, html, text? }
@@ -102,13 +122,20 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   const userId = getUserId(req)
   if (!userId) return res.status(401).json({ error: "unauthorized" })
 
-  const { brandId, brandEmails, subject, html, text, attachments: rawAttachments } = req.body || {}
+  const {
+    brandId, brandEmails, subject, html, text,
+    attachments: rawAttachments,
+    followup: rawFollowup,
+  } = req.body || {}
   if (!brandId || !Array.isArray(brandEmails) || brandEmails.length === 0 || !subject || !html) {
     return res.status(400).json({
       error: "missing_fields",
       required: ["brandId", "brandEmails (array)", "subject", "html"],
     })
   }
+
+  // Sanitiza follow-up config (vem do popup de contato — por envio)
+  const followup = sanitizeFollowupConfig(rawFollowup)
 
   const att = sanitizeAttachments(rawAttachments)
   if (att.error) return res.status(400).json({ error: att.error.code, ...att.error })
@@ -206,6 +233,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
         html:       trackedHtml,
         text:       text ? fillPlaceholders(String(text), vars) : undefined,
         trackingId,
+        followup,
         ...(att.attachments.length > 0 ? { attachments: att.attachments } : {}),
       })
       result.sent++
@@ -224,6 +252,20 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
         $set: { "emailUsage.monthKey": monthKey },
       },
     ).catch(err => console.error("[outreach] user counters update error:", err))
+
+    // Persiste a config de follow-up usada como default pra próximos envios
+    // (sincroniza entre devices — sem UI dedicada, atualiza silenciosamente).
+    await User.updateOne(
+      { _id: userId },
+      {
+        $set: {
+          "followupDefaults.enabled":     !!followup.enabled,
+          "followupDefaults.delayDays":   followup.delayDays,
+          "followupDefaults.templateIds": followup.templateIds,
+          "followupDefaults.updatedAt":   new Date(),
+        },
+      },
+    ).catch(err => console.error("[outreach] followupDefaults update error:", err))
   }
 
   // Devolve user fresco pro frontend atualizar localStorage

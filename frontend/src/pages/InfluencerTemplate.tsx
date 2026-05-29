@@ -8,11 +8,14 @@ import Toast from "../components/Toast"
 
 type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
 
+type TemplateType = "initial" | "followup"
+
 type Template = {
   id: string
   name: string
   title: string
   body: string
+  type?: TemplateType
   attachments?: TemplateAttachment[]
   updatedAt?: string
   createdAt?: string
@@ -23,6 +26,7 @@ const EMPTY_TEMPLATE: Template = {
   name: "",
   title: "",
   body: "<p>Email text</p>",
+  type: "initial",
   attachments: [],
 }
 
@@ -77,16 +81,19 @@ export default function InfluencerTemplate() {
     }
   }, [refreshKey])
 
+  const initialTemplates  = useMemo(() => allTemplates.filter((t) => (t.type || "initial") === "initial"), [allTemplates])
+  const followupTemplates = useMemo(() => allTemplates.filter((t) => t.type === "followup"), [allTemplates])
+
   const used = allTemplates.length
   const remaining = useMemo(() => Math.max(templateLimit - used, 0), [templateLimit, used])
   const canCreate = remaining > 0
 
-  function openNew() {
+  function openNew(type: TemplateType = "initial") {
     if (!canCreate) {
       setShowUpgrade(true)
       return
     }
-    setEditing({ ...EMPTY_TEMPLATE })
+    setEditing({ ...EMPTY_TEMPLATE, type })
     setConfirmDelete(false)
   }
 
@@ -149,6 +156,7 @@ export default function InfluencerTemplate() {
         name: editing.name,
         title: editing.title,
         body: editing.body,
+        type: editing.type || "initial",
         attachments: editing.attachments || [],
       })
       setEditing(null)
@@ -192,102 +200,66 @@ export default function InfluencerTemplate() {
             {used}/{templateLimit}
           </span>
         </div>
-        <button
-          onClick={openNew}
-          className="flex items-center gap-2 h-[40px] px-4 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20"
-        >
-          <Plus size={16} strokeWidth={2.5} />
-          New template
-        </button>
       </div>
 
-      {/* Empty state */}
-      {allTemplates.length === 0 ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-center py-20 gap-3">
-          <div className="w-16 h-16 rounded-full bg-[#f0f2f6] flex items-center justify-center text-[#64748b]">
-            <FileText size={28} />
-          </div>
-          <h2 className="text-base font-bold text-[#2f2b54]">No templates yet</h2>
-          <p className="text-sm text-[#64748b] max-w-sm">
-            Templates are reusable email drafts. Create your first one to speed up outreach.
-          </p>
-          <button
-            onClick={openNew}
-            className="mt-2 flex items-center gap-2 h-[40px] px-5 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20"
-          >
-            <Plus size={16} strokeWidth={2.5} />
-            New template
-          </button>
-        </div>
-      ) : (
-        /* GRID de cards */
-        <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 mt-6 mb-10">
-          {allTemplates.map(t => {
-            const bodyPreview = htmlPreview(t.body, 160)
-            return (
-              <button
-                key={t.id}
-                onClick={() => openEdit(t)}
-                className="group text-left flex flex-col gap-2 p-5 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-md transition min-h-[200px]"
-              >
-                <h3 className="text-sm font-bold text-[#2f2b54] truncate">
-                  {t.name || "(no name)"}
-                </h3>
-                {t.title && (
-                  <p className="text-xs text-[#64748b] truncate">
-                    <span className="font-semibold">Subject:</span> {t.title}
-                  </p>
-                )}
-                <p
-                  className="text-xs text-[#64748b] leading-relaxed"
-                  style={{ display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}
-                >
-                  {bodyPreview || "(empty)"}
-                </p>
-                <div className="mt-auto pt-3 w-full flex items-center justify-between gap-3">
-                  <span className="text-[11px] text-[#98a2b3] truncate min-w-0">
-                    {t.updatedAt ? `Updated ${formatRelative(t.updatedAt)}` : "—"}
-                  </span>
-                  <span className="text-[11px] font-bold text-[#5e51a8] inline-flex items-center gap-0.5 shrink-0 transition-all group-hover:gap-1.5">
-                    Edit <span aria-hidden>→</span>
-                  </span>
-                </div>
-              </button>
-            )
-          })}
+      {/* ===== Initial outreach templates ===== */}
+      <TemplateSection
+        title="Initial outreach"
+        subtitle="Sent as the first email to brand contacts. Subject required."
+        templates={initialTemplates}
+        canCreate={canCreate}
+        onCreate={() => openNew("initial")}
+        onEdit={openEdit}
+        emptyHint="Create your first outreach template to speed up sending."
+      />
 
-          {/* Card "New" sempre por último (oculta se já no limite) */}
-          {canCreate && (
-            <button
-              onClick={openNew}
-              className="flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed border-[#cbd5e1] text-[#64748b] hover:border-[#2f2b54] hover:text-[#2f2b54] hover:bg-[#f8f9fb] transition min-h-[160px]"
-            >
-              <Plus size={20} strokeWidth={2.5} />
-              <span className="text-xs font-semibold">New template</span>
-            </button>
-          )}
-        </div>
-      )}
+      {/* ===== Follow-up templates (sempre abaixo) ===== */}
+      <TemplateSection
+        title="Follow-ups"
+        subtitle="Sent on the same thread as the initial email — no subject."
+        templates={followupTemplates}
+        canCreate={canCreate}
+        onCreate={() => openNew("followup")}
+        onEdit={openEdit}
+        emptyHint="Follow-up templates ping the brand again on the same thread. Pro plan auto-sends them based on a cadence you choose per send."
+        accent="pink"
+      />
 
       {/* ===================== EDIT MODAL ===================== */}
       {editing && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
             onClick={closeModal}
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-3xl max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-3xl max-h-[calc(100svh-1rem)] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
                 <div className="min-w-0">
-                  <h2 className="text-base font-bold text-[#2f2b54] truncate">
-                    {editing.id ? `Edit "${editing.name || "untitled"}"` : "New template"}
-                  </h2>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-bold text-[#2f2b54] truncate">
+                      {editing.id ? `Edit "${editing.name || "untitled"}"` : `New ${editing.type === "followup" ? "follow-up" : "initial"} template`}
+                    </h2>
+                    <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 uppercase tracking-wider shrink-0 ${
+                      editing.type === "followup"
+                        ? "bg-pink-100 text-pink-700 border border-pink-200"
+                        : "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"
+                    }`}>
+                      {editing.type === "followup" ? "Follow-up" : "Initial"}
+                    </span>
+                  </div>
                   <p className="text-xs text-[#64748b] mt-0.5">
-                    Click <span className="font-bold text-[#5e51a8]">✨ Insert variable</span> in the editor toolbar to personalize with brand &amp; creator data.
+                    {editing.type === "followup"
+                      ? "Sent on the same thread as your initial email — no new subject."
+                      : "Click "}
+                    {editing.type !== "followup" && (
+                      <>
+                        <span className="font-bold text-[#5e51a8]">✨ Insert variable</span> in the editor toolbar to personalize with brand &amp; creator data.
+                      </>
+                    )}
                   </p>
                 </div>
                 <button
@@ -314,18 +286,21 @@ export default function InfluencerTemplate() {
                   />
                 </div>
 
-                <div>
-                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
-                    Email subject
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Quick intro — {{firstName}}"
-                    value={editing.title}
-                    onChange={(e) => setEditing(prev => prev && { ...prev, title: e.target.value })}
-                    className="w-full h-11 px-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
-                  />
-                </div>
+                {/* Subject só faz sentido pra initial; follow-up vai na mesma thread */}
+                {editing.type !== "followup" && (
+                  <div>
+                    <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
+                      Email subject
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Quick intro — {{firstName}}"
+                      value={editing.title}
+                      onChange={(e) => setEditing(prev => prev && { ...prev, title: e.target.value })}
+                      className="w-full h-11 px-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
@@ -482,4 +457,101 @@ function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+// ===== Template section — header + grid (com "New" card no fim) =====
+type TemplateSectionProps = {
+  title: string
+  subtitle: string
+  templates: Template[]
+  canCreate: boolean
+  onCreate: () => void
+  onEdit: (t: Template) => void
+  emptyHint: string
+  accent?: "default" | "pink"
+}
+
+function TemplateSection({
+  title, subtitle, templates, canCreate, onCreate, onEdit, emptyHint, accent = "default",
+}: TemplateSectionProps) {
+  const pillCls = accent === "pink"
+    ? "bg-pink-100 text-pink-700 border border-pink-200"
+    : "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"
+
+  return (
+    <section className="mt-8">
+      {/* Header da seção */}
+      <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-bold text-[#2f2b54]">{title}</h2>
+            <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums ${pillCls}`}>
+              {templates.length}
+            </span>
+          </div>
+          <p className="text-xs text-[#64748b] mt-0.5">{subtitle}</p>
+        </div>
+        {canCreate && (
+          <button
+            onClick={onCreate}
+            className="flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff] transition shrink-0"
+          >
+            <Plus size={14} strokeWidth={2.5} />
+            New {accent === "pink" ? "follow-up" : "initial"} template
+          </button>
+        )}
+      </div>
+
+      {templates.length === 0 ? (
+        <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] px-5 py-8 text-center">
+          <p className="text-xs text-[#64748b] max-w-md mx-auto">{emptyHint}</p>
+          {canCreate && (
+            <button
+              onClick={onCreate}
+              className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-[#5e51a8] hover:text-[#bf2d99] transition"
+            >
+              <Plus size={12} strokeWidth={2.5} />
+              Create the first one
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+          {templates.map((t) => {
+            const bodyPreview = htmlPreview(t.body, 160)
+            return (
+              <button
+                key={t.id}
+                onClick={() => onEdit(t)}
+                className="group text-left flex flex-col gap-2 p-5 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-md transition min-h-[200px]"
+              >
+                <h3 className="text-sm font-bold text-[#2f2b54] truncate">
+                  {t.name || "(no name)"}
+                </h3>
+                {t.title && (
+                  <p className="text-xs text-[#64748b] truncate">
+                    <span className="font-semibold">Subject:</span> {t.title}
+                  </p>
+                )}
+                <p
+                  className="text-xs text-[#64748b] leading-relaxed"
+                  style={{ display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}
+                >
+                  {bodyPreview || "(empty)"}
+                </p>
+                <div className="mt-auto pt-3 w-full flex items-center justify-between gap-3">
+                  <span className="text-[11px] text-[#98a2b3] truncate min-w-0">
+                    {t.updatedAt ? `Updated ${formatRelative(t.updatedAt)}` : "—"}
+                  </span>
+                  <span className="text-[11px] font-bold text-[#5e51a8] inline-flex items-center gap-0.5 shrink-0 transition-all group-hover:gap-1.5">
+                    Edit <span aria-hidden>→</span>
+                  </span>
+                </div>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
 }

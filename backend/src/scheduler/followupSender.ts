@@ -134,9 +134,24 @@ async function processOneConversation(conv: any) {
   }
 
   const newIndex = (conv.followupIndex || 0) + 1
-  // Template do step. Se user tem menos templates que maxCount, cai no último (mantém voz).
-  const allTpls = Array.isArray(user.followupTemplates) ? user.followupTemplates : []
-  const fuTpl = allTpls[newIndex - 1] || allTpls[allTpls.length - 1] || null
+  // Template do step — vem do snapshot da conversa (FU#1 = followupTemplateIds[0]).
+  // Fallback no último ID disponível pra manter voz se conv tem menos IDs que max.
+  // Last fallback: user.followupTemplates legado (back-compat com convs antigas).
+  const convTplIds: string[] = Array.isArray((conv as any).followupTemplateIds) ? (conv as any).followupTemplateIds : []
+  const targetTplId = convTplIds[newIndex - 1] || convTplIds[convTplIds.length - 1] || null
+
+  let fuTpl: { body: string } | null = null
+  if (targetTplId) {
+    const userTpls: any[] = Array.isArray((user as any).templates) ? (user as any).templates : []
+    const tpl = userTpls.find((t) => String(t?._id || t?.id) === String(targetTplId))
+    if (tpl?.body) fuTpl = { body: tpl.body }
+  }
+  if (!fuTpl) {
+    // Fallback legado: convs antigas (pré-refactor) usavam user.followupTemplates
+    const legacy: any[] = Array.isArray((user as any).followupTemplates) ? (user as any).followupTemplates : []
+    const legacyTpl = legacy[newIndex - 1] || legacy[legacy.length - 1] || null
+    if (legacyTpl?.body) fuTpl = { body: legacyTpl.body }
+  }
 
   const brand = conv.brandId ? await Brand.findById(conv.brandId).lean() as any : null
   const companyName = brand?.name || ""

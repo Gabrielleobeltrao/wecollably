@@ -23,6 +23,7 @@ type TemplatePayload = {
   name: string
   title: string
   body: string
+  type?: "initial" | "followup"
   attachments?: TemplateAttachmentPayload[]
 }
 
@@ -50,10 +51,16 @@ function sanitizeTplAttachments(raw: unknown): TemplateAttachmentPayload[] {
 export async function upsertTemplate(req: Request, res: Response) {
   try {
     const userId = getUserId(req)
-    const { id, name, title, body, attachments } = (req.body || {}) as Partial<TemplatePayload>
+    const { id, name, title, body, type, attachments } = (req.body || {}) as Partial<TemplatePayload>
 
-    if (!name || !title || !body) {
-      return res.status(400).json({ error: "name, title e body são obrigatórios" })
+    // Subject (title) é obrigatório só pra initial. Follow-ups vão na mesma
+    // thread do envio inicial — sem subject novo.
+    const tplType: "initial" | "followup" = type === "followup" ? "followup" : "initial"
+    if (!name || !body) {
+      return res.status(400).json({ error: "name e body são obrigatórios" })
+    }
+    if (tplType === "initial" && !title) {
+      return res.status(400).json({ error: "subject (title) é obrigatório pra templates initial" })
     }
 
     const cleanAttachments = sanitizeTplAttachments(attachments)
@@ -73,7 +80,7 @@ export async function upsertTemplate(req: Request, res: Response) {
           .json({ error: "template_limit_reached", message: "Você atingiu o limite de templates do seu plano." })
       }
 
-      const created = user.templates.create({ name, title, body, attachments: cleanAttachments })
+      const created = user.templates.create({ name, title: title || "", body, type: tplType, attachments: cleanAttachments })
       user.templates.push(created)
       await user.save()
       return res.status(200).json({ user: (user as any).toJSON() })
@@ -88,7 +95,7 @@ export async function upsertTemplate(req: Request, res: Response) {
       return res.status(404).json({ error: "Template não encontrado" })
     }
 
-    existing.set({ name, title, body, attachments: cleanAttachments })
+    existing.set({ name, title: title || "", body, type: tplType, attachments: cleanAttachments })
     await user.save()
 
     return res.status(200).json({ user: (user as any).toJSON() })

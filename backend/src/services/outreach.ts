@@ -73,6 +73,12 @@ type StartOutreachInput = {
   text?: string
   trackingId?: string
   attachments?: Array<{ filename: string; content: string; contentType?: string }>
+  // Config de follow-up POR ENVIO (substituiu o user.followupSettings global)
+  followup?: {
+    enabled: boolean
+    delayDays: number
+    templateIds: string[]   // ordem importa: [0] = FU#1, [1] = FU#2, etc.
+  }
 }
 
 export type BatchOutreachResult = {
@@ -172,15 +178,17 @@ export async function startOutreach(input: StartOutreachInput) {
   const replyAddress = fromAddress
 
   // ===== Follow-up snapshot =====
-  // Lê settings do user no momento do start. Só agenda primeiro FU se plan=pro + enabled.
+  // Config vem do POPUP de contato (por-envio). Só agenda se plan=pro + enabled
+  // + pelo menos 1 template selecionado.
   const plan = (user as any).plan || "free"
-  const fu = ((user as any).followupSettings || {}) as {
-    enabled?: boolean; delayDays?: number; maxCount?: number
-  }
-  const fuEnabled   = plan === "pro" && !!fu.enabled
-  const fuDelayDays = Number.isFinite(fu.delayDays) ? Number(fu.delayDays) : 15
-  const fuMax       = Number.isFinite(fu.maxCount)  ? Number(fu.maxCount)  : 0
-  const firstFollowupAt = (fuEnabled && fuMax > 0)
+  const fuInput = input.followup || { enabled: false, delayDays: 15, templateIds: [] }
+  const fuTemplateIds = Array.isArray(fuInput.templateIds)
+    ? fuInput.templateIds.filter(Boolean)
+    : []
+  const fuEnabled   = plan === "pro" && !!fuInput.enabled && fuTemplateIds.length > 0
+  const fuDelayDays = Number.isFinite(fuInput.delayDays) ? Number(fuInput.delayDays) : 15
+  const fuMax       = fuEnabled ? fuTemplateIds.length : 0
+  const firstFollowupAt = fuEnabled
     ? new Date(Date.now() + fuDelayDays * 86_400_000)
     : null
 
@@ -198,8 +206,9 @@ export async function startOutreach(input: StartOutreachInput) {
     status:        "open",
     followupIndex: 0,
     followupMax:   fuMax,
-    followupDelayDays: fuDelayDays,
-    nextFollowupAt: firstFollowupAt,
+    followupDelayDays:   fuDelayDays,
+    followupTemplateIds: fuTemplateIds,
+    nextFollowupAt:      firstFollowupAt,
   })
 
   const msg = await Message.create({

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip } from "lucide-react"
+import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, CornerDownRight } from "lucide-react"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 import { sendBrandEmails, toPublicUrl, fetchManualCooldown, type ManualCooldownStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
@@ -13,6 +13,7 @@ type Template = {
   name: string
   title: string
   body: string
+  type?: "initial" | "followup"
   attachments?: TemplateAttachment[]
 }
 
@@ -68,6 +69,63 @@ export default function BrandPopup({
   const [sending, setSending] = useState(false)
   const [draftTitle, setDraftTitle] = useState("")
   const [draftBody, setDraftBody] = useState("<p>Email text</p>")
+
+  // ===== Auto follow-up (config por envio) =====
+  // Persiste defaults no localStorage entre envios — user configura uma vez
+  // e os próximos envios já abrem com a mesma config. Pode ajustar por envio.
+  const FU_DELAY_MIN = 3
+  const FU_DELAY_MAX = 30
+  const FU_COUNT_MAX = 3
+  const FU_LS_KEY = "wecollably.followupDefaults"
+
+  function loadFuDefaults(): { enabled: boolean; delayDays: number; templateIds: string[] } {
+    // Prioridade 1: user.followupDefaults (servidor, cross-device) via localStorage do "user"
+    try {
+      const u = JSON.parse(localStorage.getItem("user") || "null")
+      const fd = u?.followupDefaults
+      if (fd && (fd.enabled || (fd.templateIds && fd.templateIds.length))) {
+        return {
+          enabled:     !!fd.enabled,
+          delayDays:   Math.max(FU_DELAY_MIN, Math.min(FU_DELAY_MAX, Number(fd.delayDays) || 7)),
+          templateIds: Array.isArray(fd.templateIds) ? fd.templateIds.filter(Boolean).slice(0, FU_COUNT_MAX) : [],
+        }
+      }
+    } catch { /* fall through */ }
+
+    // Prioridade 2: cache local (legado / pré-server-sync)
+    try {
+      const raw = localStorage.getItem(FU_LS_KEY)
+      if (!raw) return { enabled: false, delayDays: 7, templateIds: [] }
+      const p = JSON.parse(raw)
+      return {
+        enabled:     !!p?.enabled,
+        delayDays:   Math.max(FU_DELAY_MIN, Math.min(FU_DELAY_MAX, Number(p?.delayDays) || 7)),
+        templateIds: Array.isArray(p?.templateIds) ? p.templateIds.filter(Boolean).slice(0, FU_COUNT_MAX) : [],
+      }
+    } catch { return { enabled: false, delayDays: 7, templateIds: [] } }
+  }
+
+  const initialFu = loadFuDefaults()
+  const [fuOpen, setFuOpen] = useState(false)
+  const [fuEnabled, setFuEnabled] = useState(initialFu.enabled)
+  const [fuDelayDays, setFuDelayDays] = useState(initialFu.delayDays)
+  const [fuTemplateIds, setFuTemplateIds] = useState<string[]>(initialFu.templateIds)
+
+  // Sincroniza pro localStorage sempre que algo muda (debounced trivial — useEffect já é assíncrono)
+  useEffect(() => {
+    try {
+      localStorage.setItem(FU_LS_KEY, JSON.stringify({
+        enabled: fuEnabled,
+        delayDays: fuDelayDays,
+        templateIds: fuTemplateIds.filter(Boolean),
+      }))
+    } catch { /* quota / private mode */ }
+  }, [fuEnabled, fuDelayDays, fuTemplateIds])
+
+  // Separa templates por tipo — initial vai no seletor principal, followup
+  // alimenta os slots da seção Auto follow-up.
+  const initialTemplates  = useMemo(() => allTemplates.filter((t) => (t.type || "initial") === "initial"), [allTemplates])
+  const followupTemplates = useMemo(() => allTemplates.filter((t) => t.type === "followup"), [allTemplates])
 
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [user, setUser] = useState<{ plan: "free" | "pro"; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
@@ -240,13 +298,26 @@ export default function BrandPopup({
     try {
       setSending(true)
   
+      // Follow-up config: só enviado se Pro + enabled + tem template selecionado
+      const fuPayload = (user?.plan === "pro" && fuEnabled && fuTemplateIds.length > 0)
+        ? { enabled: true, delayDays: fuDelayDays, templateIds: fuTemplateIds.filter(Boolean) }
+        : undefined
+
       const resp = await sendBrandEmails({
         brandId: brand._id,
         emails: unique,
         template: { title, body },
         ...(combinedAttachments.length > 0 ? { attachments: combinedAttachments } : {}),
+        ...(fuPayload ? { followup: fuPayload } : {}),
       })
-  
+
+      // Atualiza o cache do user no localStorage com user fresco (inclui o
+      // novo followupDefaults persistido pelo backend) pra próxima abertura
+      // do popup já hidratar com a config correta cross-device.
+      if ((resp as any).user) {
+        try { localStorage.setItem("user", JSON.stringify((resp as any).user)) } catch {}
+      }
+
       // Atualiza cooldownMap com os bloqueados retornados (UI mostra timer)
       const cooldownFails = resp.failed.filter(f => f.error === "manual_cooldown" && f.nextAllowedAt)
       if (cooldownFails.length > 0) {
@@ -321,12 +392,12 @@ export default function BrandPopup({
   return (
     <Portal>
     <section
-      className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 lg:p-8"
+      className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 lg:p-8"
       onClick={onDismissAll}
     >
       <div
         onClick={e => e.stopPropagation()}
-        className="relative flex flex-col w-full max-w-2xl max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+        className="relative flex flex-col w-full max-w-2xl lg:max-w-4xl max-h-[calc(100svh-1rem)] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
       >
 
         {/* ===================== DETAILS VIEW ===================== */}
@@ -544,9 +615,9 @@ export default function BrandPopup({
                         {!selectedId && <Check size={14} className="text-[#2f2b54] shrink-0" />}
                       </button>
 
-                      {allTemplates.length > 0 && <div className="h-px bg-[#e6e8ec]" />}
+                      {initialTemplates.length > 0 && <div className="h-px bg-[#e6e8ec]" />}
 
-                      {allTemplates.map(t => {
+                      {initialTemplates.map(t => {
                         const active = t.id === selectedId
                         return (
                           <button
@@ -615,6 +686,24 @@ export default function BrandPopup({
                   />
                 </div>
               </div>
+            </div>
+
+            {/* ===== Auto follow-up (per-send) ===== */}
+            <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3">
+              <FollowupSection
+                isPro={user?.plan === "pro"}
+                open={fuOpen}
+                onToggleOpen={() => setFuOpen((p) => !p)}
+                enabled={fuEnabled}
+                onEnabledChange={setFuEnabled}
+                delayDays={fuDelayDays}
+                onDelayChange={(v) => setFuDelayDays(Math.max(FU_DELAY_MIN, Math.min(FU_DELAY_MAX, v)))}
+                templateIds={fuTemplateIds}
+                onTemplateIdsChange={setFuTemplateIds}
+                followupTemplates={followupTemplates}
+                maxCount={FU_COUNT_MAX}
+                onUpgrade={() => setShowUpgrade(true)}
+              />
             </div>
 
             {/* Send sticky bottom */}
@@ -720,4 +809,298 @@ function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+// Slot picker estilizado igual ao do Template inicial — botão + dropdown com avatar/nome.
+function FuSlotRow({
+  index, selectedId, templates, open, onToggle, onPick, onRemove,
+}: {
+  index: number
+  selectedId: string
+  templates: Template[]
+  open: boolean
+  onToggle: () => void
+  onPick: (id: string) => void
+  onRemove?: () => void
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const selected = templates.find((t) => t.id === selectedId) || null
+
+  // Fecha ao clicar fora
+  useEffect(() => {
+    if (!open) return
+    function onDoc(e: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) onToggle()
+    }
+    document.addEventListener("mousedown", onDoc)
+    return () => document.removeEventListener("mousedown", onDoc)
+  }, [open, onToggle])
+
+  return (
+    <div className="flex flex-1 min-w-0 items-center gap-2">
+      <span className="text-[10px] font-bold uppercase tracking-wider shrink-0 inline-flex items-center justify-center h-11 px-2.5 rounded-xl bg-gradient-to-br from-pink-50 to-violet-50 text-[#bf2d99] border border-pink-100">
+        FU #{index + 1}
+      </span>
+
+      <div ref={wrapRef} className="flex-1 min-w-0 relative">
+        {/* Trigger button */}
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          className={`w-full h-11 flex items-center justify-between gap-2 pl-3 pr-3 rounded-2xl border-2 text-sm font-semibold transition ${
+            open
+              ? "border-[#2f2b54] bg-white"
+              : selected
+                ? "border-[#e6e8ec] bg-white text-[#2f2b54] hover:border-[#2f2b54]/40"
+                : "border-dashed border-[#cbd5e1] bg-white text-[#64748b] hover:border-[#2f2b54]/40"
+          }`}
+        >
+          <span className="flex items-center gap-2 min-w-0 flex-1">
+            <span className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+              selected ? "bg-gradient-to-br from-pink-400 to-fuchsia-500 text-white" : "bg-[#f0f2f6] text-[#64748b]"
+            }`}>
+              {selected ? <Repeat size={14} /> : <Sparkles size={14} />}
+            </span>
+            <span className="flex flex-col items-start min-w-0 flex-1">
+              <span className="text-sm font-semibold truncate w-full text-left">
+                {selected ? selected.name || "(untitled)" : "Choose a follow-up template…"}
+              </span>
+              {selected && (
+                <span className="text-[11px] font-normal text-[#64748b] truncate w-full text-left">
+                  {htmlPreviewTpl(selected.body, 80)}
+                </span>
+              )}
+            </span>
+          </span>
+          <ChevronDown size={16} className={`text-[#64748b] shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+
+        {/* Dropdown panel */}
+        {open && (
+          <div
+            role="listbox"
+            className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 bg-white border border-[#e6e8ec] rounded-2xl shadow-xl overflow-hidden max-h-[280px] overflow-y-auto"
+          >
+            {templates.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-[#64748b]">
+                No follow-up templates yet. Create one in /template → Follow-ups.
+              </div>
+            ) : (
+              templates.map((t) => {
+                const active = t.id === selectedId
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onClick={() => onPick(t.id)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition hover:bg-[#f8f9fb] ${
+                      active ? "bg-[#f8f9fb]" : ""
+                    }`}
+                  >
+                    <span className="w-7 h-7 rounded-full bg-gradient-to-br from-pink-400 to-fuchsia-500 text-white flex items-center justify-center shrink-0">
+                      <Repeat size={14} />
+                    </span>
+                    <span className="flex-1 min-w-0">
+                      <div className="font-semibold text-[#2f2b54] truncate">{t.name || "(untitled)"}</div>
+                      <div className="text-[11px] text-[#64748b] truncate">{htmlPreviewTpl(t.body, 90)}</div>
+                    </span>
+                    {active && <Check size={14} className="text-[#2f2b54] shrink-0" />}
+                  </button>
+                )
+              })
+            )}
+          </div>
+        )}
+      </div>
+
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          className="w-9 h-9 rounded-full text-[#98a2b3] hover:text-red-500 hover:bg-red-50 flex items-center justify-center shrink-0"
+          aria-label={`Remove FU ${index + 1}`}
+        >
+          <X size={14} />
+        </button>
+      )}
+    </div>
+  )
+}
+
+// Helper local — extrai preview de texto plano de um HTML.
+function htmlPreviewTpl(html: string, max = 80): string {
+  const text = (html || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+  return text.length > max ? text.slice(0, max) + "…" : text
+}
+
+// ============================================================
+// FollowupSection — collapsible com toggle + cadência + N templates
+// ============================================================
+type FollowupSectionProps = {
+  isPro: boolean
+  open: boolean
+  onToggleOpen: () => void
+  enabled: boolean
+  onEnabledChange: (v: boolean) => void
+  delayDays: number
+  onDelayChange: (v: number) => void
+  templateIds: string[]
+  onTemplateIdsChange: (ids: string[]) => void
+  followupTemplates: Template[]
+  maxCount: number
+  onUpgrade: () => void
+}
+
+function FollowupSection({
+  isPro, open, onToggleOpen, enabled, onEnabledChange,
+  delayDays, onDelayChange, templateIds, onTemplateIdsChange,
+  followupTemplates, maxCount, onUpgrade,
+}: FollowupSectionProps) {
+  const visibleSlots = Math.max(1, templateIds.length || (enabled ? 1 : 0))
+  const canAddMore = templateIds.length < maxCount
+  const hasFuTemplates = followupTemplates.length > 0
+  // Qual slot está com o dropdown aberto (apenas 1 por vez).
+  const [openSlotMenu, setOpenSlotMenu] = useState<number | null>(null)
+
+  function updateSlot(i: number, id: string) {
+    const next = [...templateIds]
+    while (next.length <= i) next.push("")
+    next[i] = id
+    onTemplateIdsChange(next.filter((x, idx) => idx <= i || x))
+  }
+  function addSlot() {
+    if (!canAddMore) return
+    onTemplateIdsChange([...templateIds, ""])
+  }
+  function removeSlot(i: number) {
+    const next = templateIds.filter((_, idx) => idx !== i)
+    onTemplateIdsChange(next)
+  }
+
+  return (
+    <div>
+      {/* Header row: ícone + label + toggle + chevron (sempre visível) */}
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={onToggleOpen}
+          className="flex-1 flex items-center gap-2 text-left min-w-0"
+        >
+          <span className="w-8 h-8 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
+            <Repeat size={14} />
+          </span>
+          <span className="min-w-0">
+            <div className="text-sm font-bold text-[#2f2b54] flex items-center gap-1.5">
+              Auto follow-up
+              {!isPro && (
+                <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-400 to-pink-500 text-white">
+                  Pro
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-[#64748b] truncate">
+              {enabled && templateIds.filter(Boolean).length > 0
+                ? `${templateIds.filter(Boolean).length} follow-up${templateIds.filter(Boolean).length > 1 ? "s" : ""} · every ${delayDays}d`
+                : "Disabled — recipient won't get reminders"}
+            </div>
+          </span>
+          <ChevronDown size={16} className={`text-[#64748b] shrink-0 transition ${open ? "rotate-180" : ""}`} />
+        </button>
+        {/* Toggle inline na linha principal */}
+        <button
+          type="button"
+          onClick={() => {
+            if (!isPro) { onUpgrade(); return }
+            onEnabledChange(!enabled)
+          }}
+          aria-pressed={enabled}
+          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+            enabled ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]" : "bg-gray-300"
+          }`}
+        >
+          <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition ${enabled ? "translate-x-5" : "translate-x-0.5"}`} />
+        </button>
+      </div>
+
+      {/* Conteúdo expandido */}
+      {open && (
+        <div className="mt-3 pl-11 flex flex-col gap-3">
+          {!isPro ? (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              Upgrade to <b>Pro</b> to schedule automatic follow-ups for this brand.
+              {" "}
+              <button onClick={onUpgrade} className="font-bold underline">Upgrade now →</button>
+            </div>
+          ) : !hasFuTemplates ? (
+            <div className="rounded-2xl border border-[#e6e8ec] bg-[#f8f9fb] p-3 text-xs text-[#64748b]">
+              You don't have any <b className="text-[#2f2b54]">follow-up templates</b> yet. Create one in
+              <span className="font-bold text-[#2f2b54]"> /template → Follow-ups</span> tab, then come back.
+            </div>
+          ) : (
+            <>
+              {/* Cadência */}
+              <div className="flex items-center gap-2 text-xs text-[#2f2b54]">
+                <span>Wait</span>
+                <input
+                  type="number"
+                  min={3}
+                  max={30}
+                  value={delayDays}
+                  onChange={(e) => onDelayChange(Number(e.target.value || 0))}
+                  className="w-14 h-8 px-2 rounded-lg border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#2f2b54]/40 no-spinner"
+                />
+                <span>days between each follow-up</span>
+              </div>
+
+              {/* Slots de template em escada — indenta de leve no mobile, mais
+                  no desktop pra não estourar a largura. */}
+              <div className="flex flex-col gap-2">
+                {Array.from({ length: visibleSlots }).map((_, i) => (
+                  <div
+                    key={i}
+                    className={`flex items-center gap-1.5 sm:gap-2 ${
+                      i === 0 ? "pl-0"
+                      : i === 1 ? "pl-3 sm:pl-7"
+                      : "pl-6 sm:pl-14"
+                    }`}
+                  >
+                    {/* Seta de continuação (do FU#1 em diante) */}
+                    {i > 0 && (
+                      <CornerDownRight size={14} className="text-[#bf2d99] shrink-0 -ml-2 sm:-ml-5" />
+                    )}
+                    <FuSlotRow
+                      index={i}
+                      selectedId={templateIds[i] || ""}
+                      templates={followupTemplates}
+                      open={openSlotMenu === i}
+                      onToggle={() => setOpenSlotMenu((p) => (p === i ? null : i))}
+                      onPick={(id) => { updateSlot(i, id); setOpenSlotMenu(null) }}
+                      onRemove={visibleSlots > 1 ? () => removeSlot(i) : undefined}
+                    />
+                  </div>
+                ))}
+                {canAddMore && (
+                  <button
+                    type="button"
+                    onClick={addSlot}
+                    className="self-start text-xs font-bold text-[#5e51a8] hover:text-[#bf2d99] transition"
+                  >
+                    + Add another follow-up (max {maxCount})
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[10px] text-[#98a2b3] leading-relaxed">
+                Follow-ups stop automatically when the brand replies. Anti-spam: min 3 days, max {maxCount} per contact.
+              </p>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
 }

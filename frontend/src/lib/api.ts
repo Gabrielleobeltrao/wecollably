@@ -102,11 +102,14 @@ export async function saveProfile(form: any) {
 }
 
 // ===== Templates =====
+export type TemplateType = "initial" | "followup"
+
 type TemplatePayload = {
   id?: string
   name: string
   title: string
   body: string
+  type?: TemplateType
   attachments?: Array<{ filename: string; contentType?: string; content: string; size?: number }>
 }
 
@@ -691,6 +694,12 @@ export async function listUsers(
 // }
 
 // ===== Email =====
+export type FollowupConfig = {
+  enabled: boolean
+  delayDays: number
+  templateIds: string[]  // ordem importa: [0] = FU#1, [1] = FU#2, ...
+}
+
 export type SendBrandEmailsPayload = {
   brandId: string
   emails: string[]
@@ -698,6 +707,7 @@ export type SendBrandEmailsPayload = {
     title: string
     body: string
   }
+  followup?: FollowupConfig
 }
 
 export type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
@@ -717,8 +727,9 @@ export async function sendBrandEmails(payload: SendBrandEmailsPayload & { attach
       brandId:     payload.brandId,
       brandEmails: payload.emails,
       subject:     payload.template.title,
-      ...(payload.attachments && payload.attachments.length > 0 ? { attachments: payload.attachments } : {}),
       html:        payload.template.body,
+      ...(payload.attachments && payload.attachments.length > 0 ? { attachments: payload.attachments } : {}),
+      ...(payload.followup ? { followup: payload.followup } : {}),
     }),
   })
 
@@ -886,6 +897,9 @@ export type ConversationListItem = {
   followupMax: number
   nextFollowupAt: string | null
   deletedAt: string | null
+  // Open tracking do último outbound (pixel transparente no email)
+  lastOutboundOpenedAt: string | null
+  lastOutboundOpenCount: number
 }
 
 export type ConversationDetail = {

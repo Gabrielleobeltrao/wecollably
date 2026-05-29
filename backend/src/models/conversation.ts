@@ -29,12 +29,16 @@ const ConversationSchema = new Schema(
     // Quantos inbound messages ainda não foram vistos pelo creator.
     unreadCount: { type: Number, default: 0 },
 
-    // ===== Follow-up state (snapshot do user.followupSettings no momento do start) =====
-    followupIndex:     { type: Number, default: 0 },     // quantos follow-ups já enviados
-    followupMax:       { type: Number, default: 0 },     // cap
-    followupDelayDays: { type: Number, default: 15 },    // delay entre FUs
-    nextFollowupAt:    { type: Date,   default: null, index: true },
-    stopReason:        { type: String, default: null },
+    // ===== Follow-up state (snapshot ao iniciar o outreach) =====
+    followupIndex:       { type: Number, default: 0 },   // quantos follow-ups já enviados
+    followupMax:         { type: Number, default: 0 },   // cap
+    followupDelayDays:   { type: Number, default: 15 },  // delay entre FUs
+    nextFollowupAt:      { type: Date,   default: null, index: true },
+    stopReason:          { type: String, default: null },
+    // IDs dos templates de follow-up na ordem de envio (FU#1 = [0], FU#2 = [1], ...).
+    // Cada outreach captura os templates escolhidos no popup de contato — substituiu
+    // o uso de user.followupTemplates (global).
+    followupTemplateIds: { type: [String], default: [] },
 
     // Soft delete — quando setado, conv vai pra "Trash". Hard delete acontece
     // automaticamente 15 dias depois via scheduler. Indexed pra varredura rápida.
