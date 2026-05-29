@@ -488,15 +488,10 @@ function TemplatesMockup() {
   ]
   return (
     <div className="h-[420px] sm:h-[460px] flex flex-col text-[#2f2b54] bg-white">
-      <div className="px-4 py-3 border-b border-[#e6e8ec] flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Layers size={13} className="text-[#5e51a8]" />
-          <span className="text-[12px] font-bold">Templates</span>
-          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#f0f2f6] text-[#2f2b54]">3/5</span>
-        </div>
-        <button className="h-7 px-3 rounded-full gradient-brand text-white text-[10px] font-bold inline-flex items-center gap-1">
-          + New
-        </button>
+      <div className="px-4 py-3 border-b border-[#e6e8ec] flex items-center gap-2">
+        <Layers size={13} className="text-[#5e51a8]" />
+        <span className="text-[12px] font-bold">Templates</span>
+        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#f0f2f6] text-[#2f2b54]">3/5</span>
       </div>
       <div className="flex-1 p-3 grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-hidden">
         {templates.map((t, i) => (

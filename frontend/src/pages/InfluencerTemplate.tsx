@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Plus, Trash2, X, FileText, Paperclip, AlertTriangle, Crown } from "lucide-react"
+import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
 import { deleteTemplate, saveTemplate } from "../lib/api"
@@ -508,40 +508,20 @@ function TemplateSection({
 
   return (
     <section className="mt-8">
-      {/* Header da seção — em mobile, button vai full-width abaixo do título; desktop fica inline à direita */}
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-bold text-[#2f2b54]">{title}</h2>
-            <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums ${pillCls}`}>
-              {templates.length}
-            </span>
-          </div>
-          <p className="text-xs text-[#64748b] mt-0.5">{subtitle}</p>
+      {/* Header da seção (apenas título + count — o "New" virou card na grid) */}
+      <div className="mb-4">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-bold text-[#2f2b54]">{title}</h2>
+          <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums ${pillCls}`}>
+            {templates.length}
+          </span>
         </div>
-        {canCreate && (
-          <button
-            onClick={onCreate}
-            className="flex items-center justify-center gap-2 h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20 shrink-0 w-full sm:w-auto"
-          >
-            <Plus size={16} strokeWidth={2.5} />
-            New {accent === "pink" ? "follow-up" : "initial"} template
-          </button>
-        )}
+        <p className="text-xs text-[#64748b] mt-0.5">{subtitle}</p>
       </div>
 
-      {templates.length === 0 ? (
+      {templates.length === 0 && !canCreate ? (
         <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] px-5 py-8 text-center">
           <p className="text-xs text-[#64748b] max-w-md mx-auto">{emptyHint}</p>
-          {canCreate && (
-            <button
-              onClick={onCreate}
-              className="mt-4 inline-flex items-center justify-center gap-2 h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20"
-            >
-              <Plus size={14} strokeWidth={2.5} />
-              Create the first one
-            </button>
-          )}
         </div>
       ) : (
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -551,23 +531,23 @@ function TemplateSection({
               <button
                 key={t.id}
                 onClick={() => onEdit(t)}
-                className="group text-left flex flex-col gap-2 p-5 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-md transition min-h-[200px]"
+                className="group min-w-0 text-left flex flex-col gap-2 p-5 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-md transition min-h-[200px] overflow-hidden"
               >
-                <h3 className="text-sm font-bold text-[#2f2b54] truncate">
+                <h3 className="text-sm font-bold text-[#2f2b54] truncate w-full">
                   {t.name || "(no name)"}
                 </h3>
                 {t.title && (
-                  <p className="text-xs text-[#64748b] truncate">
+                  <p className="text-xs text-[#64748b] truncate w-full">
                     <span className="font-semibold">Subject:</span> {t.title}
                   </p>
                 )}
                 <p
-                  className="text-xs text-[#64748b] leading-relaxed"
+                  className="text-xs text-[#64748b] leading-relaxed break-words w-full"
                   style={{ display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}
                 >
                   {bodyPreview || "(empty)"}
                 </p>
-                <div className="mt-auto pt-3 w-full flex items-center justify-between gap-3">
+                <div className="mt-auto pt-3 w-full flex items-center justify-between gap-3 min-w-0">
                   <span className="text-[11px] text-[#98a2b3] truncate min-w-0">
                     {t.updatedAt ? `Updated ${formatRelative(t.updatedAt)}` : "—"}
                   </span>
@@ -578,6 +558,16 @@ function TemplateSection({
               </button>
             )
           })}
+          {/* Card "New" — sempre por último (mesmo style do mockup da Landing Page) */}
+          {canCreate && (
+            <button
+              onClick={onCreate}
+              className="rounded-2xl border-2 border-dashed border-[#cbd5e1] flex flex-col items-center justify-center text-[#98a2b3] font-bold gap-1 min-h-[200px] hover:border-[#2f2b54] hover:text-[#2f2b54] hover:bg-[#f8f9fb] transition"
+            >
+              <span className="text-3xl leading-none">+</span>
+              <span className="text-xs">New {accent === "pink" ? "follow-up" : "template"}</span>
+            </button>
+          )}
         </div>
       )}
     </section>
