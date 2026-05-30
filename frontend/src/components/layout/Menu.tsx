@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Users, Mail, MoreHorizontal } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Users, Mail, MoreHorizontal, Sparkles } from "lucide-react"
 import Portal from "../Portal"
 import IconButton from "../IconButton"
 import { useSession } from "../../lib/authClient"
@@ -81,6 +81,12 @@ export default function Menu() {
     icon: <Mail {...ICON_PROPS} />,
   }
 
+  const pageAdmAiLogs = {
+    key: "admAiLogs",
+    path: "/adm/ai-logs",
+    icon: <Sparkles {...ICON_PROPS} />,
+  }
+
   // 🔒 Página de busca de e-mails (desativada)
   // const pageAdmSearchEmail = {
   //   key: "searchEmail",
@@ -122,7 +128,7 @@ export default function Menu() {
               {role === "Adm" && (
                 <>
                   <div className="h-[1px] bg-white/20 w-3/4 self-center my-3" />
-                  {[pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmManageBrands].map(page => (
+                  {[pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmAiLogs, pageAdmManageBrands].map(page => (
                     <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
                       <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
                       <div
@@ -197,11 +203,12 @@ export default function Menu() {
       },
     ]
     const [moreOpen, setMoreOpen] = useState(false)
-    const admPages = [pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmManageBrands]
+    const admPages = [pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmAiLogs, pageAdmManageBrands]
     const admLabels: Record<string, string> = {
       [pageAdmDashboard.key]:    "Overview",
       [pageAdmUsers.key]:        "Users",
       [pageAdmEmails.key]:       "Email logs",
+      [pageAdmAiLogs.key]:       "AI logs",
       [pageAdmManageBrands.key]: "Manage brands",
     }
 

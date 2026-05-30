@@ -13,6 +13,7 @@ import AdmBrands from './pages/AdmBrands'
 import AdmDashboard from './pages/AdmDashboard'
 import AdmUsers from './pages/AdmUsers'
 import AdmEmails from './pages/AdmEmails'
+import AdmAiLogs from './pages/AdmAiLogs'
 // import AdmSearchEmail from './pages/AdmSearchEmail'
 import Inbox from './pages/Inbox'
 import ForgotPassword from './pages/ForgotPassword'
@@ -143,6 +144,15 @@ function App() {
             element={
               <Layout>
                 <AdmEmails />
+              </Layout>
+            }
+          />
+
+          <Route
+            path="/adm/ai-logs"
+            element={
+              <Layout>
+                <AdmAiLogs />
               </Layout>
             }
           />

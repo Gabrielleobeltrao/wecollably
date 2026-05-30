@@ -472,13 +472,60 @@ export default function AdmUsers() {
                         <section>
                           <Label>Usage</Label>
                           <div className="rounded-2xl border border-[#e6e8ec] p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                            <UsageRow label="Total emails sent"     value={detail.user.totalEmailsSent} />
-                            <UsageRow label="Follow-ups sent"       value={detail.user.totalFollowupEmailsSent} />
-                            <UsageRow label="This month"            value={detail.user.emailUsage?.sent || 0} />
-                            <UsageRow label="Account created"       value={fmt(detail.user.createdAt)} />
-                            <UsageRow label="Last updated"          value={fmt(detail.user.updatedAt)} />
+                            <UsageRow label="Total contacts (lifetime)" value={detail.user.totalEmailsSent} />
+                            <UsageRow label="Follow-ups sent (lifetime)" value={detail.user.totalFollowupEmailsSent} />
+                            <UsageRow label="Contacts this period" value={detail.user.emailUsage?.sent || 0} />
+                            {detail.user.aiCredits && (
+                              <UsageRow
+                                label="AI credits used / limit"
+                                value={`${detail.user.aiCredits.used} / ${detail.user.aiCredits.limit}`}
+                              />
+                            )}
+                            {detail.user.aiCredits && (
+                              <UsageRow
+                                label="AI credits remaining"
+                                value={detail.user.aiCredits.remaining}
+                              />
+                            )}
+                            {detail.user.aiCredits?.resetAt && (
+                              <UsageRow
+                                label={detail.user.plan === "pro" ? "Quotas reset (billing date)" : "Quotas reset (1st of month)"}
+                                value={fmt(detail.user.aiCredits.resetAt)}
+                              />
+                            )}
+                            <UsageRow label="Account created" value={fmt(detail.user.createdAt)} />
+                            <UsageRow label="Last updated" value={fmt(detail.user.updatedAt)} />
                           </div>
                         </section>
+
+                        {/* Pro / billing — só renderiza pra contas Pro com Stripe data */}
+                        {detail.user.plan === "pro" && detail.user.stripe && (
+                          <section>
+                            <Label>Pro plan / billing</Label>
+                            <div className="rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50 p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                              <UsageRow
+                                label="Subscription status"
+                                value={detail.user.stripe.status || "—"}
+                              />
+                              <UsageRow
+                                label="Period start"
+                                value={fmt(detail.user.stripe.currentPeriodStart || "")}
+                              />
+                              <UsageRow
+                                label="Next renewal"
+                                value={fmt(detail.user.stripe.currentPeriodEnd || "")}
+                              />
+                              <UsageRow
+                                label="Cancel at period end"
+                                value={detail.user.stripe.cancelAtPeriodEnd ? "Yes" : "No"}
+                              />
+                              <UsageRow
+                                label="First active at"
+                                value={fmt(detail.user.stripe.firstActiveAt || "")}
+                              />
+                            </div>
+                          </section>
+                        )}
 
                         <section>
                           <Label>Recent outbound (last 10)</Label>
@@ -505,48 +552,92 @@ export default function AdmUsers() {
                       </>
                     )}
 
-                    {tab === "templates" && (
-                      <section className="flex flex-col gap-3">
-                        <div className="flex items-center justify-between">
-                          <Label>Templates</Label>
+                    {tab === "templates" && (() => {
+                      const allTpls   = editing.templates || []
+                      const initialTpls = allTpls
+                        .map((t, idx) => ({ t, idx }))
+                        .filter(({ t }) => (t.type || "initial") === "initial")
+                      const followupTpls = allTpls
+                        .map((t, idx) => ({ t, idx }))
+                        .filter(({ t }) => t.type === "followup")
+                      const renderRow = ({ t, idx }: { t: AdminTemplate; idx: number }) => (
+                        <li key={t.id || `idx-${idx}`} className="flex items-center gap-3 px-4 py-3">
+                          <FileText size={14} className="text-[#98a2b3] shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-semibold text-[#2f2b54] truncate">{t.name || "(no name)"}</div>
+                            {t.title && <div className="text-xs text-[#64748b] truncate">{t.title}</div>}
+                          </div>
                           <button
-                            onClick={() => setEditingTemplate({ id: "", name: "", title: "", body: "<p></p>" })}
-                            className="flex items-center gap-1 text-xs font-bold text-[#2f2b54] hover:underline"
+                            onClick={() => setEditingTemplate(t)}
+                            className="text-xs font-bold text-[#2f2b54] hover:underline"
+                          >Edit</button>
+                          <button
+                            onClick={() => setEditing(p => ({ ...p, templates: (p.templates || []).filter((_, i) => i !== idx) }))}
+                            aria-label="Delete"
+                            className="w-7 h-7 rounded-full text-red-500 hover:bg-red-50 flex items-center justify-center"
                           >
-                            <Plus size={12} strokeWidth={2.5} /> New
+                            <Trash2 size={12} />
                           </button>
-                        </div>
-                        {(editing.templates || []).length === 0 ? (
-                          <p className="text-xs text-[#64748b]">No templates.</p>
-                        ) : (
-                          <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec]">
-                            {(editing.templates || []).map((t, i) => (
-                              <li key={t.id || `idx-${i}`} className="flex items-center gap-3 px-4 py-3">
-                                <FileText size={14} className="text-[#98a2b3] shrink-0" />
-                                <div className="flex-1 min-w-0">
-                                  <div className="text-sm font-semibold text-[#2f2b54] truncate">{t.name || "(no name)"}</div>
-                                  {t.title && <div className="text-xs text-[#64748b] truncate">{t.title}</div>}
-                                </div>
-                                <button
-                                  onClick={() => setEditingTemplate(t)}
-                                  className="text-xs font-bold text-[#2f2b54] hover:underline"
-                                >Edit</button>
-                                <button
-                                  onClick={() => setEditing(p => ({ ...p, templates: (p.templates || []).filter((_, idx) => idx !== i) }))}
-                                  aria-label="Delete"
-                                  className="w-7 h-7 rounded-full text-red-500 hover:bg-red-50 flex items-center justify-center"
-                                >
-                                  <Trash2 size={12} />
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                        <p className="text-[11px] text-[#98a2b3]">
-                          Changes are applied when you click <b>Save changes</b>.
-                        </p>
-                      </section>
-                    )}
+                        </li>
+                      )
+                      return (
+                        <section className="flex flex-col gap-5">
+                          {/* Initial */}
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <Label>Initial outreach</Label>
+                                <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff] tabular-nums">
+                                  {initialTpls.length}
+                                </span>
+                              </div>
+                              <button
+                                onClick={() => setEditingTemplate({ id: "", name: "", title: "", body: "<p></p>", type: "initial" })}
+                                className="flex items-center gap-1 text-xs font-bold text-[#2f2b54] hover:underline"
+                              >
+                                <Plus size={12} strokeWidth={2.5} /> New initial
+                              </button>
+                            </div>
+                            {initialTpls.length === 0 ? (
+                              <p className="text-xs text-[#64748b]">No initial templates.</p>
+                            ) : (
+                              <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec]">
+                                {initialTpls.map(renderRow)}
+                              </ul>
+                            )}
+                          </div>
+
+                          {/* Follow-up */}
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <Label>Follow-ups</Label>
+                                <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-pink-100 text-pink-700 border border-pink-200 tabular-nums">
+                                  {followupTpls.length}
+                                </span>
+                              </div>
+                              <button
+                                onClick={() => setEditingTemplate({ id: "", name: "", title: "", body: "<p></p>", type: "followup" })}
+                                className="flex items-center gap-1 text-xs font-bold text-[#2f2b54] hover:underline"
+                              >
+                                <Plus size={12} strokeWidth={2.5} /> New follow-up
+                              </button>
+                            </div>
+                            {followupTpls.length === 0 ? (
+                              <p className="text-xs text-[#64748b]">No follow-up templates.</p>
+                            ) : (
+                              <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec]">
+                                {followupTpls.map(renderRow)}
+                              </ul>
+                            )}
+                          </div>
+
+                          <p className="text-[11px] text-[#98a2b3]">
+                            Changes are applied when you click <b>Save changes</b>.
+                          </p>
+                        </section>
+                      )
+                    })()}
 
                     {tab === "inbox" && (
                       <section>

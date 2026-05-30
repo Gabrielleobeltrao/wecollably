@@ -142,6 +142,15 @@ export type AiGeneratedTemplate = {
   type: TemplateType
 }
 
+export type AiCreditsStatus = {
+  limit:     number
+  used:      number
+  remaining: number
+  monthKey:  string
+  // Cost da última chamada (só presente na resposta do generate, não no user payload)
+  cost?:     number
+}
+
 export type AiTone =
   | "friendly" | "professional" | "playful" | "formal"
   | "bold" | "casual" | "enthusiastic" | "storytelling"
@@ -166,7 +175,7 @@ export async function aiGenerateTemplate(
   prompt: string,
   type: TemplateType,
   opts: AiGenerateOptions = {},
-): Promise<{ template: AiGeneratedTemplate; user: any | null }> {
+): Promise<{ template: AiGeneratedTemplate; credits: AiCreditsStatus | null; user: any | null }> {
   const res = await apiFetch(`${BASE_URL}/templates/ai-generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -180,7 +189,7 @@ export async function aiGenerateTemplate(
   if (!res.ok) {
     const code = data?.error || "ai_generation_failed"
     const msg =
-      code === "pro_only"           ? "AI template generation requires the Pro plan."
+      code === "ai_credits_exhausted" ? (data?.message || "You've run out of AI credits this month.")
       : code === "rate_limited"     ? "Too many requests. Wait a moment and try again."
       : code === "prompt_too_short" ? "Tell me a bit more about what you want."
       : code === "prompt_too_long"  ? "Prompt is too long (max 800 chars)."
@@ -189,12 +198,17 @@ export async function aiGenerateTemplate(
       : code === "upstream_error" || code === "ai_invalid_response" ? "AI service is acting up. Try again."
       : "Failed to generate template."
     const err: any = new Error(msg); err.code = code
+    if (data?.credits) err.credits = data.credits
     throw err
   }
-  // Backend devolve user atualizado (com aiGeneratorDefaults) — refresca localStorage
-  // antes de devolver, pra outros readers já pegarem o estado novo.
+  // Backend devolve user atualizado (com aiGeneratorDefaults + aiCredits) — refresca
+  // localStorage antes de devolver, pra outros readers já pegarem o estado novo.
   if (data.user) localStorage.setItem("user", JSON.stringify(data.user))
-  return { template: data.template as AiGeneratedTemplate, user: data.user ?? null }
+  return {
+    template: data.template as AiGeneratedTemplate,
+    credits:  (data.credits as AiCreditsStatus) ?? null,
+    user:     data.user ?? null,
+  }
 }
 
 export async function deleteTemplate(id: string) {
@@ -262,6 +276,21 @@ export type AdminOverview = {
     signups:  Array<{ date: string; count: number }>
     outbound: Array<{ date: string; count: number }>
     inbound:  Array<{ date: string; count: number }>
+  }
+  ai: {
+    lifetime: {
+      calls: number
+      promptTokens: number
+      completionTokens: number
+      totalTokens: number
+      credits: number
+      estCostUSD: number
+    }
+    thisMonth: { calls: number; totalTokens: number; credits: number }
+    last24h:   { calls: number; totalTokens: number; credits: number }
+    activeUsersInRange: number
+    trend: Array<{ date: string; count: number; credits: number }>
+    topConsumers: Array<{ userId: string; name: string; email: string; plan: string; calls: number; credits: number }>
   }
   revenue: {
     estimated: boolean
@@ -337,7 +366,15 @@ export async function listAdminUsers(params: {
   return await res.json() as AdminUsersResponse
 }
 
-export type AdminTemplate = { id: string; name: string; title: string; body: string }
+export type AdminTemplate = {
+  id: string
+  name: string
+  title: string
+  body: string
+  type?: "initial" | "followup"
+  updatedAt?: string
+  createdAt?: string
+}
 export type AdminFollowupTemplate = { id?: string; body: string }
 
 export type AddressFields = {
@@ -362,6 +399,14 @@ export type AdminUserDetail = {
     followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
     followupTemplates: AdminFollowupTemplate[]
     templates: AdminTemplate[]
+    aiCredits?: { limit: number; used: number; remaining: number; monthKey: string; resetAt: string }
+    stripe?: {
+      status: string | null
+      currentPeriodStart: string | null
+      currentPeriodEnd: string | null
+      cancelAtPeriodEnd: boolean
+      firstActiveAt: string | null
+    }
     updatedAt: string
   }
   stats: { conversations: number; outbound: number; inbound: number; templates: number }
@@ -464,6 +509,81 @@ export async function listAdminEmails(params: {
   const res = await apiFetch(`${BASE_URL}/admin/emails?${u.toString()}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to list emails")
   return await res.json() as AdminEmailsResponse
+}
+
+// ===== Admin: AI usage logs =====
+export type AdminAiUsageLogRow = {
+  id: string
+  createdAt: string
+  feature: "template_generate" | string
+  provider: string
+  model: string
+  user: { id: string; email: string; name: string; plan: "free" | "pro" }
+  inputPreview: string
+  outputPreview: string
+  tokens: { prompt: number; completion: number; total: number }
+  credits: { cost: number; balanceAfter: number }
+}
+
+export type AdminAiUsageLogsResponse = {
+  items: AdminAiUsageLogRow[]
+  total: number
+  page: number
+  limit: number
+  pages: number
+}
+
+export type AdminAiUsageLogDetail = {
+  log: AdminAiUsageLogRow & {
+    input: {
+      prompt: string
+      type: string | null
+      tone: string | null
+      length: string | null
+      goal: string | null
+      language: string | null
+      format: string | null
+      emoji: string | null
+    }
+    output: { name: string; subject: string; body: string }
+    // Snapshot completo da chamada (admin debug). Pode vir null em logs antigos.
+    raw: {
+      request: {
+        model: string
+        temperature: number
+        messages: Array<{ role: "system" | "user"; content: string }>
+      }
+      responseContent: string
+    } | null
+  }
+}
+
+export async function listAdminAiLogs(params: {
+  search?: string
+  userId?: string
+  feature?: string
+  from?: string
+  to?: string
+  page?: number
+  limit?: number
+} = {}): Promise<AdminAiUsageLogsResponse> {
+  const u = new URLSearchParams()
+  if (params.search)  u.set("search", params.search)
+  if (params.userId)  u.set("userId", params.userId)
+  if (params.feature) u.set("feature", params.feature)
+  if (params.from)    u.set("from", params.from)
+  if (params.to)      u.set("to", params.to)
+  if (params.page)    u.set("page", String(params.page))
+  if (params.limit)   u.set("limit", String(params.limit))
+  const res = await apiFetch(`${BASE_URL}/admin/ai-logs?${u.toString()}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to list AI logs")
+  return await res.json() as AdminAiUsageLogsResponse
+}
+
+export async function getAdminAiLog(id: string): Promise<AdminAiUsageLogDetail> {
+  const res = await apiFetch(`${BASE_URL}/admin/ai-logs/${id}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load AI log")
+  return await res.json() as AdminAiUsageLogDetail
 }
 
 export async function getAdminEmail(id: string): Promise<AdminEmailDetail> {
