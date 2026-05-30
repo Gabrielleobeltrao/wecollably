@@ -342,7 +342,7 @@ export default function BrandPopup({
       if (resp.failed.length === 0) {
         setToast({
           type: "success",
-          message: `${resp.sent} ${resp.sent === 1 ? "email sent" : "emails sent"} successfully.`,
+          message: `${resp.sent} ${resp.sent === 1 ? "contact reached" : "contacts reached"} successfully.`,
         })
         // Refresh cooldown pra refletir os recém-enviados
         const sentEmails = unique.filter(e => !cooldownFails.some(f => f.email.toLowerCase() === e.toLowerCase()))

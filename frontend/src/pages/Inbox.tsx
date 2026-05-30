@@ -27,9 +27,10 @@ import { gradientFromString, initialOf } from "../lib/brandAvatar"
 type Tab = "open" | "archived" | "trash"
 type FilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup"
 
-type Bucket = "replied" | "awaiting" | "followup" | "cold"
+type Bucket = "replied" | "opened" | "awaiting" | "followup" | "cold"
 const BUCKET_LABEL: Record<Bucket, string> = {
   replied:   "Brand replied",
+  opened:    "Email opened · awaiting reply",
   awaiting:  "Awaiting brand reply",
   followup:  "Follow-up in progress",
   cold:      "No activity",
@@ -38,7 +39,11 @@ const LS_COLLAPSED_BUCKETS = "wecollably.inbox.collapsedBuckets"
 function bucketFor(it: ConversationListItem): Bucket {
   if (it.lastDirection === "inbound") return "replied"
   if (it.nextFollowupAt) return "followup"
-  if (it.lastDirection === "outbound") return "awaiting"
+  if (it.lastDirection === "outbound") {
+    // Brand abriu o email mas ainda não respondeu — sinal de interesse
+    if (it.lastOutboundOpenedAt) return "opened"
+    return "awaiting"
+  }
   return "cold"
 }
 
@@ -163,10 +168,18 @@ function ConversationRow({
             {it.lastDirection === "outbound" ? "You: " : ""}
             {it.lastPreview || ""}
           </div>
-          {/* Tag chips: brand replied / FU progress / trash countdown */}
+          {/* Tag chips: brand replied / opened / FU progress / trash countdown */}
           <div className="flex items-center gap-1.5 mt-1">
             {bucket === "replied" && (
               <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-gradient-to-br from-pink-50 to-violet-50 border border-pink-100 text-[#bf2d99] uppercase tracking-wider">Reply</span>
+            )}
+            {bucket === "opened" && it.lastOutboundOpenedAt && (
+              <span
+                className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0eaff] border border-[#e9e3ff] text-[#5e51a8] uppercase tracking-wider inline-flex items-center gap-1"
+                title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}${it.lastOutboundOpenCount > 1 ? ` · ${it.lastOutboundOpenCount}x` : ""}`}
+              >
+                <Eye size={9} /> Opened
+              </span>
             )}
             {it.followupMax > 0 && it.nextFollowupAt && (
               <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#6f6aa1] uppercase tracking-wider inline-flex items-center gap-1">
@@ -378,7 +391,7 @@ export default function Inbox() {
   }, [items, query, filter])
 
   const grouped = useMemo(() => {
-    const buckets: Record<Bucket, ConversationListItem[]> = { replied: [], awaiting: [], followup: [], cold: [] }
+    const buckets: Record<Bucket, ConversationListItem[]> = { replied: [], opened: [], awaiting: [], followup: [], cold: [] }
     for (const it of filtered) buckets[bucketFor(it)].push(it)
     return buckets
   }, [filtered])
@@ -629,7 +642,7 @@ export default function Inbox() {
 
           {tab === "open" ? (
             // Agrupado em buckets (ordem importa — replied primeiro pra puxar atenção)
-            (["replied", "awaiting", "followup", "cold"] as Bucket[]).map(b => {
+            (["replied", "opened", "awaiting", "followup", "cold"] as Bucket[]).map(b => {
               const list = grouped[b]
               if (list.length === 0) return null
               const collapsed = collapsedBuckets.has(b)

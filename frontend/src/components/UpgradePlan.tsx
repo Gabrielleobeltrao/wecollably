@@ -61,17 +61,21 @@ export default function UpgradePlan({
             <div className="mt-4 grid gap-3 rounded-xl bg-gray-50 p-4 text-sm">
               {typeof user?.emailsPerMonthLimit === "number" && (
                 <div className="flex items-center justify-between">
-                  <span>Monthly emails</span>
+                  <span>Monthly contacts</span>
                   <span className="font-medium">
                     {month}/300
                   </span>
                 </div>
               )}
               <ul className="mt-2 list-disc pl-5 text-gray-700">
-                <li>Send up to 300 emails/month</li>
+                <li>Reach up to 300 contacts/month</li>
+                <li>1,000 AI credits/month for template generation</li>
                 <li>Create up to 10 templates</li>
                 <li>Unlock contacts with the <span className="font-bold rounded-lg text-white gradient-brand px-2 py-1">PRO</span> tag — direct PR &amp; marketing leads</li>
                 <li>Fully automated follow-ups</li>
+                <li className="text-xs text-gray-500 list-none mt-1">
+                  Quotas renew on your billing date — pay once, get exactly one full cycle.
+                </li>
               </ul>
               <div className="mt-4 border-t border-gray-200 pt-3 text-center">
                 <span className="text-[#2f2b54] font-bold text-sm">

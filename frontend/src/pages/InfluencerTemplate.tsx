@@ -3,7 +3,7 @@ import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
 import { deleteTemplate, saveTemplate, aiGenerateTemplate } from "../lib/api"
-import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji } from "../lib/api"
+import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji, AiCreditsStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
 
@@ -65,6 +65,7 @@ export default function InfluencerTemplate() {
   const [aiType, setAiType] = useState<TemplateType | null>(null)
   const [aiPrompt, setAiPrompt] = useState("")
   const [aiGenerating, setAiGenerating] = useState(false)
+  const [aiCredits, setAiCredits] = useState<AiCreditsStatus | null>(null)
   // Defaults persistentes: backend (user.aiGeneratorDefaults) > localStorage > "".
   // Lemos só uma vez no mount; depois o estado é canônico — sincroniza pro
   // localStorage a cada mudança e pro backend a cada Generate bem-sucedido.
@@ -117,6 +118,7 @@ export default function InfluencerTemplate() {
       if (Array.isArray(parsed.templates)) setAllTemplates(parsed.templates)
       if (parsed.plan) setPlan(parsed.plan)
       if (typeof parsed.templateLimit === "number") setTemplateLimit(parsed.templateLimit)
+      if (parsed.aiCredits) setAiCredits(parsed.aiCredits as AiCreditsStatus)
       setUser({
         plan: parsed?.plan === "pro" ? "pro" : "free",
         monthEmailsSent: parsed?.monthEmailsSent ?? 0,
@@ -143,7 +145,8 @@ export default function InfluencerTemplate() {
 
   function openAiPrompt(type: TemplateType) {
     if (!canCreate) { setShowUpgrade(true); return }
-    if (plan !== "pro") { setShowUpgrade(true); return }
+    // Sem gate de plano — Free também pode usar AI (com créditos reduzidos).
+    // O backend bloqueia via 402 ai_credits_exhausted quando esgotou.
     setAiType(type)
     setAiPrompt("")
   }
@@ -163,7 +166,7 @@ export default function InfluencerTemplate() {
     }
     setAiGenerating(true)
     try {
-      const { template: out, user: freshUser } = await aiGenerateTemplate(prompt, aiType, {
+      const { template: out, credits, user: freshUser } = await aiGenerateTemplate(prompt, aiType, {
         ...(aiTone     ? { tone:     aiTone     } : {}),
         ...(aiLength   ? { length:   aiLength   } : {}),
         ...(aiGoal     ? { goal:     aiGoal     } : {}),
@@ -190,13 +193,22 @@ export default function InfluencerTemplate() {
         body:  out.body,
         type:  out.type,
       })
+      if (credits) setAiCredits(credits)
       setAiType(null)
       setAiPrompt("")
-      setToast({ type: "success", message: "Template generated — review and save when ready." })
+      setToast({
+        type: "success",
+        message: credits?.cost
+          ? `Template generated (${credits.cost} credit${credits.cost > 1 ? "s" : ""} used) — review and save when ready.`
+          : "Template generated — review and save when ready.",
+      })
     } catch (e: any) {
-      if (e?.code === "pro_only") {
+      if (e?.code === "ai_credits_exhausted") {
+        if (e.credits) setAiCredits(e.credits as AiCreditsStatus)
         setAiType(null)
-        setShowUpgrade(true)
+        // Free → leva pro Upgrade; Pro → toast informativo (sem upgrade pra mostrar)
+        if (plan === "free") setShowUpgrade(true)
+        else setToast({ type: "error", message: e.message || "AI credits exhausted." })
       } else {
         setToast({ type: "error", message: e?.message || "Failed to generate template." })
       }
@@ -348,7 +360,6 @@ export default function InfluencerTemplate() {
         onCreateAi={() => openAiPrompt("initial")}
         onEdit={openEdit}
         emptyHint="Create your first outreach template to speed up sending."
-        plan={plan}
       />
 
       {/* ===== Follow-up templates (sempre abaixo) ===== */}
@@ -362,7 +373,6 @@ export default function InfluencerTemplate() {
         onEdit={openEdit}
         emptyHint="Follow-up templates ping the brand again on the same thread. Pro plan auto-sends them based on a cadence you choose per send."
         accent="pink"
-        plan={plan}
       />
 
       {/* ===================== EDIT MODAL ===================== */}
@@ -570,21 +580,38 @@ export default function InfluencerTemplate() {
               onClick={(e) => e.stopPropagation()}
               className="relative w-full max-w-lg lg:max-w-3xl bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
-              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <Sparkles size={16} className="text-[#5e51a8] shrink-0" />
                   <h2 className="text-base font-bold text-[#2f2b54] truncate">
                     Generate {aiType === "followup" ? "follow-up" : "initial"} template
                   </h2>
                 </div>
-                <button
-                  onClick={closeAiPrompt}
-                  disabled={aiGenerating}
-                  aria-label="Close"
-                  className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] disabled:opacity-50"
-                >
-                  <X size={18} />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {aiCredits && (
+                    <span
+                      title={`${aiCredits.remaining}/${aiCredits.limit} AI credits left this month (resets on the 1st)`}
+                      className={`hidden sm:inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider rounded-full px-2 py-1 ${
+                        aiCredits.remaining === 0
+                          ? "bg-red-50 text-red-700 border border-red-200"
+                          : aiCredits.remaining < 10
+                            ? "bg-amber-50 text-amber-700 border border-amber-200"
+                            : "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"
+                      }`}
+                    >
+                      <Sparkles size={10} />
+                      {aiCredits.remaining}/{aiCredits.limit}
+                    </span>
+                  )}
+                  <button
+                    onClick={closeAiPrompt}
+                    disabled={aiGenerating}
+                    aria-label="Close"
+                    className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] disabled:opacity-50"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
               </div>
               <div className="p-5 flex flex-col gap-4 max-h-[calc(100svh-12rem)] sm:max-h-[70vh] overflow-y-auto">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -849,11 +876,10 @@ type TemplateSectionProps = {
   onEdit: (t: Template) => void
   emptyHint: string
   accent?: "default" | "pink"
-  plan: "free" | "pro"
 }
 
 function TemplateSection({
-  title, subtitle, templates, canCreate, onCreateBlank, onCreateAi, onEdit, emptyHint, accent = "default", plan,
+  title, subtitle, templates, canCreate, onCreateBlank, onCreateAi, onEdit, emptyHint, accent = "default",
 }: TemplateSectionProps) {
   const pillCls = accent === "pink"
     ? "bg-pink-100 text-pink-700 border border-pink-200"
@@ -928,14 +954,7 @@ function TemplateSection({
                 className="flex flex-col items-center justify-center gap-1 text-[#5e51a8] font-bold hover:text-[#bf2d99] hover:bg-gradient-to-br hover:from-[#f7f3ff] hover:to-[#fff1f8] transition relative"
               >
                 <Sparkles size={22} strokeWidth={2.5} />
-                <span className="text-xs inline-flex items-center gap-1.5">
-                  AI
-                  {plan !== "pro" && (
-                    <span className="text-[8px] font-bold rounded-full px-1 py-0.5 uppercase tracking-wider bg-amber-100 text-amber-700">
-                      Pro
-                    </span>
-                  )}
-                </span>
+                <span className="text-xs">AI</span>
               </button>
             </div>
           )}

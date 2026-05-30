@@ -914,7 +914,8 @@ export default function LandingPage() {
                 <p className="mt-2 text-sm text-[#615a8a]">Perfect to try it out and land your first replies.</p>
                 <ul className="mt-6 flex flex-col gap-3 text-sm">
                   {[
-                    "15 emails / month",
+                    "15 contacts / month",
+                    "100 AI credits / month",
                     "2 reusable templates",
                     "Standard verified contacts",
                     "All-in-one inbox",
@@ -934,6 +935,9 @@ export default function LandingPage() {
                     </span>
                   </li>
                 </ul>
+                <p className="mt-4 text-[11px] text-[#98a2b3]">
+                  Quotas renew on the <span className="font-bold text-[#615a8a]">1st of each month</span>.
+                </p>
                 <div className="mt-auto pt-7">
                   <Link
                     to="/register"
@@ -971,12 +975,11 @@ export default function LandingPage() {
                     </span>
                   </li>
                   {[
-                    "300 emails / month",
+                    "300 contacts / month",
+                    "1,000 AI credits / month",
                     "10 reusable templates",
                     "Automatic follow-ups",
                     "Multi-send to several contacts",
-                    "Daily brand match",
-                    "Priority support",
                   ].map((f, i) => (
                     <li key={i} className="flex items-start gap-2.5">
                       <span className="h-5 w-5 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0">
@@ -986,6 +989,9 @@ export default function LandingPage() {
                     </li>
                   ))}
                 </ul>
+                <p className="mt-4 text-[11px] text-white/70">
+                  Quotas renew on your <span className="font-bold text-white">billing date</span> — pay once, get exactly one full cycle.
+                </p>
                 <div className="mt-auto pt-7">
                   <Link
                     to="/register"

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { Mail, Repeat, Send, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle } from "lucide-react"
+import { Mail, Repeat, Send, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { authClient } from "../lib/authClient"
 import { fetchCurrentUser, listConversations, toPublicUrl, type ConversationListItem } from "../lib/api"
@@ -65,6 +65,8 @@ type UserInfo = {
   totalFollowupEmailsSent: number
   monthFollowupsSent: number
   followupSettings?: { monthlyLimit: number | null }
+  aiCredits?: { limit: number; used: number; remaining: number; monthKey: string; resetAt?: string }
+  quotaResetAt?: string
 }
 
 async function refreshMeToLocal() {
@@ -175,6 +177,14 @@ export default function Home() {
               ? u.followupSettings.monthlyLimit
               : null,
         },
+        aiCredits: u?.aiCredits ? {
+          limit:     Number(u.aiCredits.limit     ?? 0),
+          used:      Number(u.aiCredits.used      ?? 0),
+          remaining: Number(u.aiCredits.remaining ?? 0),
+          monthKey:  String(u.aiCredits.monthKey  ?? ""),
+          resetAt:   u.aiCredits.resetAt ? String(u.aiCredits.resetAt) : undefined,
+        } : undefined,
+        quotaResetAt: u?.quotaResetAt ? String(u.quotaResetAt) : undefined,
       }
       setUser(normalized)
     }
@@ -298,6 +308,11 @@ export default function Home() {
     fuLimit,
     fuRemaining,
     fuPct,
+    aiCreditsUsed,
+    aiCreditsLimit,
+    aiCreditsRemaining,
+    aiCreditsPct,
+    resetLabel,
   } = useMemo(() => {
     const emailUsed = user?.monthEmailsSent ?? 0
     const emailLimit = user?.emailsPerMonthLimit ?? 0
@@ -312,7 +327,25 @@ export default function Home() {
     const fuRemaining = fuLimit ? Math.max(0, fuLimit - fuUsed) : 0
     const fuPct = fuLimit ? (fuUsed / fuLimit) * 100 : 0
 
-    return { emailUsed, emailLimit, emailRemaining, emailPct, fuUsed, fuLimit, fuRemaining, fuPct }
+    const aiCreditsUsed      = user?.aiCredits?.used      ?? 0
+    const aiCreditsLimit     = user?.aiCredits?.limit     ?? 0
+    const aiCreditsRemaining = user?.aiCredits?.remaining ?? Math.max(0, aiCreditsLimit - aiCreditsUsed)
+    const aiCreditsPct       = aiCreditsLimit ? (aiCreditsUsed / aiCreditsLimit) * 100 : 0
+
+    // Reset hint: Pro = "Apr 15" (dia do billing); Free = "the 1st"
+    const resetLabel = (() => {
+      if (user?.plan === "pro" && user?.quotaResetAt) {
+        return new Date(user.quotaResetAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+      }
+      return "the 1st"
+    })()
+
+    return {
+      emailUsed, emailLimit, emailRemaining, emailPct,
+      fuUsed, fuLimit, fuRemaining, fuPct,
+      aiCreditsUsed, aiCreditsLimit, aiCreditsRemaining, aiCreditsPct,
+      resetLabel,
+    }
   }, [user])
 
   // Saudação contextual baseada na hora local
@@ -514,15 +547,24 @@ export default function Home() {
         </section>
       </div>
 
-      {/* ===== Stats strip (3 KPIs compactos) ===== */}
+      {/* ===== Stats strip (4 KPIs compactos) ===== */}
       {user && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <StatTile
             icon={<Mail size={14} />}
-            label="Emails this month"
+            label="Contacts this month"
             value={emailLimit ? `${emailUsed} / ${emailLimit}` : String(emailUsed)}
             pct={emailLimit ? emailPct : null}
             warn={emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
+          />
+          <StatTile
+            icon={<Sparkles size={14} />}
+            label="AI credits left"
+            value={aiCreditsLimit ? `${aiCreditsRemaining} / ${aiCreditsLimit}` : String(aiCreditsRemaining)}
+            /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
+            pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
+            warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
+            hint={aiCreditsLimit ? `${aiCreditsUsed} used · resets on ${resetLabel}` : undefined}
           />
           <StatTile
             icon={<Repeat size={14} />}
@@ -533,11 +575,21 @@ export default function Home() {
           />
           <StatTile
             icon={<Send size={14} />}
-            label="Total emails sent"
+            label="Total contacts"
             value={String(user.totalEmailsSent)}
             hint="lifetime"
           />
         </div>
+      )}
+
+      {/* Nota explicativa sobre o ciclo de reset (varia por plano) */}
+      {user && (
+        <p className="text-[11px] text-[#98a2b3] -mt-3">
+          {user.plan === "pro"
+            ? <>Your monthly contacts &amp; AI credits renew on <span className="font-bold text-[#6f6aa1]">{resetLabel}</span> — anchored to your billing date so you always get exactly one cycle per payment.</>
+            : <>Your monthly contacts &amp; AI credits renew on the <span className="font-bold text-[#6f6aa1]">1st of each month</span>. Pro users get a renewal aligned to their billing date.</>
+          }
+        </p>
       )}
 
       {/* ===== Suggest brand banner (compacto) ===== */}
