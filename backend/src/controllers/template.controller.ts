@@ -8,6 +8,8 @@ import {
   type TemplateTone, type TemplateLength, type TemplateGoal,
   type TemplateLanguage, type TemplateFormat, type TemplateEmoji,
 } from "../services/aiTemplateGenerator.js"
+import { precheckAiCredits, chargeAiCredits, tokensToCredits } from "../services/aiCredits.js"
+import { AiUsageLog } from "../models/aiUsageLog.js"
 
 function getUserId(req: Request): string {
   const id =
@@ -126,8 +128,17 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     const user = await User.findById(userId).lean() as any
     if (!user) return res.status(404).json({ error: "user_not_found" })
 
-    if (user.plan !== "pro") {
-      return res.status(403).json({ error: "pro_only", message: "AI template generation requires the Pro plan." })
+    // Pre-check de créditos — bloqueia se já está zerado (reset acontece no
+    // primeiro chargeAiCredits do mês novo, ou via toJSON quando o front lê o user)
+    const credits = precheckAiCredits(user)
+    if (!credits.allowed) {
+      return res.status(402).json({
+        error:   "ai_credits_exhausted",
+        message: user.plan === "pro"
+          ? "You've used all your AI credits this month. They renew on the 1st."
+          : "You've used all your free AI credits. Upgrade to Pro for more.",
+        credits: credits.status,
+      })
     }
 
     const apiKey = process.env.OPENAI_API_KEY
@@ -155,11 +166,55 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     const format   = FORMAT_VALUES.includes(body.format)     ? body.format   as TemplateFormat   : undefined
     const emoji    = EMOJI_VALUES.includes(body.emoji)       ? body.emoji    as TemplateEmoji    : undefined
 
-    const generated = await generateTemplate({
+    const { template: generated, usage, raw } = await generateTemplate({
       prompt: rawPrompt, type,
       tone, length, goal, language, format, emoji,
       apiKey,
     })
+
+    // Cobra créditos pelo total de tokens (input + output).
+    const cost = tokensToCredits(usage.totalTokens)
+    const creditsAfter = await chargeAiCredits(userId, cost)
+
+    // Log de auditoria — fire-and-forget (não bloqueia o response)
+    AiUsageLog.create({
+      userId,
+      feature:  "template_generate",
+      provider: "openai",
+      model:    "gpt-4o-mini",
+      input: {
+        prompt: rawPrompt,
+        type,
+        tone:     tone     ?? null,
+        length:   length   ?? null,
+        goal:     goal     ?? null,
+        language: language ?? null,
+        format:   format   ?? null,
+        emoji:    emoji    ?? null,
+      },
+      output: {
+        name:    generated.name,
+        subject: generated.subject,
+        body:    generated.body,
+      },
+      tokens: {
+        prompt:     usage.promptTokens,
+        completion: usage.completionTokens,
+        total:      usage.totalTokens,
+      },
+      credits: {
+        cost,
+        balanceAfter: creditsAfter.remaining,
+      },
+      raw: {
+        request: {
+          model:       raw.request.model,
+          temperature: raw.request.temperature,
+          messages:    raw.request.messages,
+        },
+        responseContent: raw.responseContent,
+      },
+    }).catch((err) => console.error("[ai-log] failed to write usage log:", err))
 
     // Silent persistence: salva a config usada como defaults pro próximo abrir.
     // Strings vazias = "Auto". `type` não é persistido (vem do contexto de criação).
@@ -185,7 +240,12 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       freshUser = doc ? doc.toJSON() : null
     } catch {}
 
-    return res.json({ ok: true, template: { ...generated, type }, ...(freshUser ? { user: freshUser } : {}) })
+    return res.json({
+      ok: true,
+      template: { ...generated, type },
+      credits: { ...creditsAfter, cost },
+      ...(freshUser ? { user: freshUser } : {}),
+    })
   } catch (e: any) {
     const code = e?.code
     if (code === "rate_limited")    return res.status(429).json({ error: "rate_limited" })

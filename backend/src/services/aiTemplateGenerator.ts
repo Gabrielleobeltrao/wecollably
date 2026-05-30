@@ -76,6 +76,25 @@ export type GeneratedTemplate = {
   body: string     // HTML pronto pro editor
 }
 
+export type GenerateResult = {
+  template: GeneratedTemplate
+  // Token usage retornado pelo provider — usado pra cobrar créditos.
+  usage: {
+    promptTokens: number
+    completionTokens: number
+    totalTokens: number
+  }
+  // Snapshot completo do que rodou — guardado pra auditoria (admin AI logs).
+  raw: {
+    request: {
+      model:       string
+      temperature: number
+      messages:    Array<{ role: "system" | "user"; content: string }>
+    }
+    responseContent: string // o JSON string que o modelo retornou (antes do parse)
+  }
+}
+
 const MODEL = "gpt-4o-mini"
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 
@@ -119,7 +138,7 @@ export async function generateTemplate({
   format?:   TemplateFormat
   emoji?:    TemplateEmoji
   apiKey: string
-}): Promise<GeneratedTemplate> {
+}): Promise<GenerateResult> {
   // Monta o "briefing" com os campos estruturados + o prompt livre.
   // Quando um campo vem vazio (Auto), não escreve a linha — modelo decide.
   const lines = [`Type: ${type}`]
@@ -132,6 +151,12 @@ export async function generateTemplate({
   lines.push(`Context: ${prompt.trim()}`)
   const userMessage = lines.join("\n")
 
+  const reqMessages = [
+    { role: "system" as const, content: SYSTEM_PROMPT },
+    { role: "user"   as const, content: userMessage   },
+  ]
+  const reqTemperature = 0.7
+
   const res = await fetch(OPENAI_URL, {
     method: "POST",
     headers: {
@@ -140,7 +165,7 @@ export async function generateTemplate({
     },
     body: JSON.stringify({
       model: MODEL,
-      temperature: 0.7,
+      temperature: reqTemperature,
       max_tokens: 900,
       // Structured Outputs — força a saída a bater exatamente o schema.
       // Strict mode exige todos os fields em `required` e additionalProperties:false.
@@ -171,10 +196,7 @@ export async function generateTemplate({
           },
         },
       },
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user",   content: userMessage },
-      ],
+      messages: reqMessages,
     }),
   })
 
@@ -219,5 +241,21 @@ export async function generateTemplate({
     throw err
   }
 
-  return { name, subject, body }
+  const u = data?.usage || {}
+  return {
+    template: { name, subject, body },
+    usage: {
+      promptTokens:     Number(u.prompt_tokens     || 0),
+      completionTokens: Number(u.completion_tokens || 0),
+      totalTokens:      Number(u.total_tokens      || 0),
+    },
+    raw: {
+      request: {
+        model:       MODEL,
+        temperature: reqTemperature,
+        messages:    reqMessages,
+      },
+      responseContent: content,
+    },
+  }
 }
