@@ -13,11 +13,17 @@ function cancelUrl() {
 
 type SubscriptionCompat = Stripe.Subscription & {
   current_period_end?: number
-  current_period?: { end?: number }
+  current_period_start?: number
+  current_period?: { start?: number; end?: number }
 }
 
 function getCurrentPeriodEnd(sub: SubscriptionCompat): Date | null {
   const ts = sub.current_period_end ?? sub.current_period?.end ?? null
+  return ts ? new Date(ts * 1000) : null
+}
+
+function getCurrentPeriodStart(sub: SubscriptionCompat): Date | null {
+  const ts = sub.current_period_start ?? sub.current_period?.start ?? null
   return ts ? new Date(ts * 1000) : null
 }
 
@@ -68,6 +74,7 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
   const priceId: string | null = sub.items?.data?.[0]?.price?.id || null
   const status = sub.status
   const currentPeriodEnd = getCurrentPeriodEnd(sub)
+  const currentPeriodStart = getCurrentPeriodStart(sub)
 
   const planFromPrice: "pro" | "free" =
     priceId && process.env.STRIPE_PRICE_PRO && priceId === process.env.STRIPE_PRICE_PRO
@@ -107,6 +114,7 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
         "stripe.subscriptionId": sub.id,
         "stripe.priceId": priceId,
         "stripe.status": status,
+        "stripe.currentPeriodStart": currentPeriodStart,
         "stripe.currentPeriodEnd": currentPeriodEnd,
         "stripe.cancelAtPeriodEnd": cancelAtPeriodEnd,
         "stripe.trialEnd": trialEnd,

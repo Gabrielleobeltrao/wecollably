@@ -1,5 +1,6 @@
 import { Request, Response } from "express"
 import dayjs from "dayjs"
+import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import {
   startOutreach,
   startOutreachBatch,
@@ -149,7 +150,8 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   // ===== Quota mensal por plano =====
   const plan = (user.plan || "free") as "free" | "pro"
   const monthLimit = PLAN_LIMITS[plan].emailsPerMonth
-  const monthKey = dayjs().format("YYYY-MM")
+  // Período de quota: Free = mês calendário; Pro = ciclo de billing do Stripe
+  const monthKey = getQuotaPeriodKey(user)
   const usage = user.emailUsage || { monthKey, sent: 0 }
   const usedThisMonth = usage.monthKey === monthKey ? (usage.sent || 0) : 0
   const remaining = Math.max(0, monthLimit - usedThisMonth)

@@ -1,9 +1,15 @@
 import { Schema, model, InferSchemaType } from "mongoose"
+import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
 
 export const PLAN_LIMITS = {
-  free: { templates: 2,  emailsPerMonth: 15  },
-  pro:  { templates: 10, emailsPerMonth: 300 },
+  free: { templates: 2,  emailsPerMonth: 15,  aiCredits: 100  },
+  pro:  { templates: 10, emailsPerMonth: 300, aiCredits: 1000 },
 } as const
+
+// 1 crédito = 100 tokens (input + output combined, ceil up). Renova
+// mensalmente — NÃO acumula entre meses (use-or-lose). Cobrado depois
+// da chamada porque o custo só é conhecido pela resposta do provider.
+export const AI_CREDITS_TOKENS_PER_UNIT = 100
 
 export type PlanName = keyof typeof PLAN_LIMITS // "free" | "pro"
 
@@ -45,6 +51,7 @@ const StripeSchema = new Schema(
     subscriptionId:    { type: String, default: null },
     priceId:           { type: String, default: null },
     status:            { type: String, default: null }, // trialing | active | past_due | canceled | unpaid | incomplete | incomplete_expired | paused (se usar)
+    currentPeriodStart: { type: Date,  default: null }, // âncora pro reset de quotas (Pro: usa o dia do pagamento)
     currentPeriodEnd:  { type: Date,   default: null }, // para saber quando expira
     cancelAtPeriodEnd: { type: Boolean, default: false },
     trialEnd:          { type: Date,   default: null },
@@ -176,6 +183,14 @@ const userSchema = new Schema({
     updatedAt:   { type: Date,      default: null },
   },
 
+  // Créditos de AI consumidos no mês corrente. Reseta quando monthKey muda
+  // (não acumula). Cobrado em cima de total_tokens / AI_CREDITS_TOKENS_PER_UNIT,
+  // ceil up. Limite por plano em PLAN_LIMITS[plan].aiCredits.
+  aiCreditsUsage: {
+    monthKey: { type: String, default: null }, // "YYYY-MM"
+    used:     { type: Number, default: 0 },
+  },
+
   // Última config usada no AI Template Generator (popup de Templates).
   // Strings vazias = "Auto". Persistência silenciosa: salva no successful generate
   // e o modal hidrata daqui na próxima abertura (sync entre devices).
@@ -268,10 +283,28 @@ userSchema.set("toJSON", {
     ret.templateLimit        = PLAN_LIMITS[plan]?.templates ?? PLAN_LIMITS.free.templates
     ret.emailsPerMonthLimit  = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
 
+    // Período de quota: Free = mês calendário; Pro ativo = ciclo do Stripe
+    const periodKey = getQuotaPeriodKey(ret)
+    const resetAt   = getNextResetDate(ret)
+
+    // AI credits — reseta quando o periodKey muda
+    const aiLimit = PLAN_LIMITS[plan]?.aiCredits ?? PLAN_LIMITS.free.aiCredits
+    const aiUsed = ret.aiCreditsUsage?.monthKey === periodKey ? (ret.aiCreditsUsage?.used ?? 0) : 0
+    ret.aiCredits = {
+      limit:     aiLimit,
+      used:      aiUsed,
+      remaining: Math.max(0, aiLimit - aiUsed),
+      monthKey:  periodKey,
+      resetAt:   resetAt.toISOString(),
+    }
+
     ret.totalEmailsSent         = ret.totalEmailsSent ?? 0
     ret.totalFollowupEmailsSent = ret.totalFollowupEmailsSent ?? 0
-    ret.monthEmailsSent         = ret.emailUsage?.sent ?? 0
-    ret.monthFollowupsSent      = ret.followupUsage?.sent ?? 0
+    // monthEmailsSent / monthFollowupsSent também respeitam o periodKey
+    ret.monthEmailsSent         = ret.emailUsage?.monthKey    === periodKey ? (ret.emailUsage?.sent    ?? 0) : 0
+    ret.monthFollowupsSent      = ret.followupUsage?.monthKey === periodKey ? (ret.followupUsage?.sent ?? 0) : 0
+    // Expõe a data de reset pra UI mostrar "resets on Apr 15"
+    ret.quotaResetAt = resetAt.toISOString()
 
     ret.followupSettings = {
       enabled:      !!ret.followupSettings?.enabled,
