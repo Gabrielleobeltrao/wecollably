@@ -101,6 +101,33 @@ export async function updateMe(req: Request, res: Response) {
   if (followupSettings)  $set["followupSettings"] = followupSettings
   if (followupTemplates) $set["followupTemplates"] = followupTemplates
 
+  // addresses (multi-endereço — cada entry com seu próprio country/city pra creators
+  // que usam mailbox forwarders em outros países). Substitui o array inteiro se enviado.
+  if (Array.isArray(req.body?.addresses)) {
+    const MAX_ADDRESSES = 10
+    const STR_FIELDS = ["label", "country", "city", "street", "number", "complement", "neighborhood", "state", "zipCode"] as const
+    const cleaned = (req.body.addresses as any[]).slice(0, MAX_ADDRESSES).map((entry) => {
+      const out: any = {}
+      // Preserva _id se vier (pra updates manter a entry estável)
+      if (entry?._id && typeof entry._id === "string") out._id = entry._id
+      for (const f of STR_FIELDS) {
+        if (typeof entry?.[f] === "string") out[f] = (entry[f] as string).trim().slice(0, 200)
+        else out[f] = ""
+      }
+      out.isPrimary = !!entry?.isPrimary
+      return out
+    })
+    // Garante no máximo 1 primary — se mais de uma marcada, fica só a primeira
+    let primaryFound = false
+    for (const e of cleaned) {
+      if (e.isPrimary && !primaryFound) primaryFound = true
+      else e.isPrimary = false
+    }
+    // Se não tem nenhum primary e tem pelo menos 1 entry, marca o primeiro
+    if (!primaryFound && cleaned.length > 0) cleaned[0].isPrimary = true
+    $set.addresses = cleaned
+  }
+
   // creatorProfile (niche / contentStyle / bio / languages) — usados como
   // variáveis de template e exibidos como contexto pra brands.
   if (req.body?.creatorProfile && typeof req.body.creatorProfile === "object") {
@@ -112,6 +139,48 @@ export async function updateMe(req: Request, res: Response) {
       $set["creatorProfile.languages"] = cp.languages
         .map((l: any) => String(l || "").trim())
         .filter(Boolean)
+    }
+  }
+
+  // socialAccounts (modo manual). Não toca em fields OAuth (accessToken,
+  // refreshToken, source="oauth", verified, etc.) — esses só são escritos
+  // pelos callbacks de OAuth. Aqui só aceita os números/handles que o
+  // creator preenche pra usar nas variáveis de template.
+  if (req.body?.socialAccounts && typeof req.body.socialAccounts === "object") {
+    const MANUAL_FIELDS = [
+      "handle", "followers", "avgViews", "engagementRate",
+      "topCountry", "ageRange", "genderSplit", "bio",
+    ]
+    const platforms = ["instagram", "tiktok", "youtube"] as const
+    for (const p of platforms) {
+      const acc = (req.body.socialAccounts as any)[p]
+      if (!acc || typeof acc !== "object") continue
+      const hasAnyField = MANUAL_FIELDS.some((f) => acc[f] !== undefined)
+      if (!hasAnyField) continue
+
+      // Marca connected + source=manual quando há handle preenchido (mas só se
+      // a conta ainda não foi conectada via OAuth — protege o source="oauth")
+      for (const f of MANUAL_FIELDS) {
+        if (acc[f] === undefined) continue
+        const v = acc[f]
+        if (f === "followers" || f === "avgViews") {
+          const n = Number(v)
+          $set[`socialAccounts.${p}.${f}`] = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0
+        } else if (f === "engagementRate") {
+          const n = Number(v)
+          $set[`socialAccounts.${p}.${f}`] = Number.isFinite(n) && n >= 0 ? n : 0
+        } else {
+          const s = String(v || "").trim().slice(0, 200)
+          $set[`socialAccounts.${p}.${f}`] = s || null
+        }
+      }
+      // Auto-marca como connected (manual) se tem handle e a conta não está em
+      // OAuth. Verified continua false (só OAuth ganha o selo).
+      const handleStr = typeof acc.handle === "string" ? acc.handle.trim() : null
+      if (handleStr !== null) {
+        $set[`socialAccounts.${p}.connected`] = handleStr.length > 0
+        if (handleStr.length > 0) $set[`socialAccounts.${p}.source`] = "manual"
+      }
     }
   }
 
