@@ -292,10 +292,6 @@ export default function InfluencerProfile() {
     setForm((p) => ({ ...p, [k]: v }))
   }
 
-  function setAddr<K extends keyof AddressForm>(k: K, v: AddressForm[K]) {
-    setForm((p) => ({ ...p, address: { ...(p.address || {}), [k]: v } }))
-  }
-
   // ===== Addresses (multi — por país) =====
   // Creators usam mailbox forwarders em outros países. Cada entry é
   // self-contained com seu próprio country/city. Migra do legado (address +
@@ -1181,33 +1177,6 @@ function SocialField({
         {children}
       </div>
     </label>
-  )
-}
-
-function ComingSoonPlatform({
-  icon, name, accent,
-}: {
-  icon: React.ReactNode
-  name: string
-  accent: string
-}) {
-  return (
-    <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 flex items-center gap-3 opacity-90">
-      <div className={`w-10 h-10 rounded-full bg-gradient-to-br ${accent} text-white flex items-center justify-center shrink-0`}>
-        {icon}
-      </div>
-      <div className="flex-1 min-w-0">
-        <div className="text-sm font-bold text-[#2f2b54] truncate">{name}</div>
-        <div className="text-[10px] uppercase tracking-wider font-bold text-amber-700 mt-0.5">Coming soon</div>
-      </div>
-      <button
-        type="button"
-        disabled
-        className="text-xs font-bold rounded-full px-3 py-1.5 bg-[#f0f2f6] text-[#98a2b3] cursor-not-allowed"
-      >
-        Connect
-      </button>
-    </div>
   )
 }
 

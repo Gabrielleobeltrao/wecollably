@@ -12,7 +12,7 @@ import { dateKey, effectiveStartDate } from "../lib/campaignSchedule"
 import { toPublicUrl } from "../lib/api"
 import {
   buildContactSchedule,
-  type ContactAssignment, type ContactScheduleResult, type ContactAssignmentKind,
+  type ContactScheduleResult, type ContactAssignmentKind,
 } from "../lib/contactSchedule"
 
 const HARD_DAILY_CAP = 15

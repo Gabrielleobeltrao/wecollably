@@ -546,7 +546,7 @@ export type AdminTemplate = {
   name: string
   title: string
   body: string
-  type?: "initial" | "followup"
+  type?: "initial" | "followup" | "opened_noreply"
   updatedAt?: string
   createdAt?: string
 }

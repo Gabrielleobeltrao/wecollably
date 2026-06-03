@@ -16,8 +16,7 @@ import {
 import Portal from "../components/Portal"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 import {
-  buildCampaignSchedule, dateKey, addMonthsClamped, effectiveStartDate,
-  type CampaignSchedulePreview,
+  buildCampaignSchedule, effectiveStartDate,
 } from "../lib/campaignSchedule"
 import CampaignCalendar from "../components/CampaignCalendar"
 
@@ -27,7 +26,7 @@ type Template = {
   name: string
   title: string
   body: string
-  type?: "initial" | "followup"
+  type?: "initial" | "followup" | "opened_noreply"
   updatedAt?: string
 }
 
@@ -144,7 +143,6 @@ export default function CampaignNew() {
   const [emailPopoverBrandId, setEmailPopoverBrandId] = useState<string | null>(null)
   // Modal de seleção de brands aberto/fechado
   const [brandModalOpen, setBrandModalOpen] = useState(false)
-  const selectedBrandIds = useMemo(() => new Set(Object.keys(brandEmailSelections)), [brandEmailSelections])
   const BRANDS_PER_PAGE = 30
 
   // Follow-up config
@@ -426,21 +424,6 @@ export default function CampaignNew() {
     })
   }
 
-  function selectAllVisible() {
-    // Calcula quantos emails seriam adicionados (só brands ainda não escolhidas)
-    let toAdd = 0
-    for (const b of filteredBrands) {
-      if (!(b._id in brandEmailSelections)) toAdd += allBrandEmails(b).length
-    }
-    if (!canAdd(toAdd)) return
-    setBrandEmailSelections((prev) => {
-      const next = { ...prev }
-      for (const b of filteredBrands) {
-        if (!(b._id in next)) next[b._id] = allBrandEmails(b)
-      }
-      return next
-    })
-  }
   function clearSelection() {
     setBrandEmailSelections({})
     setEmailPopoverBrandId(null)
@@ -579,20 +562,9 @@ export default function CampaignNew() {
   const totalSendsNeeded = scheduledInitials + scheduledFollowups
 
   // Projeção derivada do schedule real (não mais ceil(total/week)).
-  const scheduleEndDate = schedulePreview.endDate
-  const daysNeeded = scheduleEndDate
-    ? Math.max(1, Math.ceil((scheduleEndDate.getTime() - today.getTime()) / 86_400_000) + 1)
-    : 0
-  const weeksNeeded = Math.ceil(daysNeeded / 7)
-
   // Daily cap derivado da distribuição real — quantos emails caem em cada dia
   // de envio dado o weekly. Limitado pelo maxPerDay (não o hardcap genérico).
   const derivedDailyCap = Math.min(maxPerDay, Math.max(1, Math.ceil(contactsPerWeek / sendDaysCount)))
-  // Projeção de quando termina (partindo de hoje, já que start date foi removida da UI)
-  const projectedEndDate = weeksNeeded > 0
-    ? new Date(Date.now() + daysNeeded * 86_400_000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
-    : null
-
   // Validation
   const errors: string[] = []
   if (!name.trim()) errors.push("Give your campaign a name")
@@ -1216,9 +1188,6 @@ function QuotaSlider({
   campaignBudget: number | null
 }) {
   const presets = [25, 50, maxPct]
-  // Posição em % do range do slider (1..maxPct → 0..100%). Usado pra desenhar
-  // o preenchimento gradiente e o ponteiro.
-  const pos = ((valuePct - 1) / (maxPct - 1)) * 100
   const reserved = 100 - maxPct  // % reservado pra manual sends (sempre 20)
 
   return (

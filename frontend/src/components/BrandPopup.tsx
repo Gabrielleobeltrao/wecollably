@@ -13,7 +13,7 @@ type Template = {
   name: string
   title: string
   body: string
-  type?: "initial" | "followup"
+  type?: "initial" | "followup" | "opened_noreply"
   attachments?: TemplateAttachment[]
 }
 
@@ -1127,7 +1127,6 @@ function FollowupSection({
     onTemplateIdsChange(next)
   }
 
-  const hasOnrTemplates = openedNoreplyTemplates.length > 0
   return (
     <div>
       {/* Header — só summary chips + chevron. Toggles e nomes ficam DENTRO. */}
