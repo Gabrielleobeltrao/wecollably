@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
@@ -796,8 +796,15 @@ function SwapRepliedModal({
   const [pickedBrandId, setPickedBrandId] = useState<string | null>(null)
   const [pickedEmail, setPickedEmail] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [page, setPage] = useState(1)
+  const [hasMore, setHasMore] = useState(false)
   const [swapping, setSwapping] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+
+  const BRANDS_PER_PAGE = 20
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const sentinelRef = useRef<HTMLDivElement>(null)
 
   const replied = campaign.repliedMeta || []
   const currentBrandIds = useMemo(() => new Set(campaign.brandIds.map(String)), [campaign.brandIds])
@@ -812,23 +819,55 @@ function SwapRepliedModal({
 
   const selected = replied[selectedRepliedIdx]
 
-  // Busca brands quando query muda (debounced via setTimeout simples)
+  // Busca brands quando query muda (debounced via setTimeout simples) — page 1
   useEffect(() => {
     let alive = true
     const id = setTimeout(async () => {
       setLoading(true)
       try {
-        const r = await listBrands({ q: brandQuery, limit: 20 })
+        const r = await listBrands({ q: brandQuery, page: 1, limit: BRANDS_PER_PAGE })
         if (!alive) return
         setBrandOptions(r.data)
+        setPage(1)
+        setHasMore(r.page < r.totalPages)
+        // Reseta scroll pro topo quando muda query
+        if (scrollRef.current) scrollRef.current.scrollTop = 0
       } catch {
-        if (alive) setBrandOptions([])
+        if (alive) { setBrandOptions([]); setHasMore(false) }
       } finally {
         if (alive) setLoading(false)
       }
     }, 200)
     return () => { alive = false; clearTimeout(id) }
   }, [brandQuery])
+
+  async function loadMoreBrands() {
+    if (loadingMore || !hasMore) return
+    setLoadingMore(true)
+    try {
+      const next = page + 1
+      const r = await listBrands({ q: brandQuery, page: next, limit: BRANDS_PER_PAGE })
+      setBrandOptions((prev) => [...prev, ...r.data])
+      setPage(next)
+      setHasMore(r.page < r.totalPages)
+    } catch { /* silencioso — IO tenta de novo no próximo scroll */ }
+    finally { setLoadingMore(false) }
+  }
+
+  // Infinite scroll via IntersectionObserver
+  useEffect(() => {
+    const sentinel = sentinelRef.current
+    const root = scrollRef.current
+    if (!sentinel || !root || !hasMore) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && !loadingMore && !loading) loadMoreBrands()
+      },
+      { root, rootMargin: "200px" },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [hasMore, loadingMore, loading, brandQuery, page])
 
   // Quando muda brand selecionada, reseta o email
   useEffect(() => { setPickedEmail(null) }, [pickedBrandId])
@@ -954,26 +993,36 @@ function SwapRepliedModal({
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-3">
+            <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto p-3">
               {loading ? (
                 <p className="text-xs text-[#98a2b3] text-center py-8">Loading brands…</p>
               ) : brandOptions.length === 0 ? (
                 <p className="text-xs text-[#98a2b3] italic text-center py-8">No brands match your search.</p>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {brandOptions.map((b) => (
-                    <SwapBrandCard
-                      key={b._id}
-                      brand={b}
-                      isPicked={b._id === pickedBrandId}
-                      inCampaign={currentBrandIds.has(b._id)}
-                      emailsInQueue={emailsInQueue}
-                      pickedEmail={b._id === pickedBrandId ? pickedEmail : null}
-                      onPickBrand={() => setPickedBrandId(b._id === pickedBrandId ? null : b._id)}
-                      onPickEmail={(em) => { setPickedBrandId(b._id); setPickedEmail(em) }}
-                    />
-                  ))}
-                </div>
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {brandOptions.map((b) => (
+                      <SwapBrandCard
+                        key={b._id}
+                        brand={b}
+                        isPicked={b._id === pickedBrandId}
+                        inCampaign={currentBrandIds.has(b._id)}
+                        emailsInQueue={emailsInQueue}
+                        pickedEmail={b._id === pickedBrandId ? pickedEmail : null}
+                        onPickBrand={() => setPickedBrandId(b._id === pickedBrandId ? null : b._id)}
+                        onPickEmail={(em) => { setPickedBrandId(b._id); setPickedEmail(em) }}
+                      />
+                    ))}
+                  </div>
+                  {hasMore && (
+                    <div ref={sentinelRef} className="py-4 text-center text-[11px] text-[#98a2b3]">
+                      {loadingMore ? "Loading more…" : "Scroll for more"}
+                    </div>
+                  )}
+                  {!hasMore && brandOptions.length > BRANDS_PER_PAGE && (
+                    <p className="py-3 text-center text-[10px] text-[#cbd5e1] italic">End of list</p>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1586,13 +1635,15 @@ function SwapBrandCard({
   onPickEmail: (email: string) => void
 }) {
   const allEmails = useMemo(() => {
-    if (!Array.isArray(b.emailList)) return [] as string[]
+    if (!Array.isArray(b.emailList)) return [] as Array<{ email: string; pro: boolean }>
     return b.emailList
-      .map((e: any) => (typeof e === "string" ? e : e?.email || ""))
-      .map((s: string) => s.toLowerCase().trim())
-      .filter(Boolean)
+      .map((e: any) => typeof e === "string"
+        ? { email: e.toLowerCase().trim(), pro: false }
+        : { email: String(e?.email || "").toLowerCase().trim(), pro: !!e?.pro })
+      .filter((e) => e.email)
   }, [b.emailList])
   const totalEmails = allEmails.length
+  const hasProEmail = allEmails.some((e) => e.pro)
   const tags = (b.tags || []).filter(Boolean).slice(0, 2)
   const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
 
@@ -1639,11 +1690,18 @@ function SwapBrandCard({
               ))}
             </div>
           )}
-          <div className="mt-1.5 flex items-center gap-2 text-[11px]">
-            <Mail size={10} className="text-[#98a2b3] shrink-0" />
-            <span className={`tabular-nums font-semibold ${isPicked ? "text-[#5e51a8]" : "text-[#64748b]"}`}>
-              {totalEmails} email{totalEmails === 1 ? "" : "s"}
+          <div className="mt-1.5 flex items-center gap-2 text-[11px] flex-wrap">
+            <span className="inline-flex items-center gap-1.5">
+              <Mail size={10} className="text-[#98a2b3] shrink-0" />
+              <span className={`tabular-nums font-semibold ${isPicked ? "text-[#5e51a8]" : "text-[#64748b]"}`}>
+                {totalEmails} email{totalEmails === 1 ? "" : "s"}
+              </span>
             </span>
+            {hasProEmail && (
+              <span className="text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white shrink-0">
+                PRO
+              </span>
+            )}
             {inCampaign && (
               <span className="text-[9px] font-bold text-[#5e51a8] bg-[#f7f3ff] border border-[#e9e3ff] rounded px-1 py-0.5">
                 In campaign
@@ -1663,7 +1721,7 @@ function SwapBrandCard({
             <span className="text-[10px] text-[#98a2b3] italic">No emails available on this brand</span>
           ) : (
             <div className="flex flex-wrap gap-1.5">
-              {allEmails.map((em) => {
+              {allEmails.map(({ email: em, pro }) => {
                 const alreadyInQueue = emailsInQueue.has(`${b._id}|${em}`)
                 const isThis = em === pickedEmail
                 return (
@@ -1683,6 +1741,15 @@ function SwapBrandCard({
                   >
                     {isThis && <Check size={9} strokeWidth={3} />}
                     {maskEmail(em)}
+                    {pro && (
+                      <span className={`text-[7px] font-bold rounded px-0.5 uppercase tracking-wider ${
+                        isThis
+                          ? "bg-white/30 text-white"
+                          : "bg-gradient-to-r from-amber-400 to-pink-500 text-white"
+                      }`}>
+                        PRO
+                      </span>
+                    )}
                   </button>
                 )
               })}
