@@ -707,6 +707,27 @@ function CampaignBrandsList({ campaign: c }: { campaign: CampaignDetail }) {
           })}
         </ul>
       )}
+
+      {/* Legenda fixa — explica o significado das cores das pílulas de email.
+          shrink-0 garante que não desaparece quando a lista de brands precisa
+          rolar. Mesmas cores/borders que as pílulas pra leitura imediata. */}
+      <div className="shrink-0 border-t border-[#f0f2f6] bg-[#fafbfc] px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px] text-[#64748b]">
+        <span className="inline-flex items-center gap-1">
+          <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#f7f3ff] border border-[#e9e3ff]" />
+          Pending
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-50 border border-emerald-200" />
+          <span aria-hidden className="text-emerald-700 -ml-0.5">✓</span>
+          Sent
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#fdf2fa] border border-[#fbd0e8]" />
+          <span aria-hidden className="text-[#bf2d99] -ml-0.5">↩</span>
+          Replied
+          <span className="text-[#98a2b3]">· no further sends</span>
+        </span>
+      </div>
     </div>
   )
 }
