@@ -3,6 +3,7 @@ import mongoose from "mongoose"
 import { Campaign } from "../models/campaign.js"
 import { Brand } from "../models/brand.js"
 import { User } from "../models/user.js"
+import { Conversation } from "../models/conversation.js"
 
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -455,6 +456,15 @@ export async function pauseCampaign(req: Request, res: Response) {
     { new: true },
   )
   if (!updated) return res.status(400).json({ error: "cant_pause" })
+
+  // PAUSE = silêncio total. Mata follow-ups regulares + ONR pendentes em
+  // TODAS as conversas dessa campanha. Dispatcher de novos sends já respeita
+  // status="active" naturalmente.
+  await Conversation.updateMany(
+    { campaignId: oid, status: "open" },
+    { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_paused" } },
+  )
+
   return res.json({ campaign: updated })
 }
 
@@ -476,5 +486,31 @@ export async function resumeCampaign(req: Request, res: Response) {
     { new: true },
   )
   if (!updated) return res.status(400).json({ error: "cant_resume" })
+
+  // RESUME = volta a vida a partir de AGORA. Pro que estava em flight com
+  // follow-ups pendentes, reagenda o próximo step pra "agora + delayDays"
+  // (não tenta recuperar o tempo perdido durante a pausa). Conversas que
+  // já completaram a sequência (followupIndex >= followupMax) ficam paradas.
+  // ONR não é re-agendado aqui — só roda em resposta a opens; novos opens
+  // pós-resume vão ativar normalmente.
+  await Conversation.updateMany(
+    {
+      campaignId: oid,
+      status: "open",
+      $expr: { $lt: ["$followupIndex", "$followupMax"] },
+      stopReason: "campaign_paused",
+    },
+    [
+      {
+        $set: {
+          nextFollowupAt: {
+            $dateAdd: { startDate: now, unit: "day", amount: { $ifNull: ["$followupDelayDays", 7] } },
+          },
+          stopReason: null,
+        },
+      },
+    ],
+  )
+
   return res.json({ campaign: updated })
 }

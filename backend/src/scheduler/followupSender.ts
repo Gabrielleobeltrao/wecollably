@@ -68,6 +68,21 @@ async function processOneConversation(conv: any) {
   const user = await User.findById(conv.userId).lean() as any
   if (!user) return
 
+  // Se a conv pertence a uma campanha NÃO-ativa, silencia.
+  // Belt-and-suspenders: a rota /campaigns/:id/pause já zera nextFollowupAt em
+  // bulk, mas se o sender pegou a conv num race condition (paused entre claim
+  // e fire), aborta sem enviar.
+  if (conv.campaignId) {
+    const camp = await Campaign.findById(conv.campaignId).select("status").lean() as any
+    if (!camp || camp.status !== "active") {
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $set: { nextFollowupAt: null, stopReason: "campaign_not_active" } },
+      )
+      return
+    }
+  }
+
   const plan = user.plan || "free"
   const fu = (user.followupSettings || {}) as { enabled?: boolean; delayDays?: number; maxCount?: number }
   const enabled = plan === "pro" && !!fu.enabled
@@ -292,6 +307,14 @@ async function processOneOnr(conv: any) {
   ])
   if (!user || !campaign?.openedNoreply?.enabled || !campaign.openedNoreply.templateId) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null } })
+    return
+  }
+  // Campaign não está ativa? skip (race entre pause e claim do sender)
+  if (campaign.status !== "active") {
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { nextOnrFollowupAt: null, stopReason: "campaign_not_active" } },
+    )
     return
   }
   // Conv já respondida? skip

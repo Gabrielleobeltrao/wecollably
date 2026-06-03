@@ -84,6 +84,11 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
         $push: { events: { kind: "paused", at: now, text: "Auto-paused: monthly email cap reached", detail: "monthly_cap" } },
       },
     )
+    // Mesma regra do pause manual: silencia FUs + ONR pendentes nessa campaign.
+    await Conversation.updateMany(
+      { campaignId: campaign._id, status: "open" },
+      { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_paused" } },
+    )
     result.paused = true
     return result
   }
@@ -180,12 +185,17 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   for (const a of todayAssignments) {
     if (cap <= 0) {
       // Cap esgotou meio do tick → pausa
+      const t = new Date()
       await Campaign.updateOne(
         { _id: campaign._id, status: "active" },
         {
-          $set: { status: "paused", pausedAt: new Date() },
-          $push: { events: { kind: "paused", at: new Date(), text: "Auto-paused: monthly email cap reached", detail: "monthly_cap" } },
+          $set: { status: "paused", pausedAt: t },
+          $push: { events: { kind: "paused", at: t, text: "Auto-paused: monthly email cap reached", detail: "monthly_cap" } },
         },
+      )
+      await Conversation.updateMany(
+        { campaignId: campaign._id, status: "open" },
+        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_paused" } },
       )
       result.paused = true
       return result
