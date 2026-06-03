@@ -325,22 +325,21 @@ function RunningCampaignDashboard({
   onCampaignChange?: (next: CampaignDetail) => void
 }) {
   // Lookup do template inicial no user.templates (localStorage) pra mostrar
-  // nome legível + preview do body em vez de só o ID hex.
-  const { templateName, templatePreview } = (() => {
+  // nome legível + body inteiro (sem truncar — UI usa scroll/line-clamp
+  // quando o template é muito longo).
+  const { templateName, templateBody } = (() => {
     try {
       const u = JSON.parse(localStorage.getItem("user") || "null") || {}
       const tpls: any[] = Array.isArray(u.templates) ? u.templates : []
       const found = tpls.find(
         (t) => String(t._id || t.id || "") === String(c.initialTemplateId),
       )
-      if (!found) return { templateName: null as string | null, templatePreview: null as string | null }
+      if (!found) return { templateName: null as string | null, templateBody: null as string | null }
       const name = found.name || found.title || null
-      // Strip HTML + colapsa whitespace pra dar uma preview limpa
       const raw: string = typeof found.body === "string" ? found.body : ""
       const plain = raw.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim()
-      const preview = plain.length > 120 ? plain.slice(0, 120).trim() + "…" : plain
-      return { templateName: name, templatePreview: preview || null }
-    } catch { return { templateName: null, templatePreview: null } }
+      return { templateName: name, templateBody: plain || null }
+    } catch { return { templateName: null, templateBody: null } }
   })()
   const totalBrands = c.brandIds.length
   // Total de CONTATOS = soma de emails escolhidos em todas as brands do queue.
@@ -526,14 +525,14 @@ function RunningCampaignDashboard({
         </InfoCard>
         <InfoCard icon={<FileText size={14} />} title="Initial template">
           {templateName ? (
-            <>
-              <div className="text-sm font-semibold text-[#2f2b54] truncate">{templateName}</div>
-              {templatePreview && (
-                <div className="text-[11px] text-[#64748b] mt-1 leading-relaxed">
-                  {templatePreview}
+            <div className="flex flex-col h-full min-h-0">
+              <div className="text-sm font-semibold text-[#2f2b54] truncate shrink-0">{templateName}</div>
+              {templateBody && (
+                <div className="text-[11px] text-[#64748b] mt-1 leading-relaxed flex-1 min-h-0 overflow-y-auto pr-1">
+                  {templateBody}
                 </div>
               )}
-            </>
+            </div>
           ) : (
             <span className="text-xs text-[#98a2b3] italic">Template not found in your library</span>
           )}
@@ -1652,14 +1651,16 @@ function InfoCard({
   action?: React.ReactNode
 }) {
   return (
-    <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4">
-      <div className="flex items-start justify-between gap-2 mb-2">
+    <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 h-full flex flex-col">
+      <div className="flex items-start justify-between gap-2 mb-2 shrink-0">
         <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] flex items-center gap-1.5">
           {icon} {title}
         </div>
         {action && <div className="shrink-0">{action}</div>}
       </div>
-      {children}
+      <div className="flex-1 min-h-0 flex flex-col">
+        {children}
+      </div>
     </div>
   )
 }
