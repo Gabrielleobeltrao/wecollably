@@ -1519,21 +1519,21 @@ function FollowupTemplatesCard({ campaign: c }: { campaign: CampaignDetail }) {
 // essa campanha está reservando, com barra visual.
 // ============================================================
 function AccountQuotaCard({ campaign: c }: { campaign: CampaignDetail }) {
-  // Limite mensal da conta (vem do localStorage user). null = unlimited.
-  const accountMonthlyEmailLimit = useMemo<number | null>(() => {
+  // Limite mensal da conta + uso REAL (vem do localStorage user, populado
+  // no /user/me). null = plano unlimited.
+  const { limit: accountMonthlyEmailLimit, actualUsed } = useMemo<{ limit: number | null; actualUsed: number }>(() => {
     try {
       const u = JSON.parse(localStorage.getItem("user") || "null") || {}
-      return typeof u.emailsPerMonthLimit === "number" && u.emailsPerMonthLimit > 0
-        ? u.emailsPerMonthLimit
-        : null
-    } catch { return null }
+      const lim = typeof u.emailsPerMonthLimit === "number" && u.emailsPerMonthLimit > 0
+        ? u.emailsPerMonthLimit : null
+      const used = typeof u.monthEmailsSent === "number" ? u.monthEmailsSent : 0
+      return { limit: lim, actualUsed: used }
+    } catch { return { limit: null, actualUsed: 0 } }
   }, [])
 
-  // Estimativa de quanto a campanha consome/mês em steady state:
+  // Projeção: quanto a campanha vai consumir/mês em steady state.
   //   sends/mês = totalContatos × sendsPerCycle × (30 / cycleDays)
-  // sendsPerCycle = 1 + followupSteps. cycleDays = cooldown (hardcoded 30
-  // default — backend ainda não persiste). Esse é o BUDGET que a campanha
-  // ocupa, não o que já foi enviado (não temos scheduler real ainda).
+  // sendsPerCycle = 1 + followupSteps. cycleDays = loopCooldownDays do schedule.
   const totalContacts = (c.queue || []).reduce(
     (sum, q) => sum + (Array.isArray(q.emails) ? q.emails.length : 0),
     0,
@@ -1542,45 +1542,83 @@ function AccountQuotaCard({ campaign: c }: { campaign: CampaignDetail }) {
     ? (c.followup.templateIds || []).filter(Boolean).length
     : 0
   const sendsPerCycle = 1 + followupSteps
-  const cooldownDays = 30
-  const monthlyUsed = Math.round(totalContacts * sendsPerCycle * (30 / cooldownDays))
-  const pct = accountMonthlyEmailLimit
-    ? Math.min(100, Math.round((monthlyUsed / accountMonthlyEmailLimit) * 100))
+  const cooldownDays = c.schedule?.loopCooldownDays ?? 30
+  const projectedMonthly = Math.round(totalContacts * sendsPerCycle * (30 / cooldownDays))
+
+  // Percentuais separados pra cada linha (atual vs projetado)
+  const actualPct = accountMonthlyEmailLimit
+    ? Math.min(100, Math.round((actualUsed / accountMonthlyEmailLimit) * 100))
+    : null
+  const projPct = accountMonthlyEmailLimit
+    ? Math.min(100, Math.round((projectedMonthly / accountMonthlyEmailLimit) * 100))
     : null
 
-  // Cor da barra escala com uso: verde < 60%, âmbar < 90%, vermelho >=
-  const barColor = pct === null ? "bg-emerald-500"
-    : pct >= 90 ? "bg-red-500"
-    : pct >= 60 ? "bg-amber-500"
-    : "bg-emerald-500"
+  // Cor escala com uso: roxo (brand) < 60%, âmbar < 90%, vermelho >= 90%.
+  function barColor(pct: number | null) {
+    if (pct === null) return "bg-[#5e51a8]"
+    if (pct >= 90) return "bg-red-500"
+    if (pct >= 60) return "bg-amber-500"
+    return "bg-[#5e51a8]"
+  }
+  function textColor(pct: number | null) {
+    if (pct === null) return "text-[#5e51a8]"
+    if (pct >= 90) return "text-red-600"
+    if (pct >= 60) return "text-amber-700"
+    return "text-[#5e51a8]"
+  }
 
   return (
     <InfoCard icon={<Sparkles size={14} />} title="Account quota">
       {accountMonthlyEmailLimit === null ? (
         <span className="text-xs text-[#98a2b3] italic">Your plan has no monthly limit.</span>
       ) : (
-        <>
-          <div className="flex items-baseline justify-between gap-2">
-            <div className="text-xs text-[#64748b]">
-              <strong className="text-[#2f2b54] tabular-nums">{monthlyUsed}</strong> of{" "}
-              <strong className="text-[#2f2b54] tabular-nums">{accountMonthlyEmailLimit}</strong>/month
+        <div className="flex flex-col gap-3">
+          {/* ===== Linha 1: USO REAL este mês ===== */}
+          <div>
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
+                Actual this month
+              </div>
+              <span className={`text-[11px] font-bold tabular-nums ${textColor(actualPct)}`}>
+                {actualPct}%
+              </span>
             </div>
-            <span className={`text-[11px] font-bold tabular-nums ${
-              pct! >= 90 ? "text-red-600" : pct! >= 60 ? "text-amber-700" : "text-emerald-700"
-            }`}>
-              {pct}%
-            </span>
+            <div className="mt-1 text-xs text-[#64748b]">
+              <strong className="text-[#2f2b54] tabular-nums">{actualUsed}</strong> of{" "}
+              <strong className="text-[#2f2b54] tabular-nums">{accountMonthlyEmailLimit}</strong> sent
+            </div>
+            <div className="mt-1.5 h-2 rounded-full bg-[#f0f2f6] overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${barColor(actualPct)}`}
+                style={{ width: `${actualPct}%` }}
+              />
+            </div>
           </div>
-          <div className="mt-2 h-2 rounded-full bg-[#f0f2f6] overflow-hidden">
-            <div
-              className={`h-full transition-all duration-300 ${barColor}`}
-              style={{ width: `${pct}%` }}
-            />
+
+          {/* ===== Linha 2: PROJEÇÃO desta campanha ===== */}
+          <div className="pt-2 border-t border-dashed border-[#f0f2f6]">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
+                This campaign projection
+              </div>
+              <span className={`text-[11px] font-bold tabular-nums ${textColor(projPct)}`}>
+                {projPct}%
+              </span>
+            </div>
+            <div className="mt-1 text-xs text-[#64748b]">
+              ~<strong className="text-[#2f2b54] tabular-nums">{projectedMonthly}</strong>/month at steady state
+            </div>
+            <div className="mt-1.5 h-2 rounded-full bg-[#f0f2f6] overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${barColor(projPct)}`}
+                style={{ width: `${projPct}%` }}
+              />
+            </div>
+            <div className="mt-1 text-[10px] text-[#98a2b3]">
+              Estimated budget once the cycle stabilizes.
+            </div>
           </div>
-          <div className="mt-1.5 text-[10px] text-[#98a2b3]">
-            Estimated steady-state monthly send budget for this campaign.
-          </div>
-        </>
+        </div>
       )}
     </InfoCard>
   )
