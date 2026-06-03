@@ -915,7 +915,7 @@ export default function LandingPage() {
                 <ul className="mt-6 flex flex-col gap-3 text-sm">
                   {[
                     "15 contacts / month",
-                    "100 AI credits / month",
+                    "15 AI credits / month",
                     "2 reusable templates",
                     "Standard verified contacts",
                     "All-in-one inbox",
@@ -976,7 +976,7 @@ export default function LandingPage() {
                   </li>
                   {[
                     "300 contacts / month",
-                    "1,000 AI credits / month",
+                    "100 AI credits / month",
                     "10 reusable templates",
                     "Automatic follow-ups",
                     "Multi-send to several contacts",

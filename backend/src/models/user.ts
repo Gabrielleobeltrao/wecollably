@@ -2,8 +2,8 @@ import { Schema, model, InferSchemaType } from "mongoose"
 import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
 
 export const PLAN_LIMITS = {
-  free: { templates: 2,  emailsPerMonth: 15,  aiCredits: 100  },
-  pro:  { templates: 10, emailsPerMonth: 300, aiCredits: 1000 },
+  free: { templates: 2,  emailsPerMonth: 15,  aiCredits: 15  },
+  pro:  { templates: 10, emailsPerMonth: 300, aiCredits: 100 },
 } as const
 
 // 1 crédito = 100 tokens (input + output combined, ceil up). Renova
@@ -29,8 +29,11 @@ const TemplateSchema = new Schema(
     name:  { type: String, required: true, trim: true },
     title: { type: String, default: "", trim: true },   // só obrigatório pra "initial" (validado no controller)
     body:  { type: String, required: true },
-    // "initial" = primeiro contato (subject obrigatório); "followup" = ping na thread (subject opcional)
-    type:  { type: String, enum: ["initial", "followup"], default: "initial", index: true },
+    // "initial"        = primeiro contato (subject obrigatório)
+    // "followup"       = ping na thread (subject opcional, regular time-based)
+    // "opened_noreply" = ping específico pra quem ABRIU mas não respondeu
+    //                    (subject opcional — fire condicional, requer open tracking)
+    type:  { type: String, enum: ["initial", "followup", "opened_noreply"], default: "initial", index: true },
     attachments: { type: [TemplateAttachmentSchema], default: [] },
   },
   { timestamps: true }
@@ -60,6 +63,7 @@ const StripeSchema = new Schema(
   { _id: false }
 )
 
+// Subdoc legado — usado por user.address (single). Mantido pra backward compat.
 const AddressSchema = new Schema(
   {
     street:       { type: String, default: "" },
@@ -72,9 +76,36 @@ const AddressSchema = new Schema(
   { _id: false }
 )
 
+// Entry no novo array `addresses[]`. Inclui country + city por entry — esse é o
+// ponto: creators usam mailbox forwarders em outros países pra brands shiparem
+// localmente. Cada entry tem um label pra identificar ("Brazil home", "US forwarder").
+const AddressEntrySchema = new Schema(
+  {
+    label:        { type: String, default: "" },         // "Brazil home" / "US forwarder"
+    country:      { type: String, default: "" },         // CRITICO — fonte da multiplicidade
+    city:         { type: String, default: "" },
+    street:       { type: String, default: "" },
+    number:       { type: String, default: "" },
+    complement:   { type: String, default: "" },
+    neighborhood: { type: String, default: "" },
+    state:        { type: String, default: "" },
+    zipCode:      { type: String, default: "" },
+    isPrimary:    { type: Boolean, default: false },
+  },
+  { _id: true, timestamps: true },
+)
+
 // ===== Subdoc social — modo dual: "manual" (creator preenche) ou "oauth"
 // (autenticado direto na plataforma → recebe selo "Verified"). Tokens são
 // armazenados criptografados via lib/socialTokens.ts e NUNCA expostos no toJSON.
+//
+// DESIGN NOTE (pra quando OAuth reativar): hoje os campos métricos (followers,
+// avgViews, etc.) são UM conjunto só — modo manual e OAuth gravam no mesmo
+// lugar. Quando reativar OAuth, refatorar pra separar:
+//   { manual: {...}, oauth: {...} }
+// E buildSocialVars escolhe manual primeiro (creator preferiu números próprios)
+// com fallback pra OAuth. Assim creator pode ter conta conectada (selo Verified)
+// SEM forçar o uso dos números fetched.
 const SocialAccountSchema = new Schema(
   {
     connected:        { type: Boolean, default: false },
@@ -142,7 +173,8 @@ const userSchema = new Schema({
   phone:     { type: String },
   country:   { type: String },
   city:      { type: String },
-  address:   { type: AddressSchema, default: {} },
+  address:   { type: AddressSchema, default: {} },              // legado (1 endereço, com city+country no topo do user)
+  addresses: { type: [AddressEntrySchema], default: [] },        // novo: lista de endereços por país (cada um self-contained)
   role:      { type: String, required: true },
 
   // Controle de acesso principal do app

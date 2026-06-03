@@ -308,7 +308,6 @@ export default function Home() {
     fuLimit,
     fuRemaining,
     fuPct,
-    aiCreditsUsed,
     aiCreditsLimit,
     aiCreditsRemaining,
     aiCreditsPct,
@@ -564,7 +563,6 @@ export default function Home() {
             /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
             pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
             warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
-            hint={aiCreditsLimit ? `${aiCreditsUsed} used · resets on ${resetLabel}` : undefined}
           />
           <StatTile
             icon={<Repeat size={14} />}
