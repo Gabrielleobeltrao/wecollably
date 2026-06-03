@@ -38,7 +38,7 @@ const TIERS: Array<{
     highlight: false,
     features: [
       "100 contacts / month",
-      "50 AI credits",
+      "30 AI credits",
       "5 templates",
       "PRO contacts unlocked",
     ],

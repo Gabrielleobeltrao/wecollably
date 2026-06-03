@@ -960,7 +960,7 @@ export default function LandingPage() {
                   </li>
                   {[
                     "100 contacts / month",
-                    "50 AI credits / month",
+                    "30 AI credits / month",
                     "5 templates",
                     "All-in-one inbox",
                   ].map((f, i) => (

@@ -3,7 +3,7 @@ import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
 
 export const PLAN_LIMITS = {
   free:     { templates: 2,  emailsPerMonth: 15,   aiCredits: 15  },
-  starter:  { templates: 5,  emailsPerMonth: 100,  aiCredits: 50  },
+  starter:  { templates: 5,  emailsPerMonth: 100,  aiCredits: 30  },
   pro:      { templates: 10, emailsPerMonth: 300,  aiCredits: 100 },
   pro_plus: { templates: 25, emailsPerMonth: 1000, aiCredits: 300 },
 } as const
