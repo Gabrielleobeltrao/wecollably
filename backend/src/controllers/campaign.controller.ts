@@ -303,23 +303,39 @@ async function attachLiveState(campaign: any) {
     }
   }
 
+  // Index de (brandId, email) que ainda estão no QUEUE atual da campanha.
+  // Usado pra filtrar repliedMeta: queremos mostrar no popup só replied que
+  // o user pode swappar AGORA. Replied de pares já removidos do queue (= já
+  // swappados antes) ficam só como history no inbox — não como "tarefa pendente".
+  const queueSet = new Set<string>()
+  for (const q of (campaign as any).queue || []) {
+    for (const em of (q.emails || [])) {
+      queueSet.add(`${String(q.brandId)}|${String(em).toLowerCase()}`)
+    }
+  }
+
   // Metadata pro popup de swap: lista flat dos replied com cooldown end calculado
   // (3 meses após repliedAt). Frontend usa pra mostrar countdown.
+  // FILTRO: só inclui replied que AINDA estão no queue (= swappáveis).
   const repliedMeta: Array<{ brandId: string; email: string; repliedAt: string; cooldownEndsAt: string }> = []
 
   const now = Date.now()
   for (const [key, info] of latestByPair) {
     const [bid, em] = key.split("|")
     if (info.replied) {
+      // repliedEmails (pra pílulas) inclui TUDO (mostra histórico mesmo se
+      // swappado). Mas repliedMeta (pro popup) inclui só quem ainda está no queue.
       if (!repliedEmails[bid]) repliedEmails[bid] = []
       repliedEmails[bid].push(em)
-      const repliedAt = info.repliedAt || info.createdAt
-      repliedMeta.push({
-        brandId: bid,
-        email: em,
-        repliedAt: new Date(repliedAt).toISOString(),
-        cooldownEndsAt: new Date(+new Date(repliedAt) + REPLY_COOLDOWN_MS).toISOString(),
-      })
+      if (queueSet.has(key)) {
+        const repliedAt = info.repliedAt || info.createdAt
+        repliedMeta.push({
+          brandId: bid,
+          email: em,
+          repliedAt: new Date(repliedAt).toISOString(),
+          cooldownEndsAt: new Date(+new Date(repliedAt) + REPLY_COOLDOWN_MS).toISOString(),
+        })
+      }
       continue
     }
     // Última conv ainda dentro do cooldown → "Sent · ciclo atual"
