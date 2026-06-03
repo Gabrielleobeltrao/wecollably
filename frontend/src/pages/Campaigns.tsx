@@ -689,8 +689,10 @@ function CampaignBrandsList({ campaign: c }: { campaign: CampaignDetail }) {
                       //  - replied/sent: o ciclo da última conv (= completedCycles)
                       //  - pending: o PRÓXIMO ciclo a rodar (= completedCycles + 1)
                       const cycleNumber = isReplied || isSent ? completedCycles : completedCycles + 1
-                      // Só mostra label de ciclo a partir do C2 (C1 = padrão, não polui)
-                      const showCycle = cycleNumber > 1
+                      // Mostra cycle em todos exceto Replied. Pra Sent/Pending,
+                      // sempre mostra (inclusive C1) — ajuda usuário a saber onde
+                      // cada email está no ciclo de vida da campanha.
+                      const showCycle = !isReplied && cycleNumber >= 1
                       const cls = isReplied
                         ? "text-[#bf2d99] bg-[#fdf2fa] border-[#fbd0e8]"
                         : isSent
@@ -741,8 +743,8 @@ function CampaignBrandsList({ campaign: c }: { campaign: CampaignDetail }) {
           <span className="text-[#98a2b3]">· no further sends</span>
         </span>
         <span className="inline-flex items-center gap-1 text-[#98a2b3]">
-          <span className="font-bold text-[#64748b]">·C2</span>
-          cycle indicator (2nd attempt, 3rd, …)
+          <span className="font-bold text-[#64748b]">·C1</span>
+          cycle indicator (C1 = first attempt, C2 = re-cycle, …)
         </span>
       </div>
     </div>
