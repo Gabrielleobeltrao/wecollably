@@ -301,7 +301,7 @@ export type CampaignSummary = {
 
 export type CampaignEventKind =
   | "created" | "launched" | "paused" | "resumed" | "completed"
-  | "sent" | "reply" | "skipped"
+  | "sent" | "reply" | "skipped" | "swapped"
 
 export type CampaignEvent = {
   kind: CampaignEventKind

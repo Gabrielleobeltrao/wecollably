@@ -1147,7 +1147,7 @@ function CampaignScheduleVisualization({ campaign: c }: { campaign: CampaignDeta
 // Quando o scheduler de campanhas for ligado e começar a logar eventos reais,
 // esses dados virão direto do backend num formato mais rico.
 // ============================================================
-type LogKind = "created" | "launched" | "paused" | "resumed" | "completed" | "sent" | "reply" | "skipped"
+type LogKind = "created" | "launched" | "paused" | "resumed" | "completed" | "sent" | "reply" | "skipped" | "swapped"
 
 type LogEntry = {
   kind: LogKind
@@ -1203,6 +1203,7 @@ function ActivityLogs({ campaign: c }: { campaign: CampaignDetail }) {
     sent:      { icon: <Mail size={12} />,        color: "text-[#5e51a8]", bg: "bg-[#f0eaff]" },
     reply:     { icon: <Inbox size={12} />,       color: "text-[#bf2d99]", bg: "bg-[#fff1f8]" },
     skipped:   { icon: <AlertCircle size={12} />, color: "text-[#98a2b3]", bg: "bg-[#f0f2f6]" },
+    swapped:   { icon: <ArrowRightLeft size={12} />, color: "text-[#bf2d99]", bg: "bg-[#fdf2fa]" },
   }
 
   return (
@@ -1231,7 +1232,9 @@ function ActivityLogs({ campaign: c }: { campaign: CampaignDetail }) {
       ) : (
         <ul className="flex flex-col gap-1.5">
           {entries.map((e, i) => {
-            const c = cfg[e.kind]
+            // Fallback pra "created" se backend mandar kind desconhecido
+            // (evita crash quando schema cresce sem o frontend ainda saber)
+            const c = cfg[e.kind] || cfg.created
             return (
               <li key={i} className="flex items-center gap-3 py-1.5">
                 <span className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${c.bg} ${c.color}`}>

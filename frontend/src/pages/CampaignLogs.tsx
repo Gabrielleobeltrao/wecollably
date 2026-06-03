@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import {
   Megaphone, Clock, Play, Pause, CheckCircle2, Mail, Inbox, AlertCircle, Sparkles,
-  Search as SearchIcon, X,
+  Search as SearchIcon, X, ArrowRightLeft,
 } from "lucide-react"
 import {
   listCampaigns, getCampaign,
@@ -18,9 +18,10 @@ const KIND_CONFIG: Record<CampaignEventKind, { icon: React.ReactNode; color: str
   sent:      { icon: <Mail size={14} />,        color: "text-[#5e51a8]",   bg: "bg-[#f0eaff]",   label: "Sent" },
   reply:     { icon: <Inbox size={14} />,       color: "text-[#bf2d99]",   bg: "bg-[#fff1f8]",   label: "Reply" },
   skipped:   { icon: <AlertCircle size={14} />, color: "text-[#98a2b3]",   bg: "bg-[#f0f2f6]",   label: "Skipped" },
+  swapped:   { icon: <ArrowRightLeft size={14} />, color: "text-[#bf2d99]", bg: "bg-[#fdf2fa]", label: "Swapped" },
 }
 
-const KIND_LIST: CampaignEventKind[] = ["created", "launched", "paused", "resumed", "completed", "sent", "reply", "skipped"]
+const KIND_LIST: CampaignEventKind[] = ["created", "launched", "paused", "resumed", "completed", "sent", "reply", "skipped", "swapped"]
 
 function fmtLongDate(iso: string): string {
   const d = new Date(iso)
