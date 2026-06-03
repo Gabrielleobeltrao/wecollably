@@ -2,7 +2,7 @@ import { Router } from "express"
 import { requireAuth } from "../middleware/requireAuth.js"
 import {
   createCampaign, listCampaigns, getCampaign, updateCampaign, deleteCampaign,
-  launchCampaign, pauseCampaign, resumeCampaign,
+  launchCampaign, pauseCampaign, resumeCampaign, swapContact,
 } from "../controllers/campaign.controller.js"
 
 const router = Router()
@@ -15,5 +15,6 @@ router.delete("/campaigns/:id",       requireAuth, deleteCampaign)
 router.post  ("/campaigns/:id/launch",  requireAuth, launchCampaign)
 router.post  ("/campaigns/:id/pause",   requireAuth, pauseCampaign)
 router.post  ("/campaigns/:id/resume",  requireAuth, resumeCampaign)
+router.post  ("/campaigns/:id/swap",     requireAuth, swapContact)
 
 export default router

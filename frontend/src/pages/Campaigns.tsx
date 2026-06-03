@@ -3,11 +3,12 @@ import { Link } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
+  ArrowRightLeft, X, Search,
 } from "lucide-react"
 import Toast from "../components/Toast"
 import {
   listCampaigns, getCampaign, launchCampaign, pauseCampaign, resumeCampaignAction,
-  deleteCampaign, getBrand, toPublicUrl,
+  deleteCampaign, getBrand, toPublicUrl, listBrands, swapCampaignContact,
   type CampaignSummary, type CampaignDetail, type Brand,
 } from "../lib/api"
 import { buildCampaignSchedule, effectiveStartDate } from "../lib/campaignSchedule"
@@ -182,6 +183,7 @@ export default function Campaigns() {
           campaign={primary}
           busy={busy}
           onAction={handleAction}
+          onCampaignChange={setPrimary}
         />
       )}
 
@@ -306,11 +308,12 @@ function EmptyState() {
 // Dashboard — campanha rodando (active/paused/draft)
 // ============================================================
 function RunningCampaignDashboard({
-  campaign: c, busy, onAction,
+  campaign: c, busy, onAction, onCampaignChange,
 }: {
   campaign: CampaignDetail
   busy: boolean
   onAction: (action: "launch" | "pause" | "resume" | "delete") => void
+  onCampaignChange?: (next: CampaignDetail) => void
 }) {
   // Lookup do template inicial no user.templates (localStorage) pra mostrar
   // nome legível + preview do body em vez de só o ID hex.
@@ -556,7 +559,7 @@ function RunningCampaignDashboard({
       <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3 items-stretch">
         <div className="relative lg:min-h-0">
           <div className="lg:absolute lg:inset-0">
-            <CampaignBrandsList campaign={c} />
+            <CampaignBrandsList campaign={c} onCampaignChange={onCampaignChange} />
           </div>
         </div>
         <CampaignScheduleVisualization campaign={c} />
@@ -574,9 +577,10 @@ function RunningCampaignDashboard({
 // (emails escolhidos). Faz batch fetch dos brands via getBrand em paralelo
 // (pra mostrar nome + avatar). Lista scrollable se passar de N items.
 // ============================================================
-function CampaignBrandsList({ campaign: c }: { campaign: CampaignDetail }) {
+function CampaignBrandsList({ campaign: c, onCampaignChange }: { campaign: CampaignDetail; onCampaignChange?: (next: CampaignDetail) => void }) {
   const [brands, setBrands] = useState<Record<string, Brand | null>>({})
   const [loading, setLoading] = useState(true)
+  const [swapOpen, setSwapOpen] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -634,9 +638,22 @@ function CampaignBrandsList({ campaign: c }: { campaign: CampaignDetail }) {
           <Building2 size={14} />
           <span className="text-xs font-bold text-[#2f2b54]">Campaign brands</span>
         </div>
-        <span className="text-[10px] font-bold text-[#cbd5e1] tabular-nums">
-          {c.brandIds.length} brand{c.brandIds.length === 1 ? "" : "s"} · {totalContacts} contact{totalContacts === 1 ? "" : "s"}
-        </span>
+        <div className="flex items-center gap-2">
+          {(c.repliedMeta?.length || 0) > 0 && (
+            <button
+              type="button"
+              onClick={() => setSwapOpen(true)}
+              className="inline-flex items-center gap-1 text-[10px] font-bold text-[#bf2d99] hover:text-[#5e51a8] bg-[#fdf2fa] hover:bg-[#f7f3ff] border border-[#fbd0e8] hover:border-[#e9e3ff] rounded-full px-2 py-0.5 transition-colors"
+              title="Swap replied contacts out of the rotation"
+            >
+              <ArrowRightLeft size={10} />
+              Swap replied ({c.repliedMeta?.length})
+            </button>
+          )}
+          <span className="text-[10px] font-bold text-[#cbd5e1] tabular-nums">
+            {c.brandIds.length} brand{c.brandIds.length === 1 ? "" : "s"} · {totalContacts} contact{totalContacts === 1 ? "" : "s"}
+          </span>
+        </div>
       </div>
 
       {loading ? (
@@ -746,6 +763,290 @@ function CampaignBrandsList({ campaign: c }: { campaign: CampaignDetail }) {
           <span className="font-bold text-[#64748b]">·C1</span>
           cycle indicator (C1 = first attempt, C2 = re-cycle, …)
         </span>
+      </div>
+
+      {swapOpen && (
+        <SwapRepliedModal
+          campaign={c}
+          onClose={() => setSwapOpen(false)}
+          onSwapped={(next) => {
+            onCampaignChange?.(next)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+// ============================================================
+// SwapRepliedModal — popup pra substituir emails que responderam por
+// outros emails/brands. Lista replied à esquerda, picker à direita.
+// Cap preservado naturalmente (1-pra-1 swap).
+// ============================================================
+function SwapRepliedModal({
+  campaign, onClose, onSwapped,
+}: {
+  campaign: CampaignDetail
+  onClose: () => void
+  onSwapped: (next: CampaignDetail) => void
+}) {
+  const [selectedRepliedIdx, setSelectedRepliedIdx] = useState(0)
+  const [brandQuery, setBrandQuery] = useState("")
+  const [brandOptions, setBrandOptions] = useState<Brand[]>([])
+  const [pickedBrandId, setPickedBrandId] = useState<string | null>(null)
+  const [pickedEmail, setPickedEmail] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [swapping, setSwapping] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const replied = campaign.repliedMeta || []
+  const currentBrandIds = useMemo(() => new Set(campaign.brandIds.map(String)), [campaign.brandIds])
+  // Emails já no queue de qualquer brand (pra excluir do picker)
+  const emailsInQueue = useMemo(() => {
+    const s = new Set<string>()
+    for (const q of campaign.queue || []) {
+      for (const em of (q.emails || [])) s.add(`${String(q.brandId)}|${String(em).toLowerCase()}`)
+    }
+    return s
+  }, [campaign.queue])
+
+  const selected = replied[selectedRepliedIdx]
+
+  // Busca brands quando query muda (debounced via setTimeout simples)
+  useEffect(() => {
+    let alive = true
+    const id = setTimeout(async () => {
+      setLoading(true)
+      try {
+        const r = await listBrands({ q: brandQuery, limit: 20 })
+        if (!alive) return
+        setBrandOptions(r.data)
+      } catch {
+        if (alive) setBrandOptions([])
+      } finally {
+        if (alive) setLoading(false)
+      }
+    }, 200)
+    return () => { alive = false; clearTimeout(id) }
+  }, [brandQuery])
+
+  // Quando muda brand selecionada, reseta o email
+  useEffect(() => { setPickedEmail(null) }, [pickedBrandId])
+
+  const pickedBrand = brandOptions.find((b) => b._id === pickedBrandId) || null
+  const pickedBrandEmails = pickedBrand
+    ? (Array.isArray(pickedBrand.emailList)
+        ? pickedBrand.emailList
+            .map((e: any) => (typeof e === "string" ? e : e?.email || ""))
+            .map((s: string) => s.toLowerCase().trim())
+            .filter(Boolean)
+        : [])
+    : []
+
+  async function doSwap() {
+    if (!selected || !pickedBrandId || !pickedEmail) return
+    setSwapping(true)
+    setErr(null)
+    try {
+      const next = await swapCampaignContact(campaign._id, {
+        fromBrandId: selected.brandId,
+        fromEmail:   selected.email,
+        toBrandId:   pickedBrandId,
+        toEmail:     pickedEmail,
+      })
+      onSwapped(next)
+      // Avança pro próximo replied se houver, senão fecha
+      const nextRepliedCount = (next.repliedMeta?.length || 0)
+      if (nextRepliedCount === 0) onClose()
+      else {
+        setSelectedRepliedIdx(Math.min(selectedRepliedIdx, nextRepliedCount - 1))
+        setPickedBrandId(null)
+        setPickedEmail(null)
+      }
+    } catch (e: any) {
+      const msg = String(e?.message || "")
+      if (msg === "to_already_in_queue") setErr("Este email já está na campanha")
+      else if (msg === "to_in_reply_cooldown") setErr("Este email respondeu nos últimos 3 meses (cooldown anti-spam)")
+      else if (msg === "to_email_not_in_brand") setErr("Email não pertence à brand selecionada")
+      else if (msg === "to_brand_not_found") setErr("Brand não encontrada")
+      else if (msg === "from_not_replied") setErr("O email original não está marcado como Replied")
+      else setErr(msg || "Falha no swap")
+    } finally {
+      setSwapping(false)
+    }
+  }
+
+  function fmtCooldown(end: string): string {
+    const days = Math.ceil((+new Date(end) - Date.now()) / 86_400_000)
+    if (days <= 0) return "cooldown expired"
+    if (days < 30) return `${days}d left`
+    return `${Math.round(days / 30)}mo left`
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+    >
+      <div className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-[#f0f2f6]">
+          <div>
+            <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2">
+              <ArrowRightLeft size={16} className="text-[#bf2d99]" />
+              Swap replied contacts
+            </h2>
+            <p className="text-[11px] text-[#64748b] mt-1">
+              Brands that replied are locked for 3 months (anti-spam). Pick a replacement to keep the rotation full.
+            </p>
+          </div>
+          <button onClick={onClose} className="text-[#98a2b3] hover:text-[#2f2b54] shrink-0">
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#f0f2f6]">
+          {/* LEFT: replied list */}
+          <div className="flex flex-col min-h-0 overflow-hidden">
+            <div className="px-4 py-2 bg-[#fdf2fa] border-b border-[#fbd0e8] text-[10px] font-bold text-[#bf2d99] uppercase tracking-wider">
+              Replied ({replied.length})
+            </div>
+            <ul className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#f0f2f6]">
+              {replied.map((r, i) => {
+                const isActive = i === selectedRepliedIdx
+                return (
+                  <li key={`${r.brandId}|${r.email}`}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRepliedIdx(i)}
+                      className={`w-full text-left px-4 py-3 transition ${isActive ? "bg-[#fdf2fa]" : "hover:bg-[#fafbfc]"}`}
+                    >
+                      <div className="text-xs font-semibold text-[#2f2b54] truncate">{maskEmail(r.email)}</div>
+                      <div className="text-[10px] text-[#98a2b3] mt-0.5 flex items-center gap-1.5">
+                        <Clock size={10} />
+                        replied {fmtDate(r.repliedAt)} · {fmtCooldown(r.cooldownEndsAt)}
+                      </div>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+
+          {/* RIGHT: replacement picker */}
+          <div className="flex flex-col min-h-0 overflow-hidden">
+            <div className="px-4 py-2 bg-[#f7f3ff] border-b border-[#e9e3ff] text-[10px] font-bold text-[#5e51a8] uppercase tracking-wider">
+              Pick a replacement
+            </div>
+
+            <div className="px-4 py-3 shrink-0">
+              <div className="relative">
+                <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
+                <input
+                  type="text"
+                  value={brandQuery}
+                  onChange={(e) => setBrandQuery(e.target.value)}
+                  placeholder="Search brands…"
+                  className="w-full pl-7 pr-2 py-1.5 text-xs border border-[#e6e8ec] rounded-lg focus:outline-none focus:border-[#5e51a8] bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              {loading ? (
+                <p className="text-xs text-[#98a2b3] text-center py-4">Loading brands…</p>
+              ) : brandOptions.length === 0 ? (
+                <p className="text-xs text-[#98a2b3] italic text-center py-4">No brands match.</p>
+              ) : (
+                <ul className="divide-y divide-[#f0f2f6]">
+                  {brandOptions.map((b) => {
+                    const isPicked = b._id === pickedBrandId
+                    const inCampaign = currentBrandIds.has(b._id)
+                    return (
+                      <li key={b._id}>
+                        <button
+                          type="button"
+                          onClick={() => setPickedBrandId(b._id)}
+                          className={`w-full text-left px-4 py-2 flex items-center gap-2 ${isPicked ? "bg-[#f7f3ff]" : "hover:bg-[#fafbfc]"}`}
+                        >
+                          <div className={`w-6 h-6 rounded-full bg-gradient-to-br ${gradientFromString(b.name)} text-white text-[9px] font-bold flex items-center justify-center shrink-0`}>
+                            {initialOf(b.name)}
+                          </div>
+                          <span className="text-xs font-semibold text-[#2f2b54] truncate flex-1">{b.name}</span>
+                          {inCampaign && (
+                            <span className="text-[9px] font-bold text-[#5e51a8] bg-[#f7f3ff] border border-[#e9e3ff] rounded px-1 py-0.5">In campaign</span>
+                          )}
+                        </button>
+                        {isPicked && (
+                          <div className="px-4 pb-3 pt-1 bg-[#f7f3ff]/50 flex flex-wrap gap-1.5">
+                            {pickedBrandEmails.length === 0 ? (
+                              <span className="text-[10px] text-[#98a2b3] italic">No emails available on this brand</span>
+                            ) : pickedBrandEmails.map((em) => {
+                              const alreadyInQueue = emailsInQueue.has(`${b._id}|${em}`)
+                              const isThisPicked = em === pickedEmail
+                              return (
+                                <button
+                                  key={em}
+                                  type="button"
+                                  disabled={alreadyInQueue}
+                                  onClick={() => setPickedEmail(em)}
+                                  className={`text-[10px] font-medium border rounded-md px-1.5 py-0.5 transition ${
+                                    alreadyInQueue
+                                      ? "text-[#cbd5e1] bg-[#f0f2f6] border-[#e6e8ec] cursor-not-allowed line-through"
+                                      : isThisPicked
+                                        ? "text-white bg-[#5e51a8] border-[#5e51a8]"
+                                        : "text-[#5e51a8] bg-white border-[#e9e3ff] hover:bg-[#f7f3ff]"
+                                  }`}
+                                  title={alreadyInQueue ? "Already in queue" : "Pick this email"}
+                                >
+                                  {maskEmail(em)}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="border-t border-[#f0f2f6] px-6 py-3 flex items-center justify-between gap-3 shrink-0">
+          <div className="text-[11px] text-[#64748b]">
+            {selected && pickedEmail ? (
+              <span>
+                <strong className="text-[#bf2d99]">{maskEmail(selected.email)}</strong>
+                <span className="mx-2 text-[#cbd5e1]">→</span>
+                <strong className="text-[#5e51a8]">{maskEmail(pickedEmail)}</strong>
+              </span>
+            ) : (
+              <span className="italic">Pick a replied contact + a replacement email</span>
+            )}
+          </div>
+          {err && (
+            <span className="text-[11px] font-medium text-red-600 ml-auto mr-3">{err}</span>
+          )}
+          <div className="flex gap-2">
+            <button
+              onClick={onClose}
+              className="text-xs font-bold text-[#64748b] hover:text-[#2f2b54] px-3 py-1.5"
+            >
+              Cancel
+            </button>
+            <button
+              disabled={!selected || !pickedEmail || swapping}
+              onClick={doSwap}
+              className="text-xs font-bold text-white bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] rounded-full px-4 py-1.5 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition"
+            >
+              {swapping ? "Swapping…" : "Swap"}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   )

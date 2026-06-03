@@ -224,6 +224,8 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         $set: {
           status: "replied",
           lastMessageAt: new Date(),
+          // repliedAt só seta na primeira vez (preserva timestamp original)
+          ...(conv.repliedAt ? {} : { repliedAt: new Date() }),
           // Regra: brand respondeu → cancela todos os follow-ups (regular + ONR)
           nextFollowupAt:    null,
           nextOnrFollowupAt: null,

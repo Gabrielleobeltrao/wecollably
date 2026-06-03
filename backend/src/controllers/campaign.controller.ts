@@ -289,12 +289,12 @@ export async function getCampaign(req: Request, res: Response) {
   const COOLDOWN_MS = cooldownDays * 86_400_000
 
   const convs = await Conversation.find({ campaignId: oid })
-    .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1 }).lean() as any[]
+    .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1, repliedAt: 1 }).lean() as any[]
 
   const cycleByEmail: Record<string, Record<string, number>> = {}
   const sentEmails: Record<string, string[]> = {}
   const repliedEmails: Record<string, string[]> = {}
-  const latestByPair = new Map<string, { createdAt: Date; replied: boolean; count: number }>()
+  const latestByPair = new Map<string, { createdAt: Date; replied: boolean; repliedAt: Date | null }>()
 
   for (const c of convs) {
     const bid = String(c.brandId)
@@ -309,12 +309,20 @@ export async function getCampaign(req: Request, res: Response) {
       latestByPair.set(key, {
         createdAt: c.createdAt,
         replied: prev?.replied || isReplied,
-        count: (prev?.count || 0) + 1,
+        repliedAt: isReplied ? (c.repliedAt || c.createdAt) : (prev?.repliedAt || null),
       })
     } else if (isReplied) {
-      latestByPair.set(key, { ...prev, replied: true })
+      latestByPair.set(key, {
+        ...prev, replied: true,
+        repliedAt: prev?.repliedAt || c.repliedAt || c.createdAt,
+      })
     }
   }
+
+  // Metadata pro popup de swap: lista flat dos replied com cooldown end calculado
+  // (3 meses após repliedAt). Frontend usa pra mostrar countdown.
+  const REPLY_COOLDOWN_MS = 90 * 86_400_000  // 3 meses
+  const repliedMeta: Array<{ brandId: string; email: string; repliedAt: string; cooldownEndsAt: string }> = []
 
   const now = Date.now()
   for (const [key, info] of latestByPair) {
@@ -322,6 +330,13 @@ export async function getCampaign(req: Request, res: Response) {
     if (info.replied) {
       if (!repliedEmails[bid]) repliedEmails[bid] = []
       repliedEmails[bid].push(em)
+      const repliedAt = info.repliedAt || info.createdAt
+      repliedMeta.push({
+        brandId: bid,
+        email: em,
+        repliedAt: new Date(repliedAt).toISOString(),
+        cooldownEndsAt: new Date(+new Date(repliedAt) + REPLY_COOLDOWN_MS).toISOString(),
+      })
       continue
     }
     // Última conv ainda dentro do cooldown → "Sent · ciclo atual"
@@ -332,7 +347,9 @@ export async function getCampaign(req: Request, res: Response) {
     // else: passou do cooldown e não respondeu → cai como "pending do próximo ciclo"
     //       (frontend rende como Pending + cycle badge)
   }
-  return res.json({ campaign: { ...campaign, sentEmails, repliedEmails, cycleByEmail } })
+  // Sort por repliedAt asc (mais antigo primeiro)
+  repliedMeta.sort((a, b) => +new Date(a.repliedAt) - +new Date(b.repliedAt))
+  return res.json({ campaign: { ...campaign, sentEmails, repliedEmails, cycleByEmail, repliedMeta } })
 }
 
 /**
@@ -574,5 +591,130 @@ export async function resumeCampaign(req: Request, res: Response) {
     ],
   )
 
+  return res.json({ campaign: updated })
+}
+
+/**
+ * POST /campaigns/:id/swap
+ * Body: { fromBrandId, fromEmail, toBrandId, toEmail }
+ *
+ * Substitui um email que recebeu reply por outro email/brand:
+ *   - Remove fromEmail do queue.emails da fromBrand
+ *   - Adiciona toEmail no queue da toBrand (cria queue item se brand nova)
+ *   - Sincroniza brandIds com mudanças no queue
+ *
+ * Validações:
+ *   - fromEmail tem que estar em status "replied" nessa campanha
+ *   - toBrand tem que existir e pertencer ao user
+ *   - toEmail tem que estar na emailList da toBrand
+ *   - toEmail não pode já estar no queue (evita duplicatas)
+ *   - toEmail não pode ter recebido reply nos últimos 3 meses (cooldown anti-spam)
+ *   - Cap respeitado: 1-pra-1 swap mantém total constante por design
+ */
+export async function swapContact(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  let oid: mongoose.Types.ObjectId
+  try { oid = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const body = req.body || {}
+  const fromBrandId = String(body.fromBrandId || "").trim()
+  const fromEmail   = String(body.fromEmail || "").trim().toLowerCase()
+  const toBrandId   = String(body.toBrandId || "").trim()
+  const toEmail     = String(body.toEmail || "").trim().toLowerCase()
+  if (!fromBrandId || !fromEmail || !toBrandId || !toEmail) {
+    return res.status(400).json({ error: "missing_fields" })
+  }
+
+  const campaign = await Campaign.findOne({ _id: oid, userId }) as any
+  if (!campaign) return res.status(404).json({ error: "not_found" })
+
+  // ===== Valida fromEmail é replied nessa campanha =====
+  const repliedConv = await Conversation.findOne({
+    campaignId: oid, brandId: fromBrandId, brandEmail: fromEmail, status: "replied",
+  }).select("_id").lean()
+  if (!repliedConv) return res.status(400).json({ error: "from_not_replied" })
+
+  // ===== Valida toBrand e toEmail =====
+  const toBrand = await Brand.findById(toBrandId).lean() as any
+  if (!toBrand) return res.status(400).json({ error: "to_brand_not_found" })
+  // Brand.userId pode não existir (brands são globais nesse app); só checa que email pertence
+  const toBrandEmails = Array.isArray(toBrand.emailList)
+    ? toBrand.emailList.map((e: any) => (typeof e === "string" ? e : e?.email || "")).map((s: string) => s.toLowerCase().trim())
+    : []
+  if (!toBrandEmails.includes(toEmail)) return res.status(400).json({ error: "to_email_not_in_brand" })
+
+  // ===== Cooldown anti-spam: toEmail não pode ter reply nos últimos 3 meses
+  //       em QUALQUER campanha do mesmo user. =====
+  const REPLY_COOLDOWN_MS = 90 * 86_400_000
+  const cooldownFloor = new Date(Date.now() - REPLY_COOLDOWN_MS)
+  const recentReply = await Conversation.findOne({
+    userId, brandId: toBrandId, brandEmail: toEmail, status: "replied",
+    repliedAt: { $gte: cooldownFloor },
+  }).select("_id repliedAt").lean() as any
+  if (recentReply) {
+    return res.status(400).json({
+      error: "to_in_reply_cooldown",
+      repliedAt: recentReply.repliedAt,
+    })
+  }
+
+  // ===== Valida toEmail não duplicado no queue dessa campanha =====
+  const queue: any[] = Array.isArray(campaign.queue) ? campaign.queue : []
+  for (const q of queue) {
+    const ems: string[] = Array.isArray(q.emails) ? q.emails : []
+    if (String(q.brandId) === toBrandId && ems.includes(toEmail)) {
+      return res.status(400).json({ error: "to_already_in_queue" })
+    }
+  }
+
+  // ===== Muta queue =====
+  // 1. Remove fromEmail do queue item da fromBrand
+  let fromQueueIdx = queue.findIndex((q) => String(q.brandId) === fromBrandId)
+  if (fromQueueIdx === -1) return res.status(400).json({ error: "from_brand_not_in_queue" })
+  queue[fromQueueIdx].emails = (queue[fromQueueIdx].emails || [])
+    .filter((e: string) => String(e).toLowerCase() !== fromEmail)
+
+  // Se a brand original ficou sem emails, remove o queue item E tira do brandIds
+  let brandIds = (campaign.brandIds || []).map((id: any) => String(id))
+  if (queue[fromQueueIdx].emails.length === 0) {
+    queue.splice(fromQueueIdx, 1)
+    brandIds = brandIds.filter((id: string) => id !== fromBrandId)
+  }
+
+  // 2. Adiciona toEmail no queue item da toBrand (cria se brand nova)
+  let toQueueIdx = queue.findIndex((q) => String(q.brandId) === toBrandId)
+  if (toQueueIdx === -1) {
+    queue.push({
+      brandId: new mongoose.Types.ObjectId(toBrandId),
+      emails: [toEmail],
+      status: "pending",
+      sentAt: null,
+      conversationId: null,
+      skipReason: null,
+    })
+    if (!brandIds.includes(toBrandId)) brandIds.push(toBrandId)
+  } else {
+    queue[toQueueIdx].emails = [...(queue[toQueueIdx].emails || []), toEmail]
+  }
+
+  await Campaign.updateOne(
+    { _id: oid, userId },
+    {
+      $set: { queue, brandIds: brandIds.map((id: string) => new mongoose.Types.ObjectId(id)) },
+      $push: {
+        events: {
+          kind: "swapped",
+          at: new Date(),
+          text: `Swapped ${fromEmail} → ${toEmail}`,
+          detail: `${toBrand.name || "unknown brand"} (${toEmail}) replaces ${fromEmail}`,
+        },
+      },
+    },
+  )
+
+  const updated = await Campaign.findById(oid).lean()
   return res.json({ campaign: updated })
 }

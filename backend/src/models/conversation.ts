@@ -29,6 +29,11 @@ const ConversationSchema = new Schema(
     // Quantos inbound messages ainda não foram vistos pelo creator.
     unreadCount: { type: Number, default: 0 },
 
+    // Setado quando o primeiro reply inbound chega (webhook). Usado pra
+    // calcular o cooldown de 3 meses pós-reply (dispatcher bloqueia sends
+    // pra (brand, email) com reply recente, mesmo se re-adicionado à queue).
+    repliedAt: { type: Date, default: null, index: true },
+
     // ===== Follow-up state (snapshot ao iniciar o outreach) =====
     followupIndex:       { type: Number, default: 0 },   // quantos follow-ups já enviados
     followupMax:         { type: Number, default: 0 },   // cap

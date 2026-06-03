@@ -105,34 +105,48 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   if (allContacts.length === 0) return result
 
   // ===== Lookup conversations already created for this campaign =====
-  // cycleLockSet = pares cuja última conv ainda está dentro do cooldown.
-  //                Esses estão "no ciclo atual" — não disparam de novo até o
-  //                cooldown bater. Após o cooldown, viram eligíveis pra
-  //                próximo ciclo (re-initial).
-  // repliedSet   = pares que JÁ RESPONDERAM em qualquer ciclo. Banidos pra
-  //                sempre — regra: reply = engagement existente, não polui mais.
+  // cycleLockSet = pares cuja última conv ainda está dentro do cooldown
+  //                regular (loopCooldownDays). Não disparam até cooldown bater.
+  // repliedSet   = pares com reply dentro de 3 MESES (anti-spam). Após 3m,
+  //                liberam (mas só voltam à campanha se forem re-adicionados
+  //                à queue manualmente via swap — replied removidos saíram).
   const loopCooldownDays = Number(sched.loopCooldownDays) || 30
   const COOLDOWN_MS = loopCooldownDays * 86_400_000
+  const REPLY_COOLDOWN_MS = 90 * 86_400_000  // 3 meses — regra anti-spam pós-reply
   const existingConvs = await Conversation.find({ campaignId: campaign._id })
-    .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1 }).lean() as any[]
+    .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1, repliedAt: 1 }).lean() as any[]
   const cycleLockSet = new Set<string>()
   const repliedSet = new Set<string>()
-  const latestByPair = new Map<string, { createdAt: Date; replied: boolean }>()
+  const latestByPair = new Map<string, { createdAt: Date; replied: boolean; repliedAt: Date | null }>()
   for (const c of existingConvs) {
     const key = `${c.brandId}|${String(c.brandEmail).toLowerCase()}`
     const isReplied = c.status === "replied"
     const prev = latestByPair.get(key)
     if (!prev || +new Date(c.createdAt) > +new Date(prev.createdAt)) {
-      latestByPair.set(key, { createdAt: c.createdAt, replied: prev?.replied || isReplied })
+      latestByPair.set(key, {
+        createdAt: c.createdAt,
+        replied: prev?.replied || isReplied,
+        repliedAt: isReplied ? (c.repliedAt || c.createdAt) : (prev?.repliedAt || null),
+      })
     } else if (isReplied) {
-      latestByPair.set(key, { ...prev, replied: true })
+      latestByPair.set(key, {
+        ...prev, replied: true,
+        repliedAt: prev?.repliedAt || c.repliedAt || c.createdAt,
+      })
     }
   }
   const now2 = now.getTime()
   for (const [key, info] of latestByPair) {
-    if (info.replied) repliedSet.add(key)
-    else if (now2 - new Date(info.createdAt).getTime() < COOLDOWN_MS) cycleLockSet.add(key)
-    // else: passou do cooldown e não respondeu → eligível pra novo ciclo
+    if (info.replied) {
+      const repliedAt = info.repliedAt || info.createdAt
+      if (now2 - new Date(repliedAt).getTime() < REPLY_COOLDOWN_MS) {
+        repliedSet.add(key)  // ainda no cooldown anti-spam
+      }
+      // else: 3+ meses passados, libera (mas só volta se re-adicionado à queue)
+    } else if (now2 - new Date(info.createdAt).getTime() < COOLDOWN_MS) {
+      cycleLockSet.add(key)
+    }
+    // else: passou do cooldown regular e não respondeu → eligível pra novo ciclo
   }
   // pending = sem conv OU (conv expirou cooldown E não respondeu)
   const pendingContacts = allContacts.filter((c) => {

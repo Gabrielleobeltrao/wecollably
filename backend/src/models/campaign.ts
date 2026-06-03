@@ -135,7 +135,7 @@ const CampaignSchema = new Schema(
       _id: false,
       kind: {
         type: String,
-        enum: ["created", "launched", "paused", "resumed", "completed", "sent", "reply", "skipped"],
+        enum: ["created", "launched", "paused", "resumed", "completed", "sent", "reply", "skipped", "swapped"],
         required: true,
       },
       at:     { type: Date,   required: true, default: () => new Date() },

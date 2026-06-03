@@ -325,11 +325,27 @@ export type CampaignDetail = CampaignSummary & {
   // campanha no backend. UI usa pra marcar emails que já foram enviados /
   // responderam no bloco "Campaign brands".
   // - sentEmails: convs ativas no ciclo atual (não-respondidas, dentro do cooldown)
-  // - repliedEmails: banidos permanentemente
+  // - repliedEmails: banidos enquanto cooldown anti-spam de 3 meses durar
   // - cycleByEmail: número de convs já existentes (= ciclos completados)
+  // - repliedMeta: lista flat dos replied com cooldown end (pro popup de swap)
   sentEmails?:    Record<string, string[]>
   repliedEmails?: Record<string, string[]>
   cycleByEmail?:  Record<string, Record<string, number>>
+  repliedMeta?:   Array<{ brandId: string; email: string; repliedAt: string; cooldownEndsAt: string }>
+}
+
+export async function swapCampaignContact(
+  campaignId: string,
+  payload: { fromBrandId: string; fromEmail: string; toBrandId: string; toEmail: string },
+): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${campaignId}/swap`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to swap contact")
+  return data.campaign as CampaignDetail
 }
 
 export type CreateCampaignPayload = {
