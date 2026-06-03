@@ -262,33 +262,17 @@ export async function listCampaigns(req: Request, res: Response) {
 }
 
 /**
- * GET /campaigns/:id
+ * Helper: anexa estado live (cycle/sent/replied) a um campaign doc, derivado
+ * das Conversations associadas. Usado por getCampaign e qualquer endpoint que
+ * retorna o campaign completo (swap, pause, resume, etc) pra que o frontend
+ * receba sempre os mesmos campos enriquecidos.
  */
-export async function getCampaign(req: Request, res: Response) {
-  const userId = getUserId(req)
-  if (!userId) return res.status(401).json({ error: "unauthorized" })
-
-  let oid: mongoose.Types.ObjectId
-  try { oid = new mongoose.Types.ObjectId(req.params.id) }
-  catch { return res.status(400).json({ error: "invalid_id" }) }
-
-  const campaign = await Campaign.findOne({ _id: oid, userId }).lean()
-  if (!campaign) return res.status(404).json({ error: "not_found" })
-
-  // Anexa estado live por (brandId, email): inclui semântica de CICLOS.
-  // - cycleByEmail[brandId][email] = quantas convs já existem (0 = nunca enviado)
-  // - sentEmails: pares com conv ATIVA no ciclo atual (última conv < cooldown,
-  //               não-respondida). Esses ainda estão "no ciclo", não viram pending.
-  // - repliedEmails: pares que já responderam EM QUALQUER CICLO. Banidos pra
-  //                  sempre (UI esconde de novos ciclos, dispatcher também).
-  //
-  // Pares cuja última conv passou do cooldown mas não respondeu NÃO aparecem
-  // em sentEmails → frontend renderiza como Pending + "C{N+1}" (próximo ciclo).
-  // Cooldown vem do schedule.loopCooldownDays (default 30, configurável pelo user).
-  const cooldownDays = Number((campaign as any).schedule?.loopCooldownDays) || 30
+async function attachLiveState(campaign: any) {
+  const cooldownDays = Number(campaign?.schedule?.loopCooldownDays) || 30
   const COOLDOWN_MS = cooldownDays * 86_400_000
+  const REPLY_COOLDOWN_MS = 90 * 86_400_000  // 3 meses
 
-  const convs = await Conversation.find({ campaignId: oid })
+  const convs = await Conversation.find({ campaignId: campaign._id })
     .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1, repliedAt: 1 }).lean() as any[]
 
   const cycleByEmail: Record<string, Record<string, number>> = {}
@@ -321,7 +305,6 @@ export async function getCampaign(req: Request, res: Response) {
 
   // Metadata pro popup de swap: lista flat dos replied com cooldown end calculado
   // (3 meses após repliedAt). Frontend usa pra mostrar countdown.
-  const REPLY_COOLDOWN_MS = 90 * 86_400_000  // 3 meses
   const repliedMeta: Array<{ brandId: string; email: string; repliedAt: string; cooldownEndsAt: string }> = []
 
   const now = Date.now()
@@ -349,7 +332,25 @@ export async function getCampaign(req: Request, res: Response) {
   }
   // Sort por repliedAt asc (mais antigo primeiro)
   repliedMeta.sort((a, b) => +new Date(a.repliedAt) - +new Date(b.repliedAt))
-  return res.json({ campaign: { ...campaign, sentEmails, repliedEmails, cycleByEmail, repliedMeta } })
+  return { ...campaign, sentEmails, repliedEmails, cycleByEmail, repliedMeta }
+}
+
+/**
+ * GET /campaigns/:id
+ */
+export async function getCampaign(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  let oid: mongoose.Types.ObjectId
+  try { oid = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const campaign = await Campaign.findOne({ _id: oid, userId }).lean()
+  if (!campaign) return res.status(404).json({ error: "not_found" })
+
+  const enriched = await attachLiveState(campaign)
+  return res.json({ campaign: enriched })
 }
 
 /**
@@ -716,5 +717,8 @@ export async function swapContact(req: Request, res: Response) {
   )
 
   const updated = await Campaign.findById(oid).lean()
-  return res.json({ campaign: updated })
+  if (!updated) return res.status(404).json({ error: "not_found" })
+  // Retorna enriched (com repliedMeta etc) pro frontend não ter que recarregar
+  const enriched = await attachLiveState(updated)
+  return res.json({ campaign: enriched })
 }
