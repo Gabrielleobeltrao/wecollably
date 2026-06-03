@@ -993,7 +993,7 @@ export default function LandingPage() {
                 </div>
                 <div className="text-xs font-bold tracking-widest uppercase text-white/70">Pro</div>
                 <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-4xl font-bold">$19.99</span>
+                  <span className="text-4xl font-bold">$29.99</span>
                   <span className="text-xs font-semibold text-white/70">/ month</span>
                 </div>
                 <p className="mt-2 text-xs text-white/80">Auto follow-ups & campaigns unlock.</p>
@@ -1040,7 +1040,7 @@ export default function LandingPage() {
                 </div>
                 <div className="text-xs font-bold tracking-widest uppercase text-white/70">Pro+</div>
                 <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-4xl font-bold">$49.99</span>
+                  <span className="text-4xl font-bold">$59.99</span>
                   <span className="text-xs font-semibold text-white/70">/ month</span>
                 </div>
                 <p className="mt-2 text-xs text-white/80">For agencies & power creators.</p>

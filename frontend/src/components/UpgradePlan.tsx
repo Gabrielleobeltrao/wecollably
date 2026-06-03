@@ -46,7 +46,7 @@ const TIERS: Array<{
   {
     key: "pro",
     label: "Pro",
-    price: "$19.99",
+    price: "$29.99",
     tagline: "Auto follow-ups & campaigns.",
     highlight: true,
     features: [
@@ -61,7 +61,7 @@ const TIERS: Array<{
   {
     key: "pro_plus",
     label: "Pro+",
-    price: "$49.99",
+    price: "$59.99",
     tagline: "For agencies & power creators.",
     highlight: false,
     features: [

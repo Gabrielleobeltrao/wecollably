@@ -7,14 +7,17 @@ export type User = { id: string; name: string; email: string }
 export type PlanName = "free" | "starter" | "pro" | "pro_plus"
 
 // ===== Feature gates (espelho do PLAN_FEATURES do backend) =====
-const PLAN_FEATURES: Record<PlanName, { followups: boolean; campaigns: boolean; multiSend: boolean; proContacts: boolean }> = {
-  free:     { followups: false, campaigns: false, multiSend: false, proContacts: false },
-  starter:  { followups: false, campaigns: false, multiSend: false, proContacts: true  },
-  pro:      { followups: true,  campaigns: true,  multiSend: true,  proContacts: true  },
-  pro_plus: { followups: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+const PLAN_FEATURES: Record<PlanName, { followups: boolean; openedNoReply: boolean; campaigns: boolean; multiSend: boolean; proContacts: boolean }> = {
+  free:     { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: false },
+  starter:  { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: true  },
+  pro:      { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+  pro_plus: { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
 }
 export function hasFollowups(plan: string | null | undefined): boolean {
   return PLAN_FEATURES[(plan || "free") as PlanName]?.followups ?? false
+}
+export function hasOpenedNoReply(plan: string | null | undefined): boolean {
+  return PLAN_FEATURES[(plan || "free") as PlanName]?.openedNoReply ?? false
 }
 export function hasCampaigns(plan: string | null | undefined): boolean {
   return PLAN_FEATURES[(plan || "free") as PlanName]?.campaigns ?? false

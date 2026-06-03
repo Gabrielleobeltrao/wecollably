@@ -20,16 +20,24 @@ export type PlanName = keyof typeof PLAN_LIMITS // "free" | "starter" | "pro" | 
 // espalhada por dezenas de lugares (que sempre quebra quando o enum
 // cresce). Sempre que adicionar feature paga, expande aqui.
 export const PLAN_FEATURES = {
-  free:     { followups: false, campaigns: false, multiSend: false, proContacts: false },
-  starter:  { followups: false, campaigns: false, multiSend: false, proContacts: true  },
-  pro:      { followups: true,  campaigns: true,  multiSend: true,  proContacts: true  },
-  pro_plus: { followups: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+  free:     { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: false },
+  starter:  { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: true  },
+  pro:      { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+  pro_plus: { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
 } as const
 
-/** True se o plano tem auto follow-ups + ONR liberados. */
+/** True se o plano tem auto follow-ups (time-based) liberados. */
 export function hasFollowups(plan: string | null | undefined): boolean {
   const p = (plan || "free") as PlanName
   return PLAN_FEATURES[p]?.followups ?? false
+}
+
+/** True se o plano libera ONR (Opened But No Reply) follow-up — conditional
+ *  follow-up que só dispara quando o open pixel detectar abertura. Separado
+ *  de hasFollowups pra deixar explícito que é uma decisão de tier própria. */
+export function hasOpenedNoReply(plan: string | null | undefined): boolean {
+  const p = (plan || "free") as PlanName
+  return PLAN_FEATURES[p]?.openedNoReply ?? false
 }
 
 /** True se o plano libera o dashboard de Campaigns. */

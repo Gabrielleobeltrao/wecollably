@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, CornerDownRight } from "lucide-react"
 import SimpleEmailEditor from "./SimpleEmailEditor"
-import { sendBrandEmails, toPublicUrl, fetchManualCooldown, hasFollowups, hasProContacts, type ManualCooldownStatus, type PlanName } from "../lib/api"
+import { sendBrandEmails, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, type ManualCooldownStatus, type PlanName } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Portal from "./Portal"
 import Toast from "./Toast"
@@ -333,8 +333,9 @@ export default function BrandPopup({
         ? { enabled: true, delayDays: fuDelayDays, templateIds: fuTemplateIds.filter(Boolean) }
         : undefined
 
-      // Opened-no-reply: mesma regra
-      const onrPayload = (hasFollowups(user?.plan) && onrEnabled && onrTemplateId)
+      // Opened-no-reply: gate próprio (hasOpenedNoReply) pra ficar explícito
+      // que é uma decisão de tier separada do follow-up regular.
+      const onrPayload = (hasOpenedNoReply(user?.plan) && onrEnabled && onrTemplateId)
         ? { enabled: true, templateId: onrTemplateId, delayDays: onrDelayDays }
         : undefined
 
