@@ -46,6 +46,15 @@ function maskEmail(email: string): string {
   return `${visible}***@${domain}`
 }
 
+// Escaneia uma string e substitui qualquer email-like substring pela versão
+// mascarada. Usado nos logs de campanha (text/detail vêm do backend com email
+// completo embutido, ex "Sent to BrandX" detail="jo***@brand.com").
+const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g
+function maskEmailsInText(s: string | null | undefined): string {
+  if (!s) return ""
+  return s.replace(EMAIL_RE, (m) => maskEmail(m))
+}
+
 function StatusBadge({ status }: { status: CampaignSummary["status"] }) {
   const cfg = {
     draft:     { label: "Draft",     cls: "bg-[#f0f2f6] text-[#64748b] border border-[#e6e8ec]", icon: <FileText size={10} /> },
@@ -1241,9 +1250,9 @@ function ActivityLogs({ campaign: c }: { campaign: CampaignDetail }) {
                   {c.icon}
                 </span>
                 <div className="flex-1 min-w-0 flex items-baseline gap-2 flex-wrap">
-                  <span className="text-xs font-semibold text-[#2f2b54]">{e.text}</span>
+                  <span className="text-xs font-semibold text-[#2f2b54]">{maskEmailsInText(e.text)}</span>
                   {e.detail && (
-                    <span className="text-[11px] text-[#64748b] truncate">{e.detail}</span>
+                    <span className="text-[11px] text-[#64748b] truncate">{maskEmailsInText(e.detail)}</span>
                   )}
                 </div>
                 <time className="text-[10px] text-[#98a2b3] tabular-nums shrink-0" dateTime={e.at.toISOString()}>

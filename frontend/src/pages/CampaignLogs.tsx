@@ -23,6 +23,22 @@ const KIND_CONFIG: Record<CampaignEventKind, { icon: React.ReactNode; color: str
 
 const KIND_LIST: CampaignEventKind[] = ["created", "launched", "paused", "resumed", "completed", "sent", "reply", "skipped", "swapped"]
 
+// Mascara qualquer email-like substring numa string. Eventos do backend trazem
+// emails completos embutidos no text/detail (ex: "Sent to BrandX"
+// detail="jo***@brand.com"); aqui escondemos pra UX consistente com o resto
+// da app (que sempre mascara contatos de brands).
+const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g
+function maskEmail(email: string): string {
+  if (!email.includes("@")) return "***"
+  const [local, domain] = email.split("@")
+  const visible = local.length > 2 ? local.slice(0, 2) : local.slice(0, 1)
+  return `${visible}***@${domain}`
+}
+function maskEmailsInText(s: string | null | undefined): string {
+  if (!s) return ""
+  return s.replace(EMAIL_RE, (m) => maskEmail(m))
+}
+
 function fmtLongDate(iso: string): string {
   const d = new Date(iso)
   return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" }) +
@@ -78,7 +94,10 @@ export default function CampaignLogs() {
       .filter((e) => {
         if (activeKinds.size > 0 && !activeKinds.has(e.kind)) return false
         if (!q) return true
-        const hay = `${e.text} ${e.detail || ""} ${KIND_CONFIG[e.kind]?.label || e.kind}`.toLowerCase()
+        // Hay inclui versão mascarada (= o que o user vê) E raw (pra ainda
+        // permitir busca por domínio completo se quiser)
+        const txt = `${e.text} ${e.detail || ""}`
+        const hay = `${txt} ${maskEmailsInText(txt)} ${KIND_CONFIG[e.kind]?.label || e.kind}`.toLowerCase()
         return hay.includes(q)
       })
       .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
@@ -273,13 +292,13 @@ export default function CampaignLogs() {
                             </span>
                             <div className="flex-1 min-w-0">
                               <div className="flex items-baseline gap-2 flex-wrap">
-                                <span className="text-sm font-semibold text-[#2f2b54]">{e.text}</span>
+                                <span className="text-sm font-semibold text-[#2f2b54]">{maskEmailsInText(e.text)}</span>
                                 <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${cfg.bg} ${cfg.color}`}>
                                   {cfg.label}
                                 </span>
                               </div>
                               {e.detail && (
-                                <div className="text-[11px] text-[#64748b] mt-0.5 truncate">{e.detail}</div>
+                                <div className="text-[11px] text-[#64748b] mt-0.5 truncate">{maskEmailsInText(e.detail)}</div>
                               )}
                             </div>
                             <time className="text-[10px] text-[#98a2b3] tabular-nums shrink-0 text-right" dateTime={e.at}>
