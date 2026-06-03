@@ -9,7 +9,7 @@ import Toast from "../components/Toast"
 
 type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
 
-type TemplateType = "initial" | "followup"
+type TemplateType = "initial" | "followup" | "opened_noreply"
 
 type Template = {
   id: string
@@ -129,6 +129,7 @@ export default function InfluencerTemplate() {
 
   const initialTemplates  = useMemo(() => allTemplates.filter((t) => (t.type || "initial") === "initial"), [allTemplates])
   const followupTemplates = useMemo(() => allTemplates.filter((t) => t.type === "followup"), [allTemplates])
+  const openedNoreplyTemplates = useMemo(() => allTemplates.filter((t) => t.type === "opened_noreply"), [allTemplates])
 
   const used = allTemplates.length
   const remaining = useMemo(() => Math.max(templateLimit - used, 0), [templateLimit, used])
@@ -185,23 +186,53 @@ export default function InfluencerTemplate() {
         setAiFormat( String(srv.format   ?? "") as AiFormat   | "")
         setAiEmoji(  String(srv.emoji    ?? "") as AiEmoji    | "")
       }
-      // Popula o editor com o gerado — user pode revisar/refinar antes de salvar
-      setEditing({
-        ...EMPTY_TEMPLATE,
-        name:  out.name,
-        title: out.subject,
-        body:  out.body,
-        type:  out.type,
-      })
       if (credits) setAiCredits(credits)
       setAiType(null)
       setAiPrompt("")
-      setToast({
-        type: "success",
-        message: credits?.cost
-          ? `Template generated (${credits.cost} credit${credits.cost > 1 ? "s" : ""} used) — review and save when ready.`
-          : "Template generated — review and save when ready.",
-      })
+
+      // Auto-save: persiste imediatamente pra não perder o template (e os créditos
+      // gastos) se o user fechar o modal sem clicar em Save. Depois abre o editor
+      // com a template já salva (tem id), pra ele revisar/refinar e re-salvar
+      // (vai atualizar a mesma entry, não duplicar).
+      try {
+        const userAfter = await saveTemplate({
+          name:  out.name,
+          title: out.subject,
+          body:  out.body,
+          type:  out.type,
+          attachments: [],
+        })
+        const savedTemplates: Template[] = Array.isArray(userAfter?.templates) ? userAfter.templates : []
+        // Acha a template recém-criada: última do array com mesmo nome+tipo (backend faz push no fim)
+        const saved = [...savedTemplates].reverse().find(
+          (t) => t.name === out.name && (t.type || "initial") === out.type,
+        ) || savedTemplates[savedTemplates.length - 1] || null
+        setRefreshKey((k) => k + 1)
+        setEditing(saved
+          ? { ...saved, attachments: saved.attachments || [] }
+          : { ...EMPTY_TEMPLATE, name: out.name, title: out.subject, body: out.body, type: out.type },
+        )
+        setToast({
+          type: "success",
+          message: credits?.cost
+            ? `Template generated & saved (${credits.cost} credit${credits.cost > 1 ? "s" : ""} used) — refine if needed.`
+            : "Template generated & saved — refine if needed.",
+        })
+      } catch (saveErr: any) {
+        // Falhou ao auto-salvar (ex: template_limit_reached entre o openAiPrompt e o generate).
+        // Cai pro fluxo antigo: abre o editor com o gerado mas sem persistir, e avisa.
+        setEditing({
+          ...EMPTY_TEMPLATE,
+          name:  out.name,
+          title: out.subject,
+          body:  out.body,
+          type:  out.type,
+        })
+        setToast({
+          type: "error",
+          message: saveErr?.message || "Generated, but couldn't auto-save — please click Save manually.",
+        })
+      }
     } catch (e: any) {
       if (e?.code === "ai_credits_exhausted") {
         if (e.credits) setAiCredits(e.credits as AiCreditsStatus)
@@ -309,7 +340,7 @@ export default function InfluencerTemplate() {
   }
 
   return (
-    <main className="flex flex-col w-full h-full overflow-y-auto px-4 lg:px-10">
+    <main className="flex flex-col w-full h-full overflow-y-auto px-4 lg:px-10 pb-10">
       {/* Header */}
       <div className="mt-10 flex items-start justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
@@ -362,7 +393,7 @@ export default function InfluencerTemplate() {
         emptyHint="Create your first outreach template to speed up sending."
       />
 
-      {/* ===== Follow-up templates (sempre abaixo) ===== */}
+      {/* ===== Follow-up templates ===== */}
       <TemplateSection
         title="Follow-ups"
         subtitle="Sent on the same thread as the initial email — no subject."
@@ -372,6 +403,28 @@ export default function InfluencerTemplate() {
         onCreateAi={() => openAiPrompt("followup")}
         onEdit={openEdit}
         emptyHint="Follow-up templates ping the brand again on the same thread. Pro plan auto-sends them based on a cadence you choose per send."
+        accent="pink"
+      />
+
+      {/* ===== Opened but no reply (condicional, requer open tracking) ===== */}
+      <TemplateSection
+        title="Opened but no reply"
+        subtitle={
+          <>
+            Targeted follow-up for contacts who OPENED your email but didn't reply — different
+            angle since they showed interest.
+            <br />
+            <span className="text-[#bf2d99] font-semibold">
+              ⓘ Other follow-ups cancelled once an open is detected
+            </span>
+          </>
+        }
+        templates={openedNoreplyTemplates}
+        canCreate={canCreate}
+        onCreateBlank={() => openNew("opened_noreply")}
+        onCreateAi={() => openAiPrompt("opened_noreply")}
+        onEdit={openEdit}
+        emptyHint="Sent only if the recipient opened a previous email but never replied. Acknowledges the open and tries a different hook."
         accent="pink"
       />
 
@@ -391,21 +444,27 @@ export default function InfluencerTemplate() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h2 className="text-base font-bold text-[#2f2b54] truncate">
-                      {editing.id ? `Edit "${editing.name || "untitled"}"` : `New ${editing.type === "followup" ? "follow-up" : "initial"} template`}
+                      {editing.id
+                        ? `Edit "${editing.name || "untitled"}"`
+                        : `New ${editing.type === "opened_noreply" ? "opened-no-reply" : editing.type === "followup" ? "follow-up" : "initial"} template`}
                     </h2>
                     <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 uppercase tracking-wider shrink-0 ${
-                      editing.type === "followup"
-                        ? "bg-pink-100 text-pink-700 border border-pink-200"
-                        : "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"
+                      editing.type === "initial"
+                        ? "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"
+                        : "bg-pink-100 text-pink-700 border border-pink-200"
                     }`}>
-                      {editing.type === "followup" ? "Follow-up" : "Initial"}
+                      {editing.type === "opened_noreply" ? "Opened but no reply"
+                        : editing.type === "followup" ? "Follow-up"
+                        : "Initial"}
                     </span>
                   </div>
                   <p className="text-xs text-[#64748b] mt-0.5">
                     {editing.type === "followup"
                       ? "Sent on the same thread as your initial email — no new subject."
+                      : editing.type === "opened_noreply"
+                      ? "Fires only if the recipient opened a previous email but hasn't replied. Same thread, no subject."
                       : "Click "}
-                    {editing.type !== "followup" && (
+                    {editing.type === "initial" && (
                       <>
                         <span className="font-bold text-[#5e51a8]">✨ Insert variable</span> in the editor toolbar to personalize with brand &amp; creator data.
                       </>
@@ -436,8 +495,8 @@ export default function InfluencerTemplate() {
                   />
                 </div>
 
-                {/* Subject só faz sentido pra initial; follow-up vai na mesma thread */}
-                {editing.type !== "followup" && (
+                {/* Subject só faz sentido pra initial; follow-up e opened_noreply vão na mesma thread */}
+                {editing.type === "initial" && (
                   <div>
                     <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
                       Email subject
@@ -868,7 +927,7 @@ function fmtSize(bytes: number): string {
 // ===== Template section — header + grid (com "New" card no fim) =====
 type TemplateSectionProps = {
   title: string
-  subtitle: string
+  subtitle: React.ReactNode
   templates: Template[]
   canCreate: boolean
   onCreateBlank: () => void

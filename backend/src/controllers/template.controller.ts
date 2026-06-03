@@ -32,7 +32,7 @@ type TemplatePayload = {
   name: string
   title: string
   body: string
-  type?: "initial" | "followup"
+  type?: "initial" | "followup" | "opened_noreply"
   attachments?: TemplateAttachmentPayload[]
 }
 
@@ -62,9 +62,12 @@ export async function upsertTemplate(req: Request, res: Response) {
     const userId = getUserId(req)
     const { id, name, title, body, type, attachments } = (req.body || {}) as Partial<TemplatePayload>
 
-    // Subject (title) é obrigatório só pra initial. Follow-ups vão na mesma
-    // thread do envio inicial — sem subject novo.
-    const tplType: "initial" | "followup" = type === "followup" ? "followup" : "initial"
+    // Subject (title) é obrigatório só pra initial. Follow-ups e opened_noreply
+    // vão na mesma thread do envio inicial — sem subject novo.
+    const tplType: "initial" | "followup" | "opened_noreply" =
+      type === "followup" ? "followup"
+      : type === "opened_noreply" ? "opened_noreply"
+      : "initial"
     if (!name || !body) {
       return res.status(400).json({ error: "name e body são obrigatórios" })
     }
@@ -156,7 +159,10 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     if (rawPrompt.length > 800) {
       return res.status(400).json({ error: "prompt_too_long", max: 800 })
     }
-    const type = rawType === "followup" ? "followup" : "initial"
+    const type: "initial" | "followup" | "opened_noreply" =
+      rawType === "followup" ? "followup"
+      : rawType === "opened_noreply" ? "opened_noreply"
+      : "initial"
 
     // Opcionais — só passam pro gerador se vierem com valor válido
     const tone     = TONE_VALUES.includes(body.tone)         ? body.tone     as TemplateTone     : undefined

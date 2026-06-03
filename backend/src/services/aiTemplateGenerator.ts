@@ -2,7 +2,7 @@
 // Usa GPT-4o-mini por custo/qualidade. Retorna { name, subject, body } parseados.
 // Falhas: lança Error com .code legível pro controller mapear pra HTTP.
 
-type TemplateType = "initial" | "followup"
+type TemplateType = "initial" | "followup" | "opened_noreply"
 
 export type TemplateTone =
   | "friendly" | "professional" | "playful" | "formal"
@@ -103,8 +103,8 @@ const SYSTEM_PROMPT = `You are an email-writing assistant for content creators
 
 Output a JSON object with EXACTLY these keys:
   - "name":    short label for the template (max 60 chars, no emoji)
-  - "subject": compelling subject line (max 100 chars); empty string when type=followup
-  - "body":    HTML email body, ~120–280 words for initial, ~60–130 for followup
+  - "subject": compelling subject line (max 100 chars); empty string when type=followup or type=opened_noreply
+  - "body":    HTML email body, ~120–280 words for initial, ~60–130 for followup/opened_noreply
 
 Body rules:
   - Use only <p>, <strong>, <em>, <br>, <ul>, <li> tags. No <html>/<head>/<body>.
@@ -115,6 +115,10 @@ Body rules:
     generic (e.g. "Thanks,") — the user adds their own name.
   - For type="followup": shorter, references the prior message ("Just bumping
     this in case it got lost"), no greeting elaboration.
+  - For type="opened_noreply": acknowledge the recipient OPENED the previous
+    email but hasn't replied. Use a different angle/hook than the original.
+    Acknowledge interest gently ("I noticed you might have seen my note...").
+    Keep it short and offer a clearer next step or different value proposition.
 
 Return ONLY the JSON object. No markdown fences. No commentary.`
 
@@ -233,7 +237,8 @@ export async function generateTemplate({
   }
 
   const name    = String(parsed.name    || "").trim().slice(0, 60)
-  const subject = type === "followup" ? "" : String(parsed.subject || "").trim().slice(0, 100)
+  // Subject só pra "initial" — follow-up e opened_noreply vão na mesma thread
+  const subject = type === "initial" ? String(parsed.subject || "").trim().slice(0, 100) : ""
   const body    = String(parsed.body    || "").trim()
 
   if (!name || !body || (type === "initial" && !subject)) {
