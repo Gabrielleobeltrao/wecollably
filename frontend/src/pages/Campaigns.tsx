@@ -364,9 +364,6 @@ function RunningCampaignDashboard({
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <div className="w-9 h-9 rounded-full gradient-brand text-white flex items-center justify-center shrink-0">
-                <Megaphone size={16} />
-              </div>
               <h2 className="text-xl font-bold text-[#2f2b54] truncate">{c.name}</h2>
               <StatusBadge status={c.status} />
             </div>
