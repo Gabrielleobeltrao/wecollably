@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Users, Mail, MoreHorizontal, Sparkles } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Users, Mail, MoreHorizontal, Sparkles, Megaphone } from "lucide-react"
 import Portal from "../Portal"
 import IconButton from "../IconButton"
 import { useSession } from "../../lib/authClient"
@@ -49,6 +49,12 @@ export default function Menu() {
     key: "inbox",
     path: "/inbox",
     icon: <Inbox {...ICON_PROPS} />,
+  }
+
+  const pageCampaigns = {
+    key: "campaigns",
+    path: "/campaigns",
+    icon: <Megaphone {...ICON_PROPS} />,
   }
 
   const pageProfile = {
@@ -113,7 +119,7 @@ export default function Menu() {
             <div className="flex flex-col w-full mt-[28px] gap-[4px]">
               {(role === "Creator" || role === "Adm") && (
                 <>
-                  {[pageHome, pageInbox, pageBrands, pageTemplate].map(page => (
+                  {[pageHome, pageInbox, pageBrands, pageTemplate, pageCampaigns].map(page => (
                     <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
                       <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
                       <div
@@ -198,6 +204,14 @@ export default function Menu() {
         render: (
           <Link to={pageTemplate.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
             <div className="[&_svg]:w-6 [&_svg]:h-6">{pageTemplate.icon}</div>
+          </Link>
+        ),
+      },
+      {
+        key: pageCampaigns.key,
+        render: (
+          <Link to={pageCampaigns.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
+            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageCampaigns.icon}</div>
           </Link>
         ),
       },

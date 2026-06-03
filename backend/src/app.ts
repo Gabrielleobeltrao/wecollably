@@ -16,6 +16,7 @@ import outreachRoutes from "./routes/outreach.routes.js"
 import inboxRoutes from "./routes/inbox.routes.js"
 import adminRoutes from "./routes/admin.routes.js"
 import socialRoutes from "./routes/social.routes.js"
+import campaignRoutes from "./routes/campaign.routes.js"
 
 const app = express()
 app.set("trust proxy", 1)
@@ -74,6 +75,7 @@ app.use(outreachRoutes)
 app.use(inboxRoutes)
 app.use(adminRoutes)
 app.use(socialRoutes)
+app.use(campaignRoutes)
 
 // 404
 app.use((_req: Request, res: Response) => res.status(404).json({ error: "Not found" }))

@@ -16,6 +16,11 @@ import AdmEmails from './pages/AdmEmails'
 import AdmAiLogs from './pages/AdmAiLogs'
 // import AdmSearchEmail from './pages/AdmSearchEmail'
 import Inbox from './pages/Inbox'
+import Campaigns from './pages/Campaigns'
+import CampaignNew from './pages/CampaignNew'
+import CampaignDetail from './pages/CampaignDetail'
+import CampaignLogs from './pages/CampaignLogs'
+import CampaignSchedulePage from './pages/CampaignSchedulePage'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import PrivacyPolicy from './pages/PrivacyPolicy'
@@ -108,6 +113,47 @@ function App() {
             element={
               <Layout>
                 <Inbox />
+              </Layout>
+            }
+          />
+
+          <Route
+            path="/campaigns"
+            element={
+              <Layout>
+                <Campaigns />
+              </Layout>
+            }
+          />
+          <Route
+            path="/campaigns/new"
+            element={
+              <Layout>
+                <CampaignNew />
+              </Layout>
+            }
+          />
+          <Route
+            path="/campaigns/logs"
+            element={
+              <Layout>
+                <CampaignLogs />
+              </Layout>
+            }
+          />
+          <Route
+            path="/campaigns/schedule"
+            element={
+              <Layout>
+                <CampaignSchedulePage />
+              </Layout>
+            }
+          />
+          <Route
+            path="/campaigns/:id"
+            element={
+              <Layout>
+                <CampaignDetail />
               </Layout>
             }
           />

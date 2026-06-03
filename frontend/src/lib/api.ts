@@ -102,7 +102,7 @@ export async function saveProfile(form: any) {
 }
 
 // ===== Templates =====
-export type TemplateType = "initial" | "followup"
+export type TemplateType = "initial" | "followup" | "opened_noreply"
 
 type TemplatePayload = {
   id?: string
@@ -224,6 +224,181 @@ export async function deleteTemplate(id: string) {
 
   localStorage.setItem("user", JSON.stringify(data.user))
   return data.user
+}
+
+// ===== Campaigns =====
+export type CampaignStatus = "draft" | "active" | "paused" | "completed" | "archived"
+
+export type CampaignSchedule = {
+  contactsPerWeek: number  // só envios INICIAIS — follow-ups NÃO contam aqui
+  startDate: string
+  sendDays: number[]       // 0=domingo, 6=sábado
+  sendHourStart: number    // 0-23 — janela de envio diária (anti-spam)
+  sendHourEnd:   number    // 1-24
+}
+
+export type CampaignFollowupConfig = {
+  enabled: boolean
+  delayDays: number
+  templateIds: string[]
+}
+
+// Follow-up CONDICIONAL pra contatos que ABRIRAM o email mas não responderam.
+// Diferente do follow-up regular (time-based) — só dispara se houve open
+// tracking detectando abertura sem reply subsequente.
+export type CampaignOpenedNoreplyConfig = {
+  enabled: boolean
+  templateId: string  // single template — não tem sequência
+  delayDays?: number  // gap entre open detectado e fire (default 2)
+}
+
+// Regra de "use template X em meses Y" — scheduler usa essa override em vez
+// do initialTemplateId default quando hoje cai num dos meses listados.
+export type CampaignTemplateRule = {
+  months: number[]    // 1-12 (Jan..Dec); vazio = qualquer mês
+  templateId: string
+  label?: string
+}
+
+// Re-engagement = lista de regras automáticas. Cada step dispara um novo email
+// (thread fresca, ângulo diferente) X dias após o ÚLTIMO contato anterior na
+// campanha, pra brands que não responderam. Vazio = sem re-engagement.
+export type CampaignReEngagementRule = {
+  waitDays: number          // 7-365
+  templateId: string
+  label?: string
+  onlyIfOpened?: boolean    // se true, só dispara pra brands que abriram algum email
+}
+
+export type CampaignQueueItem = {
+  brandId: string
+  emails?: string[]   // emails escolhidos pra essa brand (subset da emailList)
+  status: "pending" | "sent" | "replied" | "skipped" | "failed" | "completed"
+  sentAt?: string | null
+  conversationId?: string | null
+  skipReason?: string | null
+}
+
+export type CampaignStats = {
+  totalSent: number
+  totalReplied: number
+  totalOpened: number
+  lastSentAt?: string | null
+}
+
+export type CampaignSummary = {
+  _id: string
+  name: string
+  status: CampaignStatus
+  brandIds: string[]
+  schedule: CampaignSchedule
+  stats: CampaignStats
+  createdAt: string
+  updatedAt: string
+  launchedAt?: string | null
+}
+
+export type CampaignEventKind =
+  | "created" | "launched" | "paused" | "resumed" | "completed"
+  | "sent" | "reply" | "skipped"
+
+export type CampaignEvent = {
+  kind: CampaignEventKind
+  at: string  // ISO date
+  text: string
+  detail?: string | null
+}
+
+export type CampaignDetail = CampaignSummary & {
+  initialTemplateId: string
+  followup: CampaignFollowupConfig
+  openedNoreply?: CampaignOpenedNoreplyConfig
+  templateRules?: CampaignTemplateRule[]
+  reEngagementRules?: CampaignReEngagementRule[]
+  queue: CampaignQueueItem[]
+  stops: { onReplyCount: number | null; onSentAll: boolean }
+  pausedAt?: string | null
+  completedAt?: string | null
+  events?: CampaignEvent[]
+}
+
+export type CreateCampaignPayload = {
+  name: string
+  brandIds: string[]
+  // Per-brand subset de emails escolhidos. Se omitido pra uma brand, backend
+  // usa TODOS os emails dela como default.
+  brandEmails?: Record<string, string[]>
+  initialTemplateId: string
+  followup?: CampaignFollowupConfig
+  openedNoreply?: CampaignOpenedNoreplyConfig
+  templateRules?: CampaignTemplateRule[]
+  reEngagementRules?: CampaignReEngagementRule[]
+  schedule?: Partial<CampaignSchedule>
+  stops?: { onReplyCount?: number | null; onSentAll?: boolean }
+}
+
+export async function createCampaign(payload: CreateCampaignPayload): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to create campaign")
+  return data.campaign as CampaignDetail
+}
+
+export async function listCampaigns(): Promise<CampaignSummary[]> {
+  const res = await apiFetch(`${BASE_URL}/campaigns`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to list campaigns")
+  const data = await res.json()
+  return data.items as CampaignSummary[]
+}
+
+export async function getCampaign(id: string): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load campaign")
+  const data = await res.json()
+  return data.campaign as CampaignDetail
+}
+
+export async function updateCampaign(id: string, payload: Partial<CreateCampaignPayload> & { name?: string }): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update campaign")
+  return data.campaign as CampaignDetail
+}
+
+export async function deleteCampaign(id: string): Promise<{ deleted?: boolean; archived?: boolean }> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}`, { method: "DELETE" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to delete campaign")
+  return data
+}
+
+export async function launchCampaign(id: string): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/launch`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to launch campaign")
+  return data.campaign as CampaignDetail
+}
+
+export async function pauseCampaign(id: string): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/pause`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to pause campaign")
+  return data.campaign as CampaignDetail
+}
+
+export async function resumeCampaignAction(id: string): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/resume`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to resume campaign")
+  return data.campaign as CampaignDetail
 }
 
 // ===== Admin check =====
@@ -670,6 +845,18 @@ function qs(params: Record<string, any>) {
     }
   })
   return u.toString()
+}
+
+// GET /brands/tags — distinct tags com count, ordenado por contagem desc
+export type BrandTagCount = { id: string; amount: number }
+export async function listBrandTags(opts?: { q?: string; top?: number }): Promise<BrandTagCount[]> {
+  const u = new URLSearchParams()
+  if (opts?.q)   u.set("q", opts.q)
+  if (opts?.top) u.set("top", String(opts.top))
+  const res = await apiFetch(`${BASE_URL}/brands/tags?${u.toString()}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load tags")
+  const data = await res.json().catch(() => ({}))
+  return Array.isArray(data?.data) ? (data.data as BrandTagCount[]) : []
 }
 
 // GET /brands
