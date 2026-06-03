@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
-  ArrowRightLeft, X, Search,
+  ArrowRightLeft, X, Search, Check,
 } from "lucide-react"
 import Toast from "../components/Toast"
 import {
@@ -833,16 +833,6 @@ function SwapRepliedModal({
   // Quando muda brand selecionada, reseta o email
   useEffect(() => { setPickedEmail(null) }, [pickedBrandId])
 
-  const pickedBrand = brandOptions.find((b) => b._id === pickedBrandId) || null
-  const pickedBrandEmails = pickedBrand
-    ? (Array.isArray(pickedBrand.emailList)
-        ? pickedBrand.emailList
-            .map((e: any) => (typeof e === "string" ? e : e?.email || ""))
-            .map((s: string) => s.toLowerCase().trim())
-            .filter(Boolean)
-        : [])
-    : []
-
   async function doSwap() {
     if (!selected || !pickedBrandId || !pickedEmail) return
     setSwapping(true)
@@ -888,7 +878,7 @@ function SwapRepliedModal({
       className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
-      <div className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-3xl shadow-2xl max-w-5xl w-full max-h-[88vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-[#f0f2f6]">
           <div>
@@ -906,8 +896,8 @@ function SwapRepliedModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#f0f2f6]">
-          {/* LEFT: replied list */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[260px,1fr] divide-y md:divide-y-0 md:divide-x divide-[#f0f2f6]">
+          {/* LEFT: replied list (estreita) */}
           <div className="flex flex-col min-h-0 overflow-hidden">
             <div className="px-4 py-2 bg-[#fdf2fa] border-b border-[#fbd0e8] text-[10px] font-bold text-[#bf2d99] uppercase tracking-wider">
               Replied ({replied.length})
@@ -920,7 +910,11 @@ function SwapRepliedModal({
                     <button
                       type="button"
                       onClick={() => setSelectedRepliedIdx(i)}
-                      className={`w-full text-left px-4 py-3 transition ${isActive ? "bg-[#fdf2fa]" : "hover:bg-[#fafbfc]"}`}
+                      className={`w-full text-left px-4 py-3 transition border-l-2 ${
+                        isActive
+                          ? "bg-[#fdf2fa] border-[#bf2d99]"
+                          : "border-transparent hover:bg-[#fafbfc]"
+                      }`}
                     >
                       <div className="text-xs font-semibold text-[#2f2b54] truncate">{maskEmail(r.email)}</div>
                       <div className="text-[10px] text-[#98a2b3] mt-0.5 flex items-center gap-1.5">
@@ -934,82 +928,52 @@ function SwapRepliedModal({
             </ul>
           </div>
 
-          {/* RIGHT: replacement picker */}
-          <div className="flex flex-col min-h-0 overflow-hidden">
-            <div className="px-4 py-2 bg-[#f7f3ff] border-b border-[#e9e3ff] text-[10px] font-bold text-[#5e51a8] uppercase tracking-wider">
-              Pick a replacement
-            </div>
-
-            <div className="px-4 py-3 shrink-0">
+          {/* RIGHT: replacement picker — grid de cards estilo "Pick brands" */}
+          <div className="flex flex-col min-h-0 overflow-hidden bg-[#fafbfc]">
+            <div className="shrink-0 px-5 pt-4 pb-3 bg-white border-b border-[#f0f2f6]">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <div className="text-[10px] font-bold text-[#5e51a8] uppercase tracking-wider">
+                  Pick a replacement
+                </div>
+                {selected && (
+                  <div className="text-[11px] text-[#64748b] inline-flex items-center gap-1.5">
+                    <span>Replacing:</span>
+                    <span className="font-bold text-[#bf2d99]">{maskEmail(selected.email)}</span>
+                  </div>
+                )}
+              </div>
               <div className="relative">
-                <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
                 <input
                   type="text"
                   value={brandQuery}
                   onChange={(e) => setBrandQuery(e.target.value)}
                   placeholder="Search brands…"
-                  className="w-full pl-7 pr-2 py-1.5 text-xs border border-[#e6e8ec] rounded-lg focus:outline-none focus:border-[#5e51a8] bg-white"
+                  className="w-full pl-9 pr-3 py-2 text-sm border border-[#e6e8ec] rounded-xl focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#e9e3ff] bg-white transition"
                 />
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3">
               {loading ? (
-                <p className="text-xs text-[#98a2b3] text-center py-4">Loading brands…</p>
+                <p className="text-xs text-[#98a2b3] text-center py-8">Loading brands…</p>
               ) : brandOptions.length === 0 ? (
-                <p className="text-xs text-[#98a2b3] italic text-center py-4">No brands match.</p>
+                <p className="text-xs text-[#98a2b3] italic text-center py-8">No brands match your search.</p>
               ) : (
-                <ul className="divide-y divide-[#f0f2f6]">
-                  {brandOptions.map((b) => {
-                    const isPicked = b._id === pickedBrandId
-                    const inCampaign = currentBrandIds.has(b._id)
-                    return (
-                      <li key={b._id}>
-                        <button
-                          type="button"
-                          onClick={() => setPickedBrandId(b._id)}
-                          className={`w-full text-left px-4 py-2 flex items-center gap-2 ${isPicked ? "bg-[#f7f3ff]" : "hover:bg-[#fafbfc]"}`}
-                        >
-                          <div className={`w-6 h-6 rounded-full bg-gradient-to-br ${gradientFromString(b.name)} text-white text-[9px] font-bold flex items-center justify-center shrink-0`}>
-                            {initialOf(b.name)}
-                          </div>
-                          <span className="text-xs font-semibold text-[#2f2b54] truncate flex-1">{b.name}</span>
-                          {inCampaign && (
-                            <span className="text-[9px] font-bold text-[#5e51a8] bg-[#f7f3ff] border border-[#e9e3ff] rounded px-1 py-0.5">In campaign</span>
-                          )}
-                        </button>
-                        {isPicked && (
-                          <div className="px-4 pb-3 pt-1 bg-[#f7f3ff]/50 flex flex-wrap gap-1.5">
-                            {pickedBrandEmails.length === 0 ? (
-                              <span className="text-[10px] text-[#98a2b3] italic">No emails available on this brand</span>
-                            ) : pickedBrandEmails.map((em) => {
-                              const alreadyInQueue = emailsInQueue.has(`${b._id}|${em}`)
-                              const isThisPicked = em === pickedEmail
-                              return (
-                                <button
-                                  key={em}
-                                  type="button"
-                                  disabled={alreadyInQueue}
-                                  onClick={() => setPickedEmail(em)}
-                                  className={`text-[10px] font-medium border rounded-md px-1.5 py-0.5 transition ${
-                                    alreadyInQueue
-                                      ? "text-[#cbd5e1] bg-[#f0f2f6] border-[#e6e8ec] cursor-not-allowed line-through"
-                                      : isThisPicked
-                                        ? "text-white bg-[#5e51a8] border-[#5e51a8]"
-                                        : "text-[#5e51a8] bg-white border-[#e9e3ff] hover:bg-[#f7f3ff]"
-                                  }`}
-                                  title={alreadyInQueue ? "Already in queue" : "Pick this email"}
-                                >
-                                  {maskEmail(em)}
-                                </button>
-                              )
-                            })}
-                          </div>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {brandOptions.map((b) => (
+                    <SwapBrandCard
+                      key={b._id}
+                      brand={b}
+                      isPicked={b._id === pickedBrandId}
+                      inCampaign={currentBrandIds.has(b._id)}
+                      emailsInQueue={emailsInQueue}
+                      pickedEmail={b._id === pickedBrandId ? pickedEmail : null}
+                      onPickBrand={() => setPickedBrandId(b._id === pickedBrandId ? null : b._id)}
+                      onPickEmail={(em) => { setPickedBrandId(b._id); setPickedEmail(em) }}
+                    />
+                  ))}
+                </div>
               )}
             </div>
           </div>
@@ -1600,6 +1564,132 @@ function InfoCard({
         {action && <div className="shrink-0">{action}</div>}
       </div>
       {children}
+    </div>
+  )
+}
+
+// ============================================================
+// SwapBrandCard — card visual rico (estilo "Pick brands" do CampaignNew)
+// usado dentro do SwapRepliedModal. Mostra avatar + nome + tags + email
+// count + grid de emails pickable inline quando a brand está selecionada.
+// ============================================================
+function SwapBrandCard({
+  brand: b, isPicked, inCampaign, emailsInQueue,
+  pickedEmail, onPickBrand, onPickEmail,
+}: {
+  brand: Brand
+  isPicked: boolean
+  inCampaign: boolean
+  emailsInQueue: Set<string>
+  pickedEmail: string | null
+  onPickBrand: () => void
+  onPickEmail: (email: string) => void
+}) {
+  const allEmails = useMemo(() => {
+    if (!Array.isArray(b.emailList)) return [] as string[]
+    return b.emailList
+      .map((e: any) => (typeof e === "string" ? e : e?.email || ""))
+      .map((s: string) => s.toLowerCase().trim())
+      .filter(Boolean)
+  }, [b.emailList])
+  const totalEmails = allEmails.length
+  const tags = (b.tags || []).filter(Boolean).slice(0, 2)
+  const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
+
+  return (
+    <div className={`rounded-2xl border-2 transition overflow-hidden ${
+      isPicked
+        ? "border-[#5e51a8] bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] shadow-sm"
+        : "border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-sm"
+    }`}>
+      <button
+        type="button"
+        onClick={onPickBrand}
+        className="w-full text-left flex items-start gap-3 p-3 relative"
+      >
+        {isPicked && (
+          <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#5e51a8] text-white flex items-center justify-center shadow-sm">
+            <Check size={11} strokeWidth={3} />
+          </div>
+        )}
+
+        <div className={`w-11 h-11 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+          imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
+        }`}>
+          {imgUrl ? (
+            <img src={imgUrl} alt={b.name} className="w-full h-full object-cover" loading="lazy" />
+          ) : (
+            <span className="text-white text-sm font-bold">{initialOf(b.name)}</span>
+          )}
+        </div>
+
+        <div className="flex-1 min-w-0 pr-4">
+          <div className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</div>
+          {tags.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {tags.map((t) => (
+                <span
+                  key={t}
+                  className={`text-[9px] font-bold rounded-full px-1.5 py-0.5 uppercase tracking-wider ${
+                    isPicked ? "bg-white/70 text-[#5e51a8] border border-[#e9e3ff]" : "bg-[#f0f2f6] text-[#64748b]"
+                  }`}
+                >
+                  {t}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="mt-1.5 flex items-center gap-2 text-[11px]">
+            <Mail size={10} className="text-[#98a2b3] shrink-0" />
+            <span className={`tabular-nums font-semibold ${isPicked ? "text-[#5e51a8]" : "text-[#64748b]"}`}>
+              {totalEmails} email{totalEmails === 1 ? "" : "s"}
+            </span>
+            {inCampaign && (
+              <span className="text-[9px] font-bold text-[#5e51a8] bg-[#f7f3ff] border border-[#e9e3ff] rounded px-1 py-0.5">
+                In campaign
+              </span>
+            )}
+          </div>
+        </div>
+      </button>
+
+      {/* Email picker inline — só quando a brand está selecionada */}
+      {isPicked && (
+        <div className="px-3 pb-3 pt-1 border-t border-[#e9e3ff] bg-white/60">
+          <div className="text-[9px] font-bold text-[#5e51a8] uppercase tracking-wider mb-1.5">
+            Pick email
+          </div>
+          {allEmails.length === 0 ? (
+            <span className="text-[10px] text-[#98a2b3] italic">No emails available on this brand</span>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {allEmails.map((em) => {
+                const alreadyInQueue = emailsInQueue.has(`${b._id}|${em}`)
+                const isThis = em === pickedEmail
+                return (
+                  <button
+                    key={em}
+                    type="button"
+                    disabled={alreadyInQueue}
+                    onClick={(e) => { e.stopPropagation(); onPickEmail(em) }}
+                    className={`text-[10px] font-medium border rounded-md px-2 py-1 transition inline-flex items-center gap-1 ${
+                      alreadyInQueue
+                        ? "text-[#cbd5e1] bg-[#f0f2f6] border-[#e6e8ec] cursor-not-allowed line-through"
+                        : isThis
+                          ? "text-white bg-[#5e51a8] border-[#5e51a8] shadow-sm"
+                          : "text-[#5e51a8] bg-white border-[#e9e3ff] hover:bg-[#f7f3ff] hover:border-[#5e51a8]"
+                    }`}
+                    title={alreadyInQueue ? "Already in queue" : "Pick this email"}
+                  >
+                    {isThis && <Check size={9} strokeWidth={3} />}
+                    {maskEmail(em)}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
