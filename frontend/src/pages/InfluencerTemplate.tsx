@@ -813,8 +813,7 @@ export default function InfluencerTemplate() {
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
-        reason={`You've reached your ${plan} plan template limit.`}
-        ctaLabel={plan === "free" ? "Upgrade to Pro" : "Increase limit"}
+        reason={`You've reached your ${plan} plan template limit. Pick a higher tier to get more.`}
       />
       <Toast
         open={!!toast}

@@ -1217,23 +1217,25 @@ export async function fetchManualCooldown(emails: string[]): Promise<ManualCoold
 
 // ===== Billing (Stripe) =====
 
-// Iniciar checkout Pro
-export async function createProCheckoutSession() {
+/** Inicia checkout do Stripe pra qualquer tier pago. Redireciona pra Stripe. */
+export async function createCheckoutSession(plan: "starter" | "pro" | "pro_plus") {
   const token = localStorage.getItem("accessToken") || undefined
-
   const res = await apiFetch(`${BASE_URL}/billing/checkout`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ plan: "pro" }),
+    body: JSON.stringify({ plan }),
   })
-
   const data = await res.json().catch(() => ({}))
   if (!res.ok || !data?.url) {
     throw new Error(data?.error || "Failed to create checkout session")
   }
-
   sessionStorage.setItem("awaitStripeReturn", "1")
   window.location.href = data.url
+}
+
+/** @deprecated — usar createCheckoutSession("pro"). Mantido pra compat. */
+export async function createProCheckoutSession() {
+  return createCheckoutSession("pro")
 }
 
 // Abrir portal do cliente (gerenciar cartão/cancelar/reativar)

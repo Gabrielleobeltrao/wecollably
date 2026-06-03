@@ -1,8 +1,10 @@
-import { useState } from "react"
-import { Crown } from "lucide-react"
-import { createProCheckoutSession, type PlanName } from "../lib/api"
+import { useEffect, useState } from "react"
+import { Crown, Check, Sparkles, ArrowRight, X } from "lucide-react"
+import { createCheckoutSession, planLabel, type PlanName } from "../lib/api"
 import Portal from "./Portal"
 import Toast from "./Toast"
+
+type PaidTier = "starter" | "pro" | "pro_plus"
 
 type Props = {
   open: boolean
@@ -13,95 +15,205 @@ type Props = {
     emailsPerMonthLimit?: number
     templates?: string
   }
+  /** Subtítulo opcional (ex.: "PRO contacts are locked on your plan"). */
   reason?: string
-  ctaLabel?: string
+  /** Plano sugerido inicialmente (default: "pro"). */
+  defaultPlan?: PaidTier
 }
 
+// Catálogo dos tiers pagos — bate com PLAN_LIMITS no backend.
+const TIERS: Array<{
+  key: PaidTier
+  label: string
+  price: string
+  tagline: string
+  highlight: boolean
+  features: string[]
+}> = [
+  {
+    key: "starter",
+    label: "Starter",
+    price: "$9.99",
+    tagline: "Step up with PRO contacts.",
+    highlight: false,
+    features: [
+      "100 contacts / month",
+      "50 AI credits",
+      "5 templates",
+      "PRO contacts unlocked",
+    ],
+  },
+  {
+    key: "pro",
+    label: "Pro",
+    price: "$19.99",
+    tagline: "Auto follow-ups & campaigns.",
+    highlight: true,
+    features: [
+      "300 contacts / month",
+      "100 AI credits",
+      "10 templates",
+      "PRO contacts + multi-send",
+      "Automated follow-ups",
+      "Campaigns",
+    ],
+  },
+  {
+    key: "pro_plus",
+    label: "Pro+",
+    price: "$49.99",
+    tagline: "For agencies & power creators.",
+    highlight: false,
+    features: [
+      "1,000 contacts / month",
+      "300 AI credits",
+      "25 templates",
+      "Everything in Pro",
+      "Priority support",
+    ],
+  },
+]
+
 export default function UpgradePlan({
-  open,
-  onClose,
-  user,
-  reason = "Unlock more power with Pro.",
-  ctaLabel = "Upgrade to Pro",
+  open, onClose, user, reason, defaultPlan = "pro",
 }: Props) {
+  const [picked, setPicked] = useState<PaidTier>(defaultPlan)
   const [loading, setLoading] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
+
+  // Reset pick quando abre (e respeita defaultPlan se mudou)
+  useEffect(() => {
+    if (open) setPicked(defaultPlan)
+  }, [open, defaultPlan])
+
   if (!open) return null
 
-  const month = user?.monthEmailsSent ?? 0
+  // Esconde o tier atual do usuário (não faz sentido "upgradar" pro mesmo).
+  // Mostra todos os outros pagos.
+  const currentPlan = user?.plan || "free"
+  const visibleTiers = TIERS.filter((t) => t.key !== currentPlan)
 
-
-  async function handleUpgrade() {
+  async function handleCheckout() {
     try {
       setLoading(true)
-      await createProCheckoutSession()
-      // redireciona para a Stripe dentro da função
+      await createCheckoutSession(picked)
+      // Redirect acontece dentro da função (window.location)
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Failed to start checkout" })
       setLoading(false)
     }
   }
 
+  const pickedTier = TIERS.find((t) => t.key === picked) || TIERS[1]
+
   return (
     <Portal>
       <div
-        className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/50 p-4"
+        className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
         onClick={onClose}
       >
         <div
-          className="w-full max-w-md rounded-2xl bg-white shadow-xl"
+          className="w-full max-w-4xl rounded-3xl bg-white shadow-2xl overflow-hidden"
           role="dialog"
           aria-modal="true"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="p-6">
-            <h2 className="text-lg font-semibold">Go <span className="font-bold rounded-lg text-white gradient-brand px-2 py-1">Pro</span> to Keep Growing</h2>
-            <p className="mt-2 text-sm text-gray-600">{reason}</p>
-
-            <div className="mt-4 grid gap-3 rounded-xl bg-gray-50 p-4 text-sm">
-              {typeof user?.emailsPerMonthLimit === "number" && (
-                <div className="flex items-center justify-between">
-                  <span>Monthly contacts</span>
-                  <span className="font-medium">
-                    {month}/300
-                  </span>
-                </div>
-              )}
-              <ul className="mt-2 list-disc pl-5 text-gray-700">
-                <li>Reach up to 300 contacts/month</li>
-                <li>1,000 AI credits/month for template generation</li>
-                <li>Create up to 10 templates</li>
-                <li>Unlock contacts with the <span className="font-bold rounded-lg text-white gradient-brand px-2 py-1">PRO</span> tag — direct PR &amp; marketing leads</li>
-                <li>Fully automated follow-ups</li>
-                <li className="text-xs text-gray-500 list-none mt-1">
-                  Quotas renew on your billing date — pay once, get exactly one full cycle.
-                </li>
-              </ul>
-              <div className="mt-4 border-t border-gray-200 pt-3 text-center">
-                <span className="text-[#2f2b54] font-bold text-sm">
-                  Upgrade for only $19.99/month
-                </span>
-              </div>
+          {/* Header */}
+          <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#f0f2f6]">
+            <div>
+              <h2 className="text-lg font-bold text-[#2f2b54] flex items-center gap-2">
+                <Crown size={18} className="text-[#bf2d99]" /> Pick your plan
+              </h2>
+              <p className="mt-1 text-xs text-[#64748b]">
+                {reason || `You're currently on ${planLabel(currentPlan)}. Upgrade unlocks more contacts, templates, and features.`}
+              </p>
             </div>
+            <button onClick={onClose} className="text-[#98a2b3] hover:text-[#2f2b54] shrink-0">
+              <X size={18} />
+            </button>
+          </div>
 
-            <div className="mt-6 flex gap-3">
+          {/* Cards grid */}
+          <div className={`grid gap-4 p-6 ${visibleTiers.length === 1 ? "" : visibleTiers.length === 2 ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
+            {visibleTiers.map((t) => {
+              const isPicked = t.key === picked
+              const isHighlight = t.highlight
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setPicked(t.key)}
+                  className={`relative text-left rounded-2xl border-2 p-4 transition flex flex-col ${
+                    isPicked
+                      ? "border-[#5e51a8] bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] shadow-lg shadow-fuchsia-500/10"
+                      : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/40 hover:shadow-md"
+                  }`}
+                >
+                  {isPicked && (
+                    <div className="absolute top-3 right-3 w-6 h-6 rounded-full bg-[#5e51a8] text-white flex items-center justify-center shadow-sm">
+                      <Check size={12} strokeWidth={3} />
+                    </div>
+                  )}
+                  {isHighlight && !isPicked && (
+                    <div className="absolute -top-2 left-1/2 -translate-x-1/2 text-[9px] font-bold rounded-full px-2 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-[#2f2b54] inline-flex items-center gap-1 uppercase tracking-wider shadow-sm whitespace-nowrap">
+                      <Crown size={9} /> Most popular
+                    </div>
+                  )}
+
+                  <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">{t.label}</div>
+                  <div className="mt-1 flex items-baseline gap-1">
+                    <span className="text-2xl font-bold text-[#2f2b54]">{t.price}</span>
+                    <span className="text-[10px] font-semibold text-[#98a2b3]">/ month</span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#64748b]">{t.tagline}</p>
+
+                  <ul className="mt-3 flex flex-col gap-1.5 text-[11px]">
+                    {t.features.map((f, i) => (
+                      <li key={i} className="flex items-start gap-1.5">
+                        <span className={`h-3.5 w-3.5 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                          isPicked
+                            ? "bg-[#5e51a8] text-white"
+                            : "bg-emerald-100 text-emerald-700"
+                        }`}>
+                          <Check size={9} strokeWidth={3} />
+                        </span>
+                        <span className="text-[#2f2b54]">{f}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Footer com CTA */}
+          <div className="border-t border-[#f0f2f6] px-6 py-4 flex items-center justify-between gap-3 bg-[#fafbfc]">
+            <div className="text-[11px] text-[#64748b]">
+              <span>Going with</span>{" "}
+              <strong className="text-[#2f2b54]">{pickedTier.label}</strong>{" "}
+              <span className="text-[#98a2b3]">· {pickedTier.price}/month · cancel anytime</span>
+            </div>
+            <div className="flex gap-2">
               <button
                 onClick={onClose}
-                className="flex-1 rounded-xl border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-100"
+                className="text-xs font-bold text-[#64748b] hover:text-[#2f2b54] px-3 py-2"
               >
                 Maybe later
               </button>
               <button
-                onClick={handleUpgrade}
+                onClick={handleCheckout}
                 disabled={loading}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-4 py-2.5 font-bold text-white hover:opacity-90 disabled:opacity-60 shadow-sm"
+                className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60 shadow-sm transition"
               >
-                <Crown size={14} /> {loading ? "Redirecting..." : ctaLabel}
+                {pickedTier.key === "pro_plus" ? <Sparkles size={14} /> : <Crown size={14} />}
+                {loading ? "Redirecting…" : `Upgrade to ${pickedTier.label}`}
+                {!loading && <ArrowRight size={14} />}
               </button>
             </div>
           </div>
         </div>
       </div>
+
       <Toast
         open={!!toast}
         type={toast?.type}

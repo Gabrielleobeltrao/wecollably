@@ -840,8 +840,7 @@ export default function InfluencerProfile() {
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
-        reason="You need the Pro plan to use this feature. Upgrade to continue."
-        ctaLabel="Upgrade to Pro"
+        reason="Upgrade to unlock more contacts, templates and features."
       />
 
       <Toast

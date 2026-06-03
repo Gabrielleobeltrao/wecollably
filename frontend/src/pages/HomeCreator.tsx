@@ -629,7 +629,6 @@ export default function Home() {
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
-        ctaLabel="Upgrade to Pro"
       />
     </div>
   )

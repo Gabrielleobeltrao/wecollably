@@ -822,8 +822,8 @@ export default function BrandPopup({
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
-        reason="This contact is only available on the Pro plan. Upgrade to unlock access and send emails to Pro contacts."
-        ctaLabel="Upgrade to Pro"
+        reason="This contact is locked on your current plan. Upgrade to unlock PRO contacts."
+        defaultPlan="starter"
       />
     </section>
     <Toast
