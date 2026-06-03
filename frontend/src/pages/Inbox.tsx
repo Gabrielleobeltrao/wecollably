@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import {
   listConversations,
@@ -16,6 +16,8 @@ import {
   deleteConversationForever,
   fetchManualCooldown,
   toPublicUrl,
+  listCampaigns,
+  getCampaign,
   type ConversationListItem,
   type ConversationDetail,
   type ThreadMessage,
@@ -25,7 +27,7 @@ import CountdownPill from "../components/CountdownPill"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 
 type Tab = "open" | "archived" | "trash"
-type FilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup"
+type FilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup" | "campaign"
 
 type Bucket = "replied" | "opened" | "awaiting" | "followup" | "cold"
 const BUCKET_LABEL: Record<Bucket, string> = {
@@ -70,6 +72,27 @@ function formatRelative(iso: string): string {
   return new Date(iso).toLocaleDateString()
 }
 
+// Pra mensagens dentro da thread: data legível + hora exata.
+// Ex: "Today · 14:30", "Yesterday · 09:15", "Jun 1 · 17:42"
+function formatMessageStamp(iso: string): string {
+  const d = new Date(iso)
+  const today = new Date()
+  const isSameDay = d.toDateString() === today.toDateString()
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  const isYesterday = d.toDateString() === yesterday.toDateString()
+  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+  if (isSameDay) return `Today · ${time}`
+  if (isYesterday) return `Yesterday · ${time}`
+  // Mesmo ano: omite o ano. Ano diferente: inclui ("Jun 1, 2025 · 17:42")
+  const sameYear = d.getFullYear() === today.getFullYear()
+  const dateStr = d.toLocaleDateString(undefined, {
+    day: "numeric", month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+  })
+  return `${dateStr} · ${time}`
+}
+
 // "in 5d", "in 3h", "now"
 function formatRelativeFuture(iso: string): string {
   const diffMs = new Date(iso).getTime() - Date.now()
@@ -109,13 +132,44 @@ function fmtSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
+// Chip padronizado pra status badges no inbox (Campaign / Reply / Opened /
+// Follow-up). Mesma altura, padding, font, formato — só a cor + ícone + texto
+// mudam. Acessível via title pra tooltip de detalhes.
+type ChipColor = "lavender" | "pink" | "emerald" | "gray" | "red"
+function StatusChip({
+  icon, text, color, title,
+}: {
+  icon: React.ReactNode
+  text: string
+  color: ChipColor
+  title?: string
+}) {
+  const palette: Record<ChipColor, string> = {
+    lavender: "text-[#5e51a8] bg-[#f0eaff] border-[#e9e3ff]",
+    pink:     "text-[#bf2d99] bg-[#fff1f8] border-pink-100",
+    emerald:  "text-emerald-700 bg-emerald-50 border-emerald-200",
+    gray:     "text-[#6f6aa1] bg-[#f0f2f6] border-[#e6e8ec]",
+    red:      "text-red-600 bg-red-50 border-red-200",
+  }
+  return (
+    <span
+      title={title}
+      className={`h-5 px-2 rounded-full border text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 ${palette[color]}`}
+    >
+      {icon}
+      {text}
+    </span>
+  )
+}
+
 function ConversationRow({
-  it, active, onClick, bucket,
+  it, active, onClick, bucket, fromCampaign,
 }: {
   it: ConversationListItem
   active: boolean
   onClick: () => void
   bucket: Bucket
+  fromCampaign?: boolean
 }) {
   return (
     <button
@@ -168,28 +222,49 @@ function ConversationRow({
             {it.lastDirection === "outbound" ? "You: " : ""}
             {it.lastPreview || ""}
           </div>
-          {/* Tag chips: brand replied / opened / FU progress / trash countdown */}
-          <div className="flex items-center gap-1.5 mt-1">
+          {/* Status chips — padronizados via StatusChip pra consistência visual.
+              Ordem: Campaign (origem) → Reply (estado) → Opened (engagement) →
+              Follow-up (cronograma) → Deleting (alerta). */}
+          <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+            {fromCampaign && (
+              <StatusChip
+                icon={<Megaphone size={10} />}
+                text="Campaign"
+                color="lavender"
+                title="Sent as part of your campaign"
+              />
+            )}
             {bucket === "replied" && (
-              <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-gradient-to-br from-pink-50 to-violet-50 border border-pink-100 text-[#bf2d99] uppercase tracking-wider">Reply</span>
+              <StatusChip
+                icon={<InboxIcon size={10} />}
+                text="Reply"
+                color="pink"
+                title="Brand replied to your email"
+              />
             )}
             {bucket === "opened" && it.lastOutboundOpenedAt && (
-              <span
-                className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0eaff] border border-[#e9e3ff] text-[#5e51a8] uppercase tracking-wider inline-flex items-center gap-1"
+              <StatusChip
+                icon={<Eye size={10} />}
+                text="Opened"
+                color="emerald"
                 title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}${it.lastOutboundOpenCount > 1 ? ` · ${it.lastOutboundOpenCount}x` : ""}`}
-              >
-                <Eye size={9} /> Opened
-              </span>
+              />
             )}
             {it.followupMax > 0 && it.nextFollowupAt && (
-              <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#6f6aa1] uppercase tracking-wider inline-flex items-center gap-1">
-                <Repeat size={9} /> FU {it.followupIndex + 1}/{it.followupMax}
-              </span>
+              <StatusChip
+                icon={<Repeat size={10} />}
+                text={`FU ${it.followupIndex + 1}/${it.followupMax}`}
+                color="gray"
+                title="Follow-up scheduled"
+              />
             )}
             {it.deletedAt && (
-              <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-red-50 text-red-600 uppercase tracking-wider inline-flex items-center gap-1">
-                <Trash2 size={9} /> Deletes in {daysUntilPurge(it.deletedAt)}d
-              </span>
+              <StatusChip
+                icon={<Trash2 size={10} />}
+                text={`Deletes in ${daysUntilPurge(it.deletedAt)}d`}
+                color="red"
+                title="Auto-delete scheduled"
+              />
             )}
           </div>
         </div>
@@ -286,6 +361,54 @@ export default function Inbox() {
       toAdd.push({ name: f.name, size: f.size, type: f.type || "application/octet-stream", content: b64 })
     }
     if (toAdd.length > 0) setAttachments(prev => [...prev, ...toAdd])
+  }
+
+  // Conversas que pertencem à campanha ativa — usado pra mostrar selo
+  // "Campaign" na lista + filtrar. Match feito por (brandId + email) já que
+  // o scheduler ainda não popula queue.conversationId (quando popular, basta
+  // adicionar o id direto no set). Aqui matchamos qualquer conversa cujo
+  // brandId + email coincida com algum item do queue da campanha — assim o
+  // user já visualiza como vai ficar mesmo sem scheduler real rodando.
+  const [campaignConvIds, setCampaignConvIds] = useState<Set<string>>(new Set())
+  const [campaignTargets, setCampaignTargets] = useState<Set<string>>(new Set())
+  function makeTargetKey(brandId: string | null | undefined, email: string | null | undefined): string {
+    return `${brandId || ""}|${(email || "").toLowerCase()}`
+  }
+  useEffect(() => {
+    let alive = true
+    listCampaigns()
+      .then(async (items) => {
+        if (!alive) return
+        const order: Record<string, number> = {
+          active: 0, paused: 1, draft: 2, completed: 3, archived: 4,
+        }
+        const sorted = [...items].sort((a, b) => (order[a.status] ?? 99) - (order[b.status] ?? 99))
+        const top = sorted[0]
+        if (!top) return
+        try {
+          const detail = await getCampaign(top._id)
+          if (!alive) return
+          const ids = new Set<string>()
+          const targets = new Set<string>()
+          for (const q of detail.queue || []) {
+            if (q.conversationId) ids.add(String(q.conversationId))
+            for (const em of q.emails || []) {
+              targets.add(makeTargetKey(String(q.brandId), em))
+            }
+          }
+          setCampaignConvIds(ids)
+          setCampaignTargets(targets)
+        } catch { /* silencioso */ }
+      })
+      .catch(() => { /* idem */ })
+    return () => { alive = false }
+  }, [])
+
+  // Helper: decide se uma conversa pertence à campanha (id direto OU
+  // target match por brandId + email).
+  function isFromCampaign(it: ConversationListItem): boolean {
+    if (campaignConvIds.has(it.id)) return true
+    return campaignTargets.has(makeTargetKey(it.brandId, it.brandEmail))
   }
 
   // Fetch list
@@ -386,9 +509,10 @@ export default function Inbox() {
       if (filter === "awaiting_you")   return it.lastDirection === "inbound"
       if (filter === "awaiting_brand") return it.lastDirection === "outbound"
       if (filter === "followup")       return (it.followupIndex || 0) > 0
+      if (filter === "campaign")       return isFromCampaign(it)
       return true
     })
-  }, [items, query, filter])
+  }, [items, query, filter, campaignConvIds, campaignTargets])
 
   const grouped = useMemo(() => {
     const buckets: Record<Bucket, ConversationListItem[]> = { replied: [], opened: [], awaiting: [], followup: [], cold: [] }
@@ -401,7 +525,8 @@ export default function Inbox() {
     awaiting_you:   items.filter(i => i.lastDirection === "inbound").length,
     awaiting_brand: items.filter(i => i.lastDirection === "outbound").length,
     followup:       items.filter(i => (i.followupIndex || 0) > 0).length,
-  }), [items])
+    campaign:       items.filter((i) => isFromCampaign(i)).length,
+  }), [items, campaignConvIds, campaignTargets])
 
   const totalUnread = useMemo(
     () => items.reduce((acc, it) => acc + (it.unreadCount || 0), 0),
@@ -606,6 +731,7 @@ export default function Inbox() {
               { k: "awaiting_you",   label: "Received" },
               { k: "awaiting_brand", label: "Sent" },
               { k: "followup",       label: "Follow-up" },
+              { k: "campaign",       label: "Campaign" },
             ] as Array<{ k: FilterKey; label: string }>).map(({ k, label }) => (
               <button
                 key={k}
@@ -679,14 +805,14 @@ export default function Inbox() {
                     )}
                   </div>
                   {!collapsed && list.map(it =>
-                    <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} />,
+                    <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} />,
                   )}
                 </div>
               )
             })
           ) : (
             // Archived: lista simples sem buckets
-            filtered.map(it => <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} />)
+            filtered.map(it => <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} />)
           )}
         </div>
       </section>
@@ -840,7 +966,7 @@ export default function Inbox() {
                       }`}>
                         <span>
                           {isOut ? "You" : m.fromName || "Brand"} ·{" "}
-                          {formatRelative(m.createdAt)}
+                          {formatMessageStamp(m.createdAt)}
                         </span>
                         {/* Follow-up label */}
                         {m.isFollowup && (
