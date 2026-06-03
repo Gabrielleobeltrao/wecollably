@@ -62,14 +62,13 @@ const TIERS: Array<{
     key: "pro_plus",
     label: "Pro+",
     price: "$59.99",
-    tagline: "For agencies & power creators.",
+    tagline: "For power creators.",
     highlight: false,
     features: [
       "1,000 contacts / month",
       "300 AI credits",
       "25 templates",
       "Everything in Pro",
-      "Priority support",
     ],
   },
 ]

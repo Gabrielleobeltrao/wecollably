@@ -701,7 +701,7 @@ export default function LandingPage() {
           <Reveal>
             <div className="rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#5e51a8] text-white px-6 py-8 lg:px-10 lg:py-10 grid grid-cols-2 lg:grid-cols-4 gap-6 shadow-xl shadow-violet-500/10">
               {[
-                { v: "10k+", l: "Verified contacts" },
+                { v: "+1.5k", l: "Verified contacts" },
                 { v: "500+", l: "Brands you'll love" },
                 { v: "5 min", l: "From signup to first pitch" },
                 { v: "3x",    l: "More replies vs. cold outreach" },
@@ -1171,7 +1171,7 @@ export default function LandingPage() {
                   <span className="text-4xl font-bold">$59.99</span>
                   <span className="text-xs font-semibold text-white/70">/ month</span>
                 </div>
-                <p className="mt-2 text-xs text-white/80">For agencies & power creators.</p>
+                <p className="mt-2 text-xs text-white/80">For power creators.</p>
                 <ul className="mt-5 flex flex-col gap-2 text-xs">
                   <li className="flex items-start gap-2">
                     <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
@@ -1183,7 +1183,6 @@ export default function LandingPage() {
                     "1,000 contacts / month",
                     "300 AI credits / month",
                     "25 templates",
-                    "Priority support",
                   ].map((f, i) => (
                     <li key={i} className="flex items-start gap-2">
                       <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
