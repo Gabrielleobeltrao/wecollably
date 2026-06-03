@@ -101,6 +101,11 @@ const CampaignSchema = new Schema(
       // janela — anti-spam (não envia às 3am) + alinha com horário comercial da brand.
       sendHourStart:   { type: Number, default: 9,  min: 0, max: 23 },
       sendHourEnd:     { type: Number, default: 18, min: 1, max: 24 },
+      // "Loop sequence if no reply" — quanto tempo após um initial sem reply
+      // antes do (brand, email) virar elegível pro próximo ciclo. Default 30d,
+      // configurável pelo creator no setup. Dispatcher e getCampaign usam pra
+      // decidir o que está em ciclo ativo vs. eligível pra re-cycle.
+      loopCooldownDays: { type: Number, default: 30, min: 7, max: 365 },
     },
 
     // Stop conditions (opcionais — implementadas pelo scheduler quando ativar)

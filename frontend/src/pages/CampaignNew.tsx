@@ -248,6 +248,7 @@ export default function CampaignNew() {
           setSendDays(Array.isArray(c.schedule?.sendDays) ? c.schedule.sendDays : [1, 2, 3, 4, 5])
           setSendHourStart(c.schedule?.sendHourStart ?? 9)
           setSendHourEnd(c.schedule?.sendHourEnd ?? 18)
+          setLoopCooldownDays(c.schedule?.loopCooldownDays ?? 30)
         } catch { /* mantém defaults */ }
       })
       .catch(() => { /* silencioso */ })
@@ -277,7 +278,7 @@ export default function CampaignNew() {
         followup: fu,
         openedNoreply: onr,
         templateRules: monthRulesEnabled ? templateRules.filter((r) => r.templateId) : [],
-        schedule: { contactsPerWeek, startDate, sendDays, sendHourStart, sendHourEnd },
+        schedule: { contactsPerWeek, startDate, sendDays, sendHourStart, sendHourEnd, loopCooldownDays },
       })
       setToast({ type: "success", message: "Changes saved" })
       setTimeout(() => navigate(`/campaigns`), 600)
@@ -604,7 +605,7 @@ export default function CampaignNew() {
         followup: fu,
         openedNoreply: onr,
         templateRules: monthRulesEnabled ? templateRules.filter((r) => r.templateId) : [],
-        schedule: { contactsPerWeek, startDate, sendDays, sendHourStart, sendHourEnd },
+        schedule: { contactsPerWeek, startDate, sendDays, sendHourStart, sendHourEnd, loopCooldownDays },
       })
       // Quando NÃO é draft, já ativa direto (draft → active) pra evitar passo
       // intermediário. Falha de launch não deve perder a campanha — toast com

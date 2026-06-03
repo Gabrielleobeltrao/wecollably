@@ -111,7 +111,8 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   //                próximo ciclo (re-initial).
   // repliedSet   = pares que JÁ RESPONDERAM em qualquer ciclo. Banidos pra
   //                sempre — regra: reply = engagement existente, não polui mais.
-  const COOLDOWN_MS = 30 * 86_400_000  // = loopCooldownDays default
+  const loopCooldownDays = Number(sched.loopCooldownDays) || 30
+  const COOLDOWN_MS = loopCooldownDays * 86_400_000
   const existingConvs = await Conversation.find({ campaignId: campaign._id })
     .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1 }).lean() as any[]
   const cycleLockSet = new Set<string>()
@@ -168,7 +169,7 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   const followupEnabled = !!campaign.followup?.enabled
   const followupSteps = followupEnabled ? (Array.isArray(campaign.followup.templateIds) ? campaign.followup.templateIds.length : 0) : 0
   const followupDelayDays = Number.isFinite(campaign.followup?.delayDays) ? campaign.followup.delayDays : 7
-  const loopCooldownDays = 30  // mesma regra do frontend (calendar-month aligned)
+  // loopCooldownDays já resolvido acima a partir de sched.loopCooldownDays
   const hoursWindow = Math.max(1, sendHourEnd - sendHourStart)
   const maxPerDay = Math.min(HARD_DAILY_CAP, hoursWindow * EMAILS_PER_HOUR)
   const contactsPerWeek = Number.isFinite(sched.contactsPerWeek) ? sched.contactsPerWeek : 5

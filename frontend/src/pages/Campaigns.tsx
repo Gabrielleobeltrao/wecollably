@@ -778,9 +778,8 @@ function CampaignScheduleVisualization({ campaign: c }: { campaign: CampaignDeta
     ? (c.followup.templateIds || []).filter(Boolean).length
     : 0
   const maxPerDay = 15  // mesmo HARD_DAILY_CAP do CampaignNew
-  // Hardcoded loopCooldownDays = 30 (default). Quando o backend persistir o
-  // valor configurado pelo user, lemos de c.followup ou um campo dedicado.
-  const loopCooldownDays = 30
+  // Lê do campaign schedule persistido (default 30 se schema antigo)
+  const loopCooldownDays = c.schedule?.loopCooldownDays ?? 30
 
   const today = useMemo(() => {
     const d = new Date()

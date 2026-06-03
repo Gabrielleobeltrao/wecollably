@@ -124,7 +124,7 @@ export default function CampaignSchedulePage() {
       followupEnabled: !!campaign.followup?.enabled,
       followupSteps,
       followupDelayDays: campaign.followup?.delayDays ?? 7,
-      loopCooldownDays: 30,  // hardcoded até backend persistir
+      loopCooldownDays: campaign.schedule?.loopCooldownDays ?? 30,
       sendDays: campaign.schedule?.sendDays || [1, 2, 3, 4, 5],
       sendHourStart: campaign.schedule?.sendHourStart ?? 9,
       sendHourEnd: campaign.schedule?.sendHourEnd ?? 18,

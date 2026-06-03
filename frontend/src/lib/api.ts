@@ -235,6 +235,7 @@ export type CampaignSchedule = {
   sendDays: number[]       // 0=domingo, 6=sábado
   sendHourStart: number    // 0-23 — janela de envio diária (anti-spam)
   sendHourEnd:   number    // 1-24
+  loopCooldownDays?: number // "Loop sequence if no reply" — gap até próximo ciclo (default 30, 7-365)
 }
 
 export type CampaignFollowupConfig = {

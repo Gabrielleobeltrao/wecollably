@@ -91,7 +91,7 @@ function sanitizeOpenedNoreply(raw: any): { enabled: boolean; templateId: string
 
 function sanitizeSchedule(raw: any): {
   contactsPerWeek: number; startDate: Date; sendDays: number[];
-  sendHourStart: number; sendHourEnd: number;
+  sendHourStart: number; sendHourEnd: number; loopCooldownDays: number;
 } {
   const out: any = {
     contactsPerWeek: 5,
@@ -99,6 +99,7 @@ function sanitizeSchedule(raw: any): {
     sendDays: [1, 2, 3, 4, 5],
     sendHourStart: 9,
     sendHourEnd: 18,
+    loopCooldownDays: 30,
   }
   if (!raw || typeof raw !== "object") return out
 
@@ -123,6 +124,9 @@ function sanitizeSchedule(raw: any): {
   const he = Number(raw.sendHourEnd)
   if (Number.isFinite(he)) out.sendHourEnd = Math.max(1, Math.min(24, Math.floor(he)))
   if (out.sendHourEnd <= out.sendHourStart) out.sendHourEnd = Math.min(24, out.sendHourStart + 1)
+
+  const lc = Number(raw.loopCooldownDays)
+  if (Number.isFinite(lc)) out.loopCooldownDays = Math.max(7, Math.min(365, Math.floor(lc)))
 
   return out
 }
@@ -280,7 +284,9 @@ export async function getCampaign(req: Request, res: Response) {
   //
   // Pares cuja última conv passou do cooldown mas não respondeu NÃO aparecem
   // em sentEmails → frontend renderiza como Pending + "C{N+1}" (próximo ciclo).
-  const COOLDOWN_MS = 30 * 86_400_000  // alinhado com loopCooldownDays default
+  // Cooldown vem do schedule.loopCooldownDays (default 30, configurável pelo user).
+  const cooldownDays = Number((campaign as any).schedule?.loopCooldownDays) || 30
+  const COOLDOWN_MS = cooldownDays * 86_400_000
 
   const convs = await Conversation.find({ campaignId: oid })
     .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1 }).lean() as any[]
