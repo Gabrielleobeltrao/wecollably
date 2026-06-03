@@ -4,6 +4,7 @@ import { FOLLOWUP_LIMITS } from "../lib/followupLimits.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
+import { Campaign } from "../models/campaign.js"
 import { getMailer } from "../services/mailer/index.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import {
@@ -274,8 +275,178 @@ async function processOneConversation(conv: any) {
   }
 }
 
+/**
+ * Processa um único ONR follow-up vencido. Usa o template da campaign
+ * (openedNoreply.templateId), grava como Message normal na mesma thread,
+ * marca conv.onrSent=true e cancela qualquer nextFollowupAt regular
+ * (regra: open detectado → cancela outros follow-ups).
+ */
+async function processOneOnr(conv: any) {
+  if (!conv.campaignId) {
+    await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null } })
+    return
+  }
+  const [user, campaign] = await Promise.all([
+    User.findById(conv.userId).lean() as Promise<any>,
+    Campaign.findById(conv.campaignId).lean() as Promise<any>,
+  ])
+  if (!user || !campaign?.openedNoreply?.enabled || !campaign.openedNoreply.templateId) {
+    await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null } })
+    return
+  }
+  // Conv já respondida? skip
+  if (conv.status === "replied" || conv.status === "archived" || conv.status === "closed") {
+    await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null, onrSent: true } })
+    return
+  }
+  // Cap mensal — se esgotou, pausa a campaign
+  if (remainingEmailsForUser(user) <= 0) {
+    await Campaign.updateOne(
+      { _id: campaign._id, status: "active" },
+      {
+        $set: { status: "paused", pausedAt: new Date() },
+        $push: { events: { kind: "paused", at: new Date(), text: "Auto-paused: monthly email cap reached", detail: "monthly_cap" } },
+      },
+    )
+    await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: dayjs().add(60, "minute").toDate() } })
+    return
+  }
+  // Resolve template
+  const userTpls: any[] = Array.isArray(user.templates) ? user.templates : []
+  const tpl = userTpls.find((t) => String(t?._id || t?.id) === String(campaign.openedNoreply.templateId))
+  if (!tpl?.body) {
+    await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null, onrSent: true } })
+    return
+  }
+
+  const lastOutbound = await Message.findOne({
+    conversationId: conv._id, direction: "outbound",
+  }).sort({ createdAt: -1 }).lean() as any
+  if (!lastOutbound) {
+    await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null } })
+    return
+  }
+
+  const brand = conv.brandId ? await Brand.findById(conv.brandId).lean() as any : null
+  const companyName = brand?.name || ""
+  const normalizedList = Array.isArray(brand?.emailList)
+    ? brand.emailList.map((e: any) => (typeof e === "string" ? { email: e } : e))
+    : []
+  const info = normalizedList.find((e: any) => String(e?.email || "").toLowerCase() === String(conv.brandEmail).toLowerCase())
+  const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
+  const vars = { firstName, companyName, ...buildSocialVars(user as any) }
+  const renderedHtml = fillPlaceholders(tpl.body, vars)
+  const BASE = process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181"
+  const trackingId = newTrackingId()
+  const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)
+
+  const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim()
+  if (!MAIL_FROM_DOMAIN) {
+    console.error("[followupSender:ONR] MAIL_FROM_DOMAIN not configured")
+    return
+  }
+  const localPart = (user as any).username || slugifyName(user.firstName, user.lastName)
+  const fromAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
+  const fromName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
+  const subject = (lastOutbound.subject || conv.subject || "").startsWith("Re:")
+    ? (lastOutbound.subject || conv.subject)
+    : `Re: ${lastOutbound.subject || conv.subject || ""}`.trim()
+  const inReplyTo = lastOutbound.messageId || undefined
+  const references = [lastOutbound.references, lastOutbound.messageId].filter(Boolean).join(" ") || undefined
+
+  const msg = await Message.create({
+    conversationId: conv._id, userId: conv.userId, direction: "outbound",
+    fromAddress, fromName, toAddress: conv.brandEmail, subject,
+    html: trackedHtml, text: "", provider: "resend",
+    inReplyTo: inReplyTo || null, references: references || null,
+    status: "queued", trackingId, isFollowup: true,
+  })
+
+  try {
+    const mailer = getMailer()
+    const result = await mailer.send({
+      from: { address: fromAddress, name: fromName || undefined },
+      to: conv.brandEmail, replyTo: conv.replyAddress, subject, html: trackedHtml,
+      inReplyTo, references,
+      tags: { conversationId: conv._id.toString(), messageId: msg._id.toString(), kind: "onr_followup" },
+    })
+    await Message.updateOne(
+      { _id: msg._id },
+      { $set: { status: "sent", providerMsgId: result.providerMsgId, messageId: result.messageId } },
+    )
+    // Marca ONR como enviado + cancela qualquer follow-up regular pendente
+    await Conversation.updateOne(
+      { _id: conv._id },
+      {
+        $set: {
+          onrSent: true,
+          nextOnrFollowupAt: null,
+          nextFollowupAt: null,       // open detectado → cancela follow-ups regulares
+          stopReason: "onr_sent",
+          lastMessageAt: new Date(),
+        },
+      },
+    )
+    // Bump usage
+    const mk = getMonthKey()
+    await User.updateOne(
+      { _id: user._id },
+      {
+        $inc: { totalEmailsSent: 1, "emailUsage.sent": 1 },
+        $set: { "emailUsage.monthKey": mk },
+      },
+    )
+    // Campaign log
+    await Campaign.updateOne(
+      { _id: campaign._id },
+      {
+        $inc: { "stats.totalSent": 1 },
+        $set: { "stats.lastSentAt": new Date() },
+        $push: { events: { kind: "sent", at: new Date(), text: `ONR follow-up sent to ${companyName}`, detail: String(conv.brandEmail) } },
+      },
+    )
+  } catch (e: any) {
+    await Message.updateOne(
+      { _id: msg._id },
+      { $set: { status: "failed", error: e?.message || String(e) } },
+    )
+    // Reagenda em 1h pra retry
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { nextOnrFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
+    )
+  }
+}
+
 export async function runFollowupSender() {
   let processed = 0
+
+  // ===== ONR queue first =====
+  // Mesma estratégia de claim atômico (TTL via deslocamento do nextOnrFollowupAt).
+  while (processed < MAX_CLAIMS_PER_RUN) {
+    const claimUntil = dayjs().add(CLAIM_TTL_MINUTES, "minute").toDate()
+    const conv = await Conversation.findOneAndUpdate(
+      {
+        status: "open",
+        deletedAt: null,
+        onrSent: { $ne: true },
+        nextOnrFollowupAt: { $ne: null, $lte: new Date() },
+      },
+      { $set: { nextOnrFollowupAt: claimUntil } },
+      { sort: { nextOnrFollowupAt: 1 }, new: false },
+    )
+    if (!conv) break
+    try {
+      await processOneOnr(conv)
+    } catch (err) {
+      console.error("[followupSender:ONR] erro:", err)
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $set: { nextOnrFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
+      ).catch(() => {})
+    }
+    processed++
+  }
 
   while (processed < MAX_CLAIMS_PER_RUN) {
     // Claim atômico crash-safe: empurra nextFollowupAt pra CLAIM_TTL_MINUTES à frente.

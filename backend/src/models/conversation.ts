@@ -40,6 +40,20 @@ const ConversationSchema = new Schema(
     // o uso de user.followupTemplates (global).
     followupTemplateIds: { type: [String], default: [] },
 
+    // ===== Campaign integration =====
+    // Setado quando a conv foi criada pelo campaignDispatcher. Permite:
+    //  - Track campaign stats (sent/replied/opened) via Conversation events
+    //  - Lookup reverso ao receber reply/open pra atualizar Campaign.events
+    //  - Trigger condicional do ONR follow-up (só pra convs de campanha)
+    campaignId:         { type: Schema.Types.ObjectId, ref: "Campaign", default: null, index: true },
+    // Set quando o pixel de open dispara E a campaign tem openedNoreply.enabled.
+    // followupSender consome esse field paralelo ao nextFollowupAt: quando dispara
+    // ONR, cancela qualquer nextFollowupAt regular (regra: open detectado → cancela
+    // outros follow-ups).
+    nextOnrFollowupAt:  { type: Date, default: null, index: true },
+    // Garante que ONR só dispara 1x por conv (evita re-fire em opens posteriores).
+    onrSent:            { type: Boolean, default: false },
+
     // Soft delete — quando setado, conv vai pra "Trash". Hard delete acontece
     // automaticamente 15 dias depois via scheduler. Indexed pra varredura rápida.
     deletedAt:         { type: Date,   default: null, index: true },

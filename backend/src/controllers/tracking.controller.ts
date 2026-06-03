@@ -1,6 +1,8 @@
 import { Request, Response } from "express"
 import { EmailLog } from "../models/emailLog.js"
 import { Message } from "../models/message.js"
+import { Conversation } from "../models/conversation.js"
+import { Campaign } from "../models/campaign.js"
 
 const ONE_BY_ONE_GIF = Buffer.from(
   "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
@@ -18,14 +20,16 @@ export async function trackOpen(req: Request, res: Response) {
       // Atualiza Message (mostrado na thread do /inbox) — em paralelo
       // procura também o EmailLog histórico (mantido pro admin analytics).
       const [msg, log] = await Promise.all([
-        Message.findOne({ trackingId: tid }).select("_id firstOpenAt").lean(),
+        Message.findOne({ trackingId: tid }).select("_id firstOpenAt conversationId").lean(),
         EmailLog.findOne({ trackingId: tid }).select("_id firstOpenAt").lean(),
       ])
+
+      const isFirstOpen = !!(msg && !(msg as any).firstOpenAt)
 
       const msgUpdate: Record<string, any> = {
         $push: { openEvents: { at: now, ip, ua } },
       }
-      if (msg && !msg.firstOpenAt) msgUpdate.$set = { firstOpenAt: now }
+      if (msg && !(msg as any).firstOpenAt) msgUpdate.$set = { firstOpenAt: now }
 
       const logUpdate: Record<string, any> = {
         $push: { openEvents: { at: now, ip, ua } },
@@ -37,7 +41,35 @@ export async function trackOpen(req: Request, res: Response) {
         log ? EmailLog.updateOne({ _id: log._id }, logUpdate) : Promise.resolve(),
       ])
 
-      // abertura não deve interromper follow-ups
+      // ===== Campaign hooks (só dispara em FIRST open por message) =====
+      // Updates de campaign não devem segurar a response do pixel; ficam atrás
+      // do early-finish do GIF, mas await aqui pra evitar dropped writes em
+      // ambientes serverless. Em prod com long-running processo, ok.
+      if (msg && (msg as any).conversationId && isFirstOpen) {
+        const conv = await Conversation.findById((msg as any).conversationId)
+          .select("_id campaignId nextOnrFollowupAt onrSent").lean() as any
+        if (conv && conv.campaignId) {
+          // Bump stats.totalOpened (uma vez por mensagem)
+          await Campaign.updateOne(
+            { _id: conv.campaignId },
+            {
+              $inc: { "stats.totalOpened": 1 },
+              $push: { events: { kind: "sent", at: now, text: "Open detected", detail: String(msg._id) } },
+            },
+          )
+          // Schedule ONR follow-up se a campaign tem openedNoreply.enabled
+          // e ainda não foi enviado pra essa conv.
+          const camp = await Campaign.findById(conv.campaignId).select("openedNoreply").lean() as any
+          if (camp?.openedNoreply?.enabled && camp.openedNoreply.templateId && !conv.onrSent) {
+            const delayDays = Number.isFinite(camp.openedNoreply.delayDays) ? camp.openedNoreply.delayDays : 2
+            const fireAt = new Date(now.getTime() + delayDays * 86_400_000)
+            await Conversation.updateOne(
+              { _id: conv._id },
+              { $set: { nextOnrFollowupAt: fireAt } },
+            )
+          }
+        }
+      }
     }
   } catch (e) {
     console.error("[trackOpen] error:", e)
