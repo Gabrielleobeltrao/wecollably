@@ -323,8 +323,12 @@ export type CampaignDetail = CampaignSummary & {
   // Estado live por (brandId, email) — derivado das Conversations dessa
   // campanha no backend. UI usa pra marcar emails que já foram enviados /
   // responderam no bloco "Campaign brands".
+  // - sentEmails: convs ativas no ciclo atual (não-respondidas, dentro do cooldown)
+  // - repliedEmails: banidos permanentemente
+  // - cycleByEmail: número de convs já existentes (= ciclos completados)
   sentEmails?:    Record<string, string[]>
   repliedEmails?: Record<string, string[]>
+  cycleByEmail?:  Record<string, Record<string, number>>
 }
 
 export type CreateCampaignPayload = {

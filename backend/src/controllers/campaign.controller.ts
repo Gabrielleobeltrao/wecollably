@@ -271,26 +271,62 @@ export async function getCampaign(req: Request, res: Response) {
   const campaign = await Campaign.findOne({ _id: oid, userId }).lean()
   if (!campaign) return res.status(404).json({ error: "not_found" })
 
-  // Anexa estado live por (brandId, email): qual já foi enviado e quais
-  // receberam reply. UI usa pra mostrar marcadores no bloco "Campaign brands"
-  // e pra esconder emails já respondidos dos próximos ciclos (frontend
-  // exibe, dispatcher já não envia).
+  // Anexa estado live por (brandId, email): inclui semântica de CICLOS.
+  // - cycleByEmail[brandId][email] = quantas convs já existem (0 = nunca enviado)
+  // - sentEmails: pares com conv ATIVA no ciclo atual (última conv < cooldown,
+  //               não-respondida). Esses ainda estão "no ciclo", não viram pending.
+  // - repliedEmails: pares que já responderam EM QUALQUER CICLO. Banidos pra
+  //                  sempre (UI esconde de novos ciclos, dispatcher também).
+  //
+  // Pares cuja última conv passou do cooldown mas não respondeu NÃO aparecem
+  // em sentEmails → frontend renderiza como Pending + "C{N+1}" (próximo ciclo).
+  const COOLDOWN_MS = 30 * 86_400_000  // alinhado com loopCooldownDays default
+
   const convs = await Conversation.find({ campaignId: oid })
-    .select({ brandId: 1, brandEmail: 1, status: 1 }).lean() as any[]
+    .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1 }).lean() as any[]
+
+  const cycleByEmail: Record<string, Record<string, number>> = {}
   const sentEmails: Record<string, string[]> = {}
   const repliedEmails: Record<string, string[]> = {}
+  const latestByPair = new Map<string, { createdAt: Date; replied: boolean; count: number }>()
+
   for (const c of convs) {
     const bid = String(c.brandId)
     const em  = String(c.brandEmail || "").toLowerCase()
     if (!em) continue
-    if (!sentEmails[bid]) sentEmails[bid] = []
-    sentEmails[bid].push(em)
-    if (c.status === "replied") {
-      if (!repliedEmails[bid]) repliedEmails[bid] = []
-      repliedEmails[bid].push(em)
+    if (!cycleByEmail[bid]) cycleByEmail[bid] = {}
+    cycleByEmail[bid][em] = (cycleByEmail[bid][em] || 0) + 1
+    const key = `${bid}|${em}`
+    const prev = latestByPair.get(key)
+    const isReplied = c.status === "replied"
+    if (!prev || +new Date(c.createdAt) > +new Date(prev.createdAt)) {
+      latestByPair.set(key, {
+        createdAt: c.createdAt,
+        replied: prev?.replied || isReplied,
+        count: (prev?.count || 0) + 1,
+      })
+    } else if (isReplied) {
+      latestByPair.set(key, { ...prev, replied: true })
     }
   }
-  return res.json({ campaign: { ...campaign, sentEmails, repliedEmails } })
+
+  const now = Date.now()
+  for (const [key, info] of latestByPair) {
+    const [bid, em] = key.split("|")
+    if (info.replied) {
+      if (!repliedEmails[bid]) repliedEmails[bid] = []
+      repliedEmails[bid].push(em)
+      continue
+    }
+    // Última conv ainda dentro do cooldown → "Sent · ciclo atual"
+    if (now - new Date(info.createdAt).getTime() < COOLDOWN_MS) {
+      if (!sentEmails[bid]) sentEmails[bid] = []
+      sentEmails[bid].push(em)
+    }
+    // else: passou do cooldown e não respondeu → cai como "pending do próximo ciclo"
+    //       (frontend rende como Pending + cycle badge)
+  }
+  return res.json({ campaign: { ...campaign, sentEmails, repliedEmails, cycleByEmail } })
 }
 
 /**

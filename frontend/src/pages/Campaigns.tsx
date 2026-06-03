@@ -674,29 +674,42 @@ function CampaignBrandsList({ campaign: c }: { campaign: CampaignDetail }) {
                 </div>
                 {/* Lista de emails mascarados dessa brand — coloridos por estado:
                     pink = replied (banido de novos sends)
-                    emerald = sent (initial enviado, sem reply ainda)
-                    lavender = pending (ainda não enviado) */}
+                    emerald = sent (conv ativa no ciclo atual)
+                    lavender = pending (sem conv OU expirou cooldown → próximo ciclo)
+                    Indicador "C{n}" mostra qual ciclo o email está. */}
                 {emails.length > 0 && (
                   <div className="mt-2 pl-10 flex flex-wrap gap-1">
                     {emails.map((em) => {
                       const key = `${id}|${em.toLowerCase()}`
                       const isReplied = repliedSet.has(key)
                       const isSent    = !isReplied && sentSet.has(key)
+                      // # de ciclos já completados (= count de convs existentes)
+                      const completedCycles = c.cycleByEmail?.[id]?.[em.toLowerCase()] || 0
+                      // Ciclo a exibir:
+                      //  - replied/sent: o ciclo da última conv (= completedCycles)
+                      //  - pending: o PRÓXIMO ciclo a rodar (= completedCycles + 1)
+                      const cycleNumber = isReplied || isSent ? completedCycles : completedCycles + 1
+                      // Só mostra label de ciclo a partir do C2 (C1 = padrão, não polui)
+                      const showCycle = cycleNumber > 1
                       const cls = isReplied
                         ? "text-[#bf2d99] bg-[#fdf2fa] border-[#fbd0e8]"
                         : isSent
                           ? "text-emerald-700 bg-emerald-50 border-emerald-200"
                           : "text-[#5e51a8] bg-[#f7f3ff] border-[#e9e3ff]"
-                      const label = isReplied ? "Replied · no further sends" : isSent ? "Sent" : "Pending"
+                      const stateLabel = isReplied ? "Replied · no further sends" : isSent ? "Sent" : "Pending"
+                      const cycleLabel = showCycle ? ` · Cycle ${cycleNumber}` : ""
                       return (
                         <span
                           key={em}
                           className={`text-[10px] font-medium border rounded-md px-1.5 py-0.5 tabular-nums truncate max-w-full inline-flex items-center gap-1 ${cls}`}
-                          title={`${maskEmail(em)} — ${label}`}
+                          title={`${maskEmail(em)} — ${stateLabel}${cycleLabel}`}
                         >
                           {isReplied && <span aria-hidden>↩</span>}
                           {isSent && <span aria-hidden>✓</span>}
                           {maskEmail(em)}
+                          {showCycle && (
+                            <span className="opacity-70 font-bold">·C{cycleNumber}</span>
+                          )}
                         </span>
                       )
                     })}
@@ -726,6 +739,10 @@ function CampaignBrandsList({ campaign: c }: { campaign: CampaignDetail }) {
           <span aria-hidden className="text-[#bf2d99] -ml-0.5">↩</span>
           Replied
           <span className="text-[#98a2b3]">· no further sends</span>
+        </span>
+        <span className="inline-flex items-center gap-1 text-[#98a2b3]">
+          <span className="font-bold text-[#64748b]">·C2</span>
+          cycle indicator (2nd attempt, 3rd, …)
         </span>
       </div>
     </div>

@@ -13,7 +13,7 @@ import { User, PLAN_LIMITS } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { buildContactSchedule, type ContactInput } from "../lib/contactSchedule.js"
-import { effectiveStartDate, dateKey } from "../lib/campaignSchedule.js"
+import { dateKey } from "../lib/campaignSchedule.js"
 import {
   fillPlaceholders,
   inferFirstNameFromEmail,
@@ -105,25 +105,42 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   if (allContacts.length === 0) return result
 
   // ===== Lookup conversations already created for this campaign =====
-  // sentSet  = pares já com conv (qualquer status). Usado pra idempotência
-  //            do CICLO ATUAL — não reenvia initial pra quem já tem conv aberta.
-  // repliedSet = pares que JÁ RESPONDERAM. Esses são banidos permanentemente:
-  //            mesmo quando re-engagement/next-cycle fire, não mandam mais
-  //            nada pra esse email. Regra: reply = engagement existente, não
-  //            polui mais a inbox da brand.
+  // cycleLockSet = pares cuja última conv ainda está dentro do cooldown.
+  //                Esses estão "no ciclo atual" — não disparam de novo até o
+  //                cooldown bater. Após o cooldown, viram eligíveis pra
+  //                próximo ciclo (re-initial).
+  // repliedSet   = pares que JÁ RESPONDERAM em qualquer ciclo. Banidos pra
+  //                sempre — regra: reply = engagement existente, não polui mais.
+  const COOLDOWN_MS = 30 * 86_400_000  // = loopCooldownDays default
   const existingConvs = await Conversation.find({ campaignId: campaign._id })
-    .select({ brandId: 1, brandEmail: 1, status: 1 }).lean() as any[]
-  const sentSet = new Set<string>()
+    .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1 }).lean() as any[]
+  const cycleLockSet = new Set<string>()
   const repliedSet = new Set<string>()
+  const latestByPair = new Map<string, { createdAt: Date; replied: boolean }>()
   for (const c of existingConvs) {
     const key = `${c.brandId}|${String(c.brandEmail).toLowerCase()}`
-    sentSet.add(key)
-    if (c.status === "replied") repliedSet.add(key)
+    const isReplied = c.status === "replied"
+    const prev = latestByPair.get(key)
+    if (!prev || +new Date(c.createdAt) > +new Date(prev.createdAt)) {
+      latestByPair.set(key, { createdAt: c.createdAt, replied: prev?.replied || isReplied })
+    } else if (isReplied) {
+      latestByPair.set(key, { ...prev, replied: true })
+    }
   }
+  const now2 = now.getTime()
+  for (const [key, info] of latestByPair) {
+    if (info.replied) repliedSet.add(key)
+    else if (now2 - new Date(info.createdAt).getTime() < COOLDOWN_MS) cycleLockSet.add(key)
+    // else: passou do cooldown e não respondeu → eligível pra novo ciclo
+  }
+  // pending = sem conv OU (conv expirou cooldown E não respondeu)
   const pendingContacts = allContacts.filter((c) => {
     const key = `${c.brandId}|${c.email}`
-    return !sentSet.has(key) && !repliedSet.has(key)
+    return !cycleLockSet.has(key) && !repliedSet.has(key)
   })
+  // sentSet aqui é só pra checks de idempotência intra-tick — usa o
+  // cycleLockSet pra cobrir conv recém-criada DURANTE este tick.
+  const sentSet = new Set<string>(cycleLockSet)
   if (pendingContacts.length === 0) {
     // Tudo já foi enviado — campaign provavelmente já deveria estar completed.
     // Verifica e marca se onSentAll está ligado.
@@ -142,9 +159,11 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   // ===== Build schedule pra contatos PENDENTES =====
   // Importante: passa pendingContacts (não allContacts) — assim os slots
   // disponíveis nos próximos dias respeitam o tamanho real do que falta enviar.
+  // startDate = HOJE direto (não effectiveStartDate, que pularia hoje). Pro
+  // dispatcher só importa "quem fira HOJE": já estamos dentro da sending window
+  // (gate no topo da função garante), então hoje tem que ser distribuído.
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const rawStart = campaign.launchedAt ? new Date(campaign.launchedAt) : (campaign.schedule?.startDate || today)
-  const startDate = effectiveStartDate(new Date(rawStart), today)
+  const startDate = today
 
   const followupEnabled = !!campaign.followup?.enabled
   const followupSteps = followupEnabled ? (Array.isArray(campaign.followup.templateIds) ? campaign.followup.templateIds.length : 0) : 0
