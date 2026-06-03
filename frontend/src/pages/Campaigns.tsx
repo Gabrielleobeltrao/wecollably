@@ -603,6 +603,22 @@ function CampaignBrandsList({ campaign: c }: { campaign: CampaignDetail }) {
     return map
   }, [c.queue])
 
+  // Indexes live de estado por brand+email (vem do backend em getCampaign)
+  const repliedSet = useMemo(() => {
+    const s = new Set<string>()
+    for (const [bid, list] of Object.entries(c.repliedEmails || {})) {
+      for (const em of list) s.add(`${bid}|${String(em).toLowerCase()}`)
+    }
+    return s
+  }, [c.repliedEmails])
+  const sentSet = useMemo(() => {
+    const s = new Set<string>()
+    for (const [bid, list] of Object.entries(c.sentEmails || {})) {
+      for (const em of list) s.add(`${bid}|${String(em).toLowerCase()}`)
+    }
+    return s
+  }, [c.sentEmails])
+
   const totalContacts = c.brandIds.reduce(
     (sum, id) => sum + (emailsByBrand.get(id)?.length || 0),
     0,
@@ -656,18 +672,34 @@ function CampaignBrandsList({ campaign: c }: { campaign: CampaignDetail }) {
                     {emails.length}
                   </div>
                 </div>
-                {/* Lista de emails mascarados dessa brand */}
+                {/* Lista de emails mascarados dessa brand — coloridos por estado:
+                    pink = replied (banido de novos sends)
+                    emerald = sent (initial enviado, sem reply ainda)
+                    lavender = pending (ainda não enviado) */}
                 {emails.length > 0 && (
                   <div className="mt-2 pl-10 flex flex-wrap gap-1">
-                    {emails.map((em) => (
-                      <span
-                        key={em}
-                        className="text-[10px] font-medium text-[#5e51a8] bg-[#f7f3ff] border border-[#e9e3ff] rounded-md px-1.5 py-0.5 tabular-nums truncate max-w-full"
-                        title={maskEmail(em)}
-                      >
-                        {maskEmail(em)}
-                      </span>
-                    ))}
+                    {emails.map((em) => {
+                      const key = `${id}|${em.toLowerCase()}`
+                      const isReplied = repliedSet.has(key)
+                      const isSent    = !isReplied && sentSet.has(key)
+                      const cls = isReplied
+                        ? "text-[#bf2d99] bg-[#fdf2fa] border-[#fbd0e8]"
+                        : isSent
+                          ? "text-emerald-700 bg-emerald-50 border-emerald-200"
+                          : "text-[#5e51a8] bg-[#f7f3ff] border-[#e9e3ff]"
+                      const label = isReplied ? "Replied · no further sends" : isSent ? "Sent" : "Pending"
+                      return (
+                        <span
+                          key={em}
+                          className={`text-[10px] font-medium border rounded-md px-1.5 py-0.5 tabular-nums truncate max-w-full inline-flex items-center gap-1 ${cls}`}
+                          title={`${maskEmail(em)} — ${label}`}
+                        >
+                          {isReplied && <span aria-hidden>↩</span>}
+                          {isSent && <span aria-hidden>✓</span>}
+                          {maskEmail(em)}
+                        </span>
+                      )
+                    })}
                   </div>
                 )}
               </li>

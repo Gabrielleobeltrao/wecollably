@@ -270,7 +270,27 @@ export async function getCampaign(req: Request, res: Response) {
 
   const campaign = await Campaign.findOne({ _id: oid, userId }).lean()
   if (!campaign) return res.status(404).json({ error: "not_found" })
-  return res.json({ campaign })
+
+  // Anexa estado live por (brandId, email): qual já foi enviado e quais
+  // receberam reply. UI usa pra mostrar marcadores no bloco "Campaign brands"
+  // e pra esconder emails já respondidos dos próximos ciclos (frontend
+  // exibe, dispatcher já não envia).
+  const convs = await Conversation.find({ campaignId: oid })
+    .select({ brandId: 1, brandEmail: 1, status: 1 }).lean() as any[]
+  const sentEmails: Record<string, string[]> = {}
+  const repliedEmails: Record<string, string[]> = {}
+  for (const c of convs) {
+    const bid = String(c.brandId)
+    const em  = String(c.brandEmail || "").toLowerCase()
+    if (!em) continue
+    if (!sentEmails[bid]) sentEmails[bid] = []
+    sentEmails[bid].push(em)
+    if (c.status === "replied") {
+      if (!repliedEmails[bid]) repliedEmails[bid] = []
+      repliedEmails[bid].push(em)
+    }
+  }
+  return res.json({ campaign: { ...campaign, sentEmails, repliedEmails } })
 }
 
 /**

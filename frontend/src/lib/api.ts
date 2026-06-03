@@ -320,6 +320,11 @@ export type CampaignDetail = CampaignSummary & {
   pausedAt?: string | null
   completedAt?: string | null
   events?: CampaignEvent[]
+  // Estado live por (brandId, email) — derivado das Conversations dessa
+  // campanha no backend. UI usa pra marcar emails que já foram enviados /
+  // responderam no bloco "Campaign brands".
+  sentEmails?:    Record<string, string[]>
+  repliedEmails?: Record<string, string[]>
 }
 
 export type CreateCampaignPayload = {

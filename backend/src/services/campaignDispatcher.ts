@@ -105,12 +105,25 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   if (allContacts.length === 0) return result
 
   // ===== Lookup conversations already created for this campaign =====
-  // (brandId+email pair → conv). Drives idempotência: contatos já tendo conv
-  // não entram no schedule de "initials pendentes".
+  // sentSet  = pares já com conv (qualquer status). Usado pra idempotência
+  //            do CICLO ATUAL — não reenvia initial pra quem já tem conv aberta.
+  // repliedSet = pares que JÁ RESPONDERAM. Esses são banidos permanentemente:
+  //            mesmo quando re-engagement/next-cycle fire, não mandam mais
+  //            nada pra esse email. Regra: reply = engagement existente, não
+  //            polui mais a inbox da brand.
   const existingConvs = await Conversation.find({ campaignId: campaign._id })
-    .select({ brandId: 1, brandEmail: 1 }).lean() as any[]
-  const sentSet = new Set<string>(existingConvs.map((c) => `${c.brandId}|${String(c.brandEmail).toLowerCase()}`))
-  const pendingContacts = allContacts.filter((c) => !sentSet.has(`${c.brandId}|${c.email}`))
+    .select({ brandId: 1, brandEmail: 1, status: 1 }).lean() as any[]
+  const sentSet = new Set<string>()
+  const repliedSet = new Set<string>()
+  for (const c of existingConvs) {
+    const key = `${c.brandId}|${String(c.brandEmail).toLowerCase()}`
+    sentSet.add(key)
+    if (c.status === "replied") repliedSet.add(key)
+  }
+  const pendingContacts = allContacts.filter((c) => {
+    const key = `${c.brandId}|${c.email}`
+    return !sentSet.has(key) && !repliedSet.has(key)
+  })
   if (pendingContacts.length === 0) {
     // Tudo já foi enviado — campaign provavelmente já deveria estar completed.
     // Verifica e marca se onSentAll está ligado.
@@ -201,11 +214,17 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
       return result
     }
 
-    // Re-check idempotência (em concorrência com outro tick)
+    // Re-check idempotência (em concorrência com outro tick) + skip replied
     const dupKey = `${a.brandId}|${a.email}`
-    if (sentSet.has(dupKey)) continue
-    const dupConv = await Conversation.exists({ campaignId: campaign._id, brandId: a.brandId, brandEmail: a.email })
-    if (dupConv) { sentSet.add(dupKey); continue }
+    if (sentSet.has(dupKey) || repliedSet.has(dupKey)) continue
+    const existing = await Conversation.findOne({
+      campaignId: campaign._id, brandId: a.brandId, brandEmail: a.email,
+    }).select("status").lean() as any
+    if (existing) {
+      sentSet.add(dupKey)
+      if (existing.status === "replied") repliedSet.add(dupKey)
+      continue
+    }
 
     const brand = brandById.get(a.brandId)
     if (!brand) {
