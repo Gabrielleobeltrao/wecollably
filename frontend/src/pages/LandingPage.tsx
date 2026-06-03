@@ -987,56 +987,76 @@ export default function LandingPage() {
       <section id="ai-generator" className="relative py-20 lg:py-32 overflow-hidden bg-white">
         <div className="max-w-7xl mx-auto px-5 lg:px-10">
           <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
-            {/* LEFT: mockup do gerador */}
+            {/* LEFT: mockup fiel do popup real do gerador (InfluencerTemplate.tsx) */}
             <Reveal>
               <div className="relative order-2 lg:order-1">
                 <div className="absolute -inset-4 bg-gradient-to-br from-violet-300/30 via-fuchsia-300/20 to-purple-200/30 blur-3xl rounded-3xl" />
-                <div className="relative rounded-3xl bg-white border border-[#efe7ff] shadow-2xl shadow-violet-500/10 overflow-hidden">
-                  <div className="px-5 py-4 border-b border-[#f0f2f6] flex items-center gap-2">
-                    <div className="h-7 w-7 rounded-full bg-gradient-to-br from-purple-500 to-fuchsia-500 text-white flex items-center justify-center shrink-0">
-                      <Wand2 size={13} />
+                <div className="relative rounded-[24px] bg-white border border-[#e6e8ec] shadow-2xl shadow-violet-500/10 overflow-hidden">
+                  {/* Header — Sparkles + título + credits chip + X */}
+                  <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkles size={16} className="text-[#5e51a8] shrink-0" />
+                      <h3 className="text-sm font-bold text-[#2f2b54] truncate">Generate initial template</h3>
                     </div>
-                    <span className="text-[11px] font-bold text-[#2f2b54]">Generate with AI</span>
-                  </div>
-                  <div className="p-5 space-y-3">
-                    {/* Mock prompt */}
-                    <div>
-                      <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3] mb-1">Prompt</div>
-                      <div className="rounded-xl border border-[#e9e3ff] bg-[#fafbfc] p-2.5 text-[11px] text-[#2f2b54] leading-relaxed">
-                        Pitch a Brazilian beauty creator (180k IG, skincare niche) for a paid collab — friendly tone, mention their last campaign.
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-1 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]">
+                        <Sparkles size={9} />
+                        87/100
+                      </span>
+                      <div className="w-7 h-7 rounded-full flex items-center justify-center text-[#64748b]">
+                        <span className="text-base leading-none">×</span>
                       </div>
                     </div>
-                    {/* Mock controls */}
-                    <div className="flex flex-wrap gap-1.5">
+                  </div>
+
+                  {/* Body — 6 selects de IA em grid 3-col */}
+                  <div className="p-5 flex flex-col gap-4">
+                    <div className="grid grid-cols-3 gap-2.5">
                       {[
-                        { label: "Friendly",     cls: "bg-[#5e51a8] text-white" },
-                        { label: "Medium",       cls: "bg-[#f7f3ff] text-[#5e51a8] border border-[#e9e3ff]" },
-                        { label: "Paid collab",  cls: "bg-[#f7f3ff] text-[#5e51a8] border border-[#e9e3ff]" },
-                        { label: "English",      cls: "bg-[#f7f3ff] text-[#5e51a8] border border-[#e9e3ff]" },
+                        { label: "TONE",     val: "Friendly",    selected: true },
+                        { label: "LENGTH",   val: "Medium",      selected: true },
+                        { label: "GOAL",     val: "Paid collab", selected: true },
+                        { label: "LANGUAGE", val: "English",     selected: true },
+                        { label: "FORMAT",   val: "Auto",        selected: false },
+                        { label: "EMOJI",    val: "Light",       selected: true },
                       ].map((c) => (
-                        <span key={c.label} className={`text-[9px] font-bold rounded-full px-2 py-0.5 ${c.cls}`}>{c.label}</span>
+                        <div key={c.label} className={`rounded-xl border bg-white px-2.5 py-2 ${
+                          c.selected ? "border-[#5e51a8]/30" : "border-[#e6e8ec]"
+                        }`}>
+                          <div className="text-[8px] font-bold uppercase tracking-wider text-[#98a2b3]">{c.label}</div>
+                          <div className={`mt-0.5 text-[10px] font-semibold flex items-center justify-between ${
+                            c.selected ? "text-[#2f2b54]" : "text-[#98a2b3]"
+                          }`}>
+                            <span className="truncate">{c.val}</span>
+                            <ChevronDown size={10} className="text-[#cbd5e1] shrink-0" />
+                          </div>
+                        </div>
                       ))}
                     </div>
-                    {/* Mock output */}
+
+                    {/* Prompt area */}
                     <div>
-                      <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3] mb-1">Generated</div>
-                      <div className="rounded-xl border border-[#e9e3ff] bg-gradient-to-br from-white to-[#faf7ff] p-3 space-y-2">
-                        <div className="flex items-baseline gap-2">
-                          <span className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Subject</span>
-                          <span className="text-[11px] font-semibold text-[#2f2b54]">Loved your last drop — Wecollably × {`{{companyName}}`}</span>
-                        </div>
-                        <div className="text-[11px] text-[#2f2b54] leading-relaxed">
-                          Hi {`{{firstName}}`}, I caught your latest launch and was floored by the photography…
-                          <span className="text-[#98a2b3]"> Continues for ~180 words.</span>
-                        </div>
+                      <label className="text-[10px] font-bold text-[#2f2b54] uppercase tracking-wide mb-1.5 block">
+                        Describe your template
+                      </label>
+                      <div className="rounded-2xl border border-[#e6e8ec] bg-white px-3 py-2.5 text-[11px] text-[#2f2b54] leading-relaxed min-h-[64px]">
+                        First outreach to beauty brands — mention my 32k IG audience and offer to send a media kit.
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[9px] text-[#98a2b3]">
+                        <span>The result fills the editor — you can refine it before saving.</span>
+                        <span>96/800</span>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-[10px] text-[#98a2b3]">~3 credits used</span>
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8]">
-                        <Sparkles size={10} /> GPT-4o-mini
-                      </span>
-                    </div>
+                  </div>
+
+                  {/* Footer — Cancel + Generate gradient */}
+                  <div className="px-5 py-3 border-t border-[#e6e8ec] flex items-center justify-end gap-2">
+                    <button type="button" className="h-9 px-3.5 rounded-full text-[11px] font-bold text-[#64748b]">
+                      Cancel
+                    </button>
+                    <button type="button" className="h-9 px-4 rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm shadow-fuchsia-500/30">
+                      <Sparkles size={11} /> Generate
+                    </button>
                   </div>
                 </div>
               </div>
