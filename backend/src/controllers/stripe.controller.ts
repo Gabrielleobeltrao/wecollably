@@ -76,13 +76,16 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
   const currentPeriodEnd = getCurrentPeriodEnd(sub)
   const currentPeriodStart = getCurrentPeriodStart(sub)
 
-  const planFromPrice: "pro" | "free" =
-    priceId && process.env.STRIPE_PRICE_PRO && priceId === process.env.STRIPE_PRICE_PRO
-      ? "pro"
-      : "free"
+  // Mapa priceId → plan. Inverso do PRICE_MAP. Inclui starter + pro_plus.
+  type PlanKey = "free" | "starter" | "pro" | "pro_plus"
+  const PRICE_TO_PLAN: Record<string, PlanKey> = {}
+  if (process.env.STRIPE_PRICE_STARTER)  PRICE_TO_PLAN[process.env.STRIPE_PRICE_STARTER]  = "starter"
+  if (process.env.STRIPE_PRICE_PRO)      PRICE_TO_PLAN[process.env.STRIPE_PRICE_PRO]      = "pro"
+  if (process.env.STRIPE_PRICE_PRO_PLUS) PRICE_TO_PLAN[process.env.STRIPE_PRICE_PRO_PLUS] = "pro_plus"
 
+  const planFromPrice: PlanKey = priceId && PRICE_TO_PLAN[priceId] ? PRICE_TO_PLAN[priceId] : "free"
   const isProStatus = ["active", "trialing"].includes(status)
-  const effectivePlan: "pro" | "free" = isProStatus ? planFromPrice : "free"
+  const effectivePlan: PlanKey = isProStatus ? planFromPrice : "free"
 
   const cancelAtPeriodEnd = sub.cancel_at_period_end ?? false
   const trialEnd = sub.trial_end ? new Date(sub.trial_end * 1000) : null
@@ -127,15 +130,18 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
   invalidateStripeRevenueCache()
 }
 
-const PRICE_MAP: Record<"pro", string> = {
-  pro: process.env.STRIPE_PRICE_PRO!,
+type CheckoutPlan = "starter" | "pro" | "pro_plus"
+const PRICE_MAP: Record<CheckoutPlan, string | undefined> = {
+  starter:  process.env.STRIPE_PRICE_STARTER,
+  pro:      process.env.STRIPE_PRICE_PRO,
+  pro_plus: process.env.STRIPE_PRICE_PRO_PLUS,
 }
 
 export async function createCheckoutSession(req: Request, res: Response) {
   try {
-    const plan = (req.body?.plan || "pro") as "pro"
+    const plan = (req.body?.plan || "pro") as CheckoutPlan
     const priceId = PRICE_MAP[plan]
-    if (!priceId) return res.status(400).json({ error: "Unknown plan" })
+    if (!priceId) return res.status(400).json({ error: "unknown_plan_or_unconfigured", plan })
 
     const user = (req as any).user
 

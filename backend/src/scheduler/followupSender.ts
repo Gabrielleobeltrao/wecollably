@@ -1,5 +1,5 @@
 import dayjs from "dayjs"
-import { PLAN_LIMITS, User } from "../models/user.js"
+import { PLAN_LIMITS, User, hasFollowups } from "../models/user.js"
 import { FOLLOWUP_LIMITS } from "../lib/followupLimits.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
@@ -83,9 +83,8 @@ async function processOneConversation(conv: any) {
     }
   }
 
-  const plan = user.plan || "free"
   const fu = (user.followupSettings || {}) as { enabled?: boolean; delayDays?: number; maxCount?: number }
-  const enabled = plan === "pro" && !!fu.enabled
+  const enabled = hasFollowups(user.plan) && !!fu.enabled
 
   // Configs vivas do usuário sobrescrevem o snapshot, sempre dentro dos limites anti-spam.
   const rawMaxCount   = Number.isFinite(fu.maxCount)  ? Number(fu.maxCount)  : conv.followupMax

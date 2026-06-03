@@ -2,7 +2,7 @@ import { Request, Response } from "express"
 import mongoose from "mongoose"
 import { Campaign } from "../models/campaign.js"
 import { Brand } from "../models/brand.js"
-import { User } from "../models/user.js"
+import { User, hasCampaigns } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
 
 function getUserId(req: Request): string {
@@ -148,9 +148,12 @@ export async function createCampaign(req: Request, res: Response) {
   const initialTemplateId = String(body.initialTemplateId || "").trim()
   if (!initialTemplateId) return res.status(400).json({ error: "missing_initial_template" })
 
-  // Valida templates contra o user
-  const user = await User.findById(userId).select({ templates: 1 }).lean() as any
+  // Valida templates contra o user + plano libera campanha
+  const user = await User.findById(userId).select({ templates: 1, plan: 1 }).lean() as any
   if (!user) return res.status(404).json({ error: "user_not_found" })
+  if (!hasCampaigns(user.plan)) {
+    return res.status(403).json({ error: "plan_locked", feature: "campaigns", requiredPlan: "pro" })
+  }
 
   const userTemplates: any[] = Array.isArray(user.templates) ? user.templates : []
   const initialTpl = userTemplates.find((t) => String(t._id) === initialTemplateId)
@@ -519,6 +522,13 @@ export async function launchCampaign(req: Request, res: Response) {
   try { oid = new mongoose.Types.ObjectId(req.params.id) }
   catch { return res.status(400).json({ error: "invalid_id" }) }
 
+  // Plano libera campanha? (user pode ter criado quando era pro e depois downgrade)
+  const user = await User.findById(userId).select({ plan: 1 }).lean() as any
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  if (!hasCampaigns(user.plan)) {
+    return res.status(403).json({ error: "plan_locked", feature: "campaigns", requiredPlan: "pro" })
+  }
+
   const now = new Date()
   const updated = await Campaign.findOneAndUpdate(
     { _id: oid, userId, status: "draft" },
@@ -570,6 +580,14 @@ export async function resumeCampaign(req: Request, res: Response) {
   let oid: mongoose.Types.ObjectId
   try { oid = new mongoose.Types.ObjectId(req.params.id) }
   catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  // Plano libera campanha? (downgrade após criar)
+  const user = await User.findById(userId).select({ plan: 1 }).lean() as any
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  if (!hasCampaigns(user.plan)) {
+    return res.status(403).json({ error: "plan_locked", feature: "campaigns", requiredPlan: "pro" })
+  }
+
   const now = new Date()
   const updated = await Campaign.findOneAndUpdate(
     { _id: oid, userId, status: "paused" },

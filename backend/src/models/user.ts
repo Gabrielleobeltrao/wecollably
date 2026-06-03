@@ -2,8 +2,10 @@ import { Schema, model, InferSchemaType } from "mongoose"
 import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
 
 export const PLAN_LIMITS = {
-  free: { templates: 2,  emailsPerMonth: 15,  aiCredits: 15  },
-  pro:  { templates: 10, emailsPerMonth: 300, aiCredits: 100 },
+  free:     { templates: 2,  emailsPerMonth: 15,   aiCredits: 15  },
+  starter:  { templates: 5,  emailsPerMonth: 100,  aiCredits: 50  },
+  pro:      { templates: 10, emailsPerMonth: 300,  aiCredits: 100 },
+  pro_plus: { templates: 25, emailsPerMonth: 1000, aiCredits: 300 },
 } as const
 
 // 1 crédito = 100 tokens (input + output combined, ceil up). Renova
@@ -11,7 +13,42 @@ export const PLAN_LIMITS = {
 // da chamada porque o custo só é conhecido pela resposta do provider.
 export const AI_CREDITS_TOKENS_PER_UNIT = 100
 
-export type PlanName = keyof typeof PLAN_LIMITS // "free" | "pro"
+export type PlanName = keyof typeof PLAN_LIMITS // "free" | "starter" | "pro" | "pro_plus"
+
+// ===== Feature gates por plano =====
+// Centraliza "qual plano tem acesso a que" — evita string equality
+// espalhada por dezenas de lugares (que sempre quebra quando o enum
+// cresce). Sempre que adicionar feature paga, expande aqui.
+export const PLAN_FEATURES = {
+  free:     { followups: false, campaigns: false, multiSend: false, proContacts: false },
+  starter:  { followups: false, campaigns: false, multiSend: false, proContacts: true  },
+  pro:      { followups: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+  pro_plus: { followups: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+} as const
+
+/** True se o plano tem auto follow-ups + ONR liberados. */
+export function hasFollowups(plan: string | null | undefined): boolean {
+  const p = (plan || "free") as PlanName
+  return PLAN_FEATURES[p]?.followups ?? false
+}
+
+/** True se o plano libera o dashboard de Campaigns. */
+export function hasCampaigns(plan: string | null | undefined): boolean {
+  const p = (plan || "free") as PlanName
+  return PLAN_FEATURES[p]?.campaigns ?? false
+}
+
+/** True se o plano libera multi-send no popup de contato. */
+export function hasMultiSend(plan: string | null | undefined): boolean {
+  const p = (plan || "free") as PlanName
+  return PLAN_FEATURES[p]?.multiSend ?? false
+}
+
+/** True se o plano libera PRO contacts (emailList items com pro:true). */
+export function hasProContacts(plan: string | null | undefined): boolean {
+  const p = (plan || "free") as PlanName
+  return PLAN_FEATURES[p]?.proContacts ?? false
+}
 
 // ===== Templates do envio inicial =====
 const TemplateAttachmentSchema = new Schema(
@@ -178,7 +215,7 @@ const userSchema = new Schema({
   role:      { type: String, required: true },
 
   // Controle de acesso principal do app
-  plan: { type: String, enum: ["free", "pro"], default: "free", required: true },
+  plan: { type: String, enum: ["free", "starter", "pro", "pro_plus"], default: "free", required: true },
 
   // Stripe (billing)
   stripe: { type: StripeSchema, default: {} },
@@ -269,7 +306,9 @@ userSchema.methods.getMonthlyEmailLimit = function(): number {
 
 // ===== Helpers de billing/acesso =====
 userSchema.methods.isPro = function(): boolean {
-  return this.plan === "pro"
+  // Histórico: "isPro" significava "tier pago com follow-ups". Mantemos
+  // o nome do método mas a semântica agora é "tem follow-ups" (pro + pro_plus).
+  return hasFollowups(this.plan)
 }
 userSchema.methods.isBillingActive = function(): boolean {
   // útil se você quiser mostrar alerta de cobrança

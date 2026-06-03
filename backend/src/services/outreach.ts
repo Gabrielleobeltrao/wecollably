@@ -1,7 +1,7 @@
 import crypto from "crypto"
 import mongoose from "mongoose"
 import { Brand } from "../models/brand.js"
-import { User } from "../models/user.js"
+import { User, hasFollowups } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { getMailer } from "./mailer/index.js"
@@ -180,12 +180,11 @@ export async function startOutreach(input: StartOutreachInput) {
   // ===== Follow-up snapshot =====
   // Config vem do POPUP de contato (por-envio). Só agenda se plan=pro + enabled
   // + pelo menos 1 template selecionado.
-  const plan = (user as any).plan || "free"
   const fuInput = input.followup || { enabled: false, delayDays: 15, templateIds: [] }
   const fuTemplateIds = Array.isArray(fuInput.templateIds)
     ? fuInput.templateIds.filter(Boolean)
     : []
-  const fuEnabled   = plan === "pro" && !!fuInput.enabled && fuTemplateIds.length > 0
+  const fuEnabled   = hasFollowups((user as any).plan) && !!fuInput.enabled && fuTemplateIds.length > 0
   const fuDelayDays = Number.isFinite(fuInput.delayDays) ? Number(fuInput.delayDays) : 15
   const fuMax       = fuEnabled ? fuTemplateIds.length : 0
   const firstFollowupAt = fuEnabled

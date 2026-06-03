@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import { Mail, Repeat, Send, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { authClient } from "../lib/authClient"
-import { fetchCurrentUser, listConversations, toPublicUrl, type ConversationListItem } from "../lib/api"
+import { fetchCurrentUser, listConversations, toPublicUrl, hasFollowups, type ConversationListItem, type PlanName } from "../lib/api"
 import AchievementBadges from "../components/AchievementBadges"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
@@ -58,7 +58,7 @@ type UserInfo = {
   email?: string
   firstName?: string
   emailVerified?: boolean
-  plan: "free" | "pro"
+  plan: PlanName
   totalEmailsSent: number
   monthEmailsSent: number
   emailsPerMonthLimit: number
@@ -165,7 +165,7 @@ export default function Home() {
         email: u.email,
         firstName: u.firstName,
         emailVerified: !!u.emailVerified,
-        plan: (u.plan === "pro" ? "pro" : "free") as "free" | "pro",
+        plan: ((u.plan as PlanName) || "free"),
         totalEmailsSent: u.totalEmailsSent ?? 0,
         monthEmailsSent: u.monthEmailsSent ?? 0,
         emailsPerMonthLimit: u.emailsPerMonthLimit ?? 0,
@@ -333,7 +333,7 @@ export default function Home() {
 
     // Reset hint: Pro = "Apr 15" (dia do billing); Free = "the 1st"
     const resetLabel = (() => {
-      if (user?.plan === "pro" && user?.quotaResetAt) {
+      if (hasFollowups(user?.plan) && user?.quotaResetAt) {
         return new Date(user.quotaResetAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })
       }
       return "the 1st"
@@ -424,7 +424,7 @@ export default function Home() {
           </h1>
           <p className="text-sm text-[#64748b] mt-1">{subtitle}</p>
         </div>
-        {user && user.plan !== "pro" && (
+        {user && !hasFollowups(user.plan) && (
           <button
             onClick={() => setShowUpgrade(true)}
             className="self-start sm:self-auto whitespace-nowrap inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-5 h-[40px] text-white text-sm font-bold hover:opacity-90 transition shadow-sm"
@@ -583,9 +583,9 @@ export default function Home() {
       {/* Nota explicativa sobre o ciclo de reset (varia por plano) */}
       {user && (
         <p className="text-[11px] text-[#98a2b3] -mt-3">
-          {user.plan === "pro"
+          {user.plan !== "free"
             ? <>Your monthly contacts &amp; AI credits renew on <span className="font-bold text-[#6f6aa1]">{resetLabel}</span> — anchored to your billing date so you always get exactly one cycle per payment.</>
-            : <>Your monthly contacts &amp; AI credits renew on the <span className="font-bold text-[#6f6aa1]">1st of each month</span>. Pro users get a renewal aligned to their billing date.</>
+            : <>Your monthly contacts &amp; AI credits renew on the <span className="font-bold text-[#6f6aa1]">1st of each month</span>. Paid plans get a renewal aligned to their billing date.</>
           }
         </p>
       )}

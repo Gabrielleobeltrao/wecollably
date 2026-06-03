@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, CornerDownRight } from "lucide-react"
 import SimpleEmailEditor from "./SimpleEmailEditor"
-import { sendBrandEmails, toPublicUrl, fetchManualCooldown, type ManualCooldownStatus } from "../lib/api"
+import { sendBrandEmails, toPublicUrl, fetchManualCooldown, hasFollowups, hasProContacts, type ManualCooldownStatus, type PlanName } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Portal from "./Portal"
 import Toast from "./Toast"
@@ -158,7 +158,7 @@ export default function BrandPopup({
   const openedNoreplyTemplates = useMemo(() => allTemplates.filter((t) => t.type === "opened_noreply"), [allTemplates])
 
   const [showUpgrade, setShowUpgrade] = useState(false)
-  const [user, setUser] = useState<{ plan: "free" | "pro"; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
+  const [user, setUser] = useState<{ plan: PlanName; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
   // Anexos manuais + ref pro input file
@@ -225,7 +225,7 @@ export default function BrandPopup({
       try {
         const parsed = JSON.parse(raw)
         setUser({
-          plan: parsed?.plan === "pro" ? "pro" : "free",
+          plan: (parsed?.plan as any) || "free",
           monthEmailsSent: parsed?.monthEmailsSent ?? 0,
           emailsPerMonthLimit: parsed?.emailsPerMonthLimit ?? 0,
         })
@@ -252,7 +252,7 @@ export default function BrandPopup({
   }, [brand?._id])
 
   function toggleSelectionGuarded(email: string, isPro?: boolean) {
-    if (isPro && user?.plan !== "pro") {
+    if (isPro && !hasProContacts(user?.plan)) {
       setShowUpgrade(true)
       return
     }
@@ -308,7 +308,7 @@ export default function BrandPopup({
   async function handleSend() {
     if (!brand) return
     if (sending) return // evita clique duplo
-    if (user?.plan !== "pro" && selectedEmails.some(e => options.find(o => o.email === e && o.pro))) {
+    if (!hasProContacts(user?.plan) && selectedEmails.some(e => options.find(o => o.email === e && o.pro))) {
       setShowUpgrade(true)
       return
     }    
@@ -328,13 +328,13 @@ export default function BrandPopup({
     try {
       setSending(true)
   
-      // Follow-up config: só enviado se Pro + enabled + tem template selecionado
-      const fuPayload = (user?.plan === "pro" && fuEnabled && fuTemplateIds.length > 0)
+      // Follow-up config: só enviado se plano libera FU + enabled + tem template
+      const fuPayload = (hasFollowups(user?.plan) && fuEnabled && fuTemplateIds.length > 0)
         ? { enabled: true, delayDays: fuDelayDays, templateIds: fuTemplateIds.filter(Boolean) }
         : undefined
 
-      // Opened-no-reply: condicional pra Pro + enabled + tem template escolhido
-      const onrPayload = (user?.plan === "pro" && onrEnabled && onrTemplateId)
+      // Opened-no-reply: mesma regra
+      const onrPayload = (hasFollowups(user?.plan) && onrEnabled && onrTemplateId)
         ? { enabled: true, templateId: onrTemplateId, delayDays: onrDelayDays }
         : undefined
 
@@ -727,7 +727,7 @@ export default function BrandPopup({
             {/* ===== Auto follow-up (per-send) ===== */}
             <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3">
               <FollowupSection
-                isPro={user?.plan === "pro"}
+                isPro={hasFollowups(user?.plan)}
                 open={fuOpen}
                 onToggleOpen={() => setFuOpen((p) => !p)}
                 enabled={fuEnabled}

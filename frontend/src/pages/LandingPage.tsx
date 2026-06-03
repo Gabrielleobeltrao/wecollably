@@ -902,107 +902,183 @@ export default function LandingPage() {
             </p>
           </Reveal>
 
-          <div className="mt-14 grid md:grid-cols-2 gap-6 max-w-4xl mx-auto">
-            {/* FREE */}
+          <div className="mt-14 grid md:grid-cols-2 lg:grid-cols-4 gap-5 max-w-7xl mx-auto">
+            {/* ============== FREE ============== */}
             <Reveal>
-              <div className="h-full rounded-3xl border border-[#efe7ff] bg-white p-7 flex flex-col">
+              <div className="h-full rounded-3xl border border-[#efe7ff] bg-white p-6 flex flex-col">
                 <div className="text-xs font-bold tracking-widest uppercase text-[#98a2b3]">Free</div>
                 <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-5xl font-bold">$0</span>
-                  <span className="text-sm font-semibold text-[#98a2b3]">/ forever</span>
+                  <span className="text-4xl font-bold">$0</span>
+                  <span className="text-xs font-semibold text-[#98a2b3]">/ forever</span>
                 </div>
-                <p className="mt-2 text-sm text-[#615a8a]">Perfect to try it out and land your first replies.</p>
-                <ul className="mt-6 flex flex-col gap-3 text-sm">
+                <p className="mt-2 text-xs text-[#615a8a]">Try it out, land your first replies.</p>
+                <ul className="mt-5 flex flex-col gap-2 text-xs">
                   {[
                     "15 contacts / month",
                     "15 AI credits / month",
-                    "2 reusable templates",
-                    "Standard verified contacts",
+                    "2 templates",
+                    "Standard contacts",
                     "All-in-one inbox",
                   ].map((f, i) => (
-                    <li key={i} className="flex items-start gap-2.5">
-                      <span className="h-5 w-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                        <Check size={12} strokeWidth={3} />
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+                        <Check size={10} strokeWidth={3} />
                       </span>
                       <span className="text-[#2f2b54]">{f}</span>
                     </li>
                   ))}
-                  <li className="flex items-start gap-2.5 opacity-60">
-                    <span className="h-5 w-5 rounded-full bg-[#f0f2f6] text-[#98a2b3] flex items-center justify-center shrink-0 text-[10px] font-bold">×</span>
-                    <span className="text-[#615a8a]">
-                      <span className="font-bold text-[10px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-[#f0f2f6] text-[#98a2b3]">Pro</span>
-                      contacts locked
-                    </span>
-                  </li>
                 </ul>
-                <p className="mt-4 text-[11px] text-[#98a2b3]">
-                  Quotas renew on the <span className="font-bold text-[#615a8a]">1st of each month</span>.
-                </p>
-                <div className="mt-auto pt-7">
+                <div className="mt-auto pt-6">
                   <Link
                     to="/register"
-                    className="w-full inline-flex items-center justify-center gap-2 h-12 rounded-full bg-[#f0eaff] text-[#2f2b54] font-bold hover:bg-[#e6dcff] transition"
+                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-[#f0eaff] text-[#2f2b54] font-bold text-sm hover:bg-[#e6dcff] transition"
                   >
-                    Get started free
+                    Get started
                   </Link>
                 </div>
               </div>
             </Reveal>
 
-            {/* PRO */}
+            {/* ============== STARTER ============== */}
+            <Reveal delay={60}>
+              <div className="h-full rounded-3xl border-2 border-[#e9e3ff] bg-gradient-to-br from-white to-[#faf7ff] p-6 flex flex-col">
+                <div className="text-xs font-bold tracking-widest uppercase text-[#5e51a8]">Starter</div>
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-4xl font-bold">$9.99</span>
+                  <span className="text-xs font-semibold text-[#98a2b3]">/ month</span>
+                </div>
+                <p className="mt-2 text-xs text-[#615a8a]">Step up your outreach with PRO contacts.</p>
+                <ul className="mt-5 flex flex-col gap-2 text-xs">
+                  <li className="flex items-start gap-2">
+                    <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-400 text-white flex items-center justify-center shrink-0 mt-0.5">
+                      <Check size={10} strokeWidth={3} />
+                    </span>
+                    <span className="text-[#2f2b54]">
+                      <span className="font-bold text-[9px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
+                      contacts unlocked
+                    </span>
+                  </li>
+                  {[
+                    "100 contacts / month",
+                    "50 AI credits / month",
+                    "5 templates",
+                    "All-in-one inbox",
+                  ].map((f, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+                        <Check size={10} strokeWidth={3} />
+                      </span>
+                      <span className="text-[#2f2b54]">{f}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-auto pt-6">
+                  <Link
+                    to="/register"
+                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-[#5e51a8] text-white font-bold text-sm hover:opacity-90 transition"
+                  >
+                    Start with Starter
+                  </Link>
+                </div>
+              </div>
+            </Reveal>
+
+            {/* ============== PRO ============== */}
             <Reveal delay={120}>
-              <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#bf2d99] p-7 text-white overflow-hidden flex flex-col shadow-2xl shadow-fuchsia-500/20">
-                <div className="absolute top-4 right-4">
-                  <Pill className="bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54]">
-                    <Crown size={11} /> Most popular
+              <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#bf2d99] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-fuchsia-500/20">
+                <div className="absolute top-3 right-3">
+                  <Pill className="bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54] text-[9px]">
+                    <Crown size={10} /> Most popular
                   </Pill>
                 </div>
                 <div className="text-xs font-bold tracking-widest uppercase text-white/70">Pro</div>
                 <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-5xl font-bold">$19.99</span>
-                  <span className="text-sm font-semibold text-white/70">/ month</span>
+                  <span className="text-4xl font-bold">$19.99</span>
+                  <span className="text-xs font-semibold text-white/70">/ month</span>
                 </div>
-                <p className="mt-2 text-sm text-white/80">Everything you need to land collabs on autopilot.</p>
-                <ul className="mt-6 flex flex-col gap-3 text-sm">
-                  {/* Destaque do que diferencia o Pro: contatos PRO desbloqueados */}
-                  <li className="flex items-start gap-2.5">
-                    <span className="h-5 w-5 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0">
-                      <Check size={12} strokeWidth={3} />
+                <p className="mt-2 text-xs text-white/80">Auto follow-ups & campaigns unlock.</p>
+                <ul className="mt-5 flex flex-col gap-2 text-xs">
+                  <li className="flex items-start gap-2">
+                    <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
+                      <Check size={10} strokeWidth={3} />
                     </span>
-                    <span>
-                      <span className="font-bold text-[10px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54]">Pro</span>
-                      contacts unlocked — direct PR & marketing leads
-                    </span>
+                    <span><strong>Campaigns</strong> + follow-ups</span>
                   </li>
                   {[
                     "300 contacts / month",
                     "100 AI credits / month",
-                    "10 reusable templates",
-                    "Automatic follow-ups",
-                    "Multi-send to several contacts",
+                    "10 templates",
+                    "Multi-send",
+                    "PRO contacts unlocked",
                   ].map((f, i) => (
-                    <li key={i} className="flex items-start gap-2.5">
-                      <span className="h-5 w-5 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0">
-                        <Check size={12} strokeWidth={3} />
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
+                        <Check size={10} strokeWidth={3} />
                       </span>
                       <span>{f}</span>
                     </li>
                   ))}
                 </ul>
-                <p className="mt-4 text-[11px] text-white/70">
-                  Quotas renew on your <span className="font-bold text-white">billing date</span> — pay once, get exactly one full cycle.
-                </p>
-                <div className="mt-auto pt-7">
+                <div className="mt-auto pt-6">
                   <Link
                     to="/register"
-                    className="w-full inline-flex items-center justify-center gap-2 h-12 rounded-full bg-white text-[#2f2b54] font-bold hover:opacity-90 transition"
+                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
                   >
-                    Start your Pro journey <ArrowRight size={16} />
+                    Go Pro <ArrowRight size={14} />
+                  </Link>
+                </div>
+              </div>
+            </Reveal>
+
+            {/* ============== PRO+ ============== */}
+            <Reveal delay={180}>
+              <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#1a1834] via-[#2f2b54] to-[#5e51a8] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-indigo-500/20 border border-white/10">
+                <div className="absolute top-3 right-3">
+                  <Pill className="bg-white/15 backdrop-blur text-white text-[9px] border border-white/20">
+                    <Sparkles size={10} /> Best value
+                  </Pill>
+                </div>
+                <div className="text-xs font-bold tracking-widest uppercase text-white/70">Pro+</div>
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-4xl font-bold">$49.99</span>
+                  <span className="text-xs font-semibold text-white/70">/ month</span>
+                </div>
+                <p className="mt-2 text-xs text-white/80">For agencies & power creators.</p>
+                <ul className="mt-5 flex flex-col gap-2 text-xs">
+                  <li className="flex items-start gap-2">
+                    <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
+                      <Check size={10} strokeWidth={3} />
+                    </span>
+                    <span><strong>Everything in Pro</strong> +</span>
+                  </li>
+                  {[
+                    "1,000 contacts / month",
+                    "300 AI credits / month",
+                    "25 templates",
+                    "Priority support",
+                  ].map((f, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
+                        <Check size={10} strokeWidth={3} />
+                      </span>
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-auto pt-6">
+                  <Link
+                    to="/register"
+                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
+                  >
+                    Get Pro+ <ArrowRight size={14} />
                   </Link>
                 </div>
               </div>
             </Reveal>
           </div>
+          <p className="mt-6 text-center text-[11px] text-[#98a2b3]">
+            Paid plans renew on your billing date · Free renews on the 1st · Cancel anytime
+          </p>
         </div>
       </section>
 

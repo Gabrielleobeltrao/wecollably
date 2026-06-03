@@ -1,6 +1,41 @@
 // ===== Types base =====
 export type User = { id: string; name: string; email: string }
 
+/** Tier do plano — bate com PLAN_LIMITS do backend (backend/src/models/user.ts).
+ *  Quando adicionar novo tier, atualizar dos dois lados E os feature gates
+ *  centralizados em hasFollowups / hasCampaigns / hasMultiSend abaixo. */
+export type PlanName = "free" | "starter" | "pro" | "pro_plus"
+
+// ===== Feature gates (espelho do PLAN_FEATURES do backend) =====
+const PLAN_FEATURES: Record<PlanName, { followups: boolean; campaigns: boolean; multiSend: boolean; proContacts: boolean }> = {
+  free:     { followups: false, campaigns: false, multiSend: false, proContacts: false },
+  starter:  { followups: false, campaigns: false, multiSend: false, proContacts: true  },
+  pro:      { followups: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+  pro_plus: { followups: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+}
+export function hasFollowups(plan: string | null | undefined): boolean {
+  return PLAN_FEATURES[(plan || "free") as PlanName]?.followups ?? false
+}
+export function hasCampaigns(plan: string | null | undefined): boolean {
+  return PLAN_FEATURES[(plan || "free") as PlanName]?.campaigns ?? false
+}
+export function hasMultiSend(plan: string | null | undefined): boolean {
+  return PLAN_FEATURES[(plan || "free") as PlanName]?.multiSend ?? false
+}
+export function hasProContacts(plan: string | null | undefined): boolean {
+  return PLAN_FEATURES[(plan || "free") as PlanName]?.proContacts ?? false
+}
+/** Display name pra usar em UI (badges, billing, etc). */
+export function planLabel(plan: string | null | undefined): string {
+  switch (plan) {
+    case "starter":  return "Starter"
+    case "pro":      return "Pro"
+    case "pro_plus": return "Pro+"
+    case "free":
+    default:         return "Free"
+  }
+}
+
 const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8181"
 export const API_ORIGIN = BASE_URL.replace(/\/+$/, "")
 
@@ -34,7 +69,7 @@ export type FullUser = User & {
   country?: string
   city?: string
   role?: string
-  plan?: "free" | "pro"
+  plan?: PlanName
   templateLimit?: number
 
   totalEmailsSent?: number
@@ -50,7 +85,7 @@ export type FullUser = User & {
 
 // =============== NEW: tipos de billing ===========================
 export type BillingInfo = {
-  plan: "free" | "pro"
+  plan: PlanName
   status?: string
   paidThrough?: string | null
   nextChargeAt?: string | null
@@ -535,7 +570,7 @@ export type AdminUserRow = {
   firstName: string
   lastName: string
   role: "Creator" | "Adm"
-  plan: "free" | "pro"
+  plan: PlanName
   emailVerified: boolean
   totalEmailsSent: number
   createdAt: string
@@ -552,7 +587,7 @@ export type AdminUsersResponse = {
 export async function listAdminUsers(params: {
   q?: string
   role?: "Creator" | "Adm" | ""
-  plan?: "free" | "pro" | ""
+  plan?: PlanName | ""
   page?: number
   limit?: number
 } = {}): Promise<AdminUsersResponse> {
@@ -719,7 +754,7 @@ export type AdminAiUsageLogRow = {
   feature: "template_generate" | string
   provider: string
   model: string
-  user: { id: string; email: string; name: string; plan: "free" | "pro" }
+  user: { id: string; email: string; name: string; plan: PlanName }
   inputPreview: string
   outputPreview: string
   tokens: { prompt: number; completion: number; total: number }
@@ -799,7 +834,7 @@ export async function updateAdminUser(
     firstName: string
     lastName: string
     role: "Creator" | "Adm"
-    plan: "free" | "pro"
+    plan: PlanName
     emailVerified: boolean
     phone: string
     country: string

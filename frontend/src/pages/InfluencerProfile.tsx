@@ -14,6 +14,7 @@ import {
   checkUsernameAvailable,
 } from "../lib/api"
 import type { BillingInfo } from "../lib/api"
+import { hasFollowups, planLabel } from "../lib/api"
 import { authClient } from "../lib/authClient"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
@@ -446,7 +447,10 @@ export default function InfluencerProfile() {
   // ===== Render =====
   const fullName = [form.firstName, form.lastName].filter(Boolean).join(" ").trim() || user?.email || "Profile"
   const initial = (fullName || "?").charAt(0).toUpperCase()
-  const isPro = user?.plan === "pro"
+  // "isPro" aqui = "tem tier pago com follow-ups" (pro ou pro+).
+  // Pra display de badge usamos o plano específico via planLabel.
+  const isPro = hasFollowups(user?.plan)
+  const isFree = (user?.plan || "free") === "free"
 
   return (
     <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
@@ -463,12 +467,12 @@ export default function InfluencerProfile() {
               {user?.role && (
                 <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#2f2b54] uppercase tracking-wider">{user.role}</span>
               )}
-              {isPro ? (
-                <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider">
-                  <Crown size={10} /> Pro
-                </span>
-              ) : (
+              {isFree ? (
                 <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#64748b] uppercase tracking-wider">Free plan</span>
+              ) : (
+                <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider">
+                  <Crown size={10} /> {planLabel(user?.plan)}
+                </span>
               )}
             </div>
           </div>
@@ -722,9 +726,9 @@ export default function InfluencerProfile() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <BillingTile
               label="Current plan"
-              value={billing?.plan ? <span className="capitalize">{billing.plan}</span> : "—"}
+              value={billing?.plan ? <span>{planLabel(billing.plan)}</span> : "—"}
               hint={billing?.status ? `Status: ${billing.status}` : "Loading…"}
-              accent={billing?.plan === "pro" ? "pro" : undefined}
+              accent={billing?.plan && billing.plan !== "free" ? "pro" : undefined}
             />
             <BillingTile
               label="Paid through"
@@ -779,7 +783,7 @@ export default function InfluencerProfile() {
                     }
                   />
                 )}
-                {billing.plan === "pro" && (
+                {billing.plan !== "free" && (
                   <button
                     type="button"
                     onClick={() =>
@@ -792,7 +796,7 @@ export default function InfluencerProfile() {
                     <CreditCard size={14} /> Open billing portal
                   </button>
                 )}
-                {billing.plan === "pro" && !billing.cancelAtPeriodEnd && (
+                {billing.plan !== "free" && !billing.cancelAtPeriodEnd && (
                   <button
                     type="button"
                     onClick={async () => {
@@ -832,7 +836,7 @@ export default function InfluencerProfile() {
         open={showUpgrade}
         onClose={() => setShowUpgrade(false)}
         user={{
-          plan: user?.plan === "pro" ? "pro" : "free",
+          plan: (user?.plan as any) || "free",
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}

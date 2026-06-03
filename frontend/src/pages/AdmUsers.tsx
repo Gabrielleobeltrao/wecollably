@@ -37,7 +37,7 @@ export default function AdmUsers() {
   const [q, setQ] = useState("")
   const debouncedQ = useDebounced(q, 300)
   const [role, setRole] = useState<"" | "Creator" | "Adm">("")
-  const [plan, setPlan] = useState<"" | "free" | "pro">("")
+  const [plan, setPlan] = useState<"" | "free" | "starter" | "pro" | "pro_plus">("")
   const [page, setPage] = useState(1)
   const [perPage, setPerPage] = useState<number>(() => {
     const saved = Number(localStorage.getItem("admUsers.perPage"))
@@ -211,7 +211,9 @@ export default function AdmUsers() {
           >
             <option value="">All plans</option>
             <option value="free">Free</option>
+            <option value="starter">Starter</option>
             <option value="pro">Pro</option>
+            <option value="pro_plus">Pro+</option>
           </select>
         </div>
       </div>

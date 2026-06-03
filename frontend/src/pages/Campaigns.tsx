@@ -8,8 +8,9 @@ import {
 import Toast from "../components/Toast"
 import {
   listCampaigns, getCampaign, launchCampaign, pauseCampaign, resumeCampaignAction,
-  deleteCampaign, getBrand, toPublicUrl, listBrands, swapCampaignContact,
-  type CampaignSummary, type CampaignDetail, type Brand,
+  deleteCampaign, getBrand, toPublicUrl, listBrands, swapCampaignContact, fetchCurrentUser,
+  hasCampaigns, planLabel,
+  type CampaignSummary, type CampaignDetail, type Brand, type PlanName,
 } from "../lib/api"
 import { buildCampaignSchedule, effectiveStartDate } from "../lib/campaignSchedule"
 import CampaignCalendar from "../components/CampaignCalendar"
@@ -77,6 +78,19 @@ export default function Campaigns() {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
+  const [userPlan, setUserPlan] = useState<PlanName>("free")
+
+  // Carrega plano do user (gate da feature). Vem do localStorage cache primeiro
+  // pra UX rápida, depois confirma do /user/me.
+  useEffect(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem("user") || "null")
+      if (cached?.plan) setUserPlan(cached.plan as PlanName)
+    } catch {}
+    fetchCurrentUser().then((u) => {
+      if (u?.plan) setUserPlan(u.plan as PlanName)
+    }).catch(() => { /* mantém cache */ })
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -150,6 +164,31 @@ export default function Campaigns() {
     !RUNNING_STATUSES.includes(c.status as any) &&
     (!primary || c._id !== primary._id),
   )
+
+  // Gate da feature: plano free e starter não têm campanha.
+  if (!hasCampaigns(userPlan)) {
+    return (
+      <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
+        <div className="mt-10 max-w-2xl mx-auto w-full">
+          <div className="rounded-3xl border-2 border-dashed border-[#e9e3ff] bg-gradient-to-br from-[#faf7ff] to-white p-10 text-center">
+            <div className="w-16 h-16 rounded-full bg-gradient-to-br from-amber-400 to-pink-500 text-white flex items-center justify-center mx-auto mb-4">
+              <Megaphone size={28} />
+            </div>
+            <h2 className="text-xl font-bold text-[#2f2b54]">Campaigns are a Pro feature</h2>
+            <p className="text-sm text-[#64748b] mt-2 max-w-md mx-auto">
+              You're on the <strong>{planLabel(userPlan)}</strong> plan. Upgrade to <strong>Pro</strong> or <strong>Pro+</strong> to unlock automated outreach campaigns with scheduled sends, follow-ups, and the reply-handling engine.
+            </p>
+            <Link
+              to="/profile-influencer"
+              className="mt-6 inline-flex items-center gap-2 h-11 px-6 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-white text-sm font-bold hover:opacity-90 shadow-sm"
+            >
+              <Sparkles size={14} /> See upgrade options
+            </Link>
+          </div>
+        </div>
+      </main>
+    )
+  }
 
   return (
     <main className="flex flex-col w-full px-4 lg:px-10 pb-10">

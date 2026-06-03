@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Crown } from "lucide-react"
-import { createProCheckoutSession } from "../lib/api"
+import { createProCheckoutSession, type PlanName } from "../lib/api"
 import Portal from "./Portal"
 import Toast from "./Toast"
 
@@ -8,7 +8,7 @@ type Props = {
   open: boolean
   onClose: () => void
   user?: {
-    plan?: "free" | "pro"
+    plan?: PlanName
     monthEmailsSent?: number
     emailsPerMonthLimit?: number
     templates?: string

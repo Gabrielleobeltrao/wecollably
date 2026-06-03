@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2, ChevronDown } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
-import { deleteTemplate, saveTemplate, aiGenerateTemplate } from "../lib/api"
+import { deleteTemplate, saveTemplate, aiGenerateTemplate, type PlanName } from "../lib/api"
 import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji, AiCreditsStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
@@ -103,12 +103,12 @@ export default function InfluencerTemplate() {
     } catch {}
   }, [aiTone, aiLength, aiGoal, aiLanguage, aiFormat, aiEmoji])
   const [user, setUser] = useState<{
-    plan: "free" | "pro"
+    plan: PlanName
     monthEmailsSent?: number
     emailsPerMonthLimit?: number
   } | null>(null)
 
-  const [plan, setPlan] = useState<"free" | "pro">("free")
+  const [plan, setPlan] = useState<PlanName>("free")
   const [templateLimit, setTemplateLimit] = useState<number>(3)
 
   useEffect(() => {
