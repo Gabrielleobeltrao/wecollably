@@ -983,6 +983,212 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* ============== AI TEMPLATE GENERATOR SPOTLIGHT ============== */}
+      <section id="ai-generator" className="relative py-20 lg:py-32 overflow-hidden bg-white">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
+            {/* LEFT: mockup do gerador */}
+            <Reveal>
+              <div className="relative order-2 lg:order-1">
+                <div className="absolute -inset-4 bg-gradient-to-br from-violet-300/30 via-fuchsia-300/20 to-purple-200/30 blur-3xl rounded-3xl" />
+                <div className="relative rounded-3xl bg-white border border-[#efe7ff] shadow-2xl shadow-violet-500/10 overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#f0f2f6] flex items-center gap-2">
+                    <div className="h-7 w-7 rounded-full bg-gradient-to-br from-purple-500 to-fuchsia-500 text-white flex items-center justify-center shrink-0">
+                      <Wand2 size={13} />
+                    </div>
+                    <span className="text-[11px] font-bold text-[#2f2b54]">Generate with AI</span>
+                  </div>
+                  <div className="p-5 space-y-3">
+                    {/* Mock prompt */}
+                    <div>
+                      <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3] mb-1">Prompt</div>
+                      <div className="rounded-xl border border-[#e9e3ff] bg-[#fafbfc] p-2.5 text-[11px] text-[#2f2b54] leading-relaxed">
+                        Pitch a Brazilian beauty creator (180k IG, skincare niche) for a paid collab — friendly tone, mention their last campaign.
+                      </div>
+                    </div>
+                    {/* Mock controls */}
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: "Friendly",     cls: "bg-[#5e51a8] text-white" },
+                        { label: "Medium",       cls: "bg-[#f7f3ff] text-[#5e51a8] border border-[#e9e3ff]" },
+                        { label: "Paid collab",  cls: "bg-[#f7f3ff] text-[#5e51a8] border border-[#e9e3ff]" },
+                        { label: "English",      cls: "bg-[#f7f3ff] text-[#5e51a8] border border-[#e9e3ff]" },
+                      ].map((c) => (
+                        <span key={c.label} className={`text-[9px] font-bold rounded-full px-2 py-0.5 ${c.cls}`}>{c.label}</span>
+                      ))}
+                    </div>
+                    {/* Mock output */}
+                    <div>
+                      <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3] mb-1">Generated</div>
+                      <div className="rounded-xl border border-[#e9e3ff] bg-gradient-to-br from-white to-[#faf7ff] p-3 space-y-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Subject</span>
+                          <span className="text-[11px] font-semibold text-[#2f2b54]">Loved your last drop — Wecollably × {`{{companyName}}`}</span>
+                        </div>
+                        <div className="text-[11px] text-[#2f2b54] leading-relaxed">
+                          Hi {`{{firstName}}`}, I caught your latest launch and was floored by the photography…
+                          <span className="text-[#98a2b3]"> Continues for ~180 words.</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-[10px] text-[#98a2b3]">~3 credits used</span>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8]">
+                        <Sparkles size={10} /> GPT-4o-mini
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
+
+            {/* RIGHT: copy */}
+            <Reveal delay={120}>
+              <div className="order-1 lg:order-2">
+                <Pill className="bg-[#f3e8ff] text-[#5e51a8] mb-4">
+                  <Wand2 size={12} /> AI template generator
+                </Pill>
+                <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight">
+                  Stop staring at <span className="gradient-brand-text">blank drafts</span>
+                </h2>
+                <p className="mt-4 text-[#615a8a] text-base">
+                  Describe your goal in plain language. Pick a tone, length, format. The AI writes
+                  a complete subject + body using <strong>your</strong> creator profile, social stats,
+                  and the brand's name — already plugged in via template variables.
+                </p>
+
+                <div className="mt-8 space-y-4">
+                  {[
+                    { icon: Sparkles, title: "Personalized, not generic", desc: "The prompt knows your niche, your style, your numbers — the output sounds like you, not ChatGPT." },
+                    { icon: Layers,   title: "All template types",         desc: "Initial outreach, follow-ups, and opened-but-no-reply re-engagements — each with its own AI brief." },
+                    { icon: Zap,      title: "Credit-metered",             desc: "1 credit ≈ 100 tokens. Free gets 15/month, Starter 30, Pro 100, Pro+ 300. Renews monthly." },
+                  ].map((mf, i) => (
+                    <div key={i} className="flex items-start gap-3">
+                      <div className="h-9 w-9 rounded-xl bg-white border border-[#e9e3ff] text-[#5e51a8] flex items-center justify-center shrink-0 shadow-sm">
+                        <mf.icon size={16} />
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold text-[#2f2b54]">{mf.title}</div>
+                        <p className="text-[13px] text-[#615a8a] leading-relaxed mt-0.5">{mf.desc}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
+                  <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8]">PAID</span>
+                  <span>Available on <strong>Starter</strong> and up — credits scale by tier.</span>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      {/* ============== FOLLOW-UPS SPOTLIGHT ============== */}
+      <section id="followups" className="relative py-20 lg:py-32 overflow-hidden bg-gradient-to-br from-[#fff1f8] via-white to-[#faf7ff]">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
+            {/* LEFT: copy */}
+            <Reveal>
+              <Pill className="bg-gradient-to-r from-pink-100 to-rose-100 text-[#bf2d99] mb-4">
+                <Repeat size={12} /> Follow-ups
+              </Pill>
+              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight">
+                The replies are <span className="gradient-brand-text">in the follow-up</span>
+              </h2>
+              <p className="mt-4 text-[#615a8a] text-base">
+                Most brand inboxes are buried. One ping isn't enough — but ten is spam. We sit in
+                the sweet spot: a configurable cadence that keeps your thread warm, stops the second
+                the brand replies, and switches tactics when you get an open without a response.
+              </p>
+
+              <div className="mt-8 space-y-4">
+                {[
+                  { icon: Repeat, title: "Multi-step auto sequence",  desc: "Up to 5 follow-ups per contact, each with its own template. Cadence is yours — 3 to 30 days between steps." },
+                  { icon: Eye,    title: "Opened-but-no-reply (ONR)", desc: "When the open pixel detects a read without a reply, fires a different template — a fresh angle, not a nag." },
+                  { icon: Inbox,  title: "Auto-stop on reply",        desc: "Brand replies? Every queued follow-up is cancelled instantly. No 'oops, I already responded' awkwardness." },
+                  { icon: Calendar, title: "Same thread, same subject", desc: "Follow-ups go inline on the original thread (no 'Re: Re: Re:' chains). Better deliverability, less spammy." },
+                ].map((mf, i) => (
+                  <div key={i} className="flex items-start gap-3">
+                    <div className="h-9 w-9 rounded-xl bg-white border border-pink-200 text-[#bf2d99] flex items-center justify-center shrink-0 shadow-sm">
+                      <mf.icon size={16} />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-[#2f2b54]">{mf.title}</div>
+                      <p className="text-[13px] text-[#615a8a] leading-relaxed mt-0.5">{mf.desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
+                <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
+                <span>Auto follow-ups & ONR are on <strong>Pro</strong> and <strong>Pro+</strong>.</span>
+              </div>
+            </Reveal>
+
+            {/* RIGHT: visual mock — timeline com 3 sends */}
+            <Reveal delay={120}>
+              <div className="relative">
+                <div className="absolute -inset-4 bg-gradient-to-br from-pink-300/30 via-rose-300/20 to-fuchsia-200/30 blur-3xl rounded-3xl" />
+                <div className="relative rounded-3xl bg-white border border-[#efe7ff] shadow-2xl shadow-pink-500/10 overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#f0f2f6] flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <div className="h-7 w-7 rounded-full bg-gradient-to-br from-pink-500 to-rose-500 text-white flex items-center justify-center shrink-0">
+                        <Repeat size={13} />
+                      </div>
+                      <span className="text-[11px] font-bold text-[#2f2b54]">Thread · ja***@brandA.com</span>
+                    </div>
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-1.5 py-0.5">Open</span>
+                  </div>
+
+                  {/* Timeline */}
+                  <div className="p-5">
+                    <div className="relative pl-4 space-y-4 before:absolute before:left-1 before:top-2 before:bottom-2 before:w-0.5 before:bg-gradient-to-b before:from-[#e9e3ff] before:via-pink-200 before:to-cyan-200">
+                      {/* Initial */}
+                      <div className="relative">
+                        <div className="absolute -left-3 top-1.5 w-2.5 h-2.5 rounded-full bg-[#5e51a8] ring-2 ring-white" />
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[#2f2b54]">Initial pitch</span>
+                          <span className="text-[10px] text-[#98a2b3]">Mon, 9:14 AM</span>
+                        </div>
+                        <p className="text-[11px] text-[#615a8a] mt-0.5">Hi Jane, I'd love to collab on your upcoming launch…</p>
+                      </div>
+                      {/* FU 1 */}
+                      <div className="relative">
+                        <div className="absolute -left-3 top-1.5 w-2.5 h-2.5 rounded-full bg-pink-400 ring-2 ring-white" />
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[#2f2b54]">Follow-up #1</span>
+                          <span className="text-[10px] text-[#98a2b3]">Thu, 9:14 AM</span>
+                        </div>
+                        <p className="text-[11px] text-[#615a8a] mt-0.5">Just bumping this in case it got buried — would love to hear your thoughts.</p>
+                      </div>
+                      {/* ONR */}
+                      <div className="relative">
+                        <div className="absolute -left-3 top-1.5 w-2.5 h-2.5 rounded-full bg-cyan-400 ring-2 ring-white" />
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-700">
+                            <Eye size={10} /> Open detected · ONR fires
+                          </span>
+                          <span className="text-[10px] text-[#98a2b3]">+2d</span>
+                        </div>
+                        <p className="text-[11px] text-[#615a8a] mt-0.5">Different angle — "I noticed you might have seen my note. Here's a shorter version…"</p>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 pt-3 border-t border-dashed border-[#f0f2f6] text-[10px] text-[#98a2b3] flex items-center gap-1.5">
+                      <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      Brand replies → all remaining follow-ups cancelled automatically.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
       {/* ============== SCREENSHOTS / GALLERY ============== */}
       <section className="py-20 lg:py-32">
         <div className="max-w-7xl mx-auto px-5 lg:px-10">
@@ -1180,7 +1386,7 @@ export default function LandingPage() {
                     <span><strong>Everything in Pro</strong> +</span>
                   </li>
                   {[
-                    "1,000 contacts / month",
+                    "700 contacts / month",
                     "300 AI credits / month",
                     "25 templates",
                   ].map((f, i) => (

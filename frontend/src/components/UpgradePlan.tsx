@@ -65,7 +65,7 @@ const TIERS: Array<{
     tagline: "For power creators.",
     highlight: false,
     features: [
-      "1,000 contacts / month",
+      "700 contacts / month",
       "300 AI credits",
       "25 templates",
       "Everything in Pro",
