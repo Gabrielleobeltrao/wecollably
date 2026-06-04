@@ -73,14 +73,21 @@ function normalizeEmailList(input?: IncomingEmail[]) {
 // IMPORTANTE: o binário (imageData / imageMime) NUNCA vai na resposta JSON —
 // o frontend acessa via /brands/:id/image/file. Spreadar o Buffer inteiro aqui
 // causava trafego de ~500KB-2MB por brand desnecessariamente.
-function serializeBrand(doc: any) {
+function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
   if (!doc) return doc
   // Presence flag: prefere imageData (quando o doc veio sem .select), cai pra imageMime
   // (quando a listagem exclui imageData mas inclui imageMime como indicador leve).
   const hasImage = !!doc.imageData || !!doc.imageMime
   const { imageData: _imageData, imageMime: _imageMime, ...rest } = doc
+  // Filtra emails marcados como inválidos (bounced) — escondidos automaticamente
+  // pra UI normal. Admin passa includeBounced=true pra ver o estado completo
+  // (e mostrar ícone de "✗ inválido" pros que vieram com bouncedAt).
+  const emailList = Array.isArray(rest.emailList)
+    ? (opts?.includeBounced ? rest.emailList : rest.emailList.filter((e: any) => !e?.bouncedAt))
+    : rest.emailList
   return {
     ...rest,
+    emailList,
     imageUrl: hasImage ? `/brands/${doc._id.toString()}/image/file` : undefined,
   }
 }
@@ -147,8 +154,10 @@ export async function listBrands(req: Request, res: Response) {
       Brand.countDocuments(filter),
     ])
 
-    // injeta imageUrl calculada
-    const data = rawData.map(serializeBrand)
+    // injeta imageUrl calculada (admin pode passar includeBounced=true pra
+    // ver emails marcados como inválidos)
+    const includeBounced = String(req.query.includeBounced || "") === "true"
+    const data = rawData.map((d) => serializeBrand(d, { includeBounced }))
 
     return res.json({
       data,
@@ -171,8 +180,8 @@ export async function getBrand(req: Request, res: Response) {
     if (!brand) {
       return res.status(404).json({ error: "Brand not found" })
     }
-
-    return res.json(serializeBrand(brand))
+    const includeBounced = String(req.query.includeBounced || "") === "true"
+    return res.json(serializeBrand(brand, { includeBounced }))
   } catch {
     return res.status(400).json({ error: "Invalid id" })
   }

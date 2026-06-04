@@ -4,6 +4,13 @@ export interface BrandEmail {
   email: string
   firstname?: string
   pro?: boolean
+  // Email validity tracking — populado pelo webhook de delivery events do Resend.
+  // Quando bouncedAt é set, o email é considerado inválido e a UI o esconde
+  // (filtrado por serializeBrand no controller). bounceCount permite políticas
+  // tipo "marca após N bounces" no futuro.
+  bouncedAt?: Date | null
+  bounceCount?: number
+  bounceReason?: string | null
 }
 
 export interface BrandDocument extends Document {
@@ -25,6 +32,9 @@ const emailSchema = new Schema<BrandEmail>({
   email: { type: String, required: true, trim: true },
   firstname: { type: String, required: false, trim: true },
   pro: { type: Boolean, required: false, default: false },
+  bouncedAt:    { type: Date,   default: null, index: true },
+  bounceCount:  { type: Number, default: 0 },
+  bounceReason: { type: String, default: null },
 })
 
 const brandSchema = new Schema<BrandDocument>(
