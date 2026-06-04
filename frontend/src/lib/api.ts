@@ -866,7 +866,20 @@ export async function isAdmin(): Promise<boolean> {
 }
 
 // ===== Brands API =====
-export type BrandEmail = { email: string; firstname?: string; pro?: boolean }
+export type BrandEmail = {
+  email: string
+  firstname?: string
+  pro?: boolean
+  // Bounce tracking (populated pelo webhook de delivery events do Resend).
+  // Bounced emails ficam só pra Admin (listBrands com includeBounced=true);
+  // regular UI esconde via serializeBrand.
+  bouncedAt?: string | null
+  bounceCount?: number
+  bounceReason?: string | null
+  // Setado pelo webhook quando recebemos email.delivered. UI mostra como
+  // "Verified · Last delivered [date]" — aparece pra TODOS (admin + creator).
+  lastDeliveredAt?: string | null
+}
 
 export type Brand = {
   _id: string
@@ -887,6 +900,9 @@ export type ListBrandsParams = {
   page?: number
   limit?: number
   tagsMode?: "any" | "all"
+  // Admin-only: inclui emails com bouncedAt no payload pra UI poder mostrar
+  // ícone de "email inválido" em vez de filtrar (comportamento normal).
+  includeBounced?: boolean
 }
 
 export type ListBrandsResponse = {
@@ -932,6 +948,7 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
     page: params.page ?? 1,
     limit: params.limit,
     tagsMode: params.tagsMode,
+    includeBounced: params.includeBounced ? "true" : undefined,
   })
 
   const res = await apiFetch(`${BASE_URL}/brands?${query}`)

@@ -170,6 +170,26 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   const normalizedList = (brand.emailList || []).map((e: any) =>
     typeof e === "string" ? { email: e, pro: false } : { ...e, pro: !!e?.pro },
   )
+
+  // Defense-in-depth: bloqueia envio pra emails marcados como bounced.
+  // A UI já filtra (serializeBrand), mas o backend reforça pra prevenir
+  // request manual / API direta tentando contornar.
+  const bouncedSet = new Set(
+    normalizedList
+      .filter((e: any) => e?.email && e?.bouncedAt)
+      .map((e: any) => String(e.email).toLowerCase()),
+  )
+  const bouncedRequested = brandEmails
+    .map((e: any) => String(e).toLowerCase())
+    .filter((e: string) => bouncedSet.has(e))
+  if (bouncedRequested.length > 0) {
+    return res.status(400).json({
+      error: "email_bounced",
+      message: "One or more emails are marked invalid (bounced).",
+      emails: bouncedRequested,
+    })
+  }
+
   const infoByEmail = new Map<string, { firstname?: string; pro?: boolean }>(
     normalizedList
       .filter((e: any) => e?.email)

@@ -175,6 +175,15 @@ async function processOneConversation(conv: any) {
     ? brand.emailList.map((e: any) => (typeof e === "string" ? { email: e } : e))
     : []
   const info = normalizedList.find((e: any) => String(e?.email || "").toLowerCase() === String(conv.brandEmail).toLowerCase())
+
+  // Skip se o email tá marcado como bounced — não desperdiça send em endereço morto.
+  if (info?.bouncedAt) {
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { nextFollowupAt: null, stopReason: "email_bounced" } },
+    )
+    return
+  }
   const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
 
   const rawHtml = fuTpl?.body?.trim()
@@ -355,6 +364,16 @@ async function processOneOnr(conv: any) {
     ? brand.emailList.map((e: any) => (typeof e === "string" ? { email: e } : e))
     : []
   const info = normalizedList.find((e: any) => String(e?.email || "").toLowerCase() === String(conv.brandEmail).toLowerCase())
+
+  // Skip se o email tá bounced — não desperdiça ONR em endereço morto.
+  if (info?.bouncedAt) {
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { nextOnrFollowupAt: null, onrSent: true, stopReason: "email_bounced" } },
+    )
+    return
+  }
+
   const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
   const renderedHtml = fillPlaceholders(tpl.body, vars)
