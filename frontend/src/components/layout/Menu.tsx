@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Users, Mail, MoreHorizontal } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Users, Mail, MoreHorizontal, Sparkles, Megaphone } from "lucide-react"
 import Portal from "../Portal"
 import IconButton from "../IconButton"
 import { useSession } from "../../lib/authClient"
@@ -51,6 +51,12 @@ export default function Menu() {
     icon: <Inbox {...ICON_PROPS} />,
   }
 
+  const pageCampaigns = {
+    key: "campaigns",
+    path: "/campaigns",
+    icon: <Megaphone {...ICON_PROPS} />,
+  }
+
   const pageProfile = {
     key: "profile",
     path: "/profile-influencer",
@@ -81,6 +87,12 @@ export default function Menu() {
     icon: <Mail {...ICON_PROPS} />,
   }
 
+  const pageAdmAiLogs = {
+    key: "admAiLogs",
+    path: "/adm/ai-logs",
+    icon: <Sparkles {...ICON_PROPS} />,
+  }
+
   // 🔒 Página de busca de e-mails (desativada)
   // const pageAdmSearchEmail = {
   //   key: "searchEmail",
@@ -107,7 +119,7 @@ export default function Menu() {
             <div className="flex flex-col w-full mt-[28px] gap-[4px]">
               {(role === "Creator" || role === "Adm") && (
                 <>
-                  {[pageHome, pageInbox, pageBrands, pageTemplate].map(page => (
+                  {[pageHome, pageInbox, pageBrands, pageTemplate, pageCampaigns].map(page => (
                     <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
                       <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
                       <div
@@ -122,7 +134,7 @@ export default function Menu() {
               {role === "Adm" && (
                 <>
                   <div className="h-[1px] bg-white/20 w-3/4 self-center my-3" />
-                  {[pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmManageBrands].map(page => (
+                  {[pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmAiLogs, pageAdmManageBrands].map(page => (
                     <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
                       <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
                       <div
@@ -195,13 +207,22 @@ export default function Menu() {
           </Link>
         ),
       },
+      {
+        key: pageCampaigns.key,
+        render: (
+          <Link to={pageCampaigns.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
+            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageCampaigns.icon}</div>
+          </Link>
+        ),
+      },
     ]
     const [moreOpen, setMoreOpen] = useState(false)
-    const admPages = [pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmManageBrands]
+    const admPages = [pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmAiLogs, pageAdmManageBrands]
     const admLabels: Record<string, string> = {
       [pageAdmDashboard.key]:    "Overview",
       [pageAdmUsers.key]:        "Users",
       [pageAdmEmails.key]:       "Email logs",
+      [pageAdmAiLogs.key]:       "AI logs",
       [pageAdmManageBrands.key]: "Manage brands",
     }
 

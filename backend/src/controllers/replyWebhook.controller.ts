@@ -5,6 +5,7 @@ import { Message } from "../models/message.js"
 import { EmailLog } from "../models/emailLog.js"
 import { User } from "../models/user.js"
 import { Brand } from "../models/brand.js"
+import { Campaign } from "../models/campaign.js"
 import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
 
 // Payload simplificado (compatível com Postmark Inbound; ajustar parser se trocar provider).
@@ -220,10 +221,46 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     await Conversation.updateOne(
       { _id: conv._id },
       {
-        $set: { status: "replied", lastMessageAt: new Date() },
+        $set: {
+          status: "replied",
+          lastMessageAt: new Date(),
+          // repliedAt só seta na primeira vez (preserva timestamp original)
+          ...(conv.repliedAt ? {} : { repliedAt: new Date() }),
+          // Regra: brand respondeu → cancela todos os follow-ups (regular + ONR)
+          nextFollowupAt:    null,
+          nextOnrFollowupAt: null,
+          stopReason:        "replied_by_brand",
+        },
         $inc: { unreadCount: 1 },
       },
     )
+
+    // ===== Campaign hook =====
+    // Se a conversa veio de uma campanha, bump stats + marca queue item como
+    // "replied" + grava event. Idempotente: usa $max em stats? não — pode
+    // ter múltiplos replies; só conta o primeiro via campo de controle.
+    if (conv.campaignId) {
+      const alreadyCounted = await Message.countDocuments({
+        conversationId: conv._id,
+        direction: "inbound",
+      })
+      // Só conta como NEW reply se essa for a primeira inbound (alreadyCounted=1
+      // pq acabamos de inserir a nova message acima)
+      if (alreadyCounted === 1) {
+        await Campaign.updateOne(
+          { _id: conv.campaignId },
+          {
+            $inc: { "stats.totalReplied": 1 },
+            $push: { events: { kind: "reply", at: new Date(), text: `Brand replied`, detail: String(conv.brandEmail) } },
+          },
+        )
+        // Marca queue item da brand como "replied"
+        await Campaign.updateOne(
+          { _id: conv.campaignId, "queue.brandId": conv.brandId },
+          { $set: { "queue.$.status": "replied" } },
+        )
+      }
+    }
 
     return res.json({ ok: true, conversationId: conv._id.toString() })
   }

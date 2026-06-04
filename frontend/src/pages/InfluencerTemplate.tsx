@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown } from "lucide-react"
+import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2, ChevronDown } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
-import { deleteTemplate, saveTemplate } from "../lib/api"
+import { deleteTemplate, saveTemplate, aiGenerateTemplate, type PlanName } from "../lib/api"
+import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji, AiCreditsStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
 
 type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
 
-type TemplateType = "initial" | "followup"
+type TemplateType = "initial" | "followup" | "opened_noreply"
 
 type Template = {
   id: string
@@ -20,6 +21,8 @@ type Template = {
   updatedAt?: string
   createdAt?: string
 }
+
+const LS_AI_KEY = "wecollably.aiGeneratorDefaults"
 
 const EMPTY_TEMPLATE: Template = {
   id: "",
@@ -57,13 +60,55 @@ export default function InfluencerTemplate() {
 
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
+
+  // Fluxo de criação: card "+" tem 2 metades (Blank / AI). AI abre prompt modal → editor
+  const [aiType, setAiType] = useState<TemplateType | null>(null)
+  const [aiPrompt, setAiPrompt] = useState("")
+  const [aiGenerating, setAiGenerating] = useState(false)
+  const [aiCredits, setAiCredits] = useState<AiCreditsStatus | null>(null)
+  // Defaults persistentes: backend (user.aiGeneratorDefaults) > localStorage > "".
+  // Lemos só uma vez no mount; depois o estado é canônico — sincroniza pro
+  // localStorage a cada mudança e pro backend a cada Generate bem-sucedido.
+  const initialAi = useMemo(() => {
+    try {
+      const userData = JSON.parse(localStorage.getItem("user") || "null") || {}
+      const ls = JSON.parse(localStorage.getItem(LS_AI_KEY) || "null") || {}
+      const src = userData.aiGeneratorDefaults || ls || {}
+      return {
+        tone:     String(src.tone     ?? ""),
+        length:   String(src.length   ?? ""),
+        goal:     String(src.goal     ?? ""),
+        language: String(src.language ?? ""),
+        format:   String(src.format   ?? ""),
+        emoji:    String(src.emoji    ?? ""),
+      }
+    } catch {
+      return { tone: "", length: "", goal: "", language: "", format: "", emoji: "" }
+    }
+  }, [])
+  const [aiTone,     setAiTone]     = useState<AiTone     | "">(initialAi.tone     as AiTone     | "")
+  const [aiLength,   setAiLength]   = useState<AiLength   | "">(initialAi.length   as AiLength   | "")
+  const [aiGoal,     setAiGoal]     = useState<AiGoal     | "">(initialAi.goal     as AiGoal     | "")
+  const [aiLanguage, setAiLanguage] = useState<AiLanguage | "">(initialAi.language as AiLanguage | "")
+  const [aiFormat,   setAiFormat]   = useState<AiFormat   | "">(initialAi.format   as AiFormat   | "")
+  const [aiEmoji,    setAiEmoji]    = useState<AiEmoji    | "">(initialAi.emoji    as AiEmoji    | "")
+
+  // Sync pra localStorage em toda mudança — sobrevive reload sem precisar do backend.
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_AI_KEY, JSON.stringify({
+        tone: aiTone, length: aiLength, goal: aiGoal,
+        language: aiLanguage, format: aiFormat, emoji: aiEmoji,
+      }))
+    } catch {}
+  }, [aiTone, aiLength, aiGoal, aiLanguage, aiFormat, aiEmoji])
   const [user, setUser] = useState<{
-    plan: "free" | "pro"
+    plan: PlanName
     monthEmailsSent?: number
     emailsPerMonthLimit?: number
   } | null>(null)
 
-  const [plan, setPlan] = useState<"free" | "pro">("free")
+  const [plan, setPlan] = useState<PlanName>("free")
   const [templateLimit, setTemplateLimit] = useState<number>(3)
 
   useEffect(() => {
@@ -73,6 +118,7 @@ export default function InfluencerTemplate() {
       if (Array.isArray(parsed.templates)) setAllTemplates(parsed.templates)
       if (parsed.plan) setPlan(parsed.plan)
       if (typeof parsed.templateLimit === "number") setTemplateLimit(parsed.templateLimit)
+      if (parsed.aiCredits) setAiCredits(parsed.aiCredits as AiCreditsStatus)
       setUser({
         plan: parsed?.plan === "pro" ? "pro" : "free",
         monthEmailsSent: parsed?.monthEmailsSent ?? 0,
@@ -83,6 +129,7 @@ export default function InfluencerTemplate() {
 
   const initialTemplates  = useMemo(() => allTemplates.filter((t) => (t.type || "initial") === "initial"), [allTemplates])
   const followupTemplates = useMemo(() => allTemplates.filter((t) => t.type === "followup"), [allTemplates])
+  const openedNoreplyTemplates = useMemo(() => allTemplates.filter((t) => t.type === "opened_noreply"), [allTemplates])
 
   const used = allTemplates.length
   const remaining = useMemo(() => Math.max(templateLimit - used, 0), [templateLimit, used])
@@ -95,6 +142,110 @@ export default function InfluencerTemplate() {
     }
     setEditing({ ...EMPTY_TEMPLATE, type })
     setConfirmDelete(false)
+  }
+
+  function openAiPrompt(type: TemplateType) {
+    if (!canCreate) { setShowUpgrade(true); return }
+    // Sem gate de plano — Free também pode usar AI (com créditos reduzidos).
+    // O backend bloqueia via 402 ai_credits_exhausted quando esgotou.
+    setAiType(type)
+    setAiPrompt("")
+  }
+
+  function closeAiPrompt() {
+    if (aiGenerating) return
+    setAiType(null)
+    setAiPrompt("")
+  }
+
+  async function runAiGenerate() {
+    if (!aiType) return
+    const prompt = aiPrompt.trim()
+    if (prompt.length < 5) {
+      setToast({ type: "error", message: "Tell me a bit more about what you want." })
+      return
+    }
+    setAiGenerating(true)
+    try {
+      const { template: out, credits, user: freshUser } = await aiGenerateTemplate(prompt, aiType, {
+        ...(aiTone     ? { tone:     aiTone     } : {}),
+        ...(aiLength   ? { length:   aiLength   } : {}),
+        ...(aiGoal     ? { goal:     aiGoal     } : {}),
+        ...(aiLanguage ? { language: aiLanguage } : {}),
+        ...(aiFormat   ? { format:   aiFormat   } : {}),
+        ...(aiEmoji    ? { emoji:    aiEmoji    } : {}),
+      })
+      // Sincroniza UI com a fonte de verdade do backend (aiGeneratorDefaults).
+      // localStorage já foi atualizado dentro do api wrapper.
+      const srv = freshUser?.aiGeneratorDefaults
+      if (srv) {
+        setAiTone(   String(srv.tone     ?? "") as AiTone     | "")
+        setAiLength( String(srv.length   ?? "") as AiLength   | "")
+        setAiGoal(   String(srv.goal     ?? "") as AiGoal     | "")
+        setAiLanguage(String(srv.language?? "") as AiLanguage | "")
+        setAiFormat( String(srv.format   ?? "") as AiFormat   | "")
+        setAiEmoji(  String(srv.emoji    ?? "") as AiEmoji    | "")
+      }
+      if (credits) setAiCredits(credits)
+      setAiType(null)
+      setAiPrompt("")
+
+      // Auto-save: persiste imediatamente pra não perder o template (e os créditos
+      // gastos) se o user fechar o modal sem clicar em Save. Depois abre o editor
+      // com a template já salva (tem id), pra ele revisar/refinar e re-salvar
+      // (vai atualizar a mesma entry, não duplicar).
+      try {
+        const userAfter = await saveTemplate({
+          name:  out.name,
+          title: out.subject,
+          body:  out.body,
+          type:  out.type,
+          attachments: [],
+        })
+        const savedTemplates: Template[] = Array.isArray(userAfter?.templates) ? userAfter.templates : []
+        // Acha a template recém-criada: última do array com mesmo nome+tipo (backend faz push no fim)
+        const saved = [...savedTemplates].reverse().find(
+          (t) => t.name === out.name && (t.type || "initial") === out.type,
+        ) || savedTemplates[savedTemplates.length - 1] || null
+        setRefreshKey((k) => k + 1)
+        setEditing(saved
+          ? { ...saved, attachments: saved.attachments || [] }
+          : { ...EMPTY_TEMPLATE, name: out.name, title: out.subject, body: out.body, type: out.type },
+        )
+        setToast({
+          type: "success",
+          message: credits?.cost
+            ? `Template generated & saved (${credits.cost} credit${credits.cost > 1 ? "s" : ""} used) — refine if needed.`
+            : "Template generated & saved — refine if needed.",
+        })
+      } catch (saveErr: any) {
+        // Falhou ao auto-salvar (ex: template_limit_reached entre o openAiPrompt e o generate).
+        // Cai pro fluxo antigo: abre o editor com o gerado mas sem persistir, e avisa.
+        setEditing({
+          ...EMPTY_TEMPLATE,
+          name:  out.name,
+          title: out.subject,
+          body:  out.body,
+          type:  out.type,
+        })
+        setToast({
+          type: "error",
+          message: saveErr?.message || "Generated, but couldn't auto-save — please click Save manually.",
+        })
+      }
+    } catch (e: any) {
+      if (e?.code === "ai_credits_exhausted") {
+        if (e.credits) setAiCredits(e.credits as AiCreditsStatus)
+        setAiType(null)
+        // Free → leva pro Upgrade; Pro → toast informativo (sem upgrade pra mostrar)
+        if (plan === "free") setShowUpgrade(true)
+        else setToast({ type: "error", message: e.message || "AI credits exhausted." })
+      } else {
+        setToast({ type: "error", message: e?.message || "Failed to generate template." })
+      }
+    } finally {
+      setAiGenerating(false)
+    }
   }
 
   function openEdit(t: Template) {
@@ -189,7 +340,7 @@ export default function InfluencerTemplate() {
   }
 
   return (
-    <main className="flex flex-col w-full h-full overflow-y-auto px-4 lg:px-10">
+    <main className="flex flex-col w-full h-full overflow-y-auto px-4 lg:px-10 pb-10">
       {/* Header */}
       <div className="mt-10 flex items-start justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
@@ -236,20 +387,44 @@ export default function InfluencerTemplate() {
         subtitle="Sent as the first email to brand contacts. Subject required."
         templates={initialTemplates}
         canCreate={canCreate}
-        onCreate={() => openNew("initial")}
+        onCreateBlank={() => openNew("initial")}
+        onCreateAi={() => openAiPrompt("initial")}
         onEdit={openEdit}
         emptyHint="Create your first outreach template to speed up sending."
       />
 
-      {/* ===== Follow-up templates (sempre abaixo) ===== */}
+      {/* ===== Follow-up templates ===== */}
       <TemplateSection
         title="Follow-ups"
         subtitle="Sent on the same thread as the initial email — no subject."
         templates={followupTemplates}
         canCreate={canCreate}
-        onCreate={() => openNew("followup")}
+        onCreateBlank={() => openNew("followup")}
+        onCreateAi={() => openAiPrompt("followup")}
         onEdit={openEdit}
         emptyHint="Follow-up templates ping the brand again on the same thread. Pro plan auto-sends them based on a cadence you choose per send."
+        accent="pink"
+      />
+
+      {/* ===== Opened but no reply (condicional, requer open tracking) ===== */}
+      <TemplateSection
+        title="Opened but no reply"
+        subtitle={
+          <>
+            Targeted follow-up for contacts who OPENED your email but didn't reply — different
+            angle since they showed interest.
+            <br />
+            <span className="text-[#bf2d99] font-semibold">
+              ⓘ Other follow-ups cancelled once an open is detected
+            </span>
+          </>
+        }
+        templates={openedNoreplyTemplates}
+        canCreate={canCreate}
+        onCreateBlank={() => openNew("opened_noreply")}
+        onCreateAi={() => openAiPrompt("opened_noreply")}
+        onEdit={openEdit}
+        emptyHint="Sent only if the recipient opened a previous email but never replied. Acknowledges the open and tries a different hook."
         accent="pink"
       />
 
@@ -269,21 +444,27 @@ export default function InfluencerTemplate() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h2 className="text-base font-bold text-[#2f2b54] truncate">
-                      {editing.id ? `Edit "${editing.name || "untitled"}"` : `New ${editing.type === "followup" ? "follow-up" : "initial"} template`}
+                      {editing.id
+                        ? `Edit "${editing.name || "untitled"}"`
+                        : `New ${editing.type === "opened_noreply" ? "opened-no-reply" : editing.type === "followup" ? "follow-up" : "initial"} template`}
                     </h2>
                     <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 uppercase tracking-wider shrink-0 ${
-                      editing.type === "followup"
-                        ? "bg-pink-100 text-pink-700 border border-pink-200"
-                        : "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"
+                      editing.type === "initial"
+                        ? "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"
+                        : "bg-pink-100 text-pink-700 border border-pink-200"
                     }`}>
-                      {editing.type === "followup" ? "Follow-up" : "Initial"}
+                      {editing.type === "opened_noreply" ? "Opened but no reply"
+                        : editing.type === "followup" ? "Follow-up"
+                        : "Initial"}
                     </span>
                   </div>
                   <p className="text-xs text-[#64748b] mt-0.5">
                     {editing.type === "followup"
                       ? "Sent on the same thread as your initial email — no new subject."
+                      : editing.type === "opened_noreply"
+                      ? "Fires only if the recipient opened a previous email but hasn't replied. Same thread, no subject."
                       : "Click "}
-                    {editing.type !== "followup" && (
+                    {editing.type === "initial" && (
                       <>
                         <span className="font-bold text-[#5e51a8]">✨ Insert variable</span> in the editor toolbar to personalize with brand &amp; creator data.
                       </>
@@ -314,8 +495,8 @@ export default function InfluencerTemplate() {
                   />
                 </div>
 
-                {/* Subject só faz sentido pra initial; follow-up vai na mesma thread */}
-                {editing.type !== "followup" && (
+                {/* Subject só faz sentido pra initial; follow-up e opened_noreply vão na mesma thread */}
+                {editing.type === "initial" && (
                   <div>
                     <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
                       Email subject
@@ -447,6 +628,183 @@ export default function InfluencerTemplate() {
         </Portal>
       )}
 
+      {/* ===================== AI PROMPT MODAL ===================== */}
+      {aiType && (
+        <Portal>
+          <div
+            className="fixed inset-0 z-[1001] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+            onClick={closeAiPrompt}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-lg lg:max-w-3xl bg-white rounded-[24px] overflow-hidden shadow-2xl"
+            >
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sparkles size={16} className="text-[#5e51a8] shrink-0" />
+                  <h2 className="text-base font-bold text-[#2f2b54] truncate">
+                    Generate {aiType === "followup" ? "follow-up" : "initial"} template
+                  </h2>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {aiCredits && (
+                    <span
+                      title={`${aiCredits.remaining}/${aiCredits.limit} AI credits left this month (resets on the 1st)`}
+                      className={`hidden sm:inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider rounded-full px-2 py-1 ${
+                        aiCredits.remaining === 0
+                          ? "bg-red-50 text-red-700 border border-red-200"
+                          : aiCredits.remaining < 10
+                            ? "bg-amber-50 text-amber-700 border border-amber-200"
+                            : "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"
+                      }`}
+                    >
+                      <Sparkles size={10} />
+                      {aiCredits.remaining}/{aiCredits.limit}
+                    </span>
+                  )}
+                  <button
+                    onClick={closeAiPrompt}
+                    disabled={aiGenerating}
+                    aria-label="Close"
+                    className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] disabled:opacity-50"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              </div>
+              <div className="p-5 flex flex-col gap-4 max-h-[calc(100svh-12rem)] sm:max-h-[70vh] overflow-y-auto">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <AiSelect
+                    label="Tone"
+                    value={aiTone}
+                    disabled={aiGenerating}
+                    options={[
+                      { value: "",             label: "Auto",         hint: "Let the AI choose" },
+                      { value: "friendly",     label: "Friendly",     hint: "Warm and conversational" },
+                      { value: "professional", label: "Professional", hint: "Polished and respectful" },
+                      { value: "playful",      label: "Playful",      hint: "Light and witty" },
+                      { value: "formal",       label: "Formal",       hint: "Reserved, for legacy brands" },
+                      { value: "bold",         label: "Bold",         hint: "Confident and direct" },
+                      { value: "casual",       label: "Casual",       hint: "Like a friendly DM" },
+                      { value: "enthusiastic", label: "Enthusiastic", hint: "High-energy and excited" },
+                      { value: "storytelling", label: "Storytelling", hint: "Leads with a hook" },
+                    ]}
+                    onChange={(v) => setAiTone(v as AiTone | "")}
+                  />
+                  <AiSelect
+                    label="Length"
+                    value={aiLength}
+                    disabled={aiGenerating}
+                    options={[
+                      { value: "",       label: "Auto",   hint: "Let the AI choose" },
+                      { value: "tiny",   label: "Tiny",   hint: "1 paragraph (~30–60 words)" },
+                      { value: "short",  label: "Short",  hint: "60–100 words" },
+                      { value: "medium", label: "Medium", hint: "120–200 words" },
+                      { value: "long",   label: "Long",   hint: "220–300 words" },
+                    ]}
+                    onChange={(v) => setAiLength(v as AiLength | "")}
+                  />
+                  <AiSelect
+                    label="Goal"
+                    value={aiGoal}
+                    disabled={aiGenerating}
+                    options={[
+                      { value: "",               label: "Auto",           hint: "Let the AI choose" },
+                      { value: "free_product",   label: "Free product",   hint: "PR seeding in exchange for content" },
+                      { value: "paid_collab",    label: "Paid collab",    hint: "Open the rates conversation" },
+                      { value: "intro_call",     label: "Intro call",     hint: "Quick chat to explore fit" },
+                      { value: "just_say_hi",    label: "Just say hi",    hint: "Stay top-of-mind, no hard ask" },
+                      { value: "event_invite",   label: "Event invite",   hint: "Invite brand to an event" },
+                      { value: "affiliate",      label: "Affiliate",      hint: "Apply to ambassador program" },
+                      { value: "ugc_pitch",      label: "UGC pitch",      hint: "Offer brand-owned content" },
+                      { value: "reintroduction", label: "Reintroduction", hint: "Re-engage after a long gap" },
+                    ]}
+                    onChange={(v) => setAiGoal(v as AiGoal | "")}
+                  />
+                  <AiSelect
+                    label="Language"
+                    value={aiLanguage}
+                    disabled={aiGenerating}
+                    options={[
+                      { value: "",   label: "Auto",      hint: "Match the prompt" },
+                      { value: "en", label: "English",   hint: "Whole email in English" },
+                      { value: "pt", label: "Português", hint: "Inteiro em português (BR)" },
+                      { value: "es", label: "Español",   hint: "Todo en español neutro" },
+                    ]}
+                    onChange={(v) => setAiLanguage(v as AiLanguage | "")}
+                  />
+                  <AiSelect
+                    label="Format"
+                    value={aiFormat}
+                    disabled={aiGenerating}
+                    options={[
+                      { value: "",        label: "Auto",    hint: "Let the AI choose" },
+                      { value: "prose",   label: "Prose",   hint: "Paragraphs only" },
+                      { value: "bullets", label: "Bullets", hint: "Scannable bullet list" },
+                      { value: "mixed",   label: "Mixed",   hint: "Intro + one short list + close" },
+                    ]}
+                    onChange={(v) => setAiFormat(v as AiFormat | "")}
+                  />
+                  <AiSelect
+                    label="Emoji"
+                    value={aiEmoji}
+                    disabled={aiGenerating}
+                    options={[
+                      { value: "",      label: "Auto",  hint: "Let the AI choose" },
+                      { value: "none",  label: "None",  hint: "No emoji at all" },
+                      { value: "light", label: "Light", hint: "At most one, in the subject" },
+                      { value: "heavy", label: "Heavy", hint: "Where they add personality" },
+                    ]}
+                    onChange={(v) => setAiEmoji(v as AiEmoji | "")}
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide mb-2 block">
+                    Describe your template
+                  </label>
+                  <textarea
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value.slice(0, 800))}
+                    disabled={aiGenerating}
+                    placeholder={
+                      aiType === "followup"
+                        ? "e.g. Polite bump 7 days later asking if they had a chance to review"
+                        : "e.g. First outreach to beauty brands — mention my 32k IG audience and offer to send a media kit"
+                    }
+                    rows={4}
+                    className="w-full rounded-2xl border border-[#e6e8ec] bg-white px-4 py-3 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition disabled:opacity-60"
+                  />
+                  <div className="mt-1 flex items-center justify-between text-[10px] text-[#98a2b3]">
+                    <span>The result fills the editor — you can refine it before saving.</span>
+                    <span>{aiPrompt.length}/800</span>
+                  </div>
+                </div>
+              </div>
+              <div className="px-5 py-4 border-t border-[#e6e8ec] flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeAiPrompt}
+                  disabled={aiGenerating}
+                  className="h-10 px-4 rounded-full text-sm font-bold text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={runAiGenerate}
+                  disabled={aiGenerating || aiPrompt.trim().length < 5}
+                  className="h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {aiGenerating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                  {aiGenerating ? "Generating…" : "Generate"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      )}
+
       <UpgradePlan
         open={showUpgrade}
         onClose={() => setShowUpgrade(false)}
@@ -455,8 +813,7 @@ export default function InfluencerTemplate() {
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
-        reason={`You've reached your ${plan} plan template limit.`}
-        ctaLabel={plan === "free" ? "Upgrade to Pro" : "Increase limit"}
+        reason={`You've reached your ${plan} plan template limit. Pick a higher tier to get more.`}
       />
       <Toast
         open={!!toast}
@@ -465,6 +822,85 @@ export default function InfluencerTemplate() {
         onClose={() => setToast(null)}
       />
     </main>
+  )
+}
+
+// Select customizado pros controles do gerador AI — label em cima, trigger
+// estilo botão, dropdown popover com hint por opção.
+type AiSelectOption = { value: string; label: string; hint?: string }
+function AiSelect({
+  label, value, options, onChange, disabled,
+}: {
+  label: string
+  value: string
+  options: AiSelectOption[]
+  onChange: (v: string) => void
+  disabled?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onDoc(e: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener("mousedown", onDoc)
+    return () => document.removeEventListener("mousedown", onDoc)
+  }, [open])
+
+  const selected = options.find((o) => o.value === value) || options[0]
+
+  return (
+    <div className="min-w-0">
+      <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-1.5">
+        {label}
+      </div>
+      <div ref={wrapRef} className="relative">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setOpen((o) => !o)}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          className={`w-full h-10 flex items-center justify-between gap-2 px-3 rounded-2xl border bg-white text-sm transition disabled:opacity-50 disabled:cursor-not-allowed ${
+            open
+              ? "border-[#2f2b54] ring-2 ring-[#2f2b54]/10"
+              : "border-[#e6e8ec] hover:border-[#2f2b54]/40"
+          }`}
+        >
+          <span className="font-semibold text-[#2f2b54] truncate">{selected.label}</span>
+          <ChevronDown size={14} className={`text-[#64748b] shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+        {open && (
+          <div
+            role="listbox"
+            className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 bg-white border border-[#e6e8ec] rounded-2xl shadow-xl overflow-hidden max-h-[260px] overflow-y-auto"
+          >
+            {options.map((opt) => {
+              const active = opt.value === value
+              return (
+                <button
+                  key={opt.value || "__auto"}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onClick={() => { onChange(opt.value); setOpen(false) }}
+                  className={`w-full px-3 py-2 text-left transition hover:bg-[#f8f9fb] ${active ? "bg-[#f7f3ff]" : ""}`}
+                >
+                  <div className={`text-sm font-semibold truncate ${active ? "text-[#5e51a8]" : "text-[#2f2b54]"}`}>
+                    {opt.label}
+                  </div>
+                  {opt.hint && (
+                    <div className="text-[11px] text-[#64748b] truncate">{opt.hint}</div>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -490,17 +926,18 @@ function fmtSize(bytes: number): string {
 // ===== Template section — header + grid (com "New" card no fim) =====
 type TemplateSectionProps = {
   title: string
-  subtitle: string
+  subtitle: React.ReactNode
   templates: Template[]
   canCreate: boolean
-  onCreate: () => void
+  onCreateBlank: () => void
+  onCreateAi: () => void
   onEdit: (t: Template) => void
   emptyHint: string
   accent?: "default" | "pink"
 }
 
 function TemplateSection({
-  title, subtitle, templates, canCreate, onCreate, onEdit, emptyHint, accent = "default",
+  title, subtitle, templates, canCreate, onCreateBlank, onCreateAi, onEdit, emptyHint, accent = "default",
 }: TemplateSectionProps) {
   const pillCls = accent === "pink"
     ? "bg-pink-100 text-pink-700 border border-pink-200"
@@ -558,15 +995,26 @@ function TemplateSection({
               </button>
             )
           })}
-          {/* Card "New" — sempre por último (mesmo style do mockup da Landing Page) */}
+          {/* Card "New" — dividido em 2: blank (esquerda) + AI (direita) */}
           {canCreate && (
-            <button
-              onClick={onCreate}
-              className="rounded-2xl border-2 border-dashed border-[#cbd5e1] flex flex-col items-center justify-center text-[#98a2b3] font-bold gap-1 min-h-[200px] hover:border-[#2f2b54] hover:text-[#2f2b54] hover:bg-[#f8f9fb] transition"
-            >
-              <span className="text-3xl leading-none">+</span>
-              <span className="text-xs">New {accent === "pink" ? "follow-up" : "template"}</span>
-            </button>
+            <div className="rounded-2xl border-2 border-dashed border-[#cbd5e1] min-h-[200px] grid grid-cols-2 overflow-hidden hover:border-[#2f2b54] transition">
+              <button
+                type="button"
+                onClick={onCreateBlank}
+                className="flex flex-col items-center justify-center gap-1 text-[#98a2b3] font-bold hover:text-[#2f2b54] hover:bg-[#f8f9fb] transition border-r-2 border-dashed border-[#cbd5e1]"
+              >
+                <span className="text-3xl leading-none">+</span>
+                <span className="text-xs">Blank</span>
+              </button>
+              <button
+                type="button"
+                onClick={onCreateAi}
+                className="flex flex-col items-center justify-center gap-1 text-[#5e51a8] font-bold hover:text-[#bf2d99] hover:bg-gradient-to-br hover:from-[#f7f3ff] hover:to-[#fff1f8] transition relative"
+              >
+                <Sparkles size={22} strokeWidth={2.5} />
+                <span className="text-xs">AI</span>
+              </button>
+            </div>
           )}
         </div>
       )}

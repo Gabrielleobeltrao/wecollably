@@ -37,9 +37,24 @@ type SocialAccount = {
   subsGained30d?: number
 }
 
+type AddressEntry = {
+  label?: string
+  country?: string
+  city?: string
+  street?: string
+  number?: string
+  complement?: string
+  neighborhood?: string
+  state?: string
+  zipCode?: string
+  isPrimary?: boolean
+}
+
 type UserLike = {
   city?: string
   country?: string
+  address?: AddressEntry            // legado (single)
+  addresses?: AddressEntry[]        // novo (multi)
   creatorProfile?: {
     niche?: string
     contentStyle?: string
@@ -51,6 +66,60 @@ type UserLike = {
     tiktok?: SocialAccount
     youtube?: SocialAccount
   }
+}
+
+/**
+ * Formata um endereço em uma única linha. Vazio se nada preenchido.
+ * Ex: "Av. Paulista 1000, Apt 45 — Bela Vista, São Paulo, SP 01310-100, Brazil"
+ */
+function formatAddressOneLine(a: AddressEntry): string {
+  if (!a) return ""
+  const streetLine = [a.street, a.number].filter(Boolean).join(" ")
+  const streetWithComp = [streetLine, a.complement].filter(Boolean).join(", ")
+  const cityState = [a.city, a.state].filter(Boolean).join(", ")
+  const cityStateZip = [cityState, a.zipCode].filter(Boolean).join(" ").trim()
+  const tail = [a.neighborhood, cityStateZip, a.country].filter(Boolean).join(", ")
+  return [streetWithComp, tail].filter(Boolean).join(" — ").trim()
+}
+
+/**
+ * Formata um endereço em múltiplas linhas, HTML-friendly com <br>.
+ * Útil quando o creator quer "Ship to:" seguido do bloco completo.
+ */
+function formatAddressBlock(a: AddressEntry): string {
+  if (!a) return ""
+  const line1 = [a.street, a.number].filter(Boolean).join(" ")
+  const line2 = a.complement || ""
+  const line3 = [a.neighborhood].filter(Boolean).join("")
+  const line4 = [a.city, a.state, a.zipCode].filter(Boolean).join(" ").trim()
+  const line5 = a.country || ""
+  return [line1, line2, line3, line4, line5].filter(Boolean).join("<br>")
+}
+
+/**
+ * Lista de TODOS os endereços formatados, com labels.
+ * HTML-friendly — uma seção por endereço.
+ */
+function formatAllAddresses(list: AddressEntry[]): string {
+  if (!list || list.length === 0) return ""
+  return list
+    .map((a) => {
+      const label = (a.label || a.country || "Address").trim()
+      const block = formatAddressBlock(a)
+      if (!block) return ""
+      return `<strong>${escapeHtml(label)}${a.isPrimary ? " ★" : ""}:</strong><br>${block}`
+    })
+    .filter(Boolean)
+    .join("<br><br>")
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
 }
 
 function verifiedBadge(label: string): string {
@@ -149,6 +218,33 @@ export function buildSocialVars(user: UserLike): Record<string, string> {
 
     // Agregado
     totalReach: totalReach > 0 ? formatFollowers(totalReach) : "",
+
+    // ===== Addresses =====
+    // Resolve o "primary" — primeiro com isPrimary, ou primeiro do array, ou
+    // legado (user.address + user.city + user.country se array vazio).
+    ...(() => {
+      const list = Array.isArray(user.addresses) ? user.addresses : []
+      const primary = list.find((a) => a.isPrimary) || list[0] || null
+      // Fallback pro legado
+      const legacy: AddressEntry | null = !primary && (user.address?.street || user.address?.zipCode || user.city || user.country) ? {
+        ...user.address,
+        city:    user.city || "",
+        country: user.country || "",
+      } : null
+      const main = primary || legacy
+      return {
+        // Endereço principal (one-line, formato compacto pra inline em email)
+        address:        main ? formatAddressOneLine(main) : "",
+        // Endereço principal (multi-line HTML com <br>, formato pra "Ship to:")
+        addressBlock:   main ? formatAddressBlock(main)   : "",
+        // País do endereço principal — útil pra brand saber de onde shipear
+        addressCountry: main?.country || user.country || "",
+        // Label do endereço principal (ex: "Brazil home")
+        addressLabel:   main?.label || "",
+        // Lista de TODOS os endereços formatados, HTML com labels e separadores
+        addresses:      list.length > 0 ? formatAllAddresses(list) : (legacy ? formatAllAddresses([{ ...legacy, label: "Primary", isPrimary: true }]) : ""),
+      }
+    })(),
   }
 }
 

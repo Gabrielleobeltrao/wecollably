@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, CornerDownRight } from "lucide-react"
 import SimpleEmailEditor from "./SimpleEmailEditor"
-import { sendBrandEmails, toPublicUrl, fetchManualCooldown, type ManualCooldownStatus } from "../lib/api"
+import { sendBrandEmails, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, type ManualCooldownStatus, type PlanName } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Portal from "./Portal"
 import Toast from "./Toast"
@@ -13,7 +13,7 @@ type Template = {
   name: string
   title: string
   body: string
-  type?: "initial" | "followup"
+  type?: "initial" | "followup" | "opened_noreply"
   attachments?: TemplateAttachment[]
 }
 
@@ -111,6 +111,26 @@ export default function BrandPopup({
   const [fuDelayDays, setFuDelayDays] = useState(initialFu.delayDays)
   const [fuTemplateIds, setFuTemplateIds] = useState<string[]>(initialFu.templateIds)
 
+  // Opened-no-reply: toggle + template picker pra follow-up condicional que
+  // só dispara se o contato abriu mas não respondeu. Single template + delay
+  // após open detectado. Persistido em localStorage pra recall cross-popup.
+  const ONR_LS_KEY = "send.openedNoreply.defaults"
+  const initialOnr = (() => {
+    try {
+      const raw = localStorage.getItem(ONR_LS_KEY)
+      if (!raw) return { enabled: false, templateId: "", delayDays: 2 }
+      const p = JSON.parse(raw)
+      return {
+        enabled: !!p.enabled,
+        templateId: String(p.templateId || ""),
+        delayDays: Number.isFinite(p.delayDays) ? p.delayDays : 2,
+      }
+    } catch { return { enabled: false, templateId: "", delayDays: 2 } }
+  })()
+  const [onrEnabled, setOnrEnabled] = useState(initialOnr.enabled)
+  const [onrTemplateId, setOnrTemplateId] = useState(initialOnr.templateId)
+  const [onrDelayDays, setOnrDelayDays] = useState(initialOnr.delayDays)
+
   // Sincroniza pro localStorage sempre que algo muda (debounced trivial — useEffect já é assíncrono)
   useEffect(() => {
     try {
@@ -122,13 +142,23 @@ export default function BrandPopup({
     } catch { /* quota / private mode */ }
   }, [fuEnabled, fuDelayDays, fuTemplateIds])
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(ONR_LS_KEY, JSON.stringify({
+        enabled: onrEnabled, templateId: onrTemplateId, delayDays: onrDelayDays,
+      }))
+    } catch { /* quota / private mode */ }
+  }, [onrEnabled, onrTemplateId, onrDelayDays])
+
   // Separa templates por tipo — initial vai no seletor principal, followup
-  // alimenta os slots da seção Auto follow-up.
-  const initialTemplates  = useMemo(() => allTemplates.filter((t) => (t.type || "initial") === "initial"), [allTemplates])
-  const followupTemplates = useMemo(() => allTemplates.filter((t) => t.type === "followup"), [allTemplates])
+  // alimenta os slots da seção Auto follow-up. opened_noreply é o novo tipo
+  // condicional ("abriu mas não respondeu").
+  const initialTemplates       = useMemo(() => allTemplates.filter((t) => (t.type || "initial") === "initial"), [allTemplates])
+  const followupTemplates      = useMemo(() => allTemplates.filter((t) => t.type === "followup"), [allTemplates])
+  const openedNoreplyTemplates = useMemo(() => allTemplates.filter((t) => t.type === "opened_noreply"), [allTemplates])
 
   const [showUpgrade, setShowUpgrade] = useState(false)
-  const [user, setUser] = useState<{ plan: "free" | "pro"; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
+  const [user, setUser] = useState<{ plan: PlanName; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
   // Anexos manuais + ref pro input file
@@ -195,7 +225,7 @@ export default function BrandPopup({
       try {
         const parsed = JSON.parse(raw)
         setUser({
-          plan: parsed?.plan === "pro" ? "pro" : "free",
+          plan: (parsed?.plan as any) || "free",
           monthEmailsSent: parsed?.monthEmailsSent ?? 0,
           emailsPerMonthLimit: parsed?.emailsPerMonthLimit ?? 0,
         })
@@ -222,7 +252,7 @@ export default function BrandPopup({
   }, [brand?._id])
 
   function toggleSelectionGuarded(email: string, isPro?: boolean) {
-    if (isPro && user?.plan !== "pro") {
+    if (isPro && !hasProContacts(user?.plan)) {
       setShowUpgrade(true)
       return
     }
@@ -278,7 +308,7 @@ export default function BrandPopup({
   async function handleSend() {
     if (!brand) return
     if (sending) return // evita clique duplo
-    if (user?.plan !== "pro" && selectedEmails.some(e => options.find(o => o.email === e && o.pro))) {
+    if (!hasProContacts(user?.plan) && selectedEmails.some(e => options.find(o => o.email === e && o.pro))) {
       setShowUpgrade(true)
       return
     }    
@@ -298,9 +328,15 @@ export default function BrandPopup({
     try {
       setSending(true)
   
-      // Follow-up config: só enviado se Pro + enabled + tem template selecionado
-      const fuPayload = (user?.plan === "pro" && fuEnabled && fuTemplateIds.length > 0)
+      // Follow-up config: só enviado se plano libera FU + enabled + tem template
+      const fuPayload = (hasFollowups(user?.plan) && fuEnabled && fuTemplateIds.length > 0)
         ? { enabled: true, delayDays: fuDelayDays, templateIds: fuTemplateIds.filter(Boolean) }
+        : undefined
+
+      // Opened-no-reply: gate próprio (hasOpenedNoReply) pra ficar explícito
+      // que é uma decisão de tier separada do follow-up regular.
+      const onrPayload = (hasOpenedNoReply(user?.plan) && onrEnabled && onrTemplateId)
+        ? { enabled: true, templateId: onrTemplateId, delayDays: onrDelayDays }
         : undefined
 
       const resp = await sendBrandEmails({
@@ -309,7 +345,8 @@ export default function BrandPopup({
         template: { title, body },
         ...(combinedAttachments.length > 0 ? { attachments: combinedAttachments } : {}),
         ...(fuPayload ? { followup: fuPayload } : {}),
-      })
+        ...(onrPayload ? { openedNoreply: onrPayload } : {}),
+      } as any)
 
       // Atualiza o cache do user no localStorage com user fresco (inclui o
       // novo followupDefaults persistido pelo backend) pra próxima abertura
@@ -342,7 +379,7 @@ export default function BrandPopup({
       if (resp.failed.length === 0) {
         setToast({
           type: "success",
-          message: `${resp.sent} ${resp.sent === 1 ? "email sent" : "emails sent"} successfully.`,
+          message: `${resp.sent} ${resp.sent === 1 ? "contact reached" : "contacts reached"} successfully.`,
         })
         // Refresh cooldown pra refletir os recém-enviados
         const sentEmails = unique.filter(e => !cooldownFails.some(f => f.email.toLowerCase() === e.toLowerCase()))
@@ -691,7 +728,7 @@ export default function BrandPopup({
             {/* ===== Auto follow-up (per-send) ===== */}
             <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3">
               <FollowupSection
-                isPro={user?.plan === "pro"}
+                isPro={hasFollowups(user?.plan)}
                 open={fuOpen}
                 onToggleOpen={() => setFuOpen((p) => !p)}
                 enabled={fuEnabled}
@@ -703,6 +740,14 @@ export default function BrandPopup({
                 followupTemplates={followupTemplates}
                 maxCount={FU_COUNT_MAX}
                 onUpgrade={() => setShowUpgrade(true)}
+                // Opened but no reply props — nested dentro do auto follow-up
+                onrEnabled={onrEnabled}
+                onOnrEnabledChange={setOnrEnabled}
+                onrTemplateId={onrTemplateId}
+                onOnrTemplateIdChange={setOnrTemplateId}
+                onrDelayDays={onrDelayDays}
+                onOnrDelayChange={(v) => setOnrDelayDays(Math.max(0, Math.min(14, v)))}
+                openedNoreplyTemplates={openedNoreplyTemplates}
               />
             </div>
 
@@ -778,8 +823,8 @@ export default function BrandPopup({
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
-        reason="This contact is only available on the Pro plan. Upgrade to unlock access and send emails to Pro contacts."
-        ctaLabel="Upgrade to Pro"
+        reason="This contact is locked on your current plan. Upgrade to unlock PRO contacts."
+        defaultPlan="starter"
       />
     </section>
     <Toast
@@ -809,6 +854,98 @@ function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+// Single-pick dropdown pra Opened but no reply. Mesma estética do FuSlotRow
+// mas sem index/remove — uma template só. Badge "OPEN" rosa.
+function OnrSlotRow({
+  selectedId, templates, onPick,
+}: {
+  selectedId: string
+  templates: Template[]
+  onPick: (id: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const selected = templates.find((t) => t.id === selectedId) || null
+
+  useEffect(() => {
+    if (!open) return
+    function onDoc(e: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener("mousedown", onDoc)
+    return () => document.removeEventListener("mousedown", onDoc)
+  }, [open])
+
+  return (
+    <div className="flex items-center gap-2 min-w-0">
+      <div ref={wrapRef} className="flex-1 min-w-0 relative">
+        <button
+          type="button"
+          onClick={() => setOpen((p) => !p)}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          className={`w-full h-11 flex items-center justify-between gap-2 pl-3 pr-3 rounded-2xl border-2 text-sm font-semibold transition ${
+            open
+              ? "border-[#bf2d99] bg-white"
+              : selected
+                ? "border-pink-200 bg-white text-[#2f2b54] hover:border-[#bf2d99]/60"
+                : "border-dashed border-pink-300 bg-white text-[#bf2d99]/70 hover:border-[#bf2d99]"
+          }`}
+        >
+          <span className="flex items-center gap-2 min-w-0 flex-1 text-left">
+            <span className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+              selected ? "bg-gradient-to-br from-pink-500 to-[#bf2d99] text-white" : "bg-pink-50 text-[#bf2d99]"
+            }`}>
+              <Mail size={11} />
+            </span>
+            <span className="truncate">
+              {selected ? selected.name || "(untitled)" : "Pick a template…"}
+            </span>
+          </span>
+          <ChevronDown size={14} className={`text-[#bf2d99] shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+
+        {open && (
+          <div
+            role="listbox"
+            className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 bg-white border border-pink-200 rounded-2xl shadow-xl overflow-hidden max-h-[240px] overflow-y-auto"
+          >
+            {templates.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-[#98a2b3]">
+                No templates available.
+              </div>
+            ) : (
+              templates.map((t) => {
+                const active = t.id === selectedId
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onClick={() => { onPick(t.id); setOpen(false) }}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-left text-sm transition hover:bg-pink-50/60 ${
+                      active ? "bg-pink-50/60" : ""
+                    }`}
+                  >
+                    <span className="w-6 h-6 rounded-full bg-gradient-to-br from-pink-500 to-[#bf2d99] text-white flex items-center justify-center shrink-0">
+                      <Mail size={11} />
+                    </span>
+                    <span className="flex-1 min-w-0">
+                      <div className="font-semibold text-[#2f2b54] truncate text-sm">{t.name || "(untitled)"}</div>
+                    </span>
+                    {active && <Check size={14} className="text-[#bf2d99] shrink-0" />}
+                  </button>
+                )
+              })
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
 }
 
 // Slot picker estilizado igual ao do Template inicial — botão + dropdown com avatar/nome.
@@ -953,12 +1090,22 @@ type FollowupSectionProps = {
   followupTemplates: Template[]
   maxCount: number
   onUpgrade: () => void
+  // Opened but no reply (nested dentro do Auto follow-up)
+  onrEnabled: boolean
+  onOnrEnabledChange: (v: boolean) => void
+  onrTemplateId: string
+  onOnrTemplateIdChange: (id: string) => void
+  onrDelayDays: number
+  onOnrDelayChange: (v: number) => void
+  openedNoreplyTemplates: Template[]
 }
 
 function FollowupSection({
   isPro, open, onToggleOpen, enabled, onEnabledChange,
   delayDays, onDelayChange, templateIds, onTemplateIdsChange,
   followupTemplates, maxCount, onUpgrade,
+  onrEnabled, onOnrEnabledChange, onrTemplateId, onOnrTemplateIdChange,
+  onrDelayDays, onOnrDelayChange, openedNoreplyTemplates,
 }: FollowupSectionProps) {
   const visibleSlots = Math.max(1, templateIds.length || (enabled ? 1 : 0))
   const canAddMore = templateIds.length < maxCount
@@ -983,78 +1130,113 @@ function FollowupSection({
 
   return (
     <div>
-      {/* Header row: ícone + label + toggle + chevron (sempre visível) */}
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={onToggleOpen}
-          className="flex-1 flex items-center gap-2 text-left min-w-0"
-        >
-          <span className="w-8 h-8 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
-            <Repeat size={14} />
-          </span>
-          <span className="min-w-0">
-            <div className="text-sm font-bold text-[#2f2b54] flex items-center gap-1.5">
-              Auto follow-up
-              {!isPro && (
-                <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-400 to-pink-500 text-white">
-                  Pro
-                </span>
-              )}
-            </div>
-            <div className="text-[11px] text-[#64748b] truncate">
-              {enabled && templateIds.filter(Boolean).length > 0
-                ? `${templateIds.filter(Boolean).length} follow-up${templateIds.filter(Boolean).length > 1 ? "s" : ""} · every ${delayDays}d`
-                : "Disabled — recipient won't get reminders"}
-            </div>
-          </span>
-          <ChevronDown size={16} className={`text-[#64748b] shrink-0 transition ${open ? "rotate-180" : ""}`} />
-        </button>
-        {/* Toggle inline na linha principal */}
-        <button
-          type="button"
-          onClick={() => {
-            if (!isPro) { onUpgrade(); return }
-            onEnabledChange(!enabled)
-          }}
-          aria-pressed={enabled}
-          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
-            enabled ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]" : "bg-gray-300"
-          }`}
-        >
-          <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition ${enabled ? "translate-x-5" : "translate-x-0.5"}`} />
-        </button>
-      </div>
+      {/* Header — só summary chips + chevron. Toggles e nomes ficam DENTRO. */}
+      <button
+        type="button"
+        onClick={onToggleOpen}
+        className="w-full flex items-center gap-3 text-left"
+      >
+        <span className="w-8 h-8 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
+          <Repeat size={14} />
+        </span>
+        <span className="flex-1 min-w-0">
+          <div className="text-sm font-bold text-[#2f2b54] flex items-center gap-1.5">
+            Follow-up automation
+            {!isPro && (
+              <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-400 to-pink-500 text-white">
+                Pro
+              </span>
+            )}
+          </div>
+          {/* Chips de status — sem `truncate` pra permitir flex-wrap renderizar
+              ambos os chips (auto follow-up + opened-no-reply) lado a lado. */}
+          <div className="text-[11px] text-[#64748b] flex items-center gap-1.5 flex-wrap mt-1">
+            {/* Chip da auto follow-up */}
+            {enabled && templateIds.filter(Boolean).length > 0 && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8] bg-[#f0eaff] border border-[#e9e3ff] rounded-full px-2 py-0.5 uppercase tracking-wider">
+                <Repeat size={9} />
+                {templateIds.filter(Boolean).length} step{templateIds.filter(Boolean).length > 1 ? "s" : ""} · {delayDays}d
+              </span>
+            )}
+            {/* Chip do opened-no-reply — aparece se enabled (mesmo sem template
+                escolhido ainda, mostra "needs template" pra dar feedback) */}
+            {onrEnabled && (
+              <span className={`inline-flex items-center gap-1 text-[10px] font-bold rounded-full px-2 py-0.5 uppercase tracking-wider ${
+                onrTemplateId
+                  ? "text-[#bf2d99] bg-pink-50 border border-pink-100"
+                  : "text-amber-700 bg-amber-50 border border-amber-200"
+              }`}>
+                <Mail size={9} />
+                {onrTemplateId ? `Open · ${onrDelayDays}d` : "Open · needs template"}
+              </span>
+            )}
+            {/* Mensagem default quando ambos desligados */}
+            {!enabled && !onrEnabled && (
+              <span>Disabled — no automated follow-ups</span>
+            )}
+          </div>
+        </span>
+        <ChevronDown size={16} className={`text-[#64748b] shrink-0 transition ${open ? "rotate-180" : ""}`} />
+      </button>
 
-      {/* Conteúdo expandido */}
+      {/* Conteúdo expandido — duas sub-sections cada uma com seu toggle */}
       {open && (
-        <div className="mt-3 pl-11 flex flex-col gap-3">
+        <div className="mt-4 pl-11 flex flex-col gap-4">
           {!isPro ? (
             <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
               Upgrade to <b>Pro</b> to schedule automatic follow-ups for this brand.
               {" "}
               <button onClick={onUpgrade} className="font-bold underline">Upgrade now →</button>
             </div>
-          ) : !hasFuTemplates ? (
-            <div className="rounded-2xl border border-[#e6e8ec] bg-[#f8f9fb] p-3 text-xs text-[#64748b]">
-              You don't have any <b className="text-[#2f2b54]">follow-up templates</b> yet. Create one in
-              <span className="font-bold text-[#2f2b54]"> /template → Follow-ups</span> tab, then come back.
-            </div>
           ) : (
             <>
-              {/* Cadência */}
-              <div className="flex items-center gap-2 text-xs text-[#2f2b54]">
-                <span>Wait</span>
-                <input
-                  type="number"
-                  min={3}
-                  max={30}
-                  value={delayDays}
-                  onChange={(e) => onDelayChange(Number(e.target.value || 0))}
-                  className="w-14 h-8 px-2 rounded-lg border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#2f2b54]/40 no-spinner"
-                />
-                <span>days between each follow-up</span>
-              </div>
+              {/* ===== SUB-SECTION 1: Auto follow-up (time-based) ===== */}
+              <div>
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-7 h-7 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
+                      <Repeat size={12} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#5e51a8]">Auto follow-up</div>
+                      <div className="text-[10px] text-[#98a2b3] truncate">
+                        Time-based pings on the same thread
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onEnabledChange(!enabled)}
+                    disabled={!hasFuTemplates}
+                    aria-pressed={enabled}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition disabled:opacity-50 disabled:cursor-not-allowed ${
+                      enabled ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]" : "bg-gray-300"
+                    }`}
+                  >
+                    <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition ${enabled ? "translate-x-5" : "translate-x-0.5"}`} />
+                  </button>
+                </div>
+
+                {!hasFuTemplates ? (
+                  <div className="rounded-2xl border border-[#e6e8ec] bg-[#f8f9fb] p-3 text-xs text-[#64748b]">
+                    You don't have any <b className="text-[#2f2b54]">follow-up templates</b> yet. Create one in
+                    <span className="font-bold text-[#2f2b54]"> /template → Follow-ups</span> tab, then come back.
+                  </div>
+                ) : enabled && (
+                  <div className="flex flex-col gap-3 rounded-2xl bg-gradient-to-br from-[#faf7ff] to-white border border-[#e9e3ff] p-3">
+                    {/* Cadência */}
+                    <div className="flex items-center gap-2 text-xs text-[#2f2b54]">
+                      <span>Wait</span>
+                      <input
+                        type="number"
+                        min={3}
+                        max={30}
+                        value={delayDays}
+                        onChange={(e) => onDelayChange(Number(e.target.value || 0))}
+                        className="w-14 h-8 px-2 rounded-lg border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#2f2b54]/40 no-spinner"
+                      />
+                      <span>days between each follow-up</span>
+                    </div>
 
               {/* Slots de template em escada — indenta de leve no mobile, mais
                   no desktop pra não estourar a largura. */}
@@ -1092,11 +1274,74 @@ function FollowupSection({
                     + Add another follow-up (max {maxCount})
                   </button>
                 )}
+                  </div>
+
+                  <p className="text-[10px] text-[#98a2b3] leading-relaxed">
+                    Follow-ups stop automatically when the brand replies. Anti-spam: min 3 days, max {maxCount} per contact.
+                  </p>
+                </div>
+              )}
               </div>
 
-              <p className="text-[10px] text-[#98a2b3] leading-relaxed">
-                Follow-ups stop automatically when the brand replies. Anti-spam: min 3 days, max {maxCount} per contact.
-              </p>
+              {/* ===== SUB-SECTION 2: Opened but no reply ===== */}
+              <div className="pt-4 border-t border-[#f0f2f6]">
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-7 h-7 rounded-full bg-gradient-to-br from-pink-100 to-pink-50 text-[#bf2d99] flex items-center justify-center shrink-0 border border-pink-100">
+                      <Mail size={12} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#bf2d99]">Opened but no reply</div>
+                      <div className="text-[10px] text-[#98a2b3] truncate">
+                        Targeted ping if they opened but didn't reply
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOnrEnabledChange(!onrEnabled)}
+                    disabled={openedNoreplyTemplates.length === 0}
+                    aria-pressed={onrEnabled}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition disabled:opacity-50 disabled:cursor-not-allowed ${
+                      onrEnabled ? "bg-gradient-to-br from-pink-500 to-[#bf2d99]" : "bg-gray-300"
+                    }`}
+                  >
+                    <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition ${
+                      onrEnabled ? "translate-x-5" : "translate-x-0.5"
+                    }`} />
+                  </button>
+                </div>
+
+                {openedNoreplyTemplates.length === 0 ? (
+                  <p className="text-[11px] text-[#98a2b3]">
+                    No "opened but no reply" templates yet. Create one in{" "}
+                    <a href="/template" className="font-bold text-[#5e51a8] hover:underline">/template</a>{" "}
+                    → "Opened but no reply" section.
+                  </p>
+                ) : onrEnabled && (
+                  <div className="flex flex-col gap-3 rounded-2xl bg-gradient-to-br from-pink-50/60 to-violet-50/30 border border-pink-100 p-3">
+                    {/* Wait days — mesmo padrão do auto follow-up cima */}
+                    <div className="flex items-center gap-2 text-xs text-[#2f2b54] flex-wrap">
+                      <span>Wait</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={14}
+                        value={onrDelayDays}
+                        onChange={(e) => onOnrDelayChange(Number(e.target.value || 0))}
+                        className="w-14 h-8 px-2 rounded-lg border border-pink-200 bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#bf2d99]/40 no-spinner"
+                      />
+                      <span>days after open</span>
+                    </div>
+
+                    <OnrSlotRow
+                      selectedId={onrTemplateId}
+                      templates={openedNoreplyTemplates}
+                      onPick={onOnrTemplateIdChange}
+                    />
+                  </div>
+                )}
+              </div>
             </>
           )}
         </div>

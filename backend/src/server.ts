@@ -18,6 +18,10 @@ import {
   scheduleTrashPurger,
   runTrashPurgerOnBoot
 } from "./scheduler/trashPurger.js"
+import {
+  scheduleCampaigns,
+  runCampaignsOnBoot
+} from "./scheduler/campaign.js"
 // import {
 //   scheduleReplyPoller,
 //   runReplyPollerOnBoot
@@ -38,6 +42,10 @@ import {
     // ===== Trash purger (auto-delete > 15d) =====
     await runTrashPurgerOnBoot()
     scheduleTrashPurger()
+
+    // ===== Campaign dispatcher =====
+    await runCampaignsOnBoot()
+    scheduleCampaigns()
 
     // ===== Replies ===== (desativado)
     // await runReplyPollerOnBoot()

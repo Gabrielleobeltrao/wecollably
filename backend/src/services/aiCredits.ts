@@ -1,0 +1,93 @@
+// Sistema de créditos pra ações que usam LLM. Renova mensalmente,
+// NÃO acumula entre meses (use-or-lose). Cobrado depois da chamada,
+// porque o custo só é conhecido pelo total_tokens da resposta do provider.
+
+import { User, PLAN_LIMITS, AI_CREDITS_TOKENS_PER_UNIT, type PlanName } from "../models/user.js"
+import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
+
+export type AiCreditsStatus = {
+  limit:     number
+  used:      number
+  remaining: number
+  monthKey:  string
+  resetAt:   string // ISO date — quando o próximo reset acontece
+}
+
+function planLimit(plan: PlanName | string): number {
+  const p = (plan as PlanName) in PLAN_LIMITS ? (plan as PlanName) : "free"
+  return PLAN_LIMITS[p].aiCredits
+}
+
+/**
+ * Lê o status atual de créditos do user (com reset por período aplicado).
+ * NÃO mutates DB — só calcula. Use chargeAiCredits pra debitar.
+ */
+export function getAiCreditsStatus(user: any): AiCreditsStatus {
+  const limit = planLimit(user?.plan || "free")
+  const mk = getQuotaPeriodKey(user)
+  const used = user?.aiCreditsUsage?.monthKey === mk ? (user.aiCreditsUsage.used || 0) : 0
+  return {
+    limit,
+    used,
+    remaining: Math.max(0, limit - used),
+    monthKey:  mk,
+    resetAt:   getNextResetDate(user).toISOString(),
+  }
+}
+
+/**
+ * Converte tokens totais em unidades de crédito (ceil up).
+ * 1 crédito = AI_CREDITS_TOKENS_PER_UNIT tokens (atualmente 100).
+ */
+export function tokensToCredits(totalTokens: number): number {
+  if (!totalTokens || totalTokens < 0) return 0
+  return Math.ceil(totalTokens / AI_CREDITS_TOKENS_PER_UNIT)
+}
+
+/**
+ * Pre-check: retorna { allowed: true/false, status }. Use ANTES da chamada
+ * pra bloquear quando o user já está sem créditos. NÃO debita nada.
+ */
+export function precheckAiCredits(user: any): { allowed: boolean; status: AiCreditsStatus } {
+  const status = getAiCreditsStatus(user)
+  return { allowed: status.remaining > 0, status }
+}
+
+/**
+ * Debita `cost` créditos do user. Atomic — usa $inc/$set numa updateOne.
+ * Se o monthKey persistido ≠ atual, reseta used pra `cost` antes de incrementar.
+ * Retorna o status atualizado.
+ */
+export async function chargeAiCredits(
+  userId: string,
+  cost: number,
+): Promise<AiCreditsStatus> {
+  if (cost <= 0) cost = 1 // mínimo 1 crédito pra qualquer call que retornou
+
+  // Lê o user inteiro (precisa de plan + stripe.* pra derivar o período).
+  const u = await User.findById(userId).select({ plan: 1, stripe: 1, aiCreditsUsage: 1 }).lean() as any
+  if (!u) throw new Error("user_not_found")
+  const mk = getQuotaPeriodKey(u)
+
+  const samePeriod = u?.aiCreditsUsage?.monthKey === mk
+  const newUsed = samePeriod ? (u.aiCreditsUsage.used || 0) + cost : cost
+
+  await User.updateOne(
+    { _id: userId },
+    {
+      $set: {
+        "aiCreditsUsage.monthKey": mk,
+        "aiCreditsUsage.used":     newUsed,
+      },
+    },
+  )
+
+  const limit = planLimit(u.plan || "free")
+  return {
+    limit,
+    used:      newUsed,
+    remaining: Math.max(0, limit - newUsed),
+    monthKey:  mk,
+    resetAt:   getNextResetDate(u).toISOString(),
+  }
+}

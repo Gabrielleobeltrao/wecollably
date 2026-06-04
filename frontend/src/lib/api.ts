@@ -1,6 +1,44 @@
 // ===== Types base =====
 export type User = { id: string; name: string; email: string }
 
+/** Tier do plano — bate com PLAN_LIMITS do backend (backend/src/models/user.ts).
+ *  Quando adicionar novo tier, atualizar dos dois lados E os feature gates
+ *  centralizados em hasFollowups / hasCampaigns / hasMultiSend abaixo. */
+export type PlanName = "free" | "starter" | "pro" | "pro_plus"
+
+// ===== Feature gates (espelho do PLAN_FEATURES do backend) =====
+const PLAN_FEATURES: Record<PlanName, { followups: boolean; openedNoReply: boolean; campaigns: boolean; multiSend: boolean; proContacts: boolean }> = {
+  free:     { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: false },
+  starter:  { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: true  },
+  pro:      { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+  pro_plus: { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+}
+export function hasFollowups(plan: string | null | undefined): boolean {
+  return PLAN_FEATURES[(plan || "free") as PlanName]?.followups ?? false
+}
+export function hasOpenedNoReply(plan: string | null | undefined): boolean {
+  return PLAN_FEATURES[(plan || "free") as PlanName]?.openedNoReply ?? false
+}
+export function hasCampaigns(plan: string | null | undefined): boolean {
+  return PLAN_FEATURES[(plan || "free") as PlanName]?.campaigns ?? false
+}
+export function hasMultiSend(plan: string | null | undefined): boolean {
+  return PLAN_FEATURES[(plan || "free") as PlanName]?.multiSend ?? false
+}
+export function hasProContacts(plan: string | null | undefined): boolean {
+  return PLAN_FEATURES[(plan || "free") as PlanName]?.proContacts ?? false
+}
+/** Display name pra usar em UI (badges, billing, etc). */
+export function planLabel(plan: string | null | undefined): string {
+  switch (plan) {
+    case "starter":  return "Starter"
+    case "pro":      return "Pro"
+    case "pro_plus": return "Pro+"
+    case "free":
+    default:         return "Free"
+  }
+}
+
 const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8181"
 export const API_ORIGIN = BASE_URL.replace(/\/+$/, "")
 
@@ -34,7 +72,7 @@ export type FullUser = User & {
   country?: string
   city?: string
   role?: string
-  plan?: "free" | "pro"
+  plan?: PlanName
   templateLimit?: number
 
   totalEmailsSent?: number
@@ -50,7 +88,7 @@ export type FullUser = User & {
 
 // =============== NEW: tipos de billing ===========================
 export type BillingInfo = {
-  plan: "free" | "pro"
+  plan: PlanName
   status?: string
   paidThrough?: string | null
   nextChargeAt?: string | null
@@ -102,7 +140,7 @@ export async function saveProfile(form: any) {
 }
 
 // ===== Templates =====
-export type TemplateType = "initial" | "followup"
+export type TemplateType = "initial" | "followup" | "opened_noreply"
 
 type TemplatePayload = {
   id?: string
@@ -135,6 +173,82 @@ export async function saveTemplate(payload: TemplatePayload) {
   return data.user
 }
 
+export type AiGeneratedTemplate = {
+  name: string
+  subject: string
+  body: string
+  type: TemplateType
+}
+
+export type AiCreditsStatus = {
+  limit:     number
+  used:      number
+  remaining: number
+  monthKey:  string
+  // Cost da última chamada (só presente na resposta do generate, não no user payload)
+  cost?:     number
+}
+
+export type AiTone =
+  | "friendly" | "professional" | "playful" | "formal"
+  | "bold" | "casual" | "enthusiastic" | "storytelling"
+export type AiLength = "tiny" | "short" | "medium" | "long"
+export type AiGoal =
+  | "free_product" | "paid_collab" | "intro_call" | "just_say_hi"
+  | "event_invite" | "affiliate" | "ugc_pitch" | "reintroduction"
+export type AiLanguage = "en" | "pt" | "es"
+export type AiFormat   = "prose" | "bullets" | "mixed"
+export type AiEmoji    = "none" | "light" | "heavy"
+
+export type AiGenerateOptions = {
+  tone?:     AiTone
+  length?:   AiLength
+  goal?:     AiGoal
+  language?: AiLanguage
+  format?:   AiFormat
+  emoji?:    AiEmoji
+}
+
+export async function aiGenerateTemplate(
+  prompt: string,
+  type: TemplateType,
+  opts: AiGenerateOptions = {},
+): Promise<{ template: AiGeneratedTemplate; credits: AiCreditsStatus | null; user: any | null }> {
+  const res = await apiFetch(`${BASE_URL}/templates/ai-generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt, type, ...opts }),
+  })
+
+  const text = await res.text().catch(() => "")
+  let data: any = {}
+  try { data = text ? JSON.parse(text) : {} } catch {}
+
+  if (!res.ok) {
+    const code = data?.error || "ai_generation_failed"
+    const msg =
+      code === "ai_credits_exhausted" ? (data?.message || "You've run out of AI credits this month.")
+      : code === "rate_limited"     ? "Too many requests. Wait a moment and try again."
+      : code === "prompt_too_short" ? "Tell me a bit more about what you want."
+      : code === "prompt_too_long"  ? "Prompt is too long (max 800 chars)."
+      : code === "ai_not_configured" ? "AI is not configured yet — contact support."
+      : code === "ai_refused"       ? "AI declined this prompt — try rephrasing it."
+      : code === "upstream_error" || code === "ai_invalid_response" ? "AI service is acting up. Try again."
+      : "Failed to generate template."
+    const err: any = new Error(msg); err.code = code
+    if (data?.credits) err.credits = data.credits
+    throw err
+  }
+  // Backend devolve user atualizado (com aiGeneratorDefaults + aiCredits) — refresca
+  // localStorage antes de devolver, pra outros readers já pegarem o estado novo.
+  if (data.user) localStorage.setItem("user", JSON.stringify(data.user))
+  return {
+    template: data.template as AiGeneratedTemplate,
+    credits:  (data.credits as AiCreditsStatus) ?? null,
+    user:     data.user ?? null,
+  }
+}
+
 export async function deleteTemplate(id: string) {
   const res = await apiFetch(`${BASE_URL}/templates/${id}`, {
     method: "DELETE",
@@ -148,6 +262,207 @@ export async function deleteTemplate(id: string) {
 
   localStorage.setItem("user", JSON.stringify(data.user))
   return data.user
+}
+
+// ===== Campaigns =====
+export type CampaignStatus = "draft" | "active" | "paused" | "completed" | "archived"
+
+export type CampaignSchedule = {
+  contactsPerWeek: number  // só envios INICIAIS — follow-ups NÃO contam aqui
+  startDate: string
+  sendDays: number[]       // 0=domingo, 6=sábado
+  sendHourStart: number    // 0-23 — janela de envio diária (anti-spam)
+  sendHourEnd:   number    // 1-24
+  loopCooldownDays?: number // "Loop sequence if no reply" — gap até próximo ciclo (default 30, 7-365)
+}
+
+export type CampaignFollowupConfig = {
+  enabled: boolean
+  delayDays: number
+  templateIds: string[]
+}
+
+// Follow-up CONDICIONAL pra contatos que ABRIRAM o email mas não responderam.
+// Diferente do follow-up regular (time-based) — só dispara se houve open
+// tracking detectando abertura sem reply subsequente.
+export type CampaignOpenedNoreplyConfig = {
+  enabled: boolean
+  templateId: string  // single template — não tem sequência
+  delayDays?: number  // gap entre open detectado e fire (default 2)
+}
+
+// Regra de "use template X em meses Y" — scheduler usa essa override em vez
+// do initialTemplateId default quando hoje cai num dos meses listados.
+export type CampaignTemplateRule = {
+  months: number[]    // 1-12 (Jan..Dec); vazio = qualquer mês
+  templateId: string
+  label?: string
+}
+
+// Re-engagement = lista de regras automáticas. Cada step dispara um novo email
+// (thread fresca, ângulo diferente) X dias após o ÚLTIMO contato anterior na
+// campanha, pra brands que não responderam. Vazio = sem re-engagement.
+export type CampaignReEngagementRule = {
+  waitDays: number          // 7-365
+  templateId: string
+  label?: string
+  onlyIfOpened?: boolean    // se true, só dispara pra brands que abriram algum email
+}
+
+export type CampaignQueueItem = {
+  brandId: string
+  emails?: string[]   // emails escolhidos pra essa brand (subset da emailList)
+  status: "pending" | "sent" | "replied" | "skipped" | "failed" | "completed"
+  sentAt?: string | null
+  conversationId?: string | null
+  skipReason?: string | null
+}
+
+export type CampaignStats = {
+  totalSent: number
+  totalReplied: number
+  totalOpened: number
+  lastSentAt?: string | null
+}
+
+export type CampaignSummary = {
+  _id: string
+  name: string
+  status: CampaignStatus
+  brandIds: string[]
+  schedule: CampaignSchedule
+  stats: CampaignStats
+  createdAt: string
+  updatedAt: string
+  launchedAt?: string | null
+}
+
+export type CampaignEventKind =
+  | "created" | "launched" | "paused" | "resumed" | "completed"
+  | "sent" | "reply" | "skipped" | "swapped"
+
+export type CampaignEvent = {
+  kind: CampaignEventKind
+  at: string  // ISO date
+  text: string
+  detail?: string | null
+}
+
+export type CampaignDetail = CampaignSummary & {
+  initialTemplateId: string
+  followup: CampaignFollowupConfig
+  openedNoreply?: CampaignOpenedNoreplyConfig
+  templateRules?: CampaignTemplateRule[]
+  reEngagementRules?: CampaignReEngagementRule[]
+  queue: CampaignQueueItem[]
+  stops: { onReplyCount: number | null; onSentAll: boolean }
+  pausedAt?: string | null
+  completedAt?: string | null
+  events?: CampaignEvent[]
+  // Estado live por (brandId, email) — derivado das Conversations dessa
+  // campanha no backend. UI usa pra marcar emails que já foram enviados /
+  // responderam no bloco "Campaign brands".
+  // - sentEmails: convs ativas no ciclo atual (não-respondidas, dentro do cooldown)
+  // - repliedEmails: banidos enquanto cooldown anti-spam de 3 meses durar
+  // - cycleByEmail: número de convs já existentes (= ciclos completados)
+  // - repliedMeta: lista flat dos replied com cooldown end (pro popup de swap)
+  sentEmails?:    Record<string, string[]>
+  repliedEmails?: Record<string, string[]>
+  cycleByEmail?:  Record<string, Record<string, number>>
+  repliedMeta?:   Array<{ brandId: string; email: string; repliedAt: string; cooldownEndsAt: string }>
+}
+
+export async function swapCampaignContact(
+  campaignId: string,
+  payload: { fromBrandId: string; fromEmail: string; toBrandId: string; toEmail: string },
+): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${campaignId}/swap`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to swap contact")
+  return data.campaign as CampaignDetail
+}
+
+export type CreateCampaignPayload = {
+  name: string
+  brandIds: string[]
+  // Per-brand subset de emails escolhidos. Se omitido pra uma brand, backend
+  // usa TODOS os emails dela como default.
+  brandEmails?: Record<string, string[]>
+  initialTemplateId: string
+  followup?: CampaignFollowupConfig
+  openedNoreply?: CampaignOpenedNoreplyConfig
+  templateRules?: CampaignTemplateRule[]
+  reEngagementRules?: CampaignReEngagementRule[]
+  schedule?: Partial<CampaignSchedule>
+  stops?: { onReplyCount?: number | null; onSentAll?: boolean }
+}
+
+export async function createCampaign(payload: CreateCampaignPayload): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to create campaign")
+  return data.campaign as CampaignDetail
+}
+
+export async function listCampaigns(): Promise<CampaignSummary[]> {
+  const res = await apiFetch(`${BASE_URL}/campaigns`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to list campaigns")
+  const data = await res.json()
+  return data.items as CampaignSummary[]
+}
+
+export async function getCampaign(id: string): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load campaign")
+  const data = await res.json()
+  return data.campaign as CampaignDetail
+}
+
+export async function updateCampaign(id: string, payload: Partial<CreateCampaignPayload> & { name?: string }): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update campaign")
+  return data.campaign as CampaignDetail
+}
+
+export async function deleteCampaign(id: string): Promise<{ deleted?: boolean; archived?: boolean }> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}`, { method: "DELETE" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to delete campaign")
+  return data
+}
+
+export async function launchCampaign(id: string): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/launch`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to launch campaign")
+  return data.campaign as CampaignDetail
+}
+
+export async function pauseCampaign(id: string): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/pause`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to pause campaign")
+  return data.campaign as CampaignDetail
+}
+
+export async function resumeCampaignAction(id: string): Promise<CampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/resume`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to resume campaign")
+  return data.campaign as CampaignDetail
 }
 
 // ===== Admin check =====
@@ -201,6 +516,21 @@ export type AdminOverview = {
     outbound: Array<{ date: string; count: number }>
     inbound:  Array<{ date: string; count: number }>
   }
+  ai: {
+    lifetime: {
+      calls: number
+      promptTokens: number
+      completionTokens: number
+      totalTokens: number
+      credits: number
+      estCostUSD: number
+    }
+    thisMonth: { calls: number; totalTokens: number; credits: number }
+    last24h:   { calls: number; totalTokens: number; credits: number }
+    activeUsersInRange: number
+    trend: Array<{ date: string; count: number; credits: number }>
+    topConsumers: Array<{ userId: string; name: string; email: string; plan: string; calls: number; credits: number }>
+  }
   revenue: {
     estimated: boolean
     source: "stripe" | "local"
@@ -243,7 +573,7 @@ export type AdminUserRow = {
   firstName: string
   lastName: string
   role: "Creator" | "Adm"
-  plan: "free" | "pro"
+  plan: PlanName
   emailVerified: boolean
   totalEmailsSent: number
   createdAt: string
@@ -260,7 +590,7 @@ export type AdminUsersResponse = {
 export async function listAdminUsers(params: {
   q?: string
   role?: "Creator" | "Adm" | ""
-  plan?: "free" | "pro" | ""
+  plan?: PlanName | ""
   page?: number
   limit?: number
 } = {}): Promise<AdminUsersResponse> {
@@ -275,7 +605,15 @@ export async function listAdminUsers(params: {
   return await res.json() as AdminUsersResponse
 }
 
-export type AdminTemplate = { id: string; name: string; title: string; body: string }
+export type AdminTemplate = {
+  id: string
+  name: string
+  title: string
+  body: string
+  type?: "initial" | "followup" | "opened_noreply"
+  updatedAt?: string
+  createdAt?: string
+}
 export type AdminFollowupTemplate = { id?: string; body: string }
 
 export type AddressFields = {
@@ -300,6 +638,14 @@ export type AdminUserDetail = {
     followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
     followupTemplates: AdminFollowupTemplate[]
     templates: AdminTemplate[]
+    aiCredits?: { limit: number; used: number; remaining: number; monthKey: string; resetAt: string }
+    stripe?: {
+      status: string | null
+      currentPeriodStart: string | null
+      currentPeriodEnd: string | null
+      cancelAtPeriodEnd: boolean
+      firstActiveAt: string | null
+    }
     updatedAt: string
   }
   stats: { conversations: number; outbound: number; inbound: number; templates: number }
@@ -404,6 +750,81 @@ export async function listAdminEmails(params: {
   return await res.json() as AdminEmailsResponse
 }
 
+// ===== Admin: AI usage logs =====
+export type AdminAiUsageLogRow = {
+  id: string
+  createdAt: string
+  feature: "template_generate" | string
+  provider: string
+  model: string
+  user: { id: string; email: string; name: string; plan: PlanName }
+  inputPreview: string
+  outputPreview: string
+  tokens: { prompt: number; completion: number; total: number }
+  credits: { cost: number; balanceAfter: number }
+}
+
+export type AdminAiUsageLogsResponse = {
+  items: AdminAiUsageLogRow[]
+  total: number
+  page: number
+  limit: number
+  pages: number
+}
+
+export type AdminAiUsageLogDetail = {
+  log: AdminAiUsageLogRow & {
+    input: {
+      prompt: string
+      type: string | null
+      tone: string | null
+      length: string | null
+      goal: string | null
+      language: string | null
+      format: string | null
+      emoji: string | null
+    }
+    output: { name: string; subject: string; body: string }
+    // Snapshot completo da chamada (admin debug). Pode vir null em logs antigos.
+    raw: {
+      request: {
+        model: string
+        temperature: number
+        messages: Array<{ role: "system" | "user"; content: string }>
+      }
+      responseContent: string
+    } | null
+  }
+}
+
+export async function listAdminAiLogs(params: {
+  search?: string
+  userId?: string
+  feature?: string
+  from?: string
+  to?: string
+  page?: number
+  limit?: number
+} = {}): Promise<AdminAiUsageLogsResponse> {
+  const u = new URLSearchParams()
+  if (params.search)  u.set("search", params.search)
+  if (params.userId)  u.set("userId", params.userId)
+  if (params.feature) u.set("feature", params.feature)
+  if (params.from)    u.set("from", params.from)
+  if (params.to)      u.set("to", params.to)
+  if (params.page)    u.set("page", String(params.page))
+  if (params.limit)   u.set("limit", String(params.limit))
+  const res = await apiFetch(`${BASE_URL}/admin/ai-logs?${u.toString()}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to list AI logs")
+  return await res.json() as AdminAiUsageLogsResponse
+}
+
+export async function getAdminAiLog(id: string): Promise<AdminAiUsageLogDetail> {
+  const res = await apiFetch(`${BASE_URL}/admin/ai-logs/${id}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load AI log")
+  return await res.json() as AdminAiUsageLogDetail
+}
+
 export async function getAdminEmail(id: string): Promise<AdminEmailDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/emails/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load email")
@@ -416,7 +837,7 @@ export async function updateAdminUser(
     firstName: string
     lastName: string
     role: "Creator" | "Adm"
-    plan: "free" | "pro"
+    plan: PlanName
     emailVerified: boolean
     phone: string
     country: string
@@ -488,6 +909,18 @@ function qs(params: Record<string, any>) {
     }
   })
   return u.toString()
+}
+
+// GET /brands/tags — distinct tags com count, ordenado por contagem desc
+export type BrandTagCount = { id: string; amount: number }
+export async function listBrandTags(opts?: { q?: string; top?: number }): Promise<BrandTagCount[]> {
+  const u = new URLSearchParams()
+  if (opts?.q)   u.set("q", opts.q)
+  if (opts?.top) u.set("top", String(opts.top))
+  const res = await apiFetch(`${BASE_URL}/brands/tags?${u.toString()}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load tags")
+  const data = await res.json().catch(() => ({}))
+  return Array.isArray(data?.data) ? (data.data as BrandTagCount[]) : []
 }
 
 // GET /brands
@@ -787,23 +1220,25 @@ export async function fetchManualCooldown(emails: string[]): Promise<ManualCoold
 
 // ===== Billing (Stripe) =====
 
-// Iniciar checkout Pro
-export async function createProCheckoutSession() {
+/** Inicia checkout do Stripe pra qualquer tier pago. Redireciona pra Stripe. */
+export async function createCheckoutSession(plan: "starter" | "pro" | "pro_plus") {
   const token = localStorage.getItem("accessToken") || undefined
-
   const res = await apiFetch(`${BASE_URL}/billing/checkout`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ plan: "pro" }),
+    body: JSON.stringify({ plan }),
   })
-
   const data = await res.json().catch(() => ({}))
   if (!res.ok || !data?.url) {
     throw new Error(data?.error || "Failed to create checkout session")
   }
-
   sessionStorage.setItem("awaitStripeReturn", "1")
   window.location.href = data.url
+}
+
+/** @deprecated — usar createCheckoutSession("pro"). Mantido pra compat. */
+export async function createProCheckoutSession() {
+  return createCheckoutSession("pro")
 }
 
 // Abrir portal do cliente (gerenciar cartão/cancelar/reativar)

@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom"
 import {
   Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck,
   Mail, AlertCircle, Repeat, Tag as TagIcon, Inbox as InboxIcon, UserPlus, Calendar,
-  DollarSign, TrendingDown, Clock,
+  DollarSign, TrendingDown, Clock, Sparkles,
 } from "lucide-react"
 import { fetchAdminOverview, isAdmin, toPublicUrl, type AdminOverview } from "../lib/api"
 
@@ -169,12 +169,20 @@ export default function AdmDashboard() {
               </>
             )}
           </div>
-          <Link
-            to="/adm/users"
-            className="flex items-center gap-2 h-[40px] px-4 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
-          >
-            <Users size={14} /> Manage users <ArrowRight size={14} />
-          </Link>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Link
+              to="/adm/ai-logs"
+              className="flex items-center gap-1.5 h-[40px] px-4 rounded-full border border-[#e6e8ec] text-[#5e51a8] text-sm font-bold hover:bg-[#f7f3ff] transition"
+            >
+              <Sparkles size={14} /> AI logs
+            </Link>
+            <Link
+              to="/adm/users"
+              className="flex items-center gap-2 h-[40px] px-4 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
+            >
+              <Users size={14} /> Manage users <ArrowRight size={14} />
+            </Link>
+          </div>
         </div>
       </div>
 
@@ -257,6 +265,12 @@ export default function AdmDashboard() {
           </SubGrid>
         </GroupPanel>
       </div>
+
+      {/* ===== AI usage panel ===== */}
+      <AiUsageSection data={data} />
+
+      {/* ===== AI usage charts ===== */}
+      <AiChartsSection data={data} />
 
       {/* ===== Trends (charts) ===== */}
       <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
@@ -1030,5 +1044,230 @@ function RecentListCard({
         </ul>
       )}
     </section>
+  )
+}
+
+// ===== AI Usage section =====
+function AiUsageSection({ data }: { data: AdminOverview }) {
+  const ai = data.ai
+  if (!ai) return null
+
+  const fmt = (n: number) => n.toLocaleString()
+  const fmtMoneyUSD = (n: number) => {
+    try {
+      return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(n)
+    } catch { return `$${n.toFixed(4)}` }
+  }
+
+  return (
+    <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+        <div className="flex items-center gap-2">
+          <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#f0eaff] to-[#fff1f8] text-[#5e51a8] flex items-center justify-center">
+            <Sparkles size={14} />
+          </div>
+          <h2 className="text-sm font-bold text-[#2f2b54]">AI usage</h2>
+        </div>
+        <Link
+          to="/adm/ai-logs"
+          className="text-xs font-bold text-[#5e51a8] hover:underline inline-flex items-center gap-1"
+        >
+          View all logs <ArrowRight size={12} />
+        </Link>
+      </div>
+
+      {/* KPI strip — Lifetime · This month · Last 24h · Active users (range) · Cost */}
+      <div className="grid gap-3 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+        <AiKpi
+          label="Lifetime calls"
+          value={fmt(ai.lifetime.calls)}
+          hint={`${fmt(ai.lifetime.credits)} credits · ${fmt(ai.lifetime.totalTokens)} tokens`}
+        />
+        <AiKpi
+          label="Calls this month"
+          value={fmt(ai.thisMonth.calls)}
+          hint={`${fmt(ai.thisMonth.credits)} credits`}
+        />
+        <AiKpi
+          label="Calls last 24h"
+          value={fmt(ai.last24h.calls)}
+          hint={`${fmt(ai.last24h.credits)} credits`}
+          accent="warm"
+        />
+        <AiKpi
+          label="Active users (range)"
+          value={fmt(ai.activeUsersInRange)}
+          hint="distinct users"
+        />
+        <AiKpi
+          label="Est. cost (lifetime)"
+          value={fmtMoneyUSD(ai.lifetime.estCostUSD)}
+          hint={`${fmt(ai.lifetime.promptTokens)} in · ${fmt(ai.lifetime.completionTokens)} out`}
+        />
+      </div>
+
+      {/* Top consumers (range) */}
+      <div className="mt-5">
+        <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] mb-2">
+          Top consumers in range
+        </div>
+        {ai.topConsumers.length === 0 ? (
+          <p className="text-xs text-[#64748b] py-3">No AI usage in the selected period yet.</p>
+        ) : (
+          <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec] overflow-hidden">
+            {ai.topConsumers.map((u, i) => (
+              <li key={u.userId} className="flex items-center gap-3 px-4 py-2.5 text-xs">
+                <span className="w-6 h-6 rounded-full bg-[#f0f2f6] text-[#64748b] text-[11px] font-bold flex items-center justify-center shrink-0">
+                  {i + 1}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
+                    {u.plan === "pro" && (
+                      <span className="text-[9px] font-bold rounded-full px-1.5 py-0.5 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider">
+                        <Crown size={9} /> Pro
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-[#98a2b3] truncate">{u.email}</div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-sm font-bold text-[#5e51a8] tabular-nums">{fmt(u.credits)} <span className="text-[10px] font-semibold text-[#98a2b3] uppercase">cr</span></div>
+                  <div className="text-[10px] text-[#98a2b3] tabular-nums">{fmt(u.calls)} calls</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function AiKpi({
+  label, value, hint, accent,
+}: {
+  label: string
+  value: string
+  hint?: string
+  accent?: "warm"
+}) {
+  return (
+    <div className={`rounded-2xl border p-4 ${
+      accent === "warm"
+        ? "border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50"
+        : "border-[#e6e8ec] bg-white"
+    }`}>
+      <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">{label}</div>
+      <div className="text-xl font-bold text-[#2f2b54] tabular-nums mt-1">{value}</div>
+      {hint && <div className="text-[10px] text-[#64748b] mt-1 truncate" title={hint}>{hint}</div>}
+    </div>
+  )
+}
+
+// ===== AI Charts section — daily calls + credits area charts + top consumers bars =====
+function AiChartsSection({ data }: { data: AdminOverview }) {
+  const ai = data.ai
+  if (!ai) return null
+
+  const callsPoints   = ai.trend.map(p => ({ date: p.date, count: p.count }))
+  const creditsPoints = ai.trend.map(p => ({ date: p.date, count: p.credits }))
+  const totalCalls    = ai.trend.reduce((a, p) => a + p.count, 0)
+  const totalCredits  = ai.trend.reduce((a, p) => a + p.credits, 0)
+
+  return (
+    <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
+      <div className="grid gap-6 grid-cols-1 lg:grid-cols-2">
+        {/* Calls per day */}
+        <div>
+          <div className="flex items-baseline justify-between mb-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+                <Sparkles size={14} className="text-[#5e51a8]" /> AI calls per day
+              </h3>
+              <p className="text-[11px] text-[#98a2b3]">{ai.trend.length} day{ai.trend.length === 1 ? "" : "s"} · LLM requests</p>
+            </div>
+            <div className="text-right">
+              <div className="text-2xl font-bold text-[#2f2b54] tabular-nums">{totalCalls.toLocaleString()}</div>
+              <div className="text-[11px] text-[#98a2b3]">calls in range</div>
+            </div>
+          </div>
+          <AreaChart points={callsPoints} color="#5e51a8" gradientId="g-ai-calls" />
+        </div>
+
+        {/* Credits per day */}
+        <div>
+          <div className="flex items-baseline justify-between mb-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+                <Sparkles size={14} className="text-[#bf2d99]" /> Credits spent per day
+              </h3>
+              <p className="text-[11px] text-[#98a2b3]">1 credit ≈ 100 tokens · sum across all users</p>
+            </div>
+            <div className="text-right">
+              <div className="text-2xl font-bold text-[#2f2b54] tabular-nums">{totalCredits.toLocaleString()}</div>
+              <div className="text-[11px] text-[#98a2b3]">credits in range</div>
+            </div>
+          </div>
+          <AreaChart points={creditsPoints} color="#bf2d99" gradientId="g-ai-credits" />
+        </div>
+      </div>
+
+      {/* Top consumers — horizontal bars */}
+      {ai.topConsumers.length > 0 && (
+        <div className="mt-6 pt-5 border-t border-[#f0f2f6]">
+          <div className="flex items-baseline justify-between mb-3">
+            <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+              <Crown size={14} className="text-amber-500" /> Top consumers by credits
+            </h3>
+            <span className="text-[11px] text-[#98a2b3]">Top {ai.topConsumers.length} in selected range</span>
+          </div>
+          <AiTopConsumersBars items={ai.topConsumers} />
+        </div>
+      )}
+    </section>
+  )
+}
+
+function AiTopConsumersBars({
+  items,
+}: {
+  items: Array<{ userId: string; name: string; email: string; plan: string; calls: number; credits: number }>
+}) {
+  const max = Math.max(1, ...items.map(i => i.credits))
+  return (
+    <ul className="flex flex-col gap-2">
+      {items.map((u, i) => {
+        const pct = (u.credits / max) * 100
+        return (
+          <li key={u.userId} className="flex items-center gap-3 text-xs">
+            <span className="w-5 h-5 rounded-full bg-[#f0f2f6] text-[#64748b] text-[10px] font-bold flex items-center justify-center shrink-0">
+              {i + 1}
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
+                  {u.plan === "pro" && (
+                    <span className="text-[9px] font-bold rounded-full px-1.5 py-0.5 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider shrink-0">
+                      <Crown size={9} /> Pro
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] text-[#5e51a8] font-bold tabular-nums shrink-0">
+                  {u.credits.toLocaleString()} <span className="text-[10px] text-[#98a2b3] font-semibold uppercase">cr · {u.calls} calls</span>
+                </span>
+              </div>
+              <div className="h-2 w-full bg-[#f0f2f6] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] rounded-full transition-all"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

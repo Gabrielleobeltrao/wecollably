@@ -15,7 +15,7 @@ WeCollably gives every creator their own pitch email address (`<username>@wecoll
 - **Better Auth** — sessions over httpOnly cookies (email + password)
 - **Resend** — transactional + outbound creator emails, plus Inbound Email webhook for incoming brand replies
 - **Stripe** — Pro subscription billing
-- **node-cron** — scheduled jobs (follow-ups, monthly usage reset, trash purger)
+- **node-cron** — scheduled jobs (follow-ups, monthly usage reset, trash purger, campaign dispatcher)
 - **AES-256-GCM** — encryption of OAuth tokens at rest
 
 ### Frontend (`/frontend`)
@@ -47,8 +47,9 @@ wecollably/
 │       │   └── username.ts            # Username validation + availability
 │       ├── middleware/requireAuth.ts  # BA session → req.user
 │       ├── models/                    # Mongoose schemas
-│       │   ├── user.ts                # Creator profile + plan + socialAccounts subdoc
+│       │   ├── user.ts                # Creator profile + plan + socialAccounts subdoc + addresses[]
 │       │   ├── brand.ts               # Curated PR/marketing contacts per brand
+│       │   ├── campaign.ts            # Outreach campaign (1 per user) + queue + append-only events
 │       │   ├── conversation.ts        # Thread per (user × brand × email)
 │       │   ├── message.ts             # In/out message log
 │       │   └── emailLog.ts            # Resend webhook events
@@ -82,8 +83,12 @@ wecollably/
             ├── HomeCreator.tsx       # Logged-in dashboard
             ├── Brands.tsx            # Brand directory + filters + pagination
             ├── Inbox.tsx             # Conversations list + thread + composer
-            ├── InfluencerTemplate.tsx # Manage outreach templates
-            ├── InfluencerProfile.tsx  # Personal info + Social accounts + Follow-ups + Billing
+            ├── InfluencerTemplate.tsx # Manage outreach templates (initial / followup / opened_noreply)
+            ├── InfluencerProfile.tsx  # Personal info + Addresses + Social accounts + Follow-ups + Billing
+            ├── Campaigns.tsx         # Active campaign dashboard (schedule, brands, log, gear → edit)
+            ├── CampaignNew.tsx       # Configure / edit the campaign (brands, templates, schedule)
+            ├── CampaignSchedulePage.tsx # Full schedule visualization (per-day, per-hour, brand avatars)
+            ├── CampaignLogs.tsx      # Full activity log (append-only events)
             └── Adm*.tsx              # Admin panels (users / brands / emails / dashboard)
 ```
 
@@ -93,12 +98,15 @@ wecollably/
 
 - **Curated brand directory** with tag filtering, per-brand multiple contacts, and a "PRO contacts" tier gated behind the Pro plan.
 - **Per-creator email identity** — every account gets `<username>@wecollably.com` as the sender for outreach; brand replies are routed back to the platform.
-- **Templates** — reusable email drafts with HTML editor, attachments, and an "✨ Insert variable" picker that lists every available placeholder grouped by category (brand contact, creator profile, Instagram, TikTok, YouTube), automatically locking groups whose data hasn't been provided yet.
+- **Templates** — reusable email drafts with HTML editor, attachments, and an "✨ Insert variable" picker that lists every available placeholder grouped by category (brand contact, creator profile, addresses, Instagram, TikTok, YouTube), automatically locking groups whose data hasn't been provided yet. Three template types: **initial** (first contact, subject required), **followup** (time-based ping on the same thread), and **opened_noreply** (conditional re-engagement — only fires when a previous email was opened but not replied to, cancels other follow-ups for that contact).
+- **AI template generator** — GPT-4o-mini writes the subject + body from a short prompt; cost is metered against per-plan AI credits (Free 15/mo, Pro 100/mo).
+- **Multi-address profile** — creators can register multiple addresses with per-entry country (for those using mailbox forwarders abroad). Auto-marks first as primary, exposed as template vars (`{{address}}`, `{{addressBlock}}`, `{{addresses}}`).
 - **Automated follow-ups (Pro)** — cadence + max-count per contact + monthly cap, all enforced; follow-ups stop the moment a brand replies.
+- **Campaigns** — one outreach campaign per account. Pick brands + initial template + optional follow-ups + optional "opened-no-reply" follow-up + optional per-month template overrides; the engine picks a deterministic per-day batch (LCG seed, round-robin by brand) inside the configured weekday/hour window and a calendar-month cooldown. Dashboard shows live stats, schedule preview, brand list, append-only activity log; the full schedule page renders the exact send-by-day/hour breakdown with brand avatars. A sustainable-cap guard blocks save if the picked brand count would exceed the safe pace.
 - **All-in-one inbox** — bucketed by Received / Sent / Follow-up, soft-delete to Trash with 15-day auto-purge, anti-spam cooldown per recipient, and message-thread headers (`In-Reply-To` / `References`) so brand replies thread correctly.
 - **Inbound email pipeline** — Resend Inbound webhook → 4-tier router (In-Reply-To → reply token → ObjectId legacy → username smart match) creates or updates the right conversation.
 - **Social OAuth integrations** — connect Instagram, TikTok, YouTube. Verified data (handle, followers, avg views, engagement, demographics, etc.) becomes template variables. Connected accounts render a "✓ Verified by <platform>" inline badge in the outbound email so brands trust the numbers.
-- **Pricing** — Free (15 emails/mo, 2 templates, standard contacts) and Pro ($19.99/mo, 300 emails, 5 templates, PRO contacts, follow-ups, multi-send). Stripe handles checkout + customer portal + webhooks.
+- **Pricing** — Free (15 emails/mo, 15 AI credits/mo, 2 templates, standard contacts) and Pro ($19.99/mo, 300 emails, 100 AI credits, 10 templates, PRO contacts, follow-ups, multi-send, campaigns). Stripe handles checkout + customer portal + webhooks.
 - **Admin panel** — users, brands, emails, dashboard with MRR / activations / cohort metrics, plus an emails search tool for support.
 
 ---
@@ -228,9 +236,14 @@ Cron jobs (`followup`, `monthly-usage`, `trashPurger`) run in-process on the bac
 
 - [x] Per-creator inbox + threading
 - [x] Auto follow-ups (Pro)
+- [x] AI template generator (GPT-4o-mini, credit-metered)
+- [x] Opened-but-no-reply conditional follow-up
+- [x] Campaigns (single active per account, deterministic scheduler, full schedule visualization)
+- [x] Multi-address profile (per-country for mailbox forwarders)
 - [x] YouTube OAuth (channel + Analytics demographics)
 - [x] TikTok OAuth (Login Kit + video.list metrics)
 - [ ] Instagram OAuth — code complete, awaiting Meta App Review
 - [ ] Cross-platform aggregated metrics (overall ER, total reach, creator tier)
 - [ ] Periodic background sync of connected accounts (cron)
 - [ ] Brand fit recommendations (niche × creator profile)
+- [ ] Multi-campaign per account (currently 1 active campaign cap)

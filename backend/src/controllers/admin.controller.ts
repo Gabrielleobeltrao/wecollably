@@ -5,6 +5,7 @@ import { User } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
+import { AiUsageLog } from "../models/aiUsageLog.js"
 import { getStripeRevenue } from "../services/stripeRevenue.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
@@ -96,6 +97,12 @@ export async function getOverview(req: Request, res: Response) {
       newProInRange,
       endingSoonCount,
       uniqueTagsCount,
+      aiUsageLifetimeAgg,
+      aiUsageMonthAgg,
+      aiUsage24hAgg,
+      aiActiveUsersRangeAgg,
+      aiTrendDailyAgg,
+      aiTopConsumersAgg,
     ] = await Promise.all([
       User.countDocuments(),
       User.countDocuments({ createdAt: { $gte: monthStart } }),
@@ -206,6 +213,63 @@ export async function getOverview(req: Request, res: Response) {
       }),
       // Distinct tags across all brands (real count, não capado em 8)
       Brand.distinct("tags").then((arr: any[]) => arr.filter(t => t && String(t).trim() !== "").length).catch(() => 0),
+      // ===== AI usage (LLM calls) =====
+      // Total lifetime: { calls, tokens, credits }
+      AiUsageLog.aggregate([
+        { $group: {
+          _id: null,
+          calls:           { $sum: 1 },
+          promptTokens:    { $sum: "$tokens.prompt" },
+          completionTokens:{ $sum: "$tokens.completion" },
+          totalTokens:     { $sum: "$tokens.total" },
+          credits:         { $sum: "$credits.cost" },
+        } },
+      ]).catch(() => []),
+      // This month
+      AiUsageLog.aggregate([
+        { $match: { createdAt: { $gte: monthStart } } },
+        { $group: {
+          _id: null,
+          calls:        { $sum: 1 },
+          totalTokens:  { $sum: "$tokens.total" },
+          credits:      { $sum: "$credits.cost" },
+        } },
+      ]).catch(() => []),
+      // Last 24h
+      AiUsageLog.aggregate([
+        { $match: { createdAt: { $gte: oneDayAgo } } },
+        { $group: {
+          _id: null,
+          calls:        { $sum: 1 },
+          totalTokens:  { $sum: "$tokens.total" },
+          credits:      { $sum: "$credits.cost" },
+        } },
+      ]).catch(() => []),
+      // Active AI users (distinct userId within range)
+      AiUsageLog.aggregate([
+        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $group: { _id: "$userId" } },
+        { $count: "n" },
+      ]).catch(() => [{ n: 0 }]),
+      // Trend — daily calls in selected range
+      AiUsageLog.aggregate([
+        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $group: {
+          _id:     { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+          count:   { $sum: 1 },
+          credits: { $sum: "$credits.cost" },
+        } },
+      ]).catch(() => []),
+      // Top 5 consumers by credits (range)
+      AiUsageLog.aggregate([
+        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $group: { _id: "$userId", credits: { $sum: "$credits.cost" }, calls: { $sum: 1 } } },
+        { $sort: { credits: -1 } },
+        { $limit: 5 },
+        { $lookup: { from: "users", localField: "_id", foreignField: "_id", as: "u" } },
+        { $unwind: { path: "$u", preserveNullAndEmptyArrays: true } },
+        { $project: { _id: 0, userId: "$_id", credits: 1, calls: 1, name: "$u.name", firstName: "$u.firstName", lastName: "$u.lastName", email: "$u.email", plan: "$u.plan" } },
+      ]).catch(() => []),
     ]) as any
 
     // Normaliza buckets
@@ -320,6 +384,52 @@ export async function getOverview(req: Request, res: Response) {
         inboundThisMonth,
         failedThisMonth,
       },
+      ai: (() => {
+        const lifetime = (aiUsageLifetimeAgg as any[])[0] || {}
+        const month    = (aiUsageMonthAgg    as any[])[0] || {}
+        const day24    = (aiUsage24hAgg      as any[])[0] || {}
+        // Cost estimate: gpt-4o-mini $0.15/M input, $0.60/M output (USD)
+        const estCostUSD = ((lifetime.promptTokens || 0) * 0.15 + (lifetime.completionTokens || 0) * 0.60) / 1_000_000
+        const trendMap = new Map<string, { count: number; credits: number }>()
+        for (const r of (aiTrendDailyAgg as any[])) {
+          trendMap.set(String(r._id), { count: r.count, credits: r.credits || 0 })
+        }
+        const trend = trendDays.map((d) => ({
+          date: d,
+          count:   trendMap.get(d)?.count   || 0,
+          credits: trendMap.get(d)?.credits || 0,
+        }))
+        return {
+          lifetime: {
+            calls:            lifetime.calls            || 0,
+            promptTokens:     lifetime.promptTokens     || 0,
+            completionTokens: lifetime.completionTokens || 0,
+            totalTokens:      lifetime.totalTokens      || 0,
+            credits:          lifetime.credits          || 0,
+            estCostUSD:       Math.round(estCostUSD * 10000) / 10000, // 4 decimals
+          },
+          thisMonth: {
+            calls:       month.calls       || 0,
+            totalTokens: month.totalTokens || 0,
+            credits:     month.credits     || 0,
+          },
+          last24h: {
+            calls:       day24.calls       || 0,
+            totalTokens: day24.totalTokens || 0,
+            credits:     day24.credits     || 0,
+          },
+          activeUsersInRange: (aiActiveUsersRangeAgg as any[])[0]?.n || 0,
+          trend,
+          topConsumers: (aiTopConsumersAgg as any[]).map((u) => ({
+            userId:  String(u.userId),
+            name:    u.name || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email || "(unknown)",
+            email:   u.email,
+            plan:    u.plan || "free",
+            calls:   u.calls,
+            credits: u.credits,
+          })),
+        }
+      })(),
       topBrands: (topBrandsAgg as any[]).map((b) => ({
         brandId: String(b.brandId),
         name: b.name || "(unknown)",
@@ -513,6 +623,15 @@ export async function getUserDetail(req: Request, res: Response) {
     const user = await User.findById(oid).lean() as any
     if (!user) return res.status(404).json({ error: "user_not_found" })
 
+    // Computa quota period + AI credits (mesmas helpers usadas no toJSON do user)
+    const { getQuotaPeriodKey, getNextResetDate } = await import("../lib/quotaPeriod.js")
+    const { PLAN_LIMITS } = await import("../models/user.js")
+    const periodKey = getQuotaPeriodKey(user)
+    const resetAt   = getNextResetDate(user)
+    const plan      = (user.plan || "free") as keyof typeof PLAN_LIMITS
+    const aiLimit   = PLAN_LIMITS[plan]?.aiCredits ?? PLAN_LIMITS.free.aiCredits
+    const aiUsed    = user?.aiCreditsUsage?.monthKey === periodKey ? (user.aiCreditsUsage.used || 0) : 0
+
     const [conversationCount, outboundCount, inboundCount, recentMessages, recentConvs] = await Promise.all([
       Conversation.countDocuments({ userId: oid }),
       Message.countDocuments({ userId: oid, direction: "outbound" }),
@@ -574,6 +693,21 @@ export async function getUserDetail(req: Request, res: Response) {
         followupSettings:        user.followupSettings || {},
         followupTemplates:       Array.isArray(user.followupTemplates) ? user.followupTemplates : [],
         templates:               Array.isArray(user.templates) ? user.templates : [],
+        // AI credits (com período aplicado) + billing info pra admin ver renovação
+        aiCredits: {
+          limit:     aiLimit,
+          used:      aiUsed,
+          remaining: Math.max(0, aiLimit - aiUsed),
+          monthKey:  periodKey,
+          resetAt:   resetAt.toISOString(),
+        },
+        stripe: {
+          status:             user?.stripe?.status             ?? null,
+          currentPeriodStart: user?.stripe?.currentPeriodStart ?? null,
+          currentPeriodEnd:   user?.stripe?.currentPeriodEnd   ?? null,
+          cancelAtPeriodEnd:  !!user?.stripe?.cancelAtPeriodEnd,
+          firstActiveAt:      user?.stripe?.firstActiveAt      ?? null,
+        },
         createdAt:               user.createdAt,
         updatedAt:               user.updatedAt,
       },
@@ -868,5 +1002,121 @@ export async function getEmailDetail(req: Request, res: Response) {
   } catch (err) {
     console.error("[admin/email:get] error:", err)
     return res.status(500).json({ error: "failed_to_load_email" })
+  }
+}
+
+/**
+ * GET /admin/ai-logs
+ * Query: ?page=1&limit=50&userId=...&feature=...&search=...
+ *
+ * Lista paginada de chamadas à LLM. Inclui input/output truncado pra preview;
+ * /admin/ai-logs/:id devolve o full body. Mais novo primeiro.
+ */
+export async function listAiUsageLogs(req: Request, res: Response) {
+  try {
+    const page  = Math.max(1, Number(req.query.page  || 1))
+    const limit = Math.min(100, Math.max(10, Number(req.query.limit || 50)))
+    const skip  = (page - 1) * limit
+
+    const filter: any = {}
+    if (req.query.userId) {
+      try { filter.userId = new mongoose.Types.ObjectId(String(req.query.userId)) }
+      catch { /* invalid id → no match */ filter.userId = null }
+    }
+    if (req.query.feature) filter.feature = String(req.query.feature)
+    // Date range — espera "YYYY-MM-DD"
+    const fromStr = String(req.query.from || "").trim()
+    const toStr   = String(req.query.to   || "").trim()
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fromStr) || /^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
+      filter.createdAt = {} as any
+      if (/^\d{4}-\d{2}-\d{2}$/.test(fromStr)) filter.createdAt.$gte = dayjs(fromStr).startOf("day").toDate()
+      if (/^\d{4}-\d{2}-\d{2}$/.test(toStr))   filter.createdAt.$lte = dayjs(toStr).endOf("day").toDate()
+    }
+    if (req.query.search) {
+      const s = String(req.query.search).trim()
+      if (s) filter.$or = [
+        { "input.prompt": { $regex: s, $options: "i" } },
+        { "output.name":  { $regex: s, $options: "i" } },
+        { "output.subject": { $regex: s, $options: "i" } },
+      ]
+    }
+
+    const [logs, total] = await Promise.all([
+      AiUsageLog.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      AiUsageLog.countDocuments(filter),
+    ])
+
+    // Hydrate user info pra UI
+    const userIds = Array.from(new Set((logs as any[]).map((l) => String(l.userId))))
+    const users = await User.find({ _id: { $in: userIds } })
+      .select({ email: 1, firstName: 1, lastName: 1, plan: 1 }).lean() as any[]
+    const userMap = new Map(users.map((u) => [String(u._id), u]))
+
+    const items = (logs as any[]).map((l) => {
+      const u = userMap.get(String(l.userId))
+      return {
+        id:        String(l._id),
+        createdAt: l.createdAt,
+        feature:   l.feature,
+        provider:  l.provider,
+        model:     l.model,
+        user: u ? {
+          id:    String(u._id),
+          email: u.email,
+          name:  [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email,
+          plan:  u.plan || "free",
+        } : { id: String(l.userId), email: "(deleted user)", name: "(deleted user)", plan: "free" },
+        // Preview truncado — full em /admin/ai-logs/:id
+        inputPreview:  String(l.input?.prompt || "").slice(0, 160),
+        outputPreview: String(l.output?.name || "") + (l.output?.subject ? ` — ${l.output.subject}` : ""),
+        tokens:    l.tokens,
+        credits:   l.credits,
+      }
+    })
+
+    return res.json({ items, total, page, limit, pages: Math.ceil(total / limit) })
+  } catch (err) {
+    console.error("[admin/ai-logs] error:", err)
+    return res.status(500).json({ error: "failed_to_load_logs" })
+  }
+}
+
+/**
+ * GET /admin/ai-logs/:id
+ * Detalhe completo de uma chamada — input/output full, sem truncate.
+ */
+export async function getAiUsageLogDetail(req: Request, res: Response) {
+  try {
+    let oid: mongoose.Types.ObjectId
+    try { oid = new mongoose.Types.ObjectId(req.params.id) }
+    catch { return res.status(400).json({ error: "invalid_id" }) }
+
+    const log = await AiUsageLog.findById(oid).lean() as any
+    if (!log) return res.status(404).json({ error: "log_not_found" })
+
+    const user = await User.findById(log.userId).select({ email: 1, firstName: 1, lastName: 1, plan: 1 }).lean() as any
+    return res.json({
+      log: {
+        id:        String(log._id),
+        createdAt: log.createdAt,
+        feature:   log.feature,
+        provider:  log.provider,
+        model:     log.model,
+        input:     log.input,
+        output:    log.output,
+        tokens:    log.tokens,
+        credits:   log.credits,
+        raw:       log.raw || null,
+        user: user ? {
+          id:    String(user._id),
+          email: user.email,
+          name:  [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.email,
+          plan:  user.plan || "free",
+        } : { id: String(log.userId), email: "(deleted user)", name: "(deleted user)", plan: "free" },
+      },
+    })
+  } catch (err) {
+    console.error("[admin/ai-logs:get] error:", err)
+    return res.status(500).json({ error: "failed_to_load_log" })
   }
 }

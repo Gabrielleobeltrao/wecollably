@@ -226,9 +226,21 @@ function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
   const ytConnected = !!user?.socialAccounts?.youtube?.connected
   const anySocial   = igConnected || ttConnected || ytConnected
   const cpHasAny    = !!(user?.creatorProfile?.niche || user?.creatorProfile?.contentStyle || user?.creatorProfile?.bio || (user?.creatorProfile?.languages?.length))
+  const hasAddress  = !!(user?.addresses?.length || user?.address?.street || user?.address?.zipCode || user?.city || user?.country)
 
-  // platformVars helper removido junto com os grupos sociais (coming soon).
-  // Restaurar: `git show 522ad88:frontend/src/components/SimpleEmailEditor.tsx`
+  // Gera os 7 vars padrão por plataforma. YouTube usa aliases mais idiomáticos
+  // pros 2 primeiros (Channel/Subscribers em vez de Handle/Followers).
+  function platformVars(prefix: "instagram" | "tiktok" | "youtube"): VarItem[] {
+    return [
+      { key: `${prefix}Handle`,      label: "Handle",         hint: "@yourname" },
+      { key: `${prefix}Followers`,   label: "Followers",      hint: "32k" },
+      { key: `${prefix}AvgViews`,    label: "Avg views",      hint: "5.2k" },
+      { key: `${prefix}Engagement`,  label: "Engagement",     hint: "4.5%" },
+      { key: `${prefix}TopCountry`,  label: "Top country",    hint: "US" },
+      { key: `${prefix}AgeRange`,    label: "Age range",      hint: "18-34" },
+      { key: `${prefix}GenderSplit`, label: "Gender split",   hint: "70% F / 30% M" },
+    ]
+  }
 
   type Group = { title: string; enabled: boolean; lockedReason?: string; items: VarItem[] }
   const groups: Group[] = [
@@ -253,26 +265,34 @@ function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
         { key: "totalReach",   label: "Total reach",    hint: anySocial ? "Sum of all followers" : "Connect a social first" },
       ],
     },
-    // Grupos sociais — desabilitados até liberarmos as integrações
-    // (Instagram / TikTok / YouTube). Descomenta cada bloco quando a respectiva
-    // conexão estiver pronta pra produção.
-    /*
+    {
+      title: "Addresses",
+      enabled: hasAddress,
+      lockedReason: "Add an address in /profile-influencer → Addresses.",
+      items: [
+        { key: "address",        label: "Primary (1 line)",  hint: "Av. Paulista 1000 — São Paulo, SP, Brazil" },
+        { key: "addressBlock",   label: "Primary (block)",   hint: "Multi-line for 'Ship to:'" },
+        { key: "addressCountry", label: "Primary country",   hint: "Brazil" },
+        { key: "addressLabel",   label: "Primary label",     hint: "e.g. Brazil home" },
+        { key: "addresses",      label: "All addresses",     hint: "Full list with labels — great for forwarders" },
+      ],
+    },
     {
       title: "Instagram",
       enabled: igConnected,
-      lockedReason: "Connect Instagram in /profile-influencer → Social accounts.",
+      lockedReason: "Fill your Instagram numbers in /profile-influencer → Social accounts.",
       items: platformVars("instagram"),
     },
     {
       title: "TikTok",
       enabled: ttConnected,
-      lockedReason: "Connect TikTok in /profile-influencer → Social accounts.",
+      lockedReason: "Fill your TikTok numbers in /profile-influencer → Social accounts.",
       items: platformVars("tiktok"),
     },
     {
       title: "YouTube",
       enabled: ytConnected,
-      lockedReason: "Connect YouTube in /profile-influencer → Social accounts.",
+      lockedReason: "Fill your YouTube numbers in /profile-influencer → Social accounts.",
       items: (() => {
         const v = platformVars("youtube")
         // YouTube usa aliases mais idiomáticos pros 2 primeiros
@@ -281,7 +301,6 @@ function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
         return v
       })(),
     },
-    */
   ]
 
   const q = query.trim().toLowerCase()

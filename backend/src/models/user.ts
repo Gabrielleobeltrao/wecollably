@@ -1,11 +1,62 @@
 import { Schema, model, InferSchemaType } from "mongoose"
+import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
 
 export const PLAN_LIMITS = {
-  free: { templates: 2,  emailsPerMonth: 15  },
-  pro:  { templates: 10, emailsPerMonth: 300 },
+  free:     { templates: 2,  emailsPerMonth: 15,   aiCredits: 15  },
+  starter:  { templates: 5,  emailsPerMonth: 100,  aiCredits: 30  },
+  pro:      { templates: 10, emailsPerMonth: 300,  aiCredits: 100 },
+  pro_plus: { templates: 25, emailsPerMonth: 700, aiCredits: 300 },
 } as const
 
-export type PlanName = keyof typeof PLAN_LIMITS // "free" | "pro"
+// 1 crédito = 100 tokens (input + output combined, ceil up). Renova
+// mensalmente — NÃO acumula entre meses (use-or-lose). Cobrado depois
+// da chamada porque o custo só é conhecido pela resposta do provider.
+export const AI_CREDITS_TOKENS_PER_UNIT = 100
+
+export type PlanName = keyof typeof PLAN_LIMITS // "free" | "starter" | "pro" | "pro_plus"
+
+// ===== Feature gates por plano =====
+// Centraliza "qual plano tem acesso a que" — evita string equality
+// espalhada por dezenas de lugares (que sempre quebra quando o enum
+// cresce). Sempre que adicionar feature paga, expande aqui.
+export const PLAN_FEATURES = {
+  free:     { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: false },
+  starter:  { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: true  },
+  pro:      { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+  pro_plus: { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+} as const
+
+/** True se o plano tem auto follow-ups (time-based) liberados. */
+export function hasFollowups(plan: string | null | undefined): boolean {
+  const p = (plan || "free") as PlanName
+  return PLAN_FEATURES[p]?.followups ?? false
+}
+
+/** True se o plano libera ONR (Opened But No Reply) follow-up — conditional
+ *  follow-up que só dispara quando o open pixel detectar abertura. Separado
+ *  de hasFollowups pra deixar explícito que é uma decisão de tier própria. */
+export function hasOpenedNoReply(plan: string | null | undefined): boolean {
+  const p = (plan || "free") as PlanName
+  return PLAN_FEATURES[p]?.openedNoReply ?? false
+}
+
+/** True se o plano libera o dashboard de Campaigns. */
+export function hasCampaigns(plan: string | null | undefined): boolean {
+  const p = (plan || "free") as PlanName
+  return PLAN_FEATURES[p]?.campaigns ?? false
+}
+
+/** True se o plano libera multi-send no popup de contato. */
+export function hasMultiSend(plan: string | null | undefined): boolean {
+  const p = (plan || "free") as PlanName
+  return PLAN_FEATURES[p]?.multiSend ?? false
+}
+
+/** True se o plano libera PRO contacts (emailList items com pro:true). */
+export function hasProContacts(plan: string | null | undefined): boolean {
+  const p = (plan || "free") as PlanName
+  return PLAN_FEATURES[p]?.proContacts ?? false
+}
 
 // ===== Templates do envio inicial =====
 const TemplateAttachmentSchema = new Schema(
@@ -23,8 +74,11 @@ const TemplateSchema = new Schema(
     name:  { type: String, required: true, trim: true },
     title: { type: String, default: "", trim: true },   // só obrigatório pra "initial" (validado no controller)
     body:  { type: String, required: true },
-    // "initial" = primeiro contato (subject obrigatório); "followup" = ping na thread (subject opcional)
-    type:  { type: String, enum: ["initial", "followup"], default: "initial", index: true },
+    // "initial"        = primeiro contato (subject obrigatório)
+    // "followup"       = ping na thread (subject opcional, regular time-based)
+    // "opened_noreply" = ping específico pra quem ABRIU mas não respondeu
+    //                    (subject opcional — fire condicional, requer open tracking)
+    type:  { type: String, enum: ["initial", "followup", "opened_noreply"], default: "initial", index: true },
     attachments: { type: [TemplateAttachmentSchema], default: [] },
   },
   { timestamps: true }
@@ -45,6 +99,7 @@ const StripeSchema = new Schema(
     subscriptionId:    { type: String, default: null },
     priceId:           { type: String, default: null },
     status:            { type: String, default: null }, // trialing | active | past_due | canceled | unpaid | incomplete | incomplete_expired | paused (se usar)
+    currentPeriodStart: { type: Date,  default: null }, // âncora pro reset de quotas (Pro: usa o dia do pagamento)
     currentPeriodEnd:  { type: Date,   default: null }, // para saber quando expira
     cancelAtPeriodEnd: { type: Boolean, default: false },
     trialEnd:          { type: Date,   default: null },
@@ -53,6 +108,7 @@ const StripeSchema = new Schema(
   { _id: false }
 )
 
+// Subdoc legado — usado por user.address (single). Mantido pra backward compat.
 const AddressSchema = new Schema(
   {
     street:       { type: String, default: "" },
@@ -65,9 +121,36 @@ const AddressSchema = new Schema(
   { _id: false }
 )
 
+// Entry no novo array `addresses[]`. Inclui country + city por entry — esse é o
+// ponto: creators usam mailbox forwarders em outros países pra brands shiparem
+// localmente. Cada entry tem um label pra identificar ("Brazil home", "US forwarder").
+const AddressEntrySchema = new Schema(
+  {
+    label:        { type: String, default: "" },         // "Brazil home" / "US forwarder"
+    country:      { type: String, default: "" },         // CRITICO — fonte da multiplicidade
+    city:         { type: String, default: "" },
+    street:       { type: String, default: "" },
+    number:       { type: String, default: "" },
+    complement:   { type: String, default: "" },
+    neighborhood: { type: String, default: "" },
+    state:        { type: String, default: "" },
+    zipCode:      { type: String, default: "" },
+    isPrimary:    { type: Boolean, default: false },
+  },
+  { _id: true, timestamps: true },
+)
+
 // ===== Subdoc social — modo dual: "manual" (creator preenche) ou "oauth"
 // (autenticado direto na plataforma → recebe selo "Verified"). Tokens são
 // armazenados criptografados via lib/socialTokens.ts e NUNCA expostos no toJSON.
+//
+// DESIGN NOTE (pra quando OAuth reativar): hoje os campos métricos (followers,
+// avgViews, etc.) são UM conjunto só — modo manual e OAuth gravam no mesmo
+// lugar. Quando reativar OAuth, refatorar pra separar:
+//   { manual: {...}, oauth: {...} }
+// E buildSocialVars escolhe manual primeiro (creator preferiu números próprios)
+// com fallback pra OAuth. Assim creator pode ter conta conectada (selo Verified)
+// SEM forçar o uso dos números fetched.
 const SocialAccountSchema = new Schema(
   {
     connected:        { type: Boolean, default: false },
@@ -135,11 +218,12 @@ const userSchema = new Schema({
   phone:     { type: String },
   country:   { type: String },
   city:      { type: String },
-  address:   { type: AddressSchema, default: {} },
+  address:   { type: AddressSchema, default: {} },              // legado (1 endereço, com city+country no topo do user)
+  addresses: { type: [AddressEntrySchema], default: [] },        // novo: lista de endereços por país (cada um self-contained)
   role:      { type: String, required: true },
 
   // Controle de acesso principal do app
-  plan: { type: String, enum: ["free", "pro"], default: "free", required: true },
+  plan: { type: String, enum: ["free", "starter", "pro", "pro_plus"], default: "free", required: true },
 
   // Stripe (billing)
   stripe: { type: StripeSchema, default: {} },
@@ -176,6 +260,27 @@ const userSchema = new Schema({
     updatedAt:   { type: Date,      default: null },
   },
 
+  // Créditos de AI consumidos no mês corrente. Reseta quando monthKey muda
+  // (não acumula). Cobrado em cima de total_tokens / AI_CREDITS_TOKENS_PER_UNIT,
+  // ceil up. Limite por plano em PLAN_LIMITS[plan].aiCredits.
+  aiCreditsUsage: {
+    monthKey: { type: String, default: null }, // "YYYY-MM"
+    used:     { type: Number, default: 0 },
+  },
+
+  // Última config usada no AI Template Generator (popup de Templates).
+  // Strings vazias = "Auto". Persistência silenciosa: salva no successful generate
+  // e o modal hidrata daqui na próxima abertura (sync entre devices).
+  aiGeneratorDefaults: {
+    tone:      { type: String, default: "" },
+    length:    { type: String, default: "" },
+    goal:      { type: String, default: "" },
+    language:  { type: String, default: "" },
+    format:    { type: String, default: "" },
+    emoji:     { type: String, default: "" },
+    updatedAt: { type: Date,   default: null },
+  },
+
   // Perfil de creator pra pitches — campos compartilhados entre plataformas.
   // Viram variáveis nos templates: {{niche}}, {{contentStyle}}, {{bio}}, {{languages}}.
   creatorProfile: {
@@ -209,7 +314,9 @@ userSchema.methods.getMonthlyEmailLimit = function(): number {
 
 // ===== Helpers de billing/acesso =====
 userSchema.methods.isPro = function(): boolean {
-  return this.plan === "pro"
+  // Histórico: "isPro" significava "tier pago com follow-ups". Mantemos
+  // o nome do método mas a semântica agora é "tem follow-ups" (pro + pro_plus).
+  return hasFollowups(this.plan)
 }
 userSchema.methods.isBillingActive = function(): boolean {
   // útil se você quiser mostrar alerta de cobrança
@@ -255,10 +362,28 @@ userSchema.set("toJSON", {
     ret.templateLimit        = PLAN_LIMITS[plan]?.templates ?? PLAN_LIMITS.free.templates
     ret.emailsPerMonthLimit  = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
 
+    // Período de quota: Free = mês calendário; Pro ativo = ciclo do Stripe
+    const periodKey = getQuotaPeriodKey(ret)
+    const resetAt   = getNextResetDate(ret)
+
+    // AI credits — reseta quando o periodKey muda
+    const aiLimit = PLAN_LIMITS[plan]?.aiCredits ?? PLAN_LIMITS.free.aiCredits
+    const aiUsed = ret.aiCreditsUsage?.monthKey === periodKey ? (ret.aiCreditsUsage?.used ?? 0) : 0
+    ret.aiCredits = {
+      limit:     aiLimit,
+      used:      aiUsed,
+      remaining: Math.max(0, aiLimit - aiUsed),
+      monthKey:  periodKey,
+      resetAt:   resetAt.toISOString(),
+    }
+
     ret.totalEmailsSent         = ret.totalEmailsSent ?? 0
     ret.totalFollowupEmailsSent = ret.totalFollowupEmailsSent ?? 0
-    ret.monthEmailsSent         = ret.emailUsage?.sent ?? 0
-    ret.monthFollowupsSent      = ret.followupUsage?.sent ?? 0
+    // monthEmailsSent / monthFollowupsSent também respeitam o periodKey
+    ret.monthEmailsSent         = ret.emailUsage?.monthKey    === periodKey ? (ret.emailUsage?.sent    ?? 0) : 0
+    ret.monthFollowupsSent      = ret.followupUsage?.monthKey === periodKey ? (ret.followupUsage?.sent ?? 0) : 0
+    // Expõe a data de reset pra UI mostrar "resets on Apr 15"
+    ret.quotaResetAt = resetAt.toISOString()
 
     ret.followupSettings = {
       enabled:      !!ret.followupSettings?.enabled,

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react"
+import type { PlanName } from "../lib/api"
+import { hasFollowups } from "../lib/api"
 
 /** ---------------- Types ---------------- */
 export type AchievementsInput = {
@@ -9,7 +11,7 @@ export type AchievementsInput = {
   monthFollowupsSent: number
 }
 
-type Plan = "free" | "pro"
+type Plan = PlanName
 
 type Band = {
   label: "Basic" | "Pro"
@@ -205,7 +207,7 @@ function computeBandStates(track: Track, s: AchievementsInput, plan: Plan): Band
   const v = track.metric(s)
   return track.bands.map((band, idx) => {
     const totalTiers = band.thresholds.length
-    const isLockedByPlan = !!band.proOnly && plan !== "pro"
+    const isLockedByPlan = !!band.proOnly && !hasFollowups(plan)
 
     if (isLockedByPlan) {
       const title = band.titles?.[0] ?? `${band.label}`

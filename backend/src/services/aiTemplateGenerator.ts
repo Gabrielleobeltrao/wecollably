@@ -1,0 +1,266 @@
+// Gera um template de email via OpenAI a partir de um prompt do usuário.
+// Usa GPT-4o-mini por custo/qualidade. Retorna { name, subject, body } parseados.
+// Falhas: lança Error com .code legível pro controller mapear pra HTTP.
+
+type TemplateType = "initial" | "followup" | "opened_noreply"
+
+export type TemplateTone =
+  | "friendly" | "professional" | "playful" | "formal"
+  | "bold" | "casual" | "enthusiastic" | "storytelling"
+export type TemplateLength = "tiny" | "short" | "medium" | "long"
+export type TemplateGoal =
+  | "free_product" | "paid_collab" | "intro_call" | "just_say_hi"
+  | "event_invite" | "affiliate" | "ugc_pitch" | "reintroduction"
+export type TemplateLanguage = "en" | "pt" | "es"
+export type TemplateFormat   = "prose" | "bullets" | "mixed"
+export type TemplateEmoji    = "none" | "light" | "heavy"
+
+export const TONE_VALUES: TemplateTone[] = [
+  "friendly", "professional", "playful", "formal",
+  "bold", "casual", "enthusiastic", "storytelling",
+]
+export const LENGTH_VALUES: TemplateLength[] = ["tiny", "short", "medium", "long"]
+export const GOAL_VALUES: TemplateGoal[] = [
+  "free_product", "paid_collab", "intro_call", "just_say_hi",
+  "event_invite", "affiliate", "ugc_pitch", "reintroduction",
+]
+export const LANGUAGE_VALUES: TemplateLanguage[] = ["en", "pt", "es"]
+export const FORMAT_VALUES:   TemplateFormat[]   = ["prose", "bullets", "mixed"]
+export const EMOJI_VALUES:    TemplateEmoji[]    = ["none", "light", "heavy"]
+
+const TONE_LABEL: Record<TemplateTone, string> = {
+  friendly:     "warm, conversational, like talking to a peer",
+  professional: "polished and respectful but still personal",
+  playful:      "light, witty, with personality",
+  formal:       "reserved and businesslike, suitable for big legacy brands",
+  bold:         "confident and direct — owns their value without apologizing",
+  casual:       "laid-back, almost like a DM — short sentences, no buzzwords",
+  enthusiastic: "passionate and high-energy — clearly excited about the brand",
+  storytelling: "leads with a short personal hook or story, then makes the ask",
+}
+const LENGTH_LABEL: Record<TemplateLength, string> = {
+  tiny:   "ultra-short, one paragraph (30–60 words for initial, 25–45 for follow-up)",
+  short:  "short (60–100 words for initial, 40–70 for follow-up)",
+  medium: "medium (120–200 words for initial, 70–120 for follow-up)",
+  long:   "longer and more detailed (220–300 words for initial, 120–160 for follow-up)",
+}
+const GOAL_LABEL: Record<TemplateGoal, string> = {
+  free_product:   "ask for free product / PR seeding in exchange for organic content",
+  paid_collab:    "pitch a paid partnership / sponsorship — open the rates conversation",
+  intro_call:     "request a quick intro call to explore collaboration",
+  just_say_hi:    "introduce themselves and stay top-of-mind without a hard ask",
+  event_invite:   "invite the brand to a creator event, launch, or watch party",
+  affiliate:      "apply to join the brand's affiliate / ambassador program",
+  ugc_pitch:      "offer to create UGC (raw, brand-owned content) for paid use",
+  reintroduction: "re-engage after a long gap — acknowledges silence, restarts dialogue",
+}
+const LANGUAGE_LABEL: Record<TemplateLanguage, string> = {
+  en: "English",
+  pt: "Brazilian Portuguese (Português do Brasil)",
+  es: "Spanish (Español neutro)",
+}
+const FORMAT_LABEL: Record<TemplateFormat, string> = {
+  prose:   "flowing prose, paragraphs only (no bullet lists)",
+  bullets: "scannable: a 1-line opener, then 2–4 short bullet points (<li>), then the ask",
+  mixed:   "intro paragraph, ONE short bullet list if it helps, closing paragraph",
+}
+const EMOJI_LABEL: Record<TemplateEmoji, string> = {
+  none:  "no emoji at all",
+  light: "at most one emoji in the subject and/or the closing line",
+  heavy: "use emoji where they add personality — but never more than 4 total",
+}
+
+export type GeneratedTemplate = {
+  name: string
+  subject: string  // vazio quando type=followup
+  body: string     // HTML pronto pro editor
+}
+
+export type GenerateResult = {
+  template: GeneratedTemplate
+  // Token usage retornado pelo provider — usado pra cobrar créditos.
+  usage: {
+    promptTokens: number
+    completionTokens: number
+    totalTokens: number
+  }
+  // Snapshot completo do que rodou — guardado pra auditoria (admin AI logs).
+  raw: {
+    request: {
+      model:       string
+      temperature: number
+      messages:    Array<{ role: "system" | "user"; content: string }>
+    }
+    responseContent: string // o JSON string que o modelo retornou (antes do parse)
+  }
+}
+
+const MODEL = "gpt-4o-mini"
+const OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+
+const SYSTEM_PROMPT = `You are an email-writing assistant for content creators
+(influencers) pitching brands. You generate ONE reusable email template.
+
+Output a JSON object with EXACTLY these keys:
+  - "name":    short label for the template (max 60 chars, no emoji)
+  - "subject": compelling subject line (max 100 chars); empty string when type=followup or type=opened_noreply
+  - "body":    HTML email body, ~120–280 words for initial, ~60–130 for followup/opened_noreply
+
+Body rules:
+  - Use only <p>, <strong>, <em>, <br>, <ul>, <li> tags. No <html>/<head>/<body>.
+  - Use placeholders {{firstName}} (recipient) and {{companyName}} (the brand)
+    where natural. Do NOT use bracketed placeholders like [NAME].
+  - Warm but professional tone. No clichés like "I hope this email finds you well".
+  - Close with a clear soft ask (call/portfolio/products). Sign-off should be
+    generic (e.g. "Thanks,") — the user adds their own name.
+  - For type="followup": shorter, references the prior message ("Just bumping
+    this in case it got lost"), no greeting elaboration.
+  - For type="opened_noreply": acknowledge the recipient OPENED the previous
+    email but hasn't replied. Use a different angle/hook than the original.
+    Acknowledge interest gently ("I noticed you might have seen my note...").
+    Keep it short and offer a clearer next step or different value proposition.
+
+Return ONLY the JSON object. No markdown fences. No commentary.`
+
+export async function generateTemplate({
+  prompt,
+  type,
+  tone,
+  length,
+  goal,
+  language,
+  format,
+  emoji,
+  apiKey,
+}: {
+  prompt: string
+  type: TemplateType
+  tone?: TemplateTone
+  length?: TemplateLength
+  goal?: TemplateGoal
+  language?: TemplateLanguage
+  format?:   TemplateFormat
+  emoji?:    TemplateEmoji
+  apiKey: string
+}): Promise<GenerateResult> {
+  // Monta o "briefing" com os campos estruturados + o prompt livre.
+  // Quando um campo vem vazio (Auto), não escreve a linha — modelo decide.
+  const lines = [`Type: ${type}`]
+  if (tone)     lines.push(`Tone: ${tone} — ${TONE_LABEL[tone]}`)
+  if (length)   lines.push(`Length: ${length} — ${LENGTH_LABEL[length]}`)
+  if (goal)     lines.push(`Goal: ${GOAL_LABEL[goal]}`)
+  if (language) lines.push(`Language: write the WHOLE email in ${LANGUAGE_LABEL[language]}`)
+  if (format)   lines.push(`Format: ${FORMAT_LABEL[format]}`)
+  if (emoji)    lines.push(`Emoji policy: ${EMOJI_LABEL[emoji]}`)
+  lines.push(`Context: ${prompt.trim()}`)
+  const userMessage = lines.join("\n")
+
+  const reqMessages = [
+    { role: "system" as const, content: SYSTEM_PROMPT },
+    { role: "user"   as const, content: userMessage   },
+  ]
+  const reqTemperature = 0.7
+
+  const res = await fetch(OPENAI_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      temperature: reqTemperature,
+      max_tokens: 900,
+      // Structured Outputs — força a saída a bater exatamente o schema.
+      // Strict mode exige todos os fields em `required` e additionalProperties:false.
+      // Subject sai vazio quando type=followup (validamos isso depois do parse).
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "email_template",
+          strict: true,
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            required: ["name", "subject", "body"],
+            properties: {
+              name: {
+                type: "string",
+                description: "Short label for the template (max 60 chars, no emoji).",
+              },
+              subject: {
+                type: "string",
+                description: "Email subject line (max 100 chars). Empty string when type=followup.",
+              },
+              body: {
+                type: "string",
+                description: "HTML email body using only <p>, <strong>, <em>, <br>, <ul>, <li>. Placeholders {{firstName}} and {{companyName}} allowed.",
+              },
+            },
+          },
+        },
+      },
+      messages: reqMessages,
+    }),
+  })
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "")
+    const err: any = new Error(`openai_${res.status}`)
+    err.code = res.status === 429 ? "rate_limited" : "upstream_error"
+    err.detail = text.slice(0, 500)
+    throw err
+  }
+
+  const data = await res.json() as any
+  const message = data?.choices?.[0]?.message || {}
+
+  // Structured Outputs pode retornar `refusal` quando o modelo se recusa a gerar.
+  if (message.refusal) {
+    const err: any = new Error("refused"); err.code = "refused"
+    err.detail = String(message.refusal).slice(0, 500)
+    throw err
+  }
+
+  const content: string = message.content || ""
+  if (!content) {
+    const err: any = new Error("empty_response"); err.code = "empty_response"
+    throw err
+  }
+
+  // Com strict json_schema o conteúdo é JSON garantido — mas defendemos por segurança.
+  let parsed: any
+  try { parsed = JSON.parse(content) } catch {
+    const err: any = new Error("invalid_json"); err.code = "invalid_json"
+    err.detail = content.slice(0, 500)
+    throw err
+  }
+
+  const name    = String(parsed.name    || "").trim().slice(0, 60)
+  // Subject só pra "initial" — follow-up e opened_noreply vão na mesma thread
+  const subject = type === "initial" ? String(parsed.subject || "").trim().slice(0, 100) : ""
+  const body    = String(parsed.body    || "").trim()
+
+  if (!name || !body || (type === "initial" && !subject)) {
+    const err: any = new Error("missing_fields"); err.code = "missing_fields"
+    throw err
+  }
+
+  const u = data?.usage || {}
+  return {
+    template: { name, subject, body },
+    usage: {
+      promptTokens:     Number(u.prompt_tokens     || 0),
+      completionTokens: Number(u.completion_tokens || 0),
+      totalTokens:      Number(u.total_tokens      || 0),
+    },
+    raw: {
+      request: {
+        model:       MODEL,
+        temperature: reqTemperature,
+        messages:    reqMessages,
+      },
+      responseContent: content,
+    },
+  }
+}

@@ -4,6 +4,7 @@ import { gradientFromString, initialOf } from "../lib/brandAvatar"
 import {
   ArrowRight, Sparkles, Mail, Send, Repeat, Inbox, ShieldCheck, Layers, Zap, Users,
   Star, Check, ChevronDown, Crown, Heart, Instagram,
+  Megaphone, Eye, MapPin, Wand2, ArrowRightLeft, Calendar,
 } from "lucide-react"
 
 // =====================================================================
@@ -633,6 +634,7 @@ export default function LandingPage() {
           <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-[#615a8a]">
             <a href="#how" className="hover:text-[#2f2b54] transition">How it works</a>
             <a href="#features" className="hover:text-[#2f2b54] transition">Features</a>
+            <a href="#campaigns" className="hover:text-[#2f2b54] transition">Campaigns</a>
             <a href="#pricing" className="hover:text-[#2f2b54] transition">Pricing</a>
             <a href="#faq" className="hover:text-[#2f2b54] transition">FAQ</a>
           </nav>
@@ -699,7 +701,7 @@ export default function LandingPage() {
           <Reveal>
             <div className="rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#5e51a8] text-white px-6 py-8 lg:px-10 lg:py-10 grid grid-cols-2 lg:grid-cols-4 gap-6 shadow-xl shadow-violet-500/10">
               {[
-                { v: "10k+", l: "Verified contacts" },
+                { v: "+1.5k", l: "Verified contacts" },
                 { v: "500+", l: "Brands you'll love" },
                 { v: "5 min", l: "From signup to first pitch" },
                 { v: "3x",    l: "More replies vs. cold outreach" },
@@ -833,16 +835,29 @@ export default function LandingPage() {
 
           <div className="mt-14 grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {[
+              // Existing core features
               { icon: ShieldCheck, title: "Verified contacts",  desc: "Every PR & marketing email is verified and refreshed. Reach real people — not bounces.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-500" },
-              { icon: Layers,      title: "Reusable templates", desc: "Save your best pitches and ship them in seconds. Edit on the fly, never re-write.", tint: "from-violet-100 to-fuchsia-100", iconBg: "bg-violet-500" },
-              { icon: Send,        title: "Multi-send",         desc: "Pick several contacts inside the same brand and send to all in one go. No spam — just smart.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
-              { icon: Repeat,      title: "Auto follow-ups",    desc: "Set your cadence; we keep the thread warm. Brand replies? We stop automatically.", tint: "from-pink-100 to-rose-100", iconBg: "bg-pink-500" },
+              { icon: Layers,      title: "Reusable templates", desc: "Save your pitches with dynamic variables — name, addresses, social stats — and ship in seconds.", tint: "from-violet-100 to-fuchsia-100", iconBg: "bg-violet-500" },
+              { icon: Wand2,       title: "AI template generator", desc: "Tell the AI your tone and goal — it writes the subject + body for you in seconds.", tint: "from-purple-100 to-fuchsia-100", iconBg: "bg-purple-500", badge: "PAID" },
+              { icon: Send,        title: "Multi-send",         desc: "Pick several contacts inside the same brand and send to all in one go. No spam — just smart.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500", badge: "PRO" },
+              { icon: Repeat,      title: "Auto follow-ups",    desc: "Set your cadence; we keep the thread warm. Brand replies? We stop automatically.", tint: "from-pink-100 to-rose-100", iconBg: "bg-pink-500", badge: "PRO" },
+              { icon: Eye,         title: "Opened-but-no-reply", desc: "When a brand opens your email but doesn't reply, fire a different angle automatically — picks up warm leads.", tint: "from-cyan-100 to-sky-100", iconBg: "bg-cyan-500", badge: "PRO" },
+              { icon: Megaphone,   title: "Campaigns",          desc: "Set up your outreach once — pick brands, templates, schedule. The engine paces sends across weeks, handles replies, and recycles after cooldown.", tint: "from-fuchsia-100 to-pink-100", iconBg: "bg-fuchsia-500", badge: "PRO" },
               { icon: Inbox,       title: "All-in-one inbox",   desc: "Every reply, every thread, organized — no more scrolling through 200 Gmail tabs.", tint: "from-sky-100 to-blue-100", iconBg: "bg-sky-500" },
-              { icon: Sparkles,    title: "Daily brand match",  desc: "We surface a brand you should pitch today, picked for your niche.", tint: "from-yellow-100 to-amber-100", iconBg: "bg-amber-500" },
-            ].map((f, i) => (
+              { icon: MapPin,      title: "Ship-to addresses",  desc: "Register multiple shipping addresses per country — brands can ship samples locally via your mailbox forwarders.", tint: "from-indigo-100 to-violet-100", iconBg: "bg-indigo-500" },
+            ].map((f: any, i) => (
               <Reveal key={f.title} delay={i * 60}>
                 <div className="group relative rounded-3xl border border-[#efe7ff] bg-white p-6 hover:shadow-xl hover:shadow-fuchsia-500/5 hover:-translate-y-1 transition-all duration-300 overflow-hidden">
                   <div className={`absolute -top-10 -right-10 w-32 h-32 rounded-full bg-gradient-to-br ${f.tint} opacity-60 blur-2xl group-hover:opacity-100 transition`} />
+                  {f.badge && (
+                    <span className={`absolute top-4 right-4 text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 ${
+                      f.badge === "PRO"
+                        ? "bg-gradient-to-r from-amber-300 to-pink-400 text-white"
+                        : "bg-[#f0eaff] text-[#5e51a8]"
+                    }`}>
+                      {f.badge}
+                    </span>
+                  )}
                   <div className={`relative h-11 w-11 rounded-2xl ${f.iconBg} text-white flex items-center justify-center shadow-lg`}>
                     <f.icon size={20} />
                   </div>
@@ -851,6 +866,345 @@ export default function LandingPage() {
                 </div>
               </Reveal>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ============== CAMPAIGNS SPOTLIGHT ============== */}
+      <section id="campaigns" className="relative py-20 lg:py-32 overflow-hidden bg-gradient-to-br from-[#faf7ff] via-white to-[#fff1f8]">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
+            {/* LEFT: copy + mini-features */}
+            <Reveal>
+              <Pill className="bg-gradient-to-r from-amber-100 to-pink-100 text-[#bf2d99] mb-4">
+                <Megaphone size={12} /> New: Campaigns
+              </Pill>
+              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight">
+                Outreach that runs <span className="gradient-brand-text">while you sleep</span>
+              </h2>
+              <p className="mt-4 text-[#615a8a] text-base">
+                Pick brands, pick a template, pick a schedule. The engine paces sends across weeks,
+                handles replies, retires brands that respond, and recycles after the cooldown — all
+                without you opening the app.
+              </p>
+
+              <div className="mt-8 space-y-4">
+                {[
+                  { icon: Calendar, title: "Deterministic schedule", desc: "Configure send days, hour window, weekly cap — the preview shows you exactly when each email will fire." },
+                  { icon: Repeat,   title: "Cycle-aware",            desc: "Sent brands enter cooldown. After the configured window, they re-enter the rotation automatically — each cycle marked C2, C3, …" },
+                  { icon: ArrowRightLeft, title: "Smart swap",       desc: "When a brand replies, swap them out 1-for-1 for a new contact without breaking your cap. 3-month anti-spam cooldown applies." },
+                  { icon: Eye,      title: "Reads the signals",      desc: "Opens trigger a different angle (ONR follow-up). Replies cancel pending follow-ups. The engine reacts in real time." },
+                ].map((mf, i) => (
+                  <div key={i} className="flex items-start gap-3">
+                    <div className="h-9 w-9 rounded-xl bg-white border border-[#e9e3ff] text-[#5e51a8] flex items-center justify-center shrink-0 shadow-sm">
+                      <mf.icon size={16} />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-[#2f2b54]">{mf.title}</div>
+                      <p className="text-[13px] text-[#615a8a] leading-relaxed mt-0.5">{mf.desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
+                <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
+                <span>Campaigns are included on <strong>Pro</strong> and <strong>Pro+</strong> plans.</span>
+              </div>
+            </Reveal>
+
+            {/* RIGHT: visual mockup do schedule preview / brands list */}
+            <Reveal delay={120}>
+              <div className="relative">
+                {/* Halo */}
+                <div className="absolute -inset-4 bg-gradient-to-br from-fuchsia-300/30 via-pink-300/20 to-amber-200/30 blur-3xl rounded-3xl" />
+                <div className="relative rounded-3xl bg-white border border-[#efe7ff] shadow-2xl shadow-fuchsia-500/10 overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#f0f2f6] flex items-center gap-2">
+                    <div className="w-2.5 h-2.5 rounded-full bg-red-400" />
+                    <div className="w-2.5 h-2.5 rounded-full bg-amber-400" />
+                    <div className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
+                    <span className="ml-3 text-[11px] font-bold text-[#64748b]">/campaigns</span>
+                  </div>
+
+                  {/* Mock schedule grid */}
+                  <div className="p-5">
+                    <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-3">
+                      Schedule preview · June
+                    </div>
+                    <div className="grid grid-cols-7 gap-1.5">
+                      {Array.from({ length: 28 }).map((_, i) => {
+                        const isWeekend = i % 7 === 5 || i % 7 === 6
+                        const intensity = isWeekend ? 0 : ((i * 37) % 8) + 1
+                        const bg = intensity === 0
+                          ? "bg-[#f8f9fb]"
+                          : intensity < 3
+                            ? "bg-[#f0eaff]"
+                            : intensity < 6
+                              ? "bg-gradient-to-br from-[#e9d8fd] to-[#f3c4f0]"
+                              : "bg-gradient-to-br from-[#bf2d99] to-[#5e51a8]"
+                        return (
+                          <div
+                            key={i}
+                            className={`aspect-square rounded-md ${bg} flex items-center justify-center text-[8px] font-bold ${
+                              intensity >= 6 ? "text-white" : "text-[#98a2b3]"
+                            }`}
+                          >
+                            {intensity || ""}
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    {/* Mock brand pills */}
+                    <div className="mt-5 pt-4 border-t border-[#f0f2f6]">
+                      <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-2">
+                        Campaign brands · 6
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { label: "ja***@brandA.com",  cls: "text-emerald-700 bg-emerald-50 border-emerald-200", icon: "✓",  cy: "C1" },
+                          { label: "pr***@brandB.com",  cls: "text-[#bf2d99] bg-[#fdf2fa] border-[#fbd0e8]",       icon: "↩",  cy: "C1" },
+                          { label: "ma***@brandC.com",  cls: "text-[#5e51a8] bg-[#f7f3ff] border-[#e9e3ff]",       icon: "",   cy: "C1" },
+                          { label: "ho***@brandD.com",  cls: "text-emerald-700 bg-emerald-50 border-emerald-200", icon: "✓",  cy: "C2" },
+                          { label: "co***@brandE.com",  cls: "text-[#5e51a8] bg-[#f7f3ff] border-[#e9e3ff]",       icon: "",   cy: "C2" },
+                        ].map((p, i) => (
+                          <span key={i} className={`text-[10px] font-medium border rounded-md px-1.5 py-0.5 inline-flex items-center gap-1 ${p.cls}`}>
+                            {p.icon}{p.label}
+                            <span className="opacity-70 font-bold">·{p.cy}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      {/* ============== AI TEMPLATE GENERATOR SPOTLIGHT ============== */}
+      <section id="ai-generator" className="relative py-20 lg:py-32 overflow-hidden bg-white">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
+            {/* LEFT: mockup fiel do popup real do gerador (InfluencerTemplate.tsx) */}
+            <Reveal>
+              <div className="relative order-2 lg:order-1">
+                <div className="absolute -inset-4 bg-gradient-to-br from-violet-300/30 via-fuchsia-300/20 to-purple-200/30 blur-3xl rounded-3xl" />
+                <div className="relative rounded-[24px] bg-white border border-[#e6e8ec] shadow-2xl shadow-violet-500/10 overflow-hidden">
+                  {/* Header — Sparkles + título + credits chip + X */}
+                  <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkles size={16} className="text-[#5e51a8] shrink-0" />
+                      <h3 className="text-sm font-bold text-[#2f2b54] truncate">Generate initial template</h3>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-1 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]">
+                        <Sparkles size={9} />
+                        87/100
+                      </span>
+                      <div className="w-7 h-7 rounded-full flex items-center justify-center text-[#64748b]">
+                        <span className="text-base leading-none">×</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Body — 6 selects de IA em grid 3-col */}
+                  <div className="p-5 flex flex-col gap-4">
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {[
+                        { label: "TONE",     val: "Friendly",    selected: true },
+                        { label: "LENGTH",   val: "Medium",      selected: true },
+                        { label: "GOAL",     val: "Paid collab", selected: true },
+                        { label: "LANGUAGE", val: "English",     selected: true },
+                        { label: "FORMAT",   val: "Auto",        selected: false },
+                        { label: "EMOJI",    val: "Light",       selected: true },
+                      ].map((c) => (
+                        <div key={c.label} className={`rounded-xl border bg-white px-2.5 py-2 ${
+                          c.selected ? "border-[#5e51a8]/30" : "border-[#e6e8ec]"
+                        }`}>
+                          <div className="text-[8px] font-bold uppercase tracking-wider text-[#98a2b3]">{c.label}</div>
+                          <div className={`mt-0.5 text-[10px] font-semibold flex items-center justify-between ${
+                            c.selected ? "text-[#2f2b54]" : "text-[#98a2b3]"
+                          }`}>
+                            <span className="truncate">{c.val}</span>
+                            <ChevronDown size={10} className="text-[#cbd5e1] shrink-0" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Prompt area */}
+                    <div>
+                      <label className="text-[10px] font-bold text-[#2f2b54] uppercase tracking-wide mb-1.5 block">
+                        Describe your template
+                      </label>
+                      <div className="rounded-2xl border border-[#e6e8ec] bg-white px-3 py-2.5 text-[11px] text-[#2f2b54] leading-relaxed min-h-[64px]">
+                        First outreach to beauty brands — mention my 32k IG audience and offer to send a media kit.
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[9px] text-[#98a2b3]">
+                        <span>The result fills the editor — you can refine it before saving.</span>
+                        <span>96/800</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Footer — Cancel + Generate gradient */}
+                  <div className="px-5 py-3 border-t border-[#e6e8ec] flex items-center justify-end gap-2">
+                    <button type="button" className="h-9 px-3.5 rounded-full text-[11px] font-bold text-[#64748b]">
+                      Cancel
+                    </button>
+                    <button type="button" className="h-9 px-4 rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm shadow-fuchsia-500/30">
+                      <Sparkles size={11} /> Generate
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
+
+            {/* RIGHT: copy */}
+            <Reveal delay={120}>
+              <div className="order-1 lg:order-2">
+                <Pill className="bg-[#f3e8ff] text-[#5e51a8] mb-4">
+                  <Wand2 size={12} /> AI template generator
+                </Pill>
+                <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight">
+                  Stop staring at <span className="gradient-brand-text">blank drafts</span>
+                </h2>
+                <p className="mt-4 text-[#615a8a] text-base">
+                  Describe your goal in plain language. Pick a tone, length, format. The AI writes
+                  a complete subject + body using <strong>your</strong> creator profile, social stats,
+                  and the brand's name — already plugged in via template variables.
+                </p>
+
+                <div className="mt-8 space-y-4">
+                  {[
+                    { icon: Sparkles, title: "Personalized, not generic", desc: "The prompt knows your niche, your style, your numbers — the output sounds like you, not ChatGPT." },
+                    { icon: Layers,   title: "All template types",         desc: "Initial outreach, follow-ups, and opened-but-no-reply re-engagements — each with its own AI brief." },
+                    { icon: Zap,      title: "Credit-metered",             desc: "1 credit ≈ 100 tokens. Free gets 15/month, Starter 30, Pro 100, Pro+ 300. Renews monthly." },
+                  ].map((mf, i) => (
+                    <div key={i} className="flex items-start gap-3">
+                      <div className="h-9 w-9 rounded-xl bg-white border border-[#e9e3ff] text-[#5e51a8] flex items-center justify-center shrink-0 shadow-sm">
+                        <mf.icon size={16} />
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold text-[#2f2b54]">{mf.title}</div>
+                        <p className="text-[13px] text-[#615a8a] leading-relaxed mt-0.5">{mf.desc}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
+                  <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8]">PAID</span>
+                  <span>Available on <strong>Starter</strong> and up — credits scale by tier.</span>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      {/* ============== FOLLOW-UPS SPOTLIGHT ============== */}
+      <section id="followups" className="relative py-20 lg:py-32 overflow-hidden bg-gradient-to-br from-[#fff1f8] via-white to-[#faf7ff]">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
+            {/* LEFT: copy */}
+            <Reveal>
+              <Pill className="bg-gradient-to-r from-pink-100 to-rose-100 text-[#bf2d99] mb-4">
+                <Repeat size={12} /> Follow-ups
+              </Pill>
+              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight">
+                The replies are <span className="gradient-brand-text">in the follow-up</span>
+              </h2>
+              <p className="mt-4 text-[#615a8a] text-base">
+                Most brand inboxes are buried. One ping isn't enough — but ten is spam. We sit in
+                the sweet spot: a configurable cadence that keeps your thread warm, stops the second
+                the brand replies, and switches tactics when you get an open without a response.
+              </p>
+
+              <div className="mt-8 space-y-4">
+                {[
+                  { icon: Repeat, title: "Multi-step auto sequence",  desc: "Up to 5 follow-ups per contact, each with its own template. Cadence is yours — 3 to 30 days between steps." },
+                  { icon: Eye,    title: "Opened-but-no-reply (ONR)", desc: "When the open pixel detects a read without a reply, fires a different template — a fresh angle, not a nag." },
+                  { icon: Inbox,  title: "Auto-stop on reply",        desc: "Brand replies? Every queued follow-up is cancelled instantly. No 'oops, I already responded' awkwardness." },
+                  { icon: Calendar, title: "Same thread, same subject", desc: "Follow-ups go inline on the original thread (no 'Re: Re: Re:' chains). Better deliverability, less spammy." },
+                ].map((mf, i) => (
+                  <div key={i} className="flex items-start gap-3">
+                    <div className="h-9 w-9 rounded-xl bg-white border border-pink-200 text-[#bf2d99] flex items-center justify-center shrink-0 shadow-sm">
+                      <mf.icon size={16} />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-[#2f2b54]">{mf.title}</div>
+                      <p className="text-[13px] text-[#615a8a] leading-relaxed mt-0.5">{mf.desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
+                <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
+                <span>Auto follow-ups & ONR are on <strong>Pro</strong> and <strong>Pro+</strong>.</span>
+              </div>
+            </Reveal>
+
+            {/* RIGHT: visual mock — timeline com 3 sends */}
+            <Reveal delay={120}>
+              <div className="relative">
+                <div className="absolute -inset-4 bg-gradient-to-br from-pink-300/30 via-rose-300/20 to-fuchsia-200/30 blur-3xl rounded-3xl" />
+                <div className="relative rounded-3xl bg-white border border-[#efe7ff] shadow-2xl shadow-pink-500/10 overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#f0f2f6] flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <div className="h-7 w-7 rounded-full bg-gradient-to-br from-pink-500 to-rose-500 text-white flex items-center justify-center shrink-0">
+                        <Repeat size={13} />
+                      </div>
+                      <span className="text-[11px] font-bold text-[#2f2b54]">Thread · ja***@brandA.com</span>
+                    </div>
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-1.5 py-0.5">Open</span>
+                  </div>
+
+                  {/* Timeline */}
+                  <div className="p-5">
+                    <div className="relative pl-4 space-y-4 before:absolute before:left-1 before:top-2 before:bottom-2 before:w-0.5 before:bg-gradient-to-b before:from-[#e9e3ff] before:via-pink-200 before:to-cyan-200">
+                      {/* Initial */}
+                      <div className="relative">
+                        <div className="absolute -left-3 top-1.5 w-2.5 h-2.5 rounded-full bg-[#5e51a8] ring-2 ring-white" />
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[#2f2b54]">Initial pitch</span>
+                          <span className="text-[10px] text-[#98a2b3]">Mon, 9:14 AM</span>
+                        </div>
+                        <p className="text-[11px] text-[#615a8a] mt-0.5">Hi Jane, I'd love to collab on your upcoming launch…</p>
+                      </div>
+                      {/* FU 1 */}
+                      <div className="relative">
+                        <div className="absolute -left-3 top-1.5 w-2.5 h-2.5 rounded-full bg-pink-400 ring-2 ring-white" />
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[#2f2b54]">Follow-up #1</span>
+                          <span className="text-[10px] text-[#98a2b3]">Thu, 9:14 AM</span>
+                        </div>
+                        <p className="text-[11px] text-[#615a8a] mt-0.5">Just bumping this in case it got buried — would love to hear your thoughts.</p>
+                      </div>
+                      {/* ONR */}
+                      <div className="relative">
+                        <div className="absolute -left-3 top-1.5 w-2.5 h-2.5 rounded-full bg-cyan-400 ring-2 ring-white" />
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-700">
+                            <Eye size={10} /> Open detected · ONR fires
+                          </span>
+                          <span className="text-[10px] text-[#98a2b3]">+2d</span>
+                        </div>
+                        <p className="text-[11px] text-[#615a8a] mt-0.5">Different angle — "I noticed you might have seen my note. Here's a shorter version…"</p>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 pt-3 border-t border-dashed border-[#f0f2f6] text-[10px] text-[#98a2b3] flex items-center gap-1.5">
+                      <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      Brand replies → all remaining follow-ups cancelled automatically.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
           </div>
         </div>
       </section>
@@ -902,101 +1256,182 @@ export default function LandingPage() {
             </p>
           </Reveal>
 
-          <div className="mt-14 grid md:grid-cols-2 gap-6 max-w-4xl mx-auto">
-            {/* FREE */}
+          <div className="mt-14 grid md:grid-cols-2 lg:grid-cols-4 gap-5 max-w-7xl mx-auto">
+            {/* ============== FREE ============== */}
             <Reveal>
-              <div className="h-full rounded-3xl border border-[#efe7ff] bg-white p-7 flex flex-col">
+              <div className="h-full rounded-3xl border border-[#efe7ff] bg-white p-6 flex flex-col">
                 <div className="text-xs font-bold tracking-widest uppercase text-[#98a2b3]">Free</div>
                 <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-5xl font-bold">$0</span>
-                  <span className="text-sm font-semibold text-[#98a2b3]">/ forever</span>
+                  <span className="text-4xl font-bold">$0</span>
+                  <span className="text-xs font-semibold text-[#98a2b3]">/ forever</span>
                 </div>
-                <p className="mt-2 text-sm text-[#615a8a]">Perfect to try it out and land your first replies.</p>
-                <ul className="mt-6 flex flex-col gap-3 text-sm">
+                <p className="mt-2 text-xs text-[#615a8a]">Try it out, land your first replies.</p>
+                <ul className="mt-5 flex flex-col gap-2 text-xs">
                   {[
-                    "15 emails / month",
-                    "2 reusable templates",
-                    "Standard verified contacts",
+                    "15 contacts / month",
+                    "15 AI credits / month",
+                    "2 templates",
+                    "Standard contacts",
                     "All-in-one inbox",
                   ].map((f, i) => (
-                    <li key={i} className="flex items-start gap-2.5">
-                      <span className="h-5 w-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                        <Check size={12} strokeWidth={3} />
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+                        <Check size={10} strokeWidth={3} />
                       </span>
                       <span className="text-[#2f2b54]">{f}</span>
                     </li>
                   ))}
-                  <li className="flex items-start gap-2.5 opacity-60">
-                    <span className="h-5 w-5 rounded-full bg-[#f0f2f6] text-[#98a2b3] flex items-center justify-center shrink-0 text-[10px] font-bold">×</span>
-                    <span className="text-[#615a8a]">
-                      <span className="font-bold text-[10px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-[#f0f2f6] text-[#98a2b3]">Pro</span>
-                      contacts locked
-                    </span>
-                  </li>
                 </ul>
-                <div className="mt-auto pt-7">
+                <div className="mt-auto pt-6">
                   <Link
                     to="/register"
-                    className="w-full inline-flex items-center justify-center gap-2 h-12 rounded-full bg-[#f0eaff] text-[#2f2b54] font-bold hover:bg-[#e6dcff] transition"
+                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-[#f0eaff] text-[#2f2b54] font-bold text-sm hover:bg-[#e6dcff] transition"
                   >
-                    Get started free
+                    Get started
                   </Link>
                 </div>
               </div>
             </Reveal>
 
-            {/* PRO */}
+            {/* ============== STARTER ============== */}
+            <Reveal delay={60}>
+              <div className="h-full rounded-3xl border-2 border-[#e9e3ff] bg-gradient-to-br from-white to-[#faf7ff] p-6 flex flex-col">
+                <div className="text-xs font-bold tracking-widest uppercase text-[#5e51a8]">Starter</div>
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-4xl font-bold">$9.99</span>
+                  <span className="text-xs font-semibold text-[#98a2b3]">/ month</span>
+                </div>
+                <p className="mt-2 text-xs text-[#615a8a]">Step up your outreach with PRO contacts.</p>
+                <ul className="mt-5 flex flex-col gap-2 text-xs">
+                  <li className="flex items-start gap-2">
+                    <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-400 text-white flex items-center justify-center shrink-0 mt-0.5">
+                      <Check size={10} strokeWidth={3} />
+                    </span>
+                    <span className="text-[#2f2b54]">
+                      <span className="font-bold text-[9px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
+                      contacts unlocked
+                    </span>
+                  </li>
+                  {[
+                    "100 contacts / month",
+                    "30 AI credits / month",
+                    "5 templates",
+                    "All-in-one inbox",
+                  ].map((f, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+                        <Check size={10} strokeWidth={3} />
+                      </span>
+                      <span className="text-[#2f2b54]">{f}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-auto pt-6">
+                  <Link
+                    to="/register"
+                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-[#5e51a8] text-white font-bold text-sm hover:opacity-90 transition"
+                  >
+                    Start with Starter
+                  </Link>
+                </div>
+              </div>
+            </Reveal>
+
+            {/* ============== PRO ============== */}
             <Reveal delay={120}>
-              <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#bf2d99] p-7 text-white overflow-hidden flex flex-col shadow-2xl shadow-fuchsia-500/20">
-                <div className="absolute top-4 right-4">
-                  <Pill className="bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54]">
-                    <Crown size={11} /> Most popular
+              <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#bf2d99] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-fuchsia-500/20">
+                <div className="absolute top-3 right-3">
+                  <Pill className="bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54] text-[9px]">
+                    <Crown size={10} /> Most popular
                   </Pill>
                 </div>
                 <div className="text-xs font-bold tracking-widest uppercase text-white/70">Pro</div>
                 <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-5xl font-bold">$19.99</span>
-                  <span className="text-sm font-semibold text-white/70">/ month</span>
+                  <span className="text-4xl font-bold">$29.99</span>
+                  <span className="text-xs font-semibold text-white/70">/ month</span>
                 </div>
-                <p className="mt-2 text-sm text-white/80">Everything you need to land collabs on autopilot.</p>
-                <ul className="mt-6 flex flex-col gap-3 text-sm">
-                  {/* Destaque do que diferencia o Pro: contatos PRO desbloqueados */}
-                  <li className="flex items-start gap-2.5">
-                    <span className="h-5 w-5 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0">
-                      <Check size={12} strokeWidth={3} />
+                <p className="mt-2 text-xs text-white/80">Auto follow-ups & campaigns unlock.</p>
+                <ul className="mt-5 flex flex-col gap-2 text-xs">
+                  <li className="flex items-start gap-2">
+                    <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
+                      <Check size={10} strokeWidth={3} />
                     </span>
-                    <span>
-                      <span className="font-bold text-[10px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54]">Pro</span>
-                      contacts unlocked — direct PR & marketing leads
-                    </span>
+                    <span><strong>Campaigns</strong> + follow-ups</span>
                   </li>
                   {[
-                    "300 emails / month",
-                    "10 reusable templates",
-                    "Automatic follow-ups",
-                    "Multi-send to several contacts",
-                    "Daily brand match",
-                    "Priority support",
+                    "300 contacts / month",
+                    "100 AI credits / month",
+                    "10 templates",
+                    "Multi-send",
+                    "PRO contacts unlocked",
                   ].map((f, i) => (
-                    <li key={i} className="flex items-start gap-2.5">
-                      <span className="h-5 w-5 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0">
-                        <Check size={12} strokeWidth={3} />
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
+                        <Check size={10} strokeWidth={3} />
                       </span>
                       <span>{f}</span>
                     </li>
                   ))}
                 </ul>
-                <div className="mt-auto pt-7">
+                <div className="mt-auto pt-6">
                   <Link
                     to="/register"
-                    className="w-full inline-flex items-center justify-center gap-2 h-12 rounded-full bg-white text-[#2f2b54] font-bold hover:opacity-90 transition"
+                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
                   >
-                    Start your Pro journey <ArrowRight size={16} />
+                    Go Pro <ArrowRight size={14} />
+                  </Link>
+                </div>
+              </div>
+            </Reveal>
+
+            {/* ============== PRO+ ============== */}
+            <Reveal delay={180}>
+              <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#1a1834] via-[#2f2b54] to-[#5e51a8] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-indigo-500/20 border border-white/10">
+                <div className="absolute top-3 right-3">
+                  <Pill className="bg-white/15 backdrop-blur text-white text-[9px] border border-white/20">
+                    <Sparkles size={10} /> Best value
+                  </Pill>
+                </div>
+                <div className="text-xs font-bold tracking-widest uppercase text-white/70">Pro+</div>
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-4xl font-bold">$59.99</span>
+                  <span className="text-xs font-semibold text-white/70">/ month</span>
+                </div>
+                <p className="mt-2 text-xs text-white/80">For power creators.</p>
+                <ul className="mt-5 flex flex-col gap-2 text-xs">
+                  <li className="flex items-start gap-2">
+                    <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
+                      <Check size={10} strokeWidth={3} />
+                    </span>
+                    <span><strong>Everything in Pro</strong> +</span>
+                  </li>
+                  {[
+                    "700 contacts / month",
+                    "300 AI credits / month",
+                    "25 templates",
+                  ].map((f, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
+                        <Check size={10} strokeWidth={3} />
+                      </span>
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-auto pt-6">
+                  <Link
+                    to="/register"
+                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
+                  >
+                    Get Pro+ <ArrowRight size={14} />
                   </Link>
                 </div>
               </div>
             </Reveal>
           </div>
+          <p className="mt-6 text-center text-[11px] text-[#98a2b3]">
+            Paid plans renew on your billing date · Free renews on the 1st · Cancel anytime
+          </p>
         </div>
       </section>
 
