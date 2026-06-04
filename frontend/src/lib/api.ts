@@ -871,10 +871,14 @@ export type BrandEmail = {
   firstname?: string
   pro?: boolean
   // Bounce tracking (populated pelo webhook de delivery events do Resend).
-  // Aparece só pra Admin (listBrands com includeBounced=true).
+  // Bounced emails ficam só pra Admin (listBrands com includeBounced=true);
+  // regular UI esconde via serializeBrand.
   bouncedAt?: string | null
   bounceCount?: number
   bounceReason?: string | null
+  // Setado pelo webhook quando recebemos email.delivered. UI mostra como
+  // "Verified · Last delivered [date]" — aparece pra TODOS (admin + creator).
+  lastDeliveredAt?: string | null
 }
 
 export type Brand = {

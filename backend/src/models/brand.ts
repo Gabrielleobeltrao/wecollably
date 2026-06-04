@@ -11,6 +11,10 @@ export interface BrandEmail {
   bouncedAt?: Date | null
   bounceCount?: number
   bounceReason?: string | null
+  // Setado pelo webhook quando recebemos email.delivered do Resend.
+  // Usado pela UI como prova de "última vez que esse email foi verificado
+  // de verdade" — mostra na pílula "Verified · Last delivered Jun 1, 2026".
+  lastDeliveredAt?: Date | null
 }
 
 export interface BrandDocument extends Document {
@@ -32,9 +36,10 @@ const emailSchema = new Schema<BrandEmail>({
   email: { type: String, required: true, trim: true },
   firstname: { type: String, required: false, trim: true },
   pro: { type: Boolean, required: false, default: false },
-  bouncedAt:    { type: Date,   default: null, index: true },
-  bounceCount:  { type: Number, default: 0 },
-  bounceReason: { type: String, default: null },
+  bouncedAt:       { type: Date,   default: null, index: true },
+  bounceCount:     { type: Number, default: 0 },
+  bounceReason:    { type: String, default: null },
+  lastDeliveredAt: { type: Date,   default: null },
 })
 
 const brandSchema = new Schema<BrandDocument>(

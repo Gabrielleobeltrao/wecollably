@@ -6,6 +6,7 @@ import UpgradePlan from "../components/UpgradePlan"
 import Portal from "./Portal"
 import Toast from "./Toast"
 import CountdownPill from "./CountdownPill"
+import EmailVerifiedBadge from "./EmailVerifiedBadge"
 
 type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
 type Template = {
@@ -570,6 +571,14 @@ export default function BrandPopup({
                             </span>
                           )}
                           {maskEmail(opt.email)}
+                          {/* Badge de validação DENTRO da pílula. Trigger é span (não button)
+                              então pode aninhar legal sem violar HTML. */}
+                          <EmailVerifiedBadge
+                            lastDeliveredAt={(opt as any).lastDeliveredAt}
+                            bouncedAt={(opt as any).bouncedAt}
+                            bounceReason={(opt as any).bounceReason}
+                            size={16}
+                          />
                           {blocked && cool?.nextAllowedAt && (
                             <CountdownPill
                               targetISO={cool.nextAllowedAt}

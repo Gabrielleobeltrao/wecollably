@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, CheckCircle2, AlertTriangle } from "lucide-react"
+import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, CheckCircle2, AlertTriangle, HelpCircle } from "lucide-react"
+import EmailVerifiedBadge from "../components/EmailVerifiedBadge"
 import InputText from "../components/InputText"
 import BrandsSearch from "../components/Search"
 import BrandsFilter from "../components/BrandsFilter"
@@ -145,7 +146,16 @@ export default function AdmBrands() {
     const rows: BrandEmail[] = (b.emailList ?? []).map((e: any) =>
       typeof e === "string"
         ? { email: e, firstname: "", pro: false }
-        : { email: e.email ?? "", firstname: e.firstname ?? "", pro: !!e.pro }
+        : {
+            email: e.email ?? "",
+            firstname: e.firstname ?? "",
+            pro: !!e.pro,
+            // PRESERVA campos de bounce/delivery pra UI mostrar os badges
+            bouncedAt:       e.bouncedAt       ?? null,
+            bounceCount:     e.bounceCount     ?? 0,
+            bounceReason:    e.bounceReason    ?? null,
+            lastDeliveredAt: e.lastDeliveredAt ?? null,
+          }
     )
     setSelectedBrand({
       _id: b._id,
@@ -482,8 +492,9 @@ export default function AdmBrands() {
             {pageBrands.map((brand) => {
               const tags = Array.isArray(brand.tags) ? brand.tags.filter(t => t && t.trim()) : []
               const allEmails = Array.isArray(brand.emailList) ? brand.emailList : []
-              const bouncedCount = allEmails.filter((e: any) => e?.bouncedAt).length
-              const validCount = allEmails.length - bouncedCount
+              const verifiedCount = allEmails.filter((e: any) => e?.lastDeliveredAt && !e?.bouncedAt).length
+              const bouncedCount  = allEmails.filter((e: any) => e?.bouncedAt).length
+              const unknownCount  = allEmails.length - verifiedCount - bouncedCount
               return (
                 <button
                   key={brand._id}
@@ -507,15 +518,22 @@ export default function AdmBrands() {
                       ))}
                     </div>
                     <div className="text-[11px] mt-1.5 flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1 text-emerald-700">
-                        <CheckCircle2 size={11} /> {validCount} valid
-                      </span>
+                      {verifiedCount > 0 && (
+                        <span className="inline-flex items-center gap-1 text-emerald-700" title={`${verifiedCount} verified`}>
+                          <CheckCircle2 size={11} /> {verifiedCount}
+                        </span>
+                      )}
+                      {unknownCount > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[#98a2b3]" title={`${unknownCount} not yet verified`}>
+                          <HelpCircle size={11} /> {unknownCount}
+                        </span>
+                      )}
                       {bouncedCount > 0 && (
                         <span
                           className="inline-flex items-center gap-1 text-red-600"
-                          title={`${bouncedCount} email(s) bounced — escondido(s) da UI normal`}
+                          title={`${bouncedCount} bounced — escondido da UI normal`}
                         >
-                          <AlertTriangle size={11} /> {bouncedCount} bounced
+                          <AlertTriangle size={11} /> {bouncedCount}
                         </span>
                       )}
                     </div>
@@ -531,8 +549,9 @@ export default function AdmBrands() {
             {pageBrands.map((brand) => {
               const tags = Array.isArray(brand.tags) ? brand.tags.filter(t => t && t.trim()) : []
               const allEmails = Array.isArray(brand.emailList) ? brand.emailList : []
-              const bouncedCount = allEmails.filter((e: any) => e?.bouncedAt).length
-              const validCount = allEmails.length - bouncedCount
+              const verifiedCount = allEmails.filter((e: any) => e?.lastDeliveredAt && !e?.bouncedAt).length
+              const bouncedCount  = allEmails.filter((e: any) => e?.bouncedAt).length
+              const unknownCount  = allEmails.length - verifiedCount - bouncedCount
               return (
                 <button
                   key={brand._id}
@@ -556,11 +575,18 @@ export default function AdmBrands() {
                     <div className="text-xs text-[#64748b] truncate mt-0.5">{brand.description}</div>
                   </div>
                   <div className="shrink-0 hidden sm:flex items-center gap-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1 text-emerald-700" title={`${validCount} valid email(s)`}>
-                      <CheckCircle2 size={11} /> {validCount}
-                    </span>
+                    {verifiedCount > 0 && (
+                      <span className="inline-flex items-center gap-1 text-emerald-700" title={`${verifiedCount} verified`}>
+                        <CheckCircle2 size={11} /> {verifiedCount}
+                      </span>
+                    )}
+                    {unknownCount > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[#98a2b3]" title={`${unknownCount} not yet verified`}>
+                        <HelpCircle size={11} /> {unknownCount}
+                      </span>
+                    )}
                     {bouncedCount > 0 && (
-                      <span className="inline-flex items-center gap-1 text-red-600" title={`${bouncedCount} bounced email(s)`}>
+                      <span className="inline-flex items-center gap-1 text-red-600" title={`${bouncedCount} bounced`}>
                         <AlertTriangle size={11} /> {bouncedCount}
                       </span>
                     )}
@@ -604,7 +630,7 @@ export default function AdmBrands() {
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-2xl max-h-[calc(100svh-1rem)] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-2xl lg:max-w-5xl xl:max-w-6xl max-h-[calc(100svh-1rem)] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
@@ -726,7 +752,6 @@ export default function AdmBrands() {
                   <div className="flex flex-col gap-2">
                     {selectedBrand.emailList.map((row, i) => {
                       const isBounced = !!(row as any).bouncedAt
-                      const bounceReason = (row as any).bounceReason
                       return (
                       <div
                         key={i}
@@ -736,24 +761,14 @@ export default function AdmBrands() {
                             : "bg-[#f8f9fb] border-[#e6e8ec]"
                         }`}
                       >
-                        {/* Status icon — verde se ok, vermelho se bounced */}
-                        <div
-                          className="shrink-0 self-start sm:self-center"
-                          title={
-                            isBounced
-                              ? `Email inválido — bounce${bounceReason ? `: ${bounceReason}` : ""}. Escondido da UI dos creators até você corrigir.`
-                              : "Email válido (sem bounce registrado)"
-                          }
-                        >
-                          {isBounced ? (
-                            <div className="w-7 h-7 rounded-full bg-red-100 text-red-600 flex items-center justify-center">
-                              <AlertTriangle size={13} />
-                            </div>
-                          ) : (
-                            <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                              <CheckCircle2 size={13} />
-                            </div>
-                          )}
+                        {/* Status badge — verde verified / vermelho bounced / cinza não-verificado */}
+                        <div className="shrink-0 self-start sm:self-center">
+                          <EmailVerifiedBadge
+                            lastDeliveredAt={(row as any).lastDeliveredAt}
+                            bouncedAt={(row as any).bouncedAt}
+                            bounceReason={(row as any).bounceReason}
+                            size={26}
+                          />
                         </div>
                         <input
                           type="email"

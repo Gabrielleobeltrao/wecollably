@@ -79,37 +79,39 @@ export async function resendEventsWebhook(req: Request, res: Response) {
     )
   }
 
-  // ===== Bounce/complaint → marca BrandEmail como inválido =====
-  // Hard bounces (e.g., mailbox doesn't exist) são definitivos. Soft bounces
-  // (mailbox cheia, server down) também a gente trata como bounce no MVP —
-  // se virar problema, dá pra distinguir via bounce.subType depois.
-  if (type === "email.bounced" || type === "email.complained") {
-    // Pega os endereços-alvo. Prefere toAddress da Message (autoritativo),
-    // fallback pro recipients do payload.
-    const targets = (msg?.toAddress ? [String(msg.toAddress)] : recipients)
-      .map((e: string) => String(e).toLowerCase().trim())
-      .filter(Boolean)
+  // ===== Targets do evento =====
+  // Prefere toAddress da Message (autoritativo), fallback pro recipients
+  // do payload. Brand é catálogo global → 1 evento atualiza pra todos os creators.
+  const targets = (msg?.toAddress ? [String(msg.toAddress)] : recipients)
+    .map((e: string) => String(e).toLowerCase().trim())
+    .filter(Boolean)
 
-    if (targets.length > 0) {
-      const reason = evt.data?.bounce?.message || evt.data?.bounce?.subType || type
-      // Atualização atômica em todos os BrandEmail que batem com qualquer alvo.
-      // Brand é catálogo global (sem userId), então 1 reply marca pra TODOS os
-      // creators — bate com a semântica: se o email tá morto, tá morto pra todos.
-      const r = await Brand.updateMany(
-        { "emailList.email": { $in: targets } },
-        {
-          $set: {
-            "emailList.$[em].bouncedAt":    new Date(),
-            "emailList.$[em].bounceReason": reason,
-          },
-          $inc: { "emailList.$[em].bounceCount": 1 },
+  // ===== email.delivered → marca lastDeliveredAt =====
+  // Prova de que o email é VÁLIDO e funcional agora. UI mostra como "Verified".
+  if (type === "email.delivered" && targets.length > 0) {
+    const r = await Brand.updateMany(
+      { "emailList.email": { $in: targets } },
+      { $set: { "emailList.$[em].lastDeliveredAt": new Date() } },
+      { arrayFilters: [{ "em.email": { $in: targets } }] },
+    )
+    console.log(`[resendEvents] delivered ${targets.join(",")} — touched ${r.modifiedCount} brand(s)`)
+  }
+
+  // ===== Bounce/complaint → marca BrandEmail como inválido =====
+  if ((type === "email.bounced" || type === "email.complained") && targets.length > 0) {
+    const reason = evt.data?.bounce?.message || evt.data?.bounce?.subType || type
+    const r = await Brand.updateMany(
+      { "emailList.email": { $in: targets } },
+      {
+        $set: {
+          "emailList.$[em].bouncedAt":    new Date(),
+          "emailList.$[em].bounceReason": reason,
         },
-        {
-          arrayFilters: [{ "em.email": { $in: targets } }],
-        },
-      )
-      console.log(`[resendEvents] bounced ${targets.join(",")} — touched ${r.modifiedCount} brand(s)`)
-    }
+        $inc: { "emailList.$[em].bounceCount": 1 },
+      },
+      { arrayFilters: [{ "em.email": { $in: targets } }] },
+    )
+    console.log(`[resendEvents] bounced ${targets.join(",")} — touched ${r.modifiedCount} brand(s)`)
   }
 
   return res.json({ ok: true })

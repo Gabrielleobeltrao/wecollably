@@ -266,6 +266,20 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
       continue
     }
 
+    // ===== Skip se email bouceou DEPOIS de entrar na campanha =====
+    // queue.emails é snapshot do momento da criação; checa estado atual
+    // da emailList do Brand pra não desperdiçar send em endereço morto.
+    const brandEmailEntry = (Array.isArray(brand.emailList) ? brand.emailList : [])
+      .find((e: any) => String(e?.email || "").toLowerCase() === a.email)
+    if (brandEmailEntry?.bouncedAt) {
+      await Campaign.updateOne(
+        { _id: campaign._id },
+        { $push: { events: { kind: "skipped", at: new Date(), text: `Skipped ${brand.name}: email bounced`, detail: `${a.email} · ${brandEmailEntry.bounceReason || "invalid address"}` } } },
+      )
+      result.skipped++
+      continue
+    }
+
     // ===== Cooldown anti-spam (compartilhado com manual sends) =====
     const cdList = await getCooldownFor(String(campaign.userId), [a.email])
     const cd = cdList[0]

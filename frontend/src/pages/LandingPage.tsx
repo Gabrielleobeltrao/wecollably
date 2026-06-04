@@ -5,6 +5,7 @@ import {
   ArrowRight, Sparkles, Mail, Send, Repeat, Inbox, ShieldCheck, Layers, Zap, Users,
   Star, Check, ChevronDown, Crown, Heart, Instagram,
   Megaphone, Eye, MapPin, Wand2, ArrowRightLeft, Calendar,
+  MailCheck, AlertTriangle, HelpCircle, Activity,
 } from "lucide-react"
 
 // =====================================================================
@@ -1200,6 +1201,131 @@ export default function LandingPage() {
                     <div className="mt-4 pt-3 border-t border-dashed border-[#f0f2f6] text-[10px] text-[#98a2b3] flex items-center gap-1.5">
                       <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" />
                       Brand replies → all remaining follow-ups cancelled automatically.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      {/* ============== EMAIL VALIDATION SPOTLIGHT ============== */}
+      <section id="validation" className="relative py-20 lg:py-32 overflow-hidden bg-gradient-to-br from-emerald-50/40 via-white to-[#faf7ff]">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
+          <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
+            {/* LEFT: copy */}
+            <Reveal>
+              <Pill className="bg-emerald-100 text-emerald-700 mb-4">
+                <MailCheck size={12} /> Email validation
+              </Pill>
+              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight">
+                Never pitch a <span className="gradient-brand-text">dead inbox</span>
+              </h2>
+              <p className="mt-4 text-[#615a8a] text-base">
+                Brand contacts go stale — people leave, mailboxes get archived, addresses get
+                suppressed. We track delivery + bounce signals from every send and surface a
+                real-time verification badge next to each email, so you always know what's worth
+                pitching.
+              </p>
+
+              <div className="mt-8 space-y-4">
+                {[
+                  { icon: MailCheck,      title: "Verified, with a date",   desc: "Green badge means we got a delivery confirmation from the recipient server. Hover (or tap on mobile) to see exactly when." },
+                  { icon: AlertTriangle,  title: "Auto-detect bounces",     desc: "Hard bounces and complaints mark the address as invalid. It's hidden from the contact picker so you never waste a send." },
+                  { icon: HelpCircle,     title: "Honest 'unknown' state",  desc: "Never sent to that contact? You see a neutral badge — no false 'verified' label. We only claim what we can prove." },
+                  { icon: Activity,       title: "Updates with every send", desc: "Webhooks from the email provider keep the data fresh. No manual revalidation, no monthly cron, just live signals." },
+                ].map((mf, i) => (
+                  <div key={i} className="flex items-start gap-3">
+                    <div className="h-9 w-9 rounded-xl bg-white border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0 shadow-sm">
+                      <mf.icon size={16} />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-[#2f2b54]">{mf.title}</div>
+                      <p className="text-[13px] text-[#615a8a] leading-relaxed mt-0.5">{mf.desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
+                <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-emerald-100 text-emerald-700 border border-emerald-200">FREE</span>
+                <span>On every plan. Bounced contacts are auto-hidden — no extra setup.</span>
+              </div>
+            </Reveal>
+
+            {/* RIGHT: mockup mostrando uma brand com os 3 estados */}
+            <Reveal delay={120}>
+              <div className="relative">
+                <div className="absolute -inset-4 bg-gradient-to-br from-emerald-200/40 via-teal-200/30 to-violet-200/30 blur-3xl rounded-3xl" />
+                <div className="relative rounded-3xl bg-white border border-[#efe7ff] shadow-2xl shadow-emerald-500/10 overflow-hidden">
+                  {/* Header */}
+                  <div className="px-5 py-4 border-b border-[#f0f2f6] flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-pink-500 to-rose-500 text-white flex items-center justify-center font-bold shrink-0">
+                      G
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-bold text-[#2f2b54]">Glow Recipe</div>
+                      <div className="text-[11px] text-[#98a2b3]">Skincare · K-beauty</div>
+                    </div>
+                  </div>
+
+                  {/* Email pills with badges (matches real BrandPopup pill style) */}
+                  <div className="p-5">
+                    <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-3">
+                      Contacts
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {/* Verified */}
+                      <div className="flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-semibold border-2 bg-white text-[#2f2b54] border-[#e6e8ec]">
+                        <span className="text-[10px] font-bold rounded px-1.5 py-0.5 gradient-brand text-white">PRO</span>
+                        sa***@glowrecipe.com
+                        <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-100 text-emerald-700 ring-2 ring-emerald-200">
+                          <MailCheck size={9} strokeWidth={2.5} />
+                        </span>
+                      </div>
+                      {/* Unknown */}
+                      <div className="flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-semibold border-2 bg-white text-[#2f2b54] border-[#e6e8ec]">
+                        ma***@glowrecipe.com
+                        <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#f0f2f6] text-[#98a2b3] ring-2 ring-[#e6e8ec]">
+                          <HelpCircle size={9} strokeWidth={2.5} />
+                        </span>
+                      </div>
+                      {/* Bounced (admin only — shown here for visual completeness) */}
+                      <div className="flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-semibold border-2 bg-red-50/50 text-[#2f2b54]/60 border-red-200 line-through">
+                        in***@glowrecipe.com
+                        <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-100 text-red-600 ring-2 ring-red-200 no-underline">
+                          <AlertTriangle size={9} strokeWidth={2.5} />
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Mock tooltip floating */}
+                    <div className="mt-6 ml-2 relative">
+                      <div className="w-fit rounded-xl border border-[#e6e8ec] bg-white shadow-xl shadow-black/10 px-3 py-2 max-w-[240px]">
+                        <div className="text-[11px] font-bold text-emerald-700 mb-0.5">Verified</div>
+                        <div className="text-[11px] text-[#64748b] leading-relaxed">
+                          Last delivered 3 days ago (Jun 1, 2026)
+                        </div>
+                        {/* Arrow ligando ao primeiro badge — abstrato */}
+                        <div className="absolute -top-1.5 left-6 w-3 h-3 bg-white border-l border-t border-[#e6e8ec] rotate-45" />
+                      </div>
+                    </div>
+
+                    {/* Legenda compacta */}
+                    <div className="mt-4 pt-3 border-t border-[#f0f2f6] flex items-center gap-3 flex-wrap text-[10px] text-[#64748b]">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="inline-block w-2 h-2 rounded-full bg-emerald-500" />
+                        verified
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="inline-block w-2 h-2 rounded-full bg-[#cbd5e1]" />
+                        not yet verified
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="inline-block w-2 h-2 rounded-full bg-red-500" />
+                        bounced (hidden from picker)
+                      </span>
                     </div>
                   </div>
                 </div>
