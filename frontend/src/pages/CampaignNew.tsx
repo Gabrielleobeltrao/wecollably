@@ -7,7 +7,7 @@ import {
 } from "lucide-react"
 import Toast from "../components/Toast"
 import {
-  listBrands, listBrandTags, createCampaign, launchCampaign, toPublicUrl,
+  listBrands, listBrandTags, createCampaign, launchCampaign, toPublicUrl, getBrand,
   listCampaigns, deleteCampaign, getCampaign, updateCampaign,
   type Brand, type BrandEmail, type BrandTagCount,
   type CampaignFollowupConfig, type CampaignTemplateRule,
@@ -226,6 +226,24 @@ export default function CampaignNew() {
             sel[String(q.brandId)] = Array.isArray(q.emails) ? q.emails : []
           }
           setBrandEmailSelections(sel)
+          // CRÍTICO: brands selecionadas que NÃO estão na 1ª página do listBrands
+          // (ex: brand adicionada via swap depois) precisam estar no
+          // pickedBrandsCache — senão BrandsSummary não acha o nome/imagem.
+          // O cache sobrevive a re-fetches do listBrands (search/page changes).
+          const selectedIds = Object.keys(sel)
+          if (selectedIds.length > 0) {
+            const fetched = await Promise.all(
+              selectedIds.map((id) => getBrand(id).catch(() => null)),
+            )
+            if (!alive) return
+            setPickedBrandsCache((prev) => {
+              const next = { ...prev }
+              for (const b of fetched) {
+                if (b) next[b._id] = b
+              }
+              return next
+            })
+          }
           setFollowup({
             enabled: !!c.followup?.enabled,
             delayDays: c.followup?.delayDays ?? 7,
@@ -1010,6 +1028,7 @@ export default function CampaignNew() {
         <BrandsSummary
           brands={brands}
           brandEmailSelections={brandEmailSelections}
+          pickedBrandsCache={pickedBrandsCache}
           onOpenPicker={() => setBrandModalOpen(true)}
           loading={brandsLoading}
           brandsTotal={brandsTotal}
@@ -1731,17 +1750,20 @@ function PlusIcon() {
 // Mostra empty state com CTA, ou avatares stacked + contador com botão Manage.
 // ============================================================
 function BrandsSummary({
-  brands, brandEmailSelections, onOpenPicker, loading, brandsTotal,
+  brands, brandEmailSelections, pickedBrandsCache, onOpenPicker, loading, brandsTotal,
 }: {
   brands: Brand[]
   brandEmailSelections: Record<string, string[]>
+  pickedBrandsCache: Record<string, Brand>
   onOpenPicker: () => void
   loading: boolean
   brandsTotal: number   // total absoluto de brands disponíveis (não só a página atual)
 }) {
   const selectedIds = Object.keys(brandEmailSelections)
+  // Resolve cada selectedId: cache primeiro (sobrevive a re-fetches), fallback
+  // pra brands (1ª página). Evita perder brands adicionadas via swap.
   const selectedBrands = selectedIds
-    .map((id) => brands.find((b) => b._id === id))
+    .map((id) => pickedBrandsCache[id] || brands.find((b) => b._id === id))
     .filter(Boolean) as Brand[]
   const totalEmails = selectedIds.reduce(
     (sum, id) => sum + (brandEmailSelections[id]?.length || 0),
