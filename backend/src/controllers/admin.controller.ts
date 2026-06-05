@@ -6,12 +6,23 @@ import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { AiUsageLog } from "../models/aiUsageLog.js"
+import { Campaign } from "../models/campaign.js"
 import { getStripeRevenue } from "../services/stripeRevenue.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
 
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+/** Resume estado de uma conta social do user. Retorna "none" se nunca foi
+ *  tocada, "manual" se preencheu números à mão, "oauth" se conectou via
+ *  OAuth (selo Verified). Usado no admin user detail pra dar visibilidade. */
+function socialState(s: any): "none" | "manual" | "oauth" {
+  if (!s) return "none"
+  if (s.connected && s.source === "oauth") return "oauth"
+  if (s.handle || s.followers > 0) return "manual"
+  return "none"
 }
 
 /**
@@ -103,6 +114,10 @@ export async function getOverview(req: Request, res: Response) {
       aiActiveUsersRangeAgg,
       aiTrendDailyAgg,
       aiTopConsumersAgg,
+      // ===== Email validity (lifetime) =====
+      deliveredLifetime,
+      bouncedLifetime,
+      openedLifetime,
     ] = await Promise.all([
       User.countDocuments(),
       User.countDocuments({ createdAt: { $gte: monthStart } }),
@@ -270,6 +285,10 @@ export async function getOverview(req: Request, res: Response) {
         { $unwind: { path: "$u", preserveNullAndEmptyArrays: true } },
         { $project: { _id: 0, userId: "$_id", credits: 1, calls: 1, name: "$u.name", firstName: "$u.firstName", lastName: "$u.lastName", email: "$u.email", plan: "$u.plan" } },
       ]).catch(() => []),
+      // Email validity lifetime — status="delivered" / "bounced" + firstOpenAt
+      Message.countDocuments({ direction: "outbound", status: "delivered" }),
+      Message.countDocuments({ direction: "outbound", status: "bounced" }),
+      Message.countDocuments({ direction: "outbound", firstOpenAt: { $ne: null } }),
     ]) as any
 
     // Normaliza buckets
@@ -383,6 +402,10 @@ export async function getOverview(req: Request, res: Response) {
         outboundThisMonth,
         inboundThisMonth,
         failedThisMonth,
+        // Lifetime delivery signals (do webhook do Resend)
+        deliveredLifetime,
+        bouncedLifetime,
+        openedLifetime,
       },
       ai: (() => {
         const lifetime = (aiUsageLifetimeAgg as any[])[0] || {}
@@ -632,7 +655,12 @@ export async function getUserDetail(req: Request, res: Response) {
     const aiLimit   = PLAN_LIMITS[plan]?.aiCredits ?? PLAN_LIMITS.free.aiCredits
     const aiUsed    = user?.aiCreditsUsage?.monthKey === periodKey ? (user.aiCreditsUsage.used || 0) : 0
 
-    const [conversationCount, outboundCount, inboundCount, recentMessages, recentConvs] = await Promise.all([
+    const [
+      conversationCount, outboundCount, inboundCount, recentMessages, recentConvs,
+      // Novos: email validity stats + campaign + addresses count
+      deliveredCount, bouncedCount, openedCount, repliedConvCount,
+      campaign,
+    ] = await Promise.all([
       Conversation.countDocuments({ userId: oid }),
       Message.countDocuments({ userId: oid, direction: "outbound" }),
       Message.countDocuments({ userId: oid, direction: "inbound"  }),
@@ -644,6 +672,17 @@ export async function getUserDetail(req: Request, res: Response) {
         .sort({ lastMessageAt: -1 }).limit(10)
         .select({ brandId: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1 })
         .lean(),
+      // Email validity:
+      //   delivered = messages com status="delivered" (Resend confirmou)
+      //   bounced   = status="bounced" (hard/soft bounce)
+      //   opened    = mensagens com firstOpenAt set
+      //   replied   = conversations com status="replied"
+      Message.countDocuments({ userId: oid, direction: "outbound", status: "delivered" }),
+      Message.countDocuments({ userId: oid, direction: "outbound", status: "bounced" }),
+      Message.countDocuments({ userId: oid, direction: "outbound", firstOpenAt: { $ne: null } }),
+      Conversation.countDocuments({ userId: oid, status: "replied" }),
+      // Campanha primária do user (active > paused > draft > completed)
+      Campaign.findOne({ userId: oid }).sort({ status: 1, createdAt: -1 }).lean(),
     ])
 
     // brand names das conversations (recentes + dos recentMessages)
@@ -716,6 +755,50 @@ export async function getUserDetail(req: Request, res: Response) {
         outbound:      outboundCount,
         inbound:       inboundCount,
         templates:     Array.isArray(user.templates) ? user.templates.length : 0,
+      },
+      // ===== Email validity stats =====
+      // Derivado dos Messages do user. Resend webhook popula status (delivered
+      // / bounced) e firstOpenAt; Conversation.status="replied" indica reply.
+      // rates calculados frontend-side (cuidado com divisão por zero).
+      emailStats: {
+        outbound:  outboundCount,
+        delivered: deliveredCount,
+        bounced:   bouncedCount,
+        opened:    openedCount,
+        replied:   repliedConvCount,
+      },
+      // ===== Campaign info =====
+      // Mais recente / ativa (1 por user por design). null se nunca criou.
+      campaign: campaign ? {
+        id:           String((campaign as any)._id),
+        name:         (campaign as any).name,
+        status:       (campaign as any).status,
+        brandIds:     ((campaign as any).brandIds || []).map((b: any) => String(b)),
+        queueSize:    Array.isArray((campaign as any).queue)
+          ? (campaign as any).queue.reduce(
+              (sum: number, q: any) => sum + (Array.isArray(q.emails) ? q.emails.length : 0),
+              0,
+            )
+          : 0,
+        stats: {
+          totalSent:    (campaign as any).stats?.totalSent    || 0,
+          totalReplied: (campaign as any).stats?.totalReplied || 0,
+          totalOpened:  (campaign as any).stats?.totalOpened  || 0,
+          lastSentAt:   (campaign as any).stats?.lastSentAt   || null,
+        },
+        createdAt:   (campaign as any).createdAt,
+        launchedAt:  (campaign as any).launchedAt,
+        pausedAt:    (campaign as any).pausedAt,
+      } : null,
+      // ===== Profile counts =====
+      // Pra admin ver quantos endereços + quais socials o user configurou.
+      profileCounts: {
+        addresses:  Array.isArray(user.addresses) ? user.addresses.length : 0,
+        socials: {
+          instagram: socialState(user?.socialAccounts?.instagram),
+          tiktok:    socialState(user?.socialAccounts?.tiktok),
+          youtube:   socialState(user?.socialAccounts?.youtube),
+        },
       },
       recentMessages: (recentMessages as any[]).map((m) => {
         const brandIdStr = convToBrand.get(String(m.conversationId)) || ""

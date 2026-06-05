@@ -506,6 +506,10 @@ export type AdminOverview = {
     outboundThisMonth: number
     inboundThisMonth: number
     failedThisMonth: number
+    // Email validity signals do webhook do Resend (lifetime)
+    deliveredLifetime?: number
+    bouncedLifetime?: number
+    openedLifetime?: number
   }
   topBrands: Array<{ brandId: string; name: string; count: number; imageUrl: string | null }>
   topCreators: Array<{ userId: string; name: string; email: string; plan: string; sent: number }>
@@ -649,6 +653,35 @@ export type AdminUserDetail = {
     updatedAt: string
   }
   stats: { conversations: number; outbound: number; inbound: number; templates: number }
+  // Email validity stats — agregado dos Messages outbound do user.
+  emailStats?: {
+    outbound: number
+    delivered: number
+    bounced: number
+    opened: number
+    replied: number
+  }
+  // Campanha do user (1 por conta). null se nunca criou.
+  campaign?: {
+    id: string
+    name: string
+    status: "draft" | "active" | "paused" | "completed" | "archived"
+    brandIds: string[]
+    queueSize: number
+    stats: { totalSent: number; totalReplied: number; totalOpened: number; lastSentAt: string | null }
+    createdAt: string
+    launchedAt: string | null
+    pausedAt: string | null
+  } | null
+  // Counts de profile features (multi-address + socials connected/manual)
+  profileCounts?: {
+    addresses: number
+    socials: {
+      instagram: "none" | "manual" | "oauth"
+      tiktok:    "none" | "manual" | "oauth"
+      youtube:   "none" | "manual" | "oauth"
+    }
+  }
   recentMessages: Array<{
     id: string
     subject: string

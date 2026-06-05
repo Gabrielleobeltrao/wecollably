@@ -4,13 +4,14 @@ import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, CheckCircle2, AlertCircle,
   Mail, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
   User as UserIcon, Settings, Plus, Trash2,
+  Megaphone, AlertTriangle, Instagram, Youtube, Building2,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
 import {
   isAdmin,
   listAdminUsers, getAdminUser, updateAdminUser, getAdminConversation,
-  toPublicUrl,
+  toPublicUrl, planLabel,
   type AdminUserRow, type AdminUserDetail, type AdminTemplate, type AdminConversationView,
 } from "../lib/api"
 
@@ -241,7 +242,7 @@ export default function AdmUsers() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
                       {u.role === "Adm" && <Badge text="ADMIN" tone="purple" />}
-                      {u.plan === "pro" && <Badge text="PRO" tone="gold" />}
+                      {u.plan !== "free" && <PlanBadge plan={u.plan} />}
                       {!u.emailVerified && <Badge text="UNVERIFIED" tone="amber" />}
                     </div>
                     <div className="text-xs text-[#64748b] truncate">{u.email}</div>
@@ -403,7 +404,12 @@ export default function AdmUsers() {
                             </Field>
                             <Field label="Plan">
                               <SelectInput value={editing.plan ?? "free"} onChange={(v) => setEditing(p => ({ ...p, plan: v as any }))}
-                                options={[{ value: "free", label: "Free" }, { value: "pro", label: "Pro" }]}
+                                options={[
+                                  { value: "free",     label: "Free" },
+                                  { value: "starter",  label: "Starter" },
+                                  { value: "pro",      label: "Pro" },
+                                  { value: "pro_plus", label: "Pro+" },
+                                ]}
                               />
                             </Field>
                           </div>
@@ -491,7 +497,7 @@ export default function AdmUsers() {
                             )}
                             {detail.user.aiCredits?.resetAt && (
                               <UsageRow
-                                label={detail.user.plan === "pro" ? "Quotas reset (billing date)" : "Quotas reset (1st of month)"}
+                                label={detail.user.plan !== "free" ? "Quotas reset (billing date)" : "Quotas reset (1st of month)"}
                                 value={fmt(detail.user.aiCredits.resetAt)}
                               />
                             )}
@@ -500,10 +506,10 @@ export default function AdmUsers() {
                           </div>
                         </section>
 
-                        {/* Pro / billing — só renderiza pra contas Pro com Stripe data */}
-                        {detail.user.plan === "pro" && detail.user.stripe && (
+                        {/* Billing — qualquer plano pago com Stripe data */}
+                        {detail.user.plan !== "free" && detail.user.stripe && (
                           <section>
-                            <Label>Pro plan / billing</Label>
+                            <Label>{planLabel(detail.user.plan)} plan / billing</Label>
                             <div className="rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50 p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                               <UsageRow
                                 label="Subscription status"
@@ -526,6 +532,34 @@ export default function AdmUsers() {
                                 value={fmt(detail.user.stripe.firstActiveAt || "")}
                               />
                             </div>
+                          </section>
+                        )}
+
+                        {/* ===== Email validity stats ===== */}
+                        {detail.emailStats && (
+                          <section>
+                            <Label>Email validity</Label>
+                            <EmailStatsCard stats={detail.emailStats} />
+                          </section>
+                        )}
+
+                        {/* ===== Campaign info ===== */}
+                        <section>
+                          <Label>Campaign</Label>
+                          {detail.campaign ? (
+                            <CampaignSummaryCard c={detail.campaign} />
+                          ) : (
+                            <p className="text-xs text-[#64748b] rounded-2xl border border-dashed border-[#e6e8ec] bg-[#fafbfc] p-4 text-center italic">
+                              No campaign created yet.
+                            </p>
+                          )}
+                        </section>
+
+                        {/* ===== Profile counts (addresses + socials) ===== */}
+                        {detail.profileCounts && (
+                          <section>
+                            <Label>Profile</Label>
+                            <ProfileCountsCard counts={detail.profileCounts} />
                           </section>
                         )}
 
@@ -1067,4 +1101,126 @@ function StatusBadge({ status }: { status: string }) {
       ? "bg-red-100 text-red-700"
       : "bg-[#f0f2f6] text-[#64748b]"
   return <span className={`text-[9px] font-bold rounded px-1.5 py-0.5 uppercase ${cls}`}>{s}</span>
+}
+
+// ===== Plan badge ===== (4-tier color-coded)
+function PlanBadge({ plan }: { plan: AdminUserRow["plan"] }) {
+  if (plan === "free") return null
+  const cfg = {
+    starter:  { label: "STARTER", cls: "bg-[#e9e3ff] text-[#5e51a8] border border-[#d4c5fc]" },
+    pro:      { label: "PRO",     cls: "bg-gradient-to-r from-amber-300 to-pink-400 text-white" },
+    pro_plus: { label: "PRO+",    cls: "bg-gradient-to-r from-[#1a1834] to-[#5e51a8] text-white" },
+  }[plan as "starter" | "pro" | "pro_plus"]
+  if (!cfg) return null
+  return (
+    <span className={`text-[10px] font-bold tracking-wider rounded px-1.5 py-0.5 ${cfg.cls}`}>
+      {cfg.label}
+    </span>
+  )
+}
+
+// ===== Email validity stats card =====
+function EmailStatsCard({ stats }: { stats: NonNullable<AdminUserDetail["emailStats"]> }) {
+  const total = stats.outbound || 0
+  const pct = (n: number) => total > 0 ? Math.round((n / total) * 100) : 0
+  const deliveryRate = pct(stats.delivered)
+  const bounceRate   = pct(stats.bounced)
+  const openRate     = pct(stats.opened)
+  const replyRate    = pct(stats.replied)
+  return (
+    <div className="rounded-2xl border border-[#e6e8ec] p-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+        <UsageRow label="Outbound (total)"           value={stats.outbound} />
+        <UsageRow label={`Delivered (${deliveryRate}%)`} value={stats.delivered} />
+        <UsageRow label={`Bounced (${bounceRate}%)`}     value={stats.bounced} />
+        <UsageRow label={`Opened (${openRate}%)`}        value={stats.opened} />
+        <UsageRow label={`Replied (${replyRate}%)`}      value={stats.replied} />
+      </div>
+      {/* Bounce rate alert se >5% — sinal de lista ruim ou conteúdo spammy */}
+      {total >= 10 && bounceRate > 5 && (
+        <div className="mt-3 flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 p-2.5 text-[11px] text-red-700">
+          <AlertTriangle size={13} className="shrink-0 mt-0.5" />
+          <span><strong>High bounce rate.</strong> {bounceRate}% is above the 5% sender-reputation threshold. Consider auditing this user's contact list.</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ===== Campaign summary card =====
+function CampaignSummaryCard({ c }: { c: NonNullable<AdminUserDetail["campaign"]> }) {
+  const statusCfg: Record<string, { label: string; cls: string }> = {
+    draft:     { label: "DRAFT",     cls: "bg-[#f0f2f6] text-[#64748b]" },
+    active:    { label: "ACTIVE",    cls: "bg-emerald-100 text-emerald-700" },
+    paused:    { label: "PAUSED",    cls: "bg-amber-100 text-amber-700" },
+    completed: { label: "COMPLETED", cls: "bg-[#f0eaff] text-[#5e51a8]" },
+    archived:  { label: "ARCHIVED",  cls: "bg-[#f8f9fb] text-[#98a2b3]" },
+  }
+  const s = statusCfg[c.status] || statusCfg.draft
+  const replyRate = c.stats.totalSent > 0 ? Math.round((c.stats.totalReplied / c.stats.totalSent) * 100) : 0
+  return (
+    <div className="rounded-2xl border border-[#e9e3ff] bg-gradient-to-br from-[#faf7ff] to-white p-4">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#5e51a8] to-[#bf2d99] text-white flex items-center justify-center shrink-0">
+            <Megaphone size={14} />
+          </div>
+          <span className="text-sm font-bold text-[#2f2b54] truncate">{c.name || "Untitled campaign"}</span>
+        </div>
+        <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 uppercase tracking-wider shrink-0 ${s.cls}`}>
+          {s.label}
+        </span>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+        <UsageRow label="Brands"          value={c.brandIds.length} />
+        <UsageRow label="Contacts queued" value={c.queueSize} />
+        <UsageRow label="Sent"            value={c.stats.totalSent} />
+        <UsageRow label={`Replied (${replyRate}%)`} value={c.stats.totalReplied} />
+        <UsageRow label="Opened"          value={c.stats.totalOpened} />
+        {c.launchedAt && <UsageRow label="Launched at" value={fmt(c.launchedAt)} />}
+        {c.pausedAt   && <UsageRow label="Paused at"   value={fmt(c.pausedAt)} />}
+        {c.stats.lastSentAt && <UsageRow label="Last sent" value={fmt(c.stats.lastSentAt)} />}
+      </div>
+    </div>
+  )
+}
+
+// ===== Profile counts (addresses + socials) =====
+function ProfileCountsCard({ counts }: { counts: NonNullable<AdminUserDetail["profileCounts"]> }) {
+  const socials = [
+    { key: "instagram" as const, label: "Instagram", icon: <Instagram size={13} /> },
+    { key: "tiktok"    as const, label: "TikTok",    icon: <MessageCircle size={13} /> },
+    { key: "youtube"   as const, label: "YouTube",   icon: <Youtube size={13} /> },
+  ]
+  function socialPill(state: "none" | "manual" | "oauth") {
+    if (state === "oauth")  return <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-emerald-100 text-emerald-700 uppercase">Verified</span>
+    if (state === "manual") return <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#e9e3ff] text-[#5e51a8] uppercase">Manual</span>
+    return <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#98a2b3] uppercase">Empty</span>
+  }
+  return (
+    <div className="rounded-2xl border border-[#e6e8ec] p-4 flex flex-col gap-4">
+      <div className="flex items-center gap-3">
+        <div className="w-9 h-9 rounded-xl bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
+          <Building2 size={15} />
+        </div>
+        <div className="flex-1">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Shipping addresses</div>
+          <div className="text-sm font-bold text-[#2f2b54] tabular-nums">{counts.addresses} on file</div>
+        </div>
+      </div>
+      <div className="border-t border-[#f0f2f6] pt-3">
+        <div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] mb-2">Social accounts</div>
+        <ul className="flex flex-col gap-1.5">
+          {socials.map((s) => (
+            <li key={s.key} className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 text-[#2f2b54] font-semibold">
+                {s.icon} {s.label}
+              </span>
+              {socialPill(counts.socials[s.key])}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
 }

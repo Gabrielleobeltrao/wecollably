@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom"
 import {
   Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck,
   Mail, AlertCircle, Repeat, Tag as TagIcon, Inbox as InboxIcon, UserPlus, Calendar,
-  DollarSign, TrendingDown, Clock, Sparkles,
+  DollarSign, TrendingDown, Clock, Sparkles, MailCheck, AlertTriangle, Eye,
 } from "lucide-react"
 import { fetchAdminOverview, isAdmin, toPublicUrl, type AdminOverview } from "../lib/api"
 
@@ -171,6 +171,12 @@ export default function AdmDashboard() {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <Link
+              to="/adm/emails"
+              className="flex items-center gap-1.5 h-[40px] px-4 rounded-full border border-[#e6e8ec] text-emerald-700 text-sm font-bold hover:bg-emerald-50 transition"
+            >
+              <Mail size={14} /> Email logs
+            </Link>
+            <Link
               to="/adm/ai-logs"
               className="flex items-center gap-1.5 h-[40px] px-4 rounded-full border border-[#e6e8ec] text-[#5e51a8] text-sm font-bold hover:bg-[#f7f3ff] transition"
             >
@@ -226,10 +232,10 @@ export default function AdmDashboard() {
             deltaPositive={userGrowth?.up}
           />
           <SubGrid>
-            <SubStat icon={<CheckCircle2 size={12} />} label="Verified"     value={data.users.verified}            hint={`${data.users.unverified} unverified`} />
-            <SubStat icon={<TrendingUp size={12} />}   label="New / month"  value={data.users.newThisMonth}        hint={`${data.users.newLastMonth} last`} />
-            <SubStat icon={<Crown size={12} />}        label="Pro"          value={data.users.byPlan.pro || 0}     hint={`${data.users.byPlan.free || 0} free`} />
-            <SubStat icon={<ShieldCheck size={12} />}  label="Admins"       value={data.users.byRole.Adm || 0}     hint={`${data.users.byRole.Creator || 0} creators`} />
+            <SubStat icon={<CheckCircle2 size={12} />} label="Verified"     value={data.users.verified}                  hint={`${data.users.unverified} unverified`} />
+            <SubStat icon={<TrendingUp size={12} />}   label="New / month"  value={data.users.newThisMonth}              hint={`${data.users.newLastMonth} last`} />
+            <SubStat icon={<Crown size={12} />}        label="Paid"         value={(data.users.byPlan.starter || 0) + (data.users.byPlan.pro || 0) + (data.users.byPlan.pro_plus || 0)} hint={`${data.users.byPlan.free || 0} free`} />
+            <SubStat icon={<ShieldCheck size={12} />}  label="Admins"       value={data.users.byRole.Adm || 0}           hint={`${data.users.byRole.Creator || 0} creators`} />
           </SubGrid>
         </GroupPanel>
 
@@ -265,6 +271,9 @@ export default function AdmDashboard() {
           </SubGrid>
         </GroupPanel>
       </div>
+
+      {/* ===== Email validity panel ===== */}
+      <EmailValiditySection data={data} />
 
       {/* ===== AI usage panel ===== */}
       <AiUsageSection data={data} />
@@ -328,8 +337,10 @@ export default function AdmDashboard() {
             <Donut
               title="Plans"
               segments={[
-                { label: "Free", value: data.users.byPlan.free || 0, color: "#6f6aa1" },
-                { label: "Pro",  value: data.users.byPlan.pro  || 0, color: "#f59e0b" },
+                { label: "Free",    value: data.users.byPlan.free     || 0, color: "#cbd5e1" },
+                { label: "Starter", value: data.users.byPlan.starter  || 0, color: "#a78bfa" },
+                { label: "Pro",     value: data.users.byPlan.pro      || 0, color: "#f59e0b" },
+                { label: "Pro+",    value: data.users.byPlan.pro_plus || 0, color: "#2f2b54" },
               ]}
             />
             <Donut
@@ -1044,6 +1055,83 @@ function RecentListCard({
         </ul>
       )}
     </section>
+  )
+}
+
+// ===== Email validity section =====
+// Lê data.messages.{deliveredLifetime,bouncedLifetime,openedLifetime} +
+// totalOutbound. Calcula taxas com guard de divisão por zero.
+function EmailValiditySection({ data }: { data: AdminOverview }) {
+  const m = data.messages
+  const total = m.totalOutbound || 0
+  const delivered = m.deliveredLifetime ?? 0
+  const bounced   = m.bouncedLifetime   ?? 0
+  const opened    = m.openedLifetime    ?? 0
+  const replied   = data.conversations.byStatus?.replied ?? 0
+  const pct = (n: number) => total > 0 ? Math.round((n / total) * 100) : 0
+
+  const deliveryRate = pct(delivered)
+  const bounceRate   = pct(bounced)
+  const openRate     = pct(opened)
+  const replyRate    = data.conversations.replyRate ?? 0
+  const bounceTone = bounceRate > 5 ? "danger" : bounceRate > 2 ? "warn" : undefined
+
+  return (
+    <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
+      <div className="flex items-baseline justify-between mb-4">
+        <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+          <MailCheck size={14} /> Email validity
+        </h2>
+        <span className="text-[11px] text-[#98a2b3]">Lifetime · derived from provider webhook events</span>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <ValidityTile icon={<Send size={12} />}        label="Outbound (lifetime)" value={total}     hint={null} />
+        <ValidityTile icon={<MailCheck size={12} />}   label={`Delivered (${deliveryRate}%)`} value={delivered} hint="provider confirmed" tone="ok" />
+        <ValidityTile icon={<AlertTriangle size={12} />} label={`Bounced (${bounceRate}%)`}    value={bounced}   hint={bounceRate > 5 ? "above 5% threshold" : "healthy"} tone={bounceTone} />
+        <ValidityTile icon={<Eye size={12} />}         label={`Opened (${openRate}%)`}        value={opened}    hint="open pixel hits" />
+        <ValidityTile icon={<InboxIcon size={12} />}   label={`Replied (${replyRate}%)`}      value={replied}   hint="convs with reply" />
+      </div>
+
+      {/* Alert global se bounce rate global > 5% — reputação de sender */}
+      {total >= 100 && bounceRate > 5 && (
+        <div className="mt-4 flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700">
+          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+          <span>
+            <strong>Platform-wide bounce rate is {bounceRate}%.</strong> Above 5% hurts sender reputation
+            across the whole MAIL_FROM_DOMAIN. Audit top bounce contributors in the Users tab
+            (sort by bounced).
+          </span>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function ValidityTile({
+  icon, label, value, hint, tone,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: number
+  hint?: string | null
+  tone?: "ok" | "warn" | "danger"
+}) {
+  const colorCls = tone === "danger"
+    ? "text-red-600"
+    : tone === "warn"
+      ? "text-amber-700"
+      : tone === "ok"
+        ? "text-emerald-700"
+        : "text-[#2f2b54]"
+  return (
+    <div className="rounded-xl border border-[#e6e8ec] p-3 flex flex-col gap-1">
+      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">
+        {icon} {label}
+      </div>
+      <div className={`text-xl font-bold tabular-nums ${colorCls}`}>{value.toLocaleString()}</div>
+      {hint && <div className="text-[10px] text-[#98a2b3]">{hint}</div>}
+    </div>
   )
 }
 

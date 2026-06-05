@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Users, Mail, MoreHorizontal, Sparkles, Megaphone } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MoreHorizontal, Megaphone } from "lucide-react"
 import Portal from "../Portal"
 import IconButton from "../IconButton"
 import { useSession } from "../../lib/authClient"
@@ -75,23 +75,9 @@ export default function Menu() {
     icon: <TagsIcon {...ICON_PROPS} />,
   }
 
-  const pageAdmUsers = {
-    key: "admUsers",
-    path: "/adm/users",
-    icon: <Users {...ICON_PROPS} />,
-  }
-
-  const pageAdmEmails = {
-    key: "admEmails",
-    path: "/adm/emails",
-    icon: <Mail {...ICON_PROPS} />,
-  }
-
-  const pageAdmAiLogs = {
-    key: "admAiLogs",
-    path: "/adm/ai-logs",
-    icon: <Sparkles {...ICON_PROPS} />,
-  }
+  // Users, Email logs, AI logs movidos pra botões DENTRO do Admin Overview.
+  // Mantidos como rotas (/adm/users, /adm/emails, /adm/ai-logs) — só não
+  // aparecem mais na navegação primária.
 
   // 🔒 Página de busca de e-mails (desativada)
   // const pageAdmSearchEmail = {
@@ -134,7 +120,9 @@ export default function Menu() {
               {role === "Adm" && (
                 <>
                   <div className="h-[1px] bg-white/20 w-3/4 self-center my-3" />
-                  {[pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmAiLogs, pageAdmManageBrands].map(page => (
+                  {/* Sidebar mostra só Dashboard + Manage Brands. Users / Email logs /
+                      AI logs movidos pra botões DENTRO do Admin Overview (menos clutter). */}
+                  {[pageAdmDashboard, pageAdmManageBrands].map(page => (
                     <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
                       <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
                       <div
@@ -217,12 +205,12 @@ export default function Menu() {
       },
     ]
     const [moreOpen, setMoreOpen] = useState(false)
-    const admPages = [pageAdmDashboard, pageAdmUsers, pageAdmEmails, pageAdmAiLogs, pageAdmManageBrands]
+    // Mobile mais-menu replica a sidebar desktop: só Overview + Manage Brands.
+    // Users / Email logs / AI logs ficam acessíveis pelos botões DENTRO do
+    // Admin Overview (consistente entre desktop + mobile).
+    const admPages = [pageAdmDashboard, pageAdmManageBrands]
     const admLabels: Record<string, string> = {
       [pageAdmDashboard.key]:    "Overview",
-      [pageAdmUsers.key]:        "Users",
-      [pageAdmEmails.key]:       "Email logs",
-      [pageAdmAiLogs.key]:       "AI logs",
       [pageAdmManageBrands.key]: "Manage brands",
     }
 
