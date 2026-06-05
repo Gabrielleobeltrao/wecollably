@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { Mail, Repeat, Send, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles } from "lucide-react"
+import { Mail, Repeat, Send, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { authClient } from "../lib/authClient"
 import { fetchCurrentUser, listConversations, toPublicUrl, hasFollowups, type ConversationListItem, type PlanName } from "../lib/api"
@@ -57,6 +57,7 @@ type UserInfo = {
   id: string
   email?: string
   firstName?: string
+  username?: string  // local-part do email da plataforma: <username>@wecollably.com
   emailVerified?: boolean
   plan: PlanName
   totalEmailsSent: number
@@ -164,6 +165,7 @@ export default function Home() {
         id: u.id,
         email: u.email,
         firstName: u.firstName,
+        username: u.username,
         emailVerified: !!u.emailVerified,
         plan: ((u.plan as PlanName) || "free"),
         totalEmailsSent: u.totalEmailsSent ?? 0,
@@ -546,6 +548,10 @@ export default function Home() {
         </section>
       </div>
 
+      {/* ===== Platform email card — reforça que ESSE é o email que o creator
+            usa pra mandar e onde brand replies chegam ===== */}
+      {user && <PlatformEmailCard username={user.username} />}
+
       {/* ===== Stats strip (4 KPIs compactos) ===== */}
       {user && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -663,6 +669,82 @@ function StatTile({
         </div>
       )}
       {hint && <div className="text-[11px] text-[#98a2b3]">{hint}</div>}
+    </div>
+  )
+}
+
+// ===== Platform email card =====
+// Mostra <username>@wecollably.com bem visível na home — esse é o endereço que
+// o creator USA pra mandar (from) e onde brand replies chegam (inbox).
+// User legado sem username vê fallback com CTA pra reivindicar um.
+function PlatformEmailCard({ username }: { username?: string | null }) {
+  const [copied, setCopied] = useState(false)
+  // O domínio é fixo (MAIL_FROM_DOMAIN no backend). Hardcoded aqui pq é
+  // marketing-grade — se um dia mudar, atualiza nos 2 lugares.
+  const DOMAIN = "wecollably.com"
+  const platformEmail = username ? `${username}@${DOMAIN}` : null
+
+  async function copy() {
+    if (!platformEmail) return
+    try {
+      await navigator.clipboard.writeText(platformEmail)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch { /* clipboard pode falhar em http insecure / browser antigo */ }
+  }
+
+  if (!platformEmail) {
+    // Estado vazio: user legado / signup novo sem username escolhido ainda
+    return (
+      <div className="rounded-2xl border border-dashed border-[#cbd5e1] bg-[#fafbfc] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
+            <AtSign size={18} />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-[#2f2b54]">Pick your platform email</p>
+            <p className="text-xs text-[#64748b] mt-0.5">
+              Claim a username to get <span className="font-mono text-[#5e51a8]">@{DOMAIN}</span> — the address you'll send pitches from.
+            </p>
+          </div>
+        </div>
+        <Link
+          to="/profile-influencer"
+          className="self-start sm:self-auto whitespace-nowrap inline-flex items-center gap-1.5 rounded-full bg-[#5e51a8] hover:bg-[#4e4290] text-white text-xs font-bold px-4 h-[36px] transition"
+        >
+          Choose username <ArrowRight size={13} />
+        </Link>
+      </div>
+    )
+  }
+
+  return (
+    <div className="rounded-2xl border border-[#e9e3ff] bg-gradient-to-r from-[#f7f3ff] via-white to-[#fff1f8] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="flex items-start sm:items-center gap-3 min-w-0">
+        <div className="w-10 h-10 rounded-full bg-white border border-[#e9e3ff] text-[#5e51a8] flex items-center justify-center shrink-0 shadow-sm">
+          <AtSign size={18} />
+        </div>
+        <div className="min-w-0">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">
+            Your platform email
+          </p>
+          <p className="text-sm sm:text-base font-bold text-[#2f2b54] font-mono truncate">
+            {platformEmail}
+          </p>
+          <p className="text-[11px] text-[#64748b] mt-0.5">
+            You send from here · brand replies land in your <Link to="/inbox" className="font-bold text-[#5e51a8] hover:underline">inbox</Link>.
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={copy}
+        aria-label="Copy email"
+        className="self-start sm:self-auto whitespace-nowrap inline-flex items-center gap-1.5 rounded-full bg-white hover:bg-[#f7f3ff] border border-[#e9e3ff] text-[#5e51a8] text-xs font-bold px-4 h-[36px] transition"
+      >
+        {copied ? <Check size={13} /> : <Copy size={13} />}
+        {copied ? "Copied" : "Copy"}
+      </button>
     </div>
   )
 }
