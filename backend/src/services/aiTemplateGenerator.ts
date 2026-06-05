@@ -108,8 +108,15 @@ Output a JSON object with EXACTLY these keys:
 
 Body rules:
   - Use only <p>, <strong>, <em>, <br>, <ul>, <li> tags. No <html>/<head>/<body>.
-  - Use placeholders {{firstName}} (recipient) and {{companyName}} (the brand)
-    where natural. Do NOT use bracketed placeholders like [NAME].
+  - Use {{placeholder}} variables — runtime injection. Do NOT use bracketed
+    placeholders like [NAME]. Variable list is provided in the user message
+    under "Available variables". ONLY use the variables listed there — any
+    other placeholder you invent will render as empty text in the final email.
+    Always available: {{firstName}} (recipient) and {{companyName}} (the brand).
+  - Make personalization SPECIFIC. If {{instagramFollowers}} is available,
+    work it into a credibility line ("with my <strong>{{instagramFollowers}}</strong>
+    Instagram audience…"). Same for {{tiktokHandle}}, {{niche}}, {{bio}}, etc.
+    Don't dump every variable — pick 1–3 that strengthen the pitch.
   - Warm but professional tone. No clichés like "I hope this email finds you well".
   - Close with a clear soft ask (call/portfolio/products). Sign-off should be
     generic (e.g. "Thanks,") — the user adds their own name.
@@ -122,6 +129,48 @@ Body rules:
 
 Return ONLY the JSON object. No markdown fences. No commentary.`
 
+// Mapeia keys de variáveis pra descrições humanas — ajuda a IA a entender
+// quando faz sentido usar cada uma. Filtrado pelos availableVars antes de
+// enviar pra OpenAI (só lista as que o user TEM dados pra preencher).
+const VAR_DESCRIPTIONS: Record<string, string> = {
+  firstName:           "recipient first name",
+  companyName:         "brand company name",
+  // ===== Creator profile =====
+  niche:               "creator niche (e.g. skincare, fashion, food)",
+  contentStyle:        "creator content style description",
+  bio:                 "creator short bio",
+  languages:           "languages the creator speaks (comma-separated)",
+  // ===== Social =====
+  instagramHandle:     "Instagram @handle",
+  instagramFollowers:  "Instagram followers (formatted, e.g. 32k)",
+  instagramAvgViews:   "Instagram average views per post",
+  instagramEngagement: "Instagram engagement rate (e.g. 4.5%)",
+  instagramTopCountry: "Instagram top audience country",
+  instagramAgeRange:   "Instagram audience age range",
+  instagramGenderSplit:"Instagram audience gender split",
+  tiktokHandle:        "TikTok @handle",
+  tiktokFollowers:     "TikTok followers",
+  tiktokAvgViews:      "TikTok average views",
+  tiktokEngagement:    "TikTok engagement rate",
+  tiktokTopCountry:    "TikTok top audience country",
+  tiktokAgeRange:      "TikTok audience age range",
+  tiktokGenderSplit:   "TikTok audience gender split",
+  youtubeChannel:      "YouTube channel name (or @handle)",
+  youtubeSubscribers:  "YouTube subscriber count",
+  youtubeAvgViews:     "YouTube average views per video",
+  youtubeEngagement:   "YouTube engagement rate",
+  youtubeTopCountry:   "YouTube top audience country",
+  youtubeAgeRange:     "YouTube audience age range",
+  youtubeGenderSplit:  "YouTube audience gender split",
+  totalReach:          "aggregated reach across platforms (formatted)",
+  // ===== Addresses =====
+  address:             "primary shipping address (one-line, for inline mention)",
+  addressBlock:        "primary address (multi-line HTML, for 'Ship to:' block)",
+  addressCountry:      "primary address country",
+  addressLabel:        "primary address label (e.g. 'Brazil home')",
+  addresses:           "ALL shipping addresses with labels (HTML, for multi-country)",
+}
+
 export async function generateTemplate({
   prompt,
   type,
@@ -131,6 +180,7 @@ export async function generateTemplate({
   language,
   format,
   emoji,
+  availableVars,
   apiKey,
 }: {
   prompt: string
@@ -141,6 +191,9 @@ export async function generateTemplate({
   language?: TemplateLanguage
   format?:   TemplateFormat
   emoji?:    TemplateEmoji
+  /** Lista de variáveis {{...}} que o user TEM dados pra preencher.
+   *  IA só deve sugerir essas (e firstName/companyName que são sempre default). */
+  availableVars?: string[]
   apiKey: string
 }): Promise<GenerateResult> {
   // Monta o "briefing" com os campos estruturados + o prompt livre.
@@ -152,6 +205,23 @@ export async function generateTemplate({
   if (language) lines.push(`Language: write the WHOLE email in ${LANGUAGE_LABEL[language]}`)
   if (format)   lines.push(`Format: ${FORMAT_LABEL[format]}`)
   if (emoji)    lines.push(`Emoji policy: ${EMOJI_LABEL[emoji]}`)
+
+  // Variables list — só os que o user TEM populados.
+  // firstName + companyName sempre incluídos (default do outreach flow).
+  const baseVars = ["firstName", "companyName"]
+  const allowedVars = Array.from(new Set([
+    ...baseVars,
+    ...((availableVars || []).filter((v) => v in VAR_DESCRIPTIONS)),
+  ]))
+  if (allowedVars.length > 0) {
+    lines.push("")
+    lines.push("Available variables (USE ONLY THESE — any other {{name}} renders as empty text):")
+    for (const v of allowedVars) {
+      lines.push(`  - {{${v}}} = ${VAR_DESCRIPTIONS[v] || "(no description)"}`)
+    }
+  }
+
+  lines.push("")
   lines.push(`Context: ${prompt.trim()}`)
   const userMessage = lines.join("\n")
 

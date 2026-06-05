@@ -172,9 +172,21 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     const format   = FORMAT_VALUES.includes(body.format)     ? body.format   as TemplateFormat   : undefined
     const emoji    = EMOJI_VALUES.includes(body.emoji)       ? body.emoji    as TemplateEmoji    : undefined
 
+    // Quais variáveis o user tem dados pra preencher? Computa via buildSocialVars
+    // (mesmo helper que o outreach usa em runtime). Vars com string não-vazia
+    // estão "disponíveis" e podem ser sugeridas pra IA. Vars vazias NÃO devem
+    // aparecer no template — gerariam placeholders mortos no email final.
+    const { buildSocialVars } = await import("../lib/socialTemplateVars.js")
+    const allVars = buildSocialVars(user)
+    const availableVars: string[] = []
+    for (const [k, v] of Object.entries(allVars)) {
+      if (v && String(v).trim()) availableVars.push(k)
+    }
+
     const { template: generated, usage, raw } = await generateTemplate({
       prompt: rawPrompt, type,
       tone, length, goal, language, format, emoji,
+      availableVars,
       apiKey,
     })
 
