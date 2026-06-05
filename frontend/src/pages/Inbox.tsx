@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone } from "lucide-react"
+import Portal from "../components/Portal"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import {
   listConversations,
@@ -38,6 +39,13 @@ const BUCKET_LABEL: Record<Bucket, string> = {
   cold:      "No activity",
 }
 const LS_COLLAPSED_BUCKETS = "wecollably.inbox.collapsedBuckets"
+const LS_DENSITY           = "wecollably.inbox.density"   // "compact" | "cozy"
+const LS_SORT_BY           = "wecollably.inbox.sortBy"
+
+type Density   = "compact" | "cozy"
+type DateRange = "all" | "7d" | "30d" | "90d"
+type SortBy    = "newest" | "oldest" | "unread" | "most_replies"
+type QuickFilter = "unread" | "has_attachments" | "cold"  // "cold" = sem mensagem em 14+ dias
 function bucketFor(it: ConversationListItem): Bucket {
   if (it.lastDirection === "inbound") return "replied"
   if (it.nextFollowupAt) return "followup"
@@ -159,6 +167,59 @@ function StatusChip({
       {icon}
       {text}
     </span>
+  )
+}
+
+// Versão compacta — uma linha por conv. Avatar pequeno + brand + preview + tempo.
+// Status chip simbólico (ponto colorido por bucket) pra não poluir.
+function CompactRow({
+  it, active, onClick, bucket, fromCampaign,
+}: {
+  it: ConversationListItem
+  active: boolean
+  onClick: () => void
+  bucket: Bucket
+  fromCampaign?: boolean
+}) {
+  const unread = (it.unreadCount || 0) > 0
+  const dotColor = bucket === "replied" ? "bg-[#bf2d99]"
+    : bucket === "opened"   ? "bg-emerald-500"
+    : bucket === "followup" ? "bg-amber-500"
+    : bucket === "awaiting" ? "bg-[#5e51a8]"
+    : "bg-[#cbd5e1]"
+  return (
+    <button
+      onClick={onClick}
+      className={`w-full text-left flex items-center gap-2 px-3 py-2 border-b border-[#f0f2f6] hover:bg-[#f0f2f6] transition ${
+        active ? "bg-[#f0f2f6]" : ""
+      }`}
+    >
+      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} aria-hidden />
+      <div className={`w-6 h-6 rounded-full shrink-0 overflow-hidden ${
+        it.brandImageUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(it.brandName)} flex items-center justify-center`
+      }`}>
+        {it.brandImageUrl ? (
+          <img src={toPublicUrl(it.brandImageUrl)} alt={it.brandName} className="w-full h-full object-cover" />
+        ) : (
+          <span className="text-white text-[10px] font-bold">{initialOf(it.brandName)}</span>
+        )}
+      </div>
+      <span className={`text-xs truncate w-[100px] shrink-0 ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
+        {it.brandName}
+      </span>
+      <span className="text-[11px] text-[#64748b] truncate flex-1 min-w-0">
+        {it.lastDirection === "outbound" ? "You: " : ""}{it.lastPreview || it.subject || ""}
+      </span>
+      {fromCampaign && <Megaphone size={10} className="text-[#5e51a8] shrink-0" />}
+      {unread && (
+        <span className="text-[9px] font-bold bg-[#2f2b54] text-white rounded-full min-w-4 h-4 px-1 inline-flex items-center justify-center tabular-nums shrink-0">
+          {it.unreadCount}
+        </span>
+      )}
+      <span className="text-[10px] text-[#98a2b3] tabular-nums shrink-0 w-10 text-right">
+        {formatRelative(it.lastMessageAt)}
+      </span>
+    </button>
   )
 }
 
@@ -298,6 +359,26 @@ export default function Inbox() {
   const [listErr, setListErr] = useState<string | null>(null)
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState<FilterKey>("awaiting_you")
+  const [dateRange, setDateRange] = useState<DateRange>("all")
+  const [sortBy, setSortBy] = useState<SortBy>(() => {
+    try { return (localStorage.getItem(LS_SORT_BY) as SortBy) || "newest" } catch { return "newest" }
+  })
+  const [quickFilters, setQuickFilters] = useState<Set<QuickFilter>>(new Set())
+  const [density, setDensity] = useState<Density>(() => {
+    try { return (localStorage.getItem(LS_DENSITY) as Density) || "cozy" } catch { return "cozy" }
+  })
+  useEffect(() => { try { localStorage.setItem(LS_DENSITY, density) } catch {} }, [density])
+  useEffect(() => { try { localStorage.setItem(LS_SORT_BY, sortBy) } catch {} }, [sortBy])
+  // Refs pra atalhos de teclado: focus search com Cmd+K
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  function toggleQuickFilter(q: QuickFilter) {
+    setQuickFilters((prev) => {
+      const next = new Set(prev)
+      if (next.has(q)) next.delete(q)
+      else next.add(q)
+      return next
+    })
+  }
 
   // Pré-seleciona a conversa via ?conv=... (vindo da home)
   const [activeId, setActiveId] = useState<string | null>(initialConv)
@@ -498,21 +579,64 @@ export default function Inbox() {
   }, [messages.length])
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return items.filter(it => {
-      if (q) {
+    // Parse search: suporta `from:email.com nike` (filtra POR EMAIL + texto livre).
+    // Mantém compat com query plana — só ativa o split se detectar "from:".
+    let fromQ = ""
+    let textQ = query.trim().toLowerCase()
+    const m = textQ.match(/(?:^|\s)from:(\S+)/i)
+    if (m) {
+      fromQ = m[1].toLowerCase()
+      textQ = textQ.replace(/(?:^|\s)from:\S+/gi, "").trim()
+    }
+
+    // Date range cutoff
+    const cutoff = (() => {
+      if (dateRange === "all") return null
+      const days = { "7d": 7, "30d": 30, "90d": 90 }[dateRange]
+      return Date.now() - days * 86_400_000
+    })()
+    const COLD_MS = 14 * 86_400_000
+
+    const list = items.filter(it => {
+      // Search livre — name/subject/preview
+      if (textQ) {
         const hay = `${it.brandName} ${it.subject} ${it.lastPreview}`.toLowerCase()
-        if (!hay.includes(q)) return false
+        if (!hay.includes(textQ)) return false
       }
-      // "Sent" = qualquer conv onde a última mensagem foi sua.
-      // "Follow-up" = só convs onde já FOI enviado pelo menos 1 follow-up (followupIndex > 0).
-      if (filter === "awaiting_you")   return it.lastDirection === "inbound"
-      if (filter === "awaiting_brand") return it.lastDirection === "outbound"
-      if (filter === "followup")       return (it.followupIndex || 0) > 0
-      if (filter === "campaign")       return isFromCampaign(it)
+      // from: filtra por email do contato
+      if (fromQ && !(it.brandEmail || "").toLowerCase().includes(fromQ)) return false
+      // Date range
+      if (cutoff !== null && +new Date(it.lastMessageAt) < cutoff) return false
+      // Primary filter pill
+      if (filter === "awaiting_you"   && it.lastDirection !== "inbound") return false
+      if (filter === "awaiting_brand" && it.lastDirection !== "outbound") return false
+      if (filter === "followup"       && (it.followupIndex || 0) <= 0) return false
+      if (filter === "campaign"       && !isFromCampaign(it)) return false
+      // Quick filters (AND entre eles)
+      if (quickFilters.has("unread") && (it.unreadCount || 0) === 0) return false
+      if (quickFilters.has("has_attachments") && !(it as any).hasAttachments) return false
+      if (quickFilters.has("cold")) {
+        const age = Date.now() - +new Date(it.lastMessageAt)
+        if (age < COLD_MS || it.lastDirection === "inbound") return false
+      }
       return true
     })
-  }, [items, query, filter, campaignConvIds, campaignTargets])
+
+    // Sort
+    if (sortBy === "newest") {
+      list.sort((a, b) => +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt))
+    } else if (sortBy === "oldest") {
+      list.sort((a, b) => +new Date(a.lastMessageAt) - +new Date(b.lastMessageAt))
+    } else if (sortBy === "unread") {
+      list.sort((a, b) => {
+        if ((b.unreadCount || 0) !== (a.unreadCount || 0)) return (b.unreadCount || 0) - (a.unreadCount || 0)
+        return +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt)
+      })
+    } else if (sortBy === "most_replies") {
+      list.sort((a, b) => (b.followupIndex || 0) - (a.followupIndex || 0))
+    }
+    return list
+  }, [items, query, filter, dateRange, sortBy, quickFilters, campaignConvIds, campaignTargets])
 
   const grouped = useMemo(() => {
     const buckets: Record<Bucket, ConversationListItem[]> = { replied: [], opened: [], awaiting: [], followup: [], cold: [] }
@@ -532,6 +656,70 @@ export default function Inbox() {
     () => items.reduce((acc, it) => acc + (it.unreadCount || 0), 0),
     [items],
   )
+
+  // Convs com atividade nos últimos 7 dias — pro header "Z this week"
+  const weekCount = useMemo(() => {
+    const cutoff = Date.now() - 7 * 86_400_000
+    return items.filter((it) => +new Date(it.lastMessageAt) >= cutoff).length
+  }, [items])
+
+  // ===== Refresh manual (puxa nova lista do backend) =====
+  const [refreshing, setRefreshing] = useState(false)
+  // ===== Confirm modal "Empty trash" =====
+  const [emptyTrashOpen, setEmptyTrashOpen] = useState(false)
+  const [emptyingTrash, setEmptyingTrash] = useState(false)
+  async function confirmEmptyTrash() {
+    if (emptyingTrash) return
+    setEmptyingTrash(true)
+    try {
+      for (const it of items) {
+        await deleteConversationForever(it.id).catch(() => {})
+      }
+      setItems([])
+      setActiveId(null)
+    } finally {
+      setEmptyingTrash(false)
+      setEmptyTrashOpen(false)
+    }
+  }
+  async function refreshList() {
+    if (refreshing) return
+    setRefreshing(true)
+    try {
+      const data = await listConversations({
+        status: tab === "archived" ? "archived" : undefined,
+        trash:  tab === "trash",
+        limit: 100,
+      })
+      setItems(data.items)
+    } catch { /* silencioso — UI já mostra erro no fetch principal */ }
+    finally { setRefreshing(false) }
+  }
+
+  // ===== Keyboard shortcuts: Cmd+K → focus search, J/K (↓/↑) → navega =====
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      // Cmd/Ctrl + K → focus search (override do browser que abriria search)
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+        return
+      }
+      // J/K navigation — só fora de inputs
+      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase()
+      if (tag === "input" || tag === "textarea" || (e.target as HTMLElement)?.isContentEditable) return
+      if (e.key !== "j" && e.key !== "k" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return
+      e.preventDefault()
+      const idx = filtered.findIndex((it) => it.id === activeId)
+      const dir = (e.key === "j" || e.key === "ArrowDown") ? 1 : -1
+      const nextIdx = Math.max(0, Math.min(filtered.length - 1, (idx === -1 ? 0 : idx + dir)))
+      const next = filtered[nextIdx]
+      if (next) setActiveId(next.id)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [filtered, activeId, tab])
 
   async function handleSend() {
     if (!activeId || sending) return
@@ -682,20 +870,242 @@ export default function Inbox() {
   }
 
   return (
-    <main className="flex w-full h-full overflow-hidden px-4 lg:pl-10 lg:pr-0 pt-4 lg:pt-10">
-      {/* LIST — mobile: visível só quando não tem activeId; desktop: sempre visível */}
-      <section className={`${activeId ? "hidden md:flex" : "flex"} flex-col w-full md:w-[360px] md:border-r border-[#e6e8ec] h-full`}>
-        <div className="flex items-center justify-between md:pr-5 pb-3 md:pb-4 border-b border-[#e6e8ec]">
-          <h1 className="text-lg font-bold text-[#2f2b54]">Inbox</h1>
-          {totalUnread > 0 && (
-            <span className="text-xs font-bold bg-[#2f2b54] text-white rounded-full px-2 py-0.5 tabular-nums">
-              {totalUnread}
+    <main className="flex flex-col w-full h-full overflow-hidden">
+      {/* ===== HEADER full-width =====
+            Row 1: title + stats | tabs | density/refresh
+            Row 2: search + date/sort dropdowns + match counter
+            Row 3 (tab Active): primary filter pills | quick filter pills */}
+      <div className="px-4 lg:px-10 pt-6 lg:pt-10 pb-3 border-b border-[#e6e8ec]">
+        {/* Row 1: título+stats (esquerda) + tabs (centro) + date+sort+match (direita) */}
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="shrink-0">
+            <div className="flex items-center gap-2">
+              <InboxIcon size={18} className="text-[#5e51a8]" />
+              <span className="text-sm font-bold text-[#2f2b54]">Inbox</span>
+              {totalUnread > 0 && (
+                <span className="text-[10px] font-bold bg-[#bf2d99] text-white rounded-full px-1.5 py-0.5 tabular-nums">
+                  {totalUnread}
+                </span>
+              )}
+            </div>
+            <p className="hidden sm:block text-[10px] text-[#64748b] mt-0.5">
+              <span className={totalUnread > 0 ? "font-bold text-[#bf2d99]" : ""}>
+                {totalUnread} unread
+              </span>
+              <span className="text-[#cbd5e1]"> · </span>
+              <span><strong className="text-[#2f2b54]">{items.length}</strong> total</span>
+              <span className="text-[#cbd5e1]"> · </span>
+              <span><strong className="text-[#2f2b54]">{weekCount}</strong> this week</span>
+            </p>
+          </div>
+
+          {/* Tabs centralizadas */}
+          <div className="flex-1 flex justify-center">
+            <div className="flex items-center gap-1 rounded-full bg-[#f0f2f6] p-1">
+              {(["open", "archived", "trash"] as const).map(t => (
+                <button
+                  key={t}
+                  onClick={() => { setTab(t); setActiveId(null) }}
+                  className={`px-3 h-7 rounded-full text-[11px] font-bold transition ${
+                    tab === t
+                      ? "bg-white text-[#2f2b54] shadow-sm"
+                      : "text-[#64748b] hover:text-[#2f2b54]"
+                  }`}
+                >
+                  {t === "open" ? "Active" : t === "archived" ? "Archived" : "Trash"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Date + Sort + match counter (direita). Em tabs Archived/Trash
+              os controles ficam INVISÍVEIS mas reservam o espaço — assim o
+              layout do header não pula quando troca de tab. */}
+          <div
+            className={`flex items-center gap-2 shrink-0 ${tab !== "open" ? "invisible" : ""}`}
+            aria-hidden={tab !== "open"}
+          >
+            <select
+              value={dateRange}
+              onChange={(e) => setDateRange(e.target.value as DateRange)}
+              disabled={tab !== "open"}
+              className="h-8 pl-2.5 pr-7 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] text-[10px] font-bold text-[#64748b] focus:outline-none cursor-pointer appearance-none bg-no-repeat"
+              style={{ backgroundImage: "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='3'><path d='m6 9 6 6 6-6'/></svg>\")", backgroundPosition: "right 8px center" }}
+            >
+              <option value="all">All time</option>
+              <option value="7d">Last 7d</option>
+              <option value="30d">Last 30d</option>
+              <option value="90d">Last 90d</option>
+            </select>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortBy)}
+              disabled={tab !== "open"}
+              className="h-8 pl-2.5 pr-7 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] text-[10px] font-bold text-[#64748b] focus:outline-none cursor-pointer appearance-none bg-no-repeat"
+              style={{ backgroundImage: "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='3'><path d='m6 9 6 6 6-6'/></svg>\")", backgroundPosition: "right 8px center" }}
+            >
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="unread">Unread first</option>
+              <option value="most_replies">Most replies</option>
+            </select>
+            <span className="text-[10px] text-[#98a2b3] tabular-nums">
+              {filtered.length} match{filtered.length === 1 ? "" : "es"}
             </span>
-          )}
+          </div>
         </div>
 
-        {/* Tabs */}
-        <div className="flex border-b border-[#e6e8ec]">
+        {/* Row 2: search (cresce até a direita) + density/refresh no canto direito */}
+        <div className="mt-3 flex items-center gap-2">
+          <div className="relative flex-1">
+            <SearchIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
+            <input
+              ref={searchInputRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder='Search… (e.g. "nike" or "from:brand.com")'
+              className="w-full h-9 pl-8 pr-16 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] text-xs text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:bg-white focus:border-[#2f2b54]/40"
+            />
+            <span className="absolute right-9 top-1/2 -translate-y-1/2 text-[9px] font-mono text-[#cbd5e1] pointer-events-none">
+              ⌘K
+            </span>
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#98a2b3] hover:text-[#2f2b54]"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setDensity(d => d === "cozy" ? "compact" : "cozy")}
+              title={`Switch to ${density === "cozy" ? "compact" : "cozy"} view`}
+              aria-label="Toggle density"
+              className="w-9 h-9 rounded-full text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54] flex items-center justify-center transition"
+            >
+              {density === "cozy" ? <Rows4 size={15} /> : <Rows3 size={15} />}
+            </button>
+            <button
+              type="button"
+              onClick={refreshList}
+              disabled={refreshing}
+              title="Refresh inbox"
+              aria-label="Refresh"
+              className="w-9 h-9 rounded-full text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54] flex items-center justify-center transition disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
+            </button>
+          </div>
+        </div>
+
+        {/* Row 3: contextual por tab.
+            Active   = filter pills primários + quick filters
+            Archived = count + nota explicativa
+            Trash    = count + nota auto-purge + botão Empty trash */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 min-h-[28px]">
+          {tab === "open" && (
+            <>
+              {([
+                { k: "awaiting_you",   label: "Received" },
+                { k: "awaiting_brand", label: "Sent" },
+                { k: "followup",       label: "Follow-up" },
+                { k: "campaign",       label: "Campaign" },
+              ] as Array<{ k: FilterKey; label: string }>).map(({ k, label }) => (
+                <button
+                  key={k}
+                  onClick={() => setFilter(k)}
+                  className={`text-[11px] font-bold px-2.5 h-7 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 transition ${
+                    filter === k
+                      ? "bg-[#2f2b54] text-white"
+                      : "text-[#64748b] hover:bg-[#f0f2f6]"
+                  }`}
+                >
+                  {label}
+                  <span className={`text-[10px] tabular-nums ${filter === k ? "text-white/70" : "text-[#98a2b3]"}`}>
+                    {filterCounts[k]}
+                  </span>
+                </button>
+              ))}
+              <span className="w-px h-5 bg-[#e6e8ec] mx-2" aria-hidden />
+              <FilterIcon size={11} className="text-[#cbd5e1] shrink-0" />
+              {([
+                { k: "unread",          label: "Unread" },
+                { k: "has_attachments", label: "Attachments" },
+                { k: "cold",            label: "Cold (14d+)" },
+              ] as Array<{ k: QuickFilter; label: string }>).map(({ k, label }) => {
+                const on = quickFilters.has(k)
+                return (
+                  <button
+                    key={k}
+                    onClick={() => toggleQuickFilter(k)}
+                    className={`text-[10px] font-bold px-2 h-6 rounded-full whitespace-nowrap inline-flex items-center gap-1 transition border ${
+                      on
+                        ? "bg-[#f7f3ff] border-[#5e51a8] text-[#5e51a8]"
+                        : "bg-white border-[#e6e8ec] text-[#98a2b3] hover:border-[#5e51a8]/40 hover:text-[#64748b]"
+                    }`}
+                  >
+                    {on && <span className="text-[8px]">●</span>}
+                    {label}
+                  </button>
+                )
+              })}
+              {quickFilters.size > 0 && (
+                <button
+                  onClick={() => setQuickFilters(new Set())}
+                  className="text-[10px] text-[#98a2b3] hover:text-[#bf2d99] ml-auto"
+                >
+                  Clear
+                </button>
+              )}
+            </>
+          )}
+
+          {tab === "archived" && (
+            <div className="w-full flex items-center gap-2 text-[11px] text-[#64748b]">
+              <Archive size={12} className="text-[#98a2b3] shrink-0" />
+              <span>
+                <strong className="text-[#2f2b54] tabular-nums">{items.length}</strong> archived
+                <span className="text-[#cbd5e1]"> · </span>
+                These don't count toward your active inbox. Open one to <strong className="text-[#5e51a8]">Unarchive</strong>.
+              </span>
+            </div>
+          )}
+
+          {tab === "trash" && (
+            <div className="w-full flex items-center justify-between gap-3 text-[11px] text-[#64748b]">
+              <div className="inline-flex items-center gap-2 min-w-0">
+                <Trash2 size={12} className="text-[#98a2b3] shrink-0" />
+                <span className="truncate">
+                  <strong className="text-[#2f2b54] tabular-nums">{items.length}</strong> in trash
+                  <span className="text-[#cbd5e1]"> · </span>
+                  Auto-deleted after <strong className="text-[#2f2b54]">15 days</strong>. Open one to restore or delete now.
+                </span>
+              </div>
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setEmptyTrashOpen(true)}
+                  className="text-[10px] font-bold text-red-600 hover:text-red-700 inline-flex items-center gap-1 shrink-0"
+                >
+                  <Trash2 size={11} /> Empty trash
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ===== Body: 2 colunas (list + thread) ===== */}
+      <div className="flex flex-1 overflow-hidden px-4 lg:pl-10 lg:pr-0">
+      {/* LIST — mobile: visível só quando não tem activeId; desktop: sempre visível */}
+      <section className={`${activeId ? "hidden md:flex" : "flex"} flex-col w-full md:w-[360px] md:border-r border-[#e6e8ec] h-full`}>
+        {/* Tabs (mobile only — desktop tem pílulas no header full-width) */}
+        <div className="md:hidden flex border-b border-[#e6e8ec]">
           {(["open", "archived", "trash"] as const).map(t => (
             <button
               key={t}
@@ -711,45 +1121,8 @@ export default function Inbox() {
           ))}
         </div>
 
-        {/* Search */}
-        <div className="px-3 pt-3">
-          <div className="relative">
-            <SearchIcon size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search brand or text…"
-              className="w-full h-9 pl-8 pr-3 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] text-xs text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:bg-white focus:border-[#2f2b54]/40"
-            />
-          </div>
-        </div>
-
-        {/* Filter pills (only on Active tab) */}
-        {tab === "open" && (
-          <div className="flex items-center gap-1 px-3 py-2 overflow-x-auto">
-            {([
-              { k: "awaiting_you",   label: "Received" },
-              { k: "awaiting_brand", label: "Sent" },
-              { k: "followup",       label: "Follow-up" },
-              { k: "campaign",       label: "Campaign" },
-            ] as Array<{ k: FilterKey; label: string }>).map(({ k, label }) => (
-              <button
-                key={k}
-                onClick={() => setFilter(k)}
-                className={`text-[11px] font-bold px-2.5 h-7 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 transition ${
-                  filter === k
-                    ? "bg-[#2f2b54] text-white"
-                    : "text-[#64748b] hover:bg-[#f0f2f6]"
-                }`}
-              >
-                {label}
-                <span className={`text-[10px] tabular-nums ${filter === k ? "text-white/70" : "text-[#98a2b3]"}`}>
-                  {filterCounts[k]}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+        {/* Search/filters/quick-filters/sort movidos pro header full-width.
+            A coluna de lista agora só renderiza a lista mesmo. */}
 
         <div className="flex-1 overflow-y-auto">
           {loadingList && <p className="text-sm text-[#64748b] p-4">Loading…</p>}
@@ -804,15 +1177,18 @@ export default function Inbox() {
                       </button>
                     )}
                   </div>
-                  {!collapsed && list.map(it =>
-                    <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} />,
+                  {!collapsed && list.map(it => density === "compact"
+                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} />
+                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} />,
                   )}
                 </div>
               )
             })
           ) : (
             // Archived: lista simples sem buckets
-            filtered.map(it => <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} />)
+            filtered.map(it => density === "compact"
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} />)
           )}
         </div>
       </section>
@@ -1121,6 +1497,70 @@ export default function Inbox() {
           </>
         )}
       </section>
+      </div>
+
+      {/* ===== Empty Trash confirm modal ===== */}
+      {emptyTrashOpen && (
+        <Portal>
+          <div
+            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => !emptyingTrash && setEmptyTrashOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-white shadow-2xl overflow-hidden"
+              role="dialog"
+              aria-modal="true"
+            >
+              {/* Header com ícone destacado */}
+              <div className="p-6 flex items-start gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                  <Trash2 size={20} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h2 className="text-base font-bold text-[#2f2b54]">Empty trash?</h2>
+                  <p className="text-sm text-[#64748b] mt-1">
+                    <strong className="text-[#2f2b54] tabular-nums">{items.length}</strong>{" "}
+                    conversation{items.length === 1 ? "" : "s"} will be{" "}
+                    <strong className="text-red-600">deleted forever</strong>.
+                    This action can't be undone.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEmptyTrashOpen(false)}
+                  disabled={emptyingTrash}
+                  aria-label="Close"
+                  className="text-[#98a2b3] hover:text-[#2f2b54] shrink-0 disabled:opacity-40"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Footer com actions */}
+              <div className="px-6 py-4 bg-[#fafbfc] border-t border-[#f0f2f6] flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEmptyTrashOpen(false)}
+                  disabled={emptyingTrash}
+                  className="h-10 px-4 rounded-full text-sm font-bold text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmEmptyTrash}
+                  disabled={emptyingTrash}
+                  className="h-10 px-5 rounded-full bg-red-600 hover:bg-red-700 text-white text-sm font-bold inline-flex items-center gap-2 shadow-sm shadow-red-500/30 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Trash2 size={14} />
+                  {emptyingTrash ? "Emptying…" : "Empty trash"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      )}
     </main>
   )
 }
