@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom"
 import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, Send, Inbox as InboxIcon,
   Filter as FilterIcon, RefreshCw, ArrowDownLeft, ArrowUpRight, AlertCircle, Eye, Calendar,
-  User as UserIcon, Building2,
+  User as UserIcon, Building2, Megaphone,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
@@ -246,6 +246,7 @@ export default function AdmEmails() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold text-[#2f2b54] truncate">{m.subject || "(no subject)"}</span>
                       <StatusBadge status={m.status} />
+                      <KindBadge isFollowup={m.isFollowup} followupIndex={m.followupIndex} direction={m.direction} />
                       {m.openCount > 0 && (
                         <span className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-blue-50 text-blue-600 inline-flex items-center gap-1">
                           <Eye size={10} /> {m.openCount}
@@ -258,6 +259,9 @@ export default function AdmEmails() {
                         ? <>To <b>{m.toAddress}</b>{m.brand?.name && <> · <span className="text-[#2f2b54] font-semibold">{m.brand.name}</span></>}</>
                         : <>From <b>{m.fromAddress}</b>{m.brand?.name && <> · <span className="text-[#2f2b54] font-semibold">{m.brand.name}</span></>}</>
                       }
+                      {m.campaign && (
+                        <> · <span className="inline-flex items-center gap-1 text-[#5e51a8] font-semibold"><Megaphone size={10} />{m.campaign.name}</span></>
+                      )}
                     </div>
                     {m.user && (
                       <div className="text-[11px] text-[#98a2b3] truncate mt-0.5">
@@ -501,6 +505,7 @@ export default function AdmEmails() {
                     <MetaRow label="From" value={`${detail.fromName ? detail.fromName + " " : ""}<${detail.fromAddress}>`} />
                     <MetaRow label="To"   value={detail.toAddress} />
                     <MetaRow label="Status" value={<StatusBadge status={detail.status} />} />
+                    <MetaRow label="Kind" value={<KindBadge isFollowup={detail.isFollowup} followupIndex={detail.followupIndex} direction={detail.direction} />} />
                     <MetaRow label="Provider" value={detail.provider ? <span className="capitalize">{detail.provider}</span> : "—"} />
                     {detail.brand && (
                       <MetaRow
@@ -512,6 +517,20 @@ export default function AdmEmails() {
                             )}
                             {detail.brand.name}
                           </span>
+                        }
+                      />
+                    )}
+                    {detail.campaign && (
+                      <MetaRow
+                        label="Campaign"
+                        value={
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/campaigns/${detail.campaign!.id}`)}
+                            className="inline-flex items-center gap-1.5 text-[#5e51a8] hover:underline"
+                          >
+                            <Megaphone size={12} /> {detail.campaign.name}
+                          </button>
                         }
                       />
                     )}
@@ -627,6 +646,25 @@ export default function AdmEmails() {
 }
 
 // ====== Sub-components ======
+
+function KindBadge({
+  isFollowup, followupIndex, direction,
+}: {
+  isFollowup: boolean
+  followupIndex: number | null
+  direction: "outbound" | "inbound"
+}) {
+  if (direction === "inbound") {
+    return <span className="text-[9px] font-bold rounded px-1.5 py-0.5 uppercase bg-emerald-50 text-emerald-700">Reply</span>
+  }
+  if (!isFollowup) {
+    return <span className="text-[9px] font-bold rounded px-1.5 py-0.5 uppercase bg-[#eaeaf6] text-[#5e51a8]">Initial</span>
+  }
+  if (followupIndex == null) {
+    return <span className="text-[9px] font-bold rounded px-1.5 py-0.5 uppercase bg-amber-100 text-amber-700">ONR</span>
+  }
+  return <span className="text-[9px] font-bold rounded px-1.5 py-0.5 uppercase bg-amber-50 text-amber-700">FU #{followupIndex}</span>
+}
 
 function StatusBadge({ status }: { status: string }) {
   const s = status.toLowerCase()

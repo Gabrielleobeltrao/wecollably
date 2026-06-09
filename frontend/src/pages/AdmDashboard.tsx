@@ -91,6 +91,8 @@ export default function AdmDashboard() {
   if (!data)   return null
 
   const userGrowth = pctChange(data.users.newThisMonth, data.users.newLastMonth)
+  const paidCount = (data.users.byPlan.pro || 0) + (data.users.byPlan.plus || 0) + (data.users.byPlan.max || 0)
+  const paidPct   = data.users.total > 0 ? Math.round((paidCount / data.users.total) * 100) : 0
 
   return (
     <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
@@ -234,8 +236,14 @@ export default function AdmDashboard() {
           <SubGrid>
             <SubStat icon={<CheckCircle2 size={12} />} label="Verified"     value={data.users.verified}                  hint={`${data.users.unverified} unverified`} />
             <SubStat icon={<TrendingUp size={12} />}   label="New / month"  value={data.users.newThisMonth}              hint={`${data.users.newLastMonth} last`} />
-            <SubStat icon={<Crown size={12} />}        label="Paid"         value={(data.users.byPlan.starter || 0) + (data.users.byPlan.pro || 0) + (data.users.byPlan.pro_plus || 0)} hint={`${data.users.byPlan.free || 0} free`} />
-            <SubStat icon={<ShieldCheck size={12} />}  label="Admins"       value={data.users.byRole.Adm || 0}           hint={`${data.users.byRole.Creator || 0} creators`} />
+            <SubStat icon={<Crown size={12} />}        label="Paid"         value={(data.users.byPlan.pro || 0) + (data.users.byPlan.plus || 0) + (data.users.byPlan.max || 0)} hint={`${data.users.byPlan.free || 0} free`} />
+            <SubStat
+              icon={<Sparkles size={12} />}
+              label="Paid conversion"
+              value={paidPct}
+              suffix="%"
+              hint={data.revenue.trialing > 0 ? `${data.revenue.trialing} trialing` : "paid / total"}
+            />
           </SubGrid>
         </GroupPanel>
 
@@ -337,10 +345,10 @@ export default function AdmDashboard() {
             <Donut
               title="Plans"
               segments={[
-                { label: "Free",    value: data.users.byPlan.free     || 0, color: "#cbd5e1" },
-                { label: "Starter", value: data.users.byPlan.starter  || 0, color: "#a78bfa" },
-                { label: "Pro",     value: data.users.byPlan.pro      || 0, color: "#f59e0b" },
-                { label: "Pro+",    value: data.users.byPlan.pro_plus || 0, color: "#2f2b54" },
+                { label: "Free", value: data.users.byPlan.free || 0, color: "#cbd5e1" },
+                { label: "Pro",  value: data.users.byPlan.pro  || 0, color: "#a78bfa" },
+                { label: "Plus", value: data.users.byPlan.plus || 0, color: "#f59e0b" },
+                { label: "Max",  value: data.users.byPlan.max  || 0, color: "#2f2b54" },
               ]}
             />
             <Donut
@@ -483,6 +491,12 @@ function RevenueSection({ data }: { data: AdminOverview }) {
   const churnRate = (r.activeSubscriptions + r.canceled) > 0
     ? Math.round((r.canceled / (r.activeSubscriptions + r.canceled)) * 100)
     : 0
+  const totalActivePaid = (r.activeByPlan?.pro || 0) + (r.activeByPlan?.plus || 0) + (r.activeByPlan?.max || 0)
+  const totalMrrByPlan  = (r.mrrByPlan?.pro || 0) + (r.mrrByPlan?.plus || 0) + (r.mrrByPlan?.max || 0)
+  const avgPaidPrice = totalActivePaid > 0
+    ? totalMrrByPlan / totalActivePaid
+    : (r.prices?.plus ?? r.proPrice)
+  const arpu = data.users.total > 0 ? Math.round((r.mrr / data.users.total) * 100) / 100 : 0
   return (
     <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
       {/* Top: big MRR + ARR */}
@@ -500,7 +514,7 @@ function RevenueSection({ data }: { data: AdminOverview }) {
               </span>
             ) : (
               <span
-                title="Stripe API unavailable — falling back to estimate (active subs × PRO_PRICE_USD env)"
+                title="Stripe API unavailable — falling back to estimate (active subs × per-tier env prices)"
                 className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-amber-100 text-amber-700"
               >
                 EST
@@ -511,8 +525,15 @@ function RevenueSection({ data }: { data: AdminOverview }) {
             {fmtMoney(r.mrr, r.currency)}
           </div>
           <div className="mt-1 text-[11px] text-[#64748b]">
-            {r.activeSubscriptions} active{r.source === "stripe" ? " · normalized from real prices" : ` × ${fmtMoney(r.proPrice, r.currency)}/mo`}
+            {r.activeSubscriptions} active{r.source === "stripe" ? " · normalized from real prices" : " · est. from per-tier prices"}
           </div>
+          {totalActivePaid > 0 && (
+            <div className="mt-3 grid grid-cols-3 gap-2 text-[10px]">
+              <PlanMixChip label="Pro"  count={r.activeByPlan.pro}  mrr={r.mrrByPlan.pro}  currency={r.currency} color="#a78bfa" />
+              <PlanMixChip label="Plus" count={r.activeByPlan.plus} mrr={r.mrrByPlan.plus} currency={r.currency} color="#f59e0b" />
+              <PlanMixChip label="Max"  count={r.activeByPlan.max}  mrr={r.mrrByPlan.max}  currency={r.currency} color="#2f2b54" />
+            </div>
+          )}
           <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold rounded-full px-2.5 py-1 bg-emerald-100 text-emerald-700">
             <TrendingUp size={11} /> ARR {fmtMoney(r.arr, r.currency)}
           </div>
@@ -522,29 +543,29 @@ function RevenueSection({ data }: { data: AdminOverview }) {
         <div className="lg:col-span-2 grid grid-cols-2 lg:grid-cols-4">
           <RevTile
             icon={<Crown size={12} />}
-            label="Active Pro"
+            label="Active subs"
             value={r.activeSubscriptions}
-            hint={`${r.trialing} trialing`}
+            hint={`${r.activeByPlan.pro} pro · ${r.activeByPlan.plus} plus · ${r.activeByPlan.max} max`}
           />
           <RevTile
             icon={<UserPlus size={12} />}
-            label="New Pro in range"
-            value={r.newProInRange}
-            hint={r.newProRevenue > 0 ? `+${fmtMoney(r.newProRevenue, r.currency)} MRR` : "—"}
-            tone={r.newProInRange > 0 ? "positive" : undefined}
+            label="New subs in range"
+            value={r.newSubsInRange}
+            hint={r.newSubsRevenue > 0 ? `+${fmtMoney(r.newSubsRevenue, r.currency)} MRR est.` : `${r.trialing} trialing`}
+            tone={r.newSubsInRange > 0 ? "positive" : undefined}
           />
           <RevTile
             icon={<AlertCircle size={12} />}
             label="Past due"
             value={r.pastDue}
-            hint={r.pastDue > 0 ? `~${fmtMoney(r.pastDue * r.proPrice, r.currency)} at risk` : "all paid"}
+            hint={r.pastDue > 0 ? `~${fmtMoney(r.pastDue * avgPaidPrice, r.currency)} at risk` : "all paid"}
             tone={r.pastDue > 0 ? "danger" : undefined}
           />
           <RevTile
             icon={<Clock size={12} />}
             label="Renewing in 7d"
             value={r.endingSoon}
-            hint="period end"
+            hint="any tier"
           />
           <RevTile
             icon={<TrendingDown size={12} />}
@@ -552,18 +573,11 @@ function RevenueSection({ data }: { data: AdminOverview }) {
             value={r.canceled}
             hint={`${churnRate}% churn`}
           />
-          <RevTile
-            icon={<ShieldCheck size={12} />}
-            label="Plan price"
-            value={r.proPrice}
-            hint={`${r.currency}/month · PRO_PRICE_USD env`}
-            formatAsMoney
-            currency={r.currency}
-          />
+          <PlanPricesTile prices={r.prices} currency={r.currency} />
           <RevTile
             icon={<MessageCircle size={12} />}
             label="Avg revenue / user"
-            value={data.users.total > 0 ? Math.round((r.mrr / data.users.total) * 100) / 100 : 0}
+            value={arpu}
             hint="ARPU"
             formatAsMoney
             currency={r.currency}
@@ -597,6 +611,42 @@ function RevenueSection({ data }: { data: AdminOverview }) {
         </div>
       )}
     </section>
+  )
+}
+
+function PlanMixChip({
+  label, count, mrr, currency, color,
+}: {
+  label: string
+  count: number
+  mrr: number
+  currency: string
+  color: string
+}) {
+  return (
+    <div className="rounded-lg border border-[#e6e8ec] bg-white px-2 py-1.5 flex flex-col gap-0.5">
+      <span className="flex items-center gap-1 text-[9px] uppercase tracking-wider font-bold text-[#98a2b3]">
+        <span className="w-1.5 h-1.5 rounded-full" style={{ background: color }} /> {label}
+      </span>
+      <span className="text-sm font-bold text-[#2f2b54] tabular-nums leading-none">{count}</span>
+      {count > 0 && <span className="text-[9px] font-semibold text-[#64748b] tabular-nums">{fmtMoney(mrr, currency)}</span>}
+    </div>
+  )
+}
+
+function PlanPricesTile({ prices, currency }: { prices: { pro: number; plus: number; max: number }; currency: string }) {
+  return (
+    <div className="p-4 border-b border-r border-[#f0f2f6] last:border-r-0 lg:[&:nth-child(4n)]:border-r-0 lg:[&:nth-last-child(-n+4)]:border-b-0">
+      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
+        <ShieldCheck size={12} /> Plan prices
+      </div>
+      <div className="mt-1.5 flex flex-col gap-0.5 text-[11px]">
+        <div className="flex justify-between"><span className="text-[#64748b] font-semibold">Pro</span>  <span className="font-bold text-[#2f2b54] tabular-nums">{fmtMoney(prices.pro, currency)}</span></div>
+        <div className="flex justify-between"><span className="text-[#64748b] font-semibold">Plus</span> <span className="font-bold text-[#2f2b54] tabular-nums">{fmtMoney(prices.plus, currency)}</span></div>
+        <div className="flex justify-between"><span className="text-[#64748b] font-semibold">Max</span>  <span className="font-bold text-[#2f2b54] tabular-nums">{fmtMoney(prices.max, currency)}</span></div>
+      </div>
+      <div className="text-[9px] text-[#98a2b3] mt-1 truncate">{currency}/month · env</div>
+    </div>
   )
 }
 
@@ -725,13 +775,14 @@ function SubGrid({ children }: { children: React.ReactNode }) {
 }
 
 function SubStat({
-  icon, label, value, hint, tone,
+  icon, label, value, hint, tone, suffix,
 }: {
   icon: React.ReactNode
   label: string
   value: number
   hint?: string
   tone?: "danger"
+  suffix?: string
 }) {
   return (
     <div>
@@ -739,7 +790,7 @@ function SubStat({
         {icon} {label}
       </div>
       <div className={`mt-0.5 text-lg font-bold tabular-nums ${tone === "danger" && value > 0 ? "text-red-500" : "text-[#2f2b54]"}`}>
-        {value.toLocaleString()}
+        {value.toLocaleString()}{suffix || ""}
       </div>
       {hint && <div className="text-[10px] text-[#98a2b3] truncate">{hint}</div>}
     </div>

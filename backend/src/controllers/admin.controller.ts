@@ -15,6 +15,17 @@ function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+/**
+ * Tira o pixel de open-tracking do HTML antes de servir pro admin —
+ * senão o browser do admin "abre" o email quando ele inspeciona o log
+ * e infla o openCount / agenda ONR follow-up indevidamente.
+ * Casa qualquer <img src=".../t/open.gif?tid=...">.
+ */
+function stripTrackingPixel(html: string): string {
+  if (!html) return html
+  return html.replace(/<img\b[^>]*\/t\/open\.gif[^>]*>/gi, "")
+}
+
 /** Resume estado de uma conta social do user. Retorna "none" se nunca foi
  *  tocada, "manual" se preencheu números à mão, "oauth" se conectou via
  *  OAuth (selo Verified). Usado no admin user detail pra dar visibilidade. */
@@ -211,18 +222,18 @@ export async function getOverview(req: Request, res: Response) {
         { $match: { direction: "inbound", createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
         { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
       ]),
-      // Subscriptions by Stripe status
+      // Subscriptions por { plan, status } — usado pra byStatus, byPlan e mrrByPlan
       User.aggregate([
         { $match: { "stripe.status": { $ne: null } } },
-        { $group: { _id: "$stripe.status", count: { $sum: 1 } } },
+        { $group: { _id: { plan: "$plan", status: "$stripe.status" }, count: { $sum: 1 } } },
       ]),
-      // New Pro upgrades in selected range — usa stripe.firstActiveAt (setado no webhook na 1ª ativação)
+      // New paid upgrades in selected range — usa stripe.firstActiveAt (setado no webhook na 1ª ativação)
       User.countDocuments({
         "stripe.firstActiveAt": { $gte: rangeStart, $lte: rangeEnd },
       }),
-      // Subs ending in next 7 days
+      // Subs ending in next 7 days — qualquer plano pago
       User.countDocuments({
-        plan: "pro",
+        plan: { $in: ["pro", "plus", "max"] },
         "stripe.status": "active",
         "stripe.currentPeriodEnd": { $gte: now, $lte: dayjs(now).add(7, "day").toDate() },
       }),
@@ -335,14 +346,28 @@ export async function getOverview(req: Request, res: Response) {
       : 0
 
     // ===== Revenue — tenta Stripe real, fallback no estimado =====
-    const PRO_PRICE_FALLBACK = Number(process.env.PRO_PRICE_USD || 29)
-    const CURRENCY_FALLBACK  = process.env.PRO_PRICE_CURRENCY || "USD"
+    // Catálogo de preços — env per-tier, com fallback ao legado PRO_PRICE_USD pra
+    // ambientes que ainda não foram migrados (deploy em prod sem renomear vars).
+    const LEGACY_PRO_PRICE = Number(process.env.PRO_PRICE_USD || 0)
+    const PRICES = {
+      pro:  Number(process.env.PRO_PRICE_USD  || 9.99),
+      plus: Number(process.env.PLUS_PRICE_USD || (LEGACY_PRO_PRICE && LEGACY_PRO_PRICE > 9.99 ? LEGACY_PRO_PRICE : 29.99)),
+      max:  Number(process.env.MAX_PRICE_USD  || 59.99),
+    }
+    const CURRENCY_FALLBACK = process.env.PRO_PRICE_CURRENCY || "USD"
+
+    // Buckets — desmembra agregado por { plan, status }.
     const subStatusMap: Record<string, number> = {
       active: 0, trialing: 0, past_due: 0, canceled: 0, unpaid: 0, incomplete: 0, paused: 0,
     }
+    const activeByPlan: Record<"pro" | "plus" | "max", number> = { pro: 0, plus: 0, max: 0 }
     for (const r of subsByStatusAgg as any[]) {
-      const k = String(r._id || "unknown")
-      subStatusMap[k] = (subStatusMap[k] || 0) + r.count
+      const status = String(r?._id?.status || "unknown")
+      const plan   = String(r?._id?.plan   || "free")
+      subStatusMap[status] = (subStatusMap[status] || 0) + r.count
+      if (status === "active" && (plan === "pro" || plan === "plus" || plan === "max")) {
+        activeByPlan[plan as "pro" | "plus" | "max"] += r.count
+      }
     }
     const localActiveSubs = subStatusMap.active || 0
     const localTrialing   = subStatusMap.trialing || 0
@@ -351,13 +376,26 @@ export async function getOverview(req: Request, res: Response) {
     const stripeRev = await getStripeRevenue().catch(() => null)
     const usingStripe = !!stripeRev
 
+    // MRR estimado a partir do mix local — usa preços do env.
+    const mrrByPlan = {
+      pro:  Math.round(activeByPlan.pro  * PRICES.pro  * 100) / 100,
+      plus: Math.round(activeByPlan.plus * PRICES.plus * 100) / 100,
+      max:  Math.round(activeByPlan.max  * PRICES.max  * 100) / 100,
+    }
+    const localMrrEstimate = mrrByPlan.pro + mrrByPlan.plus + mrrByPlan.max
+
     const currency   = stripeRev?.currency ?? CURRENCY_FALLBACK
-    const proPrice   = PRO_PRICE_FALLBACK
     const activeSubs = stripeRev?.activeSubscriptions ?? localActiveSubs
     const trialing   = stripeRev?.trialing            ?? localTrialing
-    const mrr        = stripeRev?.mrr                 ?? (localActiveSubs * PRO_PRICE_FALLBACK)
+    const mrr        = stripeRev?.mrr                 ?? localMrrEstimate
     const arr        = stripeRev?.arr                 ?? (mrr * 12)
-    const newProRevenue = newProInRange * PRO_PRICE_FALLBACK
+    // Receita projetada das novas assinaturas — pondera pelo mix atual de planos
+    // (proxy razoável: assume que novas signups distribuem como a base ativa).
+    const totalActivePaid = activeByPlan.pro + activeByPlan.plus + activeByPlan.max
+    const weightedPrice   = totalActivePaid > 0
+      ? localMrrEstimate / totalActivePaid
+      : PRICES.plus
+    const newProRevenue = Math.round(newProInRange * weightedPrice * 100) / 100
 
     return res.json({
       generatedAt: now,
@@ -487,17 +525,22 @@ export async function getOverview(req: Request, res: Response) {
         source:             usingStripe ? "stripe" : "local",
         fetchedAt:          stripeRev?.fetchedAt ?? null,
         currency,
-        proPrice,
+        prices:             PRICES,
+        proPrice:           PRICES.pro, // legado — mantido pra back-compat
         mrr,
         arr,
+        mrrByPlan,
         activeSubscriptions: activeSubs,
+        activeByPlan,
         trialing,
         pastDue:             stripeRev?.pastDue  ?? (subStatusMap.past_due || 0),
         canceled:            stripeRev?.canceled ?? (subStatusMap.canceled || 0),
         byStatus:            subStatusMap,
         byInterval:          stripeRev?.byInterval ?? null,
-        newProInRange,
-        newProRevenue,
+        newSubsInRange:      newProInRange,
+        newSubsRevenue:      newProRevenue,
+        newProInRange,     // legado
+        newProRevenue,     // legado
         endingSoon:          endingSoonCount,
       },
     })
@@ -539,7 +582,7 @@ export async function adminGetConversation(req: Request, res: Response) {
         fromName:     m.fromName,
         fromAddress:  m.direction === "outbound" ? m.fromAddress : null,
         subject:      m.subject,
-        html:         m.html,
+        html:         stripTrackingPixel(m.html || ""),
         text:         m.text,
         status:       m.status,
         createdAt:    m.createdAt,
@@ -974,23 +1017,31 @@ export async function listAllEmails(req: Request, res: Response) {
     const convIds  = [...new Set(rows.map((r: any) => String(r.conversationId)))]
     const [users, convs] = await Promise.all([
       User.find({ _id: { $in: userIds } }).select({ email: 1, name: 1, firstName: 1, lastName: 1 }).lean(),
-      Conversation.find({ _id: { $in: convIds } }).select({ brandId: 1, subject: 1 }).lean(),
+      Conversation.find({ _id: { $in: convIds } }).select({ brandId: 1, subject: 1, campaignId: 1 }).lean(),
     ])
     // Pula convs sem brandId (sender desconhecido) — String(null)="null" quebra ObjectId cast
     const brandIds = [...new Set(convs.map((c: any) => c.brandId ? String(c.brandId) : null).filter(Boolean))]
-    const brands = brandIds.length > 0
-      ? await Brand.find({ _id: { $in: brandIds } }).select({ name: 1, imageMime: 1 }).lean()
-      : []
+    const campIds  = [...new Set(convs.map((c: any) => c.campaignId ? String(c.campaignId) : null).filter(Boolean))]
+    const [brands, camps] = await Promise.all([
+      brandIds.length > 0
+        ? Brand.find({ _id: { $in: brandIds } }).select({ name: 1, imageMime: 1 }).lean()
+        : Promise.resolve([] as any[]),
+      campIds.length > 0
+        ? Campaign.find({ _id: { $in: campIds } }).select({ name: 1 }).lean()
+        : Promise.resolve([] as any[]),
+    ])
 
     const uMap = new Map<string, any>(users.map((u: any) => [String(u._id), u]))
     const cMap = new Map<string, any>(convs.map((c: any) => [String(c._id), c]))
     const bMap = new Map<string, any>(brands.map((b: any) => [String(b._id), b]))
+    const campMap = new Map<string, any>((camps as any[]).map((k: any) => [String(k._id), k]))
 
     return res.json({
       data: (rows as any[]).map((m) => {
         const u = uMap.get(String(m.userId))
         const c = cMap.get(String(m.conversationId))
         const b = c ? bMap.get(String(c.brandId)) : null
+        const k = c?.campaignId ? campMap.get(String(c.campaignId)) : null
         return {
           id:           String(m._id),
           direction:    m.direction,
@@ -1004,6 +1055,8 @@ export async function listAllEmails(req: Request, res: Response) {
           firstOpenAt:  m.firstOpenAt || null,
           openCount:    Array.isArray(m.openEvents) ? m.openEvents.length : 0,
           error:        m.error || null,
+          isFollowup:   !!m.isFollowup,
+          followupIndex: m.followupIndex ?? null,
           conversationId: String(m.conversationId),
           user: u ? {
             id: String(u._id),
@@ -1015,6 +1068,7 @@ export async function listAllEmails(req: Request, res: Response) {
             name:     b.name,
             imageUrl: b.imageMime ? `/brands/${b._id}/image/file` : null,
           } : null,
+          campaign: k ? { id: String(k._id), name: k.name } : null,
         }
       }),
       page, limit, total,
@@ -1041,9 +1095,12 @@ export async function getEmailDetail(req: Request, res: Response) {
 
     const [u, c] = await Promise.all([
       User.findById(m.userId).select({ email: 1, name: 1, firstName: 1, lastName: 1 }).lean() as any,
-      Conversation.findById(m.conversationId).select({ brandId: 1, subject: 1 }).lean() as any,
+      Conversation.findById(m.conversationId).select({ brandId: 1, subject: 1, campaignId: 1 }).lean() as any,
     ])
-    const b = c ? await Brand.findById(c.brandId).select({ name: 1, imageMime: 1 }).lean() as any : null
+    const [b, k] = await Promise.all([
+      c?.brandId    ? Brand.findById(c.brandId).select({ name: 1, imageMime: 1 }).lean() as any : Promise.resolve(null),
+      c?.campaignId ? Campaign.findById(c.campaignId).select({ name: 1 }).lean() as any        : Promise.resolve(null),
+    ])
 
     return res.json({
       id:            String(m._id),
@@ -1058,7 +1115,7 @@ export async function getEmailDetail(req: Request, res: Response) {
       fromName:      m.fromName || "",
       fromAddress:   m.fromAddress,
       toAddress:     m.toAddress,
-      html:          m.html || "",
+      html:          stripTrackingPixel(m.html || ""),
       text:          m.text || "",
       messageId:     m.messageId || null,
       inReplyTo:     m.inReplyTo || null,
@@ -1070,6 +1127,8 @@ export async function getEmailDetail(req: Request, res: Response) {
         at: e.at, ip: e.ip || "", ua: e.ua || "",
       })) : [],
       error:         m.error || null,
+      isFollowup:    !!m.isFollowup,
+      followupIndex: m.followupIndex ?? null,
       conversationId: String(m.conversationId),
       user: u ? {
         id: String(u._id),
@@ -1081,6 +1140,7 @@ export async function getEmailDetail(req: Request, res: Response) {
         name: b.name,
         imageUrl: b.imageMime ? `/brands/${b._id}/image/file` : null,
       } : null,
+      campaign: k ? { id: String(k._id), name: k.name } : null,
     })
   } catch (err) {
     console.error("[admin/email:get] error:", err)
