@@ -4,14 +4,14 @@ export type User = { id: string; name: string; email: string }
 /** Tier do plano — bate com PLAN_LIMITS do backend (backend/src/models/user.ts).
  *  Quando adicionar novo tier, atualizar dos dois lados E os feature gates
  *  centralizados em hasFollowups / hasCampaigns / hasMultiSend abaixo. */
-export type PlanName = "free" | "starter" | "pro" | "pro_plus"
+export type PlanName = "free" | "pro" | "plus" | "max"
 
 // ===== Feature gates (espelho do PLAN_FEATURES do backend) =====
 const PLAN_FEATURES: Record<PlanName, { followups: boolean; openedNoReply: boolean; campaigns: boolean; multiSend: boolean; proContacts: boolean }> = {
-  free:     { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: false },
-  starter:  { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: true  },
-  pro:      { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
-  pro_plus: { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+  free: { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: false },
+  pro:  { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: true  },
+  plus: { followups: true,  openedNoReply: true,  campaigns: false, multiSend: true,  proContacts: true  },
+  max:  { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
 }
 export function hasFollowups(plan: string | null | undefined): boolean {
   return PLAN_FEATURES[(plan || "free") as PlanName]?.followups ?? false
@@ -31,11 +31,11 @@ export function hasProContacts(plan: string | null | undefined): boolean {
 /** Display name pra usar em UI (badges, billing, etc). */
 export function planLabel(plan: string | null | undefined): string {
   switch (plan) {
-    case "starter":  return "Starter"
-    case "pro":      return "Pro"
-    case "pro_plus": return "Pro+"
+    case "pro":  return "Pro"
+    case "plus": return "Plus"
+    case "max":  return "Max"
     case "free":
-    default:         return "Free"
+    default:     return "Free"
   }
 }
 
@@ -540,17 +540,22 @@ export type AdminOverview = {
     source: "stripe" | "local"
     fetchedAt: string | null
     currency: string
-    proPrice: number
+    prices: { pro: number; plus: number; max: number }
+    proPrice: number // legado — mantido pra back-compat
     mrr: number
     arr: number
+    mrrByPlan: { pro: number; plus: number; max: number }
     activeSubscriptions: number
+    activeByPlan: { pro: number; plus: number; max: number }
     trialing: number
     pastDue: number
     canceled: number
     byStatus: Record<string, number>
     byInterval: { month: number; year: number; week: number; day: number; other: number } | null
-    newProInRange: number
-    newProRevenue: number
+    newSubsInRange: number
+    newSubsRevenue: number
+    newProInRange: number // legado
+    newProRevenue: number // legado
     endingSoon: number
   }
 }
@@ -733,9 +738,12 @@ export type AdminEmailRow = {
   firstOpenAt: string | null
   openCount: number
   error: string | null
+  isFollowup: boolean
+  followupIndex: number | null
   conversationId: string
   user:  { id: string; email: string; name: string } | null
   brand: { id: string; name: string; imageUrl: string | null } | null
+  campaign: { id: string; name: string } | null
 }
 
 export type AdminEmailsResponse = {
@@ -1271,7 +1279,7 @@ export async function fetchManualCooldown(emails: string[]): Promise<ManualCoold
 // ===== Billing (Stripe) =====
 
 /** Inicia checkout do Stripe pra qualquer tier pago. Redireciona pra Stripe. */
-export async function createCheckoutSession(plan: "starter" | "pro" | "pro_plus") {
+export async function createCheckoutSession(plan: "pro" | "plus" | "max") {
   const token = localStorage.getItem("accessToken") || undefined
   const res = await apiFetch(`${BASE_URL}/billing/checkout`, {
     method: "POST",
@@ -1286,9 +1294,9 @@ export async function createCheckoutSession(plan: "starter" | "pro" | "pro_plus"
   window.location.href = data.url
 }
 
-/** @deprecated — usar createCheckoutSession("pro"). Mantido pra compat. */
+/** @deprecated — usar createCheckoutSession("plus"). Mantido pra compat. */
 export async function createProCheckoutSession() {
-  return createCheckoutSession("pro")
+  return createCheckoutSession("plus")
 }
 
 // Abrir portal do cliente (gerenciar cartão/cancelar/reativar)

@@ -152,7 +152,7 @@ export async function createCampaign(req: Request, res: Response) {
   const user = await User.findById(userId).select({ templates: 1, plan: 1 }).lean() as any
   if (!user) return res.status(404).json({ error: "user_not_found" })
   if (!hasCampaigns(user.plan)) {
-    return res.status(403).json({ error: "plan_locked", feature: "campaigns", requiredPlan: "pro" })
+    return res.status(403).json({ error: "plan_locked", feature: "campaigns", requiredPlan: "max" })
   }
 
   const userTemplates: any[] = Array.isArray(user.templates) ? user.templates : []
@@ -526,7 +526,7 @@ export async function launchCampaign(req: Request, res: Response) {
   const user = await User.findById(userId).select({ plan: 1 }).lean() as any
   if (!user) return res.status(404).json({ error: "user_not_found" })
   if (!hasCampaigns(user.plan)) {
-    return res.status(403).json({ error: "plan_locked", feature: "campaigns", requiredPlan: "pro" })
+    return res.status(403).json({ error: "plan_locked", feature: "campaigns", requiredPlan: "max" })
   }
 
   const now = new Date()
@@ -585,7 +585,7 @@ export async function resumeCampaign(req: Request, res: Response) {
   const user = await User.findById(userId).select({ plan: 1 }).lean() as any
   if (!user) return res.status(404).json({ error: "user_not_found" })
   if (!hasCampaigns(user.plan)) {
-    return res.status(403).json({ error: "plan_locked", feature: "campaigns", requiredPlan: "pro" })
+    return res.status(403).json({ error: "plan_locked", feature: "campaigns", requiredPlan: "max" })
   }
 
   const now = new Date()

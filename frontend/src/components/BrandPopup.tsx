@@ -833,7 +833,7 @@ export default function BrandPopup({
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
         reason="This contact is locked on your current plan. Upgrade to unlock PRO contacts."
-        defaultPlan="starter"
+        defaultPlan="pro"
       />
     </section>
     <Toast

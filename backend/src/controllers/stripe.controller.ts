@@ -76,12 +76,16 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
   const currentPeriodEnd = getCurrentPeriodEnd(sub)
   const currentPeriodStart = getCurrentPeriodStart(sub)
 
-  // Mapa priceId → plan. Inverso do PRICE_MAP. Inclui starter + pro_plus.
-  type PlanKey = "free" | "starter" | "pro" | "pro_plus"
+  // Mapa priceId → plan. Backward-compat: aceita env vars novas (PRO/PLUS/MAX)
+  // E as legadas (STARTER/PRO/PRO_PLUS) pra rolling deploy não derrubar nada.
+  type PlanKey = "free" | "pro" | "plus" | "max"
   const PRICE_TO_PLAN: Record<string, PlanKey> = {}
-  if (process.env.STRIPE_PRICE_STARTER)  PRICE_TO_PLAN[process.env.STRIPE_PRICE_STARTER]  = "starter"
-  if (process.env.STRIPE_PRICE_PRO)      PRICE_TO_PLAN[process.env.STRIPE_PRICE_PRO]      = "pro"
-  if (process.env.STRIPE_PRICE_PRO_PLUS) PRICE_TO_PLAN[process.env.STRIPE_PRICE_PRO_PLUS] = "pro_plus"
+  const proPrice  = process.env.STRIPE_PRICE_PRO  ?? process.env.STRIPE_PRICE_STARTER
+  const plusPrice = process.env.STRIPE_PRICE_PLUS ?? process.env.STRIPE_PRICE_PRO   // legado: o "pro" antigo virou "plus"
+  const maxPrice  = process.env.STRIPE_PRICE_MAX  ?? process.env.STRIPE_PRICE_PRO_PLUS
+  if (proPrice)  PRICE_TO_PLAN[proPrice]  = "pro"
+  if (plusPrice) PRICE_TO_PLAN[plusPrice] = "plus"
+  if (maxPrice)  PRICE_TO_PLAN[maxPrice]  = "max"
 
   const planFromPrice: PlanKey = priceId && PRICE_TO_PLAN[priceId] ? PRICE_TO_PLAN[priceId] : "free"
   const isProStatus = ["active", "trialing"].includes(status)
@@ -130,11 +134,12 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
   invalidateStripeRevenueCache()
 }
 
-type CheckoutPlan = "starter" | "pro" | "pro_plus"
+type CheckoutPlan = "pro" | "plus" | "max"
+// Backward-compat: novas envs (PRO/PLUS/MAX) com fallback pras legadas.
 const PRICE_MAP: Record<CheckoutPlan, string | undefined> = {
-  starter:  process.env.STRIPE_PRICE_STARTER,
-  pro:      process.env.STRIPE_PRICE_PRO,
-  pro_plus: process.env.STRIPE_PRICE_PRO_PLUS,
+  pro:  process.env.STRIPE_PRICE_PRO  ?? process.env.STRIPE_PRICE_STARTER,
+  plus: process.env.STRIPE_PRICE_PLUS ?? process.env.STRIPE_PRICE_PRO,
+  max:  process.env.STRIPE_PRICE_MAX  ?? process.env.STRIPE_PRICE_PRO_PLUS,
 }
 
 export async function createCheckoutSession(req: Request, res: Response) {

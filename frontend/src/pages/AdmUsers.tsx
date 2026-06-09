@@ -38,7 +38,7 @@ export default function AdmUsers() {
   const [q, setQ] = useState("")
   const debouncedQ = useDebounced(q, 300)
   const [role, setRole] = useState<"" | "Creator" | "Adm">("")
-  const [plan, setPlan] = useState<"" | "free" | "starter" | "pro" | "pro_plus">("")
+  const [plan, setPlan] = useState<"" | "free" | "pro" | "plus" | "max">("")
   const [page, setPage] = useState(1)
   const [perPage, setPerPage] = useState<number>(() => {
     const saved = Number(localStorage.getItem("admUsers.perPage"))
@@ -212,9 +212,9 @@ export default function AdmUsers() {
           >
             <option value="">All plans</option>
             <option value="free">Free</option>
-            <option value="starter">Starter</option>
             <option value="pro">Pro</option>
-            <option value="pro_plus">Pro+</option>
+            <option value="plus">Plus</option>
+            <option value="max">Max</option>
           </select>
         </div>
       </div>
@@ -405,10 +405,10 @@ export default function AdmUsers() {
                             <Field label="Plan">
                               <SelectInput value={editing.plan ?? "free"} onChange={(v) => setEditing(p => ({ ...p, plan: v as any }))}
                                 options={[
-                                  { value: "free",     label: "Free" },
-                                  { value: "starter",  label: "Starter" },
-                                  { value: "pro",      label: "Pro" },
-                                  { value: "pro_plus", label: "Pro+" },
+                                  { value: "free", label: "Free" },
+                                  { value: "pro",  label: "Pro" },
+                                  { value: "plus", label: "Plus" },
+                                  { value: "max",  label: "Max" },
                                 ]}
                               />
                             </Field>
@@ -1107,10 +1107,10 @@ function StatusBadge({ status }: { status: string }) {
 function PlanBadge({ plan }: { plan: AdminUserRow["plan"] }) {
   if (plan === "free") return null
   const cfg = {
-    starter:  { label: "STARTER", cls: "bg-[#e9e3ff] text-[#5e51a8] border border-[#d4c5fc]" },
-    pro:      { label: "PRO",     cls: "bg-gradient-to-r from-amber-300 to-pink-400 text-white" },
-    pro_plus: { label: "PRO+",    cls: "bg-gradient-to-r from-[#1a1834] to-[#5e51a8] text-white" },
-  }[plan as "starter" | "pro" | "pro_plus"]
+    pro:  { label: "PRO",  cls: "bg-[#e9e3ff] text-[#5e51a8] border border-[#d4c5fc]" },
+    plus: { label: "PLUS", cls: "bg-gradient-to-r from-amber-300 to-pink-400 text-white" },
+    max:  { label: "MAX",  cls: "bg-gradient-to-r from-[#1a1834] to-[#5e51a8] text-white" },
+  }[plan as "pro" | "plus" | "max"]
   if (!cfg) return null
   return (
     <span className={`text-[10px] font-bold tracking-wider rounded px-1.5 py-0.5 ${cfg.cls}`}>

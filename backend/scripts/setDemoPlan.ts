@@ -3,7 +3,7 @@ import mongoose from "mongoose"
 import connectDB from "../src/bd.js"
 import { User } from "../src/models/user.js"
 
-const PLAN = (process.argv[2] || "starter") as "free" | "starter" | "pro" | "pro_plus"
+const PLAN = (process.argv[2] || "pro") as "free" | "pro" | "plus" | "max"
 
 async function main() {
   await connectDB()

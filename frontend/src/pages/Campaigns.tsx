@@ -174,9 +174,9 @@ export default function Campaigns() {
             <div className="w-16 h-16 rounded-full bg-gradient-to-br from-amber-400 to-pink-500 text-white flex items-center justify-center mx-auto mb-4">
               <Megaphone size={28} />
             </div>
-            <h2 className="text-xl font-bold text-[#2f2b54]">Campaigns are a Pro feature</h2>
+            <h2 className="text-xl font-bold text-[#2f2b54]">Campaigns are a Max feature</h2>
             <p className="text-sm text-[#64748b] mt-2 max-w-md mx-auto">
-              You're on the <strong>{planLabel(userPlan)}</strong> plan. Upgrade to <strong>Pro</strong> or <strong>Pro+</strong> to unlock automated outreach campaigns with scheduled sends, follow-ups, and the reply-handling engine.
+              You're on the <strong>{planLabel(userPlan)}</strong> plan. Upgrade to <strong>Max</strong> to unlock automated outreach campaigns with scheduled sends, follow-ups, and the reply-handling engine.
             </p>
             <Link
               to="/profile-influencer"

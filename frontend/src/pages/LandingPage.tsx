@@ -910,7 +910,7 @@ export default function LandingPage() {
 
               <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
                 <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
-                <span>Campaigns are included on <strong>Pro</strong> and <strong>Pro+</strong> plans.</span>
+                <span>Campaigns are exclusive to the <strong>Max</strong> plan.</span>
               </div>
             </Reveal>
 
@@ -1082,7 +1082,7 @@ export default function LandingPage() {
                   {[
                     { icon: Sparkles, title: "Personalized, not generic", desc: "The prompt knows your niche, your style, your numbers — the output sounds like you, not ChatGPT." },
                     { icon: Layers,   title: "All template types",         desc: "Initial outreach, follow-ups, and opened-but-no-reply re-engagements — each with its own AI brief." },
-                    { icon: Zap,      title: "Credit-metered",             desc: "1 credit ≈ 100 tokens. Free gets 15/month, Starter 30, Pro 100, Pro+ 300. Renews monthly." },
+                    { icon: Zap,      title: "Credit-metered",             desc: "1 credit ≈ 100 tokens. Free gets 15/month, Pro 30, Plus 100, Max 300. Renews monthly." },
                   ].map((mf, i) => (
                     <div key={i} className="flex items-start gap-3">
                       <div className="h-9 w-9 rounded-xl bg-white border border-[#e9e3ff] text-[#5e51a8] flex items-center justify-center shrink-0 shadow-sm">
@@ -1098,7 +1098,7 @@ export default function LandingPage() {
 
                 <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
                   <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8]">PAID</span>
-                  <span>Available on <strong>Starter</strong> and up — credits scale by tier.</span>
+                  <span>Available on <strong>Pro</strong> and up — credits scale by tier.</span>
                 </div>
               </div>
             </Reveal>
@@ -1145,7 +1145,7 @@ export default function LandingPage() {
 
               <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
                 <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
-                <span>Auto follow-ups & ONR are on <strong>Pro</strong> and <strong>Pro+</strong>.</span>
+                <span>Auto follow-ups & ONR unlock on <strong>Plus</strong> (and included in <strong>Max</strong>).</span>
               </div>
             </Reveal>
 
@@ -1419,10 +1419,10 @@ export default function LandingPage() {
               </div>
             </Reveal>
 
-            {/* ============== STARTER ============== */}
+            {/* ============== PRO ============== */}
             <Reveal delay={60}>
               <div className="h-full rounded-3xl border-2 border-[#e9e3ff] bg-gradient-to-br from-white to-[#faf7ff] p-6 flex flex-col">
-                <div className="text-xs font-bold tracking-widest uppercase text-[#5e51a8]">Starter</div>
+                <div className="text-xs font-bold tracking-widest uppercase text-[#5e51a8]">Pro</div>
                 <div className="mt-2 flex items-baseline gap-1.5">
                   <span className="text-4xl font-bold">$9.99</span>
                   <span className="text-xs font-semibold text-[#98a2b3]">/ month</span>
@@ -1457,13 +1457,13 @@ export default function LandingPage() {
                     to="/register"
                     className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-[#5e51a8] text-white font-bold text-sm hover:opacity-90 transition"
                   >
-                    Start with Starter
+                    Start with Pro
                   </Link>
                 </div>
               </div>
             </Reveal>
 
-            {/* ============== PRO ============== */}
+            {/* ============== PLUS ============== */}
             <Reveal delay={120}>
               <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#bf2d99] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-fuchsia-500/20">
                 <div className="absolute top-3 right-3">
@@ -1471,18 +1471,18 @@ export default function LandingPage() {
                     <Crown size={10} /> Most popular
                   </Pill>
                 </div>
-                <div className="text-xs font-bold tracking-widest uppercase text-white/70">Pro</div>
+                <div className="text-xs font-bold tracking-widest uppercase text-white/70">Plus</div>
                 <div className="mt-2 flex items-baseline gap-1.5">
                   <span className="text-4xl font-bold">$29.99</span>
                   <span className="text-xs font-semibold text-white/70">/ month</span>
                 </div>
-                <p className="mt-2 text-xs text-white/80">Auto follow-ups & campaigns unlock.</p>
+                <p className="mt-2 text-xs text-white/80">Automated follow-ups unlock.</p>
                 <ul className="mt-5 flex flex-col gap-2 text-xs">
                   <li className="flex items-start gap-2">
                     <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
                       <Check size={10} strokeWidth={3} />
                     </span>
-                    <span><strong>Campaigns</strong> + follow-ups</span>
+                    <span><strong>Auto follow-ups</strong> + ONR</span>
                   </li>
                   {[
                     "300 contacts / month",
@@ -1504,13 +1504,13 @@ export default function LandingPage() {
                     to="/register"
                     className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
                   >
-                    Go Pro <ArrowRight size={14} />
+                    Go Plus <ArrowRight size={14} />
                   </Link>
                 </div>
               </div>
             </Reveal>
 
-            {/* ============== PRO+ ============== */}
+            {/* ============== MAX ============== */}
             <Reveal delay={180}>
               <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#1a1834] via-[#2f2b54] to-[#5e51a8] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-indigo-500/20 border border-white/10">
                 <div className="absolute top-3 right-3">
@@ -1518,23 +1518,25 @@ export default function LandingPage() {
                     <Sparkles size={10} /> Best value
                   </Pill>
                 </div>
-                <div className="text-xs font-bold tracking-widest uppercase text-white/70">Pro+</div>
+                <div className="text-xs font-bold tracking-widest uppercase text-white/70">Max</div>
                 <div className="mt-2 flex items-baseline gap-1.5">
                   <span className="text-4xl font-bold">$59.99</span>
                   <span className="text-xs font-semibold text-white/70">/ month</span>
                 </div>
-                <p className="mt-2 text-xs text-white/80">For power creators.</p>
+                <p className="mt-2 text-xs text-white/80">Campaigns + follow-ups at power-creator scale.</p>
                 <ul className="mt-5 flex flex-col gap-2 text-xs">
                   <li className="flex items-start gap-2">
                     <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
                       <Check size={10} strokeWidth={3} />
                     </span>
-                    <span><strong>Everything in Pro</strong> +</span>
+                    <span><strong>Campaigns</strong> + follow-ups</span>
                   </li>
                   {[
                     "700 contacts / month",
                     "300 AI credits / month",
                     "25 templates",
+                    "Multi-send",
+                    "PRO contacts unlocked",
                   ].map((f, i) => (
                     <li key={i} className="flex items-start gap-2">
                       <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
@@ -1549,7 +1551,7 @@ export default function LandingPage() {
                     to="/register"
                     className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
                   >
-                    Get Pro+ <ArrowRight size={14} />
+                    Get Max <ArrowRight size={14} />
                   </Link>
                 </div>
               </div>

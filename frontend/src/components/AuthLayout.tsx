@@ -50,9 +50,9 @@ export default function AuthLayout({
           {/* Mini stats */}
           <div className="mt-8 grid grid-cols-3 gap-4">
             {[
-              { v: "10k+", l: "Verified contacts" },
-              { v: "500+", l: "Brands" },
-              { v: "3x",   l: "More replies" },
+              { v: "+1.5k", l: "Verified contacts" },
+              { v: "500+",  l: "Brands" },
+              { v: "3x",    l: "More replies" },
             ].map((s) => (
               <div key={s.l}>
                 <div className="text-2xl font-bold bg-gradient-to-br from-amber-200 to-pink-200 bg-clip-text text-transparent">

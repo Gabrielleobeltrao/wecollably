@@ -4,7 +4,7 @@ import { createCheckoutSession, planLabel, type PlanName } from "../lib/api"
 import Portal from "./Portal"
 import Toast from "./Toast"
 
-type PaidTier = "starter" | "pro" | "pro_plus"
+type PaidTier = "pro" | "plus" | "max"
 
 type Props = {
   open: boolean
@@ -31,8 +31,8 @@ const TIERS: Array<{
   features: string[]
 }> = [
   {
-    key: "starter",
-    label: "Starter",
+    key: "pro",
+    label: "Pro",
     price: "$9.99",
     tagline: "Step up with PRO contacts.",
     highlight: false,
@@ -44,10 +44,10 @@ const TIERS: Array<{
     ],
   },
   {
-    key: "pro",
-    label: "Pro",
+    key: "plus",
+    label: "Plus",
     price: "$29.99",
-    tagline: "Auto follow-ups & campaigns.",
+    tagline: "Automated follow-ups unlock.",
     highlight: true,
     features: [
       "300 contacts / month",
@@ -55,26 +55,28 @@ const TIERS: Array<{
       "10 templates",
       "PRO contacts + multi-send",
       "Automated follow-ups",
-      "Campaigns",
+      "Opened-but-no-reply (ONR)",
     ],
   },
   {
-    key: "pro_plus",
-    label: "Pro+",
+    key: "max",
+    label: "Max",
     price: "$59.99",
-    tagline: "For power creators.",
+    tagline: "Campaigns at power-creator scale.",
     highlight: false,
     features: [
       "700 contacts / month",
       "300 AI credits",
       "25 templates",
-      "Everything in Pro",
+      "PRO contacts + multi-send",
+      "Automated follow-ups",
+      "Campaigns",
     ],
   },
 ]
 
 export default function UpgradePlan({
-  open, onClose, user, reason, defaultPlan = "pro",
+  open, onClose, user, reason, defaultPlan = "plus",
 }: Props) {
   const [picked, setPicked] = useState<PaidTier>(defaultPlan)
   const [loading, setLoading] = useState(false)
@@ -204,7 +206,7 @@ export default function UpgradePlan({
                 disabled={loading}
                 className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60 shadow-sm transition"
               >
-                {pickedTier.key === "pro_plus" ? <Sparkles size={14} /> : <Crown size={14} />}
+                {pickedTier.key === "max" ? <Sparkles size={14} /> : <Crown size={14} />}
                 {loading ? "Redirecting…" : `Upgrade to ${pickedTier.label}`}
                 {!loading && <ArrowRight size={14} />}
               </button>

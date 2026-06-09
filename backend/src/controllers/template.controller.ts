@@ -137,9 +137,9 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     if (!credits.allowed) {
       return res.status(402).json({
         error:   "ai_credits_exhausted",
-        message: user.plan === "pro"
-          ? "You've used all your AI credits this month. They renew on the 1st."
-          : "You've used all your free AI credits. Upgrade to Pro for more.",
+        message: user.plan !== "free"
+          ? "You've used all your AI credits this month. They renew on your billing date."
+          : "You've used all your free AI credits. Upgrade to get more.",
         credits: credits.status,
       })
     }

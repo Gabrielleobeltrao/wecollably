@@ -1,11 +1,16 @@
 import { Schema, model, InferSchemaType } from "mongoose"
 import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
 
+// Ladder renomeada (jun/2026): starter→pro, pro→plus, pro_plus→max.
+// Quotas/preços ficam IDÊNTICOS — só os nomes mudam pra hierarquia ficar mais
+// limpa (Free / Pro / Plus / Max). Stripe price IDs também renomearam nas
+// env vars (STRIPE_PRICE_PRO/PLUS/MAX) mas os IDs propriamente ditos no Stripe
+// não mudaram, então subscriptions existentes continuam funcionando.
 export const PLAN_LIMITS = {
-  free:     { templates: 2,  emailsPerMonth: 15,   aiCredits: 15  },
-  starter:  { templates: 5,  emailsPerMonth: 100,  aiCredits: 30  },
-  pro:      { templates: 10, emailsPerMonth: 300,  aiCredits: 100 },
-  pro_plus: { templates: 25, emailsPerMonth: 700, aiCredits: 300 },
+  free: { templates: 2,  emailsPerMonth: 15,  aiCredits: 15  },
+  pro:  { templates: 5,  emailsPerMonth: 100, aiCredits: 30  },
+  plus: { templates: 10, emailsPerMonth: 300, aiCredits: 100 },
+  max:  { templates: 25, emailsPerMonth: 700, aiCredits: 300 },
 } as const
 
 // 1 crédito = 100 tokens (input + output combined, ceil up). Renova
@@ -13,17 +18,17 @@ export const PLAN_LIMITS = {
 // da chamada porque o custo só é conhecido pela resposta do provider.
 export const AI_CREDITS_TOKENS_PER_UNIT = 100
 
-export type PlanName = keyof typeof PLAN_LIMITS // "free" | "starter" | "pro" | "pro_plus"
+export type PlanName = keyof typeof PLAN_LIMITS // "free" | "pro" | "plus" | "max"
 
 // ===== Feature gates por plano =====
 // Centraliza "qual plano tem acesso a que" — evita string equality
 // espalhada por dezenas de lugares (que sempre quebra quando o enum
 // cresce). Sempre que adicionar feature paga, expande aqui.
 export const PLAN_FEATURES = {
-  free:     { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: false },
-  starter:  { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: true  },
-  pro:      { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
-  pro_plus: { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+  free: { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: false },
+  pro:  { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: true  },
+  plus: { followups: true,  openedNoReply: true,  campaigns: false, multiSend: true,  proContacts: true  },
+  max:  { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
 } as const
 
 /** True se o plano tem auto follow-ups (time-based) liberados. */
@@ -223,7 +228,7 @@ const userSchema = new Schema({
   role:      { type: String, required: true },
 
   // Controle de acesso principal do app
-  plan: { type: String, enum: ["free", "starter", "pro", "pro_plus"], default: "free", required: true },
+  plan: { type: String, enum: ["free", "pro", "plus", "max"], default: "free", required: true },
 
   // Stripe (billing)
   stripe: { type: StripeSchema, default: {} },
