@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom"
 import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, CheckCircle2, AlertCircle,
   Mail, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
-  User as UserIcon, Settings, Plus, Trash2,
+  User as UserIcon, Settings, Plus, Trash2, Clock,
   Megaphone, AlertTriangle, Instagram, Youtube, Building2,
 } from "lucide-react"
 import Portal from "../components/Portal"
@@ -56,6 +56,7 @@ export default function AdmUsers() {
   const [detail, setDetail] = useState<AdminUserDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [editing, setEditing] = useState<Partial<AdminUserDetail["user"]>>({})
+  const [planModalOpen, setPlanModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [tab, setTab] = useState<Tab>("account")
   const [editingTemplate, setEditingTemplate] = useState<AdminTemplate | null>(null)
@@ -127,6 +128,7 @@ export default function AdmUsers() {
           firstName: d.user.firstName,
           lastName:  d.user.lastName,
           plan:      d.user.plan,
+          planExpiresAt: d.user.planExpiresAt || null,
           emailVerified: d.user.emailVerified,
           phone:     d.user.phone,
           country:   d.user.country,
@@ -243,6 +245,15 @@ export default function AdmUsers() {
                       <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
                       {u.role === "Adm" && <Badge text="ADMIN" tone="purple" />}
                       {u.plan !== "free" && <PlanBadge plan={u.plan} />}
+                      {u.planExpiresAt && (
+                        <span
+                          title={`Expires ${new Date(u.planExpiresAt).toLocaleDateString()} — then reverts to free`}
+                          className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-amber-100 text-amber-700 border border-amber-200 inline-flex items-center gap-1"
+                        >
+                          <Clock size={9} />
+                          {Math.max(0, Math.ceil((new Date(u.planExpiresAt).getTime() - Date.now()) / 86400000))}d
+                        </span>
+                      )}
                       {!u.emailVerified && <Badge text="UNVERIFIED" tone="amber" />}
                     </div>
                     <div className="text-xs text-[#64748b] truncate">{u.email}</div>
@@ -403,13 +414,10 @@ export default function AdmUsers() {
                               </div>
                             </Field>
                             <Field label="Plan">
-                              <SelectInput value={editing.plan ?? "free"} onChange={(v) => setEditing(p => ({ ...p, plan: v as any }))}
-                                options={[
-                                  { value: "free", label: "Free" },
-                                  { value: "pro",  label: "Pro" },
-                                  { value: "plus", label: "Plus" },
-                                  { value: "max",  label: "Max" },
-                                ]}
+                              <PlanTriggerButton
+                                plan={(editing.plan as any) ?? "free"}
+                                expiresAt={editing.planExpiresAt ?? null}
+                                onClick={() => setPlanModalOpen(true)}
                               />
                             </Field>
                           </div>
@@ -791,6 +799,18 @@ export default function AdmUsers() {
         </Portal>
       )}
 
+      {/* ===== Plan change popup (custom modal) ===== */}
+      <PlanChangeModal
+        open={planModalOpen}
+        initialPlan={(editing.plan as any) ?? "free"}
+        initialExpiresAt={editing.planExpiresAt ?? null}
+        onCancel={() => setPlanModalOpen(false)}
+        onSave={({ plan, expiresAt }) => {
+          setEditing(p => ({ ...p, plan: plan as any, planExpiresAt: expiresAt }))
+          setPlanModalOpen(false)
+        }}
+      />
+
       {/* ===== Nested: edit template ===== */}
       {editingTemplate && (
         <Portal>
@@ -1043,23 +1063,6 @@ function TextInput({ value, onChange }: { value: string; onChange: (v: string) =
   )
 }
 
-function SelectInput({
-  value, onChange, options,
-}: { value: string; onChange: (v: string) => void; options: { value: string; label: string }[] }) {
-  return (
-    <div className="relative">
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="appearance-none w-full h-9 pl-3 pr-8 rounded-full border border-[#e6e8ec] bg-white text-sm font-semibold text-[#2f2b54] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
-      >
-        {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
-      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b] text-xs">▾</span>
-    </div>
-  )
-}
-
 function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <button
@@ -1073,6 +1076,261 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
       <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition ${checked ? "translate-x-5" : "translate-x-0.5"}`} />
     </button>
   )
+}
+
+// ===== Plan trigger button (mostra estado atual + abre modal) =====
+function PlanTriggerButton({
+  plan, expiresAt, onClick,
+}: {
+  plan: "free" | "pro" | "plus" | "max"
+  expiresAt: string | null
+  onClick: () => void
+}) {
+  const daysLeft = expiresAt
+    ? Math.max(0, Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 86400000))
+    : null
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full h-9 px-3 rounded-full border border-[#e6e8ec] bg-white text-left flex items-center justify-between hover:border-[#2f2b54]/40 transition"
+    >
+      <span className="flex items-center gap-2 min-w-0">
+        <span className="text-sm font-semibold text-[#2f2b54] capitalize">{plan}</span>
+        {expiresAt && (
+          <span
+            title={`Reverts to free on ${new Date(expiresAt).toLocaleDateString()}`}
+            className="text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-200 rounded-full px-1.5 py-0.5 inline-flex items-center gap-1"
+          >
+            <Clock size={9} /> {daysLeft}d left
+          </span>
+        )}
+      </span>
+      <span className="text-[10px] font-bold text-[#6f6aa1]">Change ›</span>
+    </button>
+  )
+}
+
+// ===== Plan change modal — popup customizado =====
+// Plan radio + duration radio + reset preview ("Resets monthly on the Xth").
+// Save aplica em editing state local; Cancel descarta.
+type PlanModalState = {
+  plan: "free" | "pro" | "plus" | "max"
+  expiresAt: string | null
+}
+function PlanChangeModal({
+  open, initialPlan, initialExpiresAt, onCancel, onSave,
+}: {
+  open: boolean
+  initialPlan: "free" | "pro" | "plus" | "max"
+  initialExpiresAt: string | null
+  onCancel: () => void
+  onSave: (state: PlanModalState) => void
+}) {
+  const [plan, setPlan] = useState<PlanModalState["plan"]>(initialPlan)
+  const [expiresAt, setExpiresAt] = useState<string | null>(initialExpiresAt)
+
+  useEffect(() => {
+    if (open) { setPlan(initialPlan); setExpiresAt(initialExpiresAt) }
+  }, [open, initialPlan, initialExpiresAt])
+
+  if (!open) return null
+
+  type Mode = "permanent" | "7d" | "30d" | "90d" | "custom"
+  const currentMode: Mode = (() => {
+    if (!expiresAt) return "permanent"
+    const days = Math.round((new Date(expiresAt).getTime() - Date.now()) / 86400000)
+    if (days === 7)  return "7d"
+    if (days === 30) return "30d"
+    if (days === 90) return "90d"
+    return "custom"
+  })()
+
+  function setMode(m: Mode) {
+    if (m === "permanent") return setExpiresAt(null)
+    const presets = { "7d": 7, "30d": 30, "90d": 90 } as const
+    if (m in presets) {
+      const d = new Date(Date.now() + presets[m as keyof typeof presets] * 86400000)
+      return setExpiresAt(d.toISOString())
+    }
+    // custom — se já tem valor mantém, senão chuta +30d
+    if (m === "custom" && !expiresAt) {
+      const d = new Date(Date.now() + 30 * 86400000)
+      setExpiresAt(d.toISOString())
+    }
+  }
+
+  const customDate = expiresAt ? new Date(expiresAt).toISOString().slice(0, 10) : ""
+  function onCustomChange(yyyymmdd: string) {
+    if (!yyyymmdd) return setExpiresAt(null)
+    setExpiresAt(new Date(`${yyyymmdd}T23:59:59`).toISOString())
+  }
+
+  // Preview do próximo reset — mostra como subscription real
+  const isPaid = plan !== "free"
+  const hasGrant = isPaid && !!expiresAt
+  const grantedAt = new Date() // assume agora pra preview
+  const grantDay = grantedAt.getDate()
+  const nextResetPreview = hasGrant
+    ? new Date(grantedAt.getFullYear(), grantedAt.getMonth() + 1, grantDay)
+    : null
+  const daysLeft = expiresAt
+    ? Math.max(0, Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 86400000))
+    : null
+
+  const PLAN_OPTS: Array<{ k: PlanModalState["plan"]; label: string; color: string }> = [
+    { k: "free", label: "Free", color: "bg-[#f0f2f6] text-[#64748b]" },
+    { k: "pro",  label: "Pro",  color: "bg-[#e9e3ff] text-[#5e51a8]" },
+    { k: "plus", label: "Plus", color: "bg-gradient-to-r from-amber-300 to-pink-400 text-white" },
+    { k: "max",  label: "Max",  color: "bg-gradient-to-r from-[#1a1834] to-[#5e51a8] text-white" },
+  ]
+
+  return (
+    <Portal>
+      <div
+        className="fixed inset-0 z-[1100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+        onClick={onCancel}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-md rounded-3xl bg-white shadow-2xl overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+        >
+          {/* Header */}
+          <div className="px-6 py-4 border-b border-[#e6e8ec] flex items-center justify-between">
+            <h2 className="text-base font-bold text-[#2f2b54]">Change plan</h2>
+            <button onClick={onCancel} aria-label="Close" className="text-[#98a2b3] hover:text-[#2f2b54]">
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="px-6 py-5 flex flex-col gap-5">
+            {/* Plan selector */}
+            <section>
+              <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] mb-2">Plan</div>
+              <div className="grid grid-cols-2 gap-2">
+                {PLAN_OPTS.map((opt) => {
+                  const active = plan === opt.k
+                  return (
+                    <button
+                      key={opt.k}
+                      type="button"
+                      onClick={() => {
+                        setPlan(opt.k)
+                        if (opt.k === "free") setExpiresAt(null)
+                      }}
+                      className={`relative rounded-2xl border-2 p-3 transition flex items-center justify-between ${
+                        active ? "border-[#2f2b54] bg-[#f8f9fb]" : "border-[#e6e8ec] hover:border-[#2f2b54]/40"
+                      }`}
+                    >
+                      <span className={`text-[10px] font-bold rounded px-2 py-0.5 ${opt.color}`}>
+                        {opt.label.toUpperCase()}
+                      </span>
+                      {active && <CheckCircle2 size={16} className="text-[#2f2b54]" />}
+                    </button>
+                  )
+                })}
+              </div>
+            </section>
+
+            {/* Duration — só se plano pago */}
+            {isPaid && (
+              <section>
+                <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] mb-2">Duration</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {([
+                    { k: "permanent", label: "Permanent" },
+                    { k: "7d",  label: "7 days" },
+                    { k: "30d", label: "30 days" },
+                    { k: "90d", label: "90 days" },
+                    { k: "custom", label: "Custom" },
+                  ] as Array<{ k: Mode; label: string }>).map(({ k, label }) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setMode(k)}
+                      className={`text-xs font-bold px-3 h-9 rounded-full transition ${
+                        currentMode === k
+                          ? "bg-[#2f2b54] text-white"
+                          : "bg-white border border-[#e6e8ec] text-[#64748b] hover:border-[#2f2b54]/40"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {currentMode === "custom" && (
+                  <div className="mt-3 flex items-center gap-2">
+                    <input
+                      type="date"
+                      value={customDate}
+                      min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
+                      onChange={(e) => onCustomChange(e.target.value)}
+                      className="h-9 px-3 rounded-full border border-[#e6e8ec] text-sm text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
+                    />
+                    <span className="text-[11px] text-[#64748b]">expires at 23:59</span>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Preview do que vai acontecer */}
+            <section className="rounded-2xl bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] border border-[#e9e3ff] p-4 flex flex-col gap-1.5">
+              <div className="text-[10px] uppercase tracking-wider font-bold text-[#5e51a8]">Subscription preview</div>
+              {plan === "free" ? (
+                <p className="text-sm text-[#2f2b54] leading-snug">
+                  User goes back to <strong>Free</strong>. Quotas reset on the 1st of each month.
+                </p>
+              ) : hasGrant ? (
+                <>
+                  <p className="text-sm text-[#2f2b54] leading-snug">
+                    Granted <strong className="capitalize">{plan}</strong> today.
+                    Monthly quotas reset on the <strong>{ordinal(grantDay)}</strong> of each month.
+                  </p>
+                  <p className="text-[11px] text-[#64748b]">
+                    First reset on {nextResetPreview?.toLocaleDateString(undefined, { day: "numeric", month: "short" })}.
+                    Reverts to Free in <strong>{daysLeft} day{daysLeft === 1 ? "" : "s"}</strong>{" "}
+                    ({new Date(expiresAt!).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}).
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-[#2f2b54] leading-snug">
+                  Granted <strong className="capitalize">{plan}</strong> permanently (no expiry).
+                  Quotas reset on the 1st of each month (no Stripe billing anchor).
+                </p>
+              )}
+            </section>
+          </div>
+
+          {/* Footer */}
+          <div className="px-6 py-4 bg-[#fafbfc] border-t border-[#f0f2f6] flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="h-10 px-4 rounded-full text-sm font-bold text-[#64748b] hover:bg-[#f0f2f6]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => onSave({ plan, expiresAt })}
+              className="h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90"
+            >
+              Apply changes
+            </button>
+          </div>
+        </div>
+      </div>
+    </Portal>
+  )
+}
+
+function ordinal(n: number): string {
+  const s = ["th", "st", "nd", "rd"]
+  const v = n % 100
+  return n + (s[(v - 20) % 10] || s[v] || s[0])
 }
 
 function StatPill({ icon, label, value }: { icon: React.ReactNode; label: string; value: number | string }) {

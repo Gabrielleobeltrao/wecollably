@@ -22,6 +22,10 @@ import {
   scheduleCampaigns,
   runCampaignsOnBoot
 } from "./scheduler/campaign.js"
+import {
+  scheduleAdminGrantExpiry,
+  runAdminGrantExpiryOnBoot
+} from "./scheduler/adminGrantExpiry.js"
 // import {
 //   scheduleReplyPoller,
 //   runReplyPollerOnBoot
@@ -46,6 +50,10 @@ import {
     // ===== Campaign dispatcher =====
     await runCampaignsOnBoot()
     scheduleCampaigns()
+
+    // ===== Admin grant expiry (reverte planos temporários) =====
+    await runAdminGrantExpiryOnBoot()
+    scheduleAdminGrantExpiry()
 
     // ===== Replies ===== (desativado)
     // await runReplyPollerOnBoot()

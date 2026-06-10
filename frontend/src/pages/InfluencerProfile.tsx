@@ -600,18 +600,6 @@ export default function InfluencerProfile() {
           </SectionCard>
 
           <SectionCard
-            icon={<Mail size={14} />}
-            title="Contact"
-            subtitle="How brands reach you."
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Email" icon={<Mail size={12} />} hint="Used for login and reply forwarding">
-                <TextInput value={form.email ?? ""} onChange={(v) => setField("email", v)} type="email" placeholder="you@email.com" />
-              </Field>
-            </div>
-          </SectionCard>
-
-          <SectionCard
             icon={<MapPin size={14} />}
             title="Addresses"
             subtitle="Add multiple shipping addresses — useful when brands ship from different countries (e.g. a US mailbox forwarder)."

@@ -229,6 +229,15 @@ const userSchema = new Schema({
 
   // Controle de acesso principal do app
   plan: { type: String, enum: ["free", "pro", "plus", "max"], default: "free", required: true },
+  // Grant temporário do admin — quando setado, o `plan` acima fica válido só
+  // até essa data. Um job horário (adminGrantExpiry scheduler) varre os
+  // expirados e reverte plan→free + zera essa data. Null = grant permanente
+  // (admin mudou o plano sem prazo). Não é setado por billing real (Stripe).
+  planExpiresAt: { type: Date, default: null, index: true },
+  // Data em que o admin concedeu o grant atual. Funciona como "currentPeriodStart"
+  // — quota reseta no dia do mês que casa com esta data (ex: granted dia 10 →
+  // reset todo dia 10). Null pra users normais (sem grant ativo).
+  planGrantedAt: { type: Date, default: null },
 
   // Stripe (billing)
   stripe: { type: StripeSchema, default: {} },

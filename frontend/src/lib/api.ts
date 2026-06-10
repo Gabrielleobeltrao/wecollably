@@ -583,6 +583,8 @@ export type AdminUserRow = {
   lastName: string
   role: "Creator" | "Adm"
   plan: PlanName
+  planExpiresAt: string | null  // ISO — quando setado, plan expira nessa data
+  planGrantedAt?: string | null // ISO — âncora do reset mensal (só users com grant)
   emailVerified: boolean
   totalEmailsSent: number
   createdAt: string
@@ -879,6 +881,7 @@ export async function updateAdminUser(
     lastName: string
     role: "Creator" | "Adm"
     plan: PlanName
+    planExpiresAt: string | null  // ISO ou null pra remover expiração
     emailVerified: boolean
     phone: string
     country: string

@@ -646,7 +646,7 @@ export async function listAllUsers(req: Request, res: Response) {
 
     const [rows, total] = await Promise.all([
       User.find(filter)
-        .select({ email: 1, name: 1, firstName: 1, lastName: 1, role: 1, plan: 1, emailVerified: 1, createdAt: 1, totalEmailsSent: 1 })
+        .select({ email: 1, name: 1, firstName: 1, lastName: 1, role: 1, plan: 1, planExpiresAt: 1, emailVerified: 1, createdAt: 1, totalEmailsSent: 1 })
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -663,6 +663,7 @@ export async function listAllUsers(req: Request, res: Response) {
         lastName:      u.lastName || "",
         role:          u.role || "Creator",
         plan:          u.plan || "free",
+        planExpiresAt: u.planExpiresAt || null,
         emailVerified: !!u.emailVerified,
         totalEmailsSent: u.totalEmailsSent || 0,
         createdAt:     u.createdAt,
@@ -755,6 +756,8 @@ export async function getUserDetail(req: Request, res: Response) {
         lastName:      user.lastName || "",
         role:          user.role || "Creator",
         plan:          user.plan || "free",
+        planExpiresAt: user.planExpiresAt || null,
+        planGrantedAt: user.planGrantedAt || null,
         emailVerified: !!user.emailVerified,
         phone:         user.phone || "",
         country:       user.country || "",
@@ -884,8 +887,33 @@ export async function updateUserByAdmin(req: Request, res: Response) {
 
     const allowed = ["firstName", "lastName", "role", "plan", "emailVerified", "phone", "country", "city"] as const
     const $set: Record<string, any> = {}
+    const $unset: Record<string, any> = {}
     for (const k of allowed) {
       if (k in req.body) $set[k] = req.body[k]
+    }
+    // Grant temporário: admin escolhe plano + data de expiração. Null = remove
+    // expiração (grant permanente). Valor inválido é ignorado. Também seta
+    // planGrantedAt = now — funciona como `currentPeriodStart` pra resets
+    // mensais de quota (e-mail, AI credits, follow-ups).
+    if ("planExpiresAt" in req.body) {
+      const raw = req.body.planExpiresAt
+      if (raw === null || raw === "") {
+        $unset.planExpiresAt = ""
+        $unset.planGrantedAt = ""
+      } else {
+        const d = new Date(raw)
+        if (!isNaN(d.getTime()) && d.getTime() > Date.now()) {
+          $set.planExpiresAt = d
+          $set.planGrantedAt = new Date() // âncora pro reset mensal de quotas
+        } else {
+          return res.status(400).json({ error: "invalid_planExpiresAt" })
+        }
+      }
+    }
+    // Se admin baixou pra "free", limpa qualquer grant ativo (expiração + âncora)
+    if ($set.plan === "free") {
+      $unset.planExpiresAt = ""
+      $unset.planGrantedAt = ""
     }
     // Username (admin pode forçar com validação + check de colisão)
     if (typeof req.body.username === "string") {
@@ -907,7 +935,7 @@ export async function updateUserByAdmin(req: Request, res: Response) {
     if ($set.role && !["Creator", "Adm"].includes($set.role)) {
       return res.status(400).json({ error: "invalid_role" })
     }
-    if ($set.plan && !["free", "pro"].includes($set.plan)) {
+    if ($set.plan && !["free", "pro", "plus", "max"].includes($set.plan)) {
       return res.status(400).json({ error: "invalid_plan" })
     }
     if (typeof $set.emailVerified !== "undefined") {
@@ -949,11 +977,14 @@ export async function updateUserByAdmin(req: Request, res: Response) {
       const composed = [fn, ln].filter(Boolean).join(" ").trim()
       if (composed) $set.name = composed
     }
-    if (Object.keys($set).length === 0) {
+    if (Object.keys($set).length === 0 && Object.keys($unset).length === 0) {
       return res.status(400).json({ error: "no_fields_to_update" })
     }
 
-    const doc = await User.findByIdAndUpdate(oid, { $set }, { new: true, runValidators: true })
+    const update: Record<string, any> = {}
+    if (Object.keys($set).length   > 0) update.$set   = $set
+    if (Object.keys($unset).length > 0) update.$unset = $unset
+    const doc = await User.findByIdAndUpdate(oid, update, { new: true, runValidators: true })
     if (!doc) return res.status(404).json({ error: "user_not_found" })
 
     return res.json({ ok: true, user: (doc as any).toJSON ? (doc as any).toJSON() : doc })
