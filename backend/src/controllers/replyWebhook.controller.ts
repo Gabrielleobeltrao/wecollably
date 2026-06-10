@@ -7,6 +7,7 @@ import { User } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { Campaign } from "../models/campaign.js"
 import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
+import { uploadAttachment } from "../services/attachmentStorage.js"
 
 // Payload simplificado (compatível com Postmark Inbound; ajustar parser se trocar provider).
 type InboundPayload = {
@@ -23,6 +24,13 @@ type InboundPayload = {
   StrippedTextReply?: string
   MessageID?: string
   Headers?: Array<{ Name: string; Value: string }>
+  Attachments?: Array<{
+    Name?: string
+    Content?: string          // base64 (ignorado — etapa 1 só metadata)
+    ContentType?: string
+    ContentLength?: number
+    ContentID?: string
+  }>
 }
 
 function pickHeader(headers: InboundPayload["Headers"], name: string): string | null {
@@ -202,7 +210,17 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       inboundMsgId,
     ].filter(Boolean).join(" ") || null
 
-    await Message.create({
+    // Limites de segurança — anexos do Postmark podem ser grandes
+    const MAX_INBOUND_ATTACHMENTS = 10
+    const MAX_INBOUND_SIZE        = 25 * 1024 * 1024 // 25MB total
+
+    // Filtra entradas inválidas; pula inline-CID (imagens embutidas no HTML body
+    // — não vale a pena duplicar no painel de anexos).
+    const rawAttachments = Array.isArray(payload.Attachments)
+      ? payload.Attachments.filter(a => a?.Name && !a.ContentID).slice(0, MAX_INBOUND_ATTACHMENTS)
+      : []
+
+    const newMsg = await Message.create({
       conversationId: conv._id,
       userId:         conv.userId,
       direction:      "inbound",
@@ -218,6 +236,35 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       status:         "received",
     })
 
+    // Sobe anexos pro GridFS — se algum falhar, ainda registra metadata sem gridfsId.
+    const inboundAttachments: Array<{ filename: string; size: number; contentType: string; gridfsId: mongoose.Types.ObjectId | null }> = []
+    let totalSize = 0
+    for (const a of rawAttachments) {
+      const filename = String(a.Name).slice(0, 200)
+      const contentType = (a.ContentType || "").slice(0, 120)
+      try {
+        const buf = a.Content ? Buffer.from(a.Content, "base64") : Buffer.alloc(0)
+        totalSize += buf.length
+        if (totalSize > MAX_INBOUND_SIZE) {
+          inboundAttachments.push({ filename, size: buf.length, contentType, gridfsId: null })
+          continue
+        }
+        const gridfsId = buf.length > 0
+          ? await uploadAttachment({
+              buffer: buf, filename, contentType,
+              userId: String(conv.userId), messageId: String(newMsg._id),
+            })
+          : null
+        inboundAttachments.push({ filename, size: buf.length, contentType, gridfsId })
+      } catch (err) {
+        console.error("[replyWebhook] gridfs upload failed:", err)
+        inboundAttachments.push({ filename, size: Number(a.ContentLength) || 0, contentType, gridfsId: null })
+      }
+    }
+    if (inboundAttachments.length > 0) {
+      await Message.updateOne({ _id: newMsg._id }, { $set: { attachments: inboundAttachments } })
+    }
+
     await Conversation.updateOne(
       { _id: conv._id },
       {
@@ -230,6 +277,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
           nextFollowupAt:    null,
           nextOnrFollowupAt: null,
           stopReason:        "replied_by_brand",
+          ...(inboundAttachments.length > 0 ? { hasAttachments: true } : {}),
         },
         $inc: { unreadCount: 1 },
       },

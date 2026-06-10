@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import Portal from "../components/Portal"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import {
   listConversations,
@@ -19,6 +19,7 @@ import {
   toPublicUrl,
   listCampaigns,
   getCampaign,
+  downloadAttachment,
   type ConversationListItem,
   type ConversationDetail,
   type ThreadMessage,
@@ -152,21 +153,88 @@ function StatusChip({
   color: ChipColor
   title?: string
 }) {
+  // Versão clean: sem bg/border/uppercase — só ícone + texto coloridos.
+  // Lê como anotação ao lado, não como bloco/tag. Ideal pra colunas com
+  // múltiplos chips empilhados onde o ruído visual matava o layout.
   const palette: Record<ChipColor, string> = {
-    lavender: "text-[#5e51a8] bg-[#f0eaff] border-[#e9e3ff]",
-    pink:     "text-[#bf2d99] bg-[#fff1f8] border-pink-100",
-    emerald:  "text-emerald-700 bg-emerald-50 border-emerald-200",
-    gray:     "text-[#6f6aa1] bg-[#f0f2f6] border-[#e6e8ec]",
-    red:      "text-red-600 bg-red-50 border-red-200",
+    lavender: "text-[#5e51a8]",
+    pink:     "text-[#bf2d99]",
+    emerald:  "text-emerald-600",
+    gray:     "text-[#6f6aa1]",
+    red:      "text-red-500",
   }
   return (
     <span
       title={title}
-      className={`h-5 px-2 rounded-full border text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 ${palette[color]}`}
+      className={`text-[10px] font-semibold inline-flex items-center gap-1 ${palette[color]}`}
     >
       {icon}
       {text}
     </span>
+  )
+}
+
+// Card de anexo com botão de download. Se `downloadable=false` (anexo legado
+// sem binário no GridFS), botão fica desabilitado mostrando "no download".
+function AttachmentCard({
+  filename, size, contentType, messageId, idx, downloadable,
+}: {
+  filename: string
+  size: number
+  contentType: string
+  messageId: string
+  idx: number
+  downloadable: boolean
+}) {
+  const [busy, setBusy] = useState(false)
+  // Deriva extensão pra rotular o ícone — fallback no contentType se não tiver.
+  const ext = (filename.split(".").pop() || "").toUpperCase().slice(0, 4)
+  let bg = "from-[#6f6aa1] to-[#2f2b54]"
+  const t = (contentType + " " + filename).toLowerCase()
+  if (/pdf/.test(t))                                bg = "from-red-500 to-orange-500"
+  else if (/(zip|rar|7z|tar|gz)/.test(t))           bg = "from-violet-500 to-pink-500"
+  else if (/(docx?|word|odt)/.test(t))              bg = "from-blue-500 to-cyan-500"
+  else if (/(xlsx?|excel|sheet|csv)/.test(t))       bg = "from-emerald-500 to-green-600"
+  else if (/(pptx?|powerpoint|key)/.test(t))        bg = "from-orange-500 to-red-500"
+  else if (/(jpe?g|png|gif|webp|heic|image)/.test(t)) bg = "from-pink-400 to-fuchsia-500"
+  else if (/(mp4|mov|avi|video|webm)/.test(t))      bg = "from-indigo-500 to-purple-600"
+
+  async function handleDownload() {
+    if (!downloadable || busy) return
+    try {
+      setBusy(true)
+      await downloadAttachment(messageId, idx, filename)
+    } catch (e) {
+      console.error(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="group flex items-center gap-3 rounded-xl border border-[#e6e8ec] bg-white px-3 py-2.5 hover:border-[#5e51a8]/40 transition">
+      <div className={`w-9 h-11 rounded-md bg-gradient-to-br ${bg} flex items-center justify-center text-white text-[9px] font-bold shrink-0`}>
+        {ext || "FILE"}
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="text-sm font-semibold text-[#2f2b54] truncate">{filename}</div>
+        <div className="text-[11px] text-[#98a2b3] tabular-nums">{fmtSize(size)}</div>
+      </div>
+      <button
+        type="button"
+        onClick={handleDownload}
+        disabled={!downloadable || busy}
+        title={downloadable ? "Download" : "Binary not available"}
+        className="w-9 h-9 rounded-full flex items-center justify-center text-[#5e51a8] hover:bg-[#f7f3ff] disabled:opacity-30 disabled:cursor-not-allowed shrink-0 transition"
+        aria-label="Download attachment"
+      >
+        {busy ? (
+          <RefreshCw size={14} className="animate-spin" />
+        ) : (
+          <DownloadIcon size={14} />
+        )}
+      </button>
+    </div>
   )
 }
 
@@ -232,14 +300,18 @@ function ConversationRow({
   bucket: Bucket
   fromCampaign?: boolean
 }) {
+  const unread = (it.unreadCount || 0) > 0
+  const showEmail = it.brandId && it.brandEmail && it.brandEmail !== it.brandName
+  const preview = `${it.lastDirection === "outbound" ? "You: " : ""}${it.lastPreview || ""}`
   return (
     <button
       onClick={onClick}
-      className={`w-full text-left pl-3 pr-4 py-3 border-b border-[#e6e8ec] hover:bg-[#f0f2f6] transition ${
+      className={`w-full text-left px-4 py-3 border-b border-[#e6e8ec] hover:bg-[#f0f2f6] transition ${
         active ? "bg-[#f0f2f6]" : ""
       }`}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-start gap-3">
+        {/* Avatar com badge unread */}
         <div
           className={`w-9 h-9 rounded-full overflow-hidden shrink-0 relative ${
             it.brandImageUrl
@@ -252,41 +324,48 @@ function ConversationRow({
           ) : (
             <span className="text-white text-sm font-bold">{initialOf(it.brandName)}</span>
           )}
-          {it.unreadCount > 0 && (
+          {unread && (
             <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#2f2b54] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
               {it.unreadCount}
             </span>
           )}
         </div>
+
+        {/* Conteúdo principal (esquerda):
+            L1 — brand · email
+            L2 — subject (title destaque)
+            L3 — preview, 2 linhas clamped */}
         <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className={`text-sm truncate ${it.unreadCount > 0 ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
-              {/* Brand registrada: brandName é o nome real (sem @). Unknown sender:
-                  brandName é o email cru — NÃO mascara, senão usuário não identifica. */}
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`text-sm truncate ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
               {it.brandName}
             </span>
-            <span className="text-[11px] text-[#98a2b3] shrink-0">{formatRelative(it.lastMessageAt)}</span>
+            {showEmail && (
+              <span className="text-[11px] text-[#6f6aa1] truncate font-mono hidden sm:inline">
+                {maskEmail(it.brandEmail!)}
+              </span>
+            )}
           </div>
-          {/* Email do contato — mascarado SÓ pra brands registradas (proteção do
-              contato real). Sender desconhecido aparece raw no brandName acima. */}
-          {it.brandId && it.brandEmail && it.brandEmail !== it.brandName && (
-            <div className="text-[11px] text-[#6f6aa1] truncate mt-0.5 font-mono">
-              {maskEmail(it.brandEmail)}
-            </div>
-          )}
-          {it.subject && (
-            <div className="text-[11px] text-[#64748b] truncate mt-0.5 font-semibold">
-              {it.subject}
-            </div>
-          )}
-          <div className="text-xs text-[#98a2b3] truncate mt-0.5">
-            {it.lastDirection === "outbound" ? "You: " : ""}
-            {it.lastPreview || ""}
+
+          <div className={`mt-0.5 text-sm truncate ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
+            {it.subject || <span className="text-[#98a2b3] italic font-normal">(no subject)</span>}
           </div>
-          {/* Status chips — padronizados via StatusChip pra consistência visual.
-              Ordem: Campaign (origem) → Reply (estado) → Opened (engagement) →
-              Follow-up (cronograma) → Deleting (alerta). */}
-          <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+
+          {preview.trim() && (
+            <p className="mt-0.5 text-xs text-[#64748b] leading-snug line-clamp-2">
+              {preview}
+            </p>
+          )}
+        </div>
+
+        {/* Coluna direita: data + chips empilhados verticalmente.
+            Data no topo (sempre visível), chips embaixo como anotação clean.
+            Em mobile, oculta tudo exceto a data pra economizar espaço. */}
+        <div className="flex flex-col items-end gap-1 shrink-0 w-[90px] md:w-[120px]">
+          <span className={`text-[11px] tabular-nums whitespace-nowrap ${unread ? "font-bold text-[#bf2d99]" : "text-[#98a2b3]"}`}>
+            {formatRelative(it.lastMessageAt)}
+          </span>
+          <div className="hidden md:flex flex-col items-end gap-0.5 max-w-full">
             {fromCampaign && (
               <StatusChip
                 icon={<Megaphone size={10} />}
@@ -319,10 +398,18 @@ function ConversationRow({
                 title="Follow-up scheduled"
               />
             )}
+            {it.hasAttachments && (
+              <StatusChip
+                icon={<Paperclip size={10} />}
+                text="Files"
+                color="gray"
+                title="This thread has attachments"
+              />
+            )}
             {it.deletedAt && (
               <StatusChip
                 icon={<Trash2 size={10} />}
-                text={`Deletes in ${daysUntilPurge(it.deletedAt)}d`}
+                text={`${daysUntilPurge(it.deletedAt)}d`}
                 color="red"
                 title="Auto-delete scheduled"
               />
@@ -419,10 +506,21 @@ export default function Inbox() {
   function removeAttachment(idx: number) {
     setAttachments(prev => prev.filter((_, i) => i !== idx))
   }
+  // Aviso informativo quando o user anexa video grande — sugere usar link
+  // (Loom/YouTube/etc.) em vez de mandar binário pesado pelo email. Auto-clears
+  // depois de 10s pra não ficar gritando se o user já entendeu.
+  const [videoTip, setVideoTip] = useState<string | null>(null)
+  useEffect(() => {
+    if (!videoTip) return
+    const id = setTimeout(() => setVideoTip(null), 10_000)
+    return () => clearTimeout(id)
+  }, [videoTip])
+
   async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || [])
     e.target.value = "" // reset pra permitir re-select do mesmo arquivo
-    const MAX_TOTAL_BYTES = 10 * 1024 * 1024
+    const MAX_TOTAL_BYTES = 25 * 1024 * 1024
+    const VIDEO_TIP_THRESHOLD = 10 * 1024 * 1024 // > 10MB de vídeo = mostrar dica
     const MAX_FILES = 5
     const existingBytes = attachments.reduce((s, a) => s + a.size, 0)
     const remainingSlots = MAX_FILES - attachments.length
@@ -432,16 +530,23 @@ export default function Inbox() {
     }
     const toAdd: typeof attachments = []
     let runningBytes = existingBytes
+    let triggeredVideoTip = false
     for (const f of files.slice(0, remainingSlots)) {
       if (runningBytes + f.size > MAX_TOTAL_BYTES) {
-        setSendErr(`Attachments exceed 10MB total.`)
+        setSendErr(`Attachments exceed 25MB total.`)
         break
       }
       runningBytes += f.size
+      if (!triggeredVideoTip && f.type.startsWith("video/") && f.size > VIDEO_TIP_THRESHOLD) {
+        triggeredVideoTip = true
+      }
       const b64 = await fileToBase64(f)
       toAdd.push({ name: f.name, size: f.size, type: f.type || "application/octet-stream", content: b64 })
     }
     if (toAdd.length > 0) setAttachments(prev => [...prev, ...toAdd])
+    if (triggeredVideoTip) {
+      setVideoTip("Heads up: videos this size often get blocked or land in spam. Brands prefer a Loom / YouTube link in the message body.")
+    }
   }
 
   // Conversas que pertencem à campanha ativa — usado pra mostrar selo
@@ -614,7 +719,7 @@ export default function Inbox() {
       if (filter === "campaign"       && !isFromCampaign(it)) return false
       // Quick filters (AND entre eles)
       if (quickFilters.has("unread") && (it.unreadCount || 0) === 0) return false
-      if (quickFilters.has("has_attachments") && !(it as any).hasAttachments) return false
+      if (quickFilters.has("has_attachments") && !it.hasAttachments) return false
       if (quickFilters.has("cold")) {
         const age = Date.now() - +new Date(it.lastMessageAt)
         if (age < COLD_MS || it.lastDirection === "inbound") return false
@@ -871,10 +976,9 @@ export default function Inbox() {
 
   return (
     <main className="flex flex-col w-full h-full overflow-hidden">
-      {/* ===== HEADER full-width =====
-            Row 1: title + stats | tabs | density/refresh
-            Row 2: search + date/sort dropdowns + match counter
-            Row 3 (tab Active): primary filter pills | quick filter pills */}
+      {/* ===== HEADER full-width — escondido quando lendo um email pra dar
+            a tela inteira ao conteúdo (sem distração de busca/filtros). ===== */}
+      {!activeId && (
       <div className="px-4 lg:px-10 pt-6 lg:pt-10 pb-3 border-b border-[#e6e8ec]">
         {/* Row 1: título+stats (esquerda) + tabs (centro) + date+sort+match (direita) */}
         <div className="flex items-center gap-3 flex-wrap">
@@ -1099,32 +1203,14 @@ export default function Inbox() {
           )}
         </div>
       </div>
+      )}
 
-      {/* ===== Body: 2 colunas (list + thread) ===== */}
-      <div className="flex flex-1 overflow-hidden px-4 lg:pl-10 lg:pr-0">
-      {/* LIST — mobile: visível só quando não tem activeId; desktop: sempre visível */}
-      <section className={`${activeId ? "hidden md:flex" : "flex"} flex-col w-full md:w-[360px] md:border-r border-[#e6e8ec] h-full`}>
-        {/* Tabs (mobile only — desktop tem pílulas no header full-width) */}
-        <div className="md:hidden flex border-b border-[#e6e8ec]">
-          {(["open", "archived", "trash"] as const).map(t => (
-            <button
-              key={t}
-              onClick={() => { setTab(t); setActiveId(null) }}
-              className={`flex-1 py-2 text-sm font-semibold transition ${
-                tab === t
-                  ? "text-[#2f2b54] border-b-2 border-[#2f2b54]"
-                  : "text-[#64748b] hover:text-[#2f2b54]"
-              }`}
-            >
-              {t === "open" ? "Active" : t === "archived" ? "Archived" : "Trash"}
-            </button>
-          ))}
-        </div>
-
-        {/* Search/filters/quick-filters/sort movidos pro header full-width.
-            A coluna de lista agora só renderiza a lista mesmo. */}
-
-        <div className="flex-1 overflow-y-auto">
+      {/* ===== Body: list full-width OR email view full-width ===== */}
+      <div className="flex flex-col flex-1 overflow-hidden">
+      {!activeId ? (
+      /* ========== LIST VIEW (full-width) ========== */
+      <section className="flex flex-col flex-1 overflow-hidden">
+        <div className="flex-1 overflow-y-auto px-2 sm:px-4 lg:px-10">
           {loadingList && <p className="text-sm text-[#64748b] p-4">Loading…</p>}
           {listErr && <p className="text-sm text-red-600 p-4">{listErr}</p>}
           {!loadingList && !listErr && filtered.length === 0 && (
@@ -1192,311 +1278,358 @@ export default function Inbox() {
           )}
         </div>
       </section>
-
-      {/* DETAIL — mobile: visível quando activeId setado; desktop: sempre */}
-      <section className={`${activeId ? "flex" : "hidden md:flex"} flex-col flex-1 h-full`}>
-        {!activeId ? (
-          <div className="flex-1 flex items-center justify-center text-[#64748b] text-base">
-            Select a conversation to read it
-          </div>
-        ) : (
-          <>
-            {/* Header — compacto no mobile, full no desktop */}
-            <div className="flex items-center justify-between gap-2 px-2 md:px-6 py-3 md:py-4 border-b border-[#e6e8ec]">
-              <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1">
-                {/* Back arrow mobile-only */}
-                <button
-                  onClick={() => setActiveId(null)}
-                  aria-label="Back to list"
-                  className="md:hidden w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] shrink-0"
-                >
-                  <ArrowLeft size={20} />
-                </button>
-                <div
-                  className={`w-9 h-9 md:w-10 md:h-10 rounded-full overflow-hidden shrink-0 ${
-                    detail?.brandImageUrl
-                      ? "bg-gray-200"
-                      : `bg-gradient-to-br ${gradientFromString(detail?.brandName || "")} flex items-center justify-center`
-                  }`}
-                >
-                  {detail?.brandImageUrl ? (
-                    <img
-                      src={toPublicUrl(detail.brandImageUrl)}
-                      alt={detail.brandName}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-white text-base font-bold">{initialOf(detail?.brandName || "")}</span>
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm md:text-base font-bold text-[#2f2b54] truncate leading-tight">
-                    {detail?.brandName || "…"}
-                  </div>
-                  {/* Subject só no desktop pra economizar espaço vertical no mobile */}
-                  <div className="hidden md:block text-xs text-[#64748b] truncate">{detail?.subject}</div>
-                  {/* Follow-up indicator (compacto no mobile) */}
-                  {detail && detail.followupMax > 0 && (
-                    <div className="text-[11px] md:text-xs text-[#64748b] mt-0.5 md:mt-1 flex items-center gap-1.5 truncate">
-                      <Clock size={11} className="shrink-0" />
-                      <span className="truncate">
-                        {detail.nextFollowupAt ? (
-                          <>
-                            FU {formatRelativeFuture(detail.nextFollowupAt)}
-                            <span className="text-[#98a2b3]"> · #{detail.followupIndex + 1}/{detail.followupMax}</span>
-                          </>
-                        ) : detail.stopReason ? (
-                          <span className="text-[#98a2b3]">{formatStopReason(detail.stopReason)}</span>
-                        ) : detail.followupIndex >= detail.followupMax ? (
-                          <span className="text-[#98a2b3]">Sequence complete ({detail.followupIndex}/{detail.followupMax})</span>
-                        ) : null}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Ações: icon-only no mobile, com label no desktop */}
-              <div className="flex items-center gap-1 md:gap-2 shrink-0">
-                {detail && (
-                  detail.nextFollowupAt && detail.followupIndex < detail.followupMax ? (
-                    <button
-                      onClick={handlePauseFollowup}
-                      className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg md:rounded-lg hover:bg-[#f0f2f6] transition justify-center"
-                      title="Pause follow-up sequence"
-                    >
-                      <Repeat size={16} />
-                      <span className="hidden md:inline">Pause FU</span>
-                    </button>
-                  ) : detail.stopReason === "paused_by_user" && detail.status === "open" && detail.followupIndex < detail.followupMax ? (
-                    <button
-                      onClick={handleResumeFollowup}
-                      className="text-sm text-[#6f6aa1] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-[#f0f2f6] transition justify-center"
-                      title="Resume follow-up sequence"
-                    >
-                      <Repeat size={16} />
-                      <span className="hidden md:inline">Resume FU</span>
-                    </button>
-                  ) : null
-                )}
-                {/* Tab-specific actions */}
-                {tab === "trash" ? (
-                  <>
-                    <button
-                      onClick={handleRestore}
-                      className="text-sm text-[#6f6aa1] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-[#f0f2f6] transition justify-center"
-                      title="Restore conversation"
-                    >
-                      <RotateCcw size={16} />
-                      <span className="hidden md:inline">Restore</span>
-                    </button>
-                    <button
-                      onClick={handleDeleteForever}
-                      className="text-sm text-red-500 hover:text-red-700 flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-red-50 transition justify-center"
-                      title="Delete forever"
-                    >
-                      <Trash2 size={16} />
-                      <span className="hidden md:inline">Delete forever</span>
-                    </button>
-                  </>
+      ) : (
+      /* ========== EMAIL VIEW (full-width, centered) ========== */
+      <section className="flex flex-col flex-1 overflow-hidden bg-[#f8f9fb]">
+        {/* Top action bar: back + brand + actions */}
+        <div className="px-6 lg:px-16 py-3 border-b border-[#e6e8ec] shrink-0">
+          <div className=" flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
+              <button
+                onClick={() => setActiveId(null)}
+                aria-label="Back to inbox"
+                className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] shrink-0"
+                title="Back to inbox"
+              >
+                <ArrowLeft size={18} />
+              </button>
+              <div
+                className={`w-9 h-9 rounded-full overflow-hidden shrink-0 ${
+                  detail?.brandImageUrl
+                    ? "bg-gray-200"
+                    : `bg-gradient-to-br ${gradientFromString(detail?.brandName || "")} flex items-center justify-center`
+                }`}
+              >
+                {detail?.brandImageUrl ? (
+                  <img src={toPublicUrl(detail.brandImageUrl)} alt={detail.brandName} className="w-full h-full object-cover" />
                 ) : (
-                  <>
-                    <button
-                      onClick={() => handleArchive(detail?.status !== "archived")}
-                      className="text-sm text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-[#f0f2f6] transition justify-center"
-                      title={detail?.status === "archived" ? "Unarchive" : "Archive"}
-                    >
-                      {detail?.status === "archived" ? <RotateCcw size={16} /> : <Archive size={16} />}
-                      <span className="hidden md:inline">{detail?.status === "archived" ? "Unarchive" : "Archive"}</span>
-                    </button>
-                    <button
-                      onClick={handleTrash}
-                      className="text-sm text-[#64748b] hover:text-red-500 flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg hover:bg-red-50 transition justify-center"
-                      title="Move to trash (auto-delete in 15 days)"
-                    >
-                      <Trash2 size={16} />
-                      <span className="hidden md:inline">Trash</span>
-                    </button>
-                  </>
+                  <span className="text-white text-sm font-bold">{initialOf(detail?.brandName || "")}</span>
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-[#2f2b54] truncate leading-tight">
+                  {detail?.brandName || "…"}
+                </div>
+                {detail?.brandEmail && (
+                  <div className="text-[11px] text-[#6f6aa1] font-mono truncate leading-tight">
+                    {maskEmail(detail.brandEmail)}
+                  </div>
+                )}
+                {detail && detail.followupMax > 0 && (
+                  <div className="text-[11px] text-[#64748b] flex items-center gap-1.5 truncate">
+                    <Clock size={10} className="shrink-0" />
+                    <span className="truncate">
+                      {detail.nextFollowupAt ? (
+                        <>FU {formatRelativeFuture(detail.nextFollowupAt)}<span className="text-[#98a2b3]"> · #{detail.followupIndex + 1}/{detail.followupMax}</span></>
+                      ) : detail.stopReason ? (
+                        <span className="text-[#98a2b3]">{formatStopReason(detail.stopReason)}</span>
+                      ) : detail.followupIndex >= detail.followupMax ? (
+                        <span className="text-[#98a2b3]">Sequence complete ({detail.followupIndex}/{detail.followupMax})</span>
+                      ) : null}
+                    </span>
+                  </div>
                 )}
               </div>
             </div>
 
-            {/* Thread */}
-            <div className="flex-1 overflow-y-auto px-3 md:px-6 py-3 md:py-4 space-y-3 md:space-y-4">
-              {loadingDetail && <p className="text-sm text-[#64748b]">Loading…</p>}
-              {detailErr && <p className="text-sm text-red-600">{detailErr}</p>}
-              {messages.map(m => {
-                const isOut = m.direction === "outbound"
-                return (
-                  <div key={m.id} className={`flex flex-col ${isOut ? "items-end" : "items-start"}`}>
-                    <div
-                      className={`max-w-[90%] md:max-w-[80%] rounded-2xl px-3.5 md:px-4 py-2.5 md:py-3 ${
-                        isOut
-                          ? "bg-white border border-[#e6e8ec] text-[#2f2b54]"
-                          : "bg-gradient-to-br from-pink-50 to-violet-50 border border-pink-100 text-[#2f2b54]"
-                      }`}
-                    >
-                      <div className={`text-xs mb-1 flex items-center flex-wrap gap-2 font-bold ${
-                        isOut ? "text-[#6f6aa1]" : "text-[#bf2d99]"
-                      }`}>
-                        <span>
-                          {isOut ? "You" : m.fromName || "Brand"} ·{" "}
-                          {formatMessageStamp(m.createdAt)}
-                        </span>
-                        {/* Follow-up label */}
-                        {m.isFollowup && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#2f2b54]/10 text-[#2f2b54]">
-                            <Repeat size={10} />
-                            Follow-up #{m.followupIndex}
-                          </span>
-                        )}
-                      </div>
+            <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
+              {detail && (
+                detail.nextFollowupAt && detail.followupIndex < detail.followupMax ? (
+                  <button
+                    onClick={handlePauseFollowup}
+                    className="text-xs text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full md:rounded-full hover:bg-[#f0f2f6] transition justify-center font-semibold"
+                    title="Pause follow-up sequence"
+                  >
+                    <Repeat size={15} />
+                    <span className="hidden md:inline">Pause FU</span>
+                  </button>
+                ) : detail.stopReason === "paused_by_user" && detail.status === "open" && detail.followupIndex < detail.followupMax ? (
+                  <button
+                    onClick={handleResumeFollowup}
+                    className="text-xs text-[#6f6aa1] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full hover:bg-[#f0f2f6] transition justify-center font-semibold"
+                    title="Resume follow-up sequence"
+                  >
+                    <Repeat size={15} />
+                    <span className="hidden md:inline">Resume FU</span>
+                  </button>
+                ) : null
+              )}
+              {tab === "trash" ? (
+                <>
+                  <button
+                    onClick={handleRestore}
+                    className="text-xs text-[#6f6aa1] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full hover:bg-[#f0f2f6] transition justify-center font-semibold"
+                    title="Restore conversation"
+                  >
+                    <RotateCcw size={15} />
+                    <span className="hidden md:inline">Restore</span>
+                  </button>
+                  <button
+                    onClick={handleDeleteForever}
+                    className="text-xs text-red-500 hover:text-red-700 flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full hover:bg-red-50 transition justify-center font-semibold"
+                    title="Delete forever"
+                  >
+                    <Trash2 size={15} />
+                    <span className="hidden md:inline">Delete forever</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={() => handleArchive(detail?.status !== "archived")}
+                    className="text-xs text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full hover:bg-[#f0f2f6] transition justify-center font-semibold"
+                    title={detail?.status === "archived" ? "Unarchive" : "Archive"}
+                  >
+                    {detail?.status === "archived" ? <RotateCcw size={15} /> : <Archive size={15} />}
+                    <span className="hidden md:inline">{detail?.status === "archived" ? "Unarchive" : "Archive"}</span>
+                  </button>
+                  <button
+                    onClick={handleTrash}
+                    className="text-xs text-[#64748b] hover:text-red-500 flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full hover:bg-red-50 transition justify-center font-semibold"
+                    title="Move to trash (auto-delete in 15 days)"
+                  >
+                    <Trash2 size={15} />
+                    <span className="hidden md:inline">Trash</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
 
-                      {m.html ? (
-                        <div
-                          className="prose prose-sm max-w-none"
-                          dangerouslySetInnerHTML={{ __html: m.html }}
-                        />
-                      ) : (
-                        <div className="text-sm whitespace-pre-wrap">{m.text}</div>
-                      )}
+        {/* Scrollable: subject + main email + reply (inline, não sticky) */}
+        <div className="flex-1 overflow-y-auto">
+          <div className=" px-6 lg:px-16 py-6 flex flex-col gap-5">
+            {loadingDetail && <p className="text-sm text-[#64748b]">Loading…</p>}
+            {detailErr && <p className="text-sm text-red-600">{detailErr}</p>}
 
-                      {/* Open indicator — inline, alinhado à direita */}
-                      {isOut && m.openCount > 0 && (
-                        <div
-                          className="mt-2 flex items-center justify-end gap-1 text-[10px] text-[#6f6aa1]"
-                          title={m.firstOpenAt
-                            ? `Opened on ${new Date(m.firstOpenAt).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
-                            : "Opened"}
-                        >
-                          <Eye size={10} />
-                          {m.firstOpenAt && (
-                            <span>
-                              {new Date(m.firstOpenAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
+            {/* Subject (h1) — título da thread no topo, padrão email client */}
+            {detail && !loadingDetail && (
+              <header className="px-1">
+                <h1 className="text-xl md:text-2xl font-bold text-[#2f2b54] leading-tight">
+                  {detail.subject || "(no subject)"}
+                </h1>
+              </header>
+            )}
 
-                    {/* Status footer (outbound only) — só erros agora */}
-                    {isOut && (m.status === "bounced" || m.status === "failed") && (
-                      <div className="text-xs mt-1 mr-1 flex items-center gap-2">
-                        <span className="flex items-center gap-1 text-red-500">
-                          <AlertCircle size={12} />
-                          {m.status === "bounced" ? "Bounced" : "Failed"}
-                          {m.error ? `: ${m.error.slice(0, 60)}` : ""}
-                        </span>
-                      </div>
+            {/* Mensagens em ordem cronológica (oldest first → latest at bottom).
+                Sem repetir avatar/nome do sender (já está no action bar topo) — só
+                meta minimalista (direção + data + chips) + HTML body em largura cheia. */}
+            {!loadingDetail && messages.map((m, i) => {
+              const isOut = m.direction === "outbound"
+              const isFirst = i === 0
+              return (
+                <article
+                  key={m.id}
+                  className={`rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden ${isFirst ? "" : "mt-1"}`}
+                >
+                  {/* Meta strip — direção + data + chips. Sem avatar/nome. */}
+                  <div className="flex items-center gap-3 px-6 py-3 border-b border-[#f0f2f6] text-[11px] flex-wrap">
+                    <span className={`font-bold uppercase tracking-wider ${isOut ? "text-[#5e51a8]" : "text-[#bf2d99]"}`}>
+                      {isOut ? "Sent" : "Reply"}
+                    </span>
+                    <span className="text-[#98a2b3]">·</span>
+                    <span className="text-[#64748b]">{formatMessageStamp(m.createdAt)}</span>
+                    {m.isFollowup && (
+                      <span className="inline-flex items-center gap-1 font-semibold text-amber-600">
+                        <Repeat size={10} /> Follow-up #{m.followupIndex}
+                      </span>
+                    )}
+                    {isOut && m.openCount > 0 && (
+                      <span
+                        className="inline-flex items-center gap-1 font-semibold text-emerald-600"
+                        title={m.firstOpenAt
+                          ? `Opened on ${new Date(m.firstOpenAt).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
+                          : "Opened"}
+                      >
+                        <Eye size={10} />
+                        Opened{m.openCount > 1 ? ` · ${m.openCount}x` : ""}
+                      </span>
                     )}
                   </div>
-                )
-              })}
-              <div ref={threadEndRef} />
-            </div>
 
-            {/* Composer — Layout já cuida do clearance da bottom nav */}
-            <div className="border-t border-[#e6e8ec] px-3 md:px-6 py-3 md:py-4 bg-white">
-              {sendErr && <p className="text-sm text-red-600 mb-2">{sendErr}</p>}
-              {cooldown && !cooldown.allowed && cooldown.nextAllowedAt && (
-                <div className="mb-2 flex items-center gap-2 text-xs text-[#6f6aa1] bg-[#f0f2f6] border border-[#e6e8ec] rounded-xl px-3 py-2">
-                  <span className="font-bold text-[#2f2b54]">Anti-spam:</span>
-                  <span>waiting {cooldown.cooldownHours}h between sends to the same contact.</span>
-                  <CountdownPill
-                    targetISO={cooldown.nextAllowedAt}
-                    onExpire={() => setCooldown(c => c ? { ...c, allowed: true, remainingMs: 0 } : c)}
-                  />
+                  {/* HTML body em largura cheia (respeita margem lateral do container) */}
+                  <div className="px-6 py-6">
+                    {m.html ? (
+                      <div
+                        className="prose prose-base max-w-none text-[#2f2b54]"
+                        dangerouslySetInnerHTML={{ __html: m.html }}
+                      />
+                    ) : (
+                      <div className="text-sm text-[#2f2b54] whitespace-pre-wrap leading-relaxed">{m.text}</div>
+                    )}
+                  </div>
+
+                  {/* Anexos (metadata-only — etapa 1, sem download). Mostra cards
+                      tipo Gmail com ícone do tipo de arquivo + nome + tamanho. */}
+                  {m.attachments && m.attachments.length > 0 && (
+                    <div className="px-6 pb-5">
+                      <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] mb-2 flex items-center gap-1.5">
+                        <Paperclip size={11} />
+                        {m.attachments.length} attachment{m.attachments.length === 1 ? "" : "s"}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {m.attachments.map((a, i) => (
+                          <AttachmentCard
+                            key={i}
+                            messageId={m.id}
+                            idx={a.idx ?? i}
+                            filename={a.filename}
+                            size={a.size}
+                            contentType={a.contentType}
+                            downloadable={a.downloadable}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Erro de envio */}
+                  {isOut && (m.status === "bounced" || m.status === "failed") && (
+                    <div className="px-6 py-3 bg-red-50 border-t border-red-100 text-sm text-red-700 flex items-center gap-2">
+                      <AlertCircle size={14} className="shrink-0" />
+                      <span className="font-semibold">{m.status === "bounced" ? "Bounced" : "Failed"}</span>
+                      {m.error && <span className="truncate opacity-80">· {m.error.slice(0, 120)}</span>}
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+
+            {/* ===== REPLY — informações pra responder o email ===== */}
+            {detail && !loadingDetail && (
+              <section className="mt-2">
+                <div className="flex items-center gap-2 mb-3 px-1">
+                  <Send size={14} className="text-[#5e51a8]" />
+                  <h2 className="text-sm font-bold text-[#2f2b54]">
+                    Reply to {detail.brandName}
+                  </h2>
+                  {detail.brandEmail && (
+                    <span className="text-[11px] text-[#98a2b3] font-mono truncate">
+                      · {maskEmail(detail.brandEmail)}
+                    </span>
+                  )}
                 </div>
-              )}
 
-              {/* Attachment chips */}
-              {attachments.length > 0 && (
-                <div className="mb-2 flex flex-wrap gap-2">
-                  {attachments.map((a, i) => (
-                    <div key={i} className="inline-flex items-center gap-1.5 bg-[#f0f2f6] border border-[#e6e8ec] rounded-full pl-2.5 pr-1 py-1 text-xs">
-                      <FileText size={12} className="text-[#6f6aa1]" />
-                      <span className="font-semibold text-[#2f2b54] max-w-[180px] truncate">{a.name}</span>
-                      <span className="text-[#98a2b3] tabular-nums">{fmtSize(a.size)}</span>
+                <div className="rounded-2xl border border-[#e6e8ec] bg-white p-5">
+                  {sendErr && <p className="text-sm text-red-600 mb-2">{sendErr}</p>}
+                  {cooldown && !cooldown.allowed && cooldown.nextAllowedAt && (
+                    <div className="mb-3 flex items-center gap-2 text-xs text-[#6f6aa1] bg-[#f0f2f6] border border-[#e6e8ec] rounded-xl px-3 py-2">
+                      <span className="font-bold text-[#2f2b54]">Anti-spam:</span>
+                      <span>waiting {cooldown.cooldownHours}h between sends to the same contact.</span>
+                      <CountdownPill
+                        targetISO={cooldown.nextAllowedAt}
+                        onExpire={() => setCooldown(c => c ? { ...c, allowed: true, remainingMs: 0 } : c)}
+                      />
+                    </div>
+                  )}
+
+                  {/* Attachment chips */}
+                  {attachments.length > 0 && (
+                    <div className="mb-3 flex flex-wrap gap-2">
+                      {attachments.map((a, i) => (
+                        <div key={i} className="inline-flex items-center gap-1.5 bg-[#f0f2f6] border border-[#e6e8ec] rounded-full pl-2.5 pr-1 py-1 text-xs">
+                          <FileText size={12} className="text-[#6f6aa1]" />
+                          <span className="font-semibold text-[#2f2b54] max-w-[180px] truncate">{a.name}</span>
+                          <span className="text-[#98a2b3] tabular-nums">{fmtSize(a.size)}</span>
+                          <button
+                            type="button"
+                            onClick={() => removeAttachment(i)}
+                            aria-label="Remove attachment"
+                            className="w-5 h-5 rounded-full hover:bg-white flex items-center justify-center text-[#64748b]"
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Video tip — sugere link em vez de anexo bruto. Auto-clear em 10s. */}
+                  {videoTip && (
+                    <div className="mb-3 flex items-start gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5">
+                      <AlertCircle size={14} className="shrink-0 mt-0.5 text-amber-600" />
+                      <div className="flex-1 leading-snug">{videoTip}</div>
                       <button
                         type="button"
-                        onClick={() => removeAttachment(i)}
-                        aria-label="Remove attachment"
-                        className="w-5 h-5 rounded-full hover:bg-white flex items-center justify-center text-[#64748b]"
+                        onClick={() => setVideoTip(null)}
+                        aria-label="Dismiss"
+                        className="text-amber-700 hover:text-amber-900 shrink-0 -mr-1 -mt-0.5"
                       >
-                        <X size={11} />
+                        <X size={13} />
                       </button>
                     </div>
-                  ))}
+                  )}
+
+                  {composerMode === "rich" ? (
+                    <SimpleEmailEditor value={replyHtml} onChange={setReplyHtml} />
+                  ) : (
+                    <textarea
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      rows={5}
+                      placeholder={cooldown && !cooldown.allowed ? "Cooldown active — wait for the timer to finish" : "Type your reply…"}
+                      disabled={!!(cooldown && !cooldown.allowed)}
+                      className="w-full resize-none rounded-xl border border-[#e6e8ec] bg-white px-4 py-3 text-sm focus:outline-none focus:border-[#2f2b54]/40 disabled:bg-[#f8f9fb] disabled:text-[#98a2b3]"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                          e.preventDefault()
+                          handleSend()
+                        }
+                      }}
+                    />
+                  )}
+
+                  <div className="mt-3 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setComposerMode(m => m === "rich" ? "text" : "rich")}
+                      className={`inline-flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold transition ${
+                        composerMode === "rich"
+                          ? "bg-[#2f2b54] text-white"
+                          : "text-[#64748b] hover:bg-[#f0f2f6]"
+                      }`}
+                      title={composerMode === "rich" ? "Switch to plain text" : "Switch to rich editor"}
+                    >
+                      <Type size={13} /> <span className="hidden sm:inline">Format</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={pickFiles}
+                      disabled={attachments.length >= 5}
+                      className="inline-flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50 disabled:cursor-not-allowed"
+                      title="Attach files (max 5 · 25MB total)"
+                    >
+                      <Paperclip size={13} /> <span className="hidden sm:inline">Attach</span>
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      className="hidden"
+                      onChange={handleFilesSelected}
+                    />
+
+                    <div className="flex-1" />
+
+                    <button
+                      onClick={handleSend}
+                      disabled={sending || !!(cooldown && !cooldown.allowed)}
+                      className="gradient-brand text-white rounded-full h-9 px-5 text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
+                    >
+                      <Send size={14} />
+                      {sending ? "Sending…" : "Send"}
+                    </button>
+                  </div>
                 </div>
-              )}
+              </section>
+            )}
 
-              {/* Input area */}
-              {composerMode === "rich" ? (
-                <SimpleEmailEditor value={replyHtml} onChange={setReplyHtml} />
-              ) : (
-                <textarea
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  rows={3}
-                  placeholder={cooldown && !cooldown.allowed ? "Cooldown active — wait for the timer to finish" : "Reply…"}
-                  disabled={!!(cooldown && !cooldown.allowed)}
-                  className="w-full resize-none rounded-2xl border border-[#e6e8ec] bg-white px-4 py-2.5 text-sm focus:outline-none focus:border-[#2f2b54]/40 disabled:bg-[#f8f9fb] disabled:text-[#98a2b3]"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                      e.preventDefault()
-                      handleSend()
-                    }
-                  }}
-                />
-              )}
-
-              {/* Toolbar — Format toggle · Attach · Send */}
-              <div className="mt-2 flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setComposerMode(m => m === "rich" ? "text" : "rich")}
-                  className={`inline-flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold transition ${
-                    composerMode === "rich"
-                      ? "bg-[#2f2b54] text-white"
-                      : "text-[#64748b] hover:bg-[#f0f2f6]"
-                  }`}
-                  title={composerMode === "rich" ? "Switch to plain text" : "Switch to rich editor"}
-                >
-                  <Type size={13} /> <span className="hidden sm:inline">Format</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={pickFiles}
-                  disabled={attachments.length >= 5}
-                  className="inline-flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-bold text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50 disabled:cursor-not-allowed"
-                  title="Attach files (max 5 · 10MB total)"
-                >
-                  <Paperclip size={13} /> <span className="hidden sm:inline">Attach</span>
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  className="hidden"
-                  onChange={handleFilesSelected}
-                />
-
-                <div className="flex-1" />
-
-                <button
-                  onClick={handleSend}
-                  disabled={sending || !!(cooldown && !cooldown.allowed)}
-                  className="gradient-brand text-white rounded-full h-9 px-5 text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
-                >
-                  <Send size={14} />
-                  {sending ? "Sending…" : "Send"}
-                </button>
-              </div>
-            </div>
-          </>
-        )}
+            <div ref={threadEndRef} />
+          </div>
+        </div>
       </section>
+      )}
       </div>
 
       {/* ===== Empty Trash confirm modal ===== */}

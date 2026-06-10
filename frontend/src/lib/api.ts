@@ -1393,6 +1393,8 @@ export type ConversationListItem = {
   // Open tracking do último outbound (pixel transparente no email)
   lastOutboundOpenedAt: string | null
   lastOutboundOpenCount: number
+  // True se alguma message da thread tem anexo (metadata-only)
+  hasAttachments: boolean
 }
 
 export type ConversationDetail = {
@@ -1428,6 +1430,7 @@ export type ThreadMessage = {
   firstOpenAt: string | null
   openCount: number
   error: string | null
+  attachments: Array<{ idx: number; filename: string; size: number; contentType: string; downloadable: boolean }>
 }
 
 function authHeaders(): Record<string, string> {
@@ -1472,6 +1475,30 @@ export async function deleteConversationForever(id: string) {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to delete")
   return data as { ok: true }
+}
+
+/** URL absoluta pra download de anexo. Inclui o accessToken como query param
+ *  porque <a download> não envia headers — backend tem que aceitar token via query
+ *  ou cookie. Simplificação: deixa o usuário clicar no link autenticado via cookie
+ *  da sessão (mesma origem) ou via a função fetchAttachmentBlob abaixo. */
+export function attachmentDownloadUrl(messageId: string, idx: number): string {
+  return `${API_ORIGIN}/inbox/messages/${messageId}/attachments/${idx}/download`
+}
+
+/** Baixa o anexo via fetch (com Authorization header) e dispara save-as no browser.
+ *  Usar isso em vez de <a href> simples pra preservar JWT auth. */
+export async function downloadAttachment(messageId: string, idx: number, filename: string) {
+  const res = await apiFetch(attachmentDownloadUrl(messageId, idx))
+  if (!res.ok) throw new Error("Failed to download attachment")
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export async function getConversation(id: string) {

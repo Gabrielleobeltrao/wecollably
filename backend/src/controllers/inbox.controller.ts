@@ -7,6 +7,7 @@ import { getMailer } from "../services/mailer/index.js"
 import { User } from "../models/user.js"
 import { checkCooldown } from "../services/manualCooldown.js"
 import { injectOpenPixel, newTrackingId } from "./../services/outreach.js"
+import { uploadAttachment, openDownloadStream, getAttachmentInfo } from "../services/attachmentStorage.js"
 
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -95,6 +96,7 @@ export async function listConversationsHandler(req: Request, res: Response) {
       // Open tracking do último outbound (null se nunca foi aberto OU nunca enviou)
       lastOutboundOpenedAt:  lastOut?.firstOpenAt || null,
       lastOutboundOpenCount: Array.isArray(lastOut?.openEvents) ? lastOut.openEvents.length : 0,
+      hasAttachments:        !!c.hasAttachments,
     }
   })
 
@@ -154,6 +156,13 @@ export async function getConversationHandler(req: Request, res: Response) {
       firstOpenAt:  m.firstOpenAt || null,
       openCount:    Array.isArray(m.openEvents) ? m.openEvents.length : 0,
       error:        m.error || null,
+      attachments:  Array.isArray(m.attachments) ? m.attachments.map((a: any, idx: number) => ({
+        idx,
+        filename:    a.filename,
+        size:        a.size || 0,
+        contentType: a.contentType || "",
+        downloadable: !!a.gridfsId,
+      })) : [],
     }
   })
 
@@ -279,6 +288,49 @@ export async function deleteConversationHandler(req: Request, res: Response) {
 }
 
 /**
+ * GET /inbox/messages/:id/attachments/:idx/download
+ * Stream do anexo armazenado no GridFS. Auth: o user precisa ser dono da
+ * conversa pra baixar. `idx` é a posição do anexo no array da mensagem.
+ */
+export async function downloadAttachmentHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  let msgId: mongoose.Types.ObjectId
+  try { msgId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const idx = parseInt(String(req.params.idx), 10)
+  if (!Number.isInteger(idx) || idx < 0) return res.status(400).json({ error: "invalid_idx" })
+
+  const msg = await Message.findById(msgId).select({ userId: 1, attachments: 1 }).lean() as any
+  if (!msg) return res.status(404).json({ error: "not_found" })
+  if (String(msg.userId) !== userId) return res.status(403).json({ error: "forbidden" })
+
+  const att = (msg.attachments || [])[idx]
+  if (!att || !att.gridfsId) return res.status(404).json({ error: "attachment_not_found" })
+
+  const info = await getAttachmentInfo(att.gridfsId)
+  if (!info) return res.status(404).json({ error: "binary_missing" })
+
+  res.setHeader("Content-Type", att.contentType || info.contentType)
+  res.setHeader("Content-Length", String(info.length))
+  // Disposition: inline pra imagens/PDFs (preview no browser), attachment pro resto
+  const isPreviewable = /^(image\/|application\/pdf|text\/)/.test(att.contentType || info.contentType)
+  res.setHeader(
+    "Content-Disposition",
+    `${isPreviewable ? "inline" : "attachment"}; filename="${encodeURIComponent(att.filename || info.filename)}"`,
+  )
+
+  const stream = openDownloadStream(att.gridfsId)
+  stream.on("error", (err) => {
+    console.error("[inbox/attachment:download] stream error:", err)
+    if (!res.headersSent) res.status(500).json({ error: "stream_failed" })
+  })
+  stream.pipe(res)
+}
+
+/**
  * POST /inbox/conversations/:id/followup-pause
  * Para a sequência de follow-up dessa conversa (não desabilita o feature global do user).
  */
@@ -370,9 +422,11 @@ export async function replyToConversationHandler(req: Request, res: Response) {
   const { html, text, subject, attachments } = req.body || {}
   if (!html) return res.status(400).json({ error: "missing_html" })
 
-  // Sanitiza anexos: cap em 5 arquivos, total ~10MB (base64 ~33% maior que binário)
+  // Sanitiza anexos: cap em 5 arquivos, total ~25MB (base64 ~33% maior que binário).
+  // 25MB acomoda fotos em alta resolução e videos curtinhos comprimidos — sem
+  // estourar o hard limit de 40MB do Resend (sobra ~15MB pro HTML/headers).
   const MAX_ATTACHMENTS  = 5
-  const MAX_TOTAL_BYTES  = 10 * 1024 * 1024 // 10MB binary
+  const MAX_TOTAL_BYTES  = 25 * 1024 * 1024 // 25MB binary
   const cleanAttachments: Array<{ filename: string; content: string; contentType?: string }> = []
   if (Array.isArray(attachments)) {
     if (attachments.length > MAX_ATTACHMENTS) {
@@ -460,6 +514,36 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     trackingId,
   })
 
+  // Anexos: sobe pro GridFS DEPOIS de criar a Message (precisa do _id no metadata),
+  // depois faz updateOne setando attachments com gridfsId. Se algum upload falhar,
+  // ainda assim o email vai sair com o anexo no Resend (já enviou via cleanAttachments).
+  const attachmentMeta: Array<{ filename: string; size: number; contentType: string; gridfsId: mongoose.Types.ObjectId }> = []
+  if (cleanAttachments.length > 0) {
+    for (const a of cleanAttachments) {
+      try {
+        const buf = Buffer.from(a.content, "base64")
+        const gridfsId = await uploadAttachment({
+          buffer:      buf,
+          filename:    a.filename,
+          contentType: a.contentType || "application/octet-stream",
+          userId,
+          messageId:   msg._id.toString(),
+        })
+        attachmentMeta.push({
+          filename:    a.filename,
+          size:        buf.length,
+          contentType: a.contentType || "",
+          gridfsId,
+        })
+      } catch (err) {
+        console.error("[inbox/reply] gridfs upload failed:", err)
+      }
+    }
+    if (attachmentMeta.length > 0) {
+      await Message.updateOne({ _id: msg._id }, { $set: { attachments: attachmentMeta } })
+    }
+  }
+
   try {
     const mailer = getMailer()
     const result = await mailer.send({
@@ -491,7 +575,13 @@ export async function replyToConversationHandler(req: Request, res: Response) {
 
     await Conversation.updateOne(
       { _id: conv._id },
-      { $set: { lastMessageAt: new Date(), status: "open" } },
+      {
+        $set: {
+          lastMessageAt: new Date(),
+          status: "open",
+          ...(attachmentMeta.length > 0 ? { hasAttachments: true } : {}),
+        },
+      },
     )
 
     return res.json({ ok: true, messageId: msg._id.toString() })

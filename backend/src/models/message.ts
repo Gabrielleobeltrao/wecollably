@@ -50,6 +50,17 @@ const MessageSchema = new Schema(
       ip: { type: String, default: "" },
       ua: { type: String, default: "" },
     }],
+
+    // ===== Anexos =====
+    // Binário vai pro GridFS bucket "attachments"; aqui guardamos metadata +
+    // ponteiro `gridfsId`. Quando `gridfsId` é null, o anexo não tem download
+    // (anexos antigos pré-etapa-2 ou perdidos no provider sem armazenar).
+    attachments: [{
+      filename:    { type: String, required: true },
+      size:        { type: Number, default: 0 },     // bytes
+      contentType: { type: String, default: "" },
+      gridfsId:    { type: Schema.Types.ObjectId, default: null }, // bucket "attachments"
+    }],
   },
   { timestamps: true }
 )

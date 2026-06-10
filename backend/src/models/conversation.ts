@@ -62,6 +62,10 @@ const ConversationSchema = new Schema(
     // Soft delete — quando setado, conv vai pra "Trash". Hard delete acontece
     // automaticamente 15 dias depois via scheduler. Indexed pra varredura rápida.
     deletedAt:         { type: Date,   default: null, index: true },
+
+    // Sinaliza se alguma mensagem da thread tem anexo (in OU out). Mantido na
+    // conversa pra que o filtro "Attachments" no inbox liste sem JOIN.
+    hasAttachments:    { type: Boolean, default: false, index: true },
   },
   { timestamps: true }
 )

@@ -12,6 +12,7 @@ import {
   trashConversationHandler,
   restoreConversationHandler,
   deleteConversationHandler,
+  downloadAttachmentHandler,
 } from "../controllers/inbox.controller.js"
 
 const router = Router()
@@ -27,5 +28,6 @@ router.post  ("/inbox/conversations/:id/followup-resume",  requireAuth, resumeFo
 router.post  ("/inbox/conversations/:id/trash",            requireAuth, trashConversationHandler)
 router.post  ("/inbox/conversations/:id/restore",          requireAuth, restoreConversationHandler)
 router.delete("/inbox/conversations/:id",                  requireAuth, deleteConversationHandler)
+router.get   ("/inbox/messages/:id/attachments/:idx/download", requireAuth, downloadAttachmentHandler)
 
 export default router
