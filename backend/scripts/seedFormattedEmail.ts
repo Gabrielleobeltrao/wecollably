@@ -97,39 +97,6 @@ const INBOUND_HTML = `
     </tr>
   </table>
 
-  <h3 style="font-size: 14px; font-weight: 700; color: #2f2b54; margin: 24px 0 10px; text-transform: uppercase; letter-spacing: 0.5px;">
-    Attached
-  </h3>
-
-  <div style="display: block;">
-    <!-- Attachment card 1 — Brief PDF -->
-    <div style="display: flex; align-items: center; gap: 12px; border: 1px solid #e6e8ec; border-radius: 12px; padding: 12px; margin-bottom: 10px;">
-      <div style="width: 36px; height: 44px; background: linear-gradient(135deg, #ef4444, #f97316); border-radius: 6px; display: flex; align-items: center; justify-content: center; color: white; font-weight: 700; font-size: 10px; flex-shrink: 0;">PDF</div>
-      <div style="flex: 1;">
-        <div style="font-size: 13px; font-weight: 600; color: #2f2b54;">Aurora_Summer_Brief.pdf</div>
-        <div style="font-size: 11px; color: #98a2b3;">2.4 MB · brand guidelines + shot list</div>
-      </div>
-    </div>
-
-    <!-- Attachment card 2 — Contract -->
-    <div style="display: flex; align-items: center; gap: 12px; border: 1px solid #e6e8ec; border-radius: 12px; padding: 12px; margin-bottom: 10px;">
-      <div style="width: 36px; height: 44px; background: linear-gradient(135deg, #3b82f6, #06b6d4); border-radius: 6px; display: flex; align-items: center; justify-content: center; color: white; font-weight: 700; font-size: 9px; flex-shrink: 0;">DOCX</div>
-      <div style="flex: 1;">
-        <div style="font-size: 13px; font-weight: 600; color: #2f2b54;">Influencer_Agreement_v3.docx</div>
-        <div style="font-size: 11px; color: #98a2b3;">86 KB · pre-filled, ready to sign</div>
-      </div>
-    </div>
-
-    <!-- Attachment card 3 — Reference imgs ZIP -->
-    <div style="display: flex; align-items: center; gap: 12px; border: 1px solid #e6e8ec; border-radius: 12px; padding: 12px;">
-      <div style="width: 36px; height: 44px; background: linear-gradient(135deg, #8b5cf6, #ec4899); border-radius: 6px; display: flex; align-items: center; justify-content: center; color: white; font-weight: 700; font-size: 10px; flex-shrink: 0;">ZIP</div>
-      <div style="flex: 1;">
-        <div style="font-size: 13px; font-weight: 600; color: #2f2b54;">Reference_Visuals.zip</div>
-        <div style="font-size: 11px; color: #98a2b3;">18.2 MB · mood board + product cutouts</div>
-      </div>
-    </div>
-  </div>
-
   <h3 style="font-size: 14px; font-weight: 700; color: #2f2b54; margin: 28px 0 12px; text-transform: uppercase; letter-spacing: 0.5px;">
     Moodboard preview
   </h3>
