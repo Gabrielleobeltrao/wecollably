@@ -1,8 +1,8 @@
 # WeCollably
 
-> AI-friendly outreach platform that helps fashion, beauty and lifestyle creators pitch brand collaborations professionally — with verified PR contacts, smart follow-ups, and an all-in-one inbox.
+> AI-friendly outreach platform that helps fashion, beauty and lifestyle creators pitch brand collaborations professionally — with verified PR contacts, smart follow-ups, automated campaigns, and an email-client-grade inbox.
 
-WeCollably gives every creator their own pitch email address (`<username>@wecollably.com`), a curated directory of verified PR/marketing contacts, reusable email templates with social-stats variables, and an inbox that routes brand replies back into one place.
+WeCollably gives every creator their own pitch email address (`<username>@wecollably.com`), a curated directory of verified PR/marketing contacts, reusable email templates with social-stats variables, an inbox that routes brand replies back into one place with full attachment support, and a campaign engine that orchestrates outreach at scale.
 
 ---
 
@@ -12,10 +12,13 @@ WeCollably gives every creator their own pitch email address (`<username>@wecoll
 - **Node.js 20 + TypeScript** (ESM, `tsx watch` in dev)
 - **Express 5**
 - **MongoDB Atlas** via **Mongoose 8** (`@better-auth/mongo-adapter` uses the native driver too)
+- **GridFS** (Mongo native) — attachment binary storage (no S3 dependency)
 - **Better Auth** — sessions over httpOnly cookies (email + password)
-- **Resend** — transactional + outbound creator emails, plus Inbound Email webhook for incoming brand replies
-- **Stripe** — Pro subscription billing
-- **node-cron** — scheduled jobs (follow-ups, monthly usage reset, trash purger, campaign dispatcher)
+- **Resend** — outbound creator emails + webhook events (delivered, bounced, complained, opened)
+- **Postmark** — inbound email parsing (brand replies → conversation messages, including attachments)
+- **Stripe** — 4-tier subscription billing (Pro / Plus / Max), customer portal, webhooks
+- **node-cron** — scheduled jobs (follow-ups, monthly usage reset, trash purger, campaign dispatcher, admin grant expiry)
+- **OpenAI** (gpt-4o-mini) — AI template generator, credit-metered per plan
 - **AES-256-GCM** — encryption of OAuth tokens at rest
 
 ### Frontend (`/frontend`)
@@ -33,81 +36,246 @@ WeCollably gives every creator their own pitch email address (`<username>@wecoll
 
 ```
 wecollably/
-├── package.json              # Monorepo orchestrator (concurrently)
+├── package.json                  # Monorepo orchestrator (concurrently)
+├── README.md
 ├── backend/
-│   ├── .env                  # Local env (gitignored)
-│   ├── .env.example          # Reference for required env vars
+│   ├── .env                      # Local env (gitignored)
+│   ├── .env.example              # Reference for required env vars
+│   ├── scripts/                  # One-shot ops scripts (migrations, demo seeds)
+│   │   ├── migrateRenamePlans.ts
+│   │   ├── seedFormattedEmail.ts # Demo conversation with rich HTML + downloadable PDF
+│   │   ├── seedBounceData.ts
+│   │   ├── seedCampaignDemo.ts
+│   │   ├── seedEmailVarietyData.ts
+│   │   └── setDemoPlan.ts
 │   └── src/
-│       ├── server.ts         # Boot (dotenv → DB → cron → listen)
-│       ├── app.ts            # Express app + middleware + routes
+│       ├── server.ts             # Boot (dotenv → DB → cron → listen)
+│       ├── app.ts                # Express app + middleware + routes
 │       ├── lib/
 │       │   ├── auth.ts                # Better Auth config
+│       │   ├── quotaPeriod.ts         # Monthly reset anchor (Stripe / admin-grant / calendar)
 │       │   ├── socialTokens.ts        # AES-GCM token encryption + OAuth state HMAC
-│       │   ├── socialTemplateVars.ts  # Builds {{instagramFollowers}} etc. for templates
+│       │   ├── socialTemplateVars.ts  # Builds {{instagramFollowers}} etc.
+│       │   ├── followupLimits.ts      # Sanitize per-plan follow-up settings
 │       │   └── username.ts            # Username validation + availability
-│       ├── middleware/requireAuth.ts  # BA session → req.user
+│       ├── middleware/requireAuth.ts
 │       ├── models/                    # Mongoose schemas
-│       │   ├── user.ts                # Creator profile + plan + socialAccounts subdoc + addresses[]
-│       │   ├── brand.ts               # Curated PR/marketing contacts per brand
-│       │   ├── campaign.ts            # Outreach campaign (1 per user) + queue + append-only events
-│       │   ├── conversation.ts        # Thread per (user × brand × email)
-│       │   ├── message.ts             # In/out message log
-│       │   └── emailLog.ts            # Resend webhook events
+│       │   ├── user.ts                # Creator profile + plan + planExpiresAt + planGrantedAt + stripe subdoc + socialAccounts + addresses[] + emailUsage + aiCreditsUsage + followupUsage
+│       │   ├── brand.ts               # Brand + emailList[] (email + bounce tracking + lastDeliveredAt + pro flag)
+│       │   ├── campaign.ts            # Outreach campaign (1 per user) + queue + append-only events + cycle counter
+│       │   ├── conversation.ts        # Thread per (user × brand × email) + hasAttachments + campaignId + follow-up state
+│       │   ├── message.ts             # In/out message + isFollowup + followupIndex + tracking pixel + attachments[]
+│       │   ├── emailLog.ts            # Resend webhook events
+│       │   └── aiUsageLog.ts          # Every LLM call (input/output/tokens/credits/feature)
 │       ├── controllers/
-│       ├── routes/
+│       │   ├── inbox.controller.ts          # List/read conversations + reply + attachment download
+│       │   ├── outreach.controller.ts       # First-send to brand
+│       │   ├── template.controller.ts       # AI template generator + CRUD
+│       │   ├── replyWebhook.controller.ts   # Postmark inbound → message + attachments
+│       │   ├── resendEvents.controller.ts   # Resend webhook → email validity (bounce/delivered)
+│       │   ├── tracking.controller.ts       # /t/open.gif pixel handler + ONR scheduling
+│       │   ├── campaign.controller.ts       # Campaign CRUD + swap contacts
+│       │   ├── stripe.controller.ts         # Checkout + portal + webhook
+│       │   └── admin.controller.ts          # Overview / users / emails / AI logs
+│       ├── routes/                          # Express routers per concern
 │       ├── services/
 │       │   ├── mailer/                # Resend provider abstraction
-│       │   ├── outreach.ts            # First-send: subject/body, threading headers, tracking pixel
+│       │   ├── outreach.ts            # Subject/body, threading headers, tracking pixel injection
 │       │   ├── manualCooldown.ts      # Anti-spam: 72h cooldown per (user × brand email)
+│       │   ├── campaignDispatcher.ts  # Deterministic LCG batch picker, round-robin by brand
+│       │   ├── attachmentStorage.ts   # GridFS upload / stream / delete helpers
+│       │   ├── aiTemplateGenerator.ts # GPT-4o-mini prompt + structured output
+│       │   ├── emailParser.ts         # Strip quoted reply chains from HTML/text
+│       │   ├── stripeRevenue.ts       # Live MRR snapshot from Stripe API (cached 5min)
 │       │   └── social/                # SocialProvider interface + instagram/tiktok/youtube
 │       └── scheduler/
-│           ├── followup.ts            # Cron: scans convs needing FU, dispatches followupSender
-│           ├── followupSender.ts      # Composes FU template, sends, increments index
-│           ├── monthly-usage.ts       # Resets emailUsage at month boundary (per-user TZ)
-│           └── trashPurger.ts         # Hard-deletes convs in trash > 15 days
+│           ├── followup.ts                # Cron: scans convs needing FU, dispatches followupSender
+│           ├── followupSender.ts          # Composes FU template, sends, increments index, handles ONR
+│           ├── campaign.ts                # Cron entry for the campaign dispatcher
+│           ├── monthly-usage.ts           # Resets emailUsage at month boundary (per-user TZ)
+│           ├── trashPurger.ts             # Hard-deletes convs in trash > 15 days
+│           └── adminGrantExpiry.ts        # Reverts temp plan grants to Free when expired
 └── frontend/
     └── src/
         ├── lib/
         │   ├── api.ts            # All fetch helpers + types
         │   ├── authClient.ts     # better-auth React client
-        │   └── brandAvatar.ts    # Deterministic gradient picker for fallback avatars
+        │   ├── brandAvatar.ts    # Deterministic gradient picker for fallback avatars
+        │   └── brand-reco.ts     # Brand fit scoring (early)
         ├── components/
-        │   ├── AuthLayout.tsx        # Split-screen login/register shell
-        │   ├── BrandPopup.tsx        # Brand details + contact composer
+        │   ├── AuthLayout.tsx        # Split-screen login/register shell with marketing rail
+        │   ├── BrandPopup.tsx        # Brand details + contact composer + email-validity badges
+        │   ├── BrandPreview.tsx      # Compact brand card used in lists
         │   ├── SimpleEmailEditor.tsx # Tiptap editor with the Insert Variable picker
-        │   ├── Portal.tsx            # createPortal to document.body
-        │   └── ...
+        │   ├── EmailVerifiedBadge.tsx# 3-state popover (verified/unknown/bounced)
+        │   ├── UpgradePlan.tsx       # 4-tier upgrade modal
+        │   ├── Portal.tsx
+        │   ├── Toast.tsx
+        │   ├── CountdownPill.tsx     # Live ticker for cooldowns / FU ETA
+        │   ├── AchievementBadges.tsx
+        │   ├── SuggestBrandModal.tsx
+        │   └── admin/UserPicker.tsx  # Shared admin combobox for users
         └── pages/
-            ├── LandingPage.tsx       # Public marketing landing
+            ├── LandingPage.tsx       # Public marketing landing (4-tier pricing, AI demo, etc.)
             ├── Login.tsx / Registrer.tsx
-            ├── HomeCreator.tsx       # Logged-in dashboard
+            ├── HomeCreator.tsx       # Logged-in dashboard + platform email card + Recent replies + Featured
             ├── Brands.tsx            # Brand directory + filters + pagination
-            ├── Inbox.tsx             # Conversations list + thread + composer
+            ├── Inbox.tsx             # Email-client style: full-width list ⇄ full-page email view
             ├── InfluencerTemplate.tsx # Manage outreach templates (initial / followup / opened_noreply)
             ├── InfluencerProfile.tsx  # Personal info + Addresses + Social accounts + Follow-ups + Billing
-            ├── Campaigns.tsx         # Active campaign dashboard (schedule, brands, log, gear → edit)
-            ├── CampaignNew.tsx       # Configure / edit the campaign (brands, templates, schedule)
-            ├── CampaignSchedulePage.tsx # Full schedule visualization (per-day, per-hour, brand avatars)
+            ├── Campaigns.tsx         # Active campaign dashboard
+            ├── CampaignNew.tsx       # Configure / edit the campaign
+            ├── CampaignDetail.tsx    # Detail view + brand swap + per-cycle metrics
+            ├── CampaignSchedulePage.tsx # Per-day, per-hour, brand-avatar schedule visualization
             ├── CampaignLogs.tsx      # Full activity log (append-only events)
-            └── Adm*.tsx              # Admin panels (users / brands / emails / dashboard)
+            └── Adm*.tsx              # Admin panels (Users / Brands / Emails / AI logs / Dashboard)
 ```
 
 ---
 
 ## Features
 
-- **Curated brand directory** with tag filtering, per-brand multiple contacts, and a "PRO contacts" tier gated behind the Pro plan.
-- **Per-creator email identity** — every account gets `<username>@wecollably.com` as the sender for outreach; brand replies are routed back to the platform.
-- **Templates** — reusable email drafts with HTML editor, attachments, and an "✨ Insert variable" picker that lists every available placeholder grouped by category (brand contact, creator profile, addresses, Instagram, TikTok, YouTube), automatically locking groups whose data hasn't been provided yet. Three template types: **initial** (first contact, subject required), **followup** (time-based ping on the same thread), and **opened_noreply** (conditional re-engagement — only fires when a previous email was opened but not replied to, cancels other follow-ups for that contact).
-- **AI template generator** — GPT-4o-mini writes the subject + body from a short prompt; cost is metered against per-plan AI credits (Free 15/mo, Pro 100/mo).
+### Creator side
+- **Curated brand directory** with tag filtering, per-brand multiple contacts, an Email-validity badge per contact (verified / unknown / bounced — driven by Resend webhook), and a "PRO contacts" tier gated behind Pro+.
+- **Per-creator email identity** — every account gets `<username>@wecollably.com` as the sender for outreach; brand replies are routed back to the platform via a reply token VERP address.
+- **Templates** — reusable email drafts with Tiptap rich editor, attachments, and an "✨ Insert variable" picker that lists every available placeholder grouped by category (brand contact, creator profile, addresses, Instagram, TikTok, YouTube), automatically locking groups whose data hasn't been provided yet. Three template types:
+  - **initial** — first contact, subject required
+  - **followup** — time-based ping on the same thread
+  - **opened_noreply (ONR)** — conditional re-engagement that only fires when the previous email was opened but not replied to; cancels other follow-ups for that contact.
+- **AI template generator** — GPT-4o-mini writes the subject + body from a short prompt. The prompt is fed with the user's available template variables so generated drafts immediately use real values (no unrendered placeholders). Cost is metered against per-plan AI credits.
 - **Multi-address profile** — creators can register multiple addresses with per-entry country (for those using mailbox forwarders abroad). Auto-marks first as primary, exposed as template vars (`{{address}}`, `{{addressBlock}}`, `{{addresses}}`).
-- **Automated follow-ups (Pro)** — cadence + max-count per contact + monthly cap, all enforced; follow-ups stop the moment a brand replies.
-- **Campaigns** — one outreach campaign per account. Pick brands + initial template + optional follow-ups + optional "opened-no-reply" follow-up + optional per-month template overrides; the engine picks a deterministic per-day batch (LCG seed, round-robin by brand) inside the configured weekday/hour window and a calendar-month cooldown. Dashboard shows live stats, schedule preview, brand list, append-only activity log; the full schedule page renders the exact send-by-day/hour breakdown with brand avatars. A sustainable-cap guard blocks save if the picked brand count would exceed the safe pace.
-- **All-in-one inbox** — bucketed by Received / Sent / Follow-up, soft-delete to Trash with 15-day auto-purge, anti-spam cooldown per recipient, and message-thread headers (`In-Reply-To` / `References`) so brand replies thread correctly.
-- **Inbound email pipeline** — Resend Inbound webhook → 4-tier router (In-Reply-To → reply token → ObjectId legacy → username smart match) creates or updates the right conversation.
+- **Automated follow-ups (Plus+)** — cadence + max-count per contact + monthly cap, all enforced; follow-ups stop the moment a brand replies or bounces.
+- **Campaigns (Max only)** — one outreach campaign per account. Pick brands + initial template + optional follow-ups + optional "opened-no-reply" follow-up + optional per-month template overrides; the engine picks a deterministic per-day batch (LCG seed, round-robin by brand) inside the configured weekday/hour window and a calendar-month cooldown. Cycle-aware re-runs skip replied brands; swap modal lets the creator replace replied contacts with a 3-month manual-send cooldown. Dashboard shows live stats, schedule preview, brand list, append-only activity log; the full schedule page renders the exact send-by-day/hour breakdown with brand avatars. A sustainable-cap guard blocks save if the picked brand count would exceed the safe pace.
+- **All-in-one inbox** — full-width header (search / tabs / filters / density / refresh / keyboard shortcuts) over an email-client UX:
+  - **List view**: 3-line rows (brand + email · subject · 2-line preview) with a clean right column (date over minimalist colored chips: Reply / Opened / FU / Campaign / Files / Deleting).
+  - **Email view**: opens full-page, all messages stack chronologically as plain email cards (no chat bubbles); HTML renders untouched at full width with images, tables, CTAs. Reply composer is inline below the thread.
+  - Soft-delete to Trash with 15-day auto-purge, anti-spam cooldown per recipient, and message-thread headers (`In-Reply-To` / `References`) so brand replies thread correctly.
+- **Attachments** — composer accepts up to 5 files / 25MB total per message. Binaries land in GridFS bucket `attachments`. Inbound attachments from brands are parsed from the Postmark webhook, stored the same way. Each message renders attachment cards (gradient icon by file type + filename + size + Download button) below the HTML body. Video > 10MB triggers an inline amber tip suggesting Loom / YouTube link in the body instead.
+- **Inbound email pipeline** — Postmark Inbound webhook → 4-tier router (In-Reply-To → reply token → ObjectId legacy → username smart match) creates or updates the right conversation. Inline-CID images embedded in HTML are filtered out of the attachment list so they're not duplicated.
 - **Social OAuth integrations** — connect Instagram, TikTok, YouTube. Verified data (handle, followers, avg views, engagement, demographics, etc.) becomes template variables. Connected accounts render a "✓ Verified by <platform>" inline badge in the outbound email so brands trust the numbers.
-- **Pricing** — Free (15 emails/mo, 15 AI credits/mo, 2 templates, standard contacts) and Pro ($19.99/mo, 300 emails, 100 AI credits, 10 templates, PRO contacts, follow-ups, multi-send, campaigns). Stripe handles checkout + customer portal + webhooks.
-- **Admin panel** — users, brands, emails, dashboard with MRR / activations / cohort metrics, plus an emails search tool for support.
+
+### Admin side (`/adm`)
+- **Overview dashboard** — live MRR (Stripe API, cached 5min, with EST fallback to per-tier env prices), 4-plan mix breakdown (Pro / Plus / Max counts + per-tier MRR contribution), per-tier activations in range, weighted past-due at-risk amount, churn, ARR, ARPU, plan prices tile (no more hardcoded $29), email validity panel (delivery / bounce / open / reply rates lifetime), 7d/30d/90d/custom range picker, accounts created + messages activity charts, top brands + top creators leaderboards, recent signups + recent brands, AI usage panel with cost estimate. Header carries quick links to Email logs / AI logs / Manage users.
+- **Users panel** — paginated list with filters (search / role / plan), per-user detail modal:
+  - Profile fields (firstName / lastName / Plan picker)
+  - **Plan change popup** (custom modal) — pick Free / Pro / Plus / Max + Permanent / 7d / 30d / 90d / Custom date. Temp grants act like a real subscription: quotas reset on the day-of-month matching the grant date (e.g. granted on the 10th → resets every 10th). On expiration the `adminGrantExpiry` scheduler reverts the user to Free.
+  - Address + Birthday + Status
+  - Templates list + edit
+  - Follow-up settings (gated by plan)
+  - Stats panel (conversations / sent / received), Email validity (delivered / bounced / opened / replied), Stripe billing info, AI credits with reset date, social accounts state.
+- **Email logs** — paginated message search (in/out, status, date range, owner, brand). Detail modal renders the HTML with the **tracking pixel stripped** (so admin viewing the log doesn't fake-open the email). Each row shows the message kind (Initial / FU #N / ONR / Reply) and campaign attribution chip; the detail modal has a clickable Campaign link.
+- **AI logs** — paginated LLM call log with feature filter, search, full input / output viewer, token cost, credits charged.
+- **Brands admin** — CRUD for the brand directory, including emailList management (pro flag + bounce metadata + lastDeliveredAt counters).
+
+---
+
+## Plans
+
+WeCollably has 4 tiers. The price ladder + feature gates are centralized in `backend/src/models/user.ts` (`PLAN_LIMITS` and `PLAN_FEATURES`) and mirrored in `frontend/src/lib/api.ts`.
+
+| | Free | Pro · $9.99/mo | Plus · $29.99/mo | Max · $59.99/mo |
+|---|---|---|---|---|
+| Emails / month   | 15 | 100 | 300 | 700 |
+| AI credits / mo  | 15 | 30  | 100 | 300 |
+| Templates        | 2  | 5   | 10  | 25  |
+| PRO contacts     | —  | ✓   | ✓   | ✓   |
+| Multi-send       | —  | —   | ✓   | ✓   |
+| Auto follow-ups  | —  | —   | ✓   | ✓   |
+| Opened-no-reply  | —  | —   | ✓   | ✓   |
+| **Campaigns**    | —  | —   | —   | **✓** |
+
+**Quota anchor logic** (`lib/quotaPeriod.ts`):
+1. Admin grant active (`planExpiresAt` in future) → quotas reset on the day-of-month matching `planGrantedAt`.
+2. Stripe sub active → reset on `stripe.currentPeriodEnd`.
+3. Otherwise → reset on the 1st of the calendar month.
+
+---
+
+## Design system & brand
+
+WeCollably's visual language is **soft, warm, premium** — built around a deep purple base with amber-to-pink accents borrowed from sunset/blush gradients. The palette feels closer to a high-end lifestyle brand than a typical SaaS, intentionally — the audience is creators, not developers.
+
+### Color palette
+
+| Token | Hex | Where |
+|---|---|---|
+| **Deep purple** (primary text / strong UI) | `#2f2b54` | Headings, primary buttons, focused borders |
+| Purple secondary           | `#6f6aa1` | Body emphasis, hover text |
+| Lavender ink               | `#5e51a8` | Links, inline highlights, "Change" CTA |
+| **Accent pink**            | `#bf2d99` | Notification badges, unread count |
+| Lavender bg light          | `#f7f3ff` | Hover bg for purple actions |
+| Lavender bg medium         | `#f0eaff` | Pro badge bg |
+| Lavender border            | `#e9e3ff` | Pro badge border |
+| Soft pink wash             | `#fff1f8` | Reply chip bg, brand reply cards (legacy chat) |
+| **System bg**              | `#f8f9fb` | Page bg, section bg behind email cards |
+| Subtle bg                  | `#f0f2f6` | Pill bg, tab strip bg |
+| Footer bg                  | `#fafbfc` | Modal/section footers |
+| Border default             | `#e6e8ec` | Cards, inputs |
+| Border subtle              | `#f0f2f6` | Card dividers |
+| Text muted                 | `#64748b` | Secondary content |
+| Text muted strong          | `#98a2b3` | Meta / hints / placeholders |
+| Text muted softest         | `#cbd5e1` | Disabled / spacers |
+
+### Gradient accents
+
+- **Amber→Pink** (`from-amber-400 to-pink-500`) — primary CTAs, send buttons, Plus tier badge.
+- **Amber→Pink soft** (`from-amber-300 to-pink-400`) — "Most popular" pill, light highlights.
+- **Pink→Violet** (`from-pink-50 to-violet-50`) — legacy chat bubble bg (now mostly retired).
+- **Deep gradient** (`from-[#2f2b54] to-[#6f6aa1]`) — sidebar/hero panels, primary dark buttons.
+- **Max tier** (`from-[#1a1834] to-[#5e51a8]`) — exclusive feel for the top tier.
+- **Lavender preview** (`from-[#f7f3ff] to-[#fff1f8]`) — subscription preview card, success states.
+
+### Typography
+
+- Stack: system UI fonts (`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, `Roboto`).
+- Sizes (Tailwind tokens):
+  - `text-[9px]` / `text-[10px]` → uppercase tracking-wider labels, tiny chips
+  - `text-[11px]` → secondary meta
+  - `text-xs` → small body, captions
+  - `text-sm` → default body, list rows
+  - `text-base` → email body, modal body, card titles
+  - `text-lg` / `text-xl` → section headings
+  - `text-2xl+` → marketing landing, big stats, MRR display
+- Weights: `font-medium` for body, `font-semibold` for emphasis, `font-bold` for headings + numbers (always `tabular-nums` for stats).
+- **Labels are uppercased with `tracking-wider`** — a recurring pattern on cards, panels and meta strips.
+
+### Component patterns
+
+- **Buttons / pills**: `rounded-full` shape across the system. Primary CTA = gradient amber→pink. Secondary = `bg-white border border-[#e6e8ec]`. Tabs = inner `bg-[#f0f2f6]` strip with white-pill active state.
+- **Cards**: `rounded-2xl border border-[#e6e8ec] bg-white`. Often grouped with `gap-4` and section labels above.
+- **Modals**: `rounded-3xl bg-white shadow-2xl overflow-hidden`, rendered via `Portal` over a `bg-black/50 backdrop-blur-sm` scrim. Header / content / footer pattern with consistent paddings (`px-6 py-4` header / `px-6 py-5` body / `bg-[#fafbfc] border-t` footer).
+- **Status chips**: minimalist icon + text in matching color (no bg / border), used in email rows, message meta strips, badges. Heavier `bg + border` chips reserved for plan badges and elevated UI.
+- **Avatars**: round, gradient fallback derived from name (`gradientFromString` in `lib/brandAvatar.ts`). Consistent badge slot bottom-right for status overlays.
+- **Empty states**: centered icon + neutral text, no illustration — keeps screens calm.
+- **Loading**: text "Loading…" in muted, animated `RefreshCw` spinner on action buttons. Never spinners as full-page blockers.
+
+### Layout principles
+
+- **Max widths**:
+  - `max-w-7xl` — landing page sections
+  - `max-w-5xl` — most app content / centered modals
+  - Full-width — inbox list and email view (margins via `px-6 lg:px-16`)
+- **Lateral margins**: minimum `px-4 lg:px-10`, scaled to `px-6 lg:px-16` for reading surfaces (email view).
+- **Page header pattern**: title + meta on the left, controls on the right, single line with `flex-wrap` on mobile.
+- **Mobile-first** breakpoints (`sm`, `md`, `lg`). Compact density toggle is offered where vertical space matters (Inbox).
+- **Card grids** use `grid gap-4` with breakpoint-scaled columns; rarely flexed.
+
+### Iconography
+
+- **lucide-react** exclusively. Sizes: `10–11px` inside chips, `12–14px` inside buttons, `16–18px` for icon-only action buttons, `28px+` for empty states.
+- Strokes stay default (`stroke-2`) except for tiny check marks where `strokeWidth={3}` reads better.
+
+### Tone of voice (copy)
+
+- **Direct, warm, lowercase-friendly.** "Pick your plan", "Going with Plus", "Reply to {brand}", "Heads up: videos this size often get blocked".
+- **No marketing jargon.** Stats lead with the number; explanations are short and benefit-led.
+- **Creator-native**: speaks about "PR contacts", "decks", "moodboards", "collabs", "reach" rather than "leads", "prospects", "outreach automation".
+- **Empathetic for paywalls**: locked screens explain *why* something is gated and *what tier unlocks it*, never just "Upgrade required".
+
+### Email & attachment rendering
+
+- HTML from brands is rendered **as-is** at full container width via `prose prose-base max-w-none` — fidelity to the original is intentional, even if it makes hero images stretch on wide monitors.
+- Attachment cards mirror the brand's email design: a 9×11 gradient block bearing the file extension (PDF red/orange, DOCX blue/cyan, ZIP violet/pink, etc.), filename, size, and a download button that streams from GridFS.
 
 ---
 
@@ -117,7 +285,9 @@ wecollably/
 - Node.js 20.x
 - MongoDB connection string (Atlas free tier works)
 - Resend API key + verified domain
+- Postmark Server (Inbound stream + webhook URL)
 - Stripe test keys (only if testing billing flows)
+- OpenAI API key (only if testing AI template generator)
 
 ### Setup
 ```bash
@@ -143,6 +313,17 @@ npm run dev:frontend
 
 The backend uses `tsx watch` so any `.ts` change auto-reloads. Changes to `.env` **require manually restarting** the dev server (file changes alone don't trigger reload).
 
+### Demo data scripts
+
+```bash
+cd backend
+npx tsx scripts/seedFormattedEmail.ts --apply   # rich HTML email + downloadable PDF in demo inbox
+npx tsx scripts/setDemoPlan.ts max              # bump demo account to a tier
+npx tsx scripts/seedEmailVarietyData.ts --apply # randomize email validity states across brand contacts
+npx tsx scripts/seedCampaignDemo.ts --apply     # spin up a sample campaign
+npx tsx scripts/seedBounceData.ts --apply       # ensure some brands have bounced emails
+```
+
 ---
 
 ## Required environment variables (`backend/.env`)
@@ -156,17 +337,34 @@ FRONT_BASE_URL=http://localhost:5180
 PORT=8181
 CORS_ORIGIN=http://localhost:5180
 
-# --- Email (Resend) ---
+# --- Email outbound (Resend) ---
 RESEND_API_KEY=
-MAIL_FROM_DOMAIN=wecollably.com  # subdomain verified in Resend
+RESEND_WEBHOOK_SECRET=               # signs the bounce/delivered/complained webhook
+MAIL_FROM_DOMAIN=wecollably.com      # subdomain verified in Resend
+
+# --- Email inbound (Postmark) ---
+POSTMARK_INBOUND_TOKEN=              # shared secret asserted in webhook handler
 
 # --- Stripe ---
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
-STRIPE_PRICE_PRO=price_...       # recurring price for the Pro plan
+STRIPE_PRICE_PRO=price_...           # recurring price for Pro tier
+STRIPE_PRICE_PLUS=price_...          # recurring price for Plus tier
+STRIPE_PRICE_MAX=price_...           # recurring price for Max tier
+# Legacy fallbacks — code still reads STRIPE_PRICE_STARTER / STRIPE_PRICE_PRO_PLUS
+# if the new names aren't set, so prod can be migrated without downtime.
+
+# --- Plan price display (for admin EST fallback when Stripe API is down) ---
+PRO_PRICE_USD=9.99
+PLUS_PRICE_USD=29.99
+MAX_PRICE_USD=59.99
+PRO_PRICE_CURRENCY=USD
+
+# --- AI (OpenAI) ---
+OPENAI_API_KEY=
 
 # --- Social OAuth ---
-SOCIAL_TOKEN_ENC_KEY=             # openssl rand -hex 32 (32-byte hex for AES-256-GCM)
+SOCIAL_TOKEN_ENC_KEY=                # openssl rand -hex 32 (32-byte hex for AES-256-GCM)
 OAUTH_REDIRECT_BASE=http://localhost:8181
 
 # Google / YouTube
@@ -181,9 +379,14 @@ META_APP_SECRET=
 TIKTOK_CLIENT_KEY=
 TIKTOK_CLIENT_SECRET=
 
-# --- Anti-spam / cron ---
+# --- Anti-spam / cron tuning ---
 MANUAL_SEND_COOLDOWN_HOURS=72
 FOLLOWUP_CRON=*/20 * * * *
+CAMPAIGN_CRON=*/2 * * * *
+TRASH_PURGE_CRON=15 3 * * *
+ADMIN_GRANT_EXPIRY_CRON=5 * * * *
+SCHEDULER_TZ=America/Sao_Paulo
+PUBLIC_API_BASE_URL=http://localhost:8181   # used in tracking pixel + reply VERP URLs
 ```
 
 The frontend reads `VITE_API_URL` from `frontend/.env` (defaults to `http://localhost:8181`).
@@ -211,23 +414,48 @@ Production deploys need the same URIs added **again** with the prod host (e.g. `
 
 ---
 
+## Webhooks
+
+Three webhooks need to be configured pointing at the backend:
+
+| Provider | Path | Purpose |
+|---|---|---|
+| Resend | `/webhooks/resend-events` | Bounce / delivered / complained / opened events → updates `Message.status` + `Brand.emailList[].bouncedAt`/`lastDeliveredAt` |
+| Postmark | `/webhooks/postmark-inbound` | Brand replies → routed to the right conversation, attachments stored in GridFS |
+| Stripe | `/webhooks/stripe` | Subscription lifecycle → updates `user.plan` + `user.stripe.*` |
+
+---
+
 ## Deployment
 
 - **Backend** → [Render](https://render.com) Web Service running `npm --prefix backend run start` (after `npm --prefix backend run build`)
 - **Frontend** → [Vercel](https://vercel.com) static deploy of `/frontend`
-- **DB** → MongoDB Atlas
-- **Email** → Resend (DNS-verified `MAIL_FROM_DOMAIN`)
-- **DNS** → A/AAAA records for the frontend domain + CNAME for the API subdomain + MX/SPF/DKIM for the mail domain (Resend's instructions)
+- **DB** → MongoDB Atlas (GridFS attachments live in the same cluster — no extra infra)
+- **Outbound email** → Resend (DNS-verified `MAIL_FROM_DOMAIN`)
+- **Inbound email** → Postmark Inbound stream pointing the brand-reply MX subdomain to Postmark's servers
+- **DNS** → A/AAAA records for the frontend domain + CNAME for the API subdomain + MX/SPF/DKIM for the mail domain (Resend's instructions) + MX records for the inbound reply subdomain (Postmark's instructions)
 
-Cron jobs (`followup`, `monthly-usage`, `trashPurger`) run in-process on the backend node — no external scheduler needed.
+Cron jobs (`followup`, `monthly-usage`, `trashPurger`, `campaign`, `adminGrantExpiry`) run **in-process** on the backend node — no external scheduler needed. On Render, scale to 1 instance to avoid double-firing.
+
+### Production migration checklist
+Whenever shipping a release that touches plans or pricing:
+
+1. **Plan rename** — run `MONGO_URI="<prod>" npx tsx backend/scripts/migrateRenamePlans.ts --apply` after the deploy is live (already applied; safe to re-run, idempotent).
+2. **Stripe price env vars** — rename `STRIPE_PRICE_STARTER/PRO/PRO_PLUS` → `STRIPE_PRICE_PRO/PLUS/MAX` in Render (legacy fallback exists, so this is non-blocking).
+3. **Resend webhook secret** — make sure `RESEND_WEBHOOK_SECRET` matches the secret configured at the Resend dashboard for `/webhooks/resend-events`.
 
 ---
 
 ## Conventions
 
-- **Commits use gitmoji** (✨ feature, 🐛 fix, 🎨 ui, 🔥 removal, 💰 pricing, etc.) followed by a short imperative subject, optional body explaining the why.
-- **`main` branch** = production-deployable. Direct push only after the change has run on `development` locally.
-- **`development` branch** = active work. PRs and short-lived fix branches merge here first.
+- **Commits use gitmoji** (✨ feature, 🐛 fix, 🎨 ui, 🔥 removal, 💰 pricing, 🛠️ chore, etc.) followed by a short imperative subject, optional body explaining the *why*.
+- **`main` branch** = production-deployable. Pushed after the change has been tested on `development` locally.
+- **`development` branch** = active work. Merges fast-forward into `main` for each release.
+- **No premature abstractions** — three similar lines beat a generic helper. Refactor when the pattern actually repeats.
+- **Comments explain *why*, not *what***. Identifier naming carries the *what*.
+- **Quota changes only when the period anchor changes**. Don't reset counters on every plan change — use `getQuotaPeriodKey` to detect period boundaries lazily.
+- **Attachments**: metadata + binary always together (GridFS upload happens before `Message.attachments` is patched). If the upload fails, the row is created without a `gridfsId` (UI shows "no download" rather than a broken state).
+- **Admin-side never triggers tracking**: HTML served to `/adm/emails` and `/adm/users` conversation views has the tracking pixel stripped at the API layer.
 - The backend's `tsx watch` doesn't reload on `.env` changes — restart the dev server after editing env vars.
 
 ---
@@ -235,15 +463,22 @@ Cron jobs (`followup`, `monthly-usage`, `trashPurger`) run in-process on the bac
 ## Roadmap
 
 - [x] Per-creator inbox + threading
-- [x] Auto follow-ups (Pro)
+- [x] Auto follow-ups (Plus+)
 - [x] AI template generator (GPT-4o-mini, credit-metered)
 - [x] Opened-but-no-reply conditional follow-up
-- [x] Campaigns (single active per account, deterministic scheduler, full schedule visualization)
+- [x] Campaigns (single active per account, deterministic scheduler, full schedule visualization, cycle-aware re-runs, swap modal)
 - [x] Multi-address profile (per-country for mailbox forwarders)
 - [x] YouTube OAuth (channel + Analytics demographics)
 - [x] TikTok OAuth (Login Kit + video.list metrics)
+- [x] 4-tier plan ladder (Free / Pro / Plus / Max) with Campaigns gated to Max
+- [x] Email validity tracking (Resend webhook → bounce + delivered + open)
+- [x] Inbox UX overhaul — email-client view (no chat bubbles), 3-line list rows
+- [x] Real attachments end-to-end (GridFS storage + download)
+- [x] Admin grant of temp paid plans (acts like a subscription, expires automatically)
 - [ ] Instagram OAuth — code complete, awaiting Meta App Review
+- [ ] Consolidate inbound on Resend (Resend Inbound has GA — currently using Postmark)
 - [ ] Cross-platform aggregated metrics (overall ER, total reach, creator tier)
 - [ ] Periodic background sync of connected accounts (cron)
 - [ ] Brand fit recommendations (niche × creator profile)
 - [ ] Multi-campaign per account (currently 1 active campaign cap)
+- [ ] Attachment download in Email logs / Conversation admin view (currently only on the creator inbox)
