@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { AlertCircle, Mail, RefreshCw, CheckCircle2 } from "lucide-react"
+import { AlertCircle, Mail, RefreshCw, CheckCircle2, ShieldCheck, KeyRound, Inbox } from "lucide-react"
 import Portal from "./Portal"
 import { authClient } from "../lib/authClient"
 import { fetchCurrentUser } from "../lib/api"
@@ -125,7 +125,7 @@ export default function EmailVerificationGate() {
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md rounded-3xl bg-white shadow-2xl overflow-hidden"
+          className="w-full max-w-xl rounded-3xl bg-white shadow-2xl overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby="verify-title"
@@ -149,6 +149,39 @@ export default function EmailVerificationGate() {
 
           {mode === "verify" ? (
             <>
+              {/* Why verify — 3 bullets curtos com ícone, explica o porque sem fazer wall of text */}
+              <div className="mx-6 mb-4 rounded-2xl border border-[#e9e3ff] bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] p-4">
+                <div className="text-[10px] uppercase tracking-wider font-bold text-[#5e51a8] mb-3 flex items-center gap-1.5">
+                  <ShieldCheck size={12} /> Why we need this
+                </div>
+                <ul className="flex flex-col gap-2.5">
+                  <li className="flex items-start gap-2.5 text-xs text-[#2f2b54] leading-relaxed">
+                    <span className="w-6 h-6 rounded-full bg-white text-[#5e51a8] flex items-center justify-center shrink-0 mt-0.5">
+                      <ShieldCheck size={12} />
+                    </span>
+                    <span>
+                      <strong>Keeps the platform clean.</strong> Confirms you're a real person, not a bot creating throwaway accounts to abuse the free creator email.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2.5 text-xs text-[#2f2b54] leading-relaxed">
+                    <span className="w-6 h-6 rounded-full bg-white text-[#5e51a8] flex items-center justify-center shrink-0 mt-0.5">
+                      <Inbox size={12} />
+                    </span>
+                    <span>
+                      <strong>Protects your brand replies.</strong> When a brand responds, we forward it to this email — so it has to be one you actually own and check.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2.5 text-xs text-[#2f2b54] leading-relaxed">
+                    <span className="w-6 h-6 rounded-full bg-white text-[#5e51a8] flex items-center justify-center shrink-0 mt-0.5">
+                      <KeyRound size={12} />
+                    </span>
+                    <span>
+                      <strong>Keeps your account recoverable.</strong> If you ever lose your password, the reset link goes here. No verified email, no recovery.
+                    </span>
+                  </li>
+                </ul>
+              </div>
+
               {/* Tip box */}
               <div className="mx-6 mb-4 rounded-2xl border border-[#e6e8ec] bg-[#f8f9fb] p-3 flex items-start gap-2 text-xs text-[#64748b]">
                 <AlertCircle size={14} className="text-[#98a2b3] shrink-0 mt-0.5" />
