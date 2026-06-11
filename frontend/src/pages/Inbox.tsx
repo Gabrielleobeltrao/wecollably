@@ -311,21 +311,25 @@ function ConversationRow({
       }`}
     >
       <div className="flex items-start gap-3">
-        {/* Avatar com badge unread */}
-        <div
-          className={`w-9 h-9 rounded-full overflow-hidden shrink-0 relative ${
-            it.brandImageUrl
-              ? "bg-gray-200"
-              : `bg-gradient-to-br ${gradientFromString(it.brandName)} flex items-center justify-center`
-          }`}
-        >
-          {it.brandImageUrl ? (
-            <img src={toPublicUrl(it.brandImageUrl)} alt={it.brandName} className="w-full h-full object-cover" />
-          ) : (
-            <span className="text-white text-sm font-bold">{initialOf(it.brandName)}</span>
-          )}
+        {/* Avatar com badge unread — wrapper externo é só `relative` pra que
+            o badge possa estourar pra fora; a img/inicial fica num inner com
+            overflow-hidden separado, senão o badge ficaria clipado. */}
+        <div className="w-9 h-9 shrink-0 relative">
+          <div
+            className={`w-full h-full rounded-full overflow-hidden ${
+              it.brandImageUrl
+                ? "bg-gray-200"
+                : `bg-gradient-to-br ${gradientFromString(it.brandName)} flex items-center justify-center`
+            }`}
+          >
+            {it.brandImageUrl ? (
+              <img src={toPublicUrl(it.brandImageUrl)} alt={it.brandName} className="w-full h-full object-cover" />
+            ) : (
+              <span className="text-white text-sm font-bold">{initialOf(it.brandName)}</span>
+            )}
+          </div>
           {unread && (
-            <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#2f2b54] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+            <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#bf2d99] text-white text-[9px] font-bold flex items-center justify-center tabular-nums shadow ring-2 ring-white">
               {it.unreadCount}
             </span>
           )}
@@ -1426,7 +1430,7 @@ export default function Inbox() {
                   {/* Meta strip — direção + data + chips. Sem avatar/nome. */}
                   <div className="flex items-center gap-3 px-6 py-3 border-b border-[#f0f2f6] text-[11px] flex-wrap">
                     <span className={`font-bold uppercase tracking-wider ${isOut ? "text-[#5e51a8]" : "text-[#bf2d99]"}`}>
-                      {isOut ? "Sent" : "Reply"}
+                      {isOut ? "Sent" : "Received"}
                     </span>
                     <span className="text-[#98a2b3]">·</span>
                     <span className="text-[#64748b]">{formatMessageStamp(m.createdAt)}</span>
