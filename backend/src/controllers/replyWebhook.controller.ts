@@ -220,59 +220,38 @@ async function fetchResendAttachment(
   const apiKey = (process.env.RESEND_INBOUND_API_KEY || process.env.RESEND_API_KEY)?.trim()
   if (!apiKey) return null
 
-  // Endpoint conhecido (achado via probing): retorna 200 com JSON. O JSON
-  // pode trazer o binário em base64 OU uma URL pré-assinada (padrão S3).
+  // Endpoint travado via probing — retorna JSON com `download_url` (URL S3
+  // pré-assinada que expira em `expires_at`). Schema visto em jun/2026:
+  //   { object, id, filename, content_type, content_id,
+  //     content_disposition, size, download_url, expires_at }
   const url = `https://api.resend.com/emails/receiving/${emailId}/attachments/${attachmentId}`
   try {
     const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } })
-    console.log(`[fetchResendAttachment] ${url} → ${res.status}`)
-    if (!res.ok) return null
-    const ct = res.headers.get("content-type") || "application/octet-stream"
-    // Resposta binária direta — Buffer e segue
-    if (!ct.includes("application/json")) {
-      const ab = await res.arrayBuffer()
-      return { buffer: Buffer.from(ab), contentType: ct }
+    if (!res.ok) {
+      console.warn(`[fetchResendAttachment] meta endpoint returned ${res.status}`)
+      return null
     }
     const j: any = await res.json()
-    console.log(`[fetchResendAttachment] JSON keys: ${Object.keys(j || {}).join(", ")}`)
-    // Campo base64 — vários nomes possíveis
-    const b64 =
-      j?.content ||
-      j?.data ||
-      j?.attachment?.content ||
-      j?.content_base64
-    if (typeof b64 === "string" && b64.length > 0) {
-      return {
-        buffer:      Buffer.from(b64, "base64"),
-        contentType: String(j?.content_type || j?.attachment?.content_type || "application/octet-stream"),
-      }
+    const downloadUrl = j?.download_url
+    if (typeof downloadUrl !== "string" || !/^https?:\/\//.test(downloadUrl)) {
+      console.warn(`[fetchResendAttachment] missing download_url; keys: ${Object.keys(j || {}).join(", ")}`)
+      return null
     }
-    // URL pré-assinada — vários nomes possíveis
-    const signedUrl =
-      j?.url ||
-      j?.download_url ||
-      j?.content_url ||
-      j?.signed_url ||
-      j?.attachment?.url ||
-      j?.attachment?.download_url
-    if (typeof signedUrl === "string" && /^https?:\/\//.test(signedUrl)) {
-      console.log(`[fetchResendAttachment] following signed URL`)
-      const r2 = await fetch(signedUrl) // pré-assinada → não manda Bearer
-      if (r2.ok) {
-        const ab = await r2.arrayBuffer()
-        return {
-          buffer:      Buffer.from(ab),
-          contentType: r2.headers.get("content-type") ||
-                       String(j?.content_type || j?.attachment?.content_type || "application/octet-stream"),
-        }
-      }
+    // S3 pré-assinada → fetch sem Bearer
+    const r2 = await fetch(downloadUrl)
+    if (!r2.ok) {
       console.warn(`[fetchResendAttachment] signed URL fetch returned ${r2.status}`)
+      return null
     }
-    console.warn(`[fetchResendAttachment] JSON has neither content nor url; full payload:`, JSON.stringify(j).slice(0, 400))
+    const ab = await r2.arrayBuffer()
+    return {
+      buffer:      Buffer.from(ab),
+      contentType: r2.headers.get("content-type") || String(j?.content_type || "application/octet-stream"),
+    }
   } catch (err) {
-    console.error(`[fetchResendAttachment] ${url} threw:`, err)
+    console.error(`[fetchResendAttachment] threw:`, err)
+    return null
   }
-  return null
 }
 
 /**

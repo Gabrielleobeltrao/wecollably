@@ -439,8 +439,9 @@ export default function Home() {
 
       {/* ===== Recently received (2/3) + Featured Brand (1/3) ===== */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Recently received */}
-        <section className="lg:col-span-2 flex flex-col rounded-2xl border border-[#e6e8ec] bg-white">
+        {/* Recently received — altura travada na do BrandPreview (420px) +
+            o título da coluna ao lado (~36px) pra não estourar a grid. */}
+        <section className="lg:col-span-2 lg:h-[456px] flex flex-col rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
           <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
             <div className="flex items-center gap-2">
               <InboxIcon size={16} className="text-[#2f2b54]" />
@@ -480,7 +481,7 @@ export default function Home() {
               </Link>
             </div>
           ) : (
-            <div className="flex flex-col divide-y divide-[#e6e8ec]">
+            <div className="flex-1 min-h-0 flex flex-col divide-y divide-[#e6e8ec]">
               {conversations.map(c => (
                 <Link
                   key={c.id}
