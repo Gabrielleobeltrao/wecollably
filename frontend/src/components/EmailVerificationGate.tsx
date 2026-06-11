@@ -1,0 +1,254 @@
+import { useEffect, useRef, useState } from "react"
+import { AlertCircle, Mail, RefreshCw, CheckCircle2 } from "lucide-react"
+import Portal from "./Portal"
+import { authClient } from "../lib/authClient"
+import { fetchCurrentUser } from "../lib/api"
+
+/**
+ * Gate de verificação de email. Renderiza um modal sem botão de fechar quando
+ * o user logado tem `emailVerified === false`. Não bloqueia a navegação no
+ * router — só impede interação com a UI até verificar.
+ *
+ * Faz polling a cada 10s pra detectar verificação automática (user clicou no
+ * link em outra aba). Botões pra reenviar email e trocar endereço.
+ */
+export default function EmailVerificationGate() {
+  const [open, setOpen] = useState(false)
+  const [email, setEmail] = useState<string>("")
+  const [resendBusy, setResendBusy] = useState(false)
+  const [resendCooldown, setResendCooldown] = useState(0)
+  const [resendOk, setResendOk] = useState(false)
+  const [mode, setMode] = useState<"verify" | "change-email">("verify")
+  const [newEmail, setNewEmail] = useState("")
+  const [changeBusy, setChangeBusy] = useState(false)
+  const [changeMsg, setChangeMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null)
+  const pollRef = useRef<number | null>(null)
+
+  // Função única que checa o status atual e decide se abre/fecha o modal.
+  async function refresh() {
+    try {
+      const user = await fetchCurrentUser()
+      if (!user) {
+        // Não logado → não mostra modal (login page tem sua tela própria)
+        setOpen(false)
+        return
+      }
+      const verified = !!user.emailVerified
+      setEmail(user.email || "")
+      setOpen(!verified)
+    } catch {
+      // Sem session ou erro de rede — não força modal
+      setOpen(false)
+    }
+  }
+
+  // Carrega + polling
+  useEffect(() => {
+    refresh()
+    pollRef.current = window.setInterval(refresh, 10_000)
+    return () => {
+      if (pollRef.current) window.clearInterval(pollRef.current)
+    }
+  }, [])
+
+  // Re-checa quando a aba volta a ter foco (user clicou no link em outra aba)
+  useEffect(() => {
+    function onFocus() { refresh() }
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [])
+
+  // Tick do cooldown do reenvio
+  useEffect(() => {
+    if (resendCooldown <= 0) return
+    const id = window.setTimeout(() => setResendCooldown(c => c - 1), 1000)
+    return () => window.clearTimeout(id)
+  }, [resendCooldown])
+
+  async function handleResend() {
+    if (resendBusy || resendCooldown > 0 || !email) return
+    setResendBusy(true)
+    setResendOk(false)
+    try {
+      await authClient.sendVerificationEmail({ email })
+      setResendOk(true)
+      setResendCooldown(30) // 30s pra evitar abuso
+    } catch (err: any) {
+      console.error("[resend verification]", err)
+    } finally {
+      setResendBusy(false)
+    }
+  }
+
+  async function handleChangeEmail(e: React.FormEvent) {
+    e.preventDefault()
+    if (changeBusy) return
+    const next = newEmail.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next)) {
+      setChangeMsg({ type: "err", text: "Please enter a valid email." })
+      return
+    }
+    if (next === email.toLowerCase()) {
+      setChangeMsg({ type: "err", text: "This is already your current email." })
+      return
+    }
+    if (/@(?:.*\.)?wecollably\.com$/i.test(next)) {
+      setChangeMsg({ type: "err", text: "You can't use a @wecollably.com address." })
+      return
+    }
+    setChangeBusy(true)
+    setChangeMsg(null)
+    try {
+      await authClient.changeEmail({ newEmail: next })
+      setChangeMsg({
+        type: "ok",
+        text: `Verification email sent to ${next}. Click the link to update your account and sign in with the new address.`,
+      })
+      setNewEmail("")
+    } catch (err: any) {
+      setChangeMsg({
+        type: "err",
+        text: err?.message || "Couldn't update email. Try again.",
+      })
+    } finally {
+      setChangeBusy(false)
+    }
+  }
+
+  if (!open) return null
+
+  return (
+    <Portal>
+      <div
+        className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        // Sem onClick — não fecha clicando no backdrop
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-md rounded-3xl bg-white shadow-2xl overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="verify-title"
+        >
+          {/* Header — sem botão X, intencional */}
+          <div className="p-6 flex items-start gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <Mail size={22} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h2 id="verify-title" className="text-base font-bold text-[#2f2b54]">
+                Verify your email to continue
+              </h2>
+              <p className="text-sm text-[#64748b] mt-1 leading-relaxed">
+                We sent a verification link to{" "}
+                <span className="font-bold text-[#2f2b54] break-all">{email}</span>.
+                Click it to unlock your WeCollably account.
+              </p>
+            </div>
+          </div>
+
+          {mode === "verify" ? (
+            <>
+              {/* Tip box */}
+              <div className="mx-6 mb-4 rounded-2xl border border-[#e6e8ec] bg-[#f8f9fb] p-3 flex items-start gap-2 text-xs text-[#64748b]">
+                <AlertCircle size={14} className="text-[#98a2b3] shrink-0 mt-0.5" />
+                <span className="leading-relaxed">
+                  Can't find it? Check your spam folder. The link expires in 24 hours.
+                </span>
+              </div>
+
+              {/* Resend feedback */}
+              {resendOk && (
+                <div className="mx-6 mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-3 flex items-start gap-2 text-xs text-emerald-800">
+                  <CheckCircle2 size={14} className="shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">
+                    New verification email sent. Check your inbox.
+                  </span>
+                </div>
+              )}
+
+              {/* Footer com 2 ações */}
+              <div className="px-6 py-4 bg-[#fafbfc] border-t border-[#f0f2f6] flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={handleResend}
+                  disabled={resendBusy || resendCooldown > 0}
+                  className="w-full h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                >
+                  {resendBusy ? (
+                    <><RefreshCw size={14} className="animate-spin" /> Sending…</>
+                  ) : resendCooldown > 0 ? (
+                    <>Resend in {resendCooldown}s</>
+                  ) : (
+                    <>Resend verification email</>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMode("change-email"); setChangeMsg(null); setResendOk(false) }}
+                  className="w-full h-10 rounded-full text-xs font-bold text-[#6f6aa1] hover:text-[#2f2b54] hover:bg-[#f0f2f6] transition"
+                >
+                  Typed the wrong email? Change it →
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Change email form */}
+              <form onSubmit={handleChangeEmail} className="px-6 pb-4 flex flex-col gap-3">
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3]">
+                    New email address
+                  </label>
+                  <input
+                    type="email"
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    placeholder="you@email.com"
+                    autoFocus
+                    className="mt-1 w-full h-10 px-4 rounded-full border border-[#e6e8ec] text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40"
+                  />
+                  <p className="text-[11px] text-[#98a2b3] mt-2 leading-relaxed">
+                    This will become your new login email. We'll send a verification link to confirm.
+                  </p>
+                </div>
+
+                {changeMsg && (
+                  <div className={`rounded-2xl border p-3 text-xs leading-relaxed ${
+                    changeMsg.type === "ok"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-red-200 bg-red-50 text-red-700"
+                  }`}>
+                    {changeMsg.text}
+                  </div>
+                )}
+              </form>
+
+              <div className="px-6 py-4 bg-[#fafbfc] border-t border-[#f0f2f6] flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={handleChangeEmail as any}
+                  disabled={changeBusy || !newEmail.trim()}
+                  className="w-full h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                >
+                  {changeBusy ? (
+                    <><RefreshCw size={14} className="animate-spin" /> Sending…</>
+                  ) : (
+                    <>Send verification to new email</>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMode("verify"); setChangeMsg(null) }}
+                  className="w-full h-10 rounded-full text-xs font-bold text-[#6f6aa1] hover:text-[#2f2b54] hover:bg-[#f0f2f6] transition"
+                >
+                  ← Back to verification
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </Portal>
+  )
+}

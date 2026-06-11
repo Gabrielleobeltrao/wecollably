@@ -84,6 +84,35 @@ export const auth = betterAuth({
       country:   { type: "string", required: false, input: true },
       city:      { type: "string", required: false, input: true },
     },
+    // Better Auth permite redefinir email do user (mandando verificação nova).
+    changeEmail: {
+      enabled: true,
+      sendChangeEmailVerification: async ({ newEmail, url }: { user: unknown; newEmail: string; url: string }) => {
+        await sendSystemEmail(
+          newEmail,
+          "Confirm your new WeCollably email",
+          renderVerifyEmail(url),
+        )
+      },
+    },
+  },
+
+  // ===== Hooks pré-criação =====
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user) => {
+          // Bloqueia @wecollably.com — esses endereços são gerados pelo sistema,
+          // ninguém deveria conseguir cadastrar usando um deles como signup
+          // email (vetor de abuso pra email descartável).
+          const email = String(user.email || "").toLowerCase().trim()
+          if (/@(?:.*\.)?wecollably\.com$/i.test(email)) {
+            throw new Error("Signup with @wecollably.com addresses is not allowed.")
+          }
+          return { data: user }
+        },
+      },
+    },
   },
 })
 

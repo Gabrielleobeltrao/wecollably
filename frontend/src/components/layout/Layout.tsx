@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import Menu from "./Menu"
+import EmailVerificationGate from "../EmailVerificationGate"
 
 type LayoutProps = { children: ReactNode }
 
@@ -10,6 +11,8 @@ export default function Layout({ children }: LayoutProps) {
       <div className="flex-1 overflow-auto relative z-10 pb-[60px] lg:pb-0">
         {children}
       </div>
+      {/* Bloqueia interação até verificar email (popup sem botão de fechar) */}
+      <EmailVerificationGate />
     </main>
   )
 }
