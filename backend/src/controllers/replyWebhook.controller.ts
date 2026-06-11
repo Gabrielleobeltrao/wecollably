@@ -220,36 +220,57 @@ async function fetchResendAttachment(
   const apiKey = (process.env.RESEND_INBOUND_API_KEY || process.env.RESEND_API_KEY)?.trim()
   if (!apiKey) return null
 
-  const candidates = [
-    `https://api.resend.com/emails/receiving/${emailId}/attachments/${attachmentId}`,
-    `https://api.resend.com/emails/receiving/${emailId}/attachments/${attachmentId}/download`,
-    `https://api.resend.com/attachments/${attachmentId}`,
-    `https://api.resend.com/attachments/${attachmentId}/download`,
-    `https://api.resend.com/receiving/attachments/${attachmentId}`,
-  ]
-  for (const url of candidates) {
-    try {
-      const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } })
-      console.log(`[fetchResendAttachment] ${url} → ${res.status}`)
-      if (!res.ok) continue
-      const contentType = res.headers.get("content-type") || "application/octet-stream"
-      // Pode vir como binário direto OU JSON envelopado { content: "<base64>" }
-      if (contentType.includes("application/json")) {
-        const j: any = await res.json()
-        const b64 = j?.content || j?.data || j?.attachment?.content
-        if (typeof b64 === "string" && b64.length > 0) {
-          return {
-            buffer:      Buffer.from(b64, "base64"),
-            contentType: String(j?.content_type || j?.attachment?.content_type || "application/octet-stream"),
-          }
-        }
-        continue
-      }
+  // Endpoint conhecido (achado via probing): retorna 200 com JSON. O JSON
+  // pode trazer o binário em base64 OU uma URL pré-assinada (padrão S3).
+  const url = `https://api.resend.com/emails/receiving/${emailId}/attachments/${attachmentId}`
+  try {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } })
+    console.log(`[fetchResendAttachment] ${url} → ${res.status}`)
+    if (!res.ok) return null
+    const ct = res.headers.get("content-type") || "application/octet-stream"
+    // Resposta binária direta — Buffer e segue
+    if (!ct.includes("application/json")) {
       const ab = await res.arrayBuffer()
-      return { buffer: Buffer.from(ab), contentType }
-    } catch (err) {
-      console.error(`[fetchResendAttachment] ${url} threw:`, err)
+      return { buffer: Buffer.from(ab), contentType: ct }
     }
+    const j: any = await res.json()
+    console.log(`[fetchResendAttachment] JSON keys: ${Object.keys(j || {}).join(", ")}`)
+    // Campo base64 — vários nomes possíveis
+    const b64 =
+      j?.content ||
+      j?.data ||
+      j?.attachment?.content ||
+      j?.content_base64
+    if (typeof b64 === "string" && b64.length > 0) {
+      return {
+        buffer:      Buffer.from(b64, "base64"),
+        contentType: String(j?.content_type || j?.attachment?.content_type || "application/octet-stream"),
+      }
+    }
+    // URL pré-assinada — vários nomes possíveis
+    const signedUrl =
+      j?.url ||
+      j?.download_url ||
+      j?.content_url ||
+      j?.signed_url ||
+      j?.attachment?.url ||
+      j?.attachment?.download_url
+    if (typeof signedUrl === "string" && /^https?:\/\//.test(signedUrl)) {
+      console.log(`[fetchResendAttachment] following signed URL`)
+      const r2 = await fetch(signedUrl) // pré-assinada → não manda Bearer
+      if (r2.ok) {
+        const ab = await r2.arrayBuffer()
+        return {
+          buffer:      Buffer.from(ab),
+          contentType: r2.headers.get("content-type") ||
+                       String(j?.content_type || j?.attachment?.content_type || "application/octet-stream"),
+        }
+      }
+      console.warn(`[fetchResendAttachment] signed URL fetch returned ${r2.status}`)
+    }
+    console.warn(`[fetchResendAttachment] JSON has neither content nor url; full payload:`, JSON.stringify(j).slice(0, 400))
+  } catch (err) {
+    console.error(`[fetchResendAttachment] ${url} threw:`, err)
   }
   return null
 }
