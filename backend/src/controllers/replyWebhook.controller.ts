@@ -189,9 +189,15 @@ async function fetchResendEmail(emailId: string): Promise<any | null> {
     console.error("[fetchResendEmail] no API key configured (RESEND_INBOUND_API_KEY or RESEND_API_KEY)")
     return null
   }
-  // Resend inbound não tem endpoint público bem documentado — tentamos várias
-  // variações. Loga cada tentativa pra ajudar a identificar a certa.
+  // Resend internamente usa `type: "receiving"` pra inbound (descoberto via
+  // JWT do shared URL: {data:{email_id, type:"receiving"}}). Tentamos os
+  // padrões mais prováveis. Loga cada tentativa pra ajudar a identificar
+  // a URL exata.
   const endpoints = [
+    `https://api.resend.com/receiving/emails/${emailId}`,
+    `https://api.resend.com/receiving/${emailId}`,
+    `https://api.resend.com/emails/${emailId}?type=receiving`,
+    `https://api.resend.com/emails/receiving/${emailId}`,
     `https://api.resend.com/inbound-emails/${emailId}`,
     `https://api.resend.com/inbound/emails/${emailId}`,
     `https://api.resend.com/inbound/${emailId}`,
