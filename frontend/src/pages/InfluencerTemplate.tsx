@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2, ChevronDown } from "lucide-react"
+import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2, ChevronDown, Lock } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
-import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, type PlanName } from "../lib/api"
+import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, hasFollowups, hasOpenedNoReply, type PlanName } from "../lib/api"
 import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji, AiCreditsStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
@@ -412,6 +412,8 @@ export default function InfluencerTemplate() {
         onEdit={openEdit}
         emptyHint="Follow-up templates ping the brand again on the same thread. Plus and Max auto-send them based on a cadence you choose per send."
         accent="pink"
+        lockedReason={!hasFollowups(plan) ? "Follow-up templates ping the brand again on the same thread. Plus and Max auto-send them based on a cadence you choose per send." : undefined}
+        onUpgrade={() => setShowUpgrade(true)}
       />
 
       {/* ===== Opened but no reply (condicional, requer open tracking) ===== */}
@@ -434,6 +436,8 @@ export default function InfluencerTemplate() {
         onEdit={openEdit}
         emptyHint="Sent only if the recipient opened a previous email but never replied. Acknowledges the open and tries a different hook."
         accent="pink"
+        lockedReason={!hasOpenedNoReply(plan) ? "Sent only if the recipient opened a previous email but never replied. Acknowledges the open and tries a different hook." : undefined}
+        onUpgrade={() => setShowUpgrade(true)}
       />
 
       {/* ===================== EDIT MODAL ===================== */}
@@ -942,10 +946,16 @@ type TemplateSectionProps = {
   onEdit: (t: Template) => void
   emptyHint: string
   accent?: "default" | "pink"
+  // Quando setado, a seção mostra um bloco de "feature locked" no lugar
+  // do grid de criar + cards. Usado quando o plano atual não destrava
+  // follow-ups ou opened-no-reply. Texto descreve o que a feature faz.
+  lockedReason?: string
+  onUpgrade?: () => void
 }
 
 function TemplateSection({
   title, subtitle, templates, canCreate, onCreateBlank, onCreateAi, onEdit, emptyHint, accent = "default",
+  lockedReason, onUpgrade,
 }: TemplateSectionProps) {
   const pillCls = accent === "pink"
     ? "bg-pink-100 text-pink-700 border border-pink-200"
@@ -957,14 +967,37 @@ function TemplateSection({
       <div className="mb-4">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-bold text-[#2f2b54]">{title}</h2>
-          <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums ${pillCls}`}>
-            {templates.length}
-          </span>
+          {!lockedReason && (
+            <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums ${pillCls}`}>
+              {templates.length}
+            </span>
+          )}
+          {lockedReason && (
+            <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1">
+              <Lock size={9} /> Plus
+            </span>
+          )}
         </div>
         <p className="text-xs text-[#64748b] mt-0.5">{subtitle}</p>
       </div>
 
-      {templates.length === 0 && !canCreate ? (
+      {lockedReason ? (
+        <div className="rounded-2xl border-2 border-dashed border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50 px-6 py-8 flex flex-col items-center text-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <Lock size={18} />
+          </div>
+          <p className="text-sm text-[#2f2b54] max-w-md leading-relaxed">{lockedReason}</p>
+          {onUpgrade && (
+            <button
+              type="button"
+              onClick={onUpgrade}
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-white text-xs font-bold hover:opacity-90 shadow-sm"
+            >
+              <Crown size={12} /> Upgrade to unlock
+            </button>
+          )}
+        </div>
+      ) : templates.length === 0 && !canCreate ? (
         <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] px-5 py-8 text-center">
           <p className="text-xs text-[#64748b] max-w-md mx-auto">{emptyHint}</p>
         </div>

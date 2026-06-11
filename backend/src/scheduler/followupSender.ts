@@ -6,6 +6,7 @@ import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { Campaign } from "../models/campaign.js"
 import { getMailer } from "../services/mailer/index.js"
+import { checkCooldown } from "../services/manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import {
   fillPlaceholders,
@@ -184,6 +185,21 @@ async function processOneConversation(conv: any) {
     )
     return
   }
+
+  // Cooldown anti-spam — bloqueia se um envio manual/campanha pro mesmo email
+  // foi recente. Em vez de cancelar o FU, re-agenda pra logo após o cooldown
+  // expirar (mais 1min de buffer) — assim ele dispara naturalmente no próximo tick.
+  const cd = await checkCooldown(String(conv.userId), String(conv.brandEmail))
+  if (!cd.allowed && cd.nextAllowedAt) {
+    const rescheduleTo = new Date(cd.nextAllowedAt.getTime() + 60_000)
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { nextFollowupAt: rescheduleTo } },
+    )
+    console.log(`[followupSender] cooldown for ${conv.brandEmail} — rescheduled to ${rescheduleTo.toISOString()}`)
+    return
+  }
+
   const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
 
   const rawHtml = fuTpl?.body?.trim()
@@ -371,6 +387,19 @@ async function processOneOnr(conv: any) {
       { _id: conv._id },
       { $set: { nextOnrFollowupAt: null, onrSent: true, stopReason: "email_bounced" } },
     )
+    return
+  }
+
+  // Cooldown anti-spam — mesma lógica do FU regular. Re-agenda em vez de cancelar
+  // pra que o ONR ainda dispare quando a janela liberar.
+  const cdOnr = await checkCooldown(String(conv.userId), String(conv.brandEmail))
+  if (!cdOnr.allowed && cdOnr.nextAllowedAt) {
+    const rescheduleTo = new Date(cdOnr.nextAllowedAt.getTime() + 60_000)
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { nextOnrFollowupAt: rescheduleTo } },
+    )
+    console.log(`[followupSender:ONR] cooldown for ${conv.brandEmail} — rescheduled to ${rescheduleTo.toISOString()}`)
     return
   }
 
