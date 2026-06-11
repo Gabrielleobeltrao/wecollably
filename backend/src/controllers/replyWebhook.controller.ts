@@ -209,6 +209,52 @@ async function fetchResendEmail(emailId: string): Promise<any | null> {
 }
 
 /**
+ * Baixa o binário de um anexo do Resend Inbound. Tenta múltiplos padrões
+ * de URL — o que retornar 200 vence; loga o status de cada um. Retorna
+ * o Buffer + contentType, ou null se nenhum funcionar.
+ */
+async function fetchResendAttachment(
+  emailId: string,
+  attachmentId: string,
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  const apiKey = (process.env.RESEND_INBOUND_API_KEY || process.env.RESEND_API_KEY)?.trim()
+  if (!apiKey) return null
+
+  const candidates = [
+    `https://api.resend.com/emails/receiving/${emailId}/attachments/${attachmentId}`,
+    `https://api.resend.com/emails/receiving/${emailId}/attachments/${attachmentId}/download`,
+    `https://api.resend.com/attachments/${attachmentId}`,
+    `https://api.resend.com/attachments/${attachmentId}/download`,
+    `https://api.resend.com/receiving/attachments/${attachmentId}`,
+  ]
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } })
+      console.log(`[fetchResendAttachment] ${url} → ${res.status}`)
+      if (!res.ok) continue
+      const contentType = res.headers.get("content-type") || "application/octet-stream"
+      // Pode vir como binário direto OU JSON envelopado { content: "<base64>" }
+      if (contentType.includes("application/json")) {
+        const j: any = await res.json()
+        const b64 = j?.content || j?.data || j?.attachment?.content
+        if (typeof b64 === "string" && b64.length > 0) {
+          return {
+            buffer:      Buffer.from(b64, "base64"),
+            contentType: String(j?.content_type || j?.attachment?.content_type || "application/octet-stream"),
+          }
+        }
+        continue
+      }
+      const ab = await res.arrayBuffer()
+      return { buffer: Buffer.from(ab), contentType }
+    } catch (err) {
+      console.error(`[fetchResendAttachment] ${url} threw:`, err)
+    }
+  }
+  return null
+}
+
+/**
  * POST /webhooks/inbound-reply
  * Autenticação: header `Authorization: Bearer <INBOUND_WEBHOOK_TOKEN>` OU `?token=<...>` na query.
  *
@@ -405,9 +451,23 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     let totalSize = 0
     for (const a of rawAttachments) {
       const filename = String(a.Name).slice(0, 200)
-      const contentType = (a.ContentType || "").slice(0, 120)
+      const declaredCT = (a.ContentType || "").slice(0, 120)
       try {
-        const buf = a.Content ? Buffer.from(a.Content, "base64") : Buffer.alloc(0)
+        // 1) Tenta usar o `Content` se já veio inline (Postmark sempre manda,
+        //    Resend não — sempre vem vazio aqui).
+        let buf: Buffer = a.Content ? Buffer.from(a.Content, "base64") : Buffer.alloc(0)
+        let contentType = declaredCT
+        // 2) Resend: o binário não vem no payload, busca via API usando o id.
+        if (buf.length === 0 && provider === "resend" && a.Id && emailId) {
+          const fetched = await fetchResendAttachment(String(emailId), a.Id)
+          if (fetched) {
+            buf = Buffer.from(fetched.buffer)
+            if (!contentType) contentType = fetched.contentType
+            console.log(`[inboundReply] fetched attachment ${filename} (${buf.length} bytes) via Resend API`)
+          } else {
+            console.warn(`[inboundReply] failed to fetch attachment ${filename} (id=${a.Id})`)
+          }
+        }
         totalSize += buf.length
         if (totalSize > MAX_INBOUND_SIZE) {
           inboundAttachments.push({ filename, size: buf.length, contentType, gridfsId: null })
@@ -422,7 +482,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         inboundAttachments.push({ filename, size: buf.length, contentType, gridfsId })
       } catch (err) {
         console.error("[replyWebhook] gridfs upload failed:", err)
-        inboundAttachments.push({ filename, size: Number(a.ContentLength) || 0, contentType, gridfsId: null })
+        inboundAttachments.push({ filename, size: Number(a.ContentLength) || 0, contentType: declaredCT, gridfsId: null })
       }
     }
     if (inboundAttachments.length > 0) {
