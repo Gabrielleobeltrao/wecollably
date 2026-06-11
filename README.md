@@ -15,7 +15,7 @@ WeCollably gives every creator their own pitch email address (`<username>@wecoll
 - **GridFS** (Mongo native) — attachment binary storage (no S3 dependency)
 - **Better Auth** — sessions over httpOnly cookies (email + password)
 - **Resend** — outbound creator emails + webhook events (delivered, bounced, complained, opened)
-- **Postmark** — inbound email parsing (brand replies → conversation messages, including attachments)
+- **Resend Inbound** — inbound email parsing (brand replies → conversation messages, including attachments). Postmark payload is still accepted in parallel (autodetected) so MX can be switched without code changes.
 - **Stripe** — 4-tier subscription billing (Pro / Plus / Max), customer portal, webhooks
 - **node-cron** — scheduled jobs (follow-ups, monthly usage reset, trash purger, campaign dispatcher, admin grant expiry)
 - **OpenAI** (gpt-4o-mini) — AI template generator, credit-metered per plan
@@ -71,7 +71,7 @@ wecollably/
 │       │   ├── inbox.controller.ts          # List/read conversations + reply + attachment download
 │       │   ├── outreach.controller.ts       # First-send to brand
 │       │   ├── template.controller.ts       # AI template generator + CRUD
-│       │   ├── replyWebhook.controller.ts   # Postmark inbound → message + attachments
+│       │   ├── replyWebhook.controller.ts   # Inbound (Resend or Postmark, autodetected) → message + attachments
 │       │   ├── resendEvents.controller.ts   # Resend webhook → email validity (bounce/delivered)
 │       │   ├── tracking.controller.ts       # /t/open.gif pixel handler + ONR scheduling
 │       │   ├── campaign.controller.ts       # Campaign CRUD + swap contacts
@@ -150,8 +150,8 @@ wecollably/
   - **List view**: 3-line rows (brand + email · subject · 2-line preview) with a clean right column (date over minimalist colored chips: Reply / Opened / FU / Campaign / Files / Deleting).
   - **Email view**: opens full-page, all messages stack chronologically as plain email cards (no chat bubbles); HTML renders untouched at full width with images, tables, CTAs. Reply composer is inline below the thread.
   - Soft-delete to Trash with 15-day auto-purge, anti-spam cooldown per recipient, and message-thread headers (`In-Reply-To` / `References`) so brand replies thread correctly.
-- **Attachments** — composer accepts up to 5 files / 25MB total per message. Binaries land in GridFS bucket `attachments`. Inbound attachments from brands are parsed from the Postmark webhook, stored the same way. Each message renders attachment cards (gradient icon by file type + filename + size + Download button) below the HTML body. Video > 10MB triggers an inline amber tip suggesting Loom / YouTube link in the body instead.
-- **Inbound email pipeline** — Postmark Inbound webhook → 4-tier router (In-Reply-To → reply token → ObjectId legacy → username smart match) creates or updates the right conversation. Inline-CID images embedded in HTML are filtered out of the attachment list so they're not duplicated.
+- **Attachments** — composer accepts up to 5 files / 25MB total per message. Binaries land in GridFS bucket `attachments`. Inbound attachments from brands are parsed from the inbound webhook payload and stored the same way. Each message renders attachment cards (gradient icon by file type + filename + size + Download button) below the HTML body. Video > 10MB triggers an inline amber tip suggesting Loom / YouTube link in the body instead.
+- **Inbound email pipeline** — single endpoint `/webhooks/inbound-reply` autodetects Resend Inbound or Postmark payload, runs through a 4-tier router (In-Reply-To → reply token → ObjectId legacy → username smart match) to create or update the right conversation. Inline-CID images embedded in HTML are filtered out of the attachment list so they're not duplicated.
 - **Social OAuth integrations** — connect Instagram, TikTok, YouTube. Verified data (handle, followers, avg views, engagement, demographics, etc.) becomes template variables. Connected accounts render a "✓ Verified by <platform>" inline badge in the outbound email so brands trust the numbers.
 
 ### Admin side (`/adm`)
@@ -285,7 +285,7 @@ WeCollably's visual language is **soft, warm, premium** — built around a deep 
 - Node.js 20.x
 - MongoDB connection string (Atlas free tier works)
 - Resend API key + verified domain
-- Postmark Server (Inbound stream + webhook URL)
+- Resend Inbound (or Postmark — both supported) for receiving brand replies
 - Stripe test keys (only if testing billing flows)
 - OpenAI API key (only if testing AI template generator)
 
@@ -342,8 +342,11 @@ RESEND_API_KEY=
 RESEND_WEBHOOK_SECRET=               # signs the bounce/delivered/complained webhook
 MAIL_FROM_DOMAIN=wecollably.com      # subdomain verified in Resend
 
-# --- Email inbound (Postmark) ---
-POSTMARK_INBOUND_TOKEN=              # shared secret asserted in webhook handler
+# --- Email inbound (Resend Inbound or Postmark — autodetected) ---
+# Shared bearer token configured on the provider's webhook URL.
+# Resend: set the webhook URL to .../webhooks/inbound-reply?token=<value>
+# Postmark: same, or send Authorization: Bearer <value> header.
+INBOUND_WEBHOOK_TOKEN=
 
 # --- Stripe ---
 STRIPE_SECRET_KEY=sk_test_...
@@ -421,7 +424,7 @@ Three webhooks need to be configured pointing at the backend:
 | Provider | Path | Purpose |
 |---|---|---|
 | Resend | `/webhooks/resend-events` | Bounce / delivered / complained / opened events → updates `Message.status` + `Brand.emailList[].bouncedAt`/`lastDeliveredAt` |
-| Postmark | `/webhooks/postmark-inbound` | Brand replies → routed to the right conversation, attachments stored in GridFS |
+| Resend Inbound (or Postmark) | `/webhooks/inbound-reply?token=<INBOUND_WEBHOOK_TOKEN>` | Brand replies → routed to the right conversation, attachments stored in GridFS. Payload format autodetected. |
 | Stripe | `/webhooks/stripe` | Subscription lifecycle → updates `user.plan` + `user.stripe.*` |
 
 ---
@@ -432,8 +435,8 @@ Three webhooks need to be configured pointing at the backend:
 - **Frontend** → [Vercel](https://vercel.com) static deploy of `/frontend`
 - **DB** → MongoDB Atlas (GridFS attachments live in the same cluster — no extra infra)
 - **Outbound email** → Resend (DNS-verified `MAIL_FROM_DOMAIN`)
-- **Inbound email** → Postmark Inbound stream pointing the brand-reply MX subdomain to Postmark's servers
-- **DNS** → A/AAAA records for the frontend domain + CNAME for the API subdomain + MX/SPF/DKIM for the mail domain (Resend's instructions) + MX records for the inbound reply subdomain (Postmark's instructions)
+- **Inbound email** → Resend Inbound (default — same provider as outbound, single bill) or Postmark, depending on which MX records the reply subdomain points to. The webhook handler autodetects either payload.
+- **DNS** → A/AAAA records for the frontend domain + CNAME for the API subdomain + MX/SPF/DKIM for the outbound mail domain (Resend's instructions) + MX records for the inbound reply subdomain pointing at whichever provider you picked.
 
 Cron jobs (`followup`, `monthly-usage`, `trashPurger`, `campaign`, `adminGrantExpiry`) run **in-process** on the backend node — no external scheduler needed. On Render, scale to 1 instance to avoid double-firing.
 
@@ -476,7 +479,7 @@ Whenever shipping a release that touches plans or pricing:
 - [x] Real attachments end-to-end (GridFS storage + download)
 - [x] Admin grant of temp paid plans (acts like a subscription, expires automatically)
 - [ ] Instagram OAuth — code complete, awaiting Meta App Review
-- [ ] Consolidate inbound on Resend (Resend Inbound has GA — currently using Postmark)
+- [x] Consolidate inbound on Resend (autodetected — Postmark still works as fallback)
 - [ ] Cross-platform aggregated metrics (overall ER, total reach, creator tier)
 - [ ] Periodic background sync of connected accounts (cron)
 - [ ] Brand fit recommendations (niche × creator profile)

@@ -9,7 +9,10 @@ import { Campaign } from "../models/campaign.js"
 import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
 import { uploadAttachment } from "../services/attachmentStorage.js"
 
-// Payload simplificado (compatível com Postmark Inbound; ajustar parser se trocar provider).
+// Payload normalizado — internamente trabalhamos na shape PascalCase do
+// Postmark (histórico), mas o handler aceita tanto Postmark quanto Resend
+// Inbound via `adaptToInternal` no topo. Pra trocar de provider basta
+// apontar os MX records — código não muda.
 type InboundPayload = {
   From?: string
   FromName?: string
@@ -26,11 +29,70 @@ type InboundPayload = {
   Headers?: Array<{ Name: string; Value: string }>
   Attachments?: Array<{
     Name?: string
-    Content?: string          // base64 (ignorado — etapa 1 só metadata)
+    Content?: string          // base64
     ContentType?: string
     ContentLength?: number
     ContentID?: string
   }>
+}
+
+/**
+ * Detecta se o body é Resend Inbound e converte pra shape interna.
+ * Resend envelopa em `{ type, data }` enquanto Postmark joga os campos
+ * direto na raiz com PascalCase. Se não for Resend, retorna o body como
+ * já está (Postmark passa direto).
+ */
+function adaptToInternal(body: any): InboundPayload {
+  const isResend =
+    body?.type === "email.inbound.received" ||
+    body?.type === "email.received" ||
+    body?.type === "inbound.email.received" ||
+    (body?.data && typeof body.data === "object" && !!(body.data.from || body.data.to))
+
+  if (!isResend) return (body || {}) as InboundPayload
+
+  const d = body.data || {}
+  // `from`/`to` no Resend podem vir como string "Name <email>" ou objeto.
+  const fromRaw = typeof d.from === "string" ? d.from : (d.from?.email || "")
+  const fromMatch = String(fromRaw).match(/^(.*?)\s*<([^>]+)>\s*$/)
+  const fromEmail = (fromMatch ? fromMatch[2] : fromRaw).trim()
+  const fromName  = fromMatch
+    ? fromMatch[1].trim().replace(/^"|"$/g, "")
+    : (typeof d.from === "object" ? (d.from?.name || "") : "")
+  const toList: string[] = Array.isArray(d.to)
+    ? d.to.map((x: any) => typeof x === "string" ? x : (x?.email || "")).filter(Boolean)
+    : (d.to ? [typeof d.to === "string" ? d.to : (d.to?.email || "")].filter(Boolean) : [])
+  const headers: Array<{ Name: string; Value: string }> = Array.isArray(d.headers)
+    ? d.headers.map((h: any) => ({
+        Name: String(h.name || h.Name || ""),
+        Value: String(h.value || h.Value || ""),
+      }))
+    : []
+  const attachments = Array.isArray(d.attachments)
+    ? d.attachments.map((a: any) => ({
+        Name:          String(a.filename || a.name || ""),
+        Content:       String(a.content || a.Content || ""),
+        ContentType:   String(a.content_type || a.contentType || a.ContentType || ""),
+        ContentLength: Number(a.content_length || a.contentLength || a.size || 0) || 0,
+        ContentID:     a.content_id || a.cid || a.contentId || undefined,
+      }))
+    : undefined
+
+  return {
+    From:              fromEmail,
+    FromName:          fromName,
+    FromFull:          { Email: fromEmail, Name: fromName },
+    To:                toList[0],
+    ToFull:            toList.map(e => ({ Email: e })),
+    OriginalRecipient: toList[0],
+    Subject:           d.subject || "",
+    TextBody:          d.text || "",
+    HtmlBody:          d.html || "",
+    StrippedTextReply: d.text || "",
+    MessageID:         d.message_id || d.messageId || d.MessageID || null,
+    Headers:           headers,
+    Attachments:       attachments,
+  }
 }
 
 function pickHeader(headers: InboundPayload["Headers"], name: string): string | null {
@@ -77,6 +139,10 @@ function extractEmail(raw?: string | null): string | null {
  * POST /webhooks/inbound-reply
  * Autenticação: header `Authorization: Bearer <INBOUND_WEBHOOK_TOKEN>` OU `?token=<...>` na query.
  *
+ * Aceita payload do Postmark OU do Resend Inbound (autodetectado via
+ * `adaptToInternal`). Trocar de provider = trocar os MX records DNS, o
+ * código continua funcionando em ambos sem flag.
+ *
  * Roteamento:
  *   1) Tenta resolver como Conversation (caminho novo, Resend-based outreach).
  *   2) Se não achar, cai no caminho legado (EmailLog) — mantido só pra threads
@@ -94,10 +160,11 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     return res.status(401).json({ ok: false, error: "unauthorized" })
   }
 
-  const payload = (req.body || {}) as InboundPayload
+  const payload = adaptToInternal(req.body)
+  const provider = (req.body?.type && String(req.body.type).startsWith("email")) ? "resend" : "postmark"
   const localPart = extractLocalPart(payload)
   const fromAddr = extractEmail(payload.FromFull?.Email || payload.From)
-  console.log(`[inboundReply] received from=${fromAddr} to=${payload.To} local=${localPart} subj="${(payload.Subject||"").slice(0,40)}"`)
+  console.log(`[inboundReply] ${provider} received from=${fromAddr} to=${payload.To} local=${localPart} subj="${(payload.Subject||"").slice(0,40)}"`)
   if (!localPart) {
     console.warn("[inboundReply] missing local part", {
       to: payload.To, original: payload.OriginalRecipient, hash: payload.MailboxHash,
@@ -233,6 +300,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       messageId:      inboundMsgId,
       inReplyTo:      (lastOutbound as any)?.messageId || null,
       references:     refs,
+      provider,
       status:         "received",
     })
 
