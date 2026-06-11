@@ -43,15 +43,29 @@ type InboundPayload = {
  * já está (Postmark passa direto).
  */
 function adaptToInternal(body: any): InboundPayload {
-  const isResend =
+  if (!body || typeof body !== "object") return {} as InboundPayload
+
+  // Detecção:
+  //   - Resend tem 2 formatos: enveloped `{ type, data: {...} }` OU flat
+  //     `{ object: "email", html, text, from, to, last_event: "received" }`.
+  //   - Postmark é flat com PascalCase (From, To, Subject, HtmlBody...).
+  const hasResendEnvelope =
     body?.type === "email.inbound.received" ||
     body?.type === "email.received" ||
     body?.type === "inbound.email.received" ||
     (body?.data && typeof body.data === "object" && !!(body.data.from || body.data.to))
+  const hasResendFlat =
+    body?.object === "email" ||
+    body?.last_event === "received" ||
+    // heurística: lowercase top-level fields tipicos do Resend que não existem no Postmark
+    (typeof body.from === "string" && (Array.isArray(body.to) || typeof body.to === "string") && (body.html || body.text))
 
-  if (!isResend) return (body || {}) as InboundPayload
+  if (!hasResendEnvelope && !hasResendFlat) {
+    return body as InboundPayload  // assume Postmark
+  }
 
-  const d = body.data || {}
+  // Resend enveloped: d = body.data. Flat: d = body diretamente.
+  const d = hasResendEnvelope ? (body.data || {}) : body
   // `from`/`to` no Resend podem vir como string "Name <email>", objeto, ou array.
   const fromRaw = typeof d.from === "string"
     ? d.from
@@ -65,12 +79,19 @@ function adaptToInternal(body: any): InboundPayload {
   const toList: string[] = Array.isArray(toRaw)
     ? toRaw.map((x: any) => typeof x === "string" ? x : (x?.email || x?.address || "")).filter(Boolean)
     : (toRaw ? [typeof toRaw === "string" ? toRaw : (toRaw?.email || toRaw?.address || "")].filter(Boolean) : [])
+  // Headers no Resend vêm como objeto plano `{ "name": "value", ... }`.
+  // No Postmark/Resend antigo vinham como array. Tratamos ambos.
   const headers: Array<{ Name: string; Value: string }> = Array.isArray(d.headers)
     ? d.headers.map((h: any) => ({
         Name: String(h.name || h.Name || ""),
         Value: String(h.value || h.Value || ""),
       }))
-    : []
+    : (d.headers && typeof d.headers === "object"
+        ? Object.entries(d.headers).map(([k, v]) => ({
+            Name:  String(k),
+            Value: typeof v === "string" ? v : JSON.stringify(v),
+          }))
+        : [])
   const attachments = Array.isArray(d.attachments)
     ? d.attachments.map((a: any) => ({
         Name:          String(a.filename || a.name || a.file_name || ""),
