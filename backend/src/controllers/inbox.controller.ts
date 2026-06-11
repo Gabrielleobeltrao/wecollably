@@ -18,6 +18,17 @@ function brandImageUrl(brandId: string, hasImage: boolean): string | null {
 }
 
 /**
+ * Tira o pixel de open-tracking do HTML antes de servir pro próprio creator.
+ * Sem isso, toda vez que o user abre seu próprio email no inbox o browser
+ * dele dispara o pixel e infla o openCount — fingindo que a brand abriu.
+ * Mesma lógica do admin.controller.ts.
+ */
+function stripTrackingPixel(html: string): string {
+  if (!html) return html
+  return html.replace(/<img\b[^>]*\/t\/open\.gif[^>]*>/gi, "")
+}
+
+/**
  * GET /inbox/conversations
  * Query: ?status=open|replied|archived|closed&limit=50&before=<ISO-date>
  */
@@ -146,7 +157,7 @@ export async function getConversationHandler(req: Request, res: Response) {
       // exposto só pra outbound (que é o sender do creator).
       fromAddress:  m.direction === "outbound" ? m.fromAddress : null,
       subject:      m.subject,
-      html:         m.html,
+      html:         m.direction === "outbound" ? stripTrackingPixel(m.html || "") : (m.html || ""),
       text:         m.text,
       status:       m.status,
       createdAt:    m.createdAt,

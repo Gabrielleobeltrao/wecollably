@@ -391,7 +391,7 @@ function ConversationRow({
                 icon={<Eye size={10} />}
                 text="Opened"
                 color="emerald"
-                title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}${it.lastOutboundOpenCount > 1 ? ` · ${it.lastOutboundOpenCount}x` : ""}`}
+                title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`}
               />
             )}
             {it.followupMax > 0 && it.nextFollowupAt && (
@@ -1447,7 +1447,7 @@ export default function Inbox() {
                           : "Opened"}
                       >
                         <Eye size={10} />
-                        Opened{m.openCount > 1 ? ` · ${m.openCount}x` : ""}
+                        Opened
                       </span>
                     )}
                   </div>
