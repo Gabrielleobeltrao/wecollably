@@ -199,16 +199,17 @@ export default function Home() {
     ;(async () => {
       try {
         setConvLoading(true)
-        const data = await listConversations({ limit: 6 })
+        const data = await listConversations({ limit: 12 })
         if (!alive) return
-        // Filtra archived (mantém open/replied) e ordena: unread primeiro, depois data
+        // Filtra archived (mantém open/replied) e ordena: unread primeiro, depois data.
+        // Mostra 8 — preenche a altura do card "Featured for you" ao lado.
         const items = data.items
           .filter(c => c.status !== "archived")
           .sort((a, b) => {
             if ((b.unreadCount || 0) !== (a.unreadCount || 0)) return (b.unreadCount || 0) - (a.unreadCount || 0)
             return +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt)
           })
-          .slice(0, 5)
+          .slice(0, 8)
         setConversations(items)
         setTotalUnread(data.totalUnread || 0)
       } catch {
@@ -436,14 +437,14 @@ export default function Home() {
         )}
       </div>
 
-      {/* ===== Recent replies (2/3) + Featured Brand (1/3) ===== */}
+      {/* ===== Recently received (2/3) + Featured Brand (1/3) ===== */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Recent replies */}
+        {/* Recently received */}
         <section className="lg:col-span-2 flex flex-col rounded-2xl border border-[#e6e8ec] bg-white">
           <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
             <div className="flex items-center gap-2">
               <InboxIcon size={16} className="text-[#2f2b54]" />
-              <h2 className="text-sm font-bold text-[#2f2b54]">Recent replies</h2>
+              <h2 className="text-sm font-bold text-[#2f2b54]">Recently received</h2>
               {totalUnread > 0 && (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#2f2b54] text-white">
                   {totalUnread}
