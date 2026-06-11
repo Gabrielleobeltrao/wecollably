@@ -182,9 +182,11 @@ function extractEmail(raw?: string | null): string | null {
  * Doc: https://resend.com/docs/api-reference/emails/inbound/retrieve
  */
 async function fetchResendEmail(emailId: string): Promise<any | null> {
-  const apiKey = process.env.RESEND_API_KEY?.trim()
+  // RESEND_INBOUND_API_KEY = key Full Access dedicada pra leitura (recomendado).
+  // Fallback no RESEND_API_KEY se a mesma key for usada pra send + read.
+  const apiKey = (process.env.RESEND_INBOUND_API_KEY || process.env.RESEND_API_KEY)?.trim()
   if (!apiKey) {
-    console.error("[fetchResendEmail] RESEND_API_KEY not configured")
+    console.error("[fetchResendEmail] no API key configured (RESEND_INBOUND_API_KEY or RESEND_API_KEY)")
     return null
   }
   // Tenta primeiro o endpoint específico de inbound; se 404, cai pro genérico.
