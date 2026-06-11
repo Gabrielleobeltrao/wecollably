@@ -176,6 +176,41 @@ function extractEmail(raw?: string | null): string | null {
 }
 
 /**
+ * Busca o conteúdo completo de um email recebido via Resend API.
+ * O webhook do Resend só manda metadata (from/to/subject/email_id) — o html,
+ * text e binário dos anexos precisam ser puxados separado.
+ * Doc: https://resend.com/docs/api-reference/emails/inbound/retrieve
+ */
+async function fetchResendEmail(emailId: string): Promise<any | null> {
+  const apiKey = process.env.RESEND_API_KEY?.trim()
+  if (!apiKey) {
+    console.error("[fetchResendEmail] RESEND_API_KEY not configured")
+    return null
+  }
+  // Tenta primeiro o endpoint específico de inbound; se 404, cai pro genérico.
+  const endpoints = [
+    `https://api.resend.com/inbound/emails/${emailId}`,
+    `https://api.resend.com/emails/${emailId}`,
+  ]
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      })
+      if (res.ok) {
+        return await res.json()
+      }
+      if (res.status !== 404) {
+        console.warn(`[fetchResendEmail] ${url} returned ${res.status}`)
+      }
+    } catch (err) {
+      console.error(`[fetchResendEmail] ${url} failed:`, err)
+    }
+  }
+  return null
+}
+
+/**
  * POST /webhooks/inbound-reply
  * Autenticação: header `Authorization: Bearer <INBOUND_WEBHOOK_TOKEN>` OU `?token=<...>` na query.
  *
@@ -200,8 +235,21 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     return res.status(401).json({ ok: false, error: "unauthorized" })
   }
 
-  const payload = adaptToInternal(req.body)
-  const provider = (req.body?.type && String(req.body.type).startsWith("email")) ? "resend" : "postmark"
+  let payload = adaptToInternal(req.body)
+  const provider = (req.body?.object === "email" || req.body?.last_event || req.body?.type?.startsWith?.("email")) ? "resend" : "postmark"
+
+  // ⚠️ Resend Inbound só manda metadata no webhook (sem html/text). Pra pegar
+  // o corpo precisamos chamar a API do Resend usando email_id. Faz uma única
+  // chamada e mescla no payload antes de continuar a rotear.
+  const emailId = req.body?.email_id || req.body?.id || req.body?.data?.email_id || req.body?.data?.id
+  if (provider === "resend" && emailId && !payload.HtmlBody && !payload.TextBody) {
+    const fetched = await fetchResendEmail(String(emailId))
+    if (fetched) {
+      payload = { ...payload, ...adaptToInternal(fetched) }
+      console.log(`[inboundReply] fetched body via Resend API for ${emailId}`)
+    }
+  }
+
   const localPart = extractLocalPart(payload)
   const fromAddr = extractEmail(payload.FromFull?.Email || payload.From)
   console.log(`[inboundReply] ${provider} received from=${fromAddr} to=${payload.To} local=${localPart} subj="${(payload.Subject||"").slice(0,40)}"`)
