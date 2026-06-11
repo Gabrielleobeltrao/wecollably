@@ -329,7 +329,7 @@ function ConversationRow({
             )}
           </div>
           {unread && (
-            <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#bf2d99] text-white text-[9px] font-bold flex items-center justify-center tabular-nums shadow ring-2 ring-white">
+            <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#bf2d99] text-white text-[9px] font-bold flex items-center justify-center tabular-nums shadow ring-2 ring-[#f8f9fb]">
               {it.unreadCount}
             </span>
           )}
@@ -381,9 +381,9 @@ function ConversationRow({
             {bucket === "replied" && (
               <StatusChip
                 icon={<InboxIcon size={10} />}
-                text="Reply"
+                text="Received"
                 color="pink"
-                title="Brand replied to your email"
+                title="Brand sent you a message"
               />
             )}
             {bucket === "opened" && it.lastOutboundOpenedAt && (

@@ -33,6 +33,8 @@ type InboundPayload = {
     ContentType?: string
     ContentLength?: number
     ContentID?: string
+    ContentDisposition?: string
+    Id?: string               // id do anexo no provider (usado pra fetch separado)
   }>
 }
 
@@ -94,11 +96,13 @@ function adaptToInternal(body: any): InboundPayload {
         : [])
   const attachments = Array.isArray(d.attachments)
     ? d.attachments.map((a: any) => ({
-        Name:          String(a.filename || a.name || a.file_name || ""),
-        Content:       String(a.content || a.Content || a.data || ""),
-        ContentType:   String(a.content_type || a.contentType || a.ContentType || a.mime_type || ""),
-        ContentLength: Number(a.content_length || a.contentLength || a.size || 0) || 0,
-        ContentID:     a.content_id || a.cid || a.contentId || undefined,
+        Name:               String(a.filename || a.name || a.file_name || ""),
+        Content:            String(a.content || a.Content || a.data || ""),
+        ContentType:        String(a.content_type || a.contentType || a.ContentType || a.mime_type || ""),
+        ContentLength:      Number(a.content_length || a.contentLength || a.size || 0) || 0,
+        ContentID:          a.content_id || a.cid || a.contentId || undefined,
+        ContentDisposition: String(a.content_disposition || a.contentDisposition || "").toLowerCase(),
+        Id:                 String(a.id || a.attachment_id || ""),
       }))
     : undefined
 
@@ -363,11 +367,21 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     const MAX_INBOUND_ATTACHMENTS = 10
     const MAX_INBOUND_SIZE        = 25 * 1024 * 1024 // 25MB total
 
-    // Filtra entradas inválidas; pula inline-CID (imagens embutidas no HTML body
-    // — não vale a pena duplicar no painel de anexos).
+    // Filtra entradas inválidas; pula só inline images embutidas no HTML body
+    // (content_disposition: "inline" + content_id setado). Anexos normais com
+    // disposition: "attachment" passam mesmo que tenham content_id (Gmail às
+    // vezes seta pra ambos).
     const rawAttachments = Array.isArray(payload.Attachments)
-      ? payload.Attachments.filter(a => a?.Name && !a.ContentID).slice(0, MAX_INBOUND_ATTACHMENTS)
+      ? payload.Attachments.filter(a => {
+          if (!a?.Name) return false
+          const isInlineImage = a.ContentDisposition === "inline" && !!a.ContentID
+          return !isInlineImage
+        }).slice(0, MAX_INBOUND_ATTACHMENTS)
       : []
+    if (Array.isArray(payload.Attachments) && payload.Attachments.length > 0) {
+      console.log(`[inboundReply] attachments: total=${payload.Attachments.length} kept=${rawAttachments.length}`,
+        payload.Attachments.map(a => `${a.Name}[${a.ContentDisposition || "?"}]`).join(", "))
+    }
 
     const newMsg = await Message.create({
       conversationId: conv._id,
