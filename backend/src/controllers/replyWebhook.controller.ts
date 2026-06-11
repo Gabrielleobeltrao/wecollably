@@ -52,16 +52,19 @@ function adaptToInternal(body: any): InboundPayload {
   if (!isResend) return (body || {}) as InboundPayload
 
   const d = body.data || {}
-  // `from`/`to` no Resend podem vir como string "Name <email>" ou objeto.
-  const fromRaw = typeof d.from === "string" ? d.from : (d.from?.email || "")
+  // `from`/`to` no Resend podem vir como string "Name <email>", objeto, ou array.
+  const fromRaw = typeof d.from === "string"
+    ? d.from
+    : (d.from?.email || d.from?.address || d.from?.value || "")
   const fromMatch = String(fromRaw).match(/^(.*?)\s*<([^>]+)>\s*$/)
   const fromEmail = (fromMatch ? fromMatch[2] : fromRaw).trim()
   const fromName  = fromMatch
     ? fromMatch[1].trim().replace(/^"|"$/g, "")
     : (typeof d.from === "object" ? (d.from?.name || "") : "")
-  const toList: string[] = Array.isArray(d.to)
-    ? d.to.map((x: any) => typeof x === "string" ? x : (x?.email || "")).filter(Boolean)
-    : (d.to ? [typeof d.to === "string" ? d.to : (d.to?.email || "")].filter(Boolean) : [])
+  const toRaw = d.to || d.recipient || d.recipients
+  const toList: string[] = Array.isArray(toRaw)
+    ? toRaw.map((x: any) => typeof x === "string" ? x : (x?.email || x?.address || "")).filter(Boolean)
+    : (toRaw ? [typeof toRaw === "string" ? toRaw : (toRaw?.email || toRaw?.address || "")].filter(Boolean) : [])
   const headers: Array<{ Name: string; Value: string }> = Array.isArray(d.headers)
     ? d.headers.map((h: any) => ({
         Name: String(h.name || h.Name || ""),
@@ -70,13 +73,29 @@ function adaptToInternal(body: any): InboundPayload {
     : []
   const attachments = Array.isArray(d.attachments)
     ? d.attachments.map((a: any) => ({
-        Name:          String(a.filename || a.name || ""),
-        Content:       String(a.content || a.Content || ""),
-        ContentType:   String(a.content_type || a.contentType || a.ContentType || ""),
+        Name:          String(a.filename || a.name || a.file_name || ""),
+        Content:       String(a.content || a.Content || a.data || ""),
+        ContentType:   String(a.content_type || a.contentType || a.ContentType || a.mime_type || ""),
         ContentLength: Number(a.content_length || a.contentLength || a.size || 0) || 0,
         ContentID:     a.content_id || a.cid || a.contentId || undefined,
       }))
     : undefined
+
+  // Body — tenta várias convenções. Resend pode mudar de `html`/`text` pra
+  // `html_body`/`text_body`/`body`/etc. dependendo da versão do webhook.
+  const html = d.html || d.html_body || d.htmlBody || d.body_html || d.bodyHtml || d.HtmlBody || ""
+  const text = d.text || d.text_body || d.textBody || d.body_text || d.bodyText || d.body || d.TextBody || d.plain || ""
+  const subject = d.subject || d.Subject || ""
+  const messageId = d.message_id || d.messageId || d.MessageID || d.id || null
+
+  // Diagnóstico — se ainda assim não veio nada, loga as chaves disponíveis
+  // pra ajudar a debugar sem expor conteúdo do email.
+  if (!html && !text) {
+    console.warn(
+      "[adaptToInternal] Resend payload missing html/text body — data keys:",
+      Object.keys(d).join(", "),
+    )
+  }
 
   return {
     From:              fromEmail,
@@ -85,11 +104,11 @@ function adaptToInternal(body: any): InboundPayload {
     To:                toList[0],
     ToFull:            toList.map(e => ({ Email: e })),
     OriginalRecipient: toList[0],
-    Subject:           d.subject || "",
-    TextBody:          d.text || "",
-    HtmlBody:          d.html || "",
-    StrippedTextReply: d.text || "",
-    MessageID:         d.message_id || d.messageId || d.MessageID || null,
+    Subject:           subject,
+    TextBody:          text,
+    HtmlBody:          html,
+    StrippedTextReply: text,
+    MessageID:         messageId,
     Headers:           headers,
     Attachments:       attachments,
   }
