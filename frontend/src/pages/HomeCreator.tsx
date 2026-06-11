@@ -199,17 +199,17 @@ export default function Home() {
     ;(async () => {
       try {
         setConvLoading(true)
-        const data = await listConversations({ limit: 12 })
+        const data = await listConversations({ limit: 10 })
         if (!alive) return
         // Filtra archived (mantém open/replied) e ordena: unread primeiro, depois data.
-        // Mostra 8 — preenche a altura do card "Featured for you" ao lado.
+        // Mostra 6 — cada linha estica pra preencher a altura disponível do card.
         const items = data.items
           .filter(c => c.status !== "archived")
           .sort((a, b) => {
             if ((b.unreadCount || 0) !== (a.unreadCount || 0)) return (b.unreadCount || 0) - (a.unreadCount || 0)
             return +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt)
           })
-          .slice(0, 8)
+          .slice(0, 6)
         setConversations(items)
         setTotalUnread(data.totalUnread || 0)
       } catch {
@@ -432,7 +432,7 @@ export default function Home() {
             onClick={() => setShowUpgrade(true)}
             className="self-start sm:self-auto whitespace-nowrap inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-5 h-[40px] text-white text-sm font-bold hover:opacity-90 transition shadow-sm"
           >
-            <Crown size={14} /> Upgrade to Pro
+            <Crown size={14} /> Upgrade to Plus
           </button>
         )}
       </div>
@@ -486,7 +486,7 @@ export default function Home() {
                 <Link
                   key={c.id}
                   to={`/inbox?conv=${c.id}`}
-                  className="flex items-center gap-3 px-5 py-3 hover:bg-[#f8f9fb] transition"
+                  className="flex-1 min-h-0 flex items-center gap-3 px-5 hover:bg-[#f8f9fb] transition"
                 >
                   <div
                     className={`w-9 h-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${

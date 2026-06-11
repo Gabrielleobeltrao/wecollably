@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2, ChevronDown } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
-import { deleteTemplate, saveTemplate, aiGenerateTemplate, type PlanName } from "../lib/api"
+import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, type PlanName } from "../lib/api"
 import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji, AiCreditsStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
@@ -361,12 +361,12 @@ export default function InfluencerTemplate() {
           </div>
           <div className="flex-1 min-w-0">
             <h3 className="text-sm font-bold text-[#2f2b54]">
-              You hit your {plan === "pro" ? "Pro" : "Free"} plan template limit ({used}/{templateLimit})
+              You hit your {planLabel(plan)} plan template limit ({used}/{templateLimit})
             </h3>
             <p className="text-xs text-[#64748b] mt-0.5">
               {plan === "free"
-                ? "Upgrade to Pro to create up to 10 templates and unlock automatic follow-ups."
-                : "Delete an existing template to free up a slot, or contact us if you need a higher limit."}
+                ? "Upgrade to Plus to create up to 10 templates and unlock automatic follow-ups."
+                : "Delete an existing template to free up a slot, or upgrade for more."}
             </p>
           </div>
           {plan === "free" && (
@@ -402,7 +402,7 @@ export default function InfluencerTemplate() {
         onCreateBlank={() => openNew("followup")}
         onCreateAi={() => openAiPrompt("followup")}
         onEdit={openEdit}
-        emptyHint="Follow-up templates ping the brand again on the same thread. Pro plan auto-sends them based on a cadence you choose per send."
+        emptyHint="Follow-up templates ping the brand again on the same thread. Plus and Max auto-send them based on a cadence you choose per send."
         accent="pink"
       />
 

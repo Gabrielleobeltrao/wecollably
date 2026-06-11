@@ -447,7 +447,8 @@ export default function InfluencerProfile() {
   // ===== Render =====
   const fullName = [form.firstName, form.lastName].filter(Boolean).join(" ").trim() || user?.email || "Profile"
   const initial = (fullName || "?").charAt(0).toUpperCase()
-  // "isPro" aqui = "tem tier pago com follow-ups" (pro ou pro+).
+  // "isPro" é nome legado — na verdade significa "tem follow-ups habilitados",
+  // o que hoje é Plus ou Max (Pro não tem follow-ups).
   // Pra display de badge usamos o plano específico via planLabel.
   const isPro = hasFollowups(user?.plan)
   const isFree = (user?.plan || "free") === "free"
@@ -491,7 +492,7 @@ export default function InfluencerProfile() {
               onClick={() => setShowUpgrade(true)}
               className="w-full h-10 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 shadow-sm"
             >
-              <Crown size={14} /> Upgrade to Pro
+              <Crown size={14} /> Upgrade to Plus
             </button>
           </div>
         )}
@@ -844,7 +845,7 @@ export default function InfluencerProfile() {
 // ===== Helpers =====
 
 function UpgradeButton({
-  onClick, label = "Upgrade to Pro", size = "md",
+  onClick, label = "Upgrade to Plus", size = "md",
 }: {
   onClick: () => void
   label?: string

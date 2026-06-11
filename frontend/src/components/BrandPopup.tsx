@@ -1153,7 +1153,7 @@ function FollowupSection({
             Follow-up automation
             {!isPro && (
               <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-400 to-pink-500 text-white">
-                Pro
+                Plus
               </span>
             )}
           </div>
@@ -1193,7 +1193,7 @@ function FollowupSection({
         <div className="mt-4 pl-11 flex flex-col gap-4">
           {!isPro ? (
             <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              Upgrade to <b>Pro</b> to schedule automatic follow-ups for this brand.
+              Upgrade to <b>Plus</b> to schedule automatic follow-ups for this brand.
               {" "}
               <button onClick={onUpgrade} className="font-bold underline">Upgrade now →</button>
             </div>

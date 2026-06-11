@@ -32,7 +32,7 @@ function makeWelcomeMessage(user: WelcomeUser): WelcomeMsg {
     return {
       title: `${greeting}${name ? `, ${name}` : ""}!`,
       subtitle:
-        "Kick off your outreach with your first email. When you're ready to scale, Pro unlocks higher sending and automatic follow-ups.",
+        "Kick off your outreach with your first email. When you're ready to scale, Pro unlocks higher sending and Plus adds automatic follow-ups.",
     }
   }
   if (limit > 0 && pct >= 80 && user.plan === "free") {

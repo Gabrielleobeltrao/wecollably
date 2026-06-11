@@ -1648,7 +1648,7 @@ export default function LandingPage() {
                   a: "You get your own creator email at @wecollably.com — brands see a clean, professional sender. Replies route straight back into your WeCollably inbox.",
                 },
                 {
-                  q: "Can I cancel my Pro plan anytime?",
+                  q: "Can I cancel my paid plan anytime?",
                   a: "Of course. Cancel in one click from your billing settings. Your account stays active until the end of the period — no questions, no awkward retention emails.",
                 },
                 {
