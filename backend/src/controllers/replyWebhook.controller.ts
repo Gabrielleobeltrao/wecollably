@@ -189,33 +189,17 @@ async function fetchResendEmail(emailId: string): Promise<any | null> {
     console.error("[fetchResendEmail] no API key configured (RESEND_INBOUND_API_KEY or RESEND_API_KEY)")
     return null
   }
-  // Resend internamente usa `type: "receiving"` pra inbound (descoberto via
-  // JWT do shared URL: {data:{email_id, type:"receiving"}}). Tentamos os
-  // padrões mais prováveis. Loga cada tentativa pra ajudar a identificar
-  // a URL exata.
-  const endpoints = [
-    `https://api.resend.com/receiving/emails/${emailId}`,
-    `https://api.resend.com/receiving/${emailId}`,
-    `https://api.resend.com/emails/${emailId}?type=receiving`,
-    `https://api.resend.com/emails/receiving/${emailId}`,
-    `https://api.resend.com/inbound-emails/${emailId}`,
-    `https://api.resend.com/inbound/emails/${emailId}`,
-    `https://api.resend.com/inbound/${emailId}`,
-    `https://api.resend.com/emails/inbound/${emailId}`,
-    `https://api.resend.com/emails/${emailId}`,
-  ]
-  for (const url of endpoints) {
-    try {
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${apiKey}` },
-      })
-      console.log(`[fetchResendEmail] ${url} → ${res.status}`)
-      if (res.ok) {
-        return await res.json()
-      }
-    } catch (err) {
-      console.error(`[fetchResendEmail] ${url} threw:`, err)
-    }
+  // Endpoint descoberto via probing — Resend não documenta publicamente
+  // (jun/2026). Resend internamente usa `type: "receiving"` pra inbound
+  // (visto no JWT do shared URL). Se um dia eles publicarem doc oficial e
+  // mudarem a URL, basta atualizar aqui.
+  const url = `https://api.resend.com/emails/receiving/${emailId}`
+  try {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } })
+    if (res.ok) return await res.json()
+    console.warn(`[fetchResendEmail] ${url} returned ${res.status}`)
+  } catch (err) {
+    console.error(`[fetchResendEmail] ${url} threw:`, err)
   }
   return null
 }
