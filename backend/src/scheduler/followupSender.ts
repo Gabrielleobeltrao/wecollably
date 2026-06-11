@@ -6,7 +6,6 @@ import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { Campaign } from "../models/campaign.js"
 import { getMailer } from "../services/mailer/index.js"
-import { checkCooldown } from "../services/manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import {
   fillPlaceholders,
@@ -185,20 +184,11 @@ async function processOneConversation(conv: any) {
     )
     return
   }
-
-  // Cooldown anti-spam — bloqueia se um envio manual/campanha pro mesmo email
-  // foi recente. Em vez de cancelar o FU, re-agenda pra logo após o cooldown
-  // expirar (mais 1min de buffer) — assim ele dispara naturalmente no próximo tick.
-  const cd = await checkCooldown(String(conv.userId), String(conv.brandEmail))
-  if (!cd.allowed && cd.nextAllowedAt) {
-    const rescheduleTo = new Date(cd.nextAllowedAt.getTime() + 60_000)
-    await Conversation.updateOne(
-      { _id: conv._id },
-      { $set: { nextFollowupAt: rescheduleTo } },
-    )
-    console.log(`[followupSender] cooldown for ${conv.brandEmail} — rescheduled to ${rescheduleTo.toISOString()}`)
-    return
-  }
+  // Nota: aqui NÃO chama checkCooldown. Follow-up vai como reply no mesmo
+  // thread (In-Reply-To + References) — não é cold outreach novo. O delay do
+  // FU (min 3 dias) já é o anti-spam dele, e o checkCooldown bloqueia em
+  // 100% dos casos onde FU deveria disparar (brand sem reply = lastReplyAt
+  // null = cooldown ativo).
 
   const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
 
@@ -389,19 +379,8 @@ async function processOneOnr(conv: any) {
     )
     return
   }
-
-  // Cooldown anti-spam — mesma lógica do FU regular. Re-agenda em vez de cancelar
-  // pra que o ONR ainda dispare quando a janela liberar.
-  const cdOnr = await checkCooldown(String(conv.userId), String(conv.brandEmail))
-  if (!cdOnr.allowed && cdOnr.nextAllowedAt) {
-    const rescheduleTo = new Date(cdOnr.nextAllowedAt.getTime() + 60_000)
-    await Conversation.updateOne(
-      { _id: conv._id },
-      { $set: { nextOnrFollowupAt: rescheduleTo } },
-    )
-    console.log(`[followupSender:ONR] cooldown for ${conv.brandEmail} — rescheduled to ${rescheduleTo.toISOString()}`)
-    return
-  }
+  // Mesmo motivo da FU regular: ONR é reply no thread, não cold outreach.
+  // checkCooldown não se aplica aqui.
 
   const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
