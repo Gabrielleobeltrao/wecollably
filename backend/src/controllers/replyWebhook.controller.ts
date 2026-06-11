@@ -189,9 +189,13 @@ async function fetchResendEmail(emailId: string): Promise<any | null> {
     console.error("[fetchResendEmail] no API key configured (RESEND_INBOUND_API_KEY or RESEND_API_KEY)")
     return null
   }
-  // Tenta primeiro o endpoint específico de inbound; se 404, cai pro genérico.
+  // Resend inbound não tem endpoint público bem documentado — tentamos várias
+  // variações. Loga cada tentativa pra ajudar a identificar a certa.
   const endpoints = [
+    `https://api.resend.com/inbound-emails/${emailId}`,
     `https://api.resend.com/inbound/emails/${emailId}`,
+    `https://api.resend.com/inbound/${emailId}`,
+    `https://api.resend.com/emails/inbound/${emailId}`,
     `https://api.resend.com/emails/${emailId}`,
   ]
   for (const url of endpoints) {
@@ -199,14 +203,12 @@ async function fetchResendEmail(emailId: string): Promise<any | null> {
       const res = await fetch(url, {
         headers: { Authorization: `Bearer ${apiKey}` },
       })
+      console.log(`[fetchResendEmail] ${url} → ${res.status}`)
       if (res.ok) {
         return await res.json()
       }
-      if (res.status !== 404) {
-        console.warn(`[fetchResendEmail] ${url} returned ${res.status}`)
-      }
     } catch (err) {
-      console.error(`[fetchResendEmail] ${url} failed:`, err)
+      console.error(`[fetchResendEmail] ${url} threw:`, err)
     }
   }
   return null
