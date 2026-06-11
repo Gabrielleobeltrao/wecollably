@@ -354,32 +354,40 @@ export default function InfluencerTemplate() {
       </div>
 
       {/* ===== Limit reached warning ===== */}
-      {!canCreate && (
-        <div className="mt-5 rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 p-4 flex items-start gap-3">
-          <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <AlertTriangle size={16} />
+      {!canCreate && (() => {
+        // Próximo tier que dá mais slots — null = já tá no topo (Max).
+        const nextTier: { name: string; perks: string } | null =
+          plan === "free" ? { name: "Plus", perks: "10 templates + automatic follow-ups" }
+          : plan === "pro" ? { name: "Plus", perks: "10 templates + automatic follow-ups" }
+          : plan === "plus" ? { name: "Max", perks: "25 templates + campaigns" }
+          : null
+        return (
+          <div className="mt-5 rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 p-4 flex items-start gap-3">
+            <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <AlertTriangle size={16} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-sm font-bold text-[#2f2b54]">
+                You hit your {planLabel(plan)} plan template limit ({used}/{templateLimit})
+              </h3>
+              <p className="text-xs text-[#64748b] mt-0.5">
+                {nextTier
+                  ? `Upgrade to ${nextTier.name} for ${nextTier.perks}.`
+                  : "You're on the highest tier. Delete an existing template to free up a slot."}
+              </p>
+            </div>
+            {nextTier && (
+              <button
+                type="button"
+                onClick={() => setShowUpgrade(true)}
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-white text-xs font-bold hover:opacity-90 shadow-sm shrink-0"
+              >
+                <Crown size={12} /> Upgrade
+              </button>
+            )}
           </div>
-          <div className="flex-1 min-w-0">
-            <h3 className="text-sm font-bold text-[#2f2b54]">
-              You hit your {planLabel(plan)} plan template limit ({used}/{templateLimit})
-            </h3>
-            <p className="text-xs text-[#64748b] mt-0.5">
-              {plan === "free"
-                ? "Upgrade to Plus to create up to 10 templates and unlock automatic follow-ups."
-                : "Delete an existing template to free up a slot, or upgrade for more."}
-            </p>
-          </div>
-          {plan === "free" && (
-            <button
-              type="button"
-              onClick={() => setShowUpgrade(true)}
-              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-white text-xs font-bold hover:opacity-90 shadow-sm shrink-0"
-            >
-              <Crown size={12} /> Upgrade
-            </button>
-          )}
-        </div>
-      )}
+        )
+      })()}
 
       {/* ===== Initial outreach templates ===== */}
       <TemplateSection
