@@ -8,10 +8,10 @@ export type PlanName = "free" | "pro" | "plus" | "max"
 
 // ===== Feature gates (espelho do PLAN_FEATURES do backend) =====
 const PLAN_FEATURES: Record<PlanName, { followups: boolean; openedNoReply: boolean; campaigns: boolean; multiSend: boolean; proContacts: boolean }> = {
-  free: { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: false },
-  pro:  { followups: false, openedNoReply: false, campaigns: false, multiSend: false, proContacts: true  },
-  plus: { followups: true,  openedNoReply: true,  campaigns: false, multiSend: true,  proContacts: true  },
-  max:  { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true,  proContacts: true  },
+  free: { followups: false, openedNoReply: false, campaigns: false, multiSend: true, proContacts: false },
+  pro:  { followups: false, openedNoReply: false, campaigns: false, multiSend: true, proContacts: true  },
+  plus: { followups: true,  openedNoReply: true,  campaigns: false, multiSend: true, proContacts: true  },
+  max:  { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true, proContacts: true  },
 }
 export function hasFollowups(plan: string | null | undefined): boolean {
   return PLAN_FEATURES[(plan || "free") as PlanName]?.followups ?? false

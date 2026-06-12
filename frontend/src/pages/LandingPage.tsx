@@ -840,10 +840,10 @@ export default function LandingPage() {
               { icon: ShieldCheck, title: "Verified contacts",  desc: "Every PR & marketing email is verified and refreshed. Reach real people — not bounces.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-500" },
               { icon: Layers,      title: "Reusable templates", desc: "Save your pitches with dynamic variables — name, addresses, social stats — and ship in seconds.", tint: "from-violet-100 to-fuchsia-100", iconBg: "bg-violet-500" },
               { icon: Wand2,       title: "AI template generator", desc: "Tell the AI your tone and goal — it writes the subject + body for you in seconds.", tint: "from-purple-100 to-fuchsia-100", iconBg: "bg-purple-500", badge: "PAID" },
-              { icon: Send,        title: "Multi-send",         desc: "Pick several contacts inside the same brand and send to all in one go. No spam — just smart.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500", badge: "PRO" },
-              { icon: Repeat,      title: "Auto follow-ups",    desc: "Set your cadence; we keep the thread warm. Brand replies? We stop automatically.", tint: "from-pink-100 to-rose-100", iconBg: "bg-pink-500", badge: "PRO" },
-              { icon: Eye,         title: "Opened-but-no-reply", desc: "When a brand opens your email but doesn't reply, fire a different angle automatically — picks up warm leads.", tint: "from-cyan-100 to-sky-100", iconBg: "bg-cyan-500", badge: "PRO" },
-              { icon: Megaphone,   title: "Campaigns",          desc: "Set up your outreach once — pick brands, templates, schedule. The engine paces sends across weeks, handles replies, and recycles after cooldown.", tint: "from-fuchsia-100 to-pink-100", iconBg: "bg-fuchsia-500", badge: "PRO" },
+              { icon: Send,        title: "Multi-send",         desc: "Pick several contacts inside the same brand and send to all in one go. No spam — just smart.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
+              { icon: Repeat,      title: "Auto follow-ups",    desc: "Set your cadence; we keep the thread warm. Brand replies? We stop automatically.", tint: "from-pink-100 to-rose-100", iconBg: "bg-pink-500", badge: "PLUS" },
+              { icon: Eye,         title: "Opened-but-no-reply", desc: "When a brand opens your email but doesn't reply, fire a different angle automatically — picks up warm leads.", tint: "from-cyan-100 to-sky-100", iconBg: "bg-cyan-500", badge: "PLUS" },
+              { icon: Megaphone,   title: "Campaigns",          desc: "Set up your outreach once — pick brands, templates, schedule. The engine paces sends across weeks, handles replies, and recycles after cooldown.", tint: "from-fuchsia-100 to-pink-100", iconBg: "bg-fuchsia-500", badge: "MAX" },
               { icon: Inbox,       title: "All-in-one inbox",   desc: "Every reply, every thread, organized — no more scrolling through 200 Gmail tabs.", tint: "from-sky-100 to-blue-100", iconBg: "bg-sky-500" },
               { icon: MapPin,      title: "Ship-to addresses",  desc: "Register multiple shipping addresses per country — brands can ship samples locally via your mailbox forwarders.", tint: "from-indigo-100 to-violet-100", iconBg: "bg-indigo-500" },
             ].map((f: any, i) => (
@@ -852,9 +852,13 @@ export default function LandingPage() {
                   <div className={`absolute -top-10 -right-10 w-32 h-32 rounded-full bg-gradient-to-br ${f.tint} opacity-60 blur-2xl group-hover:opacity-100 transition`} />
                   {f.badge && (
                     <span className={`absolute top-4 right-4 text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 ${
-                      f.badge === "PRO"
-                        ? "bg-gradient-to-r from-amber-300 to-pink-400 text-white"
-                        : "bg-[#f0eaff] text-[#5e51a8]"
+                      f.badge === "MAX"
+                        ? "bg-gradient-to-r from-[#1a1834] to-[#5e51a8] text-white"
+                        : f.badge === "PLUS"
+                          ? "bg-gradient-to-r from-amber-300 to-pink-400 text-white"
+                          : f.badge === "PRO"
+                            ? "bg-[#e9e3ff] text-[#5e51a8] border border-[#d4c5fc]"
+                            : "bg-[#f0eaff] text-[#5e51a8]"
                     }`}>
                       {f.badge}
                     </span>
@@ -909,7 +913,7 @@ export default function LandingPage() {
               </div>
 
               <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
-                <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
+                <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-gradient-to-r from-[#1a1834] to-[#5e51a8] text-white">MAX</span>
                 <span>Campaigns are exclusive to the <strong>Max</strong> plan.</span>
               </div>
             </Reveal>
@@ -1144,7 +1148,7 @@ export default function LandingPage() {
               </div>
 
               <div className="mt-8 flex items-center gap-3 text-xs text-[#615a8a]">
-                <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
+                <span className="text-[9px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-white">PLUS</span>
                 <span>Auto follow-ups & ONR unlock on <strong>Plus</strong> (and included in <strong>Max</strong>).</span>
               </div>
             </Reveal>
@@ -1488,8 +1492,8 @@ export default function LandingPage() {
                     "300 contacts / month",
                     "100 AI credits / month",
                     "10 templates",
-                    "Multi-send",
                     "PRO contacts unlocked",
+                    "Opened-but-no-reply (ONR)",
                   ].map((f, i) => (
                     <li key={i} className="flex items-start gap-2">
                       <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
@@ -1535,8 +1539,8 @@ export default function LandingPage() {
                     "700 contacts / month",
                     "300 AI credits / month",
                     "25 templates",
-                    "Multi-send",
                     "PRO contacts unlocked",
+                    "Auto follow-ups + ONR",
                   ].map((f, i) => (
                     <li key={i} className="flex items-start gap-2">
                       <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
