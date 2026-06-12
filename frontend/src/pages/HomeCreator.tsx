@@ -420,8 +420,8 @@ export default function Home() {
       )}
 
       {/* ===== Header — greeting + unread + upgrade CTA ===== */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
+      <div className="flex items-start sm:items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <h1 className="text-xl font-bold text-[#2f2b54]">
             {greeting}{user?.firstName ? `, ${user.firstName}` : ""} 👋
           </h1>
@@ -430,9 +430,11 @@ export default function Home() {
         {user && !hasFollowups(user.plan) && (
           <button
             onClick={() => setShowUpgrade(true)}
-            className="self-start sm:self-auto whitespace-nowrap inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-5 h-[40px] text-white text-sm font-bold hover:opacity-90 transition shadow-sm"
+            className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 sm:gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-3 sm:px-5 h-9 sm:h-[40px] text-white text-xs sm:text-sm font-bold hover:opacity-90 transition shadow-sm"
           >
-            <Crown size={14} /> Upgrade to Plus
+            <Crown size={13} />
+            <span className="hidden sm:inline">Upgrade to Plus</span>
+            <span className="sm:hidden">Upgrade</span>
           </button>
         )}
       </div>
@@ -486,7 +488,7 @@ export default function Home() {
                 <Link
                   key={c.id}
                   to={`/inbox?conv=${c.id}`}
-                  className="flex-1 min-h-0 flex items-center gap-3 px-5 hover:bg-[#f8f9fb] transition"
+                  className="py-3 lg:py-0 lg:flex-1 lg:min-h-0 flex items-center gap-3 px-5 hover:bg-[#f8f9fb] transition"
                 >
                   <div
                     className={`w-9 h-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
@@ -742,7 +744,7 @@ function PlatformEmailCard({ username }: { username?: string | null }) {
         type="button"
         onClick={copy}
         aria-label="Copy email"
-        className="self-start sm:self-auto whitespace-nowrap inline-flex items-center gap-1.5 rounded-full bg-white hover:bg-[#f7f3ff] border border-[#e9e3ff] text-[#5e51a8] text-xs font-bold px-4 h-[36px] transition"
+        className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-full bg-white hover:bg-[#f7f3ff] border border-[#e9e3ff] text-[#5e51a8] text-xs font-bold px-4 h-[36px] transition whitespace-nowrap"
       >
         {copied ? <Check size={13} /> : <Copy size={13} />}
         {copied ? "Copied" : "Copy"}

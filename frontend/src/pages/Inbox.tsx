@@ -460,6 +460,8 @@ export default function Inbox() {
   })
   useEffect(() => { try { localStorage.setItem(LS_DENSITY, density) } catch {} }, [density])
   useEffect(() => { try { localStorage.setItem(LS_SORT_BY, sortBy) } catch {} }, [sortBy])
+  // Toggle pra colapsar filtros no mobile — desktop sempre vê tudo (sm:hidden no botão).
+  const [showFilters, setShowFilters] = useState(false)
   // Refs pra atalhos de teclado: focus search com Cmd+K
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   function toggleQuickFilter(q: QuickFilter) {
@@ -1007,8 +1009,8 @@ export default function Inbox() {
             </p>
           </div>
 
-          {/* Tabs centralizadas */}
-          <div className="flex-1 flex justify-center">
+          {/* Tabs centralizadas — toggle de filtros (mobile-only) fica colado nelas */}
+          <div className="flex-1 flex justify-center items-center gap-2">
             <div className="flex items-center gap-1 rounded-full bg-[#f0f2f6] p-1">
               {(["open", "archived", "trash"] as const).map(t => (
                 <button
@@ -1024,13 +1026,32 @@ export default function Inbox() {
                 </button>
               ))}
             </div>
+            {/* Toggle de filtros — mobile only. Esconde search/date-sort/pílulas
+                pra ganhar tela. Quick filters ativos viram badge pra dar feedback. */}
+            <button
+              type="button"
+              onClick={() => setShowFilters(v => !v)}
+              aria-expanded={showFilters}
+              aria-label={showFilters ? "Hide filters" : "Show filters"}
+              className="sm:hidden inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-[#f0f2f6] text-[#64748b] hover:bg-[#e6e8ec] text-[10px] font-bold transition"
+            >
+              <FilterIcon size={11} />
+              {showFilters ? "Hide" : "Filters"}
+              {!showFilters && quickFilters.size > 0 && (
+                <span className="text-[9px] tabular-nums bg-[#5e51a8] text-white rounded-full px-1.5 py-0.5">
+                  {quickFilters.size}
+                </span>
+              )}
+              <ChevronDown size={10} className={`transition-transform ${showFilters ? "rotate-180" : ""}`} />
+            </button>
           </div>
 
           {/* Date + Sort + match counter (direita). Em tabs Archived/Trash
               os controles ficam INVISÍVEIS mas reservam o espaço — assim o
-              layout do header não pula quando troca de tab. */}
+              layout do header não pula quando troca de tab.
+              Mobile: escondido por default, toggle pra mostrar. */}
           <div
-            className={`flex items-center gap-2 shrink-0 ${tab !== "open" ? "invisible" : ""}`}
+            className={`${showFilters ? "flex" : "hidden sm:flex"} items-center gap-2 shrink-0 ${tab !== "open" ? "sm:invisible" : ""}`}
             aria-hidden={tab !== "open"}
           >
             <select
@@ -1063,8 +1084,9 @@ export default function Inbox() {
           </div>
         </div>
 
-        {/* Row 2: search (cresce até a direita) + density/refresh no canto direito */}
-        <div className="mt-3 flex items-center gap-2">
+        {/* Row 2: search (cresce até a direita) + density/refresh no canto direito.
+            Mobile: escondido por default, abre pelo toggle de filtros. */}
+        <div className={`mt-3 ${showFilters ? "flex" : "hidden sm:flex"} items-center gap-2`}>
           <div className="relative flex-1">
             <SearchIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
             <input
@@ -1114,8 +1136,10 @@ export default function Inbox() {
         {/* Row 3: contextual por tab.
             Active   = filter pills primários + quick filters
             Archived = count + nota explicativa
-            Trash    = count + nota auto-purge + botão Empty trash */}
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 min-h-[28px]">
+            Trash    = count + nota auto-purge + botão Empty trash
+            Mobile: pills do Active escondem por default (Archived/Trash messages
+            ficam sempre pra dar contexto). */}
+        <div className={`mt-3 ${tab === "open" && !showFilters ? "hidden sm:flex" : "flex"} flex-wrap items-center gap-1.5 min-h-[28px]`}>
           {tab === "open" && (
             <>
               {([

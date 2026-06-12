@@ -547,7 +547,7 @@ export default function InfluencerProfile() {
                 : "3–30 chars · lowercase, numbers, hyphens"
               }
             >
-              <div className="flex items-stretch gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-stretch gap-2">
                 <div className="flex flex-1 min-w-0 items-center rounded-full border border-[#e6e8ec] bg-white overflow-hidden focus-within:ring-2 focus-within:ring-[#2f2b54]/20 focus-within:border-[#2f2b54]/40">
                   <input
                     value={form.username ?? ""}
@@ -564,7 +564,7 @@ export default function InfluencerProfile() {
                   type="button"
                   onClick={handleCheckUsername}
                   disabled={usernameStatus.state === "checking" || !form.username?.trim()}
-                  className={`h-10 px-4 rounded-full text-xs font-bold transition shrink-0 inline-flex items-center gap-1.5 ${
+                  className={`w-full sm:w-auto h-10 px-4 rounded-full text-xs font-bold transition shrink-0 inline-flex items-center justify-center gap-1.5 ${
                     usernameStatus.state === "available"
                       ? "bg-emerald-100 text-emerald-700"
                       : usernameStatus.state === "taken" || usernameStatus.state === "invalid"
@@ -583,7 +583,7 @@ export default function InfluencerProfile() {
                     type="button"
                     onClick={handleApplyUsername}
                     disabled={savingPersonal}
-                    className="h-10 px-4 rounded-full text-xs font-bold transition shrink-0 inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
+                    className="w-full sm:w-auto h-10 px-4 rounded-full text-xs font-bold transition shrink-0 inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
                   >
                     {savingPersonal ? "Applying…" : "Apply"}
                   </button>
@@ -603,7 +603,7 @@ export default function InfluencerProfile() {
           <SectionCard
             icon={<MapPin size={14} />}
             title="Addresses"
-            subtitle="Add multiple shipping addresses — useful when brands ship from different countries (e.g. a US mailbox forwarder)."
+            subtitle="Where brands ship samples. Add one per country if you use mailbox forwarders abroad."
             actions={
               <div className="flex items-center gap-2">
                 <AutoSaveIndicator state={addressesAutoState} />
@@ -1184,17 +1184,17 @@ function SectionCard({
 }) {
   return (
     <section className={`rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6 ${disabled ? "opacity-60" : ""}`}>
-      <header className="flex items-start justify-between gap-3 mb-4">
-        <div className="flex items-start gap-3 min-w-0">
+      <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
           <div className="w-9 h-9 rounded-full bg-[#f0f2f6] text-[#6f6aa1] flex items-center justify-center shrink-0">
             {icon}
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h2 className="text-sm font-bold text-[#2f2b54]">{title}</h2>
-            {subtitle && <p className="text-xs text-[#64748b] mt-0.5">{subtitle}</p>}
+            {subtitle && <p className="text-xs text-[#64748b] mt-0.5 leading-snug">{subtitle}</p>}
           </div>
         </div>
-        {actions}
+        {actions && <div className="shrink-0 self-stretch sm:self-start">{actions}</div>}
       </header>
       <div className={disabled ? "pointer-events-none" : ""}>
         {children}

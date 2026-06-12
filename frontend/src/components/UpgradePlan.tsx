@@ -53,7 +53,7 @@ const TIERS: Array<{
       "300 contacts / month",
       "100 AI credits",
       "10 templates",
-      "PRO contacts + multi-send",
+      "PRO contacts unlocked",
       "Automated follow-ups",
       "Opened-but-no-reply (ONR)",
     ],
@@ -68,7 +68,7 @@ const TIERS: Array<{
       "700 contacts / month",
       "300 AI credits",
       "25 templates",
-      "PRO contacts + multi-send",
+      "PRO contacts unlocked",
       "Automated follow-ups",
       "Campaigns",
     ],
@@ -114,18 +114,18 @@ export default function UpgradePlan({
         onClick={onClose}
       >
         <div
-          className="w-full max-w-4xl rounded-3xl bg-white shadow-2xl overflow-hidden"
+          className="w-full max-w-4xl max-h-[calc(100svh-1rem)] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden"
           role="dialog"
           aria-modal="true"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Header */}
-          <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#f0f2f6]">
-            <div>
-              <h2 className="text-lg font-bold text-[#2f2b54] flex items-center gap-2">
-                <Crown size={18} className="text-[#bf2d99]" /> Pick your plan
+          {/* Header — fixo no topo */}
+          <div className="flex items-start justify-between gap-3 px-5 sm:px-6 py-4 sm:py-5 border-b border-[#f0f2f6] shrink-0">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base sm:text-lg font-bold text-[#2f2b54] flex items-center gap-2">
+                <Crown size={18} className="text-[#bf2d99] shrink-0" /> Pick your plan
               </h2>
-              <p className="mt-1 text-xs text-[#64748b]">
+              <p className="mt-1 text-xs text-[#64748b] leading-snug">
                 {reason || `You're currently on ${planLabel(currentPlan)}. Upgrade unlocks more contacts, templates, and features.`}
               </p>
             </div>
@@ -134,8 +134,8 @@ export default function UpgradePlan({
             </button>
           </div>
 
-          {/* Cards grid */}
-          <div className={`grid gap-4 p-6 ${visibleTiers.length === 1 ? "" : visibleTiers.length === 2 ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
+          {/* Cards grid — scrollable no mobile */}
+          <div className={`grid gap-4 p-5 sm:p-6 overflow-y-auto flex-1 ${visibleTiers.length === 1 ? "" : visibleTiers.length === 2 ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
             {visibleTiers.map((t) => {
               const isPicked = t.key === picked
               const isHighlight = t.highlight
@@ -187,24 +187,24 @@ export default function UpgradePlan({
             })}
           </div>
 
-          {/* Footer com CTA */}
-          <div className="border-t border-[#f0f2f6] px-6 py-4 flex items-center justify-between gap-3 bg-[#fafbfc]">
+          {/* Footer com CTA — fixo no fundo, stackeia no mobile */}
+          <div className="border-t border-[#f0f2f6] px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[#fafbfc] shrink-0">
             <div className="text-[11px] text-[#64748b]">
               <span>Going with</span>{" "}
               <strong className="text-[#2f2b54]">{pickedTier.label}</strong>{" "}
               <span className="text-[#98a2b3]">· {pickedTier.price}/month · cancel anytime</span>
             </div>
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2 sm:shrink-0">
               <button
                 onClick={onClose}
-                className="text-xs font-bold text-[#64748b] hover:text-[#2f2b54] px-3 py-2"
+                className="text-xs font-bold text-[#64748b] hover:text-[#2f2b54] px-3 py-2 shrink-0"
               >
                 Maybe later
               </button>
               <button
                 onClick={handleCheckout}
                 disabled={loading}
-                className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60 shadow-sm transition"
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-4 sm:px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60 shadow-sm transition whitespace-nowrap"
               >
                 {pickedTier.key === "max" ? <Sparkles size={14} /> : <Crown size={14} />}
                 {loading ? "Redirecting…" : `Upgrade to ${pickedTier.label}`}
