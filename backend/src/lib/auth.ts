@@ -16,6 +16,22 @@ const FRONT_BASE = (process.env.FRONT_BASE_URL || "http://localhost:5180").repla
 const APP_BASE   = (process.env.APP_BASE_URL   || "http://localhost:8181").replace(/\/+$/, "")
 const isProd = process.env.NODE_ENV === "production"
 
+/**
+ * Reescreve a query `callbackURL` no link gerado pelo Better Auth pra apontar
+ * pro frontend. Sem isso, BA usa `${baseURL}/` (backend) como redirect padrão
+ * depois de verificar — usuário cai num JSON do healthcheck.
+ */
+function forceCallbackURL(url: string, callbackURL: string): string {
+  try {
+    const u = new URL(url)
+    u.searchParams.set("callbackURL", callbackURL)
+    return u.toString()
+  } catch {
+    // Se o url vier malformado, retorna como veio (BA falha por conta)
+    return url
+  }
+}
+
 export const auth = betterAuth({
   database: mongodbAdapter(db, {
     client,
@@ -42,10 +58,11 @@ export const auth = betterAuth({
     requireEmailVerification: false,
     minPasswordLength: 8,
     sendResetPassword: async ({ user, url }) => {
+      const linkUrl = forceCallbackURL(url, `${FRONT_BASE}/login`)
       await sendSystemEmail(
         user.email,
         "Reset your WeCollably password",
-        renderResetPasswordEmail(url),
+        renderResetPasswordEmail(linkUrl),
       )
     },
     resetPasswordTokenExpiresIn: 30 * 60, // 30min
@@ -54,10 +71,13 @@ export const auth = betterAuth({
   // ===== Email verification =====
   emailVerification: {
     sendVerificationEmail: async ({ user, url }) => {
+      // BA por default redireciona pra `${baseURL}/` (backend) depois de
+      // verificar — cai no JSON do healthcheck. Força callbackURL pro front.
+      const linkUrl = forceCallbackURL(url, `${FRONT_BASE}/HomeCreator`)
       await sendSystemEmail(
         user.email,
         "Verify your WeCollably email",
-        renderVerifyEmail(url),
+        renderVerifyEmail(linkUrl),
       )
     },
     sendOnSignUp: true,
@@ -88,10 +108,11 @@ export const auth = betterAuth({
     changeEmail: {
       enabled: true,
       sendChangeEmailVerification: async ({ newEmail, url }: { user: unknown; newEmail: string; url: string }) => {
+        const linkUrl = forceCallbackURL(url, `${FRONT_BASE}/HomeCreator`)
         await sendSystemEmail(
           newEmail,
           "Confirm your new WeCollably email",
-          renderVerifyEmail(url),
+          renderVerifyEmail(linkUrl),
         )
       },
     },
