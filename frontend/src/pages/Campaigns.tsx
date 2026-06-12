@@ -4,8 +4,10 @@ import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
   ArrowRightLeft, X, Search, Check,
+  Crown, Zap, Target, Eye, ShieldCheck, TrendingUp, ChevronDown, ArrowRight,
 } from "lucide-react"
 import Toast from "../components/Toast"
+import UpgradePlan from "../components/UpgradePlan"
 import {
   listCampaigns, getCampaign, launchCampaign, pauseCampaign, resumeCampaignAction,
   deleteCampaign, getBrand, toPublicUrl, listBrands, swapCampaignContact, fetchCurrentUser,
@@ -165,29 +167,11 @@ export default function Campaigns() {
     (!primary || c._id !== primary._id),
   )
 
-  // Gate da feature: plano free e starter não têm campanha.
+  // Gate da feature: plano free, pro e plus não têm campanhas — só Max.
+  // Renderiza uma página de marketing completa pra explicar o que campanhas
+  // fazem e converter pro Max.
   if (!hasCampaigns(userPlan)) {
-    return (
-      <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
-        <div className="mt-10 max-w-2xl mx-auto w-full">
-          <div className="rounded-3xl border-2 border-dashed border-[#e9e3ff] bg-gradient-to-br from-[#faf7ff] to-white p-10 text-center">
-            <div className="w-16 h-16 rounded-full bg-gradient-to-br from-amber-400 to-pink-500 text-white flex items-center justify-center mx-auto mb-4">
-              <Megaphone size={28} />
-            </div>
-            <h2 className="text-xl font-bold text-[#2f2b54]">Campaigns are a Max feature</h2>
-            <p className="text-sm text-[#64748b] mt-2 max-w-md mx-auto">
-              You're on the <strong>{planLabel(userPlan)}</strong> plan. Upgrade to <strong>Max</strong> to unlock automated outreach campaigns with scheduled sends, follow-ups, and the reply-handling engine.
-            </p>
-            <Link
-              to="/profile-influencer"
-              className="mt-6 inline-flex items-center gap-2 h-11 px-6 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-white text-sm font-bold hover:opacity-90 shadow-sm"
-            >
-              <Sparkles size={14} /> See upgrade options
-            </Link>
-          </div>
-        </div>
-      </main>
-    )
+    return <CampaignsLockedPage currentPlan={userPlan} />
   }
 
   return (
@@ -1845,5 +1829,348 @@ function SwapBrandCard({
         </div>
       )}
     </div>
+  )
+}
+
+// ============================================================
+// CAMPAIGNS LOCKED PAGE — marketing page mostrada quando o user
+// está em um plano sem campanhas (Free/Pro/Plus). O objetivo é
+// explicar a feature em detalhe e converter pro Max.
+// ============================================================
+function CampaignsLockedPage({ currentPlan }: { currentPlan: PlanName }) {
+  const [openUpgrade, setOpenUpgrade] = useState(false)
+  const [openFaq, setOpenFaq] = useState<number | null>(0)
+
+  const steps: Array<{ icon: typeof Megaphone; title: string; desc: string }> = [
+    { icon: Building2, title: "Pick your brands",      desc: "Choose 20–100 brands from the verified directory. Filter by niche, country, follower fit — whatever matches your content." },
+    { icon: FileText, title: "Set your templates",     desc: "Drop in your initial pitch + up to 5 follow-up steps + a separate angle for openers who didn't reply (ONR). Variables auto-fill per brand." },
+    { icon: Calendar, title: "Define the schedule",    desc: "Days of the week, hours of the day, max sends per day. The engine paces everything inside that window so you never look spammy." },
+    { icon: Play,     title: "Launch — and step away", desc: "We dispatch the batch every day at the right time, listen for replies, cancel follow-ups when brands respond, and recycle contacts after a cooldown." },
+  ]
+
+  const features: Array<{ icon: typeof Megaphone; title: string; desc: string; accent: string }> = [
+    { icon: Calendar,    title: "Deterministic scheduling", desc: "Same brand set + same seed = same exact schedule, day by day. Reproducible, auditable, no surprises.",                             accent: "from-violet-100 to-fuchsia-100 text-violet-600" },
+    { icon: Repeat,      title: "Auto follow-up sequences", desc: "Up to 5 follow-ups per brand, each with its own template + delay. Brand replies? Every queued follow-up cancels instantly.",       accent: "from-pink-100 to-rose-100 text-pink-600" },
+    { icon: Eye,         title: "Open-but-no-reply branch", desc: "When a brand opens your pitch but doesn't reply, the engine fires a different angle automatically — different hook, same thread.", accent: "from-cyan-100 to-sky-100 text-cyan-600" },
+    { icon: Inbox,       title: "Reply detection",          desc: "Brand replies route into your inbox and the campaign stats update in real time. The engine knows who answered and who didn't.",  accent: "from-emerald-100 to-teal-100 text-emerald-600" },
+    { icon: ArrowRightLeft, title: "Smart contact swap",    desc: "Brands that reply lock for 3 months (anti-spam). The swap tool lets you replace them with a substitute so your rotation stays full.", accent: "from-amber-100 to-orange-100 text-amber-600" },
+    { icon: ShieldCheck, title: "Anti-spam guardrails",     desc: "Cooldowns per email, max-per-day caps, weekday windows, bounce auto-skip. The engine refuses to send if it would look spammy.",   accent: "from-blue-100 to-indigo-100 text-blue-600" },
+    { icon: TrendingUp,  title: "Live engagement stats",    desc: "Open rate, reply rate, brand-by-brand status, full append-only event log. See exactly what's converting and what's not.",         accent: "from-fuchsia-100 to-pink-100 text-fuchsia-600" },
+    { icon: Clock,       title: "Cycle re-runs",            desc: "After 30 days, contacts that didn't reply become eligible again — automatically rotated into the next batch with fresh templates.", accent: "from-purple-100 to-violet-100 text-purple-600" },
+  ]
+
+  const faqs: Array<{ q: string; a: string }> = [
+    {
+      q: "How many brands can I include in one campaign?",
+      a: "Up to your plan's monthly email allowance. Max gives you 700 emails/month — enough to run a 100-brand campaign with full follow-up sequences, or 200-brand campaigns with shorter ones.",
+    },
+    {
+      q: "What happens when a brand replies?",
+      a: "The campaign engine listens to inbound webhooks. The moment a brand replies, every pending follow-up for that contact is cancelled, the conversation moves to your inbox, and the stats panel updates the reply rate. The brand is also locked for 3 months so you don't accidentally re-pitch them.",
+    },
+    {
+      q: "Can I pause or stop a campaign mid-run?",
+      a: "Yes — pause is reversible, all pending follow-ups freeze and resume when you unpause. Stop cancels everything cleanly. The activity log keeps every action with a timestamp so you can audit.",
+    },
+    {
+      q: "Will my account look spammy or get flagged?",
+      a: "Not if you keep things sensible. The engine spaces sends across the day, respects per-recipient cooldowns, skips bounced addresses automatically, and stops the moment a contact replies. You can also cap max-per-day to whatever feels comfortable for your domain reputation.",
+    },
+    {
+      q: "Do I need to pick templates in advance?",
+      a: "Yes — one initial template (subject required), up to 5 follow-up steps, and optionally one opened-but-no-reply template. You can also override the templates for specific months if you want a different pitch in November vs February.",
+    },
+    {
+      q: "What does Max give me beyond campaigns?",
+      a: "Max is the top tier: campaigns, 700 emails/month, 300 AI credits, 25 templates, full auto follow-ups + ONR, PRO contacts unlocked, and multi-send. It's built for creators who treat outreach like a real channel.",
+    },
+  ]
+
+  return (
+    <main className="flex flex-col w-full px-4 lg:px-10 pb-16">
+      {/* ============== HERO ============== */}
+      <section className="mt-8 lg:mt-12">
+        <div className="max-w-5xl mx-auto rounded-3xl bg-gradient-to-br from-[#1a1834] via-[#2f2b54] to-[#5e51a8] text-white p-8 sm:p-12 relative overflow-hidden shadow-xl shadow-violet-500/10">
+          {/* Floating decoration */}
+          <div className="absolute -top-20 -right-20 w-72 h-72 rounded-full bg-gradient-to-br from-amber-400 to-pink-500 opacity-20 blur-3xl" />
+          <div className="absolute -bottom-32 -left-20 w-72 h-72 rounded-full bg-gradient-to-br from-fuchsia-400 to-violet-500 opacity-20 blur-3xl" />
+
+          <div className="relative">
+            <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest rounded-full px-3 py-1 bg-gradient-to-r from-[#1a1834] to-[#5e51a8] text-white border border-white/20">
+              <Crown size={11} /> Max plan exclusive
+            </div>
+            <h1 className="mt-4 text-3xl sm:text-4xl lg:text-5xl font-bold leading-tight">
+              Run outreach <span className="bg-gradient-to-br from-amber-200 to-pink-300 bg-clip-text text-transparent">on autopilot</span>.<br />
+              Land more brand deals while you sleep.
+            </h1>
+            <p className="mt-5 text-sm sm:text-base text-white/80 max-w-2xl leading-relaxed">
+              Set up your campaign once — pick the brands, pick the templates, pick the schedule.
+              The engine paces sends across weeks, handles replies, fires follow-ups when nothing
+              comes back, and recycles contacts after a cooldown. Zero clicks per day.
+            </p>
+            <div className="mt-7 flex flex-col sm:flex-row gap-3">
+              <button
+                onClick={() => setOpenUpgrade(true)}
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-6 h-12 text-sm font-bold text-white hover:opacity-90 transition shadow-lg shadow-pink-500/30"
+              >
+                <Crown size={14} /> Upgrade to Max <ArrowRight size={14} />
+              </button>
+              <a
+                href="#how-it-works"
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-white/10 border border-white/20 backdrop-blur px-6 h-12 text-sm font-bold text-white hover:bg-white/20 transition"
+              >
+                See how it works ↓
+              </a>
+            </div>
+
+            {/* Mini-stats strip */}
+            <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6 pt-6 border-t border-white/10">
+              {[
+                { v: "700",   l: "emails / month" },
+                { v: "100+",  l: "brands per campaign" },
+                { v: "5×",    l: "follow-up steps" },
+                { v: "0",     l: "clicks per day" },
+              ].map((s) => (
+                <div key={s.l}>
+                  <div className="text-2xl sm:text-3xl font-bold tabular-nums bg-gradient-to-br from-amber-200 to-pink-300 bg-clip-text text-transparent">
+                    {s.v}
+                  </div>
+                  <div className="text-[10px] sm:text-xs font-semibold text-white/60 mt-0.5">{s.l}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ============== WHAT IS IT ============== */}
+      <section className="mt-16 max-w-4xl mx-auto w-full">
+        <div className="text-center">
+          <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[#5e51a8] bg-[#f0eaff] rounded-full px-3 py-1">
+            <Target size={11} /> What is a campaign?
+          </div>
+          <h2 className="mt-3 text-2xl sm:text-3xl font-bold text-[#2f2b54] leading-tight">
+            One setup. Weeks of automated outreach.
+          </h2>
+          <p className="mt-3 text-sm sm:text-base text-[#64748b] max-w-2xl mx-auto leading-relaxed">
+            A campaign is a configured outreach program: a list of brands, a set of templates,
+            and a schedule. Once you launch, the dispatcher runs it day after day — sending
+            initial pitches, firing follow-ups, listening for replies, and skipping anyone
+            who responded or whose email bounced.
+          </p>
+        </div>
+
+        {/* Comparison strip */}
+        <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-2xl border-2 border-[#e6e8ec] p-6 bg-[#fafbfc]">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Without Campaigns</div>
+            <ul className="mt-4 space-y-2.5 text-sm text-[#64748b]">
+              {[
+                "Pick a brand. Open the popup. Type the pitch. Send.",
+                "Wait 5 days. Manually remember to follow up.",
+                "Open the popup again. Type the follow-up. Send.",
+                "Repeat — for 50 brands — for 3 weeks.",
+              ].map((line, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <X size={14} className="text-red-500 shrink-0 mt-0.5" />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="rounded-2xl border-2 border-[#e9e3ff] p-6 bg-gradient-to-br from-[#faf7ff] to-white">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#5e51a8] flex items-center gap-1.5">
+              <Crown size={10} /> With Campaigns
+            </div>
+            <ul className="mt-4 space-y-2.5 text-sm text-[#2f2b54]">
+              {[
+                "Pick 50 brands at once. Drop in your templates.",
+                "Set Mon–Fri 10am–6pm, max 20 per day.",
+                "Click Launch. Close the tab.",
+                "The engine handles every send, every follow-up, every reply — for weeks.",
+              ].map((line, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <Check size={14} className="text-emerald-600 shrink-0 mt-0.5" strokeWidth={3} />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      {/* ============== HOW IT WORKS ============== */}
+      <section id="how-it-works" className="mt-20 max-w-5xl mx-auto w-full">
+        <div className="text-center mb-10">
+          <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[#5e51a8] bg-[#f0eaff] rounded-full px-3 py-1">
+            <Zap size={11} /> How it works
+          </div>
+          <h2 className="mt-3 text-2xl sm:text-3xl font-bold text-[#2f2b54]">
+            Four steps. Then never touch it again.
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {steps.map((s, i) => (
+            <div
+              key={s.title}
+              className="relative rounded-2xl border border-[#e6e8ec] bg-white p-5 hover:shadow-md hover:-translate-y-1 transition-all"
+            >
+              <div className="absolute top-4 right-4 text-[10px] font-bold tabular-nums text-[#cbd5e1]">
+                {String(i + 1).padStart(2, "0")}
+              </div>
+              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#f0eaff] to-[#fff1f8] text-[#5e51a8] flex items-center justify-center mb-3">
+                <s.icon size={20} />
+              </div>
+              <h3 className="text-sm font-bold text-[#2f2b54]">{s.title}</h3>
+              <p className="mt-1.5 text-xs text-[#64748b] leading-relaxed">{s.desc}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* ============== FEATURES GRID ============== */}
+      <section className="mt-20 max-w-5xl mx-auto w-full">
+        <div className="text-center mb-10">
+          <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[#5e51a8] bg-[#f0eaff] rounded-full px-3 py-1">
+            <Sparkles size={11} /> Built for serious outreach
+          </div>
+          <h2 className="mt-3 text-2xl sm:text-3xl font-bold text-[#2f2b54]">
+            Everything you'd expect from an enterprise tool.<br />
+            <span className="bg-gradient-to-br from-amber-400 via-pink-500 to-violet-600 bg-clip-text text-transparent">In one click.</span>
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {features.map((f) => (
+            <div
+              key={f.title}
+              className="rounded-2xl border border-[#e6e8ec] bg-white p-5 hover:shadow-md transition"
+            >
+              <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${f.accent} flex items-center justify-center mb-3`}>
+                <f.icon size={20} />
+              </div>
+              <h3 className="text-sm font-bold text-[#2f2b54]">{f.title}</h3>
+              <p className="mt-1.5 text-xs text-[#64748b] leading-relaxed">{f.desc}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* ============== PRICING CTA ============== */}
+      <section className="mt-20 max-w-4xl mx-auto w-full">
+        <div className="rounded-3xl bg-gradient-to-br from-[#1a1834] via-[#2f2b54] to-[#5e51a8] text-white p-8 sm:p-10 relative overflow-hidden shadow-2xl shadow-indigo-500/20">
+          <div className="absolute -top-20 -right-20 w-72 h-72 rounded-full bg-gradient-to-br from-amber-400 to-pink-500 opacity-20 blur-3xl" />
+
+          <div className="relative grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-8 items-center">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest rounded-full px-2.5 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-[#2f2b54]">
+                <Sparkles size={9} /> Best value
+              </div>
+              <h2 className="mt-3 text-2xl sm:text-3xl font-bold">Max plan</h2>
+              <div className="mt-2 flex items-baseline gap-1.5">
+                <span className="text-4xl sm:text-5xl font-bold">$59.99</span>
+                <span className="text-sm font-semibold text-white/70">/ month</span>
+              </div>
+              <p className="mt-2 text-xs text-white/80">
+                You're currently on <strong>{planLabel(currentPlan)}</strong>. Upgrade unlocks Campaigns + everything else.
+              </p>
+
+              <ul className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs sm:text-sm">
+                {[
+                  "Campaigns (this feature)",
+                  "700 emails / month",
+                  "300 AI credits / month",
+                  "25 templates",
+                  "Auto follow-ups + ONR",
+                  "PRO contacts unlocked",
+                ].map((b) => (
+                  <li key={b} className="flex items-start gap-2">
+                    <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
+                      <Check size={9} strokeWidth={3} />
+                    </span>
+                    <span>{b}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:items-end">
+              <button
+                onClick={() => setOpenUpgrade(true)}
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-7 h-12 text-sm font-bold text-white hover:opacity-90 shadow-lg shadow-pink-500/30 transition whitespace-nowrap"
+              >
+                <Crown size={14} /> Upgrade now <ArrowRight size={14} />
+              </button>
+              <span className="text-[10px] text-white/60">Cancel anytime · prorated</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ============== FAQ ============== */}
+      <section className="mt-20 max-w-3xl mx-auto w-full">
+        <div className="text-center mb-8">
+          <h2 className="text-2xl sm:text-3xl font-bold text-[#2f2b54]">Questions, answered</h2>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          {faqs.map((f, i) => {
+            const open = openFaq === i
+            return (
+              <div
+                key={i}
+                className={`rounded-2xl border bg-white transition ${
+                  open ? "border-[#5e51a8] shadow-md" : "border-[#e6e8ec]"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setOpenFaq(open ? null : i)}
+                  className="w-full flex items-start justify-between gap-3 text-left p-5"
+                  aria-expanded={open}
+                >
+                  <span className="text-sm font-bold text-[#2f2b54] leading-snug">{f.q}</span>
+                  <ChevronDown
+                    size={16}
+                    className={`text-[#64748b] shrink-0 mt-0.5 transition-transform ${open ? "rotate-180" : ""}`}
+                  />
+                </button>
+                {open && (
+                  <div className="px-5 pb-5 -mt-1 text-sm text-[#64748b] leading-relaxed">
+                    {f.a}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
+      {/* ============== FINAL CTA ============== */}
+      <section className="mt-20 max-w-3xl mx-auto w-full text-center">
+        <h2 className="text-2xl sm:text-3xl font-bold text-[#2f2b54]">
+          Stop sending pitches one at a time.
+        </h2>
+        <p className="mt-3 text-sm sm:text-base text-[#64748b]">
+          Upgrade to Max, set up your campaign in 10 minutes, and let the engine
+          handle the next 30 days of outreach for you.
+        </p>
+        <button
+          onClick={() => setOpenUpgrade(true)}
+          className="mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-8 h-12 text-sm font-bold text-white hover:opacity-90 shadow-lg shadow-pink-500/20 transition"
+        >
+          <Crown size={14} /> Upgrade to Max <ArrowRight size={14} />
+        </button>
+      </section>
+
+      <UpgradePlan
+        open={openUpgrade}
+        onClose={() => setOpenUpgrade(false)}
+        user={{ plan: currentPlan }}
+        defaultPlan="max"
+        reason="Campaigns require Max — pick a plan to unlock automated outreach."
+      />
+    </main>
   )
 }
