@@ -371,21 +371,30 @@ export async function getOverview(req: Request, res: Response) {
           plan:      "$u.plan",
         } },
       ]).toArray().catch(() => []),
-      // 10 logins mais recentes (qualquer usuário)
+      // Últimos logins por usuário distinto (10 users únicos mais recentes).
+      // Sessões adicionais do mesmo user (signup → autoSignInAfterVerification
+      // → reload, etc.) ficam visíveis no card individual em /adm/users.
       sessionsModel.aggregate([
         { $sort: { createdAt: -1 } },
+        { $group: {
+          _id: "$userId",
+          loginAt:        { $first: "$createdAt" },
+          lastActivityAt: { $first: "$updatedAt" },
+          expiresAt:      { $first: "$expiresAt" },
+        } },
+        { $sort: { loginAt: -1 } },
         { $limit: 10 },
         { $addFields: {
-          _userOid: { $convert: { input: "$userId", to: "objectId", onError: null, onNull: null } },
+          _userOid: { $convert: { input: "$_id", to: "objectId", onError: null, onNull: null } },
         } },
         { $lookup: { from: "users", localField: "_userOid", foreignField: "_id", as: "u" } },
         { $unwind: { path: "$u", preserveNullAndEmptyArrays: true } },
         { $project: {
           _id: 0,
-          userId: "$userId",
-          loginAt: "$createdAt",
-          lastActivityAt: "$updatedAt",
-          expiresAt: "$expiresAt",
+          userId: "$_id",
+          loginAt: 1,
+          lastActivityAt: 1,
+          expiresAt: 1,
           name:      "$u.name",
           firstName: "$u.firstName",
           lastName:  "$u.lastName",

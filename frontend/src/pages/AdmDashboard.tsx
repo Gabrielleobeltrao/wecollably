@@ -1286,7 +1286,7 @@ function AccessLogSection({ data }: { data: AdminOverview }) {
           <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
             <Activity size={14} /> Recent logins
           </h3>
-          <span className="text-[11px] text-[#98a2b3]">Last 10 sessions across all users</span>
+          <span className="text-[11px] text-[#98a2b3]">Last 10 distinct users · per-user history in /adm/users</span>
         </div>
         {a.recentLogins.length === 0 ? (
           <p className="text-xs text-[#64748b] italic">No recent sessions.</p>
