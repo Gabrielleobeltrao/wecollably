@@ -4,6 +4,7 @@ import {
   Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck,
   Mail, AlertCircle, Repeat, Tag as TagIcon, Inbox as InboxIcon, UserPlus, Calendar,
   DollarSign, TrendingDown, Clock, Sparkles, MailCheck, AlertTriangle, Eye,
+  LogIn, Activity, Timer,
 } from "lucide-react"
 import { fetchAdminOverview, isAdmin, toPublicUrl, type AdminOverview } from "../lib/api"
 
@@ -283,6 +284,9 @@ export default function AdmDashboard() {
       {/* ===== Email validity panel ===== */}
       <EmailValiditySection data={data} />
 
+      {/* ===== Access log panel ===== */}
+      <AccessLogSection data={data} />
+
       {/* ===== AI usage panel ===== */}
       <AiUsageSection data={data} />
 
@@ -362,11 +366,13 @@ export default function AdmDashboard() {
           </div>
         </section>
 
-        {data.brands.topTags.length > 0 && (
-          <section className="rounded-2xl border border-[#e6e8ec] bg-white p-5">
-            <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2 mb-4">
-              <TagIcon size={14} /> Top tags in brands
-            </h2>
+        <section className="rounded-2xl border border-[#e6e8ec] bg-white p-5">
+          <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2 mb-4">
+            <TagIcon size={14} /> Top tags in brands
+          </h2>
+          {data.brands.topTags.length === 0 ? (
+            <p className="text-xs text-[#64748b] italic">No tags yet.</p>
+          ) : (
             <div className="flex flex-wrap gap-2">
               {data.brands.topTags.map(t => (
                 <span key={t.tag} className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-[#f0f2f6] text-[#2f2b54]">
@@ -375,8 +381,8 @@ export default function AdmDashboard() {
                 </span>
               ))}
             </div>
-          </section>
-        )}
+          )}
+        </section>
       </div>
 
       {/* ===== Top performers ===== */}
@@ -527,13 +533,11 @@ function RevenueSection({ data }: { data: AdminOverview }) {
           <div className="mt-1 text-[11px] text-[#64748b]">
             {r.activeSubscriptions} active{r.source === "stripe" ? " · normalized from real prices" : " · est. from per-tier prices"}
           </div>
-          {totalActivePaid > 0 && (
-            <div className="mt-3 grid grid-cols-3 gap-2 text-[10px]">
-              <PlanMixChip label="Pro"  count={r.activeByPlan.pro}  mrr={r.mrrByPlan.pro}  currency={r.currency} color="#a78bfa" />
-              <PlanMixChip label="Plus" count={r.activeByPlan.plus} mrr={r.mrrByPlan.plus} currency={r.currency} color="#f59e0b" />
-              <PlanMixChip label="Max"  count={r.activeByPlan.max}  mrr={r.mrrByPlan.max}  currency={r.currency} color="#2f2b54" />
-            </div>
-          )}
+          <div className="mt-3 grid grid-cols-3 gap-2 text-[10px]">
+            <PlanMixChip label="Pro"  count={r.activeByPlan.pro || 0}  mrr={r.mrrByPlan.pro || 0}  currency={r.currency} color="#a78bfa" />
+            <PlanMixChip label="Plus" count={r.activeByPlan.plus || 0} mrr={r.mrrByPlan.plus || 0} currency={r.currency} color="#f59e0b" />
+            <PlanMixChip label="Max"  count={r.activeByPlan.max || 0}  mrr={r.mrrByPlan.max || 0}  currency={r.currency} color="#2f2b54" />
+          </div>
           <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold rounded-full px-2.5 py-1 bg-emerald-100 text-emerald-700">
             <TrendingUp size={11} /> ARR {fmtMoney(r.arr, r.currency)}
           </div>
@@ -593,23 +597,21 @@ function RevenueSection({ data }: { data: AdminOverview }) {
         </div>
       </div>
 
-      {/* Status breakdown bar */}
-      {(r.activeSubscriptions + r.trialing + r.pastDue + r.canceled) > 0 && (
-        <div className="border-t border-[#e6e8ec] p-5">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3]">Subscription status</h3>
-            <span className="text-[10px] text-[#98a2b3] font-semibold">{r.activeSubscriptions + r.trialing + r.pastDue + r.canceled} total</span>
-          </div>
-          <StatusBar
-            segments={[
-              { label: "Active",    value: r.activeSubscriptions, color: "#10b981" },
-              { label: "Trialing",  value: r.trialing,            color: "#60a5fa" },
-              { label: "Past due",  value: r.pastDue,             color: "#f59e0b" },
-              { label: "Canceled",  value: r.canceled,            color: "#9ca3af" },
-            ]}
-          />
+      {/* Status breakdown bar — sempre visível (StatusBar tem seu próprio zero state) */}
+      <div className="border-t border-[#e6e8ec] p-5">
+        <div className="flex items-center justify-between mb-2">
+          <h3 className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3]">Subscription status</h3>
+          <span className="text-[10px] text-[#98a2b3] font-semibold">{r.activeSubscriptions + r.trialing + r.pastDue + r.canceled} total</span>
         </div>
-      )}
+        <StatusBar
+          segments={[
+            { label: "Active",    value: r.activeSubscriptions, color: "#10b981" },
+            { label: "Trialing",  value: r.trialing,            color: "#60a5fa" },
+            { label: "Past due",  value: r.pastDue,             color: "#f59e0b" },
+            { label: "Canceled",  value: r.canceled,            color: "#9ca3af" },
+          ]}
+        />
+      </div>
     </section>
   )
 }
@@ -1186,6 +1188,151 @@ function ValidityTile({
   )
 }
 
+// ===== Access log section =====
+// Lê data.accessLog (sessions do Better Auth). Logout exato não existe,
+// totalTime é estimativa (sum updatedAt - createdAt). Range respeita o filtro
+// from/to/days do dashboard (mesma janela dos outros trends).
+function fmtDuration(ms: number) {
+  if (!ms || ms < 0) return "0m"
+  const s = Math.floor(ms / 1000)
+  const d = Math.floor(s / 86400)
+  const h = Math.floor((s % 86400) / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  if (d > 0) return `${d}d ${h}h`
+  if (h > 0) return `${h}h ${m}m`
+  if (m > 0) return `${m}m`
+  return "<1m"
+}
+function fmtDateTime(iso?: string | null) {
+  if (!iso) return "—"
+  return new Date(iso).toLocaleString(undefined, {
+    day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  })
+}
+function AccessLogSection({ data }: { data: AdminOverview }) {
+  const a = data.accessLog
+  if (!a) return null
+  const trendTotal = a.trend.reduce((s, p) => s + p.count, 0)
+
+  return (
+    <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
+      <div className="flex items-baseline justify-between mb-4 flex-wrap gap-2">
+        <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+          <LogIn size={14} /> Access log
+        </h2>
+        <span className="text-[11px] text-[#98a2b3]">Derived from Better Auth sessions · logout not tracked</span>
+      </div>
+
+      {/* KPI tiles */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <AccessKpiTile icon={<LogIn size={12} />}      label="Logins today"            value={a.buckets.loginsToday.toLocaleString()}     hint="last 24h" />
+        <AccessKpiTile icon={<Activity size={12} />}   label="Logins · last 7d"        value={a.buckets.loginsLast7Days.toLocaleString()} hint="rolling week" />
+        <AccessKpiTile icon={<Calendar size={12} />}   label="Logins this month"       value={a.buckets.loginsThisMonth.toLocaleString()} hint="since 1st" />
+        <AccessKpiTile icon={<Timer size={12} />}      label="Avg session (range)"     value={fmtDuration(a.range.avgSessionMs)} hint={`${a.range.logins.toLocaleString()} logins`} />
+        <AccessKpiTile icon={<Clock size={12} />}      label="Avg session (lifetime)"  value={fmtDuration(a.lifetime.avgSessionMs)} hint={`${a.lifetime.totalLogins.toLocaleString()} logins`} />
+        <AccessKpiTile icon={<TrendingUp size={12} />} label="Total time on platform"  value={fmtDuration(a.lifetime.totalTimeMs)} hint="lifetime" />
+      </div>
+
+      <div className="grid gap-6 grid-cols-1 lg:grid-cols-2 mt-6">
+        {/* Login trend chart */}
+        <div>
+          <div className="flex items-baseline justify-between mb-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+                <LogIn size={14} /> Login activity
+              </h3>
+              <p className="text-[11px] text-[#98a2b3]">{a.trend.length} day{a.trend.length === 1 ? "" : "s"} · sessions created per day</p>
+            </div>
+            <div className="text-right">
+              <div className="text-2xl font-bold text-[#2f2b54] tabular-nums">{trendTotal}</div>
+              <div className="text-[11px] text-[#98a2b3]">in selected range</div>
+            </div>
+          </div>
+          <AreaChart points={a.trend} color="#5e51a8" gradientId="g-logins" />
+        </div>
+
+        {/* Top engaged users */}
+        <div>
+          <div className="flex items-baseline justify-between mb-3">
+            <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+              <Timer size={14} /> Most engaged users
+            </h3>
+            <span className="text-[11px] text-[#98a2b3]">Lifetime time on platform</span>
+          </div>
+          {a.topEngaged.length === 0 ? (
+            <p className="text-xs text-[#64748b] italic">No session data yet.</p>
+          ) : (
+            <ul className="rounded-xl border border-[#e6e8ec] divide-y divide-[#f0f2f6]">
+              {a.topEngaged.map((u, i) => (
+                <li key={u.userId || i} className="flex items-center gap-3 px-3 py-2.5 text-xs">
+                  <span className="w-5 h-5 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center text-[10px] font-bold shrink-0">
+                    {i + 1}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-semibold text-[#2f2b54] truncate">{u.name}</div>
+                    <div className="text-[#64748b] truncate">{u.email} · {u.sessionCount} session{u.sessionCount === 1 ? "" : "s"}</div>
+                  </div>
+                  <span className="text-[#2f2b54] font-bold tabular-nums shrink-0">{fmtDuration(u.totalTimeMs)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      {/* Recent logins */}
+      <div className="mt-6">
+        <div className="flex items-baseline justify-between mb-3">
+          <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+            <Activity size={14} /> Recent logins
+          </h3>
+          <span className="text-[11px] text-[#98a2b3]">Last 10 sessions across all users</span>
+        </div>
+        {a.recentLogins.length === 0 ? (
+          <p className="text-xs text-[#64748b] italic">No recent sessions.</p>
+        ) : (
+          <ul className="rounded-xl border border-[#e6e8ec] divide-y divide-[#f0f2f6]">
+            {a.recentLogins.map((s, i) => (
+              <li key={i} className="flex items-center gap-3 px-3 py-2.5 text-xs">
+                <Clock size={12} className="text-[#98a2b3] shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <div className="font-semibold text-[#2f2b54] truncate">{s.name}</div>
+                  <div className="text-[#64748b] truncate">{s.email}</div>
+                </div>
+                <span className="text-[#98a2b3] shrink-0 hidden sm:inline">{fmtDateTime(s.loginAt)}</span>
+                {s.active ? (
+                  <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-emerald-100 text-emerald-700 uppercase shrink-0">Active</span>
+                ) : (
+                  <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#98a2b3] uppercase shrink-0">Ended</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function AccessKpiTile({
+  icon, label, value, hint,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  hint?: string
+}) {
+  return (
+    <div className="rounded-xl border border-[#e6e8ec] p-3 flex flex-col gap-1">
+      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">
+        {icon} {label}
+      </div>
+      <div className="text-xl font-bold tabular-nums text-[#2f2b54]">{value}</div>
+      {hint && <div className="text-[10px] text-[#98a2b3]">{hint}</div>}
+    </div>
+  )
+}
+
 // ===== AI Usage section =====
 function AiUsageSection({ data }: { data: AdminOverview }) {
   const ai = data.ai
@@ -1353,17 +1500,21 @@ function AiChartsSection({ data }: { data: AdminOverview }) {
       </div>
 
       {/* Top consumers — horizontal bars */}
-      {ai.topConsumers.length > 0 && (
-        <div className="mt-6 pt-5 border-t border-[#f0f2f6]">
-          <div className="flex items-baseline justify-between mb-3">
-            <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
-              <Crown size={14} className="text-amber-500" /> Top consumers by credits
-            </h3>
-            <span className="text-[11px] text-[#98a2b3]">Top {ai.topConsumers.length} in selected range</span>
-          </div>
-          <AiTopConsumersBars items={ai.topConsumers} />
+      <div className="mt-6 pt-5 border-t border-[#f0f2f6]">
+        <div className="flex items-baseline justify-between mb-3">
+          <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
+            <Crown size={14} className="text-amber-500" /> Top consumers by credits
+          </h3>
+          <span className="text-[11px] text-[#98a2b3]">
+            {ai.topConsumers.length > 0 ? `Top ${ai.topConsumers.length} in selected range` : "No usage yet"}
+          </span>
         </div>
-      )}
+        {ai.topConsumers.length === 0 ? (
+          <p className="text-xs text-[#64748b] italic">No AI usage in the selected period yet.</p>
+        ) : (
+          <AiTopConsumersBars items={ai.topConsumers} />
+        )}
+      </div>
     </section>
   )
 }

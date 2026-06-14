@@ -563,6 +563,14 @@ export default function AdmUsers() {
                           )}
                         </section>
 
+                        {/* ===== Access log (Better Auth sessions) ===== */}
+                        {detail.accessLog && (
+                          <section>
+                            <Label>Access log</Label>
+                            <AccessLogCard log={detail.accessLog} />
+                          </section>
+                        )}
+
                         {/* ===== Profile counts (addresses + socials) ===== */}
                         {detail.profileCounts && (
                           <section>
@@ -1439,6 +1447,73 @@ function CampaignSummaryCard({ c }: { c: NonNullable<AdminUserDetail["campaign"]
         {c.pausedAt   && <UsageRow label="Paused at"   value={fmt(c.pausedAt)} />}
         {c.stats.lastSentAt && <UsageRow label="Last sent" value={fmt(c.stats.lastSentAt)} />}
       </div>
+    </div>
+  )
+}
+
+// ===== Access log =====
+// Derivado das `sessions` do Better Auth. Sem instrumentação extra:
+//   createdAt = login; updatedAt = última atividade; expiresAt > now = ativa.
+// Logout não é registrado, então "Total time" é estimativa pelo updatedAt.
+function fmtDateTime(iso?: string | null) {
+  if (!iso) return "—"
+  return new Date(iso).toLocaleString(undefined, {
+    day: "numeric", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit",
+  })
+}
+function fmtDuration(ms: number) {
+  if (!ms || ms < 0) return "0m"
+  const s = Math.floor(ms / 1000)
+  const d = Math.floor(s / 86400)
+  const h = Math.floor((s % 86400) / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  if (d > 0) return `${d}d ${h}h`
+  if (h > 0) return `${h}h ${m}m`
+  if (m > 0) return `${m}m`
+  return "<1m"
+}
+function AccessLogCard({ log }: { log: NonNullable<AdminUserDetail["accessLog"]> }) {
+  return (
+    <div className="rounded-2xl border border-[#e6e8ec] p-4 flex flex-col gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+        <UsageRow label="Total logins" value={log.totalSessions} />
+        <UsageRow label="Active sessions" value={log.activeSessions} />
+        <UsageRow label="Total time on platform" value={fmtDuration(log.totalTimeMs)} />
+        <UsageRow label="First login" value={fmtDateTime(log.firstLoginAt)} />
+        <UsageRow label="Last login" value={fmtDateTime(log.lastLoginAt)} />
+        <UsageRow label="Last activity" value={fmtDateTime(log.lastActivityAt)} />
+      </div>
+      {log.recent.length > 0 && (
+        <div className="border-t border-[#f0f2f6] pt-3">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] mb-2">
+            Recent sessions (last {log.recent.length})
+          </div>
+          <ul className="divide-y divide-[#f0f2f6]">
+            {log.recent.map((s, i) => (
+              <li key={i} className="flex items-center gap-3 py-2 text-xs">
+                <Clock size={12} className="text-[#98a2b3] shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <div className="font-semibold text-[#2f2b54] truncate">
+                    {fmtDateTime(s.loginAt)}
+                  </div>
+                  <div className="text-[#64748b] truncate">
+                    Last activity {fmtDateTime(s.lastActivityAt)} · {fmtDuration(s.durationMs)}
+                  </div>
+                </div>
+                {s.active ? (
+                  <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-emerald-100 text-emerald-700 uppercase shrink-0">Active</span>
+                ) : (
+                  <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#98a2b3] uppercase shrink-0">Ended</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <p className="text-[10px] text-[#98a2b3] italic">
+        Logout time isn't recorded — sessions end when they expire. Total time is an estimate based on last activity.
+      </p>
     </div>
   )
 }

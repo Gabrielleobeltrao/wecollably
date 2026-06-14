@@ -535,6 +535,32 @@ export type AdminOverview = {
     trend: Array<{ date: string; count: number; credits: number }>
     topConsumers: Array<{ userId: string; name: string; email: string; plan: string; calls: number; credits: number }>
   }
+  // Access log — derivado de `sessions` do Better Auth (sem instrumentação extra).
+  // Logout exato não existe; totalTimeMs é estimativa (sum updatedAt - createdAt).
+  accessLog: {
+    lifetime: { totalLogins: number; totalTimeMs: number; avgSessionMs: number }
+    range:    { logins: number;     totalTimeMs: number; avgSessionMs: number }
+    buckets:  { loginsToday: number; loginsLast7Days: number; loginsThisMonth: number }
+    trend: Array<{ date: string; count: number }>
+    topEngaged: Array<{
+      userId: string
+      name: string
+      email: string
+      plan: string
+      totalTimeMs: number
+      sessionCount: number
+      lastLoginAt: string | null
+    }>
+    recentLogins: Array<{
+      userId: string
+      name: string
+      email: string
+      plan: string
+      loginAt: string | null
+      lastActivityAt: string | null
+      active: boolean
+    }>
+  }
   revenue: {
     estimated: boolean
     source: "stripe" | "local"
@@ -680,6 +706,23 @@ export type AdminUserDetail = {
     launchedAt: string | null
     pausedAt: string | null
   } | null
+  // Access log — derivado das sessions do Better Auth (sem instrumentação extra).
+  // logout exato não é registrado pelo BA; totalTimeMs é estimativa.
+  accessLog?: {
+    totalSessions: number
+    activeSessions: number
+    firstLoginAt: string | null
+    lastLoginAt: string | null
+    lastActivityAt: string | null
+    totalTimeMs: number
+    recent: Array<{
+      loginAt: string | null
+      lastActivityAt: string | null
+      expiresAt: string | null
+      active: boolean
+      durationMs: number
+    }>
+  }
   // Counts de profile features (multi-address + socials connected/manual)
   profileCounts?: {
     addresses: number

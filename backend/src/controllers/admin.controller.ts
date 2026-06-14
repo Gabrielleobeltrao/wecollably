@@ -129,6 +129,17 @@ export async function getOverview(req: Request, res: Response) {
       deliveredLifetime,
       bouncedLifetime,
       openedLifetime,
+      // ===== Access log (Better Auth sessions) =====
+      // Sessions agregadas: lifetime, in-range, today/week/month, trend, top users.
+      // Sem instrumentação extra — só leitura da coleção `sessions` do BA.
+      accessLifetimeAgg,
+      accessRangeAgg,
+      accessLoginsTodayCount,
+      accessLoginsWeekCount,
+      accessLoginsMonthCount,
+      accessTrendDailyAgg,
+      accessTopEngagedAgg,
+      accessRecentSessionsArr,
     ] = await Promise.all([
       User.countDocuments(),
       User.countDocuments({ createdAt: { $gte: monthStart } }),
@@ -300,6 +311,88 @@ export async function getOverview(req: Request, res: Response) {
       Message.countDocuments({ direction: "outbound", status: "delivered" }),
       Message.countDocuments({ direction: "outbound", status: "bounced" }),
       Message.countDocuments({ direction: "outbound", firstOpenAt: { $ne: null } }),
+      // Sessions — lifetime: total logins + usuários únicos que já entraram
+      // + duração média de sessão (proxy de tempo na plataforma).
+      sessionsModel.aggregate([
+        { $group: {
+          _id: null,
+          totalLogins:    { $sum: 1 },
+          totalTimeMs:    { $sum: { $subtract: ["$updatedAt", "$createdAt"] } },
+        } },
+      ]).toArray().catch(() => []),
+      // Sessions — in-range (mesma janela usada nos trends de signups/messages)
+      sessionsModel.aggregate([
+        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $group: {
+          _id: null,
+          logins:        { $sum: 1 },
+          totalTimeMs:   { $sum: { $subtract: ["$updatedAt", "$createdAt"] } },
+        } },
+      ]).toArray().catch(() => []),
+      // Logins quick buckets (hoje / 7d / mês corrente)
+      sessionsModel.countDocuments({ createdAt: { $gte: oneDayAgo } }).catch(() => 0),
+      sessionsModel.countDocuments({ createdAt: { $gte: oneWeekAgo } }).catch(() => 0),
+      sessionsModel.countDocuments({ createdAt: { $gte: monthStart } }).catch(() => 0),
+      // Trend diário de logins na janela selecionada
+      sessionsModel.aggregate([
+        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $group: {
+          _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+          count: { $sum: 1 },
+        } },
+      ]).toArray().catch(() => []),
+      // Top 5 usuários por tempo total na plataforma (lifetime, soma das sessões).
+      // userId no BA fica como string; convertemos pra ObjectId no $lookup.
+      sessionsModel.aggregate([
+        { $group: {
+          _id: "$userId",
+          totalTimeMs:   { $sum: { $subtract: ["$updatedAt", "$createdAt"] } },
+          sessionCount:  { $sum: 1 },
+          lastLoginAt:   { $max: "$createdAt" },
+        } },
+        { $sort: { totalTimeMs: -1 } },
+        { $limit: 5 },
+        // BA grava userId como string; converte pra ObjectId pra casar com users._id
+        { $addFields: {
+          _userOid: { $convert: { input: "$_id", to: "objectId", onError: null, onNull: null } },
+        } },
+        { $lookup: { from: "users", localField: "_userOid", foreignField: "_id", as: "u" } },
+        { $unwind: { path: "$u", preserveNullAndEmptyArrays: true } },
+        { $project: {
+          _id: 0,
+          userId: "$_id",
+          totalTimeMs: 1,
+          sessionCount: 1,
+          lastLoginAt: 1,
+          name:      "$u.name",
+          firstName: "$u.firstName",
+          lastName:  "$u.lastName",
+          email:     "$u.email",
+          plan:      "$u.plan",
+        } },
+      ]).toArray().catch(() => []),
+      // 10 logins mais recentes (qualquer usuário)
+      sessionsModel.aggregate([
+        { $sort: { createdAt: -1 } },
+        { $limit: 10 },
+        { $addFields: {
+          _userOid: { $convert: { input: "$userId", to: "objectId", onError: null, onNull: null } },
+        } },
+        { $lookup: { from: "users", localField: "_userOid", foreignField: "_id", as: "u" } },
+        { $unwind: { path: "$u", preserveNullAndEmptyArrays: true } },
+        { $project: {
+          _id: 0,
+          userId: "$userId",
+          loginAt: "$createdAt",
+          lastActivityAt: "$updatedAt",
+          expiresAt: "$expiresAt",
+          name:      "$u.name",
+          firstName: "$u.firstName",
+          lastName:  "$u.lastName",
+          email:     "$u.email",
+          plan:      "$u.plan",
+        } },
+      ]).toArray().catch(() => []),
     ]) as any
 
     // Normaliza buckets
@@ -339,6 +432,38 @@ export async function getOverview(req: Request, res: Response) {
       outbound: bucket(outboundTrendAgg),
       inbound:  bucket(inboundTrendAgg),
     }
+
+    // ===== Access log payload =====
+    // Lifetime + range + buckets quick + trend + top engaged + recent.
+    // Logout não é registrado pelo BA; totalTimeMs é estimativa (sum de
+    // updatedAt - createdAt). Avg session = total / count (mesma estimativa).
+    const accessLifetime = (accessLifetimeAgg as any[])[0] || { totalLogins: 0, totalTimeMs: 0 }
+    const accessRange    = (accessRangeAgg    as any[])[0] || { logins: 0, totalTimeMs: 0 }
+    const lifetimeAvgSessionMs = accessLifetime.totalLogins > 0
+      ? Math.round(accessLifetime.totalTimeMs / accessLifetime.totalLogins)
+      : 0
+    const rangeAvgSessionMs = accessRange.logins > 0
+      ? Math.round(accessRange.totalTimeMs / accessRange.logins)
+      : 0
+    const accessLogTrend = bucket(accessTrendDailyAgg as any[])
+    const accessTopEngaged = (accessTopEngagedAgg as any[]).map((r) => ({
+      userId:       String(r.userId || ""),
+      name:         r.name || [r.firstName, r.lastName].filter(Boolean).join(" ").trim() || r.email || "(unknown)",
+      email:        r.email || "",
+      plan:         r.plan || "free",
+      totalTimeMs:  r.totalTimeMs || 0,
+      sessionCount: r.sessionCount || 0,
+      lastLoginAt:  r.lastLoginAt || null,
+    }))
+    const accessRecent = (accessRecentSessionsArr as any[]).map((r) => ({
+      userId:         String(r.userId || ""),
+      name:           r.name || [r.firstName, r.lastName].filter(Boolean).join(" ").trim() || r.email || "(unknown)",
+      email:          r.email || "",
+      plan:           r.plan || "free",
+      loginAt:        r.loginAt || null,
+      lastActivityAt: r.lastActivityAt || null,
+      active:         r.expiresAt ? new Date(r.expiresAt).getTime() > Date.now() : false,
+    }))
 
     const brandEmailStats = (brandEmailsAgg as any[])[0] || { total: 0, brands: 0, avg: 0 }
     const replyRate = totalConversations > 0
@@ -543,6 +668,32 @@ export async function getOverview(req: Request, res: Response) {
         newProRevenue,     // legado
         endingSoon:          endingSoonCount,
       },
+      // ===== Access log =====
+      // Lifetime: total logins desde sempre + tempo total + avg duration.
+      // Range: respeita o filtro from/to/days (mesma janela dos trends).
+      // Trend: contagem diária de logins na janela selecionada.
+      // Top engaged: 5 maiores por tempo total (lifetime).
+      // Recent: 10 logins mais recentes com nome/plano.
+      accessLog: {
+        lifetime: {
+          totalLogins:     accessLifetime.totalLogins || 0,
+          totalTimeMs:     accessLifetime.totalTimeMs || 0,
+          avgSessionMs:    lifetimeAvgSessionMs,
+        },
+        range: {
+          logins:          accessRange.logins || 0,
+          totalTimeMs:     accessRange.totalTimeMs || 0,
+          avgSessionMs:    rangeAvgSessionMs,
+        },
+        buckets: {
+          loginsToday:     accessLoginsTodayCount,
+          loginsLast7Days: accessLoginsWeekCount,
+          loginsThisMonth: accessLoginsMonthCount,
+        },
+        trend:        accessLogTrend,
+        topEngaged:   accessTopEngaged,
+        recentLogins: accessRecent,
+      },
     })
   } catch (err: any) {
     console.error("[admin/overview] error:", err)
@@ -699,11 +850,26 @@ export async function getUserDetail(req: Request, res: Response) {
     const aiLimit   = PLAN_LIMITS[plan]?.aiCredits ?? PLAN_LIMITS.free.aiCredits
     const aiUsed    = user?.aiCreditsUsage?.monthKey === periodKey ? (user.aiCreditsUsage.used || 0) : 0
 
+    // Sessions collection (Better Auth) — sem model próprio, vamos direto.
+    // BA grava userId como string; pra evitar dor de cabeça matchamos os dois
+    // formatos (string + ObjectId) caso a versão do adapter mude no futuro.
+    const sessionsCol = mongoose.connection.collection("sessions")
+    const userIdStr = String(oid)
+    const sessionMatch = { $or: [{ userId: userIdStr }, { userId: oid }] }
+    const nowDate = new Date()
+
     const [
       conversationCount, outboundCount, inboundCount, recentMessages, recentConvs,
       // Novos: email validity stats + campaign + addresses count
       deliveredCount, bouncedCount, openedCount, repliedConvCount,
       campaign,
+      // ===== Access log (Better Auth sessions) =====
+      // Agregado e lista das últimas 10 sessões. Sem instrumentação extra:
+      // session.createdAt = login, session.updatedAt = última atividade,
+      // session.expiresAt > now = sessão ativa. Logout real não é registrado
+      // pelo BA — sessão só some quando expira.
+      sessionAggArr,
+      recentSessionsArr,
     ] = await Promise.all([
       Conversation.countDocuments({ userId: oid }),
       Message.countDocuments({ userId: oid, direction: "outbound" }),
@@ -727,6 +893,29 @@ export async function getUserDetail(req: Request, res: Response) {
       Conversation.countDocuments({ userId: oid, status: "replied" }),
       // Campanha primária do user (active > paused > draft > completed)
       Campaign.findOne({ userId: oid }).sort({ status: 1, createdAt: -1 }).lean(),
+      // Stats de sessão agregadas
+      sessionsCol.aggregate([
+        { $match: sessionMatch },
+        { $group: {
+          _id: null,
+          totalSessions:  { $sum: 1 },
+          firstLoginAt:   { $min: "$createdAt" },
+          lastLoginAt:    { $max: "$createdAt" },
+          lastActivityAt: { $max: "$updatedAt" },
+          activeSessions: { $sum: { $cond: [{ $gt: ["$expiresAt", nowDate] }, 1, 0] } },
+          // Tempo total na plataforma = soma de (updatedAt - createdAt) por sessão.
+          // É uma estimativa: BA atualiza updatedAt a cada request autenticado,
+          // então sessões abandonadas (browser fechado sem logout) marcam só até
+          // o último request. Não é "tempo exato" — é um lower bound utilizável.
+          totalTimeMs: { $sum: { $subtract: ["$updatedAt", "$createdAt"] } },
+        } },
+      ]).toArray().catch(() => []),
+      // Últimas 10 sessões pra mostrar lista no card
+      sessionsCol.find(sessionMatch)
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .project({ createdAt: 1, updatedAt: 1, expiresAt: 1 })
+        .toArray().catch(() => []),
     ])
 
     // brand names das conversations (recentes + dos recentMessages)
@@ -745,6 +934,20 @@ export async function getUserDetail(req: Request, res: Response) {
     const brandNameById = new Map(
       (brands as any[]).map((b) => [String(b._id), b.name]),
     )
+
+    const sessionAgg = (sessionAggArr as any[])[0] || {}
+    const recentSessions = (recentSessionsArr as any[]).map((s) => {
+      const created = s.createdAt ? new Date(s.createdAt).getTime() : 0
+      const updated = s.updatedAt ? new Date(s.updatedAt).getTime() : 0
+      const expires = s.expiresAt ? new Date(s.expiresAt).getTime() : 0
+      return {
+        loginAt:        s.createdAt || null,
+        lastActivityAt: s.updatedAt || null,
+        expiresAt:      s.expiresAt || null,
+        active:         expires > Date.now(),
+        durationMs:     Math.max(0, updated - created),
+      }
+    })
 
     return res.json({
       user: {
@@ -836,6 +1039,20 @@ export async function getUserDetail(req: Request, res: Response) {
         launchedAt:  (campaign as any).launchedAt,
         pausedAt:    (campaign as any).pausedAt,
       } : null,
+      // ===== Access log =====
+      // Da coleção `sessions` do Better Auth. Sem instrumentação extra de
+      // login/logout: createdAt = login; updatedAt = última atividade;
+      // expiresAt > now = sessão ativa. Logout não é registrado (BA só apaga
+      // a sessão), então totalTimeMs é estimativa pelo updatedAt.
+      accessLog: {
+        totalSessions:  sessionAgg.totalSessions  || 0,
+        activeSessions: sessionAgg.activeSessions || 0,
+        firstLoginAt:   sessionAgg.firstLoginAt   || null,
+        lastLoginAt:    sessionAgg.lastLoginAt    || null,
+        lastActivityAt: sessionAgg.lastActivityAt || null,
+        totalTimeMs:    sessionAgg.totalTimeMs    || 0,
+        recent:         recentSessions,
+      },
       // ===== Profile counts =====
       // Pra admin ver quantos endereços + quais socials o user configurou.
       profileCounts: {
