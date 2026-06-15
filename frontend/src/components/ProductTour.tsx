@@ -43,10 +43,10 @@ const TOURS: TourSpec[] = [
   {
     key: "home",
     path: "/HomeCreator",
-    buildSteps: (sel) => [
+    buildSteps: (sel): Step[] => [
       {
         target: "body",
-        placement: "center",
+        placement: "center" as const,
         title: "Welcome to WeCollably",
         content: "Quick 30-second tour. Skip anytime.",
       },
@@ -72,7 +72,7 @@ const TOURS: TourSpec[] = [
   {
     key: "brands",
     path: "/brands",
-    buildSteps: () => {
+    buildSteps: (): Step[] => {
       // Helper: espera um seletor aparecer no DOM (polling). Usado pelo
       // `before` hook dos steps que dependem do popup montar.
       const waitFor = (selector: string, timeoutMs = 3000): Promise<void> =>
@@ -136,7 +136,7 @@ const TOURS: TourSpec[] = [
   {
     key: "templates",
     path: "/template",
-    buildSteps: () => {
+    buildSteps: (): Step[] => {
       const waitFor = (selector: string, timeoutMs = 3000): Promise<void> =>
         new Promise((resolve) => {
           const t0 = Date.now()
@@ -157,27 +157,27 @@ const TOURS: TourSpec[] = [
           target: '[data-tour="templates-section"]',
           title: "Three template types",
           content: "Initial outreach, follow-ups, and opened-but-no-reply.",
-          placement: "top",
+          placement: "top" as const,
         },
         ...(hasCreateCard ? [
           {
             target: '[data-tour="template-blank"]',
             title: "+ Blank",
             content: "Write your own template from scratch.",
-            placement: "top",
+            placement: "top" as const,
           },
           {
             target: '[data-tour="template-ai"]',
             title: "✨ AI",
             content: "Let AI draft it for you.",
-            placement: "top",
+            placement: "top" as const,
           },
         ] : []),
         {
           target: '[data-tour="template-name"]',
           title: "Blank · Name",
           content: "Internal label — recipients don't see it.",
-          placement: "auto",
+          placement: "auto" as const,
           before: async () => {
             fireTour("templates:open-editor")
             await waitFor('[data-tour="template-name"]')
@@ -187,31 +187,31 @@ const TOURS: TourSpec[] = [
           target: '[data-tour="template-subject"]',
           title: "Blank · Subject",
           content: "Inbox preview line. Supports placeholders.",
-          placement: "auto",
+          placement: "auto" as const,
         },
         {
           target: '[data-tour="template-editor-body"]',
           title: "Blank · Body",
           content: "Write the pitch. Use ✨ Insert variable for placeholders.",
-          placement: "auto",
+          placement: "auto" as const,
         },
         {
           target: '[data-tour="template-attachments"]',
           title: "Blank · Attachments",
           content: "Up to 5 files, 10MB total. Ride every email.",
-          placement: "auto",
+          placement: "auto" as const,
         },
         {
           target: '[data-tour="template-save"]',
           title: "Blank · Save",
           content: "Available in the contact popup from now on.",
-          placement: "auto",
+          placement: "auto" as const,
         },
         {
           target: '[data-tour="template-ai-controls"]',
           title: "AI · Personalize",
           content: "Tone, length, goal, language, format, emoji.",
-          placement: "auto",
+          placement: "auto" as const,
           before: async () => {
             fireTour("templates:open-ai")
             await waitFor('[data-tour="template-ai-controls"]')
@@ -221,13 +221,13 @@ const TOURS: TourSpec[] = [
           target: '[data-tour="template-ai-prompt"]',
           title: "AI · Describe",
           content: "Your niche, the brand vibe, and what you want.",
-          placement: "auto",
+          placement: "auto" as const,
         },
         {
           target: '[data-tour="template-ai-generate"]',
           title: "AI · Generate",
           content: "AI fills the editor. Refine before saving.",
-          placement: "auto",
+          placement: "auto" as const,
         },
       ]
     },
@@ -237,7 +237,7 @@ const TOURS: TourSpec[] = [
   {
     key: "inbox",
     path: "/inbox",
-    buildSteps: () => {
+    buildSteps: (): Step[] => {
       // No mobile, o row de search e o de quick filters ficam `hidden` até o
       // toggle de filtros ser aberto. Disparamos o event que força showFilters
       // antes do step 2 e esperamos o elemento ficar visível (width > 0).
@@ -277,7 +277,7 @@ const TOURS: TourSpec[] = [
           target: '[data-tour="inbox-bucket"]',
           title: "Auto-bucketed",
           content: "Most actionable first: replied → opened → cold.",
-          placement: "bottom",
+          placement: "bottom" as const,
         },
       ]
     },
@@ -351,13 +351,10 @@ export default function ProductTour() {
         steps={steps}
         run={run}
         continuous
-        showSkipButton
-        disableOverlayClose
         onEvent={handleEvent}
         tooltipComponent={WeCollablyTooltip}
-        // v3 separa `options` (comportamento/cor/zIndex) de `styles` (CSS por
-        // elemento). `Styles` NÃO tem `.options` — era no que minha config
-        // antiga estava errada e por isso o beacon nunca era desabilitado.
+        // v3 mudou: comportamento (botões, click no overlay, beacon, progress)
+        // foi todo pra `options`. Top-level só tem continuous/onEvent/etc.
         options={{
           skipBeacon: true,
           overlayColor: "rgba(15, 23, 42, 0.7)",
@@ -370,6 +367,10 @@ export default function ProductTour() {
           // pular o step. Default é 1s — pouco quando o step precisa de um
           // popup que monta em re-render (tour da Brands, step contact-*).
           targetWaitTimeout: 5000,
+          // Botões visíveis no tooltip — sem 'close' (sem X), só Back/Next/Skip.
+          buttons: ["back", "primary", "skip"],
+          // Click no overlay (área escura) não fecha o tour.
+          overlayClickAction: false,
         }}
         // Floating UI config — flip eagerly e shift sempre que tooltip
         // vazaria do viewport (crítico no mobile com modais grandes onde
@@ -388,10 +389,11 @@ export default function ProductTour() {
           },
         }}
         styles={{
-          overlay:  { zIndex: 10000 },
-          spotlight:{ zIndex: 10001 },
-          floater:  { zIndex: 10002 },
-          tooltip:  { zIndex: 10002 },
+          // spotlight é SVGAttributes (não CSSProperties) — zIndex em SVG é
+          // tratado pelo nosso CSS `<style>` injetado acima via !important.
+          overlay: { zIndex: 10000 },
+          floater: { zIndex: 10002 },
+          tooltip: { zIndex: 10002 },
         }}
       />
     </>
