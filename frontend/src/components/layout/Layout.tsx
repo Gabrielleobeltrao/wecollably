@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import Menu from "./Menu"
 import EmailVerificationGate from "../EmailVerificationGate"
+import ProductTour from "../ProductTour"
 
 type LayoutProps = { children: ReactNode }
 
@@ -13,6 +14,8 @@ export default function Layout({ children }: LayoutProps) {
       </div>
       {/* Bloqueia interação até verificar email (popup sem botão de fechar) */}
       <EmailVerificationGate />
+      {/* Onboarding tour — auto-dispara 1x por user no /HomeCreator após verify */}
+      <ProductTour />
     </main>
   )
 }

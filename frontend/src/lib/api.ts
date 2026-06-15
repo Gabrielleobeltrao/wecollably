@@ -83,6 +83,22 @@ export type FullUser = User & {
 
   followupSettings?: Partial<FollowupSettings>
   followupTemplates?: FollowupTemplate[]
+
+  // Onboarding tours — mapa por chave (home/brands/templates/inbox). Date ISO = feito.
+  toursCompleted?: Partial<Record<TourKey, string>>
+  // Email verification (vem do toJSON do BA/Mongoose)
+  emailVerified?: boolean
+}
+
+export type TourKey = "home" | "brands" | "templates" | "inbox"
+
+export async function markTourComplete(key: TourKey): Promise<void> {
+  await apiFetch(`${BASE_URL}/user/tour-complete?key=${key}`, { method: "POST" })
+}
+
+export async function resetTour(key?: TourKey): Promise<void> {
+  const qs = key ? `?key=${key}` : ""
+  await apiFetch(`${BASE_URL}/user/tour-complete${qs}`, { method: "DELETE" })
 }
 // ================================================================
 

@@ -462,6 +462,16 @@ export default function Inbox() {
   useEffect(() => { try { localStorage.setItem(LS_SORT_BY, sortBy) } catch {} }, [sortBy])
   // Toggle pra colapsar filtros no mobile — desktop sempre vê tudo (sm:hidden no botão).
   const [showFilters, setShowFilters] = useState(false)
+
+  // ProductTour listener: quando o tour quer apontar pros filtros/quickfilters
+  // (que ficam `hidden` no mobile), abrimos eles aqui pra evitar o tour pular
+  // os steps por achar o target em 0×0.
+  useEffect(() => {
+    function onShowFilters() { setShowFilters(true) }
+    window.addEventListener("product-tour:inbox:show-filters", onShowFilters as any)
+    return () => window.removeEventListener("product-tour:inbox:show-filters", onShowFilters as any)
+  }, [])
+
   // Refs pra atalhos de teclado: focus search com Cmd+K
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   function toggleQuickFilter(q: QuickFilter) {
@@ -1010,7 +1020,7 @@ export default function Inbox() {
           </div>
 
           {/* Tabs centralizadas — toggle de filtros (mobile-only) fica colado nelas */}
-          <div className="flex-1 flex justify-center items-center gap-2">
+          <div className="flex-1 flex justify-center items-center gap-2" data-tour="inbox-tabs">
             <div className="flex items-center gap-1 rounded-full bg-[#f0f2f6] p-1">
               {(["open", "archived", "trash"] as const).map(t => (
                 <button
@@ -1086,7 +1096,7 @@ export default function Inbox() {
 
         {/* Row 2: search (cresce até a direita) + density/refresh no canto direito.
             Mobile: escondido por default, abre pelo toggle de filtros. */}
-        <div className={`mt-3 ${showFilters ? "flex" : "hidden sm:flex"} items-center gap-2`}>
+        <div data-tour="inbox-filters" className={`mt-3 ${showFilters ? "flex" : "hidden sm:flex"} items-center gap-2`}>
           <div className="relative flex-1">
             <SearchIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
             <input
@@ -1139,7 +1149,7 @@ export default function Inbox() {
             Trash    = count + nota auto-purge + botão Empty trash
             Mobile: pills do Active escondem por default (Archived/Trash messages
             ficam sempre pra dar contexto). */}
-        <div className={`mt-3 ${tab === "open" && !showFilters ? "hidden sm:flex" : "flex"} flex-wrap items-center gap-1.5 min-h-[28px]`}>
+        <div data-tour="inbox-quickfilters" className={`mt-3 ${tab === "open" && !showFilters ? "hidden sm:flex" : "flex"} flex-wrap items-center gap-1.5 min-h-[28px]`}>
           {tab === "open" && (
             <>
               {([
@@ -1263,7 +1273,7 @@ export default function Inbox() {
               const scheduledFuCount = b === "followup" ? list.filter(it => !!it.nextFollowupAt).length : 0
               return (
                 <div key={b}>
-                  <div className="sticky top-0 z-10 w-full bg-[#f8f9fb] border-b border-[#e6e8ec] flex items-stretch">
+                  <div data-tour="inbox-bucket" className="sticky top-0 z-10 w-full bg-[#f8f9fb] border-b border-[#e6e8ec] flex items-stretch">
                     <button
                       type="button"
                       onClick={() => toggleBucket(b)}

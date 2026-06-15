@@ -492,6 +492,7 @@ export default function BrandPopup({
             <div className="shrink-0 border-t border-[#e6e8ec] px-6 py-4">
               <button
                 onClick={onOpenContact}
+                data-tour="brand-details-contact-btn"
                 className="flex w-full items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition"
               >
                 <Mail size={16} />
@@ -540,7 +541,7 @@ export default function BrandPopup({
             {/* FORM body — scrollable */}
             <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 flex flex-col gap-5">
               {/* Recipients */}
-              <div>
+              <div data-tour="contact-recipients">
                 <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Recipients</label>
                 {options.length === 0 ? (
                   <p className="text-sm text-[#64748b]">No email available for this brand.</p>
@@ -597,7 +598,7 @@ export default function BrandPopup({
               </div>
 
               {/* Template (custom dropdown) */}
-              <div ref={templateMenuRef}>
+              <div ref={templateMenuRef} data-tour="contact-template">
                 <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Template</label>
                 <div className="relative">
                   <button
@@ -738,7 +739,7 @@ export default function BrandPopup({
                  Se ficasse shrink-0, no mobile com o FU expandido ele empurrava
                  o Send pra fora do card e o overflow-hidden do container clipava
                  o botão. Como parte do scroll, o usuário rola pra ver. */}
-              <div className="border-t border-[#e6e8ec] pt-4">
+              <div className="border-t border-[#e6e8ec] pt-4" data-tour="contact-followup">
                 <FollowupSection
                   isPro={hasFollowups(user?.plan)}
                   open={fuOpen}
@@ -813,6 +814,7 @@ export default function BrandPopup({
                 <button
                   disabled={selectedEmails.length === 0 || sending}
                   onClick={handleSend}
+                  data-tour="contact-send"
                   className="flex flex-1 items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition disabled:opacity-50"
                 >
                   <Send size={16} />

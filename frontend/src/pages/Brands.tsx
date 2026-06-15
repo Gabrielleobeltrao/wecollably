@@ -123,6 +123,46 @@ export default function Brands() {
     return () => cancelAnimationFrame(id)
   }, [page, rows.length])
 
+  // Listener pro product tour. Eventos que o engine dispatcha:
+  //   open-demo-details: abre Details popup com primeiro brand
+  //   close-popups: fecha tudo (volta pra view de grid)
+  //   open-demo-contact: abre Contact popup direto
+  //   end: cleanup no fim do tour
+  useEffect(() => {
+    const first = rows[0]
+    function openDetails() {
+      if (!first) return
+      setSelectedBrand(first)
+      setDetailsOpen(true)
+      setContactOpen(false)
+    }
+    function closePopups() {
+      setDetailsOpen(false)
+      setContactOpen(false)
+    }
+    function openContact() {
+      if (!first) return
+      setSelectedBrand(first)
+      setDetailsOpen(false)
+      setContactOpen(true)
+    }
+    function endTour() {
+      setDetailsOpen(false)
+      setContactOpen(false)
+      setSelectedBrand(null)
+    }
+    window.addEventListener("product-tour:brands:open-demo-details", openDetails as any)
+    window.addEventListener("product-tour:brands:close-popups", closePopups as any)
+    window.addEventListener("product-tour:brands:open-demo-contact", openContact as any)
+    window.addEventListener("product-tour:brands:end", endTour as any)
+    return () => {
+      window.removeEventListener("product-tour:brands:open-demo-details", openDetails as any)
+      window.removeEventListener("product-tour:brands:close-popups", closePopups as any)
+      window.removeEventListener("product-tour:brands:open-demo-contact", openContact as any)
+      window.removeEventListener("product-tour:brands:end", endTour as any)
+    }
+  }, [rows])
+
   const onPrev = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur()
     setPage(p => Math.max(1, p - 1))
@@ -224,7 +264,7 @@ export default function Brands() {
 
           {/* Mobile: search em uma linha + controls embaixo; desktop: tudo na mesma */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 min-w-0" data-tour="brands-search">
               <Search value={q} onChange={setQ} />
             </div>
 
@@ -292,7 +332,7 @@ export default function Brands() {
 
         {/* GRID — 3 colunas no desktop */}
         {viewMode === "grid" ? (
-          <div className="grid gap-6 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 mt-8">
+          <div className="grid gap-6 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 mt-8" data-tour="brands-grid">
             {rows.map(b => (
               <BrandPreview
                 key={b._id}

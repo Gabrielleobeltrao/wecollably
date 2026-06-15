@@ -75,6 +75,7 @@ export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
         </p>
         <button
           onClick={(e) => { e.stopPropagation(); onContact() }}
+          data-tour="brand-contact-btn"
           className="group/cta flex items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[40px] text-sm font-bold hover:opacity-90 transition-opacity"
         >
           <Mail size={16} />

@@ -106,7 +106,12 @@ export default function Menu() {
               {(role === "Creator" || role === "Adm") && (
                 <>
                   {[pageHome, pageInbox, pageBrands, pageTemplate, pageCampaigns].map(page => (
-                    <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
+                    <Link
+                      key={page.key}
+                      to={page.path}
+                      data-tour-desktop={`nav-${page.key}`}
+                      className="flex w-full h-[44px] justify-center items-center"
+                    >
                       <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
                       <div
                         className={`h-full w-[5px] rounded-l-[3px] ml-auto ${
@@ -174,7 +179,7 @@ export default function Menu() {
       {
         key: pageInbox.key,
         render: (
-          <Link to={pageInbox.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
+          <Link to={pageInbox.path} data-tour-mobile="nav-inbox" className="flex items-center justify-center w-[40px] h-[40px] text-white">
             <div className="[&_svg]:w-6 [&_svg]:h-6">{pageInbox.icon}</div>
           </Link>
         ),
@@ -182,7 +187,7 @@ export default function Menu() {
       {
         key: pageBrands.key,
         render: (
-          <Link to={pageBrands.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
+          <Link to={pageBrands.path} data-tour-mobile="nav-brands" className="flex items-center justify-center w-[40px] h-[40px] text-white">
             <div className="[&_svg]:w-6 [&_svg]:h-6">{pageBrands.icon}</div>
           </Link>
         ),
@@ -190,7 +195,7 @@ export default function Menu() {
       {
         key: pageTemplate.key,
         render: (
-          <Link to={pageTemplate.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
+          <Link to={pageTemplate.path} data-tour-mobile="nav-template" className="flex items-center justify-center w-[40px] h-[40px] text-white">
             <div className="[&_svg]:w-6 [&_svg]:h-6">{pageTemplate.icon}</div>
           </Link>
         ),

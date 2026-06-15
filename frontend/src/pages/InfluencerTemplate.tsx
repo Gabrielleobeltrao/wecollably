@@ -158,6 +158,40 @@ export default function InfluencerTemplate() {
     setAiPrompt("")
   }
 
+  // Listeners pro Templates tour. Steps que dependem de editor/modal abertos
+  // dispatcham window events. Se o user maxou o limite (canCreate=false),
+  // usamos openEdit(firstTemplate) pra mostrar o editor com conteúdo existente.
+  useEffect(() => {
+    function openDemoEditor() {
+      const first = initialTemplates[0]
+      if (canCreate) {
+        setEditing({ ...EMPTY_TEMPLATE, type: "initial" })
+      } else if (first) {
+        setEditing({ ...first })
+      }
+    }
+    function openDemoAi() {
+      // Fecha editor se aberto e abre AI modal. AI não tem gate de canCreate
+      // pro tour — só pro envio real (setAiType direto, sem gate).
+      setEditing(null)
+      setAiType("initial")
+      setAiPrompt("")
+    }
+    function endTour() {
+      setEditing(null)
+      setAiType(null)
+      setAiPrompt("")
+    }
+    window.addEventListener("product-tour:templates:open-editor", openDemoEditor as any)
+    window.addEventListener("product-tour:templates:open-ai", openDemoAi as any)
+    window.addEventListener("product-tour:templates:end", endTour as any)
+    return () => {
+      window.removeEventListener("product-tour:templates:open-editor", openDemoEditor as any)
+      window.removeEventListener("product-tour:templates:open-ai", openDemoAi as any)
+      window.removeEventListener("product-tour:templates:end", endTour as any)
+    }
+  }, [initialTemplates, canCreate])
+
   async function runAiGenerate() {
     if (!aiType) return
     const prompt = aiPrompt.trim()
@@ -399,6 +433,7 @@ export default function InfluencerTemplate() {
         onCreateAi={() => openAiPrompt("initial")}
         onEdit={openEdit}
         emptyHint="Create your first outreach template to speed up sending."
+        gridDataTour="templates-section"
       />
 
       {/* ===== Follow-up templates ===== */}
@@ -494,7 +529,7 @@ export default function InfluencerTemplate() {
 
               {/* Form body */}
               <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 flex flex-col gap-5">
-                <div>
+                <div data-tour="template-name">
                   <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
                     Template name
                   </label>
@@ -509,7 +544,7 @@ export default function InfluencerTemplate() {
 
                 {/* Subject só faz sentido pra initial; follow-up e opened_noreply vão na mesma thread */}
                 {editing.type === "initial" && (
-                  <div>
+                  <div data-tour="template-subject">
                     <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
                       Email subject
                     </label>
@@ -523,7 +558,7 @@ export default function InfluencerTemplate() {
                   </div>
                 )}
 
-                <div>
+                <div data-tour="template-editor-body">
                   <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
                     Body
                   </label>
@@ -534,7 +569,7 @@ export default function InfluencerTemplate() {
                 </div>
 
                 {/* Attachments */}
-                <div>
+                <div data-tour="template-attachments">
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">
                       Attachments
@@ -629,6 +664,7 @@ export default function InfluencerTemplate() {
                   <button
                     onClick={handleSave}
                     disabled={saving || deleting}
+                    data-tour="template-save"
                     className="flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition disabled:opacity-50"
                   >
                     {saving ? "Saving…" : editing.id ? "Save changes" : "Create template"}
@@ -685,7 +721,7 @@ export default function InfluencerTemplate() {
                 </div>
               </div>
               <div className="p-5 flex flex-col gap-4 max-h-[calc(100svh-12rem)] sm:max-h-[70vh] overflow-y-auto">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div data-tour="template-ai-controls" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <AiSelect
                     label="Tone"
                     value={aiTone}
@@ -771,7 +807,7 @@ export default function InfluencerTemplate() {
                   />
                 </div>
 
-                <div>
+                <div data-tour="template-ai-prompt">
                   <label className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide mb-2 block">
                     Describe your template
                   </label>
@@ -806,6 +842,7 @@ export default function InfluencerTemplate() {
                   type="button"
                   onClick={runAiGenerate}
                   disabled={aiGenerating || aiPrompt.trim().length < 5}
+                  data-tour="template-ai-generate"
                   className="h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 transition shadow-sm shadow-fuchsia-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {aiGenerating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
@@ -937,6 +974,9 @@ function fmtSize(bytes: number): string {
 
 // ===== Template section — header + grid (com "New" card no fim) =====
 type TemplateSectionProps = {
+  // Opcional: aplicado no grid das cards. Usado pelo ProductTour pra ter
+  // anchor numa área uniforme (sem incluir título/subtítulo de tamanhos variáveis).
+  gridDataTour?: string
   title: string
   subtitle: React.ReactNode
   templates: Template[]
@@ -955,7 +995,7 @@ type TemplateSectionProps = {
 
 function TemplateSection({
   title, subtitle, templates, canCreate, onCreateBlank, onCreateAi, onEdit, emptyHint, accent = "default",
-  lockedReason, onUpgrade,
+  lockedReason, onUpgrade, gridDataTour,
 }: TemplateSectionProps) {
   const pillCls = accent === "pink"
     ? "bg-pink-100 text-pink-700 border border-pink-200"
@@ -1002,7 +1042,7 @@ function TemplateSection({
           <p className="text-xs text-[#64748b] max-w-md mx-auto">{emptyHint}</p>
         </div>
       ) : (
-        <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+        <div data-tour={gridDataTour} className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
           {templates.map((t) => {
             const bodyPreview = htmlPreview(t.body, 160)
             return (
@@ -1038,10 +1078,11 @@ function TemplateSection({
           })}
           {/* Card "New" — dividido em 2: blank (esquerda) + AI (direita) */}
           {canCreate && (
-            <div className="rounded-2xl border-2 border-dashed border-[#cbd5e1] min-h-[200px] grid grid-cols-2 overflow-hidden hover:border-[#2f2b54] transition">
+            <div data-tour="template-new" className="rounded-2xl border-2 border-dashed border-[#cbd5e1] min-h-[200px] grid grid-cols-2 overflow-hidden hover:border-[#2f2b54] transition">
               <button
                 type="button"
                 onClick={onCreateBlank}
+                data-tour="template-blank"
                 className="flex flex-col items-center justify-center gap-1 text-[#98a2b3] font-bold hover:text-[#2f2b54] hover:bg-[#f8f9fb] transition border-r-2 border-dashed border-[#cbd5e1]"
               >
                 <span className="text-3xl leading-none">+</span>
@@ -1050,6 +1091,7 @@ function TemplateSection({
               <button
                 type="button"
                 onClick={onCreateAi}
+                data-tour="template-ai"
                 className="flex flex-col items-center justify-center gap-1 text-[#5e51a8] font-bold hover:text-[#bf2d99] hover:bg-gradient-to-br hover:from-[#f7f3ff] hover:to-[#fff1f8] transition relative"
               >
                 <Sparkles size={22} strokeWidth={2.5} />

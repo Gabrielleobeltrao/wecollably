@@ -214,6 +214,11 @@ const userSchema = new Schema({
   lastName:  { type: String, minlength: 2 },
   email:     { type: String, required: true, unique: true, lowercase: true, trim: true },
   emailVerified: { type: Boolean, default: false },
+  // Onboarding product tours — mapa por chave de tour (home/brands/templates/
+  // inbox). Cada tour dispara só uma vez por user (Date setado quando termina
+  // ou pula). Strict:false porque queremos permitir novas keys no futuro sem
+  // migração de schema.
+  toursCompleted: { type: Schema.Types.Mixed, default: () => ({}) },
   // Username único — vira local-part do email <username>@wecollably.com.
   // Opcional no schema pra permitir backfill incremental (legacy users ainda não têm).
   // Quando preenchido, deve ser único e seguir regex (validado em lib/username.ts).

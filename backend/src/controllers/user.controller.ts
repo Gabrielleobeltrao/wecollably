@@ -206,6 +206,48 @@ export async function updateMe(req: Request, res: Response) {
  * GET /user/username-available?username=foo
  * Retorna { available: true/false, reason?: string } pra validação ao vivo no form.
  */
+// Conjunto de keys aceitas — guard pra evitar lixo entrando no Mixed.
+const TOUR_KEYS = new Set(["home", "brands", "templates", "inbox"])
+
+/**
+ * POST /user/tour-complete?key=home — marca toursCompleted.{key}=now (idempotente).
+ * Chamado pelo frontend quando o user termina ou pula um tour específico.
+ */
+export async function markTourComplete(req: Request, res: Response) {
+  const authUser = (req as any).user
+  if (!authUser?._id) return res.status(401).json({ error: "unauthorized" })
+  const key = String(req.query.key || "").trim()
+  if (!TOUR_KEYS.has(key)) return res.status(400).json({ error: "invalid_tour_key" })
+  await User.updateOne(
+    { _id: authUser._id },
+    { $set: { [`toursCompleted.${key}`]: new Date() } },
+  )
+  return res.json({ ok: true })
+}
+
+/**
+ * DELETE /user/tour-complete?key=home — reseta uma key específica (ou tudo se key omitido).
+ * Replay manual via botão "Take the tour".
+ */
+export async function resetTour(req: Request, res: Response) {
+  const authUser = (req as any).user
+  if (!authUser?._id) return res.status(401).json({ error: "unauthorized" })
+  const key = String(req.query.key || "").trim()
+  if (key && !TOUR_KEYS.has(key)) return res.status(400).json({ error: "invalid_tour_key" })
+  if (key) {
+    await User.updateOne(
+      { _id: authUser._id },
+      { $unset: { [`toursCompleted.${key}`]: "" } },
+    )
+  } else {
+    await User.updateOne(
+      { _id: authUser._id },
+      { $set: { toursCompleted: {} } },
+    )
+  }
+  return res.json({ ok: true })
+}
+
 export async function checkUsernameAvailability(req: Request, res: Response) {
   const authUser = (req as any).user
   const raw = typeof req.query.username === "string" ? req.query.username : ""
