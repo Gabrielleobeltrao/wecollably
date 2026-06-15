@@ -732,32 +732,36 @@ export default function BrandPopup({
                   />
                 </div>
               </div>
-            </div>
 
-            {/* ===== Auto follow-up (per-send) ===== */}
-            <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3">
-              <FollowupSection
-                isPro={hasFollowups(user?.plan)}
-                open={fuOpen}
-                onToggleOpen={() => setFuOpen((p) => !p)}
-                enabled={fuEnabled}
-                onEnabledChange={setFuEnabled}
-                delayDays={fuDelayDays}
-                onDelayChange={(v) => setFuDelayDays(Math.max(FU_DELAY_MIN, Math.min(FU_DELAY_MAX, v)))}
-                templateIds={fuTemplateIds}
-                onTemplateIdsChange={setFuTemplateIds}
-                followupTemplates={followupTemplates}
-                maxCount={FU_COUNT_MAX}
-                onUpgrade={() => setShowUpgrade(true)}
-                // Opened but no reply props — nested dentro do auto follow-up
-                onrEnabled={onrEnabled}
-                onOnrEnabledChange={setOnrEnabled}
-                onrTemplateId={onrTemplateId}
-                onOnrTemplateIdChange={setOnrTemplateId}
-                onrDelayDays={onrDelayDays}
-                onOnrDelayChange={(v) => setOnrDelayDays(Math.max(0, Math.min(14, v)))}
-                openedNoreplyTemplates={openedNoreplyTemplates}
-              />
+              {/* ===== Auto follow-up (per-send) =====
+                 Fica dentro do body scrollável (não como footer shrink-0).
+                 Se ficasse shrink-0, no mobile com o FU expandido ele empurrava
+                 o Send pra fora do card e o overflow-hidden do container clipava
+                 o botão. Como parte do scroll, o usuário rola pra ver. */}
+              <div className="border-t border-[#e6e8ec] pt-4">
+                <FollowupSection
+                  isPro={hasFollowups(user?.plan)}
+                  open={fuOpen}
+                  onToggleOpen={() => setFuOpen((p) => !p)}
+                  enabled={fuEnabled}
+                  onEnabledChange={setFuEnabled}
+                  delayDays={fuDelayDays}
+                  onDelayChange={(v) => setFuDelayDays(Math.max(FU_DELAY_MIN, Math.min(FU_DELAY_MAX, v)))}
+                  templateIds={fuTemplateIds}
+                  onTemplateIdsChange={setFuTemplateIds}
+                  followupTemplates={followupTemplates}
+                  maxCount={FU_COUNT_MAX}
+                  onUpgrade={() => setShowUpgrade(true)}
+                  // Opened but no reply props — nested dentro do auto follow-up
+                  onrEnabled={onrEnabled}
+                  onOnrEnabledChange={setOnrEnabled}
+                  onrTemplateId={onrTemplateId}
+                  onOnrTemplateIdChange={setOnrTemplateId}
+                  onrDelayDays={onrDelayDays}
+                  onOnrDelayChange={(v) => setOnrDelayDays(Math.max(0, Math.min(14, v)))}
+                  openedNoreplyTemplates={openedNoreplyTemplates}
+                />
+              </div>
             </div>
 
             {/* Send sticky bottom */}

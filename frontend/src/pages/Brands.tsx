@@ -162,7 +162,7 @@ export default function Brands() {
               onClick={e => e.stopPropagation()}
               className="relative flex flex-col w-full max-w-md max-h-[calc(100svh-1rem)] sm:max-h-[80vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
-              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
+              <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
                 <div className="flex items-center gap-2">
                   <SlidersHorizontal size={18} className="text-[#2f2b54]" />
                   <h2 className="text-base font-bold text-[#2f2b54]">Filters</h2>
@@ -192,7 +192,7 @@ export default function Brands() {
                   onClear={() => setSelectedTags([])}
                 />
               </div>
-              <div className="border-t border-[#e6e8ec] px-5 py-3 flex justify-end gap-2">
+              <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3 flex justify-end gap-2">
                 {selectedTags.length > 0 && (
                   <button
                     onClick={() => setSelectedTags([])}

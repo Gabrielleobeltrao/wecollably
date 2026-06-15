@@ -120,18 +120,18 @@ export default function EmailVerificationGate() {
   return (
     <Portal>
       <div
-        className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
         // Sem onClick — não fecha clicando no backdrop
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-xl rounded-3xl bg-white shadow-2xl overflow-hidden"
+          className="w-full max-w-xl max-h-[calc(100svh-1rem)] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby="verify-title"
         >
           {/* Header — sem botão X, intencional */}
-          <div className="p-6 flex items-start gap-4">
+          <div className="shrink-0 p-6 flex items-start gap-4">
             <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
               <Mail size={22} />
             </div>
@@ -149,6 +149,9 @@ export default function EmailVerificationGate() {
 
           {mode === "verify" ? (
             <>
+              {/* Body scrollable — segura o overflow no mobile quando os 3
+                 bullets + tip box + resend feedback estouram o viewport. */}
+              <div className="flex-1 min-h-0 overflow-y-auto">
               {/* Why verify — 3 bullets curtos com ícone, explica o porque sem fazer wall of text */}
               <div className="mx-6 mb-4 rounded-2xl border border-[#e9e3ff] bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] p-4">
                 <div className="text-[10px] uppercase tracking-wider font-bold text-[#5e51a8] mb-3 flex items-center gap-1.5">
@@ -199,9 +202,10 @@ export default function EmailVerificationGate() {
                   </span>
                 </div>
               )}
+              </div>
 
               {/* Footer com 2 ações */}
-              <div className="px-6 py-4 bg-[#fafbfc] border-t border-[#f0f2f6] flex flex-col gap-2">
+              <div className="shrink-0 px-6 py-4 bg-[#fafbfc] border-t border-[#f0f2f6] flex flex-col gap-2">
                 <button
                   type="button"
                   onClick={handleResend}
@@ -227,8 +231,8 @@ export default function EmailVerificationGate() {
             </>
           ) : (
             <>
-              {/* Change email form */}
-              <form onSubmit={handleChangeEmail} className="px-6 pb-4 flex flex-col gap-3">
+              {/* Change email form — wrapper scrollable pra mobile */}
+              <form onSubmit={handleChangeEmail} className="flex-1 min-h-0 overflow-y-auto px-6 pb-4 flex flex-col gap-3">
                 <div>
                   <label className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3]">
                     New email address
@@ -257,7 +261,7 @@ export default function EmailVerificationGate() {
                 )}
               </form>
 
-              <div className="px-6 py-4 bg-[#fafbfc] border-t border-[#f0f2f6] flex flex-col gap-2">
+              <div className="shrink-0 px-6 py-4 bg-[#fafbfc] border-t border-[#f0f2f6] flex flex-col gap-2">
                 <button
                   type="button"
                   onClick={handleChangeEmail as any}

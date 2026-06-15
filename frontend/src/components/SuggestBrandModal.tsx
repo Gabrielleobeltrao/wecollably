@@ -52,22 +52,26 @@ export default function SuggestBrandModal({ open, onClose }: Props) {
   return (
     <Portal>
       <div
-        className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/40 p-4"
+        className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/40 p-2 sm:p-4"
         onClick={onClose}
       >
         <div
-          className="w-full max-w-lg rounded-2xl bg-white shadow-xl"
+          className="w-full max-w-lg max-h-[calc(100svh-1rem)] sm:max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-xl overflow-hidden"
           role="dialog"
           aria-modal="true"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="p-6">
+          {/* Header sticky */}
+          <div className="shrink-0 px-6 pt-6 pb-3 border-b border-[#f0f2f6]">
             <h2 className="text-lg font-semibold text-[#2f2b54]">Suggest a brand</h2>
             <p className="mt-1 text-sm text-[#64748b]">
               Share a brand you want to see on WeCollably.
             </p>
+          </div>
 
-            <form onSubmit={onSubmit} className="mt-4 flex flex-col gap-3">
+          {/* Body scrollable */}
+          <form onSubmit={onSubmit} className="flex flex-col flex-1 min-h-0">
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 flex flex-col gap-3">
               {err && <div className="text-sm text-red-600">{err}</div>}
               {ok && <div className="text-sm text-green-600">Suggestion sent!</div>}
 
@@ -102,25 +106,26 @@ export default function SuggestBrandModal({ open, onClose }: Props) {
                   onChange={(e) => setNotes(e.target.value)}
                 />
               </div>
+            </div>
 
-              <div className="mt-2 flex gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="flex-1 rounded-xl border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-100"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="flex-1 rounded-xl bg-[#2f2b54] px-4 py-2 font-medium text-white hover:opacity-90 disabled:opacity-60"
-                >
-                  {loading ? "Sending..." : "Send suggestion"}
-                </button>
-              </div>
-            </form>
-          </div>
+            {/* Footer sticky */}
+            <div className="shrink-0 px-6 py-4 border-t border-[#f0f2f6] flex gap-2 bg-white">
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex-1 rounded-xl border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="flex-1 rounded-xl bg-[#2f2b54] px-4 py-2 font-medium text-white hover:opacity-90 disabled:opacity-60"
+              >
+                {loading ? "Sending..." : "Send suggestion"}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </Portal>
