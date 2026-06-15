@@ -33,7 +33,7 @@ function getMonthKey() {
 }
 
 function remainingEmailsForUser(user: any): number {
-  const plan = (user?.plan || "free") as "free" | "pro"
+  const plan = (user?.plan || "free") as keyof typeof PLAN_LIMITS
   const limit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
   const mk = getMonthKey()
   const usage = user?.emailUsage || { monthKey: mk, sent: 0 }

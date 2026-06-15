@@ -9,7 +9,7 @@ import {
   injectOpenPixel,
   newTrackingId,
 } from "../services/outreach.js"
-import { User, PLAN_LIMITS } from "../models/user.js"
+import { User, PLAN_LIMITS, hasProContacts, type PlanName } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
@@ -148,7 +148,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   if (!brand) return res.status(404).json({ error: "brand_not_found" })
 
   // ===== Quota mensal por plano =====
-  const plan = (user.plan || "free") as "free" | "pro"
+  const plan = (user.plan || "free") as PlanName
   const monthLimit = PLAN_LIMITS[plan].emailsPerMonth
   // Período de quota: Free = mês calendário; Pro = ciclo de billing do Stripe
   const monthKey = getQuotaPeriodKey(user)
@@ -196,10 +196,14 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
       .map((e: any) => [String(e.email).toLowerCase(), { firstname: e.firstname, pro: !!e.pro }]),
   )
 
-  // PRO email gate
+  // PRO email gate — Free não alcança contatos PRO; Pro/Plus/Max sim.
+  // Bug histórico: o teste antigo era `plan !== "pro"`, escrito quando só
+  // existiam free + pro. Quando vieram plus/max o teste passou a bloquear
+  // exatamente os tiers que deveriam ter acesso. hasProContacts() centraliza
+  // a regra junto com o PLAN_FEATURES.
   const targets = brandEmails.map((raw: any) => String(raw || "").trim().toLowerCase()).filter(Boolean)
   const proTargets = targets.filter((to: string) => infoByEmail.get(to)?.pro === true)
-  if (proTargets.length > 0 && plan !== "pro") {
+  if (proTargets.length > 0 && !hasProContacts(plan)) {
     return res.status(403).json({
       error: "not_authorized",
       message: "Your current plan can't reach PRO contacts.",
