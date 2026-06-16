@@ -4,6 +4,7 @@ import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import {
   startOutreach,
   startOutreachBatch,
+  startCustomEmail,
   fillPlaceholders,
   inferFirstNameFromEmail,
   injectOpenPixel,
@@ -316,6 +317,111 @@ export async function getCooldownHandler(req: Request, res: Response) {
   const emails = raw.split(",").map(s => s.trim()).filter(Boolean).slice(0, 200)
   const data = await getCooldownFor(userId, emails)
   return res.json({ data })
+}
+
+/**
+ * POST /outreach/send-custom
+ * Body: { toEmails: string[], subject, html, text?, attachments? }
+ *
+ * Compose manual no Inbox — múltiplos destinatários arbitrários, sem brand.
+ * Conta cada destinatário na quota mensal igual ao outreach normal, mas SEM
+ * cooldown (cooldown só existe pra anti-spam em outreach pra brand catálogo).
+ * Sem follow-ups. Cria 1 Conversation por destinatário.
+ */
+export async function sendCustomEmailHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  const { toEmails: rawToEmails, subject, html, text, attachments: rawAttachments } = req.body || {}
+  // Aceita array ou string única (back-compat com chamadas antigas)
+  const recipients: string[] = Array.isArray(rawToEmails)
+    ? rawToEmails.map((s: any) => String(s || "").trim().toLowerCase()).filter(Boolean)
+    : (typeof rawToEmails === "string" ? [rawToEmails.trim().toLowerCase()].filter(Boolean) : [])
+
+  if (recipients.length === 0 || !subject || !html) {
+    return res.status(400).json({
+      error: "missing_fields",
+      required: ["toEmails (array)", "subject", "html"],
+    })
+  }
+
+  // Dedup + validação básica de formato — backend é defesa final
+  const dedup = Array.from(new Set(recipients))
+  const invalid = dedup.filter(e => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+  if (invalid.length > 0) {
+    return res.status(400).json({ error: "invalid_recipient_email", emails: invalid })
+  }
+
+  const att = sanitizeAttachments(rawAttachments)
+  if (att.error) return res.status(400).json({ error: att.error.code, ...att.error })
+
+  const user = await User.findById(userId).lean() as any
+  if (!user) return res.status(401).json({ error: "user_not_found" })
+
+  // Quota mensal: cada destinatário conta 1 send, igual ao send-batch.
+  const plan = (user.plan || "free") as PlanName
+  const monthLimit = PLAN_LIMITS[plan].emailsPerMonth
+  const monthKey = getQuotaPeriodKey(user)
+  const usage = user.emailUsage || { monthKey, sent: 0 }
+  const usedThisMonth = usage.monthKey === monthKey ? (usage.sent || 0) : 0
+  const remaining = Math.max(0, monthLimit - usedThisMonth)
+  if (dedup.length > remaining) {
+    return res.status(403).json({
+      error: "email_month_quota_exceeded",
+      limit: monthLimit,
+      used: usedThisMonth,
+      remaining,
+      requested: dedup.length,
+    })
+  }
+
+  const BASE = process.env.PUBLIC_API_BASE_URL || "http://localhost:3000"
+
+  // Loop por destinatário — tracking ID único por send pra que opens
+  // sejam contabilizados separadamente por message.
+  const result = {
+    sent: 0,
+    failed: [] as Array<{ email: string; error: string }>,
+    conversationIds: [] as string[],
+  }
+  for (const to of dedup) {
+    const trackingId = newTrackingId()
+    const trackedHtml = injectOpenPixel(String(html), BASE, trackingId)
+    try {
+      const r = await startCustomEmail({
+        userId,
+        toEmail: to,
+        subject: String(subject),
+        html:    trackedHtml,
+        text:    text ? String(text) : undefined,
+        trackingId,
+        ...(att.attachments.length > 0 ? { attachments: att.attachments } : {}),
+      })
+      result.sent++
+      result.conversationIds.push(r.conversationId)
+    } catch (e: any) {
+      result.failed.push({ email: to, error: e?.message || String(e) })
+    }
+  }
+
+  // Incrementa contadores na sucesso (uma vez, pelo total enviado)
+  if (result.sent > 0) {
+    await User.updateOne(
+      { _id: userId },
+      {
+        $inc: { totalEmailsSent: result.sent, "emailUsage.sent": result.sent },
+        $set: { "emailUsage.monthKey": monthKey },
+      },
+    ).catch(err => console.error("[outreach.custom] counter update error:", err))
+  }
+
+  let freshUser: any = null
+  try {
+    const doc = await User.findById(userId)
+    freshUser = doc ? doc.toJSON() : null
+  } catch {}
+
+  return res.json({ ok: true, ...result, ...(freshUser ? { user: freshUser } : {}) })
 }
 
 // Keep import for backward-compatible export (used externally if any)

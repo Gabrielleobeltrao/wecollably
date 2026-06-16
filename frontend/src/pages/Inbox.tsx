@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import Portal from "../components/Portal"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon, PenSquare } from "lucide-react"
+import ComposeEmailModal from "../components/ComposeEmailModal"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import {
   listConversations,
@@ -241,20 +242,14 @@ function AttachmentCard({
 // Versão compacta — uma linha por conv. Avatar pequeno + brand + preview + tempo.
 // Status chip simbólico (ponto colorido por bucket) pra não poluir.
 function CompactRow({
-  it, active, onClick, bucket, fromCampaign,
+  it, active, onClick, fromCampaign,
 }: {
   it: ConversationListItem
   active: boolean
   onClick: () => void
-  bucket: Bucket
   fromCampaign?: boolean
 }) {
   const unread = (it.unreadCount || 0) > 0
-  const dotColor = bucket === "replied" ? "bg-[#bf2d99]"
-    : bucket === "opened"   ? "bg-emerald-500"
-    : bucket === "followup" ? "bg-amber-500"
-    : bucket === "awaiting" ? "bg-[#5e51a8]"
-    : "bg-[#cbd5e1]"
   return (
     <button
       onClick={onClick}
@@ -262,7 +257,15 @@ function CompactRow({
         active ? "bg-[#f0f2f6]" : ""
       }`}
     >
-      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} aria-hidden />
+      {/* Notification badge no lugar onde antes ficava o dot colorido por
+         bucket. Bucket fica visível pelo header sticky em cima da seção, então
+         não perdemos a info de status. min-w-4 reserva espaço quando NÃO há
+         unread pra evitar shift de layout entre rows. */}
+      <span className={`min-w-4 h-4 shrink-0 inline-flex items-center justify-center ${
+        unread ? "gradient-brand text-white text-[9px] font-bold rounded-full px-1 tabular-nums" : ""
+      }`}>
+        {unread ? it.unreadCount : ""}
+      </span>
       <div className={`w-6 h-6 rounded-full shrink-0 overflow-hidden ${
         it.brandImageUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(it.brandName)} flex items-center justify-center`
       }`}>
@@ -279,11 +282,6 @@ function CompactRow({
         {it.lastDirection === "outbound" ? "You: " : ""}{it.lastPreview || it.subject || ""}
       </span>
       {fromCampaign && <Megaphone size={10} className="text-[#5e51a8] shrink-0" />}
-      {unread && (
-        <span className="text-[9px] font-bold bg-[#2f2b54] text-white rounded-full min-w-4 h-4 px-1 inline-flex items-center justify-center tabular-nums shrink-0">
-          {it.unreadCount}
-        </span>
-      )}
       <span className="text-[10px] text-[#98a2b3] tabular-nums shrink-0 w-10 text-right">
         {formatRelative(it.lastMessageAt)}
       </span>
@@ -329,7 +327,7 @@ function ConversationRow({
             )}
           </div>
           {unread && (
-            <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#bf2d99] text-white text-[9px] font-bold flex items-center justify-center tabular-nums shadow ring-2 ring-[#f8f9fb]">
+            <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full gradient-brand text-white text-[9px] font-bold flex items-center justify-center tabular-nums shadow ring-2 ring-[#f8f9fb]">
               {it.unreadCount}
             </span>
           )}
@@ -462,6 +460,10 @@ export default function Inbox() {
   useEffect(() => { try { localStorage.setItem(LS_SORT_BY, sortBy) } catch {} }, [sortBy])
   // Toggle pra colapsar filtros no mobile — desktop sempre vê tudo (sm:hidden no botão).
   const [showFilters, setShowFilters] = useState(false)
+  // Compose modal — email custom (sem brand)
+  const [composeOpen, setComposeOpen] = useState(false)
+  // Bump pra forçar refetch da lista (usado após compose enviar)
+  const [refreshKey, setRefreshKey] = useState(0)
 
   // ProductTour listener: quando o tour quer apontar pros filtros/quickfilters
   // (que ficam `hidden` no mobile), abrimos eles aqui pra evitar o tour pular
@@ -637,7 +639,7 @@ export default function Inbox() {
       }
     })()
     return () => { alive = false }
-  }, [tab])
+  }, [tab, refreshKey])
 
   // Quando activeId muda, sincroniza com a URL (?conv=...) pra refresh manter o estado
   useEffect(() => {
@@ -998,15 +1000,24 @@ export default function Inbox() {
       <div className="px-4 lg:px-10 pt-6 lg:pt-10 pb-3 border-b border-[#e6e8ec]">
         {/* Row 1: título+stats (esquerda) + tabs (centro) + date+sort+match (direita) */}
         <div className="flex items-center gap-3 flex-wrap">
-          <div className="shrink-0">
+          <div className="shrink-0 flex-1 sm:flex-initial">
             <div className="flex items-center gap-2">
               <InboxIcon size={18} className="text-[#5e51a8]" />
               <span className="text-sm font-bold text-[#2f2b54]">Inbox</span>
               {totalUnread > 0 && (
-                <span className="text-[10px] font-bold bg-[#bf2d99] text-white rounded-full px-1.5 py-0.5 tabular-nums">
+                <span className="text-[10px] font-bold gradient-brand text-white rounded-full px-1.5 py-0.5 tabular-nums">
                   {totalUnread}
                 </span>
               )}
+              {/* Compose button — mobile only, à direita da linha do título.
+                 No desktop fica na linha dos quick filters (ver abaixo). */}
+              <button
+                type="button"
+                onClick={() => setComposeOpen(true)}
+                className="ml-auto sm:hidden inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-[11px] font-bold hover:opacity-90 transition"
+              >
+                <PenSquare size={11} /> New
+              </button>
             </div>
             <p className="hidden sm:block text-[10px] text-[#64748b] mt-0.5">
               <span className={totalUnread > 0 ? "font-bold text-[#bf2d99]" : ""}>
@@ -1204,6 +1215,19 @@ export default function Inbox() {
                   Clear
                 </button>
               )}
+              {/* Compose button — desktop only, à direita da linha de quick
+                 filters. No mobile fica na linha do título (sm:hidden lá).
+                 ml-auto empurra pra direita; quando o Clear acima existe ele
+                 já consumiu o ml-auto, então este fica colado à direita do Clear. */}
+              <button
+                type="button"
+                onClick={() => setComposeOpen(true)}
+                className={`hidden sm:inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-[11px] font-bold hover:opacity-90 transition ${
+                  quickFilters.size > 0 ? "" : "ml-auto"
+                }`}
+              >
+                <PenSquare size={11} /> New email
+              </button>
             </>
           )}
 
@@ -1302,7 +1326,7 @@ export default function Inbox() {
                     )}
                   </div>
                   {!collapsed && list.map(it => density === "compact"
-                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} />
+                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} />
                     : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} />,
                   )}
                 </div>
@@ -1311,7 +1335,7 @@ export default function Inbox() {
           ) : (
             // Archived: lista simples sem buckets
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} />
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} />
               : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} />)
           )}
         </div>
@@ -1732,6 +1756,20 @@ export default function Inbox() {
           </div>
         </Portal>
       )}
+
+      {/* Compose new email — destinatário manual, sem brand. Após enviar,
+         seleciona a nova conv pra que o user veja o envio (e qualquer reply
+         futura cai na mesma thread). */}
+      <ComposeEmailModal
+        open={composeOpen}
+        onClose={() => setComposeOpen(false)}
+        onSent={(convIds) => {
+          // Seleciona a primeira conv enviada — se for múltiplos destinatários,
+          // todos viram threads separadas e aparecem na lista após refetch.
+          if (convIds.length > 0) setActiveId(convIds[0])
+          setRefreshKey(k => k + 1)
+        }}
+      />
     </main>
   )
 }

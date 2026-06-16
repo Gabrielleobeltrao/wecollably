@@ -1277,6 +1277,38 @@ export type SendBrandEmailsPayload = {
 
 export type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
 
+/**
+ * Compose manual no Inbox — envia pra um ou mais destinatários arbitrários,
+ * sem brand catálogo, sem cooldown, sem follow-ups. Cada destinatário conta
+ * na quota mensal e cria uma conversation própria.
+ * Resposta: { ok, sent, failed[], conversationIds[], user? }.
+ */
+export async function sendCustomEmail(payload: {
+  toEmails: string[]
+  subject: string
+  html: string
+  text?: string
+  attachments?: TemplateAttachment[]
+}): Promise<{
+  ok: true
+  sent: number
+  failed: Array<{ email: string; error: string }>
+  conversationIds: string[]
+  user?: FullUser
+}> {
+  const res = await apiFetch(`${BASE_URL}/outreach/send-custom`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const code = data?.error || "send_failed"
+    throw new Error(code)
+  }
+  return data
+}
+
 export async function sendBrandEmails(payload: SendBrandEmailsPayload & { attachments?: TemplateAttachment[] }) {
   const token = localStorage.getItem("accessToken")
 

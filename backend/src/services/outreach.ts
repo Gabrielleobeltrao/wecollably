@@ -64,6 +64,105 @@ function generateReplyToken(): string {
   return n.toString(36).slice(0, 10).padStart(10, "0")
 }
 
+/**
+ * Envia email custom (compose manual no Inbox) — destinatário arbitrário,
+ * sem brandId. Cria Conversation com brandId=null, sem follow-up, sem cooldown
+ * e sem update de brand stats. Subject + body + (anexos opcionais).
+ *
+ * Replies do destinatário caem no webhook via In-Reply-To → roteiam pra essa
+ * mesma conv (mesmo padrão do outreach normal).
+ */
+export async function startCustomEmail(input: {
+  userId: string
+  toEmail: string
+  subject: string
+  html: string
+  text?: string
+  trackingId?: string
+  attachments?: Array<{ filename: string; content: string; contentType?: string }>
+}) {
+  const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim()
+  if (!MAIL_FROM_DOMAIN) throw new Error("MAIL_FROM_DOMAIN not configured")
+
+  const user = await User.findById(input.userId).lean()
+  if (!user) throw new Error("user_not_found")
+
+  const toEmail = input.toEmail.toLowerCase().trim()
+  if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+    throw new Error("invalid_recipient_email")
+  }
+
+  const convId = new mongoose.Types.ObjectId()
+  const replyToken = generateReplyToken()
+  const localPart = (user as any).username
+    || slugifyName((user as any).firstName, (user as any).lastName)
+  const fromAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
+  const fromName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
+  const replyAddress = fromAddress
+
+  // brandId: null indica conv manual. UI mostra `brandEmail` como display.
+  const conv = await Conversation.create({
+    _id:           convId,
+    userId:        input.userId,
+    brandId:       null,
+    brandEmail:    toEmail,
+    replyAddress,
+    replyToken,
+    subject:       input.subject,
+    lastMessageAt: new Date(),
+    status:        "open",
+    followupIndex: 0,
+    followupMax:   0,
+  })
+
+  const msg = await Message.create({
+    conversationId: conv._id,
+    userId:         input.userId,
+    direction:      "outbound",
+    fromAddress,
+    fromName,
+    toAddress:      toEmail,
+    subject:        input.subject,
+    html:           input.html,
+    text:           input.text || "",
+    provider:       "resend",
+    status:         "queued",
+    trackingId:     input.trackingId || null,
+  })
+
+  try {
+    const mailer = getMailer()
+    const result = await mailer.send({
+      from:    { address: fromAddress, name: fromName || undefined },
+      to:      toEmail,
+      replyTo: replyAddress,
+      subject: input.subject,
+      html:    input.html,
+      text:    input.text,
+      tags: {
+        conversationId: conv._id.toString(),
+        messageId:      msg._id.toString(),
+      },
+      ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
+    })
+    await Message.updateOne(
+      { _id: msg._id },
+      { $set: {
+        status:        "sent",
+        providerMsgId: result.providerMsgId,
+        messageId:     result.messageId,
+      } },
+    )
+    return { conversationId: conv._id.toString(), messageId: msg._id.toString() }
+  } catch (e: any) {
+    await Message.updateOne(
+      { _id: msg._id },
+      { $set: { status: "failed", error: e?.message || String(e) } },
+    )
+    throw e
+  }
+}
+
 type StartOutreachInput = {
   userId: string
   brandId: string
