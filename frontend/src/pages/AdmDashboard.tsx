@@ -186,6 +186,12 @@ export default function AdmDashboard() {
               <Sparkles size={14} /> AI logs
             </Link>
             <Link
+              to="/adm/marketing"
+              className="flex items-center gap-1.5 h-[40px] px-4 rounded-full border border-[#e6e8ec] text-pink-600 text-sm font-bold hover:bg-pink-50 transition"
+            >
+              <MailCheck size={14} /> Marketing
+            </Link>
+            <Link
               to="/adm/users"
               className="flex items-center gap-2 h-[40px] px-4 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
             >
