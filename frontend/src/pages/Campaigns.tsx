@@ -4,9 +4,10 @@ import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
   ArrowRightLeft, X, Search, Check,
-  Crown, Zap, Target, Eye, ShieldCheck, TrendingUp, ChevronDown, ArrowRight,
+  Crown, Zap, Target, Eye, ShieldCheck, TrendingUp, ChevronDown, ArrowRight, Flame,
 } from "lucide-react"
 import Toast from "../components/Toast"
+import Portal from "../components/Portal"
 import UpgradePlan from "../components/UpgradePlan"
 import {
   listCampaigns, getCampaign, launchCampaign, pauseCampaign, resumeCampaignAction,
@@ -847,6 +848,7 @@ function SwapRepliedModal({
   const [hasMore, setHasMore] = useState(false)
   const [swapping, setSwapping] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [popularThreshold, setPopularThreshold] = useState<number | undefined>(undefined)
 
   const BRANDS_PER_PAGE = 20
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -876,6 +878,7 @@ function SwapRepliedModal({
         setBrandOptions(r.data)
         setPage(1)
         setHasMore(r.page < r.totalPages)
+        setPopularThreshold(r.popularThreshold)
         // Reseta scroll pro topo quando muda query
         if (scrollRef.current) scrollRef.current.scrollTop = 0
       } catch {
@@ -959,8 +962,13 @@ function SwapRepliedModal({
   }
 
   return (
+    <Portal>
     <div
-      className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
+      // Renderiza via Portal pra escapar do stacking context da página
+      // (wrapper do Layout tem z-10 que prendia o modal abaixo do sidebar
+      // com z-30). z-[1000] alinha com os outros modais full-screen (Brands,
+      // UpgradePlan, etc.).
+      className="fixed inset-0 z-[1000] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div className="bg-white rounded-3xl shadow-2xl max-w-5xl w-full max-h-[88vh] flex flex-col overflow-hidden">
@@ -1057,6 +1065,7 @@ function SwapRepliedModal({
                         pickedEmail={b._id === pickedBrandId ? pickedEmail : null}
                         onPickBrand={() => setPickedBrandId(b._id === pickedBrandId ? null : b._id)}
                         onPickEmail={(em) => { setPickedBrandId(b._id); setPickedEmail(em) }}
+                        popularThreshold={popularThreshold}
                       />
                     ))}
                   </div>
@@ -1108,6 +1117,7 @@ function SwapRepliedModal({
         </div>
       </div>
     </div>
+    </Portal>
   )
 }
 
@@ -1713,7 +1723,7 @@ function InfoCard({
 // ============================================================
 function SwapBrandCard({
   brand: b, isPicked, inCampaign, emailsInQueue,
-  pickedEmail, onPickBrand, onPickEmail,
+  pickedEmail, onPickBrand, onPickEmail, popularThreshold,
 }: {
   brand: Brand
   isPicked: boolean
@@ -1722,6 +1732,7 @@ function SwapBrandCard({
   pickedEmail: string | null
   onPickBrand: () => void
   onPickEmail: (email: string) => void
+  popularThreshold?: number
 }) {
   const allEmails = useMemo(() => {
     if (!Array.isArray(b.emailList)) return [] as Array<{ email: string; pro: boolean }>
@@ -1735,6 +1746,17 @@ function SwapBrandCard({
   const hasProEmail = allEmails.some((e) => e.pro)
   const tags = (b.tags || []).filter(Boolean).slice(0, 2)
   const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
+
+  // Engagement signals — mesma lógica das outras telas (BrandPreview / picker
+  // do CampaignNew). Reply rate só quando há ≥3 envios pra evitar ruído.
+  const convs = b.stats?.conversationCount || 0
+  const replies = b.stats?.replyCount || 0
+  const replyRate = convs >= 3 ? Math.round((replies / convs) * 100) : null
+  const isPopular = !!(
+    popularThreshold !== undefined
+    && Number.isFinite(popularThreshold)
+    && (b.stats?.score || 0) >= popularThreshold
+  )
 
   return (
     <div className={`rounded-2xl border-2 transition overflow-hidden ${
@@ -1764,7 +1786,13 @@ function SwapBrandCard({
         </div>
 
         <div className="flex-1 min-w-0 pr-4">
-          <div className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</span>
+            {/* Flame inline ao lado do nome — top 10% por engagement score. */}
+            {isPopular && (
+              <Flame size={11} className="text-pink-500 shrink-0" />
+            )}
+          </div>
           {tags.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-1">
               {tags.map((t) => (
@@ -1790,6 +1818,21 @@ function SwapBrandCard({
               <span className="text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white shrink-0">
                 PRO
               </span>
+            )}
+            {/* Reply rate inline — sinal mais útil pra decidir quem substituir. */}
+            {replyRate !== null && (
+              <>
+                <span className="text-[#cbd5e1]">·</span>
+                <span className={`inline-flex items-center gap-0.5 font-bold ${
+                  replyRate >= 30
+                    ? "text-emerald-600"
+                    : replyRate >= 10
+                      ? "text-amber-600"
+                      : "text-[#64748b]"
+                }`}>
+                  {replyRate}% reply
+                </span>
+              </>
             )}
             {inCampaign && (
               <span className="text-[9px] font-bold text-[#5e51a8] bg-[#f7f3ff] border border-[#e9e3ff] rounded px-1 py-0.5">
