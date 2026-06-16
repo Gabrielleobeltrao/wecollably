@@ -1,6 +1,6 @@
 import crypto from "crypto"
 import mongoose from "mongoose"
-import { Brand } from "../models/brand.js"
+import { Brand, computeBrandScore } from "../models/brand.js"
 import { User, hasFollowups } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
@@ -209,6 +209,22 @@ export async function startOutreach(input: StartOutreachInput) {
     followupTemplateIds: fuTemplateIds,
     nextFollowupAt:      firstFollowupAt,
   })
+
+  // Stats: incrementa conversationCount da brand e recalcula score.
+  // Fire-and-forget — falha aqui não deve quebrar o envio. Recalc do score
+  // é feito atomicamente via $inc + um update follow-up que recomputa.
+  Brand.findByIdAndUpdate(input.brandId, {
+    $inc: { "stats.conversationCount": 1 },
+    $set: { "stats.updatedAt": new Date() },
+  }, { new: true }).then((b) => {
+    if (!b) return
+    const newScore = computeBrandScore({
+      conversationCount: b.stats?.conversationCount,
+      replyCount:        b.stats?.replyCount,
+      openCount:         b.stats?.openCount,
+    })
+    return Brand.updateOne({ _id: b._id }, { $set: { "stats.score": newScore } })
+  }).catch((err) => console.error("[outreach] brand stats update failed:", err))
 
   const msg = await Message.create({
     conversationId: conv._id,

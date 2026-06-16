@@ -4,7 +4,7 @@ import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { EmailLog } from "../models/emailLog.js"
 import { User } from "../models/user.js"
-import { Brand } from "../models/brand.js"
+import { Brand, computeBrandScore } from "../models/brand.js"
 import { Campaign } from "../models/campaign.js"
 import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
 import { uploadAttachment } from "../services/attachmentStorage.js"
@@ -489,6 +489,11 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       await Message.updateOne({ _id: newMsg._id }, { $set: { attachments: inboundAttachments } })
     }
 
+    // `wasAlreadyReplied` decide se incrementamos brand.stats.replyCount
+    // (só conta a PRIMEIRA reply de cada conv pra evitar inflar score quando
+    // a brand manda várias mensagens no mesmo thread).
+    const wasAlreadyReplied = !!conv.repliedAt
+
     await Conversation.updateOne(
       { _id: conv._id },
       {
@@ -506,6 +511,22 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         $inc: { unreadCount: 1 },
       },
     )
+
+    // Stats: incrementa replyCount na brand SÓ na primeira reply dessa conv.
+    if (!wasAlreadyReplied && conv.brandId) {
+      Brand.findByIdAndUpdate(conv.brandId, {
+        $inc: { "stats.replyCount": 1 },
+        $set: { "stats.updatedAt": new Date() },
+      }, { new: true }).then((b) => {
+        if (!b) return
+        const newScore = computeBrandScore({
+          conversationCount: b.stats?.conversationCount,
+          replyCount:        b.stats?.replyCount,
+          openCount:         b.stats?.openCount,
+        })
+        return Brand.updateOne({ _id: b._id }, { $set: { "stats.score": newScore } })
+      }).catch((err) => console.error("[replyWebhook] brand stats update failed:", err))
+    }
 
     // ===== Campaign hook =====
     // Se a conversa veio de uma campanha, bump stats + marca queue item como

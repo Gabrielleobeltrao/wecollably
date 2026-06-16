@@ -3,6 +3,7 @@ import { EmailLog } from "../models/emailLog.js"
 import { Message } from "../models/message.js"
 import { Conversation } from "../models/conversation.js"
 import { Campaign } from "../models/campaign.js"
+import { Brand, computeBrandScore } from "../models/brand.js"
 
 const ONE_BY_ONE_GIF = Buffer.from(
   "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
@@ -47,7 +48,25 @@ export async function trackOpen(req: Request, res: Response) {
       // ambientes serverless. Em prod com long-running processo, ok.
       if (msg && (msg as any).conversationId && isFirstOpen) {
         const conv = await Conversation.findById((msg as any).conversationId)
-          .select("_id campaignId nextOnrFollowupAt onrSent").lean() as any
+          .select("_id brandId campaignId nextOnrFollowupAt onrSent").lean() as any
+
+        // Stats: incrementa openCount da brand na PRIMEIRA abertura de cada msg.
+        // Conta uma vez por message (não por re-open) → mais fiel a "engajamento".
+        if (conv?.brandId) {
+          Brand.findByIdAndUpdate(conv.brandId, {
+            $inc: { "stats.openCount": 1 },
+            $set: { "stats.updatedAt": now },
+          }, { new: true }).then((b) => {
+            if (!b) return
+            const newScore = computeBrandScore({
+              conversationCount: b.stats?.conversationCount,
+              replyCount:        b.stats?.replyCount,
+              openCount:         b.stats?.openCount,
+            })
+            return Brand.updateOne({ _id: b._id }, { $set: { "stats.score": newScore } })
+          }).catch((err) => console.error("[trackOpen] brand stats update failed:", err))
+        }
+
         if (conv && conv.campaignId) {
           // Bump stats.totalOpened (uma vez por mensagem)
           await Campaign.updateOne(

@@ -142,12 +142,16 @@ export async function listBrands(req: Request, res: Response) {
       }
     }
 
+    // Default sort: popularidade (stats.score desc). Score é pré-computado a
+    // partir de conversationCount, replyCount, openCount (ver computeBrandScore
+    // em models/brand.ts). Tie-breaker por createdAt desc pra brands sem
+    // engajamento ainda ficarem em ordem de "recém-adicionadas".
     const [rawData, total] = await Promise.all([
       Brand.find(filter)
         // imageData é um Buffer pesado (centenas de KB a MB) — exclui da listagem;
         // o frontend baixa via /brands/:id/image/file. imageMime fica como flag de presença.
         .select({ imageData: 0 })
-        .sort({ createdAt: -1 })
+        .sort({ "stats.score": -1, createdAt: -1 })
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum)
         .lean(),

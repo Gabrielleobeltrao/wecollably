@@ -17,6 +17,24 @@ export interface BrandEmail {
   lastDeliveredAt?: Date | null
 }
 
+export interface BrandStats {
+  // Total de conversations iniciadas com essa brand (proxy de "creators
+  // mandando email"). Incrementa em startOutreach quando uma conv nova
+  // é criada.
+  conversationCount: number
+  // Total de conversations com status "replied". Sinal mais forte de
+  // brand engajada. Incrementa no reply webhook quando muda pra replied.
+  replyCount: number
+  // Total de mensagens outbound com firstOpenAt set (engagement proxy).
+  // Incrementa no tracking pixel handler na PRIMEIRA abertura de cada msg.
+  openCount: number
+  // Score precomputado pra default-sort fixo em /brands. Fórmula:
+  //   conversationCount * 0.5 + replyCount * 2 + openCount * 0.3
+  // Reply pesa muito mais que send porque representa intenção real da brand.
+  score: number
+  updatedAt: Date
+}
+
 export interface BrandDocument extends Document {
   name: string
   nameLower: string
@@ -30,6 +48,21 @@ export interface BrandDocument extends Document {
   // NOVOS CAMPOS → imagem crua dentro do Mongo
   imageData?: Buffer
   imageMime?: string
+
+  // Stats pré-computadas pra ordenar a listagem por popularidade.
+  stats?: BrandStats
+}
+
+const SCORE_WEIGHT = { conversation: 0.5, reply: 2, open: 0.3 } as const
+
+/** Recalcula `stats.score` a partir dos 3 counts. Chamado sempre que um
+ *  count é incrementado pra manter o score consistente. */
+export function computeBrandScore(s: { conversationCount?: number; replyCount?: number; openCount?: number }): number {
+  return Math.round(
+    ((s.conversationCount || 0) * SCORE_WEIGHT.conversation
+     + (s.replyCount || 0) * SCORE_WEIGHT.reply
+     + (s.openCount || 0) * SCORE_WEIGHT.open) * 100
+  ) / 100
 }
 
 const emailSchema = new Schema<BrandEmail>({
@@ -57,6 +90,16 @@ const brandSchema = new Schema<BrandDocument>(
     // <- AQUI É O PULO DO GATO
     imageData: { type: Buffer },      // binário da imagem
     imageMime: { type: String },      // ex: "image/webp", "image/png"
+
+    // Stats pré-computadas — incrementadas em hooks (send / reply / open) e
+    // mantidas em sync com o resto via backfill periódico se precisar.
+    stats: {
+      conversationCount: { type: Number, default: 0 },
+      replyCount:        { type: Number, default: 0 },
+      openCount:         { type: Number, default: 0 },
+      score:             { type: Number, default: 0, index: true },
+      updatedAt:         { type: Date,   default: () => new Date() },
+    },
   },
   {
     timestamps: true,
