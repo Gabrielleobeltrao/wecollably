@@ -33,6 +33,7 @@ export default function Brands() {
   // --- loaded data ---
   const [rows, setRows] = useState<Brand[]>([])
   const [totalPages, setTotalPages] = useState(1)
+  const [popularThreshold, setPopularThreshold] = useState<number | undefined>(undefined)
   const [err, setErr] = useState<string | null>(null)
 
   // --- popup selection ---
@@ -102,6 +103,7 @@ export default function Brands() {
         if (!alive) return
         setRows(resp.data)
         setTotalPages(resp.totalPages)
+        setPopularThreshold(resp.popularThreshold)
       } catch (e: any) {
         if (alive) setErr(e.message || "Failed to load brands")
       }
@@ -189,6 +191,7 @@ export default function Brands() {
         onCloseContact={closeContact}
         onOpenContact={() => setContactOpen(true)}
         onDismissAll={closeAll}
+        popularThreshold={popularThreshold}
       />
 
       {/* MODAL de filtros */}
@@ -339,6 +342,7 @@ export default function Brands() {
                 brand={b}
                 onReadMore={() => handleReadMore(b)}
                 onContact={() => handleContact(b)}
+                popularThreshold={popularThreshold}
               />
             ))}
           </div>

@@ -1,14 +1,38 @@
 import { useState } from "react"
-import { Mail, ArrowUpRight } from "lucide-react"
+import { Mail, ArrowUpRight, Users, Crown, Inbox } from "lucide-react"
 import { toPublicUrl, type Brand as ApiBrand } from "../lib/api"
+import PopularBadge from "./PopularBadge"
 
 type Props = {
   brand: ApiBrand
   onReadMore: () => void
   onContact: () => void
+  // Threshold de score pra mostrar o badge "Popular" — vem do response do listBrands.
+  popularThreshold?: number
 }
 
-export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
+/**
+ * Reply rate calculado a partir de stats: replies / conversations × 100.
+ * Retorna null se não tem dados suficientes pra ser confiável (< 3 envios).
+ * 3 é arbitrário — abaixo disso uma reply única daria 100% e seria ruído.
+ */
+function getReplyRate(brand: ApiBrand): number | null {
+  const c = brand.stats?.conversationCount || 0
+  const r = brand.stats?.replyCount || 0
+  if (c < 3) return null
+  return Math.round((r / c) * 100)
+}
+
+function getContactCounts(brand: ApiBrand): { total: number; pro: number } {
+  if (!Array.isArray(brand.emailList)) return { total: 0, pro: 0 }
+  const list = brand.emailList
+  if (list.length === 0) return { total: 0, pro: 0 }
+  // emailList vem como string[] em legacy ou BrandEmail[] no schema atual
+  const proCount = list.filter((e: any) => typeof e === "object" && e?.pro === true).length
+  return { total: list.length, pro: proCount }
+}
+
+export default function BrandPreview({ brand, onReadMore, onContact, popularThreshold }: Props) {
   const [imgError, setImgError] = useState(false)
   const hasImage = !!brand.imageUrl && !imgError
   const tags = Array.isArray(brand.tags) ? brand.tags.filter(t => t && t.trim() !== "") : []
@@ -42,6 +66,14 @@ export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
         {/* Gradient bottom-to-top pra legibilidade do texto sobreposto */}
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
 
+        {/* Popular badge — top-left, sobreposto na imagem. Hover/click no
+           badge mostra popover explicando o critério (mesmo em todas as brands). */}
+        {isPopular(brand, popularThreshold) && (
+          <div className="absolute top-3 left-3 z-10">
+            <PopularBadge variant="overlay" />
+          </div>
+        )}
+
         {/* Arrow indicator no hover (top-right) */}
         <div className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/15 backdrop-blur-md flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
           <ArrowUpRight size={16} className="text-white" strokeWidth={2.5} />
@@ -65,7 +97,7 @@ export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
         </div>
       </div>
 
-      {/* FOOTER — descrição compacta + CTA */}
+      {/* FOOTER — descrição compacta + stats + CTA */}
       <div className="flex flex-col gap-3 p-4 shrink-0">
         <p
           className="text-xs text-[#64748b]"
@@ -73,6 +105,12 @@ export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
         >
           {brand.description}
         </p>
+
+        {/* Meta info: reply rate + contacts em texto inline (sem pílulas).
+           Popular badge migrou pra cima da imagem. Renderiza só se houver
+           pelo menos UMA stat útil. */}
+        <BrandStatsRow brand={brand} />
+
         <button
           onClick={(e) => { e.stopPropagation(); onContact() }}
           data-tour="brand-contact-btn"
@@ -83,6 +121,59 @@ export default function BrandPreview({ brand, onReadMore, onContact }: Props) {
           <span className="inline-block transition-transform duration-200 group-hover/cta:translate-x-1">→</span>
         </button>
       </div>
+    </div>
+  )
+}
+
+/** Helper: brand está no top 10% (score >= threshold). */
+function isPopular(brand: ApiBrand, threshold?: number): boolean {
+  if (threshold === undefined || !Number.isFinite(threshold)) return false
+  return (brand.stats?.score || 0) >= threshold
+}
+
+/**
+ * Meta info: reply rate + contacts em texto inline com ícones e separador
+ * de ponto. Sem pílulas/backgrounds — estilo de meta info típico de cards
+ * (tipo "5 min read · 2 days ago"). O Popular badge ficou na imagem.
+ *
+ * Se nada de útil pra mostrar, retorna null pra não comer espaço.
+ */
+function BrandStatsRow({ brand }: { brand: ApiBrand }) {
+  const replyRate = getReplyRate(brand)
+  const { total: contactCount, pro: proCount } = getContactCounts(brand)
+
+  if (replyRate === null && contactCount === 0) return null
+
+  const rateColor = replyRate === null
+    ? "text-[#98a2b3]"
+    : replyRate >= 30
+      ? "text-emerald-600"
+      : replyRate >= 10
+        ? "text-amber-600"
+        : "text-[#64748b]"
+
+  return (
+    <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1 text-[11px] font-semibold text-[#64748b]">
+      {replyRate !== null && (
+        <span className={`inline-flex items-center gap-1 ${rateColor}`}>
+          <Inbox size={11} /> {replyRate}% reply rate
+        </span>
+      )}
+      {replyRate !== null && contactCount > 0 && (
+        <span className="text-[#cbd5e1]">·</span>
+      )}
+      {contactCount > 0 && (
+        <span className="inline-flex items-center gap-1">
+          <Users size={11} /> {contactCount} contact{contactCount === 1 ? "" : "s"}
+          {proCount > 0 && (
+            <>
+              <span className="text-[#cbd5e1] ml-0.5">·</span>
+              <Crown size={10} className="text-amber-500" />
+              <span className="text-amber-700">{proCount} PRO</span>
+            </>
+          )}
+        </span>
+      )}
     </div>
   )
 }

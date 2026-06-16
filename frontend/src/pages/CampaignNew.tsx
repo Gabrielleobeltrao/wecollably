@@ -3,7 +3,7 @@ import { useNavigate, Link } from "react-router-dom"
 import {
   Megaphone, Mail, FileText, Repeat, Calendar, Sparkles, Settings, Play, Trash2,
   Search as SearchIcon, X, Check, AlertCircle, Filter as FilterIcon,
-  Building2, Info, Shield, Clock, ChevronDown, CornerDownRight,
+  Building2, Info, Shield, Clock, ChevronDown, CornerDownRight, Flame,
 } from "lucide-react"
 import Toast from "../components/Toast"
 import {
@@ -119,6 +119,7 @@ export default function CampaignNew() {
   // Total absoluto de brands disponíveis pro user (vem do API). brands.length
   // só reflete a página carregada — esse aqui é o número correto pra UI.
   const [brandsTotal, setBrandsTotal] = useState(0)
+  const [popularThreshold, setPopularThreshold] = useState<number | undefined>(undefined)
   const [brandSearch, setBrandSearch] = useState("")
   const debouncedBrandSearch = useDebounced(brandSearch, 300)
   // Filtros (modal/popover dentro do brand picker)
@@ -342,6 +343,7 @@ export default function CampaignNew() {
         setBrandsPage(1)
         setBrandsHasMore(r.page < r.totalPages)
         setBrandsTotal(r.total)  // total absoluto pro contador da UI
+        setPopularThreshold(r.popularThreshold)
       })
       .catch(() => alive && setToast({ type: "error", message: "Failed to load brands" }))
       .finally(() => alive && setBrandsLoading(false))
@@ -1062,6 +1064,7 @@ export default function CampaignNew() {
           onClose={() => { setEmailPopoverBrandId(null); setBrandModalOpen(false) }}
           totalInitials={totalInitials}
           maxSustainableEmails={maxSustainableEmails}
+          popularThreshold={popularThreshold}
         />
       )}
 
@@ -1867,7 +1870,7 @@ function BrandPickerModal({
   emailPopoverBrandId,
   onToggleBrand, onOpenEmailPicker, onClosePopover, onChangeBrandEmails,
   onClearAll, onClose,
-  totalInitials, maxSustainableEmails,
+  totalInitials, maxSustainableEmails, popularThreshold,
 }: {
   brands: Brand[]
   loading: boolean
@@ -1893,6 +1896,7 @@ function BrandPickerModal({
   onClose: () => void
   totalInitials: number
   maxSustainableEmails: number | null
+  popularThreshold?: number
 }) {
   const totalSelected = Object.keys(brandEmailSelections).length
   // Cap state pra UI: quantos emails ainda cabem antes de bater no cap
@@ -2123,6 +2127,7 @@ function BrandPickerModal({
                         onClosePopover={onClosePopover}
                         onChangeEmails={(emails) => onChangeBrandEmails(b._id, emails)}
                         blockedByCap={blockedByCap}
+                        popularThreshold={popularThreshold}
                       />
                     )
                   })}
@@ -2317,7 +2322,7 @@ function FilterPopover({
 function BrandPickCard({
   brand: b, selectedEmails, onToggle, onOpenEmailPicker,
   popoverOpen, onClosePopover, onChangeEmails,
-  blockedByCap,
+  blockedByCap, popularThreshold,
 }: {
   brand: Brand
   selectedEmails: string[] | null   // null = brand não selecionada
@@ -2327,6 +2332,7 @@ function BrandPickCard({
   onClosePopover: () => void
   onChangeEmails: (emails: string[]) => void
   blockedByCap?: boolean  // true = adicionar essa brand passaria do cap sustentável
+  popularThreshold?: number  // threshold do top 10% (vem do listBrands)
 }) {
   const selected = selectedEmails !== null
   const allEmails = useMemo(() => {
@@ -2338,6 +2344,17 @@ function BrandPickCard({
   const hasProEmail = allEmails.some((e) => e.pro)
   const tags = (b.tags || []).filter(Boolean).slice(0, 2)
   const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
+
+  // Stats: ajudam o user a decidir quais brands incluir na campanha.
+  // Reply rate só quando há ≥3 envios pra evitar ruído (1 reply em 1 envio = 100%).
+  const convs = b.stats?.conversationCount || 0
+  const replies = b.stats?.replyCount || 0
+  const replyRate = convs >= 3 ? Math.round((replies / convs) * 100) : null
+  const isPopular = !!(
+    popularThreshold !== undefined
+    && Number.isFinite(popularThreshold)
+    && (b.stats?.score || 0) >= popularThreshold
+  )
 
   const cardRef = useRef<HTMLDivElement>(null)
 
@@ -2375,7 +2392,14 @@ function BrandPickCard({
         </div>
 
         <div className="flex-1 min-w-0 pr-4">
-          <div className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</span>
+            {/* Flame inline ao lado do nome — indica que essa brand tá no top 10%
+               de engajamento. Sutil pra não roubar atenção dos controles. */}
+            {isPopular && (
+              <Flame size={11} className="text-pink-500 shrink-0" />
+            )}
+          </div>
 
           {tags.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-1">
@@ -2393,7 +2417,7 @@ function BrandPickCard({
           )}
 
           <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
               <Mail size={10} className="text-[#98a2b3] shrink-0" />
               <span className={`tabular-nums font-semibold truncate ${
                 selected ? "text-[#5e51a8]" : "text-[#64748b]"
@@ -2405,6 +2429,22 @@ function BrandPickCard({
                 <span className="text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white shrink-0">
                   PRO
                 </span>
+              )}
+              {/* Reply rate inline — sinal mais útil pra decidir quais brands incluir
+                 numa campanha. Cor verde > 30%, amarelo 10-30%, cinza < 10%. */}
+              {replyRate !== null && (
+                <>
+                  <span className="text-[#cbd5e1]">·</span>
+                  <span className={`inline-flex items-center gap-0.5 font-bold ${
+                    replyRate >= 30
+                      ? "text-emerald-600"
+                      : replyRate >= 10
+                        ? "text-amber-600"
+                        : "text-[#64748b]"
+                  }`}>
+                    {replyRate}% reply
+                  </span>
+                </>
               )}
             </div>
             {totalEmails > 0 && (

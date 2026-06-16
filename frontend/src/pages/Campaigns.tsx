@@ -712,6 +712,24 @@ function CampaignBrandsList({ campaign: c, onCampaignChange }: { campaign: Campa
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-semibold text-[#2f2b54] truncate">{name}</div>
                   </div>
+                  {/* Reply rate inline — útil pra ver saúde de cada brand
+                     dentro da campanha. Só renderiza com ≥3 envios pra evitar
+                     o caso 1/1 = 100%. */}
+                  {(() => {
+                    const convs = brand?.stats?.conversationCount || 0
+                    const replies = brand?.stats?.replyCount || 0
+                    if (convs < 3) return null
+                    const rate = Math.round((replies / convs) * 100)
+                    return (
+                      <span className={`text-[10px] font-bold tabular-nums shrink-0 ${
+                        rate >= 30 ? "text-emerald-600"
+                          : rate >= 10 ? "text-amber-600"
+                          : "text-[#64748b]"
+                      }`}>
+                        {rate}% reply
+                      </span>
+                    )
+                  })()}
                   <div className="text-[10px] font-bold text-[#64748b] tabular-nums shrink-0 inline-flex items-center gap-1">
                     <Mail size={10} className="text-[#98a2b3]" />
                     {emails.length}

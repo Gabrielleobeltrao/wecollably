@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, CornerDownRight } from "lucide-react"
+import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, CornerDownRight, Users, Crown, Inbox } from "lucide-react"
+import PopularBadge from "./PopularBadge"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 import { sendBrandEmails, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, type ManualCooldownStatus, type PlanName } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
@@ -31,6 +32,14 @@ export type Brand = {
   tags: string[]
   emailList: BrandEmail[] | string[] // tolera legado
   imageUrl?: string
+  // Stats pré-computadas — opcional pq nem todo caller passa (criar/edit forms).
+  stats?: {
+    conversationCount: number
+    replyCount: number
+    openCount: number
+    score: number
+    updatedAt?: string
+  }
 }
 
 type Props = {
@@ -41,6 +50,9 @@ type Props = {
   onCloseContact: () => void
   onOpenContact: () => void
   onDismissAll: () => void
+  // Threshold dinâmico de "Popular" — vem do listBrands. Brand com
+  // stats.score >= esse valor ganha o badge.
+  popularThreshold?: number
 }
 
 export default function BrandPopup({
@@ -51,6 +63,7 @@ export default function BrandPopup({
   onCloseContact,
   onOpenContact,
   onDismissAll,
+  popularThreshold,
 }: Props) {
   // se não há brand ou nenhum painel aberto, não renderiza
   if (!brand || (!detailsOpen && !contactOpen)) return null
@@ -483,9 +496,12 @@ export default function BrandPopup({
               </div>
             </div>
 
-            {/* DESCRIPTION scrollable */}
-            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 text-sm text-[#475569] leading-relaxed whitespace-pre-wrap">
-              {brand.description}
+            {/* DESCRIPTION scrollable — stats row no topo + texto da brand */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 flex flex-col gap-4">
+              <BrandDetailsStats brand={brand} popularThreshold={popularThreshold} />
+              <p className="text-sm text-[#475569] leading-relaxed whitespace-pre-wrap">
+                {brand.description}
+              </p>
             </div>
 
             {/* CTA sticky bottom */}
@@ -870,6 +886,105 @@ function fmtSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
+
+/**
+ * Stats no popup de detalhes da brand. Mais espaço que no card → mostramos
+ * tile completo com label + valor (não só os badges curtos).
+ */
+function BrandDetailsStats({
+  brand, popularThreshold,
+}: {
+  brand: Brand
+  popularThreshold?: number
+}) {
+  const convs = brand.stats?.conversationCount || 0
+  const replies = brand.stats?.replyCount || 0
+  const replyRate = convs >= 3 ? Math.round((replies / convs) * 100) : null
+
+  const emails = Array.isArray(brand.emailList) ? brand.emailList : []
+  const contactCount = emails.length
+  const proCount = emails.filter((e: any) => typeof e === "object" && e?.pro === true).length
+
+  const isPopular = !!(
+    popularThreshold !== undefined
+    && Number.isFinite(popularThreshold)
+    && (brand.stats?.score || 0) >= popularThreshold
+  )
+
+  // Se não tem nada útil pra mostrar, esconde o bloco inteiro (brand nova
+  // sem atividade nenhuma + sem contatos).
+  if (!isPopular && replyRate === null && contactCount === 0) return null
+
+  const rateColor = replyRate === null
+    ? "text-[#98a2b3]"
+    : replyRate >= 30
+      ? "text-emerald-600"
+      : replyRate >= 10
+        ? "text-amber-600"
+        : "text-[#64748b]"
+
+  return (
+    <div className="flex flex-col gap-3">
+      {isPopular && (
+        <div className="self-start">
+          <PopularBadge variant="inline" />
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-2.5">
+        {replyRate !== null && (
+          <StatTile
+            icon={<Inbox size={12} />}
+            label="Reply rate"
+            value={`${replyRate}%`}
+            valueClass={rateColor}
+          />
+        )}
+        {contactCount > 0 && (
+          <StatTile
+            icon={<Users size={12} />}
+            label="Contacts"
+            value={String(contactCount)}
+            // PRO indicator inline com o número, separado por barra vertical
+            // (1px × 20px) que cresce só no flex sibling sem afetar layout.
+            valueSuffix={proCount > 0 ? (
+              <span className="inline-flex items-center gap-2 text-xs font-bold text-amber-700">
+                <span className="w-px h-5 bg-[#e6e8ec]" aria-hidden />
+                <Crown size={12} className="text-amber-500" /> {proCount} PRO
+              </span>
+            ) : null}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function StatTile({
+  icon, label, value, valueClass, valueSuffix,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  valueClass?: string
+  // Renderiza inline ao lado do value (ex: badge PRO ao lado do count).
+  // Mais informativo que `hint` abaixo e gasta menos altura no tile.
+  valueSuffix?: React.ReactNode
+}) {
+  return (
+    <div className="rounded-xl border border-[#e6e8ec] bg-white px-3 py-2.5 flex flex-col gap-0.5">
+      <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">
+        {icon} {label}
+      </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className={`text-xl font-bold tabular-nums ${valueClass || "text-[#2f2b54]"}`}>
+          {value}
+        </div>
+        {valueSuffix}
+      </div>
+    </div>
+  )
+}
+
 
 // Single-pick dropdown pra Opened but no reply. Mesma estética do FuSlotRow
 // mas sem index/remove — uma template só. Badge "OPEN" rosa.

@@ -994,6 +994,15 @@ export type Brand = {
   imageUrl?: string
   createdAt?: string
   updatedAt?: string
+  // Stats pré-computadas pra ranking + badges no card/popup.
+  // score derivado de conv*0.5 + reply*2 + open*0.3.
+  stats?: {
+    conversationCount: number
+    replyCount: number
+    openCount: number
+    score: number
+    updatedAt?: string
+  }
 }
 
 export type ListBrandsParams = {
@@ -1014,6 +1023,9 @@ export type ListBrandsResponse = {
   limit: number
   total: number
   totalPages: number
+  // Score threshold pro badge "Popular" (top 10% dinâmico).
+  // Brand com stats.score >= esse valor ganha o badge.
+  popularThreshold?: number
 }
 
 function qs(params: Record<string, any>) {

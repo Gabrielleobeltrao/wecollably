@@ -61,7 +61,7 @@ wecollably/
 │       ├── middleware/requireAuth.ts
 │       ├── models/                    # Mongoose schemas
 │       │   ├── user.ts                # Creator profile + plan + planExpiresAt + planGrantedAt + stripe subdoc + socialAccounts + addresses[] + emailUsage + aiCreditsUsage + followupUsage
-│       │   ├── brand.ts               # Brand + emailList[] (email + bounce tracking + lastDeliveredAt + pro flag)
+│       │   ├── brand.ts               # Brand + emailList[] (email + bounce tracking + lastDeliveredAt + pro flag) + stats subdoc (conversationCount + replyCount + openCount + score) for popularity ranking
 │       │   ├── campaign.ts            # Outreach campaign (1 per user) + queue + append-only events + cycle counter
 │       │   ├── conversation.ts        # Thread per (user × brand × email) + hasAttachments + campaignId + follow-up state
 │       │   ├── message.ts             # In/out message + isFollowup + followupIndex + tracking pixel + attachments[]
@@ -136,7 +136,7 @@ wecollably/
 ## Features
 
 ### Creator side
-- **Curated brand directory** with tag filtering, per-brand multiple contacts, an Email-validity badge per contact (verified / unknown / bounced — driven by Resend webhook), and a "PRO contacts" tier gated behind Pro+.
+- **Curated brand directory** with tag filtering, per-brand multiple contacts, an Email-validity badge per contact (verified / unknown / bounced — driven by Resend webhook), and a "PRO contacts" tier gated behind Pro+. Brands are **globally ranked by engagement** — a `stats.score = conversations × 0.5 + replies × 2 + opens × 0.3` is precomputed on each send / reply / open (hooks in `outreach.ts`, `replyWebhook`, `tracking.controller`). Top 10% gets a **🔥 Popular** badge (overlaid top-left of the card; hover/tap reveals the criteria). Each card shows reply rate (colored) + contact count + PRO breakdown; the details popup shows the same in larger tiles.
 - **Per-creator email identity** — every account gets `<username>@wecollably.com` as the sender for outreach; brand replies are routed back to the platform via a reply token VERP address.
 - **Templates** — reusable email drafts with Tiptap rich editor, attachments, and an "✨ Insert variable" picker that lists every available placeholder grouped by category (brand contact, creator profile, addresses, Instagram, TikTok, YouTube), automatically locking groups whose data hasn't been provided yet. Three template types:
   - **initial** — first contact, subject required
@@ -322,6 +322,8 @@ npx tsx scripts/setDemoPlan.ts max              # bump demo account to a tier
 npx tsx scripts/seedEmailVarietyData.ts --apply # randomize email validity states across brand contacts
 npx tsx scripts/seedCampaignDemo.ts --apply     # spin up a sample campaign
 npx tsx scripts/seedBounceData.ts --apply       # ensure some brands have bounced emails
+npx tsx scripts/backfillBrandStats.ts           # recompute Brand.stats (popularity ranking) from current convs/messages — idempotent
+npx tsx scripts/resetDemoTour.ts                # clear demo's product-tour flags so onboarding tours fire again
 ```
 
 ---
@@ -446,6 +448,7 @@ Whenever shipping a release that touches plans or pricing:
 1. **Plan rename** — run `MONGO_URI="<prod>" npx tsx backend/scripts/migrateRenamePlans.ts --apply` after the deploy is live (already applied; safe to re-run, idempotent).
 2. **Stripe price env vars** — rename `STRIPE_PRICE_STARTER/PRO/PRO_PLUS` → `STRIPE_PRICE_PRO/PLUS/MAX` in Render (legacy fallback exists, so this is non-blocking).
 3. **Resend webhook secret** — make sure `RESEND_WEBHOOK_SECRET` matches the secret configured at the Resend dashboard for `/webhooks/resend-events`.
+4. **Brand stats backfill** — first deploy of the popularity-ranking feature: run `MONGO_URI="<prod>" npx tsx backend/scripts/backfillBrandStats.ts` after the deploy is live to compute `Brand.stats` for every brand from the existing conversations/messages. Without this, all brands start at `score: 0` and the directory order is pseudo-random until natural traffic fills the stats. Idempotent, safe to re-run.
 
 ---
 
@@ -478,6 +481,7 @@ Whenever shipping a release that touches plans or pricing:
 - [x] Inbox UX overhaul — email-client view (no chat bubbles), 3-line list rows
 - [x] Real attachments end-to-end (GridFS storage + download)
 - [x] Admin grant of temp paid plans (acts like a subscription, expires automatically)
+- [x] Brand directory ranked by engagement (precomputed `stats.score` updated on send / reply / open) + Popular badge with explainer popover + reply rate + contact-count signals on the card and details popup
 - [ ] Instagram OAuth — code complete, awaiting Meta App Review
 - [x] Consolidate inbound on Resend (autodetected — Postmark still works as fallback)
 - [ ] Cross-platform aggregated metrics (overall ER, total reach, creator tier)

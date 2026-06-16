@@ -163,12 +163,31 @@ export async function listBrands(req: Request, res: Response) {
     const includeBounced = String(req.query.includeBounced || "") === "true"
     const data = rawData.map((d) => serializeBrand(d, { includeBounced }))
 
+    // popularThreshold: score do brand no 90º percentil entre os ativos
+    // (stats.score > 0). Brand com score >= esse threshold ganha badge "Popular".
+    // Dinâmico — adapta conforme o ecossistema cresce. Custo: 2 queries
+    // indexadas que rodam em paralelo com o list principal (skips por _id).
+    const activeCount = await Brand.countDocuments({ "stats.score": { $gt: 0 } })
+    let popularThreshold = Infinity
+    if (activeCount > 0) {
+      // Top 10% — skipa 10% e pega o próximo (= 90th percentile descending)
+      const skipPos = Math.floor(activeCount * 0.1)
+      const top = await Brand.find({ "stats.score": { $gt: 0 } })
+        .sort({ "stats.score": -1 })
+        .skip(skipPos)
+        .limit(1)
+        .select({ "stats.score": 1 })
+        .lean()
+      popularThreshold = (top[0] as any)?.stats?.score ?? Infinity
+    }
+
     return res.json({
       data,
       page: pageNum,
       limit: limitNum,
       total,
       totalPages: Math.ceil(total / limitNum) || 1,
+      popularThreshold,
     })
   } catch {
     return res.status(500).json({ error: "Failed to list brands" })
