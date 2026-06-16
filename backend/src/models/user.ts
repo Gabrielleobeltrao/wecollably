@@ -219,13 +219,6 @@ const userSchema = new Schema({
   // ou pula). Strict:false porque queremos permitir novas keys no futuro sem
   // migração de schema.
   toursCompleted: { type: Schema.Types.Mixed, default: () => ({}) },
-  // Marketing emails — opt-out por user. Quando true, broadcasts/triggers
-  // skipam esse user (transacionais como verify/reset continuam funcionando).
-  // unsubscribeToken é random 32-char usado na URL /unsub?token=... pra
-  // identificar o user sem precisar de login. Gerado lazily na primeira
-  // vez que recebem um marketing email.
-  marketingEmailsOptOut: { type: Boolean, default: false },
-  unsubscribeToken:      { type: String, default: null, sparse: true, index: true, unique: true },
   // Username único — vira local-part do email <username>@wecollably.com.
   // Opcional no schema pra permitir backfill incremental (legacy users ainda não têm).
   // Quando preenchido, deve ser único e seguir regex (validado em lib/username.ts).
