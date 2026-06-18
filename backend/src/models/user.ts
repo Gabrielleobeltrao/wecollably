@@ -63,6 +63,20 @@ export function hasProContacts(plan: string | null | undefined): boolean {
   return PLAN_FEATURES[p]?.proContacts ?? false
 }
 
+// ===== Ordem de tier — usada pra detectar "upgrade" =====
+// free < pro < plus < max. Subir → mostra popup de welcome do novo tier.
+export const PLAN_TIER_ORDER: Record<PlanName, number> = {
+  free: 0, pro: 1, plus: 2, max: 3,
+}
+
+/** True se a transição é um upgrade (sobe de tier). Downgrade/same não conta.
+ *  Usado pelo admin update e Stripe webhook pra setar pendingPlanWelcome. */
+export function isPlanUpgrade(from: string | null | undefined, to: string | null | undefined): boolean {
+  const f = PLAN_TIER_ORDER[(from || "free") as PlanName] ?? 0
+  const t = PLAN_TIER_ORDER[(to   || "free") as PlanName] ?? 0
+  return t > f
+}
+
 // ===== Templates do envio inicial =====
 const TemplateAttachmentSchema = new Schema(
   {
@@ -231,6 +245,15 @@ const userSchema = new Schema({
   // flag ainda é null. Usado pelo trigger `first_reply_received` pra mandar
   // email de parabéns / momento mágico depois do primeiro sucesso.
   firstReplyAt: { type: Date, default: null, index: true },
+  // Popup de welcome do novo plano. Seta quando o user sobe de tier
+  // (admin ou Stripe). Frontend lê isso no boot, mostra o popup, e chama
+  // /user/plan-welcome/dismiss pra limpar. Null = sem popup pendente.
+  pendingPlanWelcome: {
+    fromPlan:    { type: String, default: null },
+    toPlan:      { type: String, default: null },
+    triggeredAt: { type: Date,   default: null },
+    source:      { type: String, enum: ["admin", "stripe", null], default: null },
+  },
   // IANA timezone do user (ex: "America/Sao_Paulo", "America/New_York").
   // Capturado no frontend via Intl.DateTimeFormat()…timeZone e enviado pro
   // PATCH /user/timezone. Usado pelos marketing dispatchers em modo
@@ -433,6 +456,12 @@ userSchema.set("toJSON", {
     ret.billing = {
       status: ret.stripe?.status ?? null,
       periodEnd: ret.stripe?.currentPeriodEnd ?? null,
+    }
+
+    // pendingPlanWelcome: normaliza pra null quando não tem evento ativo —
+    // simplifica a checagem do front (`if (user.pendingPlanWelcome) {…}`).
+    if (!ret.pendingPlanWelcome?.toPlan) {
+      ret.pendingPlanWelcome = null
     }
     // opcional: esconder identificadores Stripe do front
     if (ret.stripe) {

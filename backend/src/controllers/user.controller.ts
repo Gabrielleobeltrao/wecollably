@@ -264,6 +264,25 @@ export async function updateTimezone(req: Request, res: Response) {
   return res.json({ ok: true })
 }
 
+/** POST /user/plan-welcome/dismiss — fecha o popup pra esse user.
+ *  Limpa o pendingPlanWelcome (zera os 4 subfields) pra não voltar a abrir. */
+export async function dismissPlanWelcome(req: Request, res: Response) {
+  const authUser = (req as any).user
+  if (!authUser?._id) return res.status(401).json({ error: "unauthorized" })
+  await User.updateOne(
+    { _id: authUser._id },
+    {
+      $set: {
+        "pendingPlanWelcome.fromPlan":    null,
+        "pendingPlanWelcome.toPlan":      null,
+        "pendingPlanWelcome.triggeredAt": null,
+        "pendingPlanWelcome.source":      null,
+      },
+    },
+  )
+  return res.json({ ok: true })
+}
+
 export async function checkUsernameAvailability(req: Request, res: Response) {
   const authUser = (req as any).user
   const raw = typeof req.query.username === "string" ? req.query.username : ""

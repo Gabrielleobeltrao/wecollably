@@ -2,7 +2,7 @@ import { Request, Response } from "express"
 import Stripe from "stripe"
 import { stripe } from "../lib/stripe.js"
 import { invalidateStripeRevenueCache } from "../services/stripeRevenue.js"
-import { User } from "../models/user.js"
+import { User, isPlanUpgrade } from "../models/user.js"
 
 function successUrl() {
   return `${process.env.FRONT_BASE_URL}/HomeCreator?fromCheckout=1`
@@ -113,6 +113,18 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
     setOnce["stripe.firstActiveAt"] = new Date()
   }
 
+  // Upgrade pra mostrar welcome popup. Compara plano ANTES do update com o
+  // effectivePlan que vai persistir. Só dispara em upgrade (free→pro/plus/max
+  // ou pro→plus, etc) — não em downgrade ou ativações pra mesmo tier.
+  const prevPlan = (user as any).plan as string
+  const planWelcomeSet: Record<string, unknown> = {}
+  if (isPlanUpgrade(prevPlan, effectivePlan)) {
+    planWelcomeSet["pendingPlanWelcome.fromPlan"]    = prevPlan
+    planWelcomeSet["pendingPlanWelcome.toPlan"]      = effectivePlan
+    planWelcomeSet["pendingPlanWelcome.triggeredAt"] = new Date()
+    planWelcomeSet["pendingPlanWelcome.source"]      = "stripe"
+  }
+
   await User.updateOne(
     { _id: user._id },
     {
@@ -127,6 +139,7 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
         "stripe.trialEnd": trialEnd,
         "stripe.customerId": customerId,
         ...setOnce,
+        ...planWelcomeSet,
       },
     }
   )

@@ -1,7 +1,7 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
 import dayjs from "dayjs"
-import { User } from "../models/user.js"
+import { User, isPlanUpgrade } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
@@ -81,6 +81,8 @@ export async function getOverview(req: Request, res: Response) {
       newUsersLastMonth,
       usersByRole,
       usersByPlan,
+      usersByPlanAndKind,
+      giftsExpiringSoonCount,
       verifiedUsers,
       // Brand
       totalBrands,
@@ -146,6 +148,46 @@ export async function getOverview(req: Request, res: Response) {
       User.countDocuments({ createdAt: { $gte: lastMonthStart, $lt: monthStart } }),
       User.aggregate([{ $group: { _id: "$role", count: { $sum: 1 } } }]),
       User.aggregate([{ $group: { _id: "$plan", count: { $sum: 1 } } }]),
+      // Quebra os users em buckets `paid` (Stripe ativo/trialing — receita
+      // real) vs `gifted` (grant manual do admin, planGrantedAt setado, sem
+      // sub Stripe ativa) vs `free`. Isso é o que separa MRR real de
+      // presentes que não geram receita.
+      //
+      // "paid" exige stripe.status ativo/trialing E subscriptionId != null —
+      // só ter "active" sem sub ID é estado órfão (scripts antigos / seeds /
+      // webhook quebrado). Sem o ID, não tem sub real no Stripe.
+      User.aggregate([
+        {
+          $project: {
+            plan: 1,
+            kind: {
+              $cond: [
+                { $and: [
+                  { $in: ["$stripe.status", ["active", "trialing"]] },
+                  { $ne: ["$stripe.subscriptionId", null] },
+                ] },
+                "paid",
+                {
+                  $cond: [
+                    { $and: [
+                      { $ne: ["$planGrantedAt", null] },
+                      { $in: ["$plan", ["pro", "plus", "max"]] },
+                    ] },
+                    "gifted",
+                    "free",
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        { $group: { _id: { plan: "$plan", kind: "$kind" }, count: { $sum: 1 } } },
+      ]),
+      // Grants expirando nos próximos 7 dias — admin pode renovar antes
+      // do scheduler reverter pra free.
+      User.countDocuments({
+        planExpiresAt: { $gte: now, $lte: dayjs(now).add(7, "day").toDate() },
+      }),
       User.countDocuments({ emailVerified: true }),
       Brand.countDocuments(),
       Brand.countDocuments({ createdAt: { $gte: monthStart } }),
@@ -233,14 +275,17 @@ export async function getOverview(req: Request, res: Response) {
         { $match: { direction: "inbound", createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
         { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
       ]),
-      // Subscriptions por { plan, status } — usado pra byStatus, byPlan e mrrByPlan
+      // Subscriptions por { plan, status } — usado pra byStatus, byPlan e mrrByPlan.
+      // Exige subscriptionId pra ignorar docs órfãos (status sem sub real).
       User.aggregate([
-        { $match: { "stripe.status": { $ne: null } } },
+        { $match: { "stripe.status": { $ne: null }, "stripe.subscriptionId": { $ne: null } } },
         { $group: { _id: { plan: "$plan", status: "$stripe.status" }, count: { $sum: 1 } } },
       ]),
-      // New paid upgrades in selected range — usa stripe.firstActiveAt (setado no webhook na 1ª ativação)
+      // New paid upgrades in selected range — usa stripe.firstActiveAt (setado no webhook na 1ª ativação).
+      // Exige subscriptionId pra ignorar docs órfãos com firstActiveAt fake.
       User.countDocuments({
         "stripe.firstActiveAt": { $gte: rangeStart, $lte: rangeEnd },
+        "stripe.subscriptionId": { $ne: null },
       }),
       // Subs ending in next 7 days — qualquer plano pago
       User.countDocuments({
@@ -415,6 +460,19 @@ export async function getOverview(req: Request, res: Response) {
       const k = String(p._id || "free")
       planMap[k] = (planMap[k] || 0) + p.count
     }
+    // Quebra os users de plano pago em "paying" (Stripe real) vs "gifted"
+    // (grant manual do admin). Soma → users.byPlan total.
+    const byPlanPaid:   Record<"pro" | "plus" | "max", number> = { pro: 0, plus: 0, max: 0 }
+    const byPlanGifted: Record<"pro" | "plus" | "max", number> = { pro: 0, plus: 0, max: 0 }
+    for (const r of usersByPlanAndKind as any[]) {
+      const plan = String(r?._id?.plan || "free") as "pro" | "plus" | "max" | "free"
+      const kind = String(r?._id?.kind || "free")
+      if (plan === "free") continue
+      if (kind === "paid")   byPlanPaid[plan]   = (byPlanPaid[plan]   || 0) + r.count
+      if (kind === "gifted") byPlanGifted[plan] = (byPlanGifted[plan] || 0) + r.count
+    }
+    const totalPaying = byPlanPaid.pro + byPlanPaid.plus + byPlanPaid.max
+    const totalGifted = byPlanGifted.pro + byPlanGifted.plus + byPlanGifted.max
     const convStatusMap: Record<string, number> = { open: 0, replied: 0, archived: 0, closed: 0 }
     for (const c of conversationsByStatus as any[]) {
       const k = String(c._id || "open")
@@ -550,7 +608,12 @@ export async function getOverview(req: Request, res: Response) {
         newThisMonth: newUsersThisMonth,
         newLastMonth: newUsersLastMonth,
         byRole: roleMap,
-        byPlan: planMap,
+        byPlan: planMap,             // totais (paying + gifted juntos) — backward compat
+        byPlanPaid,                  // só Stripe ativo/trialing — receita real
+        byPlanGifted,                // grants do admin (sem Stripe ou Stripe inativo)
+        totalPaying,                 // soma dos buckets paid
+        totalGifted,                 // soma dos buckets gifted
+        giftsExpiringSoon: giftsExpiringSoonCount, // próximos 7 dias
       },
       brands: {
         total: totalBrands,
@@ -802,11 +865,19 @@ export async function listAllUsers(req: Request, res: Response) {
       filter.$or = [{ email: rx }, { name: rx }, { firstName: rx }, { lastName: rx }]
     }
     if (role) filter.role = role
-    if (plan) filter.plan = plan
+    // "plan" pode ser um plano (free|pro|plus|max) OU "gifted" — esse último
+    // não é um valor de plan, mas um filtro sintético: user tem grant ativo
+    // do admin (planGrantedAt setado E plan != free).
+    if (plan === "gifted") {
+      filter.planGrantedAt = { $ne: null }
+      filter.plan          = { $in: ["pro", "plus", "max"] }
+    } else if (plan) {
+      filter.plan = plan
+    }
 
     const [rows, total] = await Promise.all([
       User.find(filter)
-        .select({ email: 1, name: 1, firstName: 1, lastName: 1, role: 1, plan: 1, planExpiresAt: 1, emailVerified: 1, createdAt: 1, totalEmailsSent: 1 })
+        .select({ email: 1, name: 1, firstName: 1, lastName: 1, role: 1, plan: 1, planExpiresAt: 1, planGrantedAt: 1, emailVerified: 1, createdAt: 1, totalEmailsSent: 1 })
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -824,6 +895,10 @@ export async function listAllUsers(req: Request, res: Response) {
         role:          u.role || "Creator",
         plan:          u.plan || "free",
         planExpiresAt: u.planExpiresAt || null,
+        planGrantedAt: u.planGrantedAt || null,
+        // Flag derivada — true se o plano atual veio de um grant do admin
+        // (não Stripe). Frontend usa pra mostrar ícone de presente.
+        isGifted:      !!u.planGrantedAt && ["pro", "plus", "max"].includes(u.plan),
         emailVerified: !!u.emailVerified,
         totalEmailsSent: u.totalEmailsSent || 0,
         createdAt:     u.createdAt,
@@ -1220,11 +1295,38 @@ export async function updateUserByAdmin(req: Request, res: Response) {
       return res.status(400).json({ error: "no_fields_to_update" })
     }
 
+    // Se admin está mudando o plano, lê o anterior PRA detectar upgrade
+    // depois do update. Faz uma query única extra — barato e simples.
+    let prevPlan: string | null = null
+    if ($set.plan) {
+      const prev: any = await User.findById(oid).select("plan").lean()
+      prevPlan = prev?.plan ?? null
+    }
+
     const update: Record<string, any> = {}
     if (Object.keys($set).length   > 0) update.$set   = $set
     if (Object.keys($unset).length > 0) update.$unset = $unset
     const doc = await User.findByIdAndUpdate(oid, update, { new: true, runValidators: true })
     if (!doc) return res.status(404).json({ error: "user_not_found" })
+
+    // Pós-update: se foi upgrade real, seta o pendingPlanWelcome.
+    // Update separado pra não interferir com o update principal (válido sempre).
+    if ($set.plan && prevPlan && isPlanUpgrade(prevPlan, $set.plan)) {
+      await User.updateOne(
+        { _id: oid },
+        {
+          $set: {
+            "pendingPlanWelcome.fromPlan":    prevPlan,
+            "pendingPlanWelcome.toPlan":      $set.plan,
+            "pendingPlanWelcome.triggeredAt": new Date(),
+            "pendingPlanWelcome.source":      "admin",
+          },
+        },
+      )
+      // Re-fetch pra response refletir o estado novo
+      const fresh = await User.findById(oid)
+      if (fresh) return res.json({ user: fresh.toJSON() })
+    }
 
     return res.json({ ok: true, user: (doc as any).toJSON ? (doc as any).toJSON() : doc })
   } catch (err: any) {
