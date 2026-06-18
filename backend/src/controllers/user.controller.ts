@@ -248,6 +248,22 @@ export async function resetTour(req: Request, res: Response) {
   return res.json({ ok: true })
 }
 
+/** PATCH /user/timezone — endpoint dedicado pro auto-detect na boot do app.
+ *  Body: { timezone: "IANA/Name" } (valida com Intl.DateTimeFormat).
+ *  Idempotente — só atualiza se mudou. */
+export async function updateTimezone(req: Request, res: Response) {
+  const authUser = (req as any).user
+  if (!authUser?._id) return res.status(401).json({ error: "unauthorized" })
+  const tz = String(req.body?.timezone || "").trim()
+  if (!tz) return res.status(400).json({ error: "missing_timezone" })
+  // Valida via Intl — joga erro se a TZ não existir. Garante que não vai
+  // virar lixo no banco mesmo se o front mandar bobagem.
+  try { new Intl.DateTimeFormat("en", { timeZone: tz }).format(new Date()) }
+  catch { return res.status(400).json({ error: "invalid_timezone" }) }
+  await User.updateOne({ _id: authUser._id }, { $set: { timezone: tz } })
+  return res.json({ ok: true })
+}
+
 export async function checkUsernameAvailability(req: Request, res: Response) {
   const authUser = (req as any).user
   const raw = typeof req.query.username === "string" ? req.query.username : ""

@@ -17,7 +17,8 @@ import inboxRoutes from "./routes/inbox.routes.js"
 import adminRoutes from "./routes/admin.routes.js"
 import socialRoutes from "./routes/social.routes.js"
 import campaignRoutes from "./routes/campaign.routes.js"
-import { trackOpen } from "./controllers/tracking.controller.js"
+import marketingRoutes from "./routes/marketing.routes.js"
+import { trackOpen, trackClick } from "./controllers/tracking.controller.js"
 
 const app = express()
 app.set("trust proxy", 1)
@@ -29,6 +30,8 @@ app.get("/health", (_req: Request, res: Response) => res.status(200).send("ok"))
 // Open-tracking pixel — público, sem auth, retorna gif transparente 1x1.
 // Roteado ANTES dos middlewares de auth/json pra ser o mais leve possível.
 app.get("/t/open.gif", trackOpen)
+// Click-tracking — público, 302 pro destino real (param ?u=base64url(target)).
+app.get("/t/click", trackClick)
 
 // ==== CORS ====
 const FRONT_ORIGINS = (process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
@@ -81,6 +84,7 @@ app.use(inboxRoutes)
 app.use(adminRoutes)
 app.use(socialRoutes)
 app.use(campaignRoutes)
+app.use(marketingRoutes)
 
 // 404
 app.use((_req: Request, res: Response) => res.status(404).json({ error: "Not found" }))

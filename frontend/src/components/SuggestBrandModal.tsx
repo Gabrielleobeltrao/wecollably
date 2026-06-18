@@ -56,7 +56,7 @@ export default function SuggestBrandModal({ open, onClose }: Props) {
         onClick={onClose}
       >
         <div
-          className="w-full max-w-lg max-h-[calc(100svh-1rem)] sm:max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-xl overflow-hidden"
+          className="w-full max-w-lg max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-xl overflow-hidden"
           role="dialog"
           aria-modal="true"
           onClick={(e) => e.stopPropagation()}

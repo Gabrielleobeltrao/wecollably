@@ -512,6 +512,16 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       },
     )
 
+    // User.firstReplyAt: seta no PRIMEIRO reply que o criador recebe na vida.
+    // Idempotente — filter { firstReplyAt: null } garante que o update só vinga
+    // se ainda não tiver sido setado. Trigger `first_reply_received` depende disso.
+    if (!wasAlreadyReplied) {
+      User.updateOne(
+        { _id: conv.userId, firstReplyAt: null },
+        { $set: { firstReplyAt: new Date() } },
+      ).catch((err) => console.error("[replyWebhook] firstReplyAt set failed:", err))
+    }
+
     // Stats: incrementa replyCount na brand SÓ na primeira reply dessa conv.
     if (!wasAlreadyReplied && conv.brandId) {
       Brand.findByIdAndUpdate(conv.brandId, {

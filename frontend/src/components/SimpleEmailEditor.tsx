@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react"
 import {
   Heading2, Heading3, Bold, Italic, Underline as UnderlineIcon, Strikethrough,
   List, ListOrdered, AlignLeft, AlignCenter, AlignRight, Link as LinkIcon,
-  Undo2, Redo2, Sparkles, ChevronDown, Search as SearchIcon,
+  Undo2, Redo2, Sparkles, ChevronDown, Search as SearchIcon, Code,
 } from "lucide-react"
 import Portal from "./Portal"
 
@@ -16,7 +16,16 @@ type Props = {
   onChange: (value: string) => void
 }
 
+// Estilo inline aplicado em todo <a> criado pelo editor. Clientes de email
+// (Gmail/Outlook/Apple Mail) ignoram CSS classes — só respeitam style inline.
+// Mantém cores da marca consistentes em todas as inboxes.
+const LINK_INLINE_STYLE = "color:#5e51a8;font-weight:600;text-decoration:underline"
+
 export default function SimpleEmailEditor({ value, onChange }: Props) {
+  // Modo de edição: "visual" = Tiptap WYSIWYG; "html" = textarea raw HTML.
+  // HTML mode é pra colar de MJML/Stripo/Beefree, escrever tabelas, media queries
+  // pra dark-mode, etc. — coisas que o Tiptap não tem toolbar.
+  const [mode, setMode] = useState<"visual" | "html">("visual")
   const editor = useEditor({
     extensions: [
       StarterKit,
@@ -24,7 +33,11 @@ export default function SimpleEmailEditor({ value, onChange }: Props) {
       Link.configure({
         openOnClick: false,
         linkOnPaste: true,
-        HTMLAttributes: { rel: "noopener noreferrer nofollow", target: "_blank" },
+        HTMLAttributes: {
+          rel: "noopener noreferrer nofollow",
+          target: "_blank",
+          style: LINK_INLINE_STYLE,
+        },
       }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
     ],
@@ -39,10 +52,20 @@ export default function SimpleEmailEditor({ value, onChange }: Props) {
   })
 
   useEffect(() => {
-    if (editor && value !== editor.getHTML()) {
+    // Só re-sync content do editor quando o valor externo difere E estamos em
+    // modo visual. Em HTML mode, deixa o textarea ser source of truth pra não
+    // perder reformatações manuais (espaços, indentação) que o Tiptap remove.
+    if (editor && mode === "visual" && value !== editor.getHTML()) {
       editor.commands.setContent(value || "")
     }
-  }, [value, editor])
+  }, [value, editor, mode])
+
+  // Ao voltar pro modo visual depois de editar HTML, re-injeta o conteúdo no
+  // Tiptap pra parse limpo. Sem isso, o editor mostra o conteúdo antigo.
+  function switchToVisual() {
+    if (editor) editor.commands.setContent(value || "")
+    setMode("visual")
+  }
 
   const insertVariable = (name: string) => {
     if (!editor) return
@@ -62,40 +85,83 @@ export default function SimpleEmailEditor({ value, onChange }: Props) {
 
   return (
     <div className="rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
-      {/* Toolbar — discreta, em linha */}
+      {/* Toolbar — discreta, em linha. Em HTML mode, escondemos botões de
+          formatação (não fazem sentido em raw HTML) e mantemos só o toggle
+          visual/html + insert variable. */}
       <div className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 border-b border-[#f0f2f6] bg-[#f8f9fb]">
-        <Btn onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} active={editor.isActive("heading", { level: 2 })} title="Heading 2">
-          <Heading2 size={14} />
-        </Btn>
-        <Btn onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()} active={editor.isActive("heading", { level: 3 })} title="Heading 3">
-          <Heading3 size={14} />
-        </Btn>
-        <Sep />
-        <Btn onClick={() => editor.chain().focus().toggleBold().run()}      active={editor.isActive("bold")}      title="Bold">      <Bold size={14} /></Btn>
-        <Btn onClick={() => editor.chain().focus().toggleItalic().run()}    active={editor.isActive("italic")}    title="Italic">    <Italic size={14} /></Btn>
-        <Btn onClick={() => editor.chain().focus().toggleUnderline().run()} active={editor.isActive("underline")} title="Underline"> <UnderlineIcon size={14} /></Btn>
-        <Btn onClick={() => editor.chain().focus().toggleStrike().run()}    active={editor.isActive("strike")}    title="Strike">    <Strikethrough size={14} /></Btn>
-        <Sep />
-        <Btn onClick={() => editor.chain().focus().toggleBulletList().run()}  active={editor.isActive("bulletList")}  title="Bullet list">  <List size={14} /></Btn>
-        <Btn onClick={() => editor.chain().focus().toggleOrderedList().run()} active={editor.isActive("orderedList")} title="Ordered list"> <ListOrdered size={14} /></Btn>
-        <Sep />
-        <Btn onClick={() => editor.chain().focus().setTextAlign("left").run()}   active={editor.isActive({ textAlign: "left" } as any)}   title="Align left">  <AlignLeft size={14} /></Btn>
-        <Btn onClick={() => editor.chain().focus().setTextAlign("center").run()} active={editor.isActive({ textAlign: "center" } as any)} title="Align center"><AlignCenter size={14} /></Btn>
-        <Btn onClick={() => editor.chain().focus().setTextAlign("right").run()}  active={editor.isActive({ textAlign: "right" } as any)}  title="Align right"> <AlignRight size={14} /></Btn>
-        <Sep />
-        <Btn onClick={setLink} active={editor.isActive("link")} title="Link"><LinkIcon size={14} /></Btn>
-        <Sep />
-        <Btn onClick={() => editor.chain().focus().undo().run()} title="Undo"><Undo2 size={14} /></Btn>
-        <Btn onClick={() => editor.chain().focus().redo().run()} title="Redo"><Redo2 size={14} /></Btn>
+        {mode === "visual" && (
+          <>
+            <Btn onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} active={editor.isActive("heading", { level: 2 })} title="Heading 2">
+              <Heading2 size={14} />
+            </Btn>
+            <Btn onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()} active={editor.isActive("heading", { level: 3 })} title="Heading 3">
+              <Heading3 size={14} />
+            </Btn>
+            <Sep />
+            <Btn onClick={() => editor.chain().focus().toggleBold().run()}      active={editor.isActive("bold")}      title="Bold">      <Bold size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().toggleItalic().run()}    active={editor.isActive("italic")}    title="Italic">    <Italic size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().toggleUnderline().run()} active={editor.isActive("underline")} title="Underline"> <UnderlineIcon size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().toggleStrike().run()}    active={editor.isActive("strike")}    title="Strike">    <Strikethrough size={14} /></Btn>
+            <Sep />
+            <Btn onClick={() => editor.chain().focus().toggleBulletList().run()}  active={editor.isActive("bulletList")}  title="Bullet list">  <List size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().toggleOrderedList().run()} active={editor.isActive("orderedList")} title="Ordered list"> <ListOrdered size={14} /></Btn>
+            <Sep />
+            <Btn onClick={() => editor.chain().focus().setTextAlign("left").run()}   active={editor.isActive({ textAlign: "left" } as any)}   title="Align left">  <AlignLeft size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().setTextAlign("center").run()} active={editor.isActive({ textAlign: "center" } as any)} title="Align center"><AlignCenter size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().setTextAlign("right").run()}  active={editor.isActive({ textAlign: "right" } as any)}  title="Align right"> <AlignRight size={14} /></Btn>
+            <Sep />
+            <Btn onClick={setLink} active={editor.isActive("link")} title="Link"><LinkIcon size={14} /></Btn>
+            <Sep />
+            <Btn onClick={() => editor.chain().focus().undo().run()} title="Undo"><Undo2 size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().redo().run()} title="Redo"><Redo2 size={14} /></Btn>
+          </>
+        )}
+        {mode === "html" && (
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#bf2d99] px-2 inline-flex items-center gap-1.5">
+            <Code size={12} /> Raw HTML mode
+          </span>
+        )}
 
-        {/* Variables — botão único com popover agrupado */}
-        <div className="ml-auto">
-          <VariablePicker onInsert={insertVariable} />
+        <div className="ml-auto flex items-center gap-1.5">
+          {/* Toggle Visual / HTML. Mode switch é o último botão pra ser previsível. */}
+          <button
+            type="button"
+            onClick={() => mode === "visual" ? setMode("html") : switchToVisual()}
+            title={mode === "visual" ? "Switch to raw HTML" : "Back to visual editor"}
+            className={`inline-flex items-center gap-1 text-[10px] font-bold rounded-full px-2.5 h-7 transition ${
+              mode === "html"
+                ? "bg-[#bf2d99] text-white"
+                : "bg-white border border-[#e6e8ec] text-[#64748b] hover:border-[#bf2d99]/40 hover:text-[#bf2d99]"
+            }`}
+          >
+            <Code size={11} /> {mode === "visual" ? "HTML" : "Visual"}
+          </button>
+
+          {/* Variables — funciona em ambos modos. Em HTML, insere o token na textarea. */}
+          <VariablePicker
+            onInsert={(name) => {
+              if (mode === "visual") {
+                insertVariable(name)
+              } else {
+                onChange((value || "") + `{{${name}}}`)
+              }
+            }}
+          />
         </div>
       </div>
 
-      {/* Editor */}
-      <EditorContent editor={editor} />
+      {/* Editor area — Tiptap em visual, textarea em HTML */}
+      {mode === "visual" ? (
+        <EditorContent editor={editor} />
+      ) : (
+        <textarea
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          spellCheck={false}
+          placeholder='Paste full HTML here. Use inline styles (style="…") — email clients ignore CSS classes. Tip: tables work better than divs for cross-client layouts.'
+          className="block w-full min-h-[240px] px-4 py-3 bg-white text-[12px] font-mono text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none resize-y"
+        />
+      )}
     </div>
   )
 }

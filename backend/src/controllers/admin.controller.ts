@@ -974,6 +974,7 @@ export async function getUserDetail(req: Request, res: Response) {
         phone:         user.phone || "",
         country:       user.country || "",
         city:          user.city || "",
+        timezone:      user.timezone || "",
         address: {
           street:       user.address?.street       || "",
           number:       user.address?.number       || "",
@@ -1111,11 +1112,23 @@ export async function updateUserByAdmin(req: Request, res: Response) {
     try { oid = new mongoose.Types.ObjectId(req.params.id) }
     catch { return res.status(400).json({ error: "invalid_id" }) }
 
-    const allowed = ["firstName", "lastName", "role", "plan", "emailVerified", "phone", "country", "city"] as const
+    const allowed = ["firstName", "lastName", "role", "plan", "emailVerified", "phone", "country", "city", "timezone"] as const
     const $set: Record<string, any> = {}
     const $unset: Record<string, any> = {}
     for (const k of allowed) {
       if (k in req.body) $set[k] = req.body[k]
+    }
+    // Valida timezone via Intl. Aceita null/"" pra resetar (cai pro SCHEDULER_TZ).
+    if ("timezone" in req.body) {
+      const tz = String(req.body.timezone || "").trim()
+      if (tz) {
+        try { new Intl.DateTimeFormat("en", { timeZone: tz }).format(new Date()) }
+        catch { return res.status(400).json({ error: "invalid_timezone" }) }
+        $set.timezone = tz
+      } else {
+        delete $set.timezone
+        $unset.timezone = ""
+      }
     }
     // Grant temporário: admin escolhe plano + data de expiração. Null = remove
     // expiração (grant permanente). Valor inválido é ignorado. Também seta

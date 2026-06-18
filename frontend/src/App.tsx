@@ -14,6 +14,7 @@ import AdmDashboard from './pages/AdmDashboard'
 import AdmUsers from './pages/AdmUsers'
 import AdmEmails from './pages/AdmEmails'
 import AdmAiLogs from './pages/AdmAiLogs'
+import AdmMarketing from './pages/AdmMarketing'
 // import AdmSearchEmail from './pages/AdmSearchEmail'
 import Inbox from './pages/Inbox'
 import Campaigns from './pages/Campaigns'
@@ -199,6 +200,15 @@ function App() {
             element={
               <Layout>
                 <AdmAiLogs />
+              </Layout>
+            }
+          />
+
+          <Route
+            path="/adm/marketing"
+            element={
+              <Layout>
+                <AdmMarketing />
               </Layout>
             }
           />

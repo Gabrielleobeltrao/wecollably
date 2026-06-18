@@ -355,7 +355,7 @@ export default function AdmEmails() {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-md sm:max-w-2xl lg:max-w-3xl max-h-[calc(100svh-1rem)] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-md sm:max-w-2xl lg:max-w-3xl max-h-[95dvh] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
               <div className="flex items-center justify-between px-6 py-4 border-b border-[#e6e8ec] shrink-0">
                 <h3 className="text-base font-bold text-[#2f2b54]">Filters</h3>
@@ -468,7 +468,7 @@ export default function AdmEmails() {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-3xl max-h-[calc(100svh-1rem)] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-3xl max-h-[95dvh] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">

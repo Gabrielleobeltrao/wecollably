@@ -133,6 +133,7 @@ export default function AdmUsers() {
           phone:     d.user.phone,
           country:   d.user.country,
           city:      d.user.city,
+          timezone:  d.user.timezone || "",
           address:   {
             street:       d.user.address?.street       || "",
             number:       d.user.address?.number       || "",
@@ -343,7 +344,7 @@ export default function AdmUsers() {
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-3xl max-h-[calc(100svh-1rem)] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-3xl max-h-[95dvh] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
@@ -481,6 +482,17 @@ export default function AdmUsers() {
                               <Field label="Country" icon={<MapPin size={12} />}>
                                 <TextInput value={editing.country ?? ""} onChange={(v) => setEditing(p => ({ ...p, country: v }))} />
                               </Field>
+                            </div>
+                            <div className="sm:col-span-8">
+                              <Field label="Timezone (IANA)" icon={<Clock size={12} />}>
+                                <TextInput
+                                  value={editing.timezone ?? ""}
+                                  onChange={(v) => setEditing(p => ({ ...p, timezone: v }))}
+                                />
+                              </Field>
+                              <p className="text-[10px] text-[#98a2b3] mt-1">
+                                Auto-detected on login via browser Intl. Used by marketing emails in "user local time" mode. Empty = falls back to server scheduler timezone.
+                              </p>
                             </div>
                           </div>
                         </section>
@@ -828,7 +840,7 @@ export default function AdmUsers() {
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-xl max-h-[calc(100svh-1rem)] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-xl max-h-[95dvh] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
                 <h3 className="text-base font-bold text-[#2f2b54]">
@@ -910,7 +922,7 @@ export default function AdmUsers() {
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-2xl max-h-[calc(100svh-1rem)] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-2xl max-h-[95dvh] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
               {viewConvLoading || !viewConv ? (
                 <p className="p-8 text-sm text-[#64748b] text-center">Loading…</p>

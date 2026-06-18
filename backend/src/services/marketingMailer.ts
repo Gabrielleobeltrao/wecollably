@@ -1,0 +1,481 @@
+import crypto from "crypto"
+import { Types } from "mongoose"
+import { User } from "../models/user.js"
+import { MarketingCampaign, MarketingSend, EmailTrigger } from "../models/marketing.js"
+import { getMailer } from "./mailer/index.js"
+import { injectOpenPixel, newTrackingId } from "./outreach.js"
+
+/**
+ * Mailer pra marketing (broadcasts + triggers). Diferenças vs system mailer:
+ *   - Respeita user.marketingEmailsOptOut (system emails ignoram esse flag)
+ *   - Injeta link de unsubscribe automaticamente no rodapé do HTML
+ *   - Loga MarketingSend pra dedup (mesmo user nunca recebe a mesma campaign 2x)
+ *   - Injeta tracking pixel pra firstOpenAt
+ */
+
+const MARKETING_FROM_LOCAL = "noreply"
+
+function frontBase(): string {
+  return (process.env.FRONT_BASE_URL || "http://localhost:5180").replace(/\/+$/, "")
+}
+function apiBase(): string {
+  return process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181"
+}
+function fromAddress(): string {
+  const domain = (process.env.MAIL_FROM_DOMAIN || "").trim()
+  if (!domain) throw new Error("MAIL_FROM_DOMAIN not configured")
+  return `${MARKETING_FROM_LOCAL}@${domain}`
+}
+
+/** Gera unsubscribeToken (32 chars hex) — chamado lazily na 1ª vez que o user
+ *  recebe um marketing email. Mantém URL `/unsub?token=...` válida pra sempre. */
+async function ensureUnsubToken(userId: Types.ObjectId | string): Promise<string> {
+  const user: any = await User.findById(userId).select("unsubscribeToken").lean()
+  if (user?.unsubscribeToken) return user.unsubscribeToken
+  const token = crypto.randomBytes(16).toString("hex")
+  await User.updateOne({ _id: userId }, { $set: { unsubscribeToken: token } })
+  return token
+}
+
+/** Capitaliza primeira letra (pra plan). */
+function cap(s: string): string {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : ""
+}
+
+/** Substitui placeholders básicos por dados do user. Hoje: firstName, plan,
+ *  platformName. Placeholders vazios são engolidos (e o espaço anterior), igual
+ *  ao outreach normal — evita "Hi , welcome" virar "Hi  welcome". */
+function fillUserPlaceholders(html: string, user: { firstName?: string; plan?: string }): string {
+  const vars: Record<string, string> = {
+    firstName:    String(user.firstName || "").trim(),
+    plan:         cap(String(user.plan || "")),
+    platformName: "WeCollably",
+  }
+  return (html || "").replace(
+    /([ \t])?\{\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}/g,
+    (_m, leadingWs, rawKey) => {
+      const key = String(rawKey)
+      const val = vars[key] ?? vars[key.toLowerCase()] ?? vars[key[0].toLowerCase() + key.slice(1)]
+      if (val && String(val).trim()) return (leadingWs || "") + String(val).trim()
+      return ""
+    },
+  )
+}
+
+/** base64url-safe encoder pro target da URL trackeada. Sem padding `=`. */
+function b64url(s: string): string {
+  return Buffer.from(s, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+/** Reescreve todos os href="..." pra passar pelo /t/click (que loga clique +
+ *  302 pro destino). Mantém intactos:
+ *    - mailto:, tel:, #anchor
+ *    - URLs já trackeadas (apontam pro nosso /t/click)
+ *    - URLs do open-pixel
+ *    - Sem href (raros)
+ *  HTML quebrado/sem aspas é ignorado (regex aceita só `href="..."` ou `href='...'`).
+ */
+function rewriteLinksForTracking(html: string, trackingId: string): string {
+  const base = apiBase()
+  const trackBase = `${base}/t/click`
+  return (html || "").replace(
+    /href\s*=\s*("([^"]+)"|'([^']+)')/gi,
+    (match, _full, dq, sq) => {
+      const url = (dq || sq || "").trim()
+      if (!url) return match
+      const lower = url.toLowerCase()
+      if (
+        lower.startsWith("mailto:") ||
+        lower.startsWith("tel:")    ||
+        lower.startsWith("#")       ||
+        lower.startsWith(trackBase.toLowerCase())
+      ) return match
+      // Só http(s) é trackeado. Outras schemes (sms:, custom) ficam inalteradas.
+      if (!/^https?:\/\//i.test(url)) return match
+      const tracked = `${trackBase}?tid=${encodeURIComponent(trackingId)}&u=${b64url(url)}`
+      return `href="${tracked}"`
+    },
+  )
+}
+
+/** Injeta footer com unsub link + tracking pixel + reescreve links pra click
+ *  tracking. HTML do admin é preservado above-the-fold; footer entra antes do </body>.
+ *  Importante: rewrite ANTES de adicionar o footer pra não trackear o link
+ *  do unsubscribe (não queremos contar "unsubscribed" como clique).            */
+function injectMarketingFooter(html: string, unsubToken: string, trackingId: string): string {
+  const rewritten = rewriteLinksForTracking(html, trackingId)
+  const unsubUrl = `${apiBase()}/unsub?token=${unsubToken}`
+  const footer = `
+    <div style="margin-top:32px;padding-top:16px;border-top:1px solid #e6e8ec;font-family:Inter,Arial,sans-serif;font-size:11px;color:#98a2b3;text-align:center;">
+      You're getting this because you have a WeCollably account.<br/>
+      <a href="${unsubUrl}" style="color:#5e51a8;text-decoration:underline;">Unsubscribe from marketing emails</a>
+    </div>`
+  const withFooter = rewritten.includes("</body>")
+    ? rewritten.replace(/<\/body>/i, `${footer}</body>`)
+    : rewritten + footer
+  return injectOpenPixel(withFooter, apiBase(), trackingId)
+}
+
+/**
+ * Avalia o RecipientFilter contra a coleção User e retorna uma query Mongoose
+ * ready-to-find. Não inclui opt-out — esse check é feito por send.
+ */
+export function buildRecipientQuery(filter: {
+  plans?: string[]
+  verifiedOnly?: boolean
+  minDaysSinceSignup?: number | null
+  maxDaysSinceSignup?: number | null
+}): Record<string, any> {
+  const q: Record<string, any> = {}
+  if (Array.isArray(filter.plans) && filter.plans.length > 0) q.plan = { $in: filter.plans }
+  if (filter.verifiedOnly) q.emailVerified = true
+  const now = Date.now()
+  const dayMs = 86_400_000
+  // signup_at = createdAt
+  if (Number.isFinite(filter.minDaysSinceSignup) && filter.minDaysSinceSignup! >= 0) {
+    q.createdAt = q.createdAt || {}
+    q.createdAt.$lte = new Date(now - filter.minDaysSinceSignup! * dayMs)
+  }
+  if (Number.isFinite(filter.maxDaysSinceSignup) && filter.maxDaysSinceSignup! >= 0) {
+    q.createdAt = q.createdAt || {}
+    q.createdAt.$gte = new Date(now - filter.maxDaysSinceSignup! * dayMs)
+  }
+  return q
+}
+
+/** Count matching users (excluindo opt-out) — usado no preview. */
+export async function countRecipients(filter: Parameters<typeof buildRecipientQuery>[0]): Promise<{
+  total: number
+  optOut: number
+  effective: number
+}> {
+  const q = buildRecipientQuery(filter)
+  const total = await User.countDocuments(q)
+  const optOut = await User.countDocuments({ ...q, marketingEmailsOptOut: true })
+  return { total, optOut, effective: total - optOut }
+}
+
+/**
+ * Envia UMA campaign pra todos os destinatários que casam com o filtro.
+ * Loop sequencial — sem throttle por enquanto, mas cada send é independente
+ * (falha de um não derruba os outros).
+ *
+ * Idempotente: re-envio skipa users que já receberam essa campaign
+ * (via index único em MarketingSend).
+ */
+export async function dispatchCampaign(campaignId: Types.ObjectId | string): Promise<{
+  sent: number
+  failed: number
+  skippedOptOut: number
+  skippedAlreadySent: number
+}> {
+  const campaign: any = await MarketingCampaign.findById(campaignId)
+  if (!campaign) throw new Error("campaign_not_found")
+  if (!["scheduled", "draft", "sending"].includes(campaign.status)) {
+    throw new Error(`campaign_status_${campaign.status}_cannot_send`)
+  }
+
+  await MarketingCampaign.updateOne({ _id: campaign._id }, { $set: { status: "sending" } })
+
+  const q = buildRecipientQuery(campaign.filter || {})
+  // user_local mode precisa do timezone do user pra avaliar quando enviar.
+  // absolute mode ignora — todos os users qualificados recebem nessa rodada.
+  const users = await User.find(q).select("_id email firstName lastName plan timezone marketingEmailsOptOut").lean()
+
+  const result = { sent: 0, failed: 0, skippedOptOut: 0, skippedAlreadySent: 0, skippedNotYet: 0 }
+  const mailer = getMailer()
+  const from = fromAddress()
+  const now = new Date()
+  const isUserLocal = campaign.deliveryMode === "user_local"
+
+  for (const u of users) {
+    const userId = (u as any)._id as Types.ObjectId
+    if ((u as any).marketingEmailsOptOut) { result.skippedOptOut++; continue }
+
+    // user_local: avalia se já chegou na hora local do user. Se ainda
+    // não chegou, skipa — próximo tick do scheduler tenta de novo.
+    if (isUserLocal) {
+      const due = campaign.scheduledLocalDate && campaign.scheduledLocalHour != null
+        && isLocalScheduleDue(now, (u as any).timezone, campaign.scheduledLocalDate, campaign.scheduledLocalHour)
+      if (!due) { result.skippedNotYet++; continue }
+    }
+
+    // Dedup via index único — se já existe MarketingSend pra (campaign, user)
+    // o create falha e a gente skipa.
+    const trackingId = newTrackingId()
+    let sendDoc
+    try {
+      sendDoc = await MarketingSend.create({
+        campaignId: campaign._id,
+        userId,
+        email: (u as any).email,
+        sentAt: new Date(),
+        trackingId,
+      })
+    } catch (e: any) {
+      if (e?.code === 11000) { result.skippedAlreadySent++; continue }
+      result.failed++
+      console.error("[marketing] log create failed:", e?.message)
+      continue
+    }
+
+    try {
+      const unsubToken = await ensureUnsubToken(userId)
+      const filledHtml = fillUserPlaceholders(campaign.html, u as any)
+      const filledSubject = fillUserPlaceholders(campaign.subject, u as any)
+      const finalHtml = injectMarketingFooter(filledHtml, unsubToken, trackingId)
+      const r = await mailer.send({
+        from: { address: from, name: "WeCollably" },
+        to: (u as any).email,
+        subject: filledSubject,
+        html: finalHtml,
+        tags: {
+          marketingCampaignId: String(campaign._id),
+          marketingSendId:     String(sendDoc._id),
+        },
+      })
+      await MarketingSend.updateOne(
+        { _id: sendDoc._id },
+        { $set: { providerMsgId: r.providerMsgId } },
+      )
+      result.sent++
+    } catch (e: any) {
+      result.failed++
+      await MarketingSend.updateOne(
+        { _id: sendDoc._id },
+        { $set: { error: e?.message || String(e) } },
+      ).catch(() => {})
+    }
+  }
+
+  // Finalização:
+  //   absolute mode → todos os qualificados receberam nessa rodada. status=sent.
+  //   user_local mode → só users cujo horário local já chegou receberam.
+  //     Status fica "sending" até skippedNotYet === 0. Como o dispatcher
+  //     roda múltiplas vezes pra user_local, stats estáticas (recipients,
+  //     skippedOptOut) usam $set pra não inflar. Sent/failed são $inc (delta).
+  const allDelivered = !isUserLocal || result.skippedNotYet === 0
+  const skippedOptOutCount = users.filter((u: any) => u.marketingEmailsOptOut).length
+  await MarketingCampaign.updateOne(
+    { _id: campaign._id },
+    {
+      $set: {
+        status: allDelivered ? "sent" : "sending",
+        ...(allDelivered ? { sentAt: new Date() } : {}),
+        "stats.recipients":    users.length,
+        "stats.skippedOptOut": skippedOptOutCount,
+      },
+      $inc: {
+        "stats.sent":   result.sent,
+        "stats.failed": result.failed,
+      },
+    },
+  )
+
+  return result
+}
+
+// Limites de emails por plano — usado pelo trigger quota_near_limit.
+// Sincronizado com PLAN_LIMITS.emailsPerMonth em models/user.ts.
+const PLAN_EMAIL_LIMITS: Record<string, number> = {
+  free: 15, pro: 100, plus: 300, max: 700,
+}
+
+/** TZ default usado quando user.timezone é null. Mesmo padrão do scheduler. */
+function fallbackTz(): string {
+  return process.env.SCHEDULER_TZ || "America/Sao_Paulo"
+}
+
+/** Pega { year, month, day, hour } no TZ informado. */
+function localParts(now: Date, tz: string): { y: number; m: number; d: number; h: number } {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", hourCycle: "h23",
+  })
+  const parts = fmt.formatToParts(now).reduce<Record<string, string>>((acc, p) => {
+    if (p.type !== "literal") acc[p.type] = p.value
+    return acc
+  }, {})
+  return {
+    y: Number(parts.year),
+    m: Number(parts.month),
+    d: Number(parts.day),
+    h: Number(parts.hour),
+  }
+}
+
+/** Hora local atual do user (0..23) dado seu timezone (com fallback). */
+function userLocalHour(now: Date, userTz: string | null | undefined): number {
+  const tz = userTz || fallbackTz()
+  try { return localParts(now, tz).h }
+  catch { return localParts(now, fallbackTz()).h }
+}
+
+/** True se já passou da data+hora local agendada pro user. Aceita
+ *  scheduledLocalDate como "YYYY-MM-DD" e scheduledLocalHour 0..23. */
+function isLocalScheduleDue(
+  now: Date,
+  userTz: string | null | undefined,
+  scheduledLocalDate: string,
+  scheduledLocalHour: number,
+): boolean {
+  const tz = userTz || fallbackTz()
+  let local
+  try { local = localParts(now, tz) }
+  catch { local = localParts(now, fallbackTz()) }
+  const [sy, sm, sd] = scheduledLocalDate.split("-").map(Number)
+  // Hoje (ou depois) E hora >= scheduledHour
+  if (local.y > sy)  return true
+  if (local.y < sy)  return false
+  if (local.m > sm)  return true
+  if (local.m < sm)  return false
+  if (local.d > sd)  return true
+  if (local.d < sd)  return false
+  return local.h >= scheduledLocalHour
+}
+
+/**
+ * Envia 1 trigger pros users que casam com a condição + filtro.
+ * Idempotente por user (dedup via MarketingSend.triggerId).
+ *
+ * Condições suportadas:
+ *   - signup_no_send:       user.createdAt <= now - Xd && totalEmailsSent === 0
+ *   - signup_no_verify:     user.createdAt <= now - Xd && !user.emailVerified
+ *   - signup_no_template:   user.createdAt <= now - Xd && templates está vazio
+ *   - verify_no_send:       emailVerified=true && updatedAt <= cutoff (proxy)
+ *   - first_reply_received: firstReplyAt set && firstReplyAt <= now - Xd
+ *   - quota_near_limit:     emailUsage.sent / planLimit >= quotaPercent (default 80%)
+ */
+export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promise<{
+  sent: number
+  failed: number
+  skipped: number
+}> {
+  const trigger: any = await EmailTrigger.findById(triggerId)
+  if (!trigger) throw new Error("trigger_not_found")
+  if (!trigger.isActive) throw new Error("trigger_inactive")
+
+  const cond = trigger.condition || {}
+  const q = buildRecipientQuery(trigger.filter || {})
+  const now = Date.now()
+  const dayMs = 86_400_000
+  const cutoffAt = new Date(now - (cond.daysAfter || 1) * dayMs)
+
+  // Condição-específico — aplica em cima do filter base do trigger
+  switch (cond.type) {
+    case "signup_no_send":
+      q.createdAt = q.createdAt || {}
+      q.createdAt.$lte = cutoffAt
+      if (cond.requireNoSend !== false) q.totalEmailsSent = { $eq: 0 }
+      break
+    case "signup_no_verify":
+      q.createdAt = q.createdAt || {}
+      q.createdAt.$lte = cutoffAt
+      q.emailVerified = false
+      break
+    case "signup_no_template":
+      q.createdAt = q.createdAt || {}
+      q.createdAt.$lte = cutoffAt
+      // templates array empty OR field absent (legacy users sem o array setado).
+      q.$or = [{ templates: { $size: 0 } }, { templates: { $exists: false } }]
+      break
+    case "verify_no_send":
+      // Proxy: emailVerified=true E updatedAt anterior ao cutoff (verify mexeu no doc)
+      q.emailVerified = true
+      q.updatedAt = q.updatedAt || {}
+      q.updatedAt.$lte = cutoffAt
+      if (cond.requireNoSend !== false) q.totalEmailsSent = { $eq: 0 }
+      break
+    case "first_reply_received":
+      // firstReplyAt setado E chegou no cutoff (permite delay opcional pra
+      // mandar X dias depois do reply em vez de imediato).
+      q.firstReplyAt = { $ne: null, $lte: cutoffAt }
+      break
+    case "quota_near_limit": {
+      // Busca todos os users (não dá pra filtrar por % em query Mongo simples
+      // porque o limit muda por plano). Filtramos no JS depois do find.
+      // Combinamos com filter base — assim admin pode restringir a um plano
+      // específico no filter (ex: Free).
+      break
+    }
+  }
+
+  let users = await User.find(q).select("_id email firstName lastName plan timezone marketingEmailsOptOut emailUsage").lean()
+
+  // Pós-filtro pra quota_near_limit — avalia % por user contra limit do plano.
+  if (cond.type === "quota_near_limit") {
+    const percent = Number.isFinite(cond.quotaPercent) ? cond.quotaPercent : 80
+    users = users.filter((u: any) => {
+      const limit = PLAN_EMAIL_LIMITS[u.plan as string] || PLAN_EMAIL_LIMITS.free
+      const used  = u.emailUsage?.sent || 0
+      return limit > 0 && (used / limit) * 100 >= percent
+    })
+  }
+
+  // sendAtMode=user_local + sendAtHour set → só dispara pros users cuja
+  // hora local atual === sendAtHour. Os outros ficam pra próximos ticks
+  // (dedup via MarketingSend índice único garante que mesmo nas próximas
+  // tentativas dentro do mesmo horário não duplica).
+  if (trigger.sendAtMode === "user_local" && trigger.sendAtHour !== null && trigger.sendAtHour !== undefined) {
+    const now = new Date()
+    users = users.filter((u: any) => userLocalHour(now, u.timezone) === trigger.sendAtHour)
+  }
+  const result = { sent: 0, failed: 0, skipped: 0 }
+  const mailer = getMailer()
+  const from = fromAddress()
+
+  for (const u of users) {
+    const userId = (u as any)._id as Types.ObjectId
+    if ((u as any).marketingEmailsOptOut) { result.skipped++; continue }
+
+    const trackingId = newTrackingId()
+    let sendDoc
+    try {
+      sendDoc = await MarketingSend.create({
+        triggerId: trigger._id,
+        userId,
+        email: (u as any).email,
+        trackingId,
+      })
+    } catch (e: any) {
+      if (e?.code === 11000) { result.skipped++; continue }
+      result.failed++
+      continue
+    }
+
+    try {
+      const unsubToken = await ensureUnsubToken(userId)
+      const filledHtml = fillUserPlaceholders(trigger.html, u as any)
+      const filledSubject = fillUserPlaceholders(trigger.subject, u as any)
+      const finalHtml = injectMarketingFooter(filledHtml, unsubToken, trackingId)
+      const r = await mailer.send({
+        from: { address: from, name: "WeCollably" },
+        to: (u as any).email,
+        subject: filledSubject,
+        html: finalHtml,
+        tags: {
+          triggerId:       String(trigger._id),
+          marketingSendId: String(sendDoc._id),
+        },
+      })
+      await MarketingSend.updateOne({ _id: sendDoc._id }, { $set: { providerMsgId: r.providerMsgId } })
+      result.sent++
+    } catch (e: any) {
+      result.failed++
+      await MarketingSend.updateOne(
+        { _id: sendDoc._id },
+        { $set: { error: e?.message || String(e) } },
+      ).catch(() => {})
+    }
+  }
+
+  await EmailTrigger.updateOne(
+    { _id: trigger._id },
+    {
+      $inc: { "stats.totalSent": result.sent },
+      $set: { "stats.lastRunAt": new Date() },
+    },
+  )
+  return result
+}

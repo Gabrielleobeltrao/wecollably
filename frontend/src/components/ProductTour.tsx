@@ -421,7 +421,7 @@ function WeCollablyTooltip({
       // ocupando boa parte da tela. No mobile usamos calc(100vw-2rem) =
       // viewport width - 32px de buffer total. max-h(60svh) deixa metade
       // da tela livre pro spotlight e pra o flip middleware achar onde caber.
-      className="bg-white rounded-3xl shadow-2xl p-4 sm:p-5 max-w-[340px] w-[calc(100vw-2rem)] max-h-[60svh] sm:max-h-[calc(100svh-2rem)] flex flex-col gap-3 sm:gap-4 overflow-hidden"
+      className="bg-white rounded-3xl shadow-2xl p-4 sm:p-5 max-w-[340px] w-[calc(100vw-2rem)] max-h-[60svh] sm:max-h-[calc(100svh_-_2rem)] flex flex-col gap-3 sm:gap-4 overflow-hidden"
     >
       <div className="shrink-0 flex items-center justify-between gap-3">
         <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white px-2.5 py-1 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
