@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MoreHorizontal, Megaphone } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MoreHorizontal, Megaphone, MailCheck } from "lucide-react"
 import Portal from "../Portal"
 import IconButton from "../IconButton"
 import { useSession } from "../../lib/authClient"
@@ -75,6 +75,12 @@ export default function Menu() {
     icon: <TagsIcon {...ICON_PROPS} />,
   }
 
+  const pageAdmMarketing = {
+    key: "admMarketing",
+    path: "/adm/marketing",
+    icon: <MailCheck {...ICON_PROPS} />,
+  }
+
   // Users, Email logs, AI logs movidos pra botões DENTRO do Admin Overview.
   // Mantidos como rotas (/adm/users, /adm/emails, /adm/ai-logs) — só não
   // aparecem mais na navegação primária.
@@ -127,7 +133,7 @@ export default function Menu() {
                   <div className="h-[1px] bg-white/20 w-3/4 self-center my-3" />
                   {/* Sidebar mostra só Dashboard + Manage Brands. Users / Email logs /
                       AI logs movidos pra botões DENTRO do Admin Overview (menos clutter). */}
-                  {[pageAdmDashboard, pageAdmManageBrands].map(page => (
+                  {[pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing].map(page => (
                     <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
                       <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
                       <div
@@ -213,10 +219,11 @@ export default function Menu() {
     // Mobile mais-menu replica a sidebar desktop: só Overview + Manage Brands.
     // Users / Email logs / AI logs ficam acessíveis pelos botões DENTRO do
     // Admin Overview (consistente entre desktop + mobile).
-    const admPages = [pageAdmDashboard, pageAdmManageBrands]
+    const admPages = [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing]
     const admLabels: Record<string, string> = {
       [pageAdmDashboard.key]:    "Overview",
       [pageAdmManageBrands.key]: "Manage brands",
+      [pageAdmMarketing.key]:    "Marketing",
     }
 
     if (isAdm) {

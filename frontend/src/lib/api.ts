@@ -100,6 +100,16 @@ export async function resetTour(key?: TourKey): Promise<void> {
   const qs = key ? `?key=${key}` : ""
   await apiFetch(`${BASE_URL}/user/tour-complete${qs}`, { method: "DELETE" })
 }
+
+/** Auto-detect chama esse no Layout. Idempotente — se TZ já é a mesma,
+ *  o backend não faz nada (no-op via $set). Falha silenciosa. */
+export async function updateUserTimezone(timezone: string): Promise<void> {
+  await apiFetch(`${BASE_URL}/user/timezone`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ timezone }),
+  })
+}
 // ================================================================
 
 // =============== NEW: tipos de billing ===========================
@@ -683,6 +693,7 @@ export type AdminUserDetail = {
     phone: string
     country: string
     city: string
+    timezone: string
     address: AddressFields
     birthday: string
     status: string
@@ -1766,7 +1777,10 @@ export type MarketingStats = {
   opened?: number
   bounced?: number
   unsubscribed?: number
+  clicked?: number
 }
+
+export type MarketingDeliveryMode = "absolute" | "user_local"
 
 export type MarketingCampaign = {
   id: string
@@ -1775,7 +1789,10 @@ export type MarketingCampaign = {
   html: string
   filter: MarketingRecipientFilter
   status: "draft" | "scheduled" | "sending" | "sent" | "canceled"
-  scheduledAt: string | null
+  deliveryMode: MarketingDeliveryMode
+  scheduledAt: string | null              // absolute mode
+  scheduledLocalDate: string | null       // user_local mode (YYYY-MM-DD)
+  scheduledLocalHour: number | null       // user_local mode (0..23)
   sentAt: string | null
   stats: MarketingStats
   createdAt: string
@@ -1783,7 +1800,15 @@ export type MarketingCampaign = {
 }
 
 export type EmailTriggerCondition = {
-  type: "signup_no_send" | "signup_no_verify" | "verify_no_send" | "quota_threshold"
+  type:
+    | "signup_no_send"
+    | "signup_no_verify"
+    | "verify_no_send"
+    | "signup_no_template"
+    | "quota_near_limit"
+    | "first_reply_received"
+    | "system_email_verify"
+    | "system_password_reset"
   daysAfter: number
   requireNoSend?: boolean
   quotaPercent?: number | null
@@ -1797,7 +1822,24 @@ export type EmailTrigger = {
   condition: EmailTriggerCondition
   filter: MarketingRecipientFilter
   isActive: boolean
-  stats: { totalSent?: number; lastRunAt?: string | null }
+  // System triggers (verify email, password reset) — managed pelo boot,
+  // admin pode editar subject/html mas não condição nem delete.
+  isSystem?: boolean
+  // Hora 0..23 em que o trigger pode disparar (timezone do scheduler).
+  // null = qualquer hora (scheduler tenta a cada 15min).
+  sendAtHour: number | null
+  // Como interpretar sendAtHour:
+  //   "scheduler" (default) — hora no SCHEDULER_TZ do servidor
+  //   "user_local"          — hora no TZ de cada user individualmente
+  sendAtMode: "scheduler" | "user_local"
+  stats: {
+    totalSent?: number
+    totalOpened?: number
+    totalClicked?: number
+    totalBounced?: number
+    totalUnsub?: number
+    lastRunAt?: string | null
+  }
   createdAt: string
   updatedAt: string
 }
@@ -1812,7 +1854,10 @@ export async function listMarketingCampaigns(): Promise<MarketingCampaign[]> {
 export async function createMarketingCampaign(payload: {
   name: string; subject: string; html: string
   filter?: MarketingRecipientFilter
+  deliveryMode?: MarketingDeliveryMode
   scheduledAt?: string | null
+  scheduledLocalDate?: string | null
+  scheduledLocalHour?: number | null
   sendNow?: boolean
 }): Promise<MarketingCampaign> {
   const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns`, {
@@ -1827,7 +1872,11 @@ export async function createMarketingCampaign(payload: {
 
 export async function updateMarketingCampaign(id: string, patch: Partial<{
   name: string; subject: string; html: string
-  filter: MarketingRecipientFilter; scheduledAt: string | null
+  filter: MarketingRecipientFilter
+  deliveryMode: MarketingDeliveryMode
+  scheduledAt: string | null
+  scheduledLocalDate: string | null
+  scheduledLocalHour: number | null
 }>): Promise<MarketingCampaign> {
   const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns/${id}`, {
     method: "PATCH",
@@ -1855,6 +1904,20 @@ export async function deleteMarketingCampaign(id: string): Promise<void> {
   }
 }
 
+export async function cancelMarketingCampaign(id: string): Promise<MarketingCampaign> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns/${id}/cancel`, { method: "POST" })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to cancel")
+  return d.data
+}
+
+export async function restoreMarketingCampaign(id: string): Promise<MarketingCampaign> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns/${id}/restore`, { method: "POST" })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to restore")
+  return d.data
+}
+
 export async function previewMarketingRecipients(filter: MarketingRecipientFilter): Promise<{
   total: number; optOut: number; effective: number
 }> {
@@ -1880,6 +1943,8 @@ export async function createEmailTrigger(payload: {
   condition: EmailTriggerCondition
   filter?: MarketingRecipientFilter
   isActive?: boolean
+  sendAtHour?: number | null
+  sendAtMode?: "scheduler" | "user_local"
 }): Promise<EmailTrigger> {
   const res = await apiFetch(`${BASE_URL}/admin/marketing/triggers`, {
     method: "POST",
@@ -1896,6 +1961,8 @@ export async function updateEmailTrigger(id: string, patch: Partial<{
   condition: EmailTriggerCondition
   filter: MarketingRecipientFilter
   isActive: boolean
+  sendAtHour: number | null
+  sendAtMode: "scheduler" | "user_local"
 }>): Promise<EmailTrigger> {
   const res = await apiFetch(`${BASE_URL}/admin/marketing/triggers/${id}`, {
     method: "PATCH",
@@ -1920,4 +1987,232 @@ export async function runEmailTrigger(id: string): Promise<{ sent: number; faile
   const d = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(d?.error || "Failed to run")
   return d
+}
+
+// ===== Reusable templates =====
+export type MarketingTemplate = {
+  id: string
+  name: string
+  subject: string
+  html: string
+  createdAt: string
+  updatedAt: string
+}
+
+export async function listMarketingTemplates(): Promise<MarketingTemplate[]> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/templates`)
+  if (!res.ok) throw new Error("Failed to list templates")
+  const d = await res.json()
+  return d.data || []
+}
+
+export async function createMarketingTemplate(payload: { name: string; subject: string; html: string }): Promise<MarketingTemplate> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/templates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to create template")
+  return d.data
+}
+
+export async function updateMarketingTemplate(id: string, patch: Partial<{ name: string; subject: string; html: string }>): Promise<MarketingTemplate> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/templates/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to update")
+  return d.data
+}
+
+export async function deleteMarketingTemplate(id: string): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/templates/${id}`, { method: "DELETE" })
+  if (!res.ok) {
+    const d = await res.json().catch(() => ({}))
+    throw new Error(d?.error || "Failed to delete")
+  }
+}
+
+/** Gera draft via OpenAI — NÃO persiste. UI mostra resultado pra admin
+ *  revisar/editar antes de salvar. */
+export async function aiGenerateMarketingTemplate(payload: {
+  prompt: string
+  tone?: "friendly" | "professional" | "playful" | "warm" | "urgent" | "casual"
+  length?: "tiny" | "short" | "medium" | "long"
+  language?: "en" | "pt" | "es"
+}): Promise<{ name: string; subject: string; html: string }> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/templates/ai-generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "AI generation failed")
+  return d.data
+}
+
+// ===== Campaign / trigger detail (with individual sends + clicks + live stats) =====
+export type MarketingClickEvent = {
+  at: string
+  url: string
+  ip: string | null
+  ua: string | null
+}
+
+export type MarketingSendRow = {
+  id: string
+  email: string
+  userId: string | null
+  userName: string | null
+  userPlan: PlanName | null
+  userTimezone: string | null
+  userEmailVerified: boolean | null
+  sentAt: string
+  firstOpenAt: string | null
+  firstClickAt: string | null
+  clickCount: number
+  clicks: MarketingClickEvent[]
+  bouncedAt: string | null
+  unsubscribedAt: string | null
+  providerMsgId: string | null
+  error: string | null
+}
+
+// Detail endpoints agora só retornam metadata + stats. Sends ficam num
+// endpoint separado paginado (listCampaignSends / listTriggerSends).
+export type MarketingCampaignDetail = MarketingCampaign
+export type EmailTriggerDetail = EmailTrigger
+
+export async function getMarketingCampaign(id: string): Promise<MarketingCampaignDetail> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns/${id}`)
+  if (!res.ok) throw new Error("Failed to load campaign")
+  const d = await res.json()
+  return d.data
+}
+
+export async function getEmailTrigger(id: string): Promise<EmailTriggerDetail> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/triggers/${id}`)
+  if (!res.ok) throw new Error("Failed to load trigger")
+  const d = await res.json()
+  return d.data
+}
+
+// ===== Sends paginados por campanha/trigger (usados no SendsList do popup) =====
+export type MarketingDetailSendsFilter = {
+  limit?: number
+  skip?: number
+  status?: "opened" | "clicked" | "bounced" | "unsub" | "error"
+}
+export type MarketingDetailSendsResponse = {
+  data: MarketingSendRow[]
+  total?: number
+  hasMore: boolean
+}
+export async function listCampaignSends(id: string, opts: MarketingDetailSendsFilter = {}): Promise<MarketingDetailSendsResponse> {
+  const qs = new URLSearchParams()
+  if (opts.limit  != null) qs.set("limit",  String(opts.limit))
+  if (opts.skip   != null) qs.set("skip",   String(opts.skip))
+  if (opts.status)         qs.set("status", opts.status)
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns/${id}/sends?${qs}`)
+  if (!res.ok) throw new Error("Failed to load campaign sends")
+  return res.json()
+}
+export async function listTriggerSends(id: string, opts: MarketingDetailSendsFilter = {}): Promise<MarketingDetailSendsResponse> {
+  const qs = new URLSearchParams()
+  if (opts.limit  != null) qs.set("limit",  String(opts.limit))
+  if (opts.skip   != null) qs.set("skip",   String(opts.skip))
+  if (opts.status)         qs.set("status", opts.status)
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/triggers/${id}/sends?${qs}`)
+  if (!res.ok) throw new Error("Failed to load trigger sends")
+  return res.json()
+}
+
+// ===== Marketing sends log (aggregate across campaigns + triggers) =====
+export type MarketingSendLogRow = {
+  id: string
+  email: string
+  userId: string | null
+  userName: string | null
+  userPlan: PlanName | null
+  source: { type: "campaign" | "trigger"; id: string; name: string } | null
+  sentAt: string
+  firstOpenAt: string | null
+  firstClickAt: string | null
+  clickCount: number
+  bouncedAt: string | null
+  unsubscribedAt: string | null
+  error: string | null
+}
+
+export type MarketingSendsLogResponse = {
+  data: MarketingSendLogRow[]
+  total?: number
+  hasMore: boolean
+}
+
+export type MarketingSendsLogFilter = {
+  limit?: number
+  skip?: number
+  status?: "opened" | "clicked" | "bounced" | "unsub" | "error"
+  source?: "campaign" | "trigger"
+}
+
+// ===== Marketing stats (dashboard charts) =====
+export type MarketingStatsRange = { since: string; until: string; days: number }
+export type MarketingStatsTotals = {
+  sent: number; opened: number; clicked: number; bounced: number; unsub: number
+  openRate: number; clickRate: number
+}
+export type MarketingStatsTimeseries = Array<{
+  date: string; sent: number; opened: number; clicked: number; bounced: number
+}>
+export type MarketingStatsBySource = {
+  campaign: { sent: number; opened: number; clicked: number }
+  trigger:  { sent: number; opened: number; clicked: number }
+}
+export type MarketingStatsByHour = Array<{ hour: number; sent: number; opened: number }>
+export type MarketingStatsByPlan = Array<{ plan: string; sent: number; opened: number; clicked: number }>
+export type MarketingStatsTopUrls = Array<{ url: string; clicks: number }>
+
+export type MarketingStatsResponse = {
+  range: MarketingStatsRange
+  totals: MarketingStatsTotals
+  timeseries: MarketingStatsTimeseries
+  bySource: MarketingStatsBySource
+  byHour: MarketingStatsByHour
+  byPlan: MarketingStatsByPlan
+  topUrls: MarketingStatsTopUrls
+}
+
+export async function getMarketingStats(opts: {
+  days?: number
+  /** ISO date string (e.g. "2026-01-01"). Tem prioridade sobre `days`. */
+  since?: string
+  /** ISO date string. Default backend = now. */
+  until?: string
+  source?: "campaign" | "trigger" | "all"
+} = {}): Promise<MarketingStatsResponse> {
+  const qs = new URLSearchParams()
+  if (opts.since)          qs.set("since",  opts.since)
+  if (opts.until)          qs.set("until",  opts.until)
+  if (opts.days   != null) qs.set("days",   String(opts.days))
+  if (opts.source)         qs.set("source", opts.source)
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/stats?${qs}`)
+  if (!res.ok) throw new Error("Failed to load stats")
+  const d = await res.json()
+  return d.data
+}
+
+export async function listMarketingSendsLog(opts: MarketingSendsLogFilter = {}): Promise<MarketingSendsLogResponse> {
+  const qs = new URLSearchParams()
+  if (opts.limit  != null) qs.set("limit",  String(opts.limit))
+  if (opts.skip   != null) qs.set("skip",   String(opts.skip))
+  if (opts.status)         qs.set("status", opts.status)
+  if (opts.source)         qs.set("source", opts.source)
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/sends?${qs}`)
+  if (!res.ok) throw new Error("Failed to load sends log")
+  return res.json()
 }
