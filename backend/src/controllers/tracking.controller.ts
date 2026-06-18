@@ -4,6 +4,7 @@ import { Message } from "../models/message.js"
 import { Conversation } from "../models/conversation.js"
 import { Campaign } from "../models/campaign.js"
 import { Brand, computeBrandScore } from "../models/brand.js"
+import { MarketingSend, MarketingCampaign, EmailTrigger } from "../models/marketing.js"
 
 const ONE_BY_ONE_GIF = Buffer.from(
   "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
@@ -19,10 +20,12 @@ export async function trackOpen(req: Request, res: Response) {
       const ua  = req.get("user-agent") || ""
 
       // Atualiza Message (mostrado na thread do /inbox) — em paralelo
-      // procura também o EmailLog histórico (mantido pro admin analytics).
-      const [msg, log] = await Promise.all([
+      // procura também o EmailLog histórico (mantido pro admin analytics) e
+      // o MarketingSend (pra opens de campaigns/triggers de marketing).
+      const [msg, log, mktSend] = await Promise.all([
         Message.findOne({ trackingId: tid }).select("_id firstOpenAt conversationId").lean(),
         EmailLog.findOne({ trackingId: tid }).select("_id firstOpenAt").lean(),
+        MarketingSend.findOne({ trackingId: tid }).select("_id firstOpenAt campaignId").lean(),
       ])
 
       const isFirstOpen = !!(msg && !(msg as any).firstOpenAt)
@@ -41,6 +44,30 @@ export async function trackOpen(req: Request, res: Response) {
         msg ? Message.updateOne({ _id: msg._id }, msgUpdate) : Promise.resolve(),
         log ? EmailLog.updateOne({ _id: log._id }, logUpdate) : Promise.resolve(),
       ])
+
+      // ===== MarketingSend (broadcasts / triggers) =====
+      // Primeira abertura → firstOpenAt + incrementa campaign.stats.opened
+      // (ou trigger.stats.totalOpened pra trigger-sourced).
+      if (mktSend) {
+        const isFirstMktOpen = !(mktSend as any).firstOpenAt
+        if (isFirstMktOpen) {
+          await MarketingSend.updateOne(
+            { _id: mktSend._id },
+            { $set: { firstOpenAt: now } },
+          )
+          if ((mktSend as any).campaignId) {
+            await MarketingCampaign.updateOne(
+              { _id: (mktSend as any).campaignId },
+              { $inc: { "stats.opened": 1 } },
+            ).catch(() => {})
+          } else if ((mktSend as any).triggerId) {
+            await EmailTrigger.updateOne(
+              { _id: (mktSend as any).triggerId },
+              { $inc: { "stats.totalOpened": 1 } },
+            ).catch(() => {})
+          }
+        }
+      }
 
       // ===== Campaign hooks (só dispara em FIRST open por message) =====
       // Updates de campaign não devem segurar a response do pixel; ficam atrás
@@ -97,4 +124,66 @@ export async function trackOpen(req: Request, res: Response) {
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate")
     res.status(200).send(ONE_BY_ONE_GIF)
   }
+}
+
+/**
+ * Click tracking pra marketing emails.
+ * GET /t/click?tid=<trackingId>&u=<base64url(targetUrl)>
+ *
+ * Decodifica `u`, registra o clique em MarketingSend.clicks[],
+ * incrementa firstClickAt + counters do campaign/trigger, e 302 pro destino.
+ * Falha de log nunca segura o redirect — UX > analytics.
+ */
+export async function trackClick(req: Request, res: Response) {
+  const tid = String(req.query.tid || "")
+  const uRaw = String(req.query.u || "")
+  let target = ""
+  try {
+    // base64url → utf8. Validamos que é http(s) pra evitar open-redirect
+    // arbitrário (javascript:, data:, etc.).
+    const buf = Buffer.from(uRaw.replace(/-/g, "+").replace(/_/g, "/"), "base64")
+    target = buf.toString("utf8")
+    if (!/^https?:\/\//i.test(target)) target = ""
+  } catch { target = "" }
+
+  if (!target) return res.status(400).send("Invalid link")
+
+  // Best-effort: registra clique e segue. Não bloqueia em caso de falha.
+  ;(async () => {
+    if (!tid) return
+    try {
+      const send: any = await MarketingSend.findOne({ trackingId: tid })
+        .select("_id firstClickAt campaignId triggerId").lean()
+      if (!send) return
+      const now = new Date()
+      const isFirstClick = !send.firstClickAt
+      const setOps: any = { firstClickAt: send.firstClickAt || now }
+      await MarketingSend.updateOne(
+        { _id: send._id },
+        {
+          $set: setOps,
+          $inc: { clickCount: 1 },
+          $push: { clicks: { at: now, url: target, ip: req.ip, ua: req.get("user-agent") || "" } },
+        },
+      )
+      if (isFirstClick) {
+        if (send.campaignId) {
+          await MarketingCampaign.updateOne(
+            { _id: send.campaignId },
+            { $inc: { "stats.clicked": 1 } },
+          ).catch(() => {})
+        } else if (send.triggerId) {
+          await EmailTrigger.updateOne(
+            { _id: send.triggerId },
+            { $inc: { "stats.totalClicked": 1 } },
+          ).catch(() => {})
+        }
+      }
+    } catch (e) {
+      console.error("[trackClick] log failed:", e)
+    }
+  })()
+
+  res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate")
+  return res.redirect(302, target)
 }

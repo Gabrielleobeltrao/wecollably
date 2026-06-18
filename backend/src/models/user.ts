@@ -226,6 +226,17 @@ const userSchema = new Schema({
   // vez que recebem um marketing email.
   marketingEmailsOptOut: { type: Boolean, default: false },
   unsubscribeToken:      { type: String, default: null, sparse: true, index: true, unique: true },
+  // Timestamp da PRIMEIRA reply de brand recebida por esse user. Setado uma
+  // vez no replyWebhook quando uma conv transiciona pra "replied" e essa
+  // flag ainda é null. Usado pelo trigger `first_reply_received` pra mandar
+  // email de parabéns / momento mágico depois do primeiro sucesso.
+  firstReplyAt: { type: Date, default: null, index: true },
+  // IANA timezone do user (ex: "America/Sao_Paulo", "America/New_York").
+  // Capturado no frontend via Intl.DateTimeFormat()…timeZone e enviado pro
+  // PATCH /user/timezone. Usado pelos marketing dispatchers em modo
+  // user_local pra mandar email na hora local do user. Null = fallback
+  // pro SCHEDULER_TZ.
+  timezone: { type: String, default: null },
   // Username único — vira local-part do email <username>@wecollably.com.
   // Opcional no schema pra permitir backfill incremental (legacy users ainda não têm).
   // Quando preenchido, deve ser único e seguir regex (validado em lib/username.ts).

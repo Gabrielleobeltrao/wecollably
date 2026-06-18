@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth"
 import { mongodbAdapter } from "@better-auth/mongo-adapter"
 import { MongoClient } from "mongodb"
 import { sendSystemEmail } from "../services/mailer/system.js"
+import { renderSystemTriggerHtml } from "../services/systemEmailTriggers.js"
 
 // Reusa o mesmo cluster Mongo da app. Pega o nome do DB direto do path da URI.
 // Native driver auto-conecta na primeira operação; passamos o `client` pra que
@@ -59,11 +60,12 @@ export const auth = betterAuth({
     minPasswordLength: 8,
     sendResetPassword: async ({ user, url }) => {
       const linkUrl = forceCallbackURL(url, `${FRONT_BASE}/login`)
-      await sendSystemEmail(
-        user.email,
-        "Reset your WeCollably password",
-        renderResetPasswordEmail(linkUrl),
-      )
+      const { subject, html } = await renderSystemTriggerHtml("system_password_reset", {
+        resetUrl:  linkUrl,
+        firstName: (user as any).firstName || (user as any).name || "",
+        email:     user.email,
+      })
+      await sendSystemEmail(user.email, subject, html)
     },
     resetPasswordTokenExpiresIn: 30 * 60, // 30min
   },
@@ -74,11 +76,12 @@ export const auth = betterAuth({
       // BA por default redireciona pra `${baseURL}/` (backend) depois de
       // verificar — cai no JSON do healthcheck. Força callbackURL pro front.
       const linkUrl = forceCallbackURL(url, `${FRONT_BASE}/HomeCreator`)
-      await sendSystemEmail(
-        user.email,
-        "Verify your WeCollably email",
-        renderVerifyEmail(linkUrl),
-      )
+      const { subject, html } = await renderSystemTriggerHtml("system_email_verify", {
+        verifyUrl: linkUrl,
+        firstName: (user as any).firstName || (user as any).name || "",
+        email:     user.email,
+      })
+      await sendSystemEmail(user.email, subject, html)
     },
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
@@ -109,11 +112,12 @@ export const auth = betterAuth({
       enabled: true,
       sendChangeEmailVerification: async ({ newEmail, url }: { user: unknown; newEmail: string; url: string }) => {
         const linkUrl = forceCallbackURL(url, `${FRONT_BASE}/HomeCreator`)
-        await sendSystemEmail(
-          newEmail,
-          "Confirm your new WeCollably email",
-          renderVerifyEmail(linkUrl),
-        )
+        // Reusa o template system_email_verify pra confirmação de novo email
+        const { html } = await renderSystemTriggerHtml("system_email_verify", {
+          verifyUrl: linkUrl,
+          email:     newEmail,
+        })
+        await sendSystemEmail(newEmail, "Confirm your new WeCollably email", html)
       },
     },
   },
@@ -137,33 +141,6 @@ export const auth = betterAuth({
   },
 })
 
-// ===== Email templates =====
-function renderResetPasswordEmail(resetUrl: string) {
-  return `
-    <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;text-align:center;">
-      <h1 style="font-size:28px;font-weight:800;background:linear-gradient(45deg,#f3bf3f,#e87428,#bf2d99,#5e51a8);background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;margin-bottom:16px;">WeCollably</h1>
-      <h2 style="margin-top:0;">Reset your password</h2>
-      <p>Click the button below to create a new password. This link expires in 30 minutes.</p>
-      <p style="margin:24px 0;">
-        <a href="${resetUrl}" style="display:inline-block;padding:12px 18px;text-decoration:none;border-radius:8px;background:linear-gradient(45deg,#f3bf3f,#e87428,#bf2d99,#5e51a8);color:#fff;font-weight:600;">Reset password</a>
-      </p>
-      <p style="font-size:12px;color:#666;">If you didn't request this, ignore this email.</p>
-      <hr style="border:none;border-top:1px solid #eee;margin:24px 0;" />
-      <p style="font-size:12px;color:#666;word-break:break-all;"><a href="${resetUrl}">${resetUrl}</a></p>
-    </div>
-  `
-}
-
-function renderVerifyEmail(verifyUrl: string) {
-  return `
-    <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;text-align:center;">
-      <h1 style="font-size:28px;font-weight:800;background:linear-gradient(45deg,#f3bf3f,#e87428,#bf2d99,#5e51a8);background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;margin-bottom:16px;">WeCollably</h1>
-      <h2 style="margin-top:0;">Verify your email</h2>
-      <p>Click below to verify your email address and finish creating your account.</p>
-      <p style="margin:24px 0;">
-        <a href="${verifyUrl}" style="display:inline-block;padding:12px 18px;text-decoration:none;border-radius:8px;background:linear-gradient(45deg,#f3bf3f,#e87428,#bf2d99,#5e51a8);color:#fff;font-weight:600;">Verify email</a>
-      </p>
-      <p style="font-size:12px;color:#666;word-break:break-all;"><a href="${verifyUrl}">${verifyUrl}</a></p>
-    </div>
-  `
-}
+// Templates de verify/reset agora vivem em EmailTrigger (system_*) — admin
+// edita pelo painel /adm/marketing. Fallback in-code está em
+// services/systemEmailTriggers.ts caso o doc não exista no DB.

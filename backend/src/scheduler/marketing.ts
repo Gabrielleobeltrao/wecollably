@@ -26,9 +26,35 @@ export async function runMarketingScheduler() {
     }
   }
 
-  // 2) Active triggers — cada um avalia condição + dedupe internos
-  const triggers = await EmailTrigger.find({ isActive: true }).select("_id name").lean() as any[]
+  // 2) Active triggers — cada um avalia condição + dedupe internos.
+  // sendAtMode=scheduler → só roda quando hora bate (scheduler TZ) + 1x/dia
+  // sendAtMode=user_local → roda TODO tick, dispatcher filtra users por TZ deles
+  // System triggers (verify/reset) são event-driven — disparados direto pelos
+  // fluxos do app (auth.ts). Scheduler ignora pra não dispatchar em massa.
+  const triggers = await EmailTrigger.find({
+    isActive: true,
+    "condition.type": { $nin: ["system_email_verify", "system_password_reset"] },
+  })
+    .select("_id name sendAtHour sendAtMode stats")
+    .lean() as any[]
+
+  const tz = process.env.SCHEDULER_TZ || "America/Sao_Paulo"
+  const nowLocal = new Date(now.toLocaleString("en-US", { timeZone: tz }))
+  const currentHour = nowLocal.getHours()
+  const todayKey = `${nowLocal.getFullYear()}-${nowLocal.getMonth()}-${nowLocal.getDate()}`
+
   for (const t of triggers) {
+    const mode = t.sendAtMode || "scheduler"
+    // Skip de hora só vale pra scheduler-mode. user_local roda todo tick
+    // e o dispatcher filtra cada user pela hora LOCAL dele.
+    if (mode === "scheduler" && t.sendAtHour !== null && t.sendAtHour !== undefined) {
+      if (t.sendAtHour !== currentHour) continue
+      if (t.stats?.lastRunAt) {
+        const lastLocal = new Date(new Date(t.stats.lastRunAt).toLocaleString("en-US", { timeZone: tz }))
+        const lastKey = `${lastLocal.getFullYear()}-${lastLocal.getMonth()}-${lastLocal.getDate()}`
+        if (lastKey === todayKey) continue
+      }
+    }
     try {
       const r = await dispatchTrigger(t._id)
       if (r.sent > 0) console.log(`[marketing] trigger ${t.name}: sent ${r.sent} (skipped ${r.skipped}, failed ${r.failed})`)

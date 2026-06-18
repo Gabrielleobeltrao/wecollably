@@ -1,8 +1,10 @@
 import { Router } from "express"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
 import {
-  listCampaigns, createCampaign, updateCampaign, sendCampaign, deleteCampaign, previewRecipients,
-  listTriggers, createTrigger, updateTrigger, deleteTrigger, runTrigger,
+  listCampaigns, createCampaign, updateCampaign, sendCampaign, deleteCampaign, cancelCampaign, restoreCampaign, previewRecipients, getCampaignDetail, listCampaignSends,
+  listTriggers, createTrigger, updateTrigger, deleteTrigger, runTrigger, getTriggerDetail, listTriggerSends,
+  listTemplates, createTemplate, updateTemplate, deleteTemplate, aiGenerateMarketingTemplate,
+  listAllMarketingSends, getMarketingStats,
   unsubscribe,
 } from "../controllers/marketing.controller.js"
 
@@ -11,19 +13,36 @@ const router = Router()
 // Public — sem auth (URL com token identifica o user)
 router.get("/unsub", unsubscribe)
 
+// Admin only — log agregado (broadcasts + triggers) pro dashboard
+router.get   ("/admin/marketing/sends",            requireAuth, requireAdm, listAllMarketingSends)
+router.get   ("/admin/marketing/stats",            requireAuth, requireAdm, getMarketingStats)
+
 // Admin only — broadcasts
 router.get   ("/admin/marketing/campaigns",         requireAuth, requireAdm, listCampaigns)
 router.post  ("/admin/marketing/campaigns",         requireAuth, requireAdm, createCampaign)
 router.post  ("/admin/marketing/campaigns/preview", requireAuth, requireAdm, previewRecipients)
-router.patch ("/admin/marketing/campaigns/:id",     requireAuth, requireAdm, updateCampaign)
-router.post  ("/admin/marketing/campaigns/:id/send", requireAuth, requireAdm, sendCampaign)
-router.delete("/admin/marketing/campaigns/:id",     requireAuth, requireAdm, deleteCampaign)
+router.get   ("/admin/marketing/campaigns/:id",         requireAuth, requireAdm, getCampaignDetail)
+router.get   ("/admin/marketing/campaigns/:id/sends",   requireAuth, requireAdm, listCampaignSends)
+router.patch ("/admin/marketing/campaigns/:id",         requireAuth, requireAdm, updateCampaign)
+router.post  ("/admin/marketing/campaigns/:id/send",    requireAuth, requireAdm, sendCampaign)
+router.post  ("/admin/marketing/campaigns/:id/cancel",  requireAuth, requireAdm, cancelCampaign)
+router.post  ("/admin/marketing/campaigns/:id/restore", requireAuth, requireAdm, restoreCampaign)
+router.delete("/admin/marketing/campaigns/:id",         requireAuth, requireAdm, deleteCampaign)
 
 // Admin only — triggers
 router.get   ("/admin/marketing/triggers",         requireAuth, requireAdm, listTriggers)
 router.post  ("/admin/marketing/triggers",         requireAuth, requireAdm, createTrigger)
-router.patch ("/admin/marketing/triggers/:id",     requireAuth, requireAdm, updateTrigger)
-router.delete("/admin/marketing/triggers/:id",     requireAuth, requireAdm, deleteTrigger)
-router.post  ("/admin/marketing/triggers/:id/run", requireAuth, requireAdm, runTrigger)
+router.get   ("/admin/marketing/triggers/:id",       requireAuth, requireAdm, getTriggerDetail)
+router.get   ("/admin/marketing/triggers/:id/sends", requireAuth, requireAdm, listTriggerSends)
+router.patch ("/admin/marketing/triggers/:id",       requireAuth, requireAdm, updateTrigger)
+router.delete("/admin/marketing/triggers/:id",       requireAuth, requireAdm, deleteTrigger)
+router.post  ("/admin/marketing/triggers/:id/run",   requireAuth, requireAdm, runTrigger)
+
+// Admin only — reusable templates
+router.get   ("/admin/marketing/templates",             requireAuth, requireAdm, listTemplates)
+router.post  ("/admin/marketing/templates",             requireAuth, requireAdm, createTemplate)
+router.post  ("/admin/marketing/templates/ai-generate", requireAuth, requireAdm, aiGenerateMarketingTemplate)
+router.patch ("/admin/marketing/templates/:id",         requireAuth, requireAdm, updateTemplate)
+router.delete("/admin/marketing/templates/:id",         requireAuth, requireAdm, deleteTemplate)
 
 export default router

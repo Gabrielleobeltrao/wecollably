@@ -46,7 +46,16 @@ const MarketingCampaignSchema = new Schema(
       default: "draft",
       index: true,
     },
-    scheduledAt: { type: Date, default: null, index: true },   // null = enviar agora
+    // "absolute" = scheduledAt é instante único (atual behavior). Todos
+    //              recebem ~ao mesmo tempo (UTC).
+    // "user_local" = scheduledLocalDate + scheduledLocalHour interpretados
+    //                em cada user.timezone individualmente. Cada user
+    //                recebe na hora LOCAL dele. Fallback pro SCHEDULER_TZ
+    //                quando user.timezone é null.
+    deliveryMode: { type: String, enum: ["absolute", "user_local"], default: "absolute" },
+    scheduledAt:        { type: Date,   default: null, index: true },  // absolute mode
+    scheduledLocalDate: { type: String, default: null },                // user_local mode (YYYY-MM-DD)
+    scheduledLocalHour: { type: Number, default: null },                // user_local mode (0..23)
     sentAt:      { type: Date, default: null },
     createdBy:   { type: Schema.Types.ObjectId, ref: "User", required: true },
     // Estatísticas acumuladas — atualizadas durante/após o envio.
@@ -58,6 +67,7 @@ const MarketingCampaignSchema = new Schema(
       opened:        { type: Number, default: 0 },
       bounced:       { type: Number, default: 0 },
       unsubscribed:  { type: Number, default: 0 },
+      clicked:       { type: Number, default: 0 },  // total cliques únicos (1º clique por send)
     },
   },
   { timestamps: true, collection: "marketingCampaigns" },
@@ -74,6 +84,19 @@ export const MarketingCampaign = model("MarketingCampaign", MarketingCampaignSch
  *
  * Index composto único: (campaignId, userId) — garante 1 send por par.
  */
+// Evento de clique individual (1 entrada por clique). Mantido inline pra ser
+// fácil de inspecionar (sem JOIN). Limitado naturalmente pela cardinalidade
+// de cliques que um único email recebe (~baixa em quase todos os casos).
+const MarketingClickSchema = new Schema(
+  {
+    at:  { type: Date, default: () => new Date() },
+    url: { type: String, required: true },
+    ip:  { type: String, default: null },
+    ua:  { type: String, default: null },
+  },
+  { _id: false },
+)
+
 const MarketingSendSchema = new Schema(
   {
     campaignId: { type: Schema.Types.ObjectId, ref: "MarketingCampaign", index: true },
@@ -84,6 +107,11 @@ const MarketingSendSchema = new Schema(
     firstOpenAt:     { type: Date, default: null },
     bouncedAt:       { type: Date, default: null },
     unsubscribedAt:  { type: Date, default: null },
+    // Click tracking: clicks[] tem o histórico completo; firstClickAt + clickCount
+    // são derivados pra query/sort rápidos sem precisar agregar o array.
+    firstClickAt:    { type: Date, default: null },
+    clickCount:      { type: Number, default: 0 },
+    clicks:          { type: [MarketingClickSchema], default: [] },
     providerMsgId:   { type: String, default: null, index: true },
     trackingId:      { type: String, default: null, index: true },
     error:           { type: String, default: null },
@@ -121,21 +149,45 @@ const EmailTriggerSchema = new Schema(
     name:    { type: String, required: true, trim: true },
     subject: { type: String, required: true, trim: true },
     html:    { type: String, required: true },
+    // Marca o trigger como "do sistema" — gerenciado por boot/seed, admin não pode
+    // deletar nem trocar a condição (só editar subject/html). Tipos system_*
+    // não rodam no scheduler — são disparados direto pelos fluxos do app
+    // (auth verify, reset password, etc.).
+    isSystem:  { type: Boolean, default: false, index: true },
     condition: {
       type: {
         type: String,
-        enum: ["signup_no_send", "signup_no_verify", "verify_no_send", "quota_threshold"],
+        enum: [
+          "signup_no_send",        // X dias após signup, nenhum email enviado
+          "signup_no_verify",      // X dias após signup, email não verificado
+          "verify_no_send",        // X dias após verify, nenhum email enviado
+          "signup_no_template",    // X dias após signup, templates.length === 0
+          "quota_near_limit",      // emailUsage.sent / planLimit >= quotaPercent
+          "first_reply_received",  // X dias após firstReplyAt — "parabéns!" pelo 1º reply
+          // ===== System (transactional) — disparado direto pelo app, não pelo scheduler =====
+          "system_email_verify",   // verify email no signup
+          "system_password_reset", // reset password
+        ],
         required: true,
       },
       daysAfter:      { type: Number, default: 1 },     // X dias depois do evento de referência
       requireNoSend:  { type: Boolean, default: true }, // só se totalEmailsSent === 0
-      quotaPercent:   { type: Number, default: null },  // só pra type=quota_threshold
+      quotaPercent:   { type: Number, default: 80 },    // só pra type=quota_near_limit (default 80%)
     },
     filter:    { type: RecipientFilterSchema, default: () => ({}) },
     isActive:  { type: Boolean, default: false, index: true },
+    // Hora do dia (0–23) em que esse trigger pode disparar. null = sem restrição
+    // (scheduler tenta a cada tick de 15min). Quando setado:
+    //   sendAtMode=scheduler → hora no SCHEDULER_TZ; dispara 1x/dia
+    //   sendAtMode=user_local → hora no TZ do user; loopa users e dispatcha
+    //                            quando user.localHour === sendAtHour
+    sendAtHour: { type: Number, default: null },
+    sendAtMode: { type: String, enum: ["scheduler", "user_local"], default: "scheduler" },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
     stats: {
       totalSent:    { type: Number, default: 0 },
+      totalOpened:  { type: Number, default: 0 },  // únicos (1º abertura por send)
+      totalClicked: { type: Number, default: 0 },  // únicos (1º clique por send)
       lastRunAt:    { type: Date, default: null },
     },
   },
@@ -144,3 +196,20 @@ const EmailTriggerSchema = new Schema(
 
 export type EmailTriggerDoc = InferSchemaType<typeof EmailTriggerSchema>
 export const EmailTrigger = model("EmailTrigger", EmailTriggerSchema)
+
+// ============================================================
+// MarketingTemplate — corpo+subject reutilizáveis pra acelerar
+// criação de broadcasts/triggers. Não dispara nada por si só.
+// ============================================================
+const MarketingTemplateSchema = new Schema(
+  {
+    name:    { type: String, required: true, trim: true },
+    subject: { type: String, required: true, trim: true },
+    html:    { type: String, required: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+  },
+  { timestamps: true, collection: "marketingTemplates" },
+)
+
+export type MarketingTemplateDoc = InferSchemaType<typeof MarketingTemplateSchema>
+export const MarketingTemplate = model("MarketingTemplate", MarketingTemplateSchema)

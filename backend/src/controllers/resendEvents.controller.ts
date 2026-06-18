@@ -1,6 +1,7 @@
 import { Request, Response } from "express"
 import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
+import { MarketingSend, MarketingCampaign } from "../models/marketing.js"
 
 // Resend webhook payload (event types: email.sent, email.delivered,
 // email.delivery_delayed, email.bounced, email.complained, email.opened,
@@ -53,11 +54,15 @@ export async function resendEventsWebhook(req: Request, res: Response) {
     return res.json({ ok: true, ignored: "no_type_or_id" })
   }
 
-  // ===== Lookup Message =====
+  // ===== Lookup Message + MarketingSend =====
   // providerMsgId é o ID que o Resend retornou no send (mailer.send) e que
-  // a gente salvou na Message. É o "email_id" do payload.
-  const msg = await Message.findOne({ providerMsgId: emailId })
-    .select("_id status userId conversationId toAddress").lean() as any
+  // a gente salvou na Message (outreach) ou MarketingSend (broadcasts/triggers).
+  const [msg, mktSend] = await Promise.all([
+    Message.findOne({ providerMsgId: emailId })
+      .select("_id status userId conversationId toAddress").lean(),
+    MarketingSend.findOne({ providerMsgId: emailId })
+      .select("_id bouncedAt campaignId").lean(),
+  ]) as any
 
   // Atualiza status da Message se aplicável (mesmo se não temos brand match)
   const STATUS_FROM_TYPE: Record<string, string> = {
@@ -112,6 +117,25 @@ export async function resendEventsWebhook(req: Request, res: Response) {
       { arrayFilters: [{ "em.email": { $in: targets } }] },
     )
     console.log(`[resendEvents] bounced ${targets.join(",")} — touched ${r.modifiedCount} brand(s)`)
+  }
+
+  // ===== MarketingSend (broadcasts/triggers) — bounce/complain =====
+  // Marca o send como bounced (apenas 1ª vez) e incrementa campaign.stats.bounced.
+  // Não toca Brand stats — esses sends não são pra brand catálogo.
+  if (mktSend && (type === "email.bounced" || type === "email.complained")) {
+    const isFirstBounce = !mktSend.bouncedAt
+    if (isFirstBounce) {
+      await MarketingSend.updateOne(
+        { _id: mktSend._id },
+        { $set: { bouncedAt: new Date(), error: evt.data?.bounce?.message || type } },
+      )
+      if (mktSend.campaignId) {
+        await MarketingCampaign.updateOne(
+          { _id: mktSend.campaignId },
+          { $inc: { "stats.bounced": 1 } },
+        ).catch(() => {})
+      }
+    }
   }
 
   return res.json({ ok: true })

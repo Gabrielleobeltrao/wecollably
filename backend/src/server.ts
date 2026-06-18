@@ -27,6 +27,7 @@ import {
   runAdminGrantExpiryOnBoot
 } from "./scheduler/adminGrantExpiry.js"
 import { scheduleMarketing } from "./scheduler/marketing.js"
+import { ensureSystemTriggers } from "./services/systemEmailTriggers.js"
 // import {
 //   scheduleReplyPoller,
 //   runReplyPollerOnBoot
@@ -55,6 +56,9 @@ import { scheduleMarketing } from "./scheduler/marketing.js"
     // ===== Admin grant expiry (reverte planos temporários) =====
     await runAdminGrantExpiryOnBoot()
     scheduleAdminGrantExpiry()
+
+    // ===== System email triggers (verify, reset) — cria docs idempotente =====
+    await ensureSystemTriggers()
 
     // ===== Email marketing (broadcasts agendadas + triggers automáticos) =====
     scheduleMarketing()
