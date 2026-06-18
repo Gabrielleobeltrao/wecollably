@@ -495,12 +495,6 @@ function OverviewTab({ campaigns, triggers, templates, loading, onGoTo, onViewCa
     })
     .slice(0, 3)
 
-  // 3 broadcasts mais recentes (sent first, then sending) — pro feed de atividade
-  const recentSent = campaigns
-    .filter(c => c.status === "sent" || c.status === "sending")
-    .sort((a, b) => new Date(b.sentAt || b.updatedAt).getTime() - new Date(a.sentAt || a.updatedAt).getTime())
-    .slice(0, 3)
-
   // 3 triggers que mais dispararam (sorted por lastRunAt desc, filtrando os q nunca rodaram)
   const recentTriggers = triggers
     .filter(t => t.stats?.lastRunAt)
