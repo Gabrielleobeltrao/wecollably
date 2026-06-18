@@ -110,6 +110,20 @@ export async function updateUserTimezone(timezone: string): Promise<void> {
     body: JSON.stringify({ timezone }),
   })
 }
+
+/** Pendente de exibir popup de welcome quando user sobe de tier. Backend seta
+ *  isso em admin update + Stripe webhook. Front mostra popup → dismissa. */
+export type PendingPlanWelcome = {
+  fromPlan:    PlanName | null
+  toPlan:      PlanName
+  triggeredAt: string
+  source:      "admin" | "stripe"
+}
+
+/** Fecha o popup de welcome — chamado uma vez quando o user clica "Got it". */
+export async function dismissPlanWelcome(): Promise<void> {
+  await apiFetch(`${BASE_URL}/user/plan-welcome/dismiss`, { method: "POST" })
+}
 // ================================================================
 
 // =============== NEW: tipos de billing ===========================
@@ -509,6 +523,14 @@ export type AdminOverview = {
     newLastMonth: number
     byRole: Record<string, number>
     byPlan: Record<string, number>
+    // Quebra dos pagos: byPlanPaid (Stripe real) vs byPlanGifted (grant do admin).
+    // Soma === byPlan dos planos pagos. Existe pra dashboard distinguir
+    // receita real de presente.
+    byPlanPaid?:   { pro: number; plus: number; max: number }
+    byPlanGifted?: { pro: number; plus: number; max: number }
+    totalPaying?:  number
+    totalGifted?:  number
+    giftsExpiringSoon?: number  // grants expirando nos próximos 7d
   }
   brands: {
     total: number
@@ -637,6 +659,7 @@ export type AdminUserRow = {
   plan: PlanName
   planExpiresAt: string | null  // ISO — quando setado, plan expira nessa data
   planGrantedAt?: string | null // ISO — âncora do reset mensal (só users com grant)
+  isGifted?: boolean             // true se o plano é grant do admin (não Stripe)
   emailVerified: boolean
   totalEmailsSent: number
   createdAt: string
@@ -653,7 +676,8 @@ export type AdminUsersResponse = {
 export async function listAdminUsers(params: {
   q?: string
   role?: "Creator" | "Adm" | ""
-  plan?: PlanName | ""
+  // "gifted" é filtro sintético — equivale a planGrantedAt!=null AND plan!=free.
+  plan?: PlanName | "gifted" | ""
   page?: number
   limit?: number
 } = {}): Promise<AdminUsersResponse> {
