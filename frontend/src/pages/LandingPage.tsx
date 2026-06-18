@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
+import { DriftingSpotlight, FloatingDots, FloatingSparkles } from "../components/PlanAnimations"
 import {
   ArrowRight, Sparkles, Mail, Send, Repeat, Inbox, ShieldCheck, Layers, Zap, Users,
   Star, Check, ChevronDown, Crown, Heart, Instagram,
@@ -1425,138 +1426,147 @@ export default function LandingPage() {
 
             {/* ============== PRO ============== */}
             <Reveal delay={60}>
-              <div className="h-full rounded-3xl border-2 border-[#e9e3ff] bg-gradient-to-br from-white to-[#faf7ff] p-6 flex flex-col">
-                <div className="text-xs font-bold tracking-widest uppercase text-[#5e51a8]">Pro</div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-4xl font-bold">$9.99</span>
-                  <span className="text-xs font-semibold text-[#98a2b3]">/ month</span>
-                </div>
-                <p className="mt-2 text-xs text-[#615a8a]">Step up your outreach with PRO contacts.</p>
-                <ul className="mt-5 flex flex-col gap-2 text-xs">
-                  <li className="flex items-start gap-2">
-                    <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-400 text-white flex items-center justify-center shrink-0 mt-0.5">
-                      <Check size={10} strokeWidth={3} />
-                    </span>
-                    <span className="text-[#2f2b54]">
-                      <span className="font-bold text-[9px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
-                      contacts unlocked
-                    </span>
-                  </li>
-                  {[
-                    "100 contacts / month",
-                    "30 AI credits / month",
-                    "5 templates",
-                    "All-in-one inbox",
-                  ].map((f, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span className="h-4 w-4 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+              <div className="relative h-full rounded-3xl bg-[linear-gradient(135deg,#2f2b54_0%,#5e51a8_50%,#8b6fc2_100%)] p-6 text-white overflow-hidden flex flex-col shadow-xl shadow-violet-500/15">
+                <DriftingSpotlight />
+                <div className="relative z-10 flex flex-col flex-1">
+                  <div className="text-xs font-bold tracking-widest uppercase text-white/80">Pro</div>
+                  <div className="mt-2 flex items-baseline gap-1.5">
+                    <span className="text-4xl font-bold">$9.99</span>
+                    <span className="text-xs font-semibold text-white/70">/ month</span>
+                  </div>
+                  <p className="mt-2 text-xs text-white/85">Step up your outreach with PRO contacts.</p>
+                  <ul className="mt-5 flex flex-col gap-2 text-xs">
+                    <li className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-400 text-white flex items-center justify-center shrink-0 mt-0.5">
                         <Check size={10} strokeWidth={3} />
                       </span>
-                      <span className="text-[#2f2b54]">{f}</span>
+                      <span>
+                        <span className="font-bold text-[9px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
+                        contacts unlocked
+                      </span>
                     </li>
-                  ))}
-                </ul>
-                <div className="mt-auto pt-6">
-                  <Link
-                    to="/register"
-                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-[#5e51a8] text-white font-bold text-sm hover:opacity-90 transition"
-                  >
-                    Start with Pro
-                  </Link>
+                    {[
+                      "100 contacts / month",
+                      "30 AI credits / month",
+                      "5 templates",
+                      "All-in-one inbox",
+                    ].map((f, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
+                          <Check size={10} strokeWidth={3} />
+                        </span>
+                        <span>{f}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-auto pt-6">
+                    <Link
+                      to="/register"
+                      className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
+                    >
+                      Start with Pro
+                    </Link>
+                  </div>
                 </div>
               </div>
             </Reveal>
 
             {/* ============== PLUS ============== */}
             <Reveal delay={120}>
-              <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#bf2d99] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-fuchsia-500/20">
-                <div className="absolute top-3 right-3">
+              <div className="relative h-full rounded-3xl bg-[linear-gradient(120deg,#2f2b54_0%,#5e51a8_30%,#bf2d99_70%,#e87428_100%)] bg-[length:180%_180%] animate-[plan-shimmer_8s_ease-in-out_infinite] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-fuchsia-500/20">
+                <FloatingDots />
+                <div className="absolute top-3 right-3 z-10">
                   <Pill className="bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54] text-[9px]">
                     <Crown size={10} /> Most popular
                   </Pill>
                 </div>
-                <div className="text-xs font-bold tracking-widest uppercase text-white/70">Plus</div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-4xl font-bold">$29.99</span>
-                  <span className="text-xs font-semibold text-white/70">/ month</span>
-                </div>
-                <p className="mt-2 text-xs text-white/80">Automated follow-ups unlock.</p>
-                <ul className="mt-5 flex flex-col gap-2 text-xs">
-                  <li className="flex items-start gap-2">
-                    <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
-                      <Check size={10} strokeWidth={3} />
-                    </span>
-                    <span><strong>Auto follow-ups</strong> + ONR</span>
-                  </li>
-                  {[
-                    "300 contacts / month",
-                    "100 AI credits / month",
-                    "10 templates",
-                    "PRO contacts unlocked",
-                    "Opened-but-no-reply (ONR)",
-                  ].map((f, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
+                <div className="relative z-10 flex flex-col flex-1">
+                  <div className="text-xs font-bold tracking-widest uppercase text-white/70">Plus</div>
+                  <div className="mt-2 flex items-baseline gap-1.5">
+                    <span className="text-4xl font-bold">$29.99</span>
+                    <span className="text-xs font-semibold text-white/70">/ month</span>
+                  </div>
+                  <p className="mt-2 text-xs text-white/80">Automated follow-ups unlock.</p>
+                  <ul className="mt-5 flex flex-col gap-2 text-xs">
+                    <li className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
                         <Check size={10} strokeWidth={3} />
                       </span>
-                      <span>{f}</span>
+                      <span><strong>Auto follow-ups</strong> + ONR</span>
                     </li>
-                  ))}
-                </ul>
-                <div className="mt-auto pt-6">
-                  <Link
-                    to="/register"
-                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
-                  >
-                    Go Plus <ArrowRight size={14} />
-                  </Link>
+                    {[
+                      "300 contacts / month",
+                      "100 AI credits / month",
+                      "10 templates",
+                      "PRO contacts unlocked",
+                      "Opened-but-no-reply (ONR)",
+                    ].map((f, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
+                          <Check size={10} strokeWidth={3} />
+                        </span>
+                        <span>{f}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-auto pt-6">
+                    <Link
+                      to="/register"
+                      className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
+                    >
+                      Go Plus <ArrowRight size={14} />
+                    </Link>
+                  </div>
                 </div>
               </div>
             </Reveal>
 
             {/* ============== MAX ============== */}
             <Reveal delay={180}>
-              <div className="relative h-full rounded-3xl bg-gradient-to-br from-[#1a1834] via-[#2f2b54] to-[#5e51a8] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-indigo-500/20 border border-white/10">
-                <div className="absolute top-3 right-3">
+              <div className="relative h-full rounded-3xl bg-[linear-gradient(135deg,#2f2b54_0%,#5e51a8_25%,#bf2d99_55%,#e87428_80%,#f3bf3f_100%)] bg-[length:200%_200%] animate-[plan-shimmer_5s_ease-in-out_infinite] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-indigo-500/20 border border-white/10">
+                <FloatingSparkles />
+                <div className="absolute top-3 right-3 z-10">
                   <Pill className="bg-white/15 backdrop-blur text-white text-[9px] border border-white/20">
                     <Sparkles size={10} /> Best value
                   </Pill>
                 </div>
-                <div className="text-xs font-bold tracking-widest uppercase text-white/70">Max</div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-4xl font-bold">$59.99</span>
-                  <span className="text-xs font-semibold text-white/70">/ month</span>
-                </div>
-                <p className="mt-2 text-xs text-white/80">Campaigns + follow-ups at power-creator scale.</p>
-                <ul className="mt-5 flex flex-col gap-2 text-xs">
-                  <li className="flex items-start gap-2">
-                    <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
-                      <Check size={10} strokeWidth={3} />
-                    </span>
-                    <span><strong>Campaigns</strong> + follow-ups</span>
-                  </li>
-                  {[
-                    "700 contacts / month",
-                    "300 AI credits / month",
-                    "25 templates",
-                    "PRO contacts unlocked",
-                    "Auto follow-ups + ONR",
-                  ].map((f, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
+                <div className="relative z-10 flex flex-col flex-1">
+                  <div className="text-xs font-bold tracking-widest uppercase text-white/70">Max</div>
+                  <div className="mt-2 flex items-baseline gap-1.5">
+                    <span className="text-4xl font-bold drop-shadow-[0_2px_6px_rgba(0,0,0,0.25)]">$59.99</span>
+                    <span className="text-xs font-semibold text-white/70">/ month</span>
+                  </div>
+                  <p className="mt-2 text-xs text-white/85">Campaigns + follow-ups at power-creator scale.</p>
+                  <ul className="mt-5 flex flex-col gap-2 text-xs">
+                    <li className="flex items-start gap-2">
+                      <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
                         <Check size={10} strokeWidth={3} />
                       </span>
-                      <span>{f}</span>
+                      <span><strong>Campaigns</strong> + follow-ups</span>
                     </li>
-                  ))}
-                </ul>
-                <div className="mt-auto pt-6">
-                  <Link
-                    to="/register"
-                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
-                  >
-                    Get Max <ArrowRight size={14} />
-                  </Link>
+                    {[
+                      "700 contacts / month",
+                      "300 AI credits / month",
+                      "25 templates",
+                      "PRO contacts unlocked",
+                      "Auto follow-ups + ONR",
+                    ].map((f, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <span className="h-4 w-4 rounded-full bg-white/20 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
+                          <Check size={10} strokeWidth={3} />
+                        </span>
+                        <span>{f}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-auto pt-6">
+                    <Link
+                      to="/register"
+                      className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
+                    >
+                      Get Max <ArrowRight size={14} />
+                    </Link>
+                  </div>
                 </div>
               </div>
             </Reveal>

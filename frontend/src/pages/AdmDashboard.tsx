@@ -4,7 +4,7 @@ import {
   Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck,
   Mail, AlertCircle, Repeat, Tag as TagIcon, Inbox as InboxIcon, UserPlus, Calendar,
   DollarSign, TrendingDown, Clock, Sparkles, MailCheck, AlertTriangle, Eye,
-  LogIn, Activity, Timer,
+  LogIn, Activity, Timer, Gift, RefreshCw,
 } from "lucide-react"
 import { fetchAdminOverview, isAdmin, toPublicUrl, type AdminOverview } from "../lib/api"
 
@@ -63,7 +63,10 @@ export default function AdmDashboard() {
     return () => { alive = false }
   }, [navigate])
 
-  // Load (refetches when range / custom dates change)
+  // Stale-while-revalidate: mantém `data` entre refetches pra não dar flash
+  // de unmount/remount na troca de filtros. `loading` cobre só primeira carga
+  // (data === null); subsequente usa `refreshing` (dim discreto, mesmo conteúdo).
+  const [refreshing, setRefreshing] = useState(false)
   useEffect(() => {
     let alive = true
     localStorage.setItem("admOverview.range", range)
@@ -73,7 +76,8 @@ export default function AdmDashboard() {
     }
     ;(async () => {
       try {
-        setLoading(true)
+        if (data) setRefreshing(true)
+        else      setLoading(true)
         const d = range === "custom"
           ? await fetchAdminOverview({ from: customFrom, to: customTo })
           : await fetchAdminOverview({ days: rangeDays! })
@@ -81,26 +85,42 @@ export default function AdmDashboard() {
       } catch (e: any) {
         if (alive) setErr(e?.message || "Failed to load")
       } finally {
-        if (alive) setLoading(false)
+        if (alive) {
+          setLoading(false)
+          setRefreshing(false)
+        }
       }
     })()
     return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range, rangeDays, customFrom, customTo])
 
-  if (loading) return <p className="p-6 text-sm text-[#64748b]">Loading…</p>
-  if (err)     return <p className="p-6 text-sm text-red-500">{err}</p>
-  if (!data)   return null
+  // Só mostra "Loading…" full-page na PRIMEIRA carga. Refetches subsequentes
+  // mantêm o conteúdo visível com opacidade reduzida + spinner no header.
+  if (loading && !data) return <p className="p-6 text-sm text-[#64748b]">Loading…</p>
+  if (err && !data)     return <p className="p-6 text-sm text-red-500">{err}</p>
+  if (!data)            return null
 
   const userGrowth = pctChange(data.users.newThisMonth, data.users.newLastMonth)
-  const paidCount = (data.users.byPlan.pro || 0) + (data.users.byPlan.plus || 0) + (data.users.byPlan.max || 0)
-  const paidPct   = data.users.total > 0 ? Math.round((paidCount / data.users.total) * 100) : 0
+  // PAYING = Stripe ativo/trialing (receita real). GIFTED = grants do admin.
+  // Conversion usa só os pagantes reais — presentes não devem inflar a métrica.
+  // Fallback pra usuários antigos do API (sem byPlanPaid): assume tudo como pago.
+  const payingCount  = data.users.totalPaying ?? (
+    (data.users.byPlan.pro || 0) + (data.users.byPlan.plus || 0) + (data.users.byPlan.max || 0)
+  )
+  const giftedCount  = data.users.totalGifted ?? 0
+  const payingPct    = data.users.total > 0 ? Math.round((payingCount / data.users.total) * 100) : 0
+  const giftsExpiring = data.users.giftsExpiringSoon ?? 0
 
   return (
     <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
-      {/* Header */}
+      {/* Header — sempre visível, indica refresh via spinner sutil. */}
       <div className="mt-10 flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-lg font-bold text-[#2f2b54]">Admin Overview</h1>
+          <h1 className="text-lg font-bold text-[#2f2b54] inline-flex items-center gap-2">
+            Admin Overview
+            {refreshing && <RefreshCw size={12} className="animate-spin text-[#5e51a8]" />}
+          </h1>
           <p className="text-xs text-[#98a2b3] mt-0.5">
             Updated {fmtRelative(data.generatedAt)} · {range === "custom" ? `${fmtDate(customFrom)} – ${fmtDate(customTo)}` : RANGE_LABELS[range].toLowerCase()}
           </p>
@@ -195,6 +215,9 @@ export default function AdmDashboard() {
         </div>
       </div>
 
+      {/* Wrapper de conteúdo — fica com opacity reduzida durante refresh,
+          dando feedback visual sem unmount/remount (anti-piscada).            */}
+      <div className={`transition-opacity duration-200 ${refreshing ? "opacity-60 pointer-events-none" : "opacity-100"}`}>
       {/* ===== Live pulse hero ===== */}
       <section className="mt-6 rounded-3xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white p-6 lg:p-8 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-10">
@@ -237,13 +260,19 @@ export default function AdmDashboard() {
           <SubGrid>
             <SubStat icon={<CheckCircle2 size={12} />} label="Verified"     value={data.users.verified}                  hint={`${data.users.unverified} unverified`} />
             <SubStat icon={<TrendingUp size={12} />}   label="New / month"  value={data.users.newThisMonth}              hint={`${data.users.newLastMonth} last`} />
-            <SubStat icon={<Crown size={12} />}        label="Paid"         value={(data.users.byPlan.pro || 0) + (data.users.byPlan.plus || 0) + (data.users.byPlan.max || 0)} hint={`${data.users.byPlan.free || 0} free`} />
+            <SubStat icon={<Crown size={12} />}        label="Paying"       value={payingCount}                          hint={`${data.users.byPlan.free || 0} free`} />
+            <SubStat
+              icon={<Gift size={12} />}
+              label="Gifted"
+              value={giftedCount}
+              hint={giftsExpiring > 0 ? `${giftsExpiring} expiring in 7d` : "admin grants"}
+            />
             <SubStat
               icon={<Sparkles size={12} />}
               label="Paid conversion"
-              value={paidPct}
+              value={payingPct}
               suffix="%"
-              hint={data.revenue.trialing > 0 ? `${data.revenue.trialing} trialing` : "paid / total"}
+              hint={data.revenue.trialing > 0 ? `${data.revenue.trialing} trialing` : "paying / total"}
             />
           </SubGrid>
         </GroupPanel>
@@ -346,15 +375,46 @@ export default function AdmDashboard() {
             <TrendingUp size={14} /> Distributions
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <Donut
-              title="Plans"
-              segments={[
-                { label: "Free", value: data.users.byPlan.free || 0, color: "#cbd5e1" },
-                { label: "Pro",  value: data.users.byPlan.pro  || 0, color: "#a78bfa" },
-                { label: "Plus", value: data.users.byPlan.plus || 0, color: "#f59e0b" },
-                { label: "Max",  value: data.users.byPlan.max  || 0, color: "#2f2b54" },
-              ]}
-            />
+            <div>
+              <Donut
+                title="Plans"
+                segments={[
+                  { label: "Free", value: data.users.byPlan.free || 0, color: "#cbd5e1" },
+                  { label: "Pro",  value: data.users.byPlan.pro  || 0, color: "#a78bfa" },
+                  { label: "Plus", value: data.users.byPlan.plus || 0, color: "#f59e0b" },
+                  { label: "Max",  value: data.users.byPlan.max  || 0, color: "#2f2b54" },
+                ]}
+              />
+              {/* Sub-split: paying vs gifted dentro dos planos pagos. Vai abaixo
+                  do donut pra dar contexto sem complicar a viz principal. */}
+              {data.users.byPlanPaid && data.users.byPlanGifted && (
+                <div className="mt-3 rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-3 text-[11px]">
+                  <div className="font-bold text-[10px] uppercase tracking-wider text-[#98a2b3] mb-2">
+                    Paid plans split
+                  </div>
+                  <ul className="space-y-1.5">
+                    {(["pro", "plus", "max"] as const).map((p) => {
+                      const paid   = data.users.byPlanPaid?.[p]   || 0
+                      const gifted = data.users.byPlanGifted?.[p] || 0
+                      const total  = paid + gifted
+                      if (total === 0) return null
+                      return (
+                        <li key={p} className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#2f2b54] capitalize">{p}</span>
+                          <span className="text-[#64748b]">
+                            <span className="text-emerald-700 font-bold tabular-nums">{paid}</span> paying
+                            {gifted > 0 && <>
+                              <span className="mx-1 text-[#cbd5e1]">·</span>
+                              <span className="text-[#2f2b54] font-bold tabular-nums">{gifted}</span> gifted
+                            </>}
+                          </span>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
             <Donut
               title="Conversation status"
               segments={[
@@ -476,6 +536,7 @@ export default function AdmDashboard() {
           actionHref="/adm/brands"
           actionLabel="Manage all"
         />
+      </div>
       </div>
     </main>
   )
@@ -783,15 +844,18 @@ function SubStat({
   label: string
   value: number
   hint?: string
-  tone?: "danger"
+  tone?: "danger" | "warning"
   suffix?: string
 }) {
+  const colorCls = tone === "danger"  && value > 0 ? "text-red-500"
+                 : tone === "warning" && value > 0 ? "text-amber-600"
+                 : "text-[#2f2b54]"
   return (
     <div>
       <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
         {icon} {label}
       </div>
-      <div className={`mt-0.5 text-lg font-bold tabular-nums ${tone === "danger" && value > 0 ? "text-red-500" : "text-[#2f2b54]"}`}>
+      <div className={`mt-0.5 text-lg font-bold tabular-nums ${colorCls}`}>
         {value.toLocaleString()}{suffix || ""}
       </div>
       {hint && <div className="text-[10px] text-[#98a2b3] truncate">{hint}</div>}

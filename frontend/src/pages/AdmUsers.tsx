@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom"
 import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, CheckCircle2, AlertCircle,
   Mail, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
-  User as UserIcon, Settings, Plus, Trash2, Clock,
+  User as UserIcon, Settings, Plus, Trash2, Clock, Gift,
   Megaphone, AlertTriangle, Instagram, Youtube, Building2,
 } from "lucide-react"
 import Portal from "../components/Portal"
@@ -38,7 +38,8 @@ export default function AdmUsers() {
   const [q, setQ] = useState("")
   const debouncedQ = useDebounced(q, 300)
   const [role, setRole] = useState<"" | "Creator" | "Adm">("")
-  const [plan, setPlan] = useState<"" | "free" | "pro" | "plus" | "max">("")
+  // "gifted" é filtro sintético: planGrantedAt != null AND plan != free
+  const [plan, setPlan] = useState<"" | "free" | "pro" | "plus" | "max" | "gifted">("")
   const [page, setPage] = useState(1)
   const [perPage, setPerPage] = useState<number>(() => {
     const saved = Number(localStorage.getItem("admUsers.perPage"))
@@ -218,6 +219,9 @@ export default function AdmUsers() {
             <option value="pro">Pro</option>
             <option value="plus">Plus</option>
             <option value="max">Max</option>
+            {/* "Gifted" não é um plano — é filtro sintético pra ver só users
+                com grant manual do admin. */}
+            <option value="gifted">🎁 Gifted (admin grants)</option>
           </select>
         </div>
       </div>
@@ -246,6 +250,17 @@ export default function AdmUsers() {
                       <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
                       {u.role === "Adm" && <Badge text="ADMIN" tone="purple" />}
                       {u.plan !== "free" && <PlanBadge plan={u.plan} />}
+                      {/* Ícone de presente quando o plano veio de grant do admin
+                          (não Stripe). Mostra ao lado do PlanBadge pra dar
+                          contexto rápido — não conta como receita real. */}
+                      {u.isGifted && (
+                        <span
+                          title="Granted by admin — not a paid Stripe subscription"
+                          className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#f7f3ff] border border-[#e9e3ff] text-[#5e51a8]"
+                        >
+                          <Gift size={10} />
+                        </span>
+                      )}
                       {u.planExpiresAt && (
                         <span
                           title={`Expires ${new Date(u.planExpiresAt).toLocaleDateString()} — then reverts to free`}

@@ -1,6 +1,6 @@
 import { Router } from "express"
 import { requireAdm, requireAuth } from "../middleware/requireAuth.js"
-import { getMe, listUsers, updateMe, checkUsernameAvailability, markTourComplete, resetTour, updateTimezone } from "../controllers/user.controller.js"
+import { getMe, listUsers, updateMe, checkUsernameAvailability, markTourComplete, resetTour, updateTimezone, dismissPlanWelcome } from "../controllers/user.controller.js"
 
 const router = Router()
 
@@ -14,5 +14,8 @@ router.delete("/tour-complete", requireAuth, resetTour)
 // Timezone — endpoint dedicado pro auto-detect na boot. Frontend dispara
 // 1x quando detecta diferença vs valor salvo.
 router.patch("/timezone", requireAuth, updateTimezone)
+// Plan welcome popup — fecha o popup mostrado quando user sobe de tier
+// (admin ou Stripe). Frontend chama uma vez quando user dismissa.
+router.post("/plan-welcome/dismiss", requireAuth, dismissPlanWelcome)
 
 export default router
