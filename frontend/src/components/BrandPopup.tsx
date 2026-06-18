@@ -448,7 +448,7 @@ export default function BrandPopup({
     >
       <div
         onClick={e => e.stopPropagation()}
-        className="relative flex flex-col w-full max-w-2xl lg:max-w-4xl max-h-[calc(100svh-1rem)] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+        className="relative flex flex-col w-full max-w-2xl lg:max-w-4xl max-h-[95dvh] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
       >
 
         {/* ===================== DETAILS VIEW ===================== */}

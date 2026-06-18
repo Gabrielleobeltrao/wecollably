@@ -484,7 +484,7 @@ export default function InfluencerTemplate() {
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-3xl max-h-[calc(100svh-1rem)] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full max-w-3xl max-h-[95dvh] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
@@ -720,7 +720,7 @@ export default function InfluencerTemplate() {
                   </button>
                 </div>
               </div>
-              <div className="p-5 flex flex-col gap-4 max-h-[calc(100svh-12rem)] sm:max-h-[70vh] overflow-y-auto">
+              <div className="p-5 flex flex-col gap-4 max-h-[calc(100svh_-_12rem)] sm:max-h-[70vh] overflow-y-auto">
                 <div data-tour="template-ai-controls" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <AiSelect
                     label="Tone"

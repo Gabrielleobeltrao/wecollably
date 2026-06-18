@@ -125,7 +125,7 @@ export default function EmailVerificationGate() {
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-xl max-h-[calc(100svh-1rem)] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden"
+          className="w-full max-w-xl max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby="verify-title"

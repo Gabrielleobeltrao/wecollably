@@ -114,7 +114,7 @@ export default function UpgradePlan({
         onClick={onClose}
       >
         <div
-          className="w-full max-w-4xl max-h-[calc(100svh-1rem)] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden"
+          className="w-full max-w-4xl max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden"
           role="dialog"
           aria-modal="true"
           onClick={(e) => e.stopPropagation()}
