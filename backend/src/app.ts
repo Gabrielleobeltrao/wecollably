@@ -17,6 +17,7 @@ import inboxRoutes from "./routes/inbox.routes.js"
 import adminRoutes from "./routes/admin.routes.js"
 import socialRoutes from "./routes/social.routes.js"
 import campaignRoutes from "./routes/campaign.routes.js"
+import marketingRoutes from "./routes/marketing.routes.js"
 import { trackOpen } from "./controllers/tracking.controller.js"
 
 const app = express()
@@ -81,6 +82,7 @@ app.use(inboxRoutes)
 app.use(adminRoutes)
 app.use(socialRoutes)
 app.use(campaignRoutes)
+app.use(marketingRoutes)
 
 // 404
 app.use((_req: Request, res: Response) => res.status(404).json({ error: "Not found" }))

@@ -26,6 +26,7 @@ import {
   scheduleAdminGrantExpiry,
   runAdminGrantExpiryOnBoot
 } from "./scheduler/adminGrantExpiry.js"
+import { scheduleMarketing } from "./scheduler/marketing.js"
 // import {
 //   scheduleReplyPoller,
 //   runReplyPollerOnBoot
@@ -54,6 +55,9 @@ import {
     // ===== Admin grant expiry (reverte planos temporários) =====
     await runAdminGrantExpiryOnBoot()
     scheduleAdminGrantExpiry()
+
+    // ===== Email marketing (broadcasts agendadas + triggers automáticos) =====
+    scheduleMarketing()
 
     // ===== Replies ===== (desativado)
     // await runReplyPollerOnBoot()
