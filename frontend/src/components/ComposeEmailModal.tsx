@@ -175,10 +175,10 @@ export default function ComposeEmailModal({
   return (
     <Portal>
       <div
-        className="fixed inset-0 z-[1000] bg-black/40 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+        className="fixed inset-0 z-[1000] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
         onClick={(e) => { if (e.target === e.currentTarget && !sending) onClose() }}
       >
-        <div className="w-full max-w-2xl max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden">
+        <div className="w-full h-full sm:h-auto max-w-2xl sm:max-h-[90vh] flex flex-col rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden">
           {/* Header */}
           <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
             <h2 className="text-base font-bold text-[#2f2b54]">New email</h2>
