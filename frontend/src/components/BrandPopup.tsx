@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, CornerDownRight, Users, Crown, Inbox } from "lucide-react"
+import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, CornerDownRight, Users, Crown, Inbox, Loader2, Globe } from "lucide-react"
 import PopularBadge from "./PopularBadge"
 import SimpleEmailEditor from "./SimpleEmailEditor"
-import { sendBrandEmails, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, type ManualCooldownStatus, type PlanName } from "../lib/api"
+import AiSelect from "./AiSelect"
+import {
+  AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
+  AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
+} from "../lib/aiGeneratorOptions"
+import { sendBrandEmails, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, aiGenerateTemplate, type ManualCooldownStatus, type PlanName, type AiCreditsStatus, type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Portal from "./Portal"
 import Toast from "./Toast"
@@ -175,6 +180,50 @@ export default function BrandPopup({
   const [user, setUser] = useState<{ plan: PlanName; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
+  // ===== AI generator inline (compact mode) =====
+  // Gera um email só pra essa brand sem precisar salvar como template.
+  // Resultado preenche subject/body direto no draft (não toca em template).
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiPrompt, setAiPrompt] = useState("")
+  const [aiGenerating, setAiGenerating] = useState(false)
+  const [aiCredits, setAiCredits] = useState<AiCreditsStatus | null>(null)
+
+  // Defaults persistentes: backend (user.aiGeneratorDefaults) > localStorage > "".
+  // Mesma key+ordem usadas em InfluencerTemplate — UX cross-página consistente.
+  const initialAiOpts = useMemo(() => {
+    try {
+      const userData = JSON.parse(localStorage.getItem("user") || "null") || {}
+      const ls = JSON.parse(localStorage.getItem("wecollably.aiGeneratorDefaults") || "null") || {}
+      const src = userData.aiGeneratorDefaults || ls || {}
+      return {
+        tone:     String(src.tone     ?? ""),
+        length:   String(src.length   ?? ""),
+        goal:     String(src.goal     ?? ""),
+        language: String(src.language ?? ""),
+        format:   String(src.format   ?? ""),
+        emoji:    String(src.emoji    ?? ""),
+      }
+    } catch {
+      return { tone: "", length: "", goal: "", language: "", format: "", emoji: "" }
+    }
+  }, [])
+  const [aiTone,     setAiTone]     = useState<AiTone     | "">(initialAiOpts.tone     as AiTone     | "")
+  const [aiLength,   setAiLength]   = useState<AiLength   | "">(initialAiOpts.length   as AiLength   | "")
+  const [aiGoal,     setAiGoal]     = useState<AiGoal     | "">(initialAiOpts.goal     as AiGoal     | "")
+  const [aiLanguage, setAiLanguage] = useState<AiLanguage | "">(initialAiOpts.language as AiLanguage | "")
+  const [aiFormat,   setAiFormat]   = useState<AiFormat   | "">(initialAiOpts.format   as AiFormat   | "")
+  const [aiEmoji,    setAiEmoji]    = useState<AiEmoji    | "">(initialAiOpts.emoji    as AiEmoji    | "")
+
+  // Sync pra localStorage em toda mudança (sobrevive reload sem precisar do backend).
+  useEffect(() => {
+    try {
+      localStorage.setItem("wecollably.aiGeneratorDefaults", JSON.stringify({
+        tone: aiTone, length: aiLength, goal: aiGoal,
+        language: aiLanguage, format: aiFormat, emoji: aiEmoji,
+      }))
+    } catch {}
+  }, [aiTone, aiLength, aiGoal, aiLanguage, aiFormat, aiEmoji])
+
   // Anexos manuais + ref pro input file
   const [extraAttachments, setExtraAttachments] = useState<TemplateAttachment[]>([])
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -256,14 +305,60 @@ export default function BrandPopup({
     }
   }, [])
 
-  // quando trocar de brand, limpa seleção e template
+  // Draft persistence — sobrevive a F5 sem precisar persistir no Mongo. Por
+  // (user implícito × brand): localStorage já é per-browser/per-user.
+  // Limpa automaticamente após envio bem-sucedido (lá embaixo).
+  const DRAFT_LS_PREFIX = "wecollably.draft.brand."
+  const draftKey = (id: string) => `${DRAFT_LS_PREFIX}${id}`
+
+  // Quando troca de brand: limpa seleção + tenta restaurar draft salvo
   useEffect(() => {
     setSelectedEmails([])
     setSelectedId("")
     setSelectedTemplate(null)
+
+    if (!brand?._id) {
+      setDraftTitle("")
+      setDraftBody("<p>Email text</p>")
+      return
+    }
+    try {
+      const raw = localStorage.getItem(draftKey(brand._id))
+      if (raw) {
+        const stored = JSON.parse(raw) as { title?: string; body?: string }
+        if (stored && (stored.title?.trim() || (stored.body && stored.body !== "<p>Email text</p>"))) {
+          setDraftTitle(stored.title || "")
+          setDraftBody(stored.body || "<p>Email text</p>")
+          return
+        }
+      }
+    } catch {}
     setDraftTitle("")
     setDraftBody("<p>Email text</p>")
   }, [brand?._id])
+
+  // Salva o draft no localStorage enquanto o user digita (debounce). Se tem
+  // template selecionado, persiste o ESTADO EDITADO (selectedTemplate.title/body)
+  // pra não perder edições. Drafts vazios/default são REMOVIDOS — evita lixo.
+  useEffect(() => {
+    if (!brand?._id) return
+    const id = brand._id
+    const t = setTimeout(() => {
+      const title = (selectedTemplate?.title ?? draftTitle) || ""
+      const body  = (selectedTemplate?.body  ?? draftBody)  || ""
+      const isEmpty = !title.trim() && (body === "<p>Email text</p>" || !body.trim())
+      if (isEmpty) {
+        localStorage.removeItem(draftKey(id))
+      } else {
+        try {
+          localStorage.setItem(draftKey(id), JSON.stringify({
+            title, body, savedAt: Date.now(),
+          }))
+        } catch {}
+      }
+    }, 400)
+    return () => clearTimeout(t)
+  }, [brand?._id, selectedTemplate, draftTitle, draftBody])
 
   function toggleSelectionGuarded(email: string, isPro?: boolean) {
     if (isPro && !hasProContacts(user?.plan)) {
@@ -288,6 +383,70 @@ export default function BrandPopup({
       setDraftBody("<p>Email text</p>")
     }
     setTemplateMenuOpen(false)
+  }
+
+  // Lê aiCredits inicial do localStorage user (sincronizado pelo api.ts).
+  useEffect(() => {
+    try {
+      const u = JSON.parse(localStorage.getItem("user") || "null")
+      if (u?.aiCredits) setAiCredits(u.aiCredits)
+    } catch {}
+  }, [])
+
+  async function runAiGenerate() {
+    const prompt = aiPrompt.trim()
+    // Prompt opcional quando goal foi escolhido — goal + brandId já dão contexto
+    // suficiente. Se nenhum dos dois, exige texto mínimo.
+    if (prompt.length < 5 && !aiGoal) {
+      setToast({ type: "error", message: "Tell me a bit more about what you want — or pick a goal." })
+      return
+    }
+    setAiGenerating(true)
+    try {
+      // Manda só o prompt do usuário — backend usa brandId pra puxar contexto
+      // web-cached da marca (Responses API + web_search com TTL).
+      const { template: out, credits, user: freshUser } = await aiGenerateTemplate(prompt, "initial", {
+        brandId: brand._id,
+        ...(aiTone     ? { tone:     aiTone     } : {}),
+        ...(aiLength   ? { length:   aiLength   } : {}),
+        ...(aiGoal     ? { goal:     aiGoal     } : {}),
+        ...(aiLanguage ? { language: aiLanguage } : {}),
+        ...(aiFormat   ? { format:   aiFormat   } : {}),
+        ...(aiEmoji    ? { emoji:    aiEmoji    } : {}),
+      })
+      // Sincroniza UI com a fonte de verdade do backend (aiGeneratorDefaults).
+      const srv = freshUser?.aiGeneratorDefaults
+      if (srv) {
+        setAiTone(    String(srv.tone     ?? "") as AiTone     | "")
+        setAiLength(  String(srv.length   ?? "") as AiLength   | "")
+        setAiGoal(    String(srv.goal     ?? "") as AiGoal     | "")
+        setAiLanguage(String(srv.language ?? "") as AiLanguage | "")
+        setAiFormat(  String(srv.format   ?? "") as AiFormat   | "")
+        setAiEmoji(   String(srv.emoji    ?? "") as AiEmoji    | "")
+      }
+      if (credits) setAiCredits(credits)
+      // Limpa template selecionado (este draft é one-off, não está vinculado a nenhum)
+      setSelectedId("")
+      setSelectedTemplate(null)
+      setDraftTitle(out.subject || "")
+      setDraftBody(out.body || "<p>Email text</p>")
+      setAiOpen(false)
+      setAiPrompt("")
+      setToast({
+        type: "success",
+        message: credits?.cost
+          ? `Generated for ${brand.name} (${credits.cost} credit${credits.cost > 1 ? "s" : ""} used).`
+          : `Generated for ${brand.name}.`,
+      })
+    } catch (err: any) {
+      if (err?.code === "ai_credits_exhausted") {
+        setShowUpgrade(true)
+      } else {
+        setToast({ type: "error", message: err?.message || "Failed to generate." })
+      }
+    } finally {
+      setAiGenerating(false)
+    }
   }
 
   // ===== Template dropdown (custom) =====
@@ -395,6 +554,12 @@ export default function BrandPopup({
           type: "success",
           message: `${resp.sent} ${resp.sent === 1 ? "contact reached" : "contacts reached"} successfully.`,
         })
+        // Draft enviado com sucesso — descarta do localStorage e reseta editor
+        if (brand?._id) localStorage.removeItem(draftKey(brand._id))
+        setSelectedTemplate(null)
+        setSelectedId("")
+        setDraftTitle("")
+        setDraftBody("<p>Email text</p>")
         // Refresh cooldown pra refletir os recém-enviados
         const sentEmails = unique.filter(e => !cooldownFails.some(f => f.email.toLowerCase() === e.toLowerCase()))
         if (sentEmails.length > 0) {
@@ -443,12 +608,12 @@ export default function BrandPopup({
   return (
     <Portal>
     <section
-      className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 lg:p-8"
+      className="fixed inset-0 z-[1000] bg-black/50 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4 lg:p-8"
       onClick={onDismissAll}
     >
       <div
         onClick={e => e.stopPropagation()}
-        className="relative flex flex-col w-full max-w-2xl lg:max-w-4xl max-h-[95dvh] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+        className="relative flex flex-col w-full h-full sm:h-auto max-w-2xl lg:max-w-4xl sm:max-h-[90vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
       >
 
         {/* ===================== DETAILS VIEW ===================== */}
@@ -616,7 +781,8 @@ export default function BrandPopup({
               {/* Template (custom dropdown) */}
               <div ref={templateMenuRef} data-tour="contact-template">
                 <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Template</label>
-                <div className="relative">
+                <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
                   <button
                     type="button"
                     onClick={() => setTemplateMenuOpen(o => !o)}
@@ -715,6 +881,119 @@ export default function BrandPopup({
                     </div>
                   )}
                 </div>
+                  {/* AI button — mesma linha do select, altura igual ao trigger (44px) */}
+                  <button
+                    type="button"
+                    onClick={() => setAiOpen(o => !o)}
+                    aria-expanded={aiOpen}
+                    title="Generate an email for this brand"
+                    className={`shrink-0 inline-flex items-center gap-1.5 h-[44px] px-3 sm:px-5 rounded-2xl text-xs font-bold transition shadow-sm ${
+                      aiOpen
+                        ? "bg-[#2f2b54] text-white"
+                        : "gradient-brand text-white hover:opacity-90"
+                    }`}
+                  >
+                    <Sparkles size={14} />
+                    <span className="hidden sm:inline">{aiOpen ? "Close" : "AI generate"}</span>
+                  </button>
+                </div>
+
+                {/* AI generator inline — preenche subject/body sem salvar template */}
+                {aiOpen && (
+                  <div className="mt-3 rounded-2xl border border-[#e9e3ff] bg-[#faf7ff] p-3">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#5e51a8] uppercase tracking-wider">
+                        <Sparkles size={12} /> Generate for {brand.name}
+                      </div>
+                      {aiCredits && (
+                        <span
+                          title={`${aiCredits.remaining}/${aiCredits.limit} AI credits left this month`}
+                          className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 ${
+                            aiCredits.remaining === 0
+                              ? "bg-red-50 text-red-700 border border-red-200"
+                              : aiCredits.remaining < 10
+                                ? "bg-amber-50 text-amber-700 border border-amber-200"
+                                : "bg-white text-[#5e51a8] border border-[#e9e3ff]"
+                          }`}
+                        >
+                          {aiCredits.remaining}/{aiCredits.limit}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Info: pitch usa dados reais da brand pesquisados na web */}
+                    <div className="mb-3 flex items-start gap-2 rounded-xl bg-white border border-[#e9e3ff] px-3 py-2">
+                      <Globe size={13} className="text-[#5e51a8] shrink-0 mt-0.5" />
+                      <p className="text-[11px] text-[#615a8a] leading-snug">
+                        Your email will land with real <strong className="text-[#2f2b54]">{brand.name}</strong> context — products, recent launches and brand voice.
+                      </p>
+                    </div>
+
+                    {/* Controles iguais aos da página de Templates */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
+                      <AiSelect label="Tone"     value={aiTone}     disabled={aiGenerating} options={AI_TONE_OPTIONS}     onChange={(v) => setAiTone(v as AiTone | "")} />
+                      <AiSelect label="Length"   value={aiLength}   disabled={aiGenerating} options={AI_LENGTH_OPTIONS}   onChange={(v) => setAiLength(v as AiLength | "")} />
+                      <AiSelect label="Goal"     value={aiGoal}     disabled={aiGenerating} options={AI_GOAL_OPTIONS}     onChange={(v) => setAiGoal(v as AiGoal | "")} />
+                      <AiSelect label="Language" value={aiLanguage} disabled={aiGenerating} options={AI_LANGUAGE_OPTIONS} onChange={(v) => setAiLanguage(v as AiLanguage | "")} />
+                      <AiSelect label="Format"   value={aiFormat}   disabled={aiGenerating} options={AI_FORMAT_OPTIONS}   onChange={(v) => setAiFormat(v as AiFormat | "")} />
+                      <AiSelect label="Emoji"    value={aiEmoji}    disabled={aiGenerating} options={AI_EMOJI_OPTIONS}    onChange={(v) => setAiEmoji(v as AiEmoji | "")} />
+                    </div>
+
+                    {/* Goal já dá intenção e brandId dá contexto da marca — o
+                        prompt vira opcional ("Extra details"). Sem nenhum dos
+                        dois sinais, o user precisa escrever pelo menos 5 chars. */}
+                    {(() => {
+                      const promptOptional = !!aiGoal // brandId sempre presente aqui (BrandPopup)
+                      const promptLabel = promptOptional ? "Extra details" : "Describe your pitch"
+                      const promptHelper = promptOptional ? "optional" : "required"
+                      const placeholder = promptOptional
+                        ? "Optional: any extra angle, recent news, or specifics you want to mention"
+                        : "e.g. Pitch a PR seeding collab for their new launch — mention my 32k IG audience"
+                      const canGenerate = aiPrompt.trim().length >= 5 || promptOptional
+                      return (
+                        <>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">{promptLabel}</label>
+                            <span className="text-[10px] text-[#98a2b3]">{promptHelper}</span>
+                          </div>
+                          <p className="text-[10px] text-[#98a2b3] leading-snug mb-1.5">
+                            Pick a goal above to skip this — or describe your angle for a more specific pitch.
+                          </p>
+                          <textarea
+                            value={aiPrompt}
+                            onChange={(e) => setAiPrompt(e.target.value.slice(0, 800))}
+                            disabled={aiGenerating}
+                            placeholder={placeholder}
+                            rows={3}
+                            className="w-full rounded-xl border border-[#e6e8ec] bg-white px-3 py-2 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#5e51a8]/15 transition disabled:opacity-60"
+                          />
+                          <div className="mt-2 flex items-center justify-between gap-2">
+                            <span className="text-[10px] text-[#98a2b3]">{aiPrompt.length}/800</span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => { setAiOpen(false); setAiPrompt("") }}
+                                disabled={aiGenerating}
+                                className="h-8 px-3 rounded-full text-xs font-bold text-[#64748b] hover:bg-white disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={runAiGenerate}
+                                disabled={aiGenerating || !canGenerate}
+                                className="h-8 px-4 rounded-full gradient-brand text-white text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                {aiGenerating ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                                {aiGenerating ? "Generating…" : "Generate"}
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      )
+                    })()}
+                  </div>
+                )}
               </div>
 
               {/* Subject + body */}
@@ -750,35 +1029,35 @@ export default function BrandPopup({
                 </div>
               </div>
 
-              {/* ===== Auto follow-up (per-send) =====
-                 Fica dentro do body scrollável (não como footer shrink-0).
-                 Se ficasse shrink-0, no mobile com o FU expandido ele empurrava
-                 o Send pra fora do card e o overflow-hidden do container clipava
-                 o botão. Como parte do scroll, o usuário rola pra ver. */}
-              <div className="border-t border-[#e6e8ec] pt-4" data-tour="contact-followup">
-                <FollowupSection
-                  isPro={hasFollowups(user?.plan)}
-                  open={fuOpen}
-                  onToggleOpen={() => setFuOpen((p) => !p)}
-                  enabled={fuEnabled}
-                  onEnabledChange={setFuEnabled}
-                  delayDays={fuDelayDays}
-                  onDelayChange={(v) => setFuDelayDays(Math.max(FU_DELAY_MIN, Math.min(FU_DELAY_MAX, v)))}
-                  templateIds={fuTemplateIds}
-                  onTemplateIdsChange={setFuTemplateIds}
-                  followupTemplates={followupTemplates}
-                  maxCount={FU_COUNT_MAX}
-                  onUpgrade={() => setShowUpgrade(true)}
-                  // Opened but no reply props — nested dentro do auto follow-up
-                  onrEnabled={onrEnabled}
-                  onOnrEnabledChange={setOnrEnabled}
-                  onrTemplateId={onrTemplateId}
-                  onOnrTemplateIdChange={setOnrTemplateId}
-                  onrDelayDays={onrDelayDays}
-                  onOnrDelayChange={(v) => setOnrDelayDays(Math.max(0, Math.min(14, v)))}
-                  openedNoreplyTemplates={openedNoreplyTemplates}
-                />
-              </div>
+            </div>
+
+            {/* ===== Auto follow-up (per-send) — fixo na parte de baixo =====
+               Fica como bloco shrink-0 entre o body scrollável e o Send.
+               Quando expandido com muito conteúdo, ele mesmo controla overflow
+               via max-height + scroll interno na FollowupSection. */}
+            <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3 max-h-[40vh] overflow-y-auto" data-tour="contact-followup">
+              <FollowupSection
+                isPro={hasFollowups(user?.plan)}
+                open={fuOpen}
+                onToggleOpen={() => setFuOpen((p) => !p)}
+                enabled={fuEnabled}
+                onEnabledChange={setFuEnabled}
+                delayDays={fuDelayDays}
+                onDelayChange={(v) => setFuDelayDays(Math.max(FU_DELAY_MIN, Math.min(FU_DELAY_MAX, v)))}
+                templateIds={fuTemplateIds}
+                onTemplateIdsChange={setFuTemplateIds}
+                followupTemplates={followupTemplates}
+                maxCount={FU_COUNT_MAX}
+                onUpgrade={() => setShowUpgrade(true)}
+                // Opened but no reply props — nested dentro do auto follow-up
+                onrEnabled={onrEnabled}
+                onOnrEnabledChange={setOnrEnabled}
+                onrTemplateId={onrTemplateId}
+                onOnrTemplateIdChange={setOnrTemplateId}
+                onrDelayDays={onrDelayDays}
+                onOnrDelayChange={(v) => setOnrDelayDays(Math.max(0, Math.min(14, v)))}
+                openedNoreplyTemplates={openedNoreplyTemplates}
+              />
             </div>
 
             {/* Send sticky bottom */}
