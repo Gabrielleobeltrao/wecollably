@@ -174,7 +174,7 @@ export default function CampaignSchedulePage() {
             <Megaphone size={18} className="text-[#5e51a8]" /> Campaign schedule
           </h1>
           <p className="text-xs text-[#64748b] mt-1">
-            Day-by-day contact assignments. Multi-contact brands are spread across days when possible.
+            Day-by-day plan. Multi-contact brands spread out.
           </p>
         </div>
         <Link
@@ -340,10 +340,7 @@ export default function CampaignSchedulePage() {
             {selectedAssignments.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center py-12 text-center px-4">
                 <Calendar size={28} className="text-[#cbd5e1]" />
-                <p className="mt-3 text-sm text-[#64748b]">No sends scheduled for this day.</p>
-                <p className="mt-1 text-[11px] text-[#98a2b3]">
-                  Pick another day on the calendar or check if this is a send day.
-                </p>
+                <p className="mt-3 text-sm text-[#64748b]">No sends this day.</p>
               </div>
             ) : (
               <ul className="flex-1 overflow-y-auto divide-y divide-[#f0f2f6]">
