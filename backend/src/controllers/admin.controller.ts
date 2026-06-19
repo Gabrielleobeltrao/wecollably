@@ -1539,6 +1539,17 @@ export async function listAiUsageLogs(req: Request, res: Response) {
       catch { /* invalid id → no match */ filter.userId = null }
     }
     if (req.query.feature) filter.feature = String(req.query.feature)
+    // Scope: filtra dentro de template_generate — drafts ad-hoc pra brand específica
+    // (com brandId) vs templates genéricos.
+    // - $in [null, ""] casa null/empty/missing (Mongo trata $in:[null] como
+    //   match em docs SEM o campo também — cobre logs antigos pré-brandId).
+    // - "brand" exige campo presente E não-null/empty.
+    const scope = String(req.query.scope || "")
+    if (scope === "brand") {
+      filter["input.brandId"] = { $exists: true, $nin: [null, ""] }
+    } else if (scope === "generic") {
+      filter["input.brandId"] = { $in: [null, ""] }
+    }
     // Date range — espera "YYYY-MM-DD"
     const fromStr = String(req.query.from || "").trim()
     const toStr   = String(req.query.to   || "").trim()
@@ -1550,9 +1561,10 @@ export async function listAiUsageLogs(req: Request, res: Response) {
     if (req.query.search) {
       const s = String(req.query.search).trim()
       if (s) filter.$or = [
-        { "input.prompt": { $regex: s, $options: "i" } },
-        { "output.name":  { $regex: s, $options: "i" } },
-        { "output.subject": { $regex: s, $options: "i" } },
+        { "input.prompt":    { $regex: s, $options: "i" } },
+        { "input.brandName": { $regex: s, $options: "i" } },
+        { "output.name":     { $regex: s, $options: "i" } },
+        { "output.subject":  { $regex: s, $options: "i" } },
       ]
     }
 
@@ -1561,29 +1573,48 @@ export async function listAiUsageLogs(req: Request, res: Response) {
       AiUsageLog.countDocuments(filter),
     ])
 
-    // Hydrate user info pra UI
-    const userIds = Array.from(new Set((logs as any[]).map((l) => String(l.userId))))
+    // Hydrate user info pra UI — pula userId null (logs system-wide tipo brand_context_fetch)
+    const userIds = Array.from(new Set(
+      (logs as any[])
+        .map((l) => l.userId)
+        .filter((id) => id != null && mongoose.Types.ObjectId.isValid(id))
+        .map((id) => String(id))
+    ))
     const users = await User.find({ _id: { $in: userIds } })
       .select({ email: 1, firstName: 1, lastName: 1, plan: 1 }).lean() as any[]
     const userMap = new Map(users.map((u) => [String(u._id), u]))
 
     const items = (logs as any[]).map((l) => {
       const u = userMap.get(String(l.userId))
+      // Previews variam por feature — template_generate tem prompt/name/subject,
+      // brand_context_fetch tem brandName/summary, etc.
+      let inputPreview = ""
+      let outputPreview = ""
+      if (l.feature === "brand_context_fetch") {
+        inputPreview  = String(l.input?.brandName || "")
+        outputPreview = String(l.output?.summary  || "").slice(0, 160)
+      } else {
+        inputPreview  = String(l.input?.prompt || "").slice(0, 160)
+        outputPreview = String(l.output?.name  || "") + (l.output?.subject ? ` — ${l.output.subject}` : "")
+      }
+      // userId pode ser null (ex: brand_context_fetch é system-wide, não user-bound)
+      const userObj = u ? {
+        id:    String(u._id),
+        email: u.email,
+        name:  [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email,
+        plan:  u.plan || "free",
+      } : l.userId == null
+        ? { id: "", email: "(system)", name: "(system)", plan: "free" }
+        : { id: String(l.userId), email: "(deleted user)", name: "(deleted user)", plan: "free" }
       return {
         id:        String(l._id),
         createdAt: l.createdAt,
         feature:   l.feature,
         provider:  l.provider,
         model:     l.model,
-        user: u ? {
-          id:    String(u._id),
-          email: u.email,
-          name:  [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email,
-          plan:  u.plan || "free",
-        } : { id: String(l.userId), email: "(deleted user)", name: "(deleted user)", plan: "free" },
-        // Preview truncado — full em /admin/ai-logs/:id
-        inputPreview:  String(l.input?.prompt || "").slice(0, 160),
-        outputPreview: String(l.output?.name || "") + (l.output?.subject ? ` — ${l.output.subject}` : ""),
+        user:      userObj,
+        inputPreview,
+        outputPreview,
         tokens:    l.tokens,
         credits:   l.credits,
       }
