@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, Sparkles,
   RefreshCw, AlertCircle, User as UserIcon, Hash, Crown,
-  Filter as FilterIcon, Calendar,
+  Filter as FilterIcon, Calendar, ChevronDown, Check,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
@@ -15,8 +15,9 @@ import {
 } from "../lib/api"
 
 const FEATURE_OPTIONS = [
-  { value: "",                  label: "Any feature" },
-  { value: "template_generate", label: "Template generation" },
+  { value: "",                     label: "Any feature" },
+  { value: "template_generate",    label: "Template generation" },
+  { value: "brand_context_fetch",  label: "Brand description (web)" },
 ] as const
 
 function useDebounced<T>(value: T, delay = 300): T {
@@ -47,6 +48,80 @@ function getPageWindow(current: number, total: number): (number | "…")[] {
   return out
 }
 
+/** Dropdown custom no estilo do sistema (rounded-full, mesma altura/cor dos
+ *  outros controles da página). Substitui o `<select>` nativo que não combinava. */
+function PerPageDropdown({
+  value, onChange, options,
+}: {
+  value: number
+  onChange: (v: number) => void
+  options: number[]
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onDoc(e: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false)
+    }
+    document.addEventListener("mousedown", onDoc)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onDoc)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [open])
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className={`h-10 px-4 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 transition ${
+          open
+            ? "border-[#2f2b54] bg-white text-[#2f2b54]"
+            : "border-[#e6e8ec] text-[#64748b] hover:bg-[#f0f2f6]"
+        }`}
+      >
+        <Hash size={14} />
+        <span className="tabular-nums">{value} / page</span>
+        <ChevronDown size={14} className={`transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          className="absolute right-0 top-[calc(100%+6px)] z-30 min-w-[140px] bg-white border border-[#e6e8ec] rounded-2xl shadow-xl overflow-hidden"
+        >
+          {options.map((n) => {
+            const active = n === value
+            return (
+              <button
+                key={n}
+                type="button"
+                role="option"
+                aria-selected={active}
+                onClick={() => { onChange(n); setOpen(false) }}
+                className={`w-full flex items-center justify-between gap-3 px-3 py-2 text-left text-xs font-semibold transition hover:bg-[#f8f9fb] ${
+                  active ? "bg-[#f7f3ff] text-[#5e51a8]" : "text-[#2f2b54]"
+                }`}
+              >
+                <span className="tabular-nums">{n} / page</span>
+                {active && <Check size={12} className="text-[#5e51a8] shrink-0" />}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function AdmAiLogs() {
   const navigate = useNavigate()
 
@@ -57,6 +132,7 @@ export default function AdmAiLogs() {
   const [showFilters, setShowFilters] = useState(false)
   const [selectedUser, setSelectedUser] = useState<{ id: string; label: string } | null>(null)
   const [feature, setFeature] = useState<string>("")
+  const [scope, setScope] = useState<"" | "brand" | "generic">("")
   const [from, setFrom] = useState<string>("")
   const [to, setTo]     = useState<string>("")
 
@@ -89,7 +165,7 @@ export default function AdmAiLogs() {
   }, [perPage])
 
   // Reset to page 1 on filter change
-  useEffect(() => { setPage(1) }, [debouncedQ, perPage, selectedUser?.id, feature, from, to])
+  useEffect(() => { setPage(1) }, [debouncedQ, perPage, selectedUser?.id, feature, scope, from, to])
 
   // Fetch list
   useEffect(() => {
@@ -99,6 +175,7 @@ export default function AdmAiLogs() {
       search:  debouncedQ || undefined,
       userId:  selectedUser?.id || undefined,
       feature: feature || undefined,
+      scope:   scope || undefined,
       from:    from || undefined,
       to:      to   || undefined,
       page, limit: perPage,
@@ -110,12 +187,13 @@ export default function AdmAiLogs() {
       .catch((e) => !abort && setErr(e?.message || "Failed to load logs"))
       .finally(() => !abort && setLoading(false))
     return () => { abort = true }
-  }, [debouncedQ, page, perPage, selectedUser?.id, feature, from, to])
+  }, [debouncedQ, page, perPage, selectedUser?.id, feature, scope, from, to])
 
   // Chips de filtros ativos pra exibir abaixo do header
   const activeFilters = [
     selectedUser && { key: "user", label: `user: ${selectedUser.label}`, clear: () => setSelectedUser(null) },
     feature      && { key: "feature", label: `feature: ${FEATURE_OPTIONS.find(o => o.value === feature)?.label || feature}`, clear: () => setFeature("") },
+    scope        && { key: "scope",   label: `scope: ${scope === "brand" ? "brand-specific" : "generic"}`, clear: () => setScope("") },
     from         && { key: "from", label: `from: ${from}`, clear: () => setFrom("") },
     to           && { key: "to",   label: `to: ${to}`,     clear: () => setTo("") },
   ].filter(Boolean) as Array<{ key: string; label: string; clear: () => void }>
@@ -187,13 +265,7 @@ export default function AdmAiLogs() {
             </span>
           )}
         </button>
-        <select
-          value={perPage}
-          onChange={(e) => setPerPage(Number(e.target.value))}
-          className="h-10 px-3 rounded-full border border-[#e6e8ec] bg-white text-xs font-semibold text-[#2f2b54]"
-        >
-          {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
-        </select>
+        <PerPageDropdown value={perPage} onChange={setPerPage} options={[10, 20, 50, 100]} />
         {(q || activeFilters.length > 0) && (
           <button onClick={clearFilters} className="text-xs font-bold text-[#5e51a8] hover:underline">
             Clear all
@@ -361,6 +433,32 @@ export default function AdmAiLogs() {
                   </div>
                 </div>
 
+                {/* Scope pills — refina template_generate em "específico de brand" vs "genérico" */}
+                <div>
+                  <div className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3] mb-2 flex items-center gap-1.5">
+                    <Sparkles size={12} /> Template scope
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {([
+                      { value: "" as const,        label: "Any" },
+                      { value: "brand" as const,   label: "Brand-specific" },
+                      { value: "generic" as const, label: "Generic" },
+                    ]).map((opt) => (
+                      <button
+                        key={opt.value || "__any"}
+                        onClick={() => setScope(opt.value)}
+                        className={`text-xs font-bold px-4 h-9 rounded-full border transition ${
+                          scope === opt.value
+                            ? "bg-[#2f2b54] text-white border-[#2f2b54]"
+                            : "border-[#e6e8ec] text-[#64748b] hover:bg-[#f0f2f6]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Date range */}
                 <div>
                   <div className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3] mb-2 flex items-center gap-1.5">
@@ -392,7 +490,7 @@ export default function AdmAiLogs() {
               </div>
               <div className="border-t border-[#e6e8ec] px-6 py-3 flex justify-between gap-2 shrink-0">
                 <button
-                  onClick={() => { setSelectedUser(null); setFeature(""); setFrom(""); setTo("") }}
+                  onClick={() => { setSelectedUser(null); setFeature(""); setScope(""); setFrom(""); setTo("") }}
                   className="text-xs font-bold px-4 h-10 rounded-full text-[#64748b] hover:bg-[#f0f2f6]"
                 >
                   Clear

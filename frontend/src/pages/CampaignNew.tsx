@@ -657,9 +657,7 @@ export default function CampaignNew() {
             <Megaphone size={18} className="text-[#5e51a8]" /> Configure campaign
           </h1>
           <p className="text-xs text-[#64748b] mt-1">
-            {isEditMode
-              ? "Edit your current campaign settings — changes apply on save."
-              : "Set it up once. We'll send to the brands you pick at the pace you choose."}
+            {isEditMode ? "Changes apply on save." : "Brands, pace, schedule — set once."}
           </p>
         </div>
       </div>
@@ -673,7 +671,7 @@ export default function CampaignNew() {
         n={1}
         icon={<FileText size={14} />}
         title="Basics"
-        subtitle="Name + how much of your monthly account budget this campaign can use."
+        subtitle="Name + monthly budget share."
       >
         <Field label="Campaign name">
           <input
@@ -701,7 +699,7 @@ export default function CampaignNew() {
         n={2}
         icon={<FileText size={14} />}
         title="Templates"
-        subtitle="The default email and, optionally, month-based overrides."
+        subtitle="Default email + optional month overrides."
       >
         <TemplatesSection
           initialTemplates={initialTemplates}
@@ -759,30 +757,26 @@ export default function CampaignNew() {
         n={3}
         icon={<Calendar size={14} />}
         title="Schedule"
-        subtitle="How fast and when the campaign runs."
+        subtitle="Pace + sending window."
       >
         {/* CRITICAL NOTE — explica como o teto semanal é derivado de dias × janela */}
-        <div className="rounded-xl border-2 border-amber-300 bg-gradient-to-br from-amber-50 to-orange-50 p-4 mb-5 flex items-start gap-3">
-          <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <Info size={16} />
+        <div className="rounded-xl border-2 border-amber-300 bg-gradient-to-br from-amber-50 to-orange-50 p-3.5 mb-5 flex items-start gap-3">
+          <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <Info size={14} />
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-bold text-[#2f2b54]">
-              Total weekly emails — initials and follow-ups share the budget
+              Weekly total = initials + follow-ups
             </p>
-            <p className="text-xs text-[#64748b] mt-1">
-              This is the total of all sends per week (initials + follow-ups). Hard sender
-              limits still apply: <strong>{EMAILS_PER_HOUR}/hour</strong> (1 every 30 min)
-              and <strong>{HARD_DAILY_CAP}/day total</strong> for anti-spam.
+            <p className="text-[11px] text-[#64748b] mt-0.5">
+              Hard cap: <strong>1 every 30 min</strong> · <strong>{HARD_DAILY_CAP}/day</strong>.
             </p>
             <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white/70 border border-amber-200 px-3 py-1 text-[11px] text-[#2f2b54]">
-              <span className="tabular-nums">{sendDays.length} day{sendDays.length === 1 ? "" : "s"}</span>
+              <span className="tabular-nums">{sendDays.length}d</span>
               <span className="text-amber-700">×</span>
-              <span className="tabular-nums">{hoursWindow}h window</span>
-              <span className="text-amber-700">×</span>
-              <span className="tabular-nums">{EMAILS_PER_HOUR}/h</span>
+              <span className="tabular-nums">{maxPerDay}/day</span>
               <span className="text-amber-700">=</span>
-              <strong className="text-[#5e51a8] tabular-nums">{maxPerWeek}/week max</strong>
+              <strong className="text-[#5e51a8] tabular-nums">{maxPerWeek}/wk max</strong>
             </div>
           </div>
         </div>
@@ -813,16 +807,14 @@ export default function CampaignNew() {
             Quando o user atinge o cap, anuncia explicitamente. */}
         <div className="mt-2 flex items-center gap-2 text-[11px] text-[#64748b] flex-wrap">
           <span>
-            Max <strong className="text-[#5e51a8] tabular-nums">{derivedDailyCap}</strong> per day
-            {contactsPerWeek >= sendDaysCount ? (
-              <> ({contactsPerWeek} sends spread across {sendDaysCount} day{sendDaysCount === 1 ? "" : "s"}, window allows {maxPerDay}/day)</>
-            ) : (
-              <> ({contactsPerWeek} send{contactsPerWeek === 1 ? "" : "s"} per week — most days will have 0)</>
+            Max <strong className="text-[#5e51a8] tabular-nums">{derivedDailyCap}</strong>/day
+            {contactsPerWeek < sendDaysCount && (
+              <> — most days will have 0</>
             )}
           </span>
           {contactsPerWeek >= maxPerWeek && (
             <span className="text-amber-700 font-bold">
-              ⚠ You're at the safe cap. Add days or extend the sending window to send more.
+              ⚠ At cap. Add days or extend window for more.
             </span>
           )}
         </div>
@@ -888,7 +880,7 @@ export default function CampaignNew() {
             </Field>
           </div>
           <p className="text-[11px] text-[#98a2b3] mt-1.5">
-            Emails only fire within this window — never overnight, never on the weekend (unless you enable those days above).
+            Only fires inside this window.
           </p>
         </div>
 
@@ -899,75 +891,21 @@ export default function CampaignNew() {
               <Shield size={14} />
             </div>
             <div>
-              <div className="text-sm font-bold text-[#2f2b54]">Deliverability protection</div>
-              <div className="text-[11px] text-[#64748b]">Anti-spam rules we apply automatically — can't be turned off.</div>
+              <div className="text-sm font-bold text-[#2f2b54]">Deliverability</div>
+              <div className="text-[11px] text-[#64748b]">Anti-spam rules — always on.</div>
             </div>
           </div>
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs text-[#2f2b54]">
-            <RuleRow>
-              <strong>Max {maxPerDay} sends/day</strong> ({EMAILS_PER_HOUR}/hour × {hoursWindow}h window, capped at {HARD_DAILY_CAP})
-              <span className="text-[#64748b]"> — prevents accidental bursts</span>
-            </RuleRow>
-            <RuleRow>
-              <strong>3-min minimum gap</strong> between any two sends
-              <span className="text-[#64748b]"> — looks human, not robotic</span>
-            </RuleRow>
-            <RuleRow>
-              <strong>30-day cooldown</strong> per brand contact
-              <span className="text-[#64748b]"> — never double-hits the same email, even across campaigns</span>
-            </RuleRow>
-            <RuleRow>
-              <strong>Auto-pause on 3+ bounces in 24h</strong>
-              <span className="text-[#64748b]"> — protects your domain reputation</span>
-            </RuleRow>
-            <RuleRow>
-              <strong>Skips replies & unsubscribes</strong>
-              <span className="text-[#64748b]"> — brand that replies is removed from the campaign queue</span>
-            </RuleRow>
-            <RuleRow>
-              <strong>Spread evenly</strong> through your sending hours
-              <span className="text-[#64748b]"> — no batch blasts at the top of the hour</span>
-            </RuleRow>
+          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-[#2f2b54]">
+            <RuleRow><strong>Max {maxPerDay}/day</strong> in your {hoursWindow}h window</RuleRow>
+            <RuleRow><strong>1 every 30 min</strong> — never faster</RuleRow>
+            <RuleRow><strong>30-day cooldown</strong> per contact</RuleRow>
+            <RuleRow><strong>Auto-pause</strong> on 3+ bounces / 24h</RuleRow>
+            <RuleRow><strong>Skips</strong> replies & unsubscribes</RuleRow>
+            <RuleRow><strong>Even spread</strong> across hours</RuleRow>
           </ul>
         </div>
 
         {/* Projection — agora consome o schedule engine real */}
-        {totalBrands > 0 && (
-          <div className="mt-5 rounded-xl border border-[#e6e8ec] bg-[#f8f9fb] p-4 flex flex-col gap-2 text-xs">
-            <div className="flex items-center gap-2 text-[#2f2b54]">
-              <Sparkles size={12} className="text-[#5e51a8]" />
-              <span className="font-bold">Projection</span>
-            </div>
-            <div className="text-[#64748b]">
-              <span className="font-bold text-[#5e51a8]">{scheduledInitials} initial{scheduledInitials === 1 ? "" : "s"}</span>
-              {scheduledFollowups > 0 && (
-                <> + <span className="font-bold text-[#bf2d99]">{scheduledFollowups} follow-up{scheduledFollowups === 1 ? "" : "s"}</span></>
-              )}
-              {" = "}<span className="font-bold text-[#2f2b54]">{totalSendsNeeded} sends</span>
-              {" queued in the next 24 months across "}
-              <span className="font-bold text-[#2f2b54]">{totalBrands} brand{totalBrands === 1 ? "" : "s"}</span>
-              {" "}({totalInitials > totalBrands && <>multi-contact — </>}
-              {totalInitials} email{totalInitials === 1 ? "" : "s"} on file).
-            </div>
-            <div className="text-[#64748b]">
-              At <span className="font-bold text-[#2f2b54]">{contactsPerWeek}/week</span> total
-              ({sendDays.length} send day{sendDays.length === 1 ? "" : "s"} × max {derivedDailyCap}/day) —
-              campaign runs indefinitely; each brand restarts the sequence{" "}
-              <span className="font-bold text-[#2f2b54]">{loopCooldownDays} days</span> after each initial (follow-ups happen inside this window).
-            </div>
-            {followup.enabled && followupSteps > 0 && (
-              <div className="text-[#64748b]">
-                Each email gets <span className="font-bold text-[#bf2d99]">{followupSteps} follow-up{followupSteps === 1 ? "" : "s"}</span>{" "}
-                spaced <span className="font-bold text-[#2f2b54]">{followup.delayDays} day{followup.delayDays === 1 ? "" : "s"}</span> apart —
-                auto-sent, sharing the weekly budget with initials.
-              </div>
-            )}
-            <div className="text-[#98a2b3] text-[11px] pt-1 border-t border-[#e6e8ec]">
-              Engine prioritises due follow-ups first (anti-starvation), then new initials.
-              30-day cooldown per email is enforced across campaigns.
-            </div>
-          </div>
-        )}
       </Section>
 
       {/* ============== 4. BRANDS (summary + botão pra abrir modal) ============== */}
@@ -975,7 +913,7 @@ export default function CampaignNew() {
         n={4}
         icon={<Building2 size={14} />}
         title="Brands"
-        subtitle="Pick the brands you want to reach in this campaign."
+        subtitle="Who to reach."
       >
         {/* Capacity hint — derivado das settings de schedule + loop. Mostra
             o teto sustentável e avisa se passou. */}
@@ -993,33 +931,27 @@ export default function CampaignNew() {
             <div className="flex-1">
               <div className="font-bold text-[#2f2b54]">
                 {overCapacity ? (
-                  <>You've picked <span className="text-amber-700">{totalInitials} emails</span> — above the cap of <span className="text-amber-700">{maxSustainableEmails}</span> on rotation</>
+                  <><span className="text-amber-700">{totalInitials}</span> picked · cap <span className="text-amber-700">{maxSustainableEmails}</span></>
                 ) : (
-                  <>Cap: <span className="text-[#5e51a8]">~{maxSustainableEmails} brand emails on rotation</span></>
+                  <>Cap: <span className="text-[#5e51a8]">~{maxSustainableEmails}</span> contacts on rotation</>
                 )}
                 {capLimitedBy === "account" && accountMonthlyEmailLimit !== null && (
                   <span className="ml-1 text-[10px] font-normal text-[#98a2b3]">
-                    (account quota: {Math.round(campaignQuotaPct * 100)}% of {accountMonthlyEmailLimit}/month)
+                    ({Math.round(campaignQuotaPct * 100)}% of {accountMonthlyEmailLimit}/mo)
                   </span>
                 )}
               </div>
               <div className="text-[#64748b] mt-0.5">
-                With <strong>{contactsPerWeek} emails/week</strong> and a{" "}
-                <strong>{loopCooldownDays}-day loop cooldown</strong>
-                {followupSteps > 0 && <> + <strong>{followupSteps} follow-up{followupSteps === 1 ? "" : "s"}</strong> ({sendsPerCycleTotal} sends per contact per cycle)</>}.
-                Each contact is touched once every <strong>~{cycleLengthDays} days</strong> —
-                so {maxSustainableEmails ?? "—"} contacts ≈{" "}
-                <strong className="text-[#5e51a8]">{Math.round((maxSustainableEmails ?? 0) * planningDays / cycleLengthDays)} initials/month</strong>
-                {followupSteps > 0 && <> + <strong className="text-[#bf2d99]">{Math.round((maxSustainableEmails ?? 0) * followupSteps * planningDays / cycleLengthDays)} follow-ups/month</strong></>}.
-                {accountMonthlyEmailLimit !== null && (
-                  <> Your plan: <strong>{accountMonthlyEmailLimit} emails/month</strong> · this campaign uses up to{" "}
-                  <strong>{campaignMonthlyEmailBudget}</strong> ({Math.round(campaignQuotaPct * 100)}%).</>
-                )}
+                {contactsPerWeek}/wk · {loopCooldownDays}d cooldown
+                {followupSteps > 0 && <> · {followupSteps} FU ({sendsPerCycleTotal}/cycle)</>}
+                {" — "}cycle ~<strong>{cycleLengthDays}d</strong>, ≈
+                <strong className="text-[#5e51a8]"> {Math.round((maxSustainableEmails ?? 0) * planningDays / cycleLengthDays)} initials/mo</strong>
+                {followupSteps > 0 && <> + <strong className="text-[#bf2d99]">{Math.round((maxSustainableEmails ?? 0) * followupSteps * planningDays / cycleLengthDays)} FU/mo</strong></>}.
                 {overCapacity && (
-                  <> Excess will queue past the 24-month preview — {
+                  <> Excess queues past 24mo — {
                     capLimitedBy === "account"
-                      ? "upgrade your plan or pick fewer."
-                      : "raise the weekly cap, shorten the cooldown, or pick fewer."
+                      ? "upgrade plan or pick fewer."
+                      : "raise cap, cut cooldown, or pick fewer."
                   }</>
                 )}
               </div>

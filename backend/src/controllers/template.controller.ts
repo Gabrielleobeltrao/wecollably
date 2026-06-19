@@ -9,6 +9,7 @@ import {
   type TemplateLanguage, type TemplateFormat, type TemplateEmoji,
 } from "../services/aiTemplateGenerator.js"
 import { precheckAiCredits, chargeAiCredits, tokensToCredits } from "../services/aiCredits.js"
+import { getBrandAiContext } from "../services/brandAiContext.js"
 import { AiUsageLog } from "../models/aiUsageLog.js"
 
 function getUserId(req: Request): string {
@@ -153,9 +154,6 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     const body = req.body || {}
     const rawPrompt = String(body.prompt || "").trim()
     const rawType   = String(body.type   || "initial").trim()
-    if (!rawPrompt || rawPrompt.length < 5) {
-      return res.status(400).json({ error: "prompt_too_short", min: 5 })
-    }
     if (rawPrompt.length > 800) {
       return res.status(400).json({ error: "prompt_too_long", max: 800 })
     }
@@ -168,9 +166,28 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     const tone     = TONE_VALUES.includes(body.tone)         ? body.tone     as TemplateTone     : undefined
     const length   = LENGTH_VALUES.includes(body.length)     ? body.length   as TemplateLength   : undefined
     const goal     = GOAL_VALUES.includes(body.goal)         ? body.goal     as TemplateGoal     : undefined
+
+    // Prompt vira opcional SÓ quando tem brandId — porque aí o brand context
+    // (web search) já dá material concreto pra IA escrever em cima. Na Templates
+    // page (sem brand), goal sozinho deixaria o template muito genérico — então
+    // ainda exigimos o prompt mínimo.
+    const hasBrandId = !!body.brandId && Types.ObjectId.isValid(String(body.brandId))
+    if ((!rawPrompt || rawPrompt.length < 5) && !hasBrandId) {
+      return res.status(400).json({ error: "prompt_too_short", min: 5 })
+    }
     const language = LANGUAGE_VALUES.includes(body.language) ? body.language as TemplateLanguage : undefined
     const format   = FORMAT_VALUES.includes(body.format)     ? body.format   as TemplateFormat   : undefined
     const emoji    = EMOJI_VALUES.includes(body.emoji)       ? body.emoji    as TemplateEmoji    : undefined
+
+    // Brand context opcional — vem do BrandPopup quando gera "ad-hoc" pra uma
+    // brand específica. Usa cache + web search por baixo (60 dias TTL).
+    // Falha silenciosa: se não conseguir, gerador roda sem o contexto.
+    const rawBrandId = String(body.brandId || "").trim()
+    let brandContext: string | null = null
+    if (rawBrandId && Types.ObjectId.isValid(rawBrandId)) {
+      const ctx = await getBrandAiContext(rawBrandId)
+      brandContext = ctx.summary
+    }
 
     // Quais variáveis o user tem dados pra preencher? Computa via buildSocialVars
     // (mesmo helper que o outreach usa em runtime). Vars com string não-vazia
@@ -187,6 +204,10 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       prompt: rawPrompt, type,
       tone, length, goal, language, format, emoji,
       availableVars,
+      brandContext: brandContext || undefined,
+      // BrandPopup gera draft one-off (não salva como template) → economiza
+      // tokens omitindo o "name" no schema.
+      includeName: !hasBrandId,
       apiKey,
     })
 
@@ -209,6 +230,9 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
         language: language ?? null,
         format:   format   ?? null,
         emoji:    emoji    ?? null,
+        // Marca quando o draft é direcionado a uma brand específica (BrandPopup).
+        // Permite filtrar no AdmAiLogs por "brand-specific" vs "generic template".
+        brandId:  hasBrandId ? rawBrandId : null,
       },
       output: {
         name:    generated.name,

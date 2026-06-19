@@ -52,11 +52,11 @@ export default function SuggestBrandModal({ open, onClose }: Props) {
   return (
     <Portal>
       <div
-        className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/40 p-2 sm:p-4"
+        className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/40 p-0 sm:p-4"
         onClick={onClose}
       >
         <div
-          className="w-full max-w-lg max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-xl overflow-hidden"
+          className="w-full h-full sm:h-auto max-w-lg sm:max-h-[90vh] flex flex-col rounded-none sm:rounded-2xl bg-white shadow-xl overflow-hidden"
           role="dialog"
           aria-modal="true"
           onClick={(e) => e.stopPropagation()}

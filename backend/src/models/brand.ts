@@ -35,6 +35,14 @@ export interface BrandStats {
   updatedAt: Date
 }
 
+export interface BrandAiContext {
+  // O texto em si vive em `description` (campo único pra economizar storage e
+  // manter sempre fresco). Aqui ficam só metadados: quando foi a última busca
+  // web e a fonte (auto via web_search ou edição manual do admin).
+  fetchedAt: Date
+  source?: "openai_web_search" | "manual"
+}
+
 export interface BrandDocument extends Document {
   name: string
   nameLower: string
@@ -51,6 +59,9 @@ export interface BrandDocument extends Document {
 
   // Stats pré-computadas pra ordenar a listagem por popularidade.
   stats?: BrandStats
+
+  // Cache de contexto web pra gerador de email (TTL controlado em runtime).
+  aiContext?: BrandAiContext
 }
 
 const SCORE_WEIGHT = { conversation: 0.5, reply: 2, open: 0.3 } as const
@@ -99,6 +110,12 @@ const brandSchema = new Schema<BrandDocument>(
       openCount:         { type: Number, default: 0 },
       score:             { type: Number, default: 0, index: true },
       updatedAt:         { type: Date,   default: () => new Date() },
+    },
+
+    // Metadados do web context — o texto em si fica em `description`.
+    aiContext: {
+      fetchedAt: { type: Date,   default: null },
+      source:    { type: String, default: null },
     },
   },
   {

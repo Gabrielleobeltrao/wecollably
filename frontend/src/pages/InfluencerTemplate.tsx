@@ -6,6 +6,11 @@ import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, hasFollowu
 import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji, AiCreditsStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
+import AiSelect from "../components/AiSelect"
+import {
+  AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
+  AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
+} from "../lib/aiGeneratorOptions"
 
 type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
 
@@ -479,12 +484,12 @@ export default function InfluencerTemplate() {
       {editing && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+            className="fixed inset-0 z-[1000] bg-black/50 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
             onClick={closeModal}
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-3xl max-h-[95dvh] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full h-full sm:h-auto max-w-3xl sm:max-h-[92vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
@@ -680,12 +685,12 @@ export default function InfluencerTemplate() {
       {aiType && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1001] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+            className="fixed inset-0 z-[1001] bg-black/50 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
             onClick={closeAiPrompt}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-lg lg:max-w-3xl bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative w-full h-full sm:h-auto max-w-lg lg:max-w-3xl bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl flex flex-col"
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] gap-3">
                 <div className="flex items-center gap-2 min-w-0">
@@ -722,89 +727,12 @@ export default function InfluencerTemplate() {
               </div>
               <div className="p-5 flex flex-col gap-4 max-h-[calc(100svh_-_12rem)] sm:max-h-[70vh] overflow-y-auto">
                 <div data-tour="template-ai-controls" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <AiSelect
-                    label="Tone"
-                    value={aiTone}
-                    disabled={aiGenerating}
-                    options={[
-                      { value: "",             label: "Auto",         hint: "Let the AI choose" },
-                      { value: "friendly",     label: "Friendly",     hint: "Warm and conversational" },
-                      { value: "professional", label: "Professional", hint: "Polished and respectful" },
-                      { value: "playful",      label: "Playful",      hint: "Light and witty" },
-                      { value: "formal",       label: "Formal",       hint: "Reserved, for legacy brands" },
-                      { value: "bold",         label: "Bold",         hint: "Confident and direct" },
-                      { value: "casual",       label: "Casual",       hint: "Like a friendly DM" },
-                      { value: "enthusiastic", label: "Enthusiastic", hint: "High-energy and excited" },
-                      { value: "storytelling", label: "Storytelling", hint: "Leads with a hook" },
-                    ]}
-                    onChange={(v) => setAiTone(v as AiTone | "")}
-                  />
-                  <AiSelect
-                    label="Length"
-                    value={aiLength}
-                    disabled={aiGenerating}
-                    options={[
-                      { value: "",       label: "Auto",   hint: "Let the AI choose" },
-                      { value: "tiny",   label: "Tiny",   hint: "1 paragraph (~30–60 words)" },
-                      { value: "short",  label: "Short",  hint: "60–100 words" },
-                      { value: "medium", label: "Medium", hint: "120–200 words" },
-                      { value: "long",   label: "Long",   hint: "220–300 words" },
-                    ]}
-                    onChange={(v) => setAiLength(v as AiLength | "")}
-                  />
-                  <AiSelect
-                    label="Goal"
-                    value={aiGoal}
-                    disabled={aiGenerating}
-                    options={[
-                      { value: "",               label: "Auto",           hint: "Let the AI choose" },
-                      { value: "free_product",   label: "Free product",   hint: "PR seeding in exchange for content" },
-                      { value: "paid_collab",    label: "Paid collab",    hint: "Open the rates conversation" },
-                      { value: "intro_call",     label: "Intro call",     hint: "Quick chat to explore fit" },
-                      { value: "just_say_hi",    label: "Just say hi",    hint: "Stay top-of-mind, no hard ask" },
-                      { value: "event_invite",   label: "Event invite",   hint: "Invite brand to an event" },
-                      { value: "affiliate",      label: "Affiliate",      hint: "Apply to ambassador program" },
-                      { value: "ugc_pitch",      label: "UGC pitch",      hint: "Offer brand-owned content" },
-                      { value: "reintroduction", label: "Reintroduction", hint: "Re-engage after a long gap" },
-                    ]}
-                    onChange={(v) => setAiGoal(v as AiGoal | "")}
-                  />
-                  <AiSelect
-                    label="Language"
-                    value={aiLanguage}
-                    disabled={aiGenerating}
-                    options={[
-                      { value: "",   label: "Auto",      hint: "Match the prompt" },
-                      { value: "en", label: "English",   hint: "Whole email in English" },
-                      { value: "pt", label: "Português", hint: "Inteiro em português (BR)" },
-                      { value: "es", label: "Español",   hint: "Todo en español neutro" },
-                    ]}
-                    onChange={(v) => setAiLanguage(v as AiLanguage | "")}
-                  />
-                  <AiSelect
-                    label="Format"
-                    value={aiFormat}
-                    disabled={aiGenerating}
-                    options={[
-                      { value: "",        label: "Auto",    hint: "Let the AI choose" },
-                      { value: "prose",   label: "Prose",   hint: "Paragraphs only" },
-                      { value: "bullets", label: "Bullets", hint: "Scannable bullet list" },
-                      { value: "mixed",   label: "Mixed",   hint: "Intro + one short list + close" },
-                    ]}
-                    onChange={(v) => setAiFormat(v as AiFormat | "")}
-                  />
-                  <AiSelect
-                    label="Emoji"
-                    value={aiEmoji}
-                    disabled={aiGenerating}
-                    options={[
-                      { value: "",      label: "Auto",  hint: "Let the AI choose" },
-                      { value: "none",  label: "None",  hint: "No emoji at all" },
-                      { value: "light", label: "Light", hint: "At most one, in the subject" },
-                      { value: "heavy", label: "Heavy", hint: "Where they add personality" },
-                    ]}
-                    onChange={(v) => setAiEmoji(v as AiEmoji | "")}
-                  />
+                  <AiSelect label="Tone"     value={aiTone}     disabled={aiGenerating} options={AI_TONE_OPTIONS}     onChange={(v) => setAiTone(v as AiTone | "")} />
+                  <AiSelect label="Length"   value={aiLength}   disabled={aiGenerating} options={AI_LENGTH_OPTIONS}   onChange={(v) => setAiLength(v as AiLength | "")} />
+                  <AiSelect label="Goal"     value={aiGoal}     disabled={aiGenerating} options={AI_GOAL_OPTIONS}     onChange={(v) => setAiGoal(v as AiGoal | "")} />
+                  <AiSelect label="Language" value={aiLanguage} disabled={aiGenerating} options={AI_LANGUAGE_OPTIONS} onChange={(v) => setAiLanguage(v as AiLanguage | "")} />
+                  <AiSelect label="Format"   value={aiFormat}   disabled={aiGenerating} options={AI_FORMAT_OPTIONS}   onChange={(v) => setAiFormat(v as AiFormat | "")} />
+                  <AiSelect label="Emoji"    value={aiEmoji}    disabled={aiGenerating} options={AI_EMOJI_OPTIONS}    onChange={(v) => setAiEmoji(v as AiEmoji | "")} />
                 </div>
 
                 <div data-tour="template-ai-prompt">
@@ -871,85 +799,6 @@ export default function InfluencerTemplate() {
         onClose={() => setToast(null)}
       />
     </main>
-  )
-}
-
-// Select customizado pros controles do gerador AI — label em cima, trigger
-// estilo botão, dropdown popover com hint por opção.
-type AiSelectOption = { value: string; label: string; hint?: string }
-function AiSelect({
-  label, value, options, onChange, disabled,
-}: {
-  label: string
-  value: string
-  options: AiSelectOption[]
-  onChange: (v: string) => void
-  disabled?: boolean
-}) {
-  const [open, setOpen] = useState(false)
-  const wrapRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    function onDoc(e: MouseEvent) {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener("mousedown", onDoc)
-    return () => document.removeEventListener("mousedown", onDoc)
-  }, [open])
-
-  const selected = options.find((o) => o.value === value) || options[0]
-
-  return (
-    <div className="min-w-0">
-      <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-1.5">
-        {label}
-      </div>
-      <div ref={wrapRef} className="relative">
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => setOpen((o) => !o)}
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          className={`w-full h-10 flex items-center justify-between gap-2 px-3 rounded-2xl border bg-white text-sm transition disabled:opacity-50 disabled:cursor-not-allowed ${
-            open
-              ? "border-[#2f2b54] ring-2 ring-[#2f2b54]/10"
-              : "border-[#e6e8ec] hover:border-[#2f2b54]/40"
-          }`}
-        >
-          <span className="font-semibold text-[#2f2b54] truncate">{selected.label}</span>
-          <ChevronDown size={14} className={`text-[#64748b] shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
-        </button>
-        {open && (
-          <div
-            role="listbox"
-            className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 bg-white border border-[#e6e8ec] rounded-2xl shadow-xl overflow-hidden max-h-[260px] overflow-y-auto"
-          >
-            {options.map((opt) => {
-              const active = opt.value === value
-              return (
-                <button
-                  key={opt.value || "__auto"}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  onClick={() => { onChange(opt.value); setOpen(false) }}
-                  className={`w-full px-3 py-2 text-left transition hover:bg-[#f8f9fb] ${active ? "bg-[#f7f3ff]" : ""}`}
-                >
-                  <div className={`text-sm font-semibold truncate ${active ? "text-[#5e51a8]" : "text-[#2f2b54]"}`}>
-                    {opt.label}
-                  </div>
-                  {opt.hint && (
-                    <div className="text-[11px] text-[#64748b] truncate">{opt.hint}</div>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </div>
-    </div>
   )
 }
 

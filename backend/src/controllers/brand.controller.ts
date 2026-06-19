@@ -2,6 +2,7 @@ import { Request, Response } from "express"
 import { Brand } from "../models/brand.js"
 import multer from "multer"
 import sharp from "sharp"
+import { getBrandAiContext, fetchBrandSummary } from "../services/brandAiContext.js"
 
 /**
  * Recebe um buffer de imagem em qualquer formato suportado e devolve uma versão
@@ -459,5 +460,69 @@ export async function getBrandImageFile(req: Request, res: Response) {
   } catch (e) {
     console.error("getBrandImageFile error", e)
     return res.status(400).send("Invalid id")
+  }
+}
+
+// ============================
+// POST /brands/:id/ai-context/refresh  (admin)
+// ============================
+// Força nova busca web do contexto da brand, ignorando o cache. Util pra
+// invalidar manualmente quando a brand muda de posicionamento ou se desconfia
+// do summary cacheado.
+export async function refreshBrandAiContext(req: Request, res: Response) {
+  try {
+    const id = req.params.id
+    const brand = await Brand.findById(id).lean()
+    if (!brand) return res.status(404).json({ error: "brand_not_found" })
+
+    const { summary, reason } = await getBrandAiContext(id, { force: true })
+    if (!summary) {
+      const fresh = await Brand.findById(id).lean()
+      return res.status(502).json({
+        error: "ai_context_unavailable",
+        message: `Couldn't fetch fresh context (${reason || "unknown"}). Description unchanged.`,
+        reason,
+        description: (fresh as any)?.description ?? null,
+        aiContext:   (fresh as any)?.aiContext   ?? null,
+      })
+    }
+
+    const fresh = await Brand.findById(id).lean()
+    return res.json({
+      description: (fresh as any)?.description ?? summary,
+      aiContext:   (fresh as any)?.aiContext   ?? null,
+    })
+  } catch (e: any) {
+    console.error("refreshBrandAiContext error", e)
+    return res.status(500).json({ error: "internal_error", message: e?.message })
+  }
+}
+
+// ============================
+// POST /brands/preview-ai-context  (admin)
+// ============================
+// Preview pra brand AINDA não salva. Aceita {name, tags}, faz a busca web e
+// devolve o summary — sem persistir. O frontend usa pra pré-preencher o textarea
+// de description antes do user clicar "Create brand".
+export async function previewBrandAiContext(req: Request, res: Response) {
+  try {
+    const body = req.body || {}
+    const name = String(body.name || "").trim()
+    const tags = Array.isArray(body.tags) ? body.tags.filter((t: any) => typeof t === "string" && t.trim()) : []
+    if (!name || name.length < 2) {
+      return res.status(400).json({ error: "brand_name_required" })
+    }
+    const { summary, reason } = await fetchBrandSummary({ name, tags })
+    if (!summary) {
+      return res.status(502).json({
+        error: "ai_context_unavailable",
+        message: `Couldn't fetch context (${reason || "unknown"}).`,
+        reason,
+      })
+    }
+    return res.json({ summary })
+  } catch (e: any) {
+    console.error("previewBrandAiContext error", e)
+    return res.status(500).json({ error: "internal_error", message: e?.message })
   }
 }

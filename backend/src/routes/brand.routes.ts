@@ -9,6 +9,8 @@ import {
   uploadBrandImage,
   uploadBrandImageMiddleware,
   getBrandImageFile, // 👈 novo import
+  refreshBrandAiContext,
+  previewBrandAiContext,
 } from "../controllers/brand.controller.js"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
 
@@ -36,5 +38,11 @@ router.post(
   uploadBrandImageMiddleware,
   uploadBrandImage
 )
+
+// admin: força refresh do contexto AI web-cached da brand (sobrescreve description)
+router.post("/:id/ai-context/refresh", requireAuth, requireAdm, refreshBrandAiContext)
+
+// admin: preview pra brand AINDA não salva — devolve summary sem persistir
+router.post("/preview-ai-context", requireAuth, requireAdm, previewBrandAiContext)
 
 export default router

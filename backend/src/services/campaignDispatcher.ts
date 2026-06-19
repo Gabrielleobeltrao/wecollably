@@ -26,7 +26,8 @@ import { getCooldownFor } from "./manualCooldown.js"
 import dayjs from "dayjs"
 
 const HARD_DAILY_CAP = 15
-const EMAILS_PER_HOUR = 4
+// 2/hora = 1 a cada 30 minutos. Mesmo valor do frontend (CampaignNew).
+const EMAILS_PER_HOUR = 2
 
 function getMonthKey() {
   return dayjs().format("YYYY-MM")

@@ -247,6 +247,9 @@ export type AiGenerateOptions = {
   language?: AiLanguage
   format?:   AiFormat
   emoji?:    AiEmoji
+  /** Quando vem do BrandPopup, o backend busca contexto web-cached da brand
+   *  pra enriquecer o prompt (Responses API + web_search, TTL 60 dias). */
+  brandId?:  string
 }
 
 export async function aiGenerateTemplate(
@@ -938,6 +941,8 @@ export async function listAdminAiLogs(params: {
   search?: string
   userId?: string
   feature?: string
+  /** "brand" = só template_generate com brandId; "generic" = sem brandId; "" = todos */
+  scope?:   "brand" | "generic" | ""
   from?: string
   to?: string
   page?: number
@@ -947,6 +952,7 @@ export async function listAdminAiLogs(params: {
   if (params.search)  u.set("search", params.search)
   if (params.userId)  u.set("userId", params.userId)
   if (params.feature) u.set("feature", params.feature)
+  if (params.scope)   u.set("scope", params.scope)
   if (params.from)    u.set("from", params.from)
   if (params.to)      u.set("to", params.to)
   if (params.page)    u.set("page", String(params.page))
@@ -1019,6 +1025,12 @@ export type BrandEmail = {
   lastDeliveredAt?: string | null
 }
 
+export type BrandAiContext = {
+  // O texto do contexto vive em `Brand.description` agora — aqui só metadado.
+  fetchedAt?: string | null
+  source?: "openai_web_search" | "manual" | null
+}
+
 export type Brand = {
   _id: string
   name: string
@@ -1038,6 +1050,8 @@ export type Brand = {
     score: number
     updatedAt?: string
   }
+  // Web context cacheado (visível só no admin).
+  aiContext?: BrandAiContext
 }
 
 export type ListBrandsParams = {
@@ -1189,6 +1203,41 @@ export async function uploadBrandImage(id: string, file: File): Promise<Brand> {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to upload image")
   return data as Brand
+}
+
+/** Admin-only: força refresh do contexto AI (web search). Sobrescreve `description`. */
+export async function refreshBrandAiContext(id: string): Promise<{ description: string; aiContext: BrandAiContext | null }> {
+  const res = await apiFetch(`${BASE_URL}/brands/${id}/ai-context/refresh`, {
+    method: "POST",
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const err: any = new Error(data?.message || data?.error || "Failed to refresh AI context")
+    err.code = data?.error
+    err.description = data?.description ?? null
+    err.aiContext   = data?.aiContext   ?? null
+    throw err
+  }
+  return {
+    description: String(data?.description ?? ""),
+    aiContext:   (data?.aiContext as BrandAiContext) ?? null,
+  }
+}
+
+/** Admin-only: preview pra brand AINDA não salva. Retorna o summary sem persistir. */
+export async function previewBrandAiContext(args: { name: string; tags?: string[] }): Promise<string> {
+  const res = await apiFetch(`${BASE_URL}/brands/preview-ai-context`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(args),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const err: any = new Error(data?.message || data?.error || "Failed to fetch AI context")
+    err.code = data?.error
+    throw err
+  }
+  return String(data?.summary ?? "")
 }
 
 // ===== Users =====

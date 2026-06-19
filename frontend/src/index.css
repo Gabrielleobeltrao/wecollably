@@ -23,6 +23,12 @@
   50%      { box-shadow: 0 0 32px rgba(255,255,255,0.65); }
 }
 
+/* Fade-in suave pro carrossel de testimonials — pequeno translate dá vida */
+@keyframes carousel-fade-in {
+  0%   { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
 @layer utilities {
   .gradient-brand {
       background: linear-gradient(45deg, #f3bf3f, #e87428, #bf2d99, #5e51a8);

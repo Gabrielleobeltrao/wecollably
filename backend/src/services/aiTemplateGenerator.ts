@@ -181,6 +181,8 @@ export async function generateTemplate({
   format,
   emoji,
   availableVars,
+  brandContext,
+  includeName = true,
   apiKey,
 }: {
   prompt: string
@@ -194,6 +196,12 @@ export async function generateTemplate({
   /** Lista de variáveis {{...}} que o user TEM dados pra preencher.
    *  IA só deve sugerir essas (e firstName/companyName que são sempre default). */
   availableVars?: string[]
+  /** Resumo factual da brand (gerado via web search por brandAiContext).
+   *  Quando presente, IA pode citar produtos/lançamentos reais no pitch. */
+  brandContext?: string
+  /** false = schema sem "name" (BrandPopup gera draft one-off, não template salvo).
+   *  Economiza tokens de saída e mantém o tipo do retorno com name = "". */
+  includeName?: boolean
   apiKey: string
 }): Promise<GenerateResult> {
   // Monta o "briefing" com os campos estruturados + o prompt livre.
@@ -221,8 +229,20 @@ export async function generateTemplate({
     }
   }
 
-  lines.push("")
-  lines.push(`Context: ${prompt.trim()}`)
+  if (brandContext && brandContext.trim()) {
+    lines.push("")
+    lines.push("Brand insight (factual research — cite naturally when relevant, never invent):")
+    lines.push(brandContext.trim())
+  }
+
+  // Prompt opcional: quando o user só selecionou goal + brand, a IA já tem o
+  // que precisa. Pula a linha "Context" pra não passar string vazia (que sinaliza
+  // "nada a acrescentar" pro modelo de forma confusa).
+  const trimmedPrompt = prompt.trim()
+  if (trimmedPrompt) {
+    lines.push("")
+    lines.push(`Context: ${trimmedPrompt}`)
+  }
   const userMessage = lines.join("\n")
 
   const reqMessages = [
@@ -243,13 +263,14 @@ export async function generateTemplate({
       max_tokens: 900,
       // Structured Outputs — força a saída a bater exatamente o schema.
       // Strict mode exige todos os fields em `required` e additionalProperties:false.
-      // Subject sai vazio quando type=followup (validamos isso depois do parse).
+      // Schema dinâmico: BrandPopup (includeName=false) economiza tokens de saída
+      // omitindo o `name` (template label) que ninguém usa em draft one-off.
       response_format: {
         type: "json_schema",
         json_schema: {
           name: "email_template",
           strict: true,
-          schema: {
+          schema: includeName ? {
             type: "object",
             additionalProperties: false,
             required: ["name", "subject", "body"],
@@ -258,6 +279,20 @@ export async function generateTemplate({
                 type: "string",
                 description: "Short label for the template (max 60 chars, no emoji).",
               },
+              subject: {
+                type: "string",
+                description: "Email subject line (max 100 chars). Empty string when type=followup.",
+              },
+              body: {
+                type: "string",
+                description: "HTML email body using only <p>, <strong>, <em>, <br>, <ul>, <li>. Placeholders {{firstName}} and {{companyName}} allowed.",
+              },
+            },
+          } : {
+            type: "object",
+            additionalProperties: false,
+            required: ["subject", "body"],
+            properties: {
               subject: {
                 type: "string",
                 description: "Email subject line (max 100 chars). Empty string when type=followup.",
@@ -306,12 +341,12 @@ export async function generateTemplate({
     throw err
   }
 
-  const name    = String(parsed.name    || "").trim().slice(0, 60)
+  const name    = includeName ? String(parsed.name || "").trim().slice(0, 60) : ""
   // Subject só pra "initial" — follow-up e opened_noreply vão na mesma thread
   const subject = type === "initial" ? String(parsed.subject || "").trim().slice(0, 100) : ""
   const body    = String(parsed.body    || "").trim()
 
-  if (!name || !body || (type === "initial" && !subject)) {
+  if ((includeName && !name) || !body || (type === "initial" && !subject)) {
     const err: any = new Error("missing_fields"); err.code = "missing_fields"
     throw err
   }
