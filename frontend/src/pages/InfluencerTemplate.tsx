@@ -33,7 +33,7 @@ const EMPTY_TEMPLATE: Template = {
   id: "",
   name: "",
   title: "",
-  body: "<p>Email text</p>",
+  body: "",
   type: "initial",
   attachments: [],
 }

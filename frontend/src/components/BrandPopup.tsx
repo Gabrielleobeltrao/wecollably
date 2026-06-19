@@ -87,7 +87,7 @@ export default function BrandPopup({
   const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null)
   const [sending, setSending] = useState(false)
   const [draftTitle, setDraftTitle] = useState("")
-  const [draftBody, setDraftBody] = useState("<p>Email text</p>")
+  const [draftBody, setDraftBody] = useState("")
 
   // ===== Auto follow-up (config por envio) =====
   // Persiste defaults no localStorage entre envios — user configura uma vez
@@ -319,22 +319,22 @@ export default function BrandPopup({
 
     if (!brand?._id) {
       setDraftTitle("")
-      setDraftBody("<p>Email text</p>")
+      setDraftBody("")
       return
     }
     try {
       const raw = localStorage.getItem(draftKey(brand._id))
       if (raw) {
         const stored = JSON.parse(raw) as { title?: string; body?: string }
-        if (stored && (stored.title?.trim() || (stored.body && stored.body !== "<p>Email text</p>"))) {
+        if (stored && (stored.title?.trim() || (stored.body && isBodyFilled(stored.body)))) {
           setDraftTitle(stored.title || "")
-          setDraftBody(stored.body || "<p>Email text</p>")
+          setDraftBody(stored.body || "")
           return
         }
       }
     } catch {}
     setDraftTitle("")
-    setDraftBody("<p>Email text</p>")
+    setDraftBody("")
   }, [brand?._id])
 
   // Salva o draft no localStorage enquanto o user digita (debounce). Se tem
@@ -346,7 +346,7 @@ export default function BrandPopup({
     const t = setTimeout(() => {
       const title = (selectedTemplate?.title ?? draftTitle) || ""
       const body  = (selectedTemplate?.body  ?? draftBody)  || ""
-      const isEmpty = !title.trim() && (body === "<p>Email text</p>" || !body.trim())
+      const isEmpty = !title.trim() && !isBodyFilled(body)
       if (isEmpty) {
         localStorage.removeItem(draftKey(id))
       } else {
@@ -377,10 +377,10 @@ export default function BrandPopup({
     setSelectedTemplate(found)
     if (found) {
       setDraftTitle(found.title || "")
-      setDraftBody(found.body || "<p>Email text</p>")
+      setDraftBody(found.body || "")
     } else {
       setDraftTitle("")
-      setDraftBody("<p>Email text</p>")
+      setDraftBody("")
     }
     setTemplateMenuOpen(false)
   }
@@ -432,7 +432,7 @@ export default function BrandPopup({
       setSelectedId("")
       setSelectedTemplate(null)
       setDraftTitle(out.subject || "")
-      setDraftBody(out.body || "<p>Email text</p>")
+      setDraftBody(out.body || "")
       setAiOpen(false)
       setAiPrompt("")
       setToast({
@@ -496,11 +496,17 @@ export default function BrandPopup({
       return
     }
   
-    // Fallbacks simples se não houver template escolhido
-    const title = (selectedTemplate?.title || draftTitle || "Hello {{firstName}} from {{companyName}}").trim()
-    const body =
-      (selectedTemplate?.body || draftBody || "<p>Hi {{firstName}},<br/>This is a message from {{companyName}}.</p>").trim()
-  
+    // Subject + body são obrigatórios. Sem fallback "Hello {{firstName}}…" —
+    // o user precisa preencher ou escolher um template. O botão Send já fica
+    // disabled quando algum dos dois falta, mas mantemos a defesa aqui também.
+    const title = (selectedTemplate?.title ?? draftTitle).trim()
+    const body  = (selectedTemplate?.body  ?? draftBody).trim()
+    if (!title || !isBodyFilled(body)) {
+      setToast({ type: "info", message: "Fill in the subject and the message before sending." })
+      return
+    }
+
+
     try {
       setSending(true)
   
@@ -562,7 +568,7 @@ export default function BrandPopup({
         setSelectedTemplate(null)
         setSelectedId("")
         setDraftTitle("")
-        setDraftBody("<p>Email text</p>")
+        setDraftBody("")
         // Refresh cooldown pra refletir os recém-enviados
         const sentEmails = unique.filter(e => !cooldownFails.some(f => f.email.toLowerCase() === e.toLowerCase()))
         if (sentEmails.length > 0) {
@@ -1109,19 +1115,31 @@ export default function BrandPopup({
                   className="hidden"
                   onChange={handleFilesSelected}
                 />
+                {(() => {
+                  const currentTitle = (selectedTemplate?.title ?? draftTitle).trim()
+                  const currentBody  = (selectedTemplate?.body  ?? draftBody)
+                  const subjectMissing = !currentTitle
+                  const bodyMissing    = !isBodyFilled(currentBody)
+                  const recipientsMissing = selectedEmails.length === 0
+                  const blocked = sending || recipientsMissing || subjectMissing || bodyMissing
+                  const label =
+                    sending           ? "Sending…" :
+                    recipientsMissing ? "Select a recipient" :
+                    subjectMissing    ? "Add a subject" :
+                    bodyMissing       ? "Write a message" :
+                    `Send to ${selectedEmails.length} ${selectedEmails.length === 1 ? "recipient" : "recipients"}`
+                  return (
                 <button
-                  disabled={selectedEmails.length === 0 || sending}
+                  disabled={blocked}
                   onClick={handleSend}
                   data-tour="contact-send"
-                  className="flex flex-1 items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition disabled:opacity-50"
+                  className="flex flex-1 items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Send size={16} />
-                  {selectedEmails.length === 0
-                    ? "Select a recipient"
-                    : sending
-                      ? "Sending…"
-                      : `Send to ${selectedEmails.length} ${selectedEmails.length === 1 ? "recipient" : "recipients"}`}
+                  {label}
                 </button>
+                  )
+                })()}
               </div>
             </div>
           </>
@@ -1167,6 +1185,12 @@ function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+/** Editor HTML pode ter <p></p> ou <p><br></p> "vazio" — strip tags e checa
+ *  se sobra texto real antes de habilitar o Send. */
+function isBodyFilled(html: string): boolean {
+  return html.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, "").trim().length > 0
 }
 
 /**
