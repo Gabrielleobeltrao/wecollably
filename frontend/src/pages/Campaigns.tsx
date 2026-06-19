@@ -4,7 +4,7 @@ import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
   ArrowRightLeft, X, Search, Check,
-  Crown, Zap, Target, Eye, ShieldCheck, TrendingUp, ChevronDown, ArrowRight, Flame,
+  Crown, Eye, ShieldCheck, ArrowRight, Flame,
 } from "lucide-react"
 import Toast from "../components/Toast"
 import { FloatingSparkles } from "../components/PlanAnimations"

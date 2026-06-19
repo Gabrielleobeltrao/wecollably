@@ -571,16 +571,6 @@ export default function CampaignNew() {
     sendDays, maxPerDay, contactsPerWeek, campaignMonthlyEmailBudget, today,
   ])
 
-  // Totais derivados do schedule REAL — somam mês corrente, não totais.
-  const scheduledInitials = useMemo(
-    () => Array.from(schedulePreview.map.values()).reduce((s, v) => s + v.initial, 0),
-    [schedulePreview],
-  )
-  const scheduledFollowups = useMemo(
-    () => Array.from(schedulePreview.map.values()).reduce((s, v) => s + v.followup, 0),
-    [schedulePreview],
-  )
-  const totalSendsNeeded = scheduledInitials + scheduledFollowups
 
   // Projeção derivada do schedule real (não mais ceil(total/week)).
   // Daily cap derivado da distribuição real — quantos emails caem em cada dia

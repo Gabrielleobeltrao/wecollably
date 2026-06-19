@@ -394,6 +394,7 @@ export default function BrandPopup({
   }, [])
 
   async function runAiGenerate() {
+    if (!brand) return
     const prompt = aiPrompt.trim()
     // Prompt opcional quando goal foi escolhido — goal + brandId já dão contexto
     // suficiente. Se nenhum dos dois, exige texto mínimo.
@@ -401,12 +402,14 @@ export default function BrandPopup({
       setToast({ type: "error", message: "Tell me a bit more about what you want — or pick a goal." })
       return
     }
+    const brandName = brand.name
+    const brandId = brand._id
     setAiGenerating(true)
     try {
       // Manda só o prompt do usuário — backend usa brandId pra puxar contexto
       // web-cached da marca (Responses API + web_search com TTL).
       const { template: out, credits, user: freshUser } = await aiGenerateTemplate(prompt, "initial", {
-        brandId: brand._id,
+        brandId,
         ...(aiTone     ? { tone:     aiTone     } : {}),
         ...(aiLength   ? { length:   aiLength   } : {}),
         ...(aiGoal     ? { goal:     aiGoal     } : {}),
@@ -435,8 +438,8 @@ export default function BrandPopup({
       setToast({
         type: "success",
         message: credits?.cost
-          ? `Generated for ${brand.name} (${credits.cost} credit${credits.cost > 1 ? "s" : ""} used).`
-          : `Generated for ${brand.name}.`,
+          ? `Generated for ${brandName} (${credits.cost} credit${credits.cost > 1 ? "s" : ""} used).`
+          : `Generated for ${brandName}.`,
       })
     } catch (err: any) {
       if (err?.code === "ai_credits_exhausted") {
