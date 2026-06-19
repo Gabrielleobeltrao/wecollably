@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, CheckCircle2, AlertTriangle, HelpCircle } from "lucide-react"
+import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, CheckCircle2, AlertTriangle, HelpCircle, Loader2 } from "lucide-react"
 import EmailVerifiedBadge from "../components/EmailVerifiedBadge"
 import InputText from "../components/InputText"
 import BrandsSearch from "../components/Search"
@@ -12,10 +12,13 @@ import {
   listBrands,
   type Brand as ApiBrand,
   type BrandEmail,
+  type BrandAiContext,
   createBrand,
   updateBrand,
   deleteBrand as apiDeleteBrand,
   uploadBrandImage,
+  refreshBrandAiContext,
+  previewBrandAiContext,
   toPublicUrl,
 } from "../lib/api"
 
@@ -34,6 +37,18 @@ function useDebounced<T>(value: T, delay = 300): T {
   return v
 }
 
+// Formata data ISO como "5 days ago" / "2 hours ago" — fallback pra data crua.
+function formatRelative(iso: string): string {
+  const then = new Date(iso).getTime()
+  if (!Number.isFinite(then)) return iso
+  const diff = (Date.now() - then) / 1000
+  if (diff < 60)         return "just now"
+  if (diff < 3600)       return `${Math.floor(diff / 60)}m ago`
+  if (diff < 86400)      return `${Math.floor(diff / 3600)}h ago`
+  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)}d ago`
+  return new Date(iso).toLocaleDateString()
+}
+
 type BrandForm = {
   _id?: string
   name: string
@@ -41,6 +56,8 @@ type BrandForm = {
   tags: [string, string] | string[]
   emailList: BrandEmail[]
   imageUrl?: string
+  // Mostrado/atualizado só no detalhe (não vai no PUT — backend gerencia).
+  aiContext?: BrandAiContext
 }
 
 export default function AdmBrands() {
@@ -164,6 +181,7 @@ export default function AdmBrands() {
       tags: b.tags?.length === 2 ? [b.tags[0], b.tags[1]] : ["", ""],
       emailList: rows.length ? rows : [{ email: "", firstname: "", pro: false }],
       imageUrl: b.imageUrl,
+      aiContext: b.aiContext,
     })
     if (previewUrl) URL.revokeObjectURL(previewUrl)
     setPreviewUrl(null)
@@ -310,6 +328,37 @@ export default function AdmBrands() {
     }
   }
 
+  // Fetch AI: brand existente → refresh (sobrescreve description); brand nova →
+  // preview (preenche o textarea sem persistir, user clica "Create" pra salvar).
+  const [refreshingAi, setRefreshingAi] = useState(false)
+  async function handleFetchAiDescription() {
+    if (!selectedBrand) return
+    const name = selectedBrand.name?.trim()
+    if (!name || name.length < 2) {
+      setToast({ type: "error", message: "Type the brand name first." })
+      return
+    }
+    setRefreshingAi(true)
+    try {
+      if (selectedBrand._id) {
+        // Brand já salva — refresh persiste e devolve a nova description
+        const { description, aiContext } = await refreshBrandAiContext(selectedBrand._id)
+        setSelectedBrand(prev => prev ? { ...prev, description, aiContext: aiContext || undefined } : prev)
+        setToast({ type: "success", message: "Description refreshed from web." })
+      } else {
+        // Brand nova — preview retorna summary sem persistir
+        const tags = (selectedBrand.tags || []).filter((t): t is string => !!t && t.trim() !== "")
+        const summary = await previewBrandAiContext({ name, tags })
+        setSelectedBrand(prev => prev ? { ...prev, description: summary } : prev)
+        setToast({ type: "success", message: "Description filled — review and click Create." })
+      }
+    } catch (e: any) {
+      setToast({ type: "error", message: e?.message || "Failed to fetch AI description" })
+    } finally {
+      setRefreshingAi(false)
+    }
+  }
+
   if (loading) return <p className="p-6 text-sm text-[#64748b]">Loading…</p>
   if (err)     return <p className="p-6 text-sm text-red-500">{err}</p>
 
@@ -403,12 +452,12 @@ export default function AdmBrands() {
       {filtersOpen && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[1000] bg-black/50 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
             onClick={() => setFiltersOpen(false)}
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-md max-h-[95dvh] sm:max-h-[80vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full h-full sm:h-auto max-w-md sm:max-h-[80vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
                 <div className="flex items-center gap-2">
@@ -625,12 +674,12 @@ export default function AdmBrands() {
       {selectedBrand && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[1000] bg-black/50 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
             onClick={() => setSelectedBrand(null)}
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-2xl lg:max-w-5xl xl:max-w-6xl max-h-[95dvh] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full h-full sm:h-auto max-w-2xl lg:max-w-5xl xl:max-w-6xl sm:max-h-[92vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
@@ -710,12 +759,37 @@ export default function AdmBrands() {
                   </div>
                 </div>
 
-                {/* Description */}
+                {/* Description — pode ser editada à mão ou gerada via web search.
+                    Botão acima do textarea: pra brand nova faz preview (sem
+                    persistir); pra existente faz refresh (sobrescreve no Mongo). */}
                 <div>
-                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Description *</label>
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <label className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Description *</label>
+                    <div className="flex items-center gap-2">
+                      {selectedBrand.aiContext?.fetchedAt && (
+                        <span className="text-[10px] text-[#98a2b3]">
+                          Last fetched {formatRelative(selectedBrand.aiContext.fetchedAt)}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleFetchAiDescription}
+                        disabled={refreshingAi || !selectedBrand.name?.trim()}
+                        title={selectedBrand._id ? "Refresh description from web" : "Fetch description from web (preview)"}
+                        className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[11px] font-bold gradient-brand text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90 transition"
+                      >
+                        {refreshingAi
+                          ? <Loader2 size={12} className="animate-spin" />
+                          : <Sparkles size={12} />}
+                        {refreshingAi
+                          ? "Fetching…"
+                          : selectedBrand._id ? "Refresh from web" : "AI fetch"}
+                      </button>
+                    </div>
+                  </div>
                   <textarea
                     className="w-full min-h-[120px] rounded-2xl border border-[#e6e8ec] bg-white p-4 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 resize-y"
-                    placeholder="What does this brand do? Tone of voice, ideal collab style…"
+                    placeholder="What does this brand do? Tone of voice, ideal collab style… Or click 'AI fetch' to pull from the web."
                     value={selectedBrand.description}
                     onChange={(e) => setField("description", e.target.value)}
                   />
