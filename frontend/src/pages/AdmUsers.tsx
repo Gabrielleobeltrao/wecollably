@@ -2184,7 +2184,7 @@ function CampaignEditModal({
   const [onrEnabled, setOnrEnabled] = useState<boolean>(false)
   const [onrDelay, setOnrDelay] = useState<number>(2)
   const [onrTemplateId, setOnrTemplateId] = useState<string>("")
-  const [queue, setQueue] = useState<Array<{ brandId: string; brandName: string; emails: string[] }>>([])
+  const [queue, setQueue] = useState<AdminCampaignSchedule["queue"]>([])
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
@@ -2267,17 +2267,6 @@ function CampaignEditModal({
 
   function toggleDay(d: number) {
     setSendDays((prev) => prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort())
-  }
-
-  function removeBrand(brandId: string) {
-    setQueue((prev) => prev.filter((q) => q.brandId !== brandId))
-  }
-
-  function removeBrandEmail(brandId: string, email: string) {
-    setQueue((prev) => prev
-      .map((q) => q.brandId === brandId ? { ...q, emails: q.emails.filter((e) => e !== email) } : q)
-      .filter((q) => q.emails.length > 0),
-    )
   }
 
   function moveFu(idx: number, dir: -1 | 1) {
@@ -2608,14 +2597,6 @@ function EmailStatusBadge({ status }: { status: string }) {
       {s.label}
     </span>
   )
-}
-function EmailStatusDot({ status }: { status: string }) {
-  const cls =
-    status === "replied" ? "bg-emerald-500" :
-    status === "sent" || status === "open" ? "bg-blue-500" :
-    status === "bounced" ? "bg-red-500" :
-    "bg-[#cbd5e1]"
-  return <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${cls}`} title={status} />
 }
 
 // ===== Brands manager — cap-aware + per-brand email picker =====
