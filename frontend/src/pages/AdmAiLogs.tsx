@@ -385,12 +385,12 @@ export default function AdmAiLogs() {
       {showFilters && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[1000] bg-black/50 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
             onClick={() => setShowFilters(false)}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-md sm:max-w-2xl max-h-[95dvh] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full h-full sm:h-auto max-w-md sm:max-w-2xl sm:max-h-[90vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
             >
               <div className="flex items-center justify-between px-6 py-4 border-b border-[#e6e8ec] shrink-0">
                 <h3 className="text-base font-bold text-[#2f2b54]">Filters</h3>
@@ -511,12 +511,12 @@ export default function AdmAiLogs() {
       {openId && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+            className="fixed inset-0 z-[1000] bg-black/50 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
             onClick={() => setOpenId(null)}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-3xl max-h-[95dvh] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full h-full sm:h-auto max-w-3xl sm:max-h-[92vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
             >
               <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#e6e8ec] shrink-0">
                 <div className="flex items-center gap-2 min-w-0">

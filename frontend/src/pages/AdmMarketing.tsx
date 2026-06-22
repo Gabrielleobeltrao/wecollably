@@ -1455,8 +1455,8 @@ function MarketingLogModal({ onClose, onViewCampaign, onViewTrigger, onError }: 
 
   return (
     <Portal>
-      <div className="fixed inset-0 z-[1000] bg-black/40 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-        <div className="w-full max-w-5xl max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden">
+      <div className="fixed inset-0 z-[1000] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+        <div className="w-full max-w-5xl h-full sm:h-auto sm:max-h-[90vh] flex flex-col rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden">
           <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
             <div className="min-w-0">
               <h2 className="text-base font-bold text-[#2f2b54] inline-flex items-center gap-2">
@@ -2078,8 +2078,8 @@ function CampaignModal({ campaign, templates, onClose, onSaved, onError }: {
 
   return (
     <Portal>
-      <div className="fixed inset-0 z-[1000] bg-black/40 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget && !saving) onClose() }}>
-        <div className="w-full max-w-3xl max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden">
+      <div className="fixed inset-0 z-[1000] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget && !saving) onClose() }}>
+        <div className="w-full max-w-3xl h-full sm:h-auto sm:max-h-[90vh] flex flex-col rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden">
           <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
             <h2 className="text-base font-bold text-[#2f2b54]">{campaign ? (readOnly ? "View broadcast" : "Edit broadcast") : "New broadcast"}</h2>
             <button onClick={onClose} disabled={saving} className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] disabled:opacity-50">
@@ -2244,8 +2244,8 @@ function TriggerModal({ trigger, templates, onClose, onSaved, onError }: {
 
   return (
     <Portal>
-      <div className="fixed inset-0 z-[1000] bg-black/40 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget && !saving) onClose() }}>
-        <div className="w-full max-w-3xl max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden">
+      <div className="fixed inset-0 z-[1000] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget && !saving) onClose() }}>
+        <div className="w-full max-w-3xl h-full sm:h-auto sm:max-h-[90vh] flex flex-col rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden">
           <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
             <h2 className="text-base font-bold text-[#2f2b54]">{trigger ? "Edit trigger" : "New trigger"}</h2>
             <button onClick={onClose} disabled={saving} className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] disabled:opacity-50">
@@ -2757,8 +2757,8 @@ function TemplateModal({ template, onClose, onSaved, onError }: {
 
   return (
     <Portal>
-      <div className="fixed inset-0 z-[1000] bg-black/40 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget && !saving) onClose() }}>
-        <div className="w-full max-w-3xl max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden">
+      <div className="fixed inset-0 z-[1000] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget && !saving) onClose() }}>
+        <div className="w-full max-w-3xl h-full sm:h-auto sm:max-h-[90vh] flex flex-col rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden">
           <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
             <h2 className="text-base font-bold text-[#2f2b54]">{template ? "Edit template" : "New template"}</h2>
             <div className="flex items-center gap-2">
@@ -2875,10 +2875,10 @@ function AiPromptModal({ onClose, onGenerated, onError }: {
 
   return (
     <div
-      className="fixed inset-0 z-[1010] bg-black/40 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-[1010] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
       onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose() }}
     >
-      <div className="w-full max-w-xl rounded-3xl bg-white shadow-2xl overflow-hidden flex flex-col max-h-[95dvh]">
+      <div className="w-full h-full sm:h-auto max-w-xl rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden flex flex-col sm:max-h-[90vh]">
         <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
           <h2 className="text-base font-bold text-[#2f2b54] inline-flex items-center gap-2"><Sparkles size={16} className="text-[#bf2d99]" /> Generate with AI</h2>
           <button onClick={onClose} disabled={busy} className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] disabled:opacity-50">
@@ -2980,8 +2980,8 @@ function CampaignDetailModal({ campaignId, onClose, onError }: {
   const sent = data?.stats?.sent || 0
   return (
     <Portal>
-      <div className="fixed inset-0 z-[1000] bg-black/40 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-        <div className="w-full max-w-4xl max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden">
+      <div className="fixed inset-0 z-[1000] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+        <div className="w-full max-w-4xl h-full sm:h-auto sm:max-h-[90vh] flex flex-col rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden">
           <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
             <div className="min-w-0">
               <h2 className="text-base font-bold text-[#2f2b54] truncate inline-flex items-center gap-2">
@@ -3068,8 +3068,8 @@ function TriggerDetailModal({ triggerId, onClose, onError }: {
   const sent = data?.stats?.totalSent || 0
   return (
     <Portal>
-      <div className="fixed inset-0 z-[1000] bg-black/40 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-        <div className="w-full max-w-4xl max-h-[95dvh] sm:max-h-[90vh] flex flex-col rounded-3xl bg-white shadow-2xl overflow-hidden">
+      <div className="fixed inset-0 z-[1000] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+        <div className="w-full max-w-4xl h-full sm:h-auto sm:max-h-[90vh] flex flex-col rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden">
           <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
             <div className="min-w-0">
               <h2 className="text-base font-bold text-[#2f2b54] truncate inline-flex items-center gap-2">
@@ -3235,10 +3235,10 @@ function ConfirmDialog({
   return (
     <Portal>
       <div
-        className="fixed inset-0 z-[1100] bg-black/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+        className="fixed inset-0 z-[1100] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-6"
         onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose() }}
       >
-        <div className="w-full max-w-md rounded-3xl bg-white shadow-2xl overflow-hidden flex flex-col">
+        <div className="w-full h-full sm:h-auto max-w-md rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden flex flex-col">
           <div className="px-6 pt-6 pb-4 flex flex-col gap-3">
             <div className="flex items-start gap-3">
               <div className={`shrink-0 w-11 h-11 rounded-2xl ${accent.iconBg} flex items-center justify-center ${accent.iconFg}`}>
