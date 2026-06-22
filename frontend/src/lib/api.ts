@@ -715,6 +715,34 @@ export type AddressFields = {
   zipCode?: string
 }
 
+export type AdminSocialAccount = {
+  connected: boolean
+  source: "manual" | "oauth" | null
+  verified: boolean
+  handle: string | null
+  followers: number
+  mediaCount: number
+  engagementRate: number
+  accountType: string | null
+  platformVerified: boolean
+  lastSyncedAt: string | null
+  connectedAt: string | null
+}
+
+export type AdminAddressEntry = {
+  id: string
+  label: string
+  country: string
+  city: string
+  street: string
+  number: string
+  complement: string
+  neighborhood: string
+  state: string
+  zipCode: string
+  isPrimary: boolean
+}
+
 export type AdminUserDetail = {
   user: AdminUserRow & {
     phone: string
@@ -722,6 +750,7 @@ export type AdminUserDetail = {
     city: string
     timezone: string
     address: AddressFields
+    addresses: AdminAddressEntry[]
     birthday: string
     status: string
     totalFollowupEmailsSent: number
@@ -748,18 +777,48 @@ export type AdminUserDetail = {
     opened: number
     replied: number
   }
-  // Campanha do user (1 por conta). null se nunca criou.
-  campaign?: {
+  // Todas as campanhas do user — admin escolhe via select no popup.
+  campaigns?: Array<{
     id: string
     name: string
     status: "draft" | "active" | "paused" | "completed" | "archived"
     brandIds: string[]
     queueSize: number
     stats: { totalSent: number; totalReplied: number; totalOpened: number; lastSentAt: string | null }
+    schedule: {
+      sendDays: number[]
+      sendHourStart: number
+      sendHourEnd: number
+      contactsPerWeek: number
+      loopCooldownDays: number
+    } | null
+    followup: { enabled: boolean; delayDays: number; steps: number } | null
+    openedNoreply: { enabled: boolean; delayDays: number } | null
+    templateRulesCount: number
     createdAt: string
     launchedAt: string | null
     pausedAt: string | null
-  } | null
+    completedAt: string | null
+    events: Array<{
+      kind: "created" | "launched" | "paused" | "resumed" | "completed" | "sent" | "reply" | "skipped" | "swapped"
+      text: string
+      detail: string | null
+      at: string
+    }>
+    recentEmails: Array<{
+      id: string
+      subject: string
+      direction: "outbound" | "inbound"
+      status: string | null
+      toAddress: string
+      fromAddress: string
+      isFollowup: boolean
+      opened: boolean
+      createdAt: string
+      brandId: string | null
+      brandEmail: string | null
+    }>
+  }>
   // Access log — derivado das sessions do Better Auth (sem instrumentação extra).
   // logout exato não é registrado pelo BA; totalTimeMs é estimativa.
   accessLog?: {
@@ -786,6 +845,12 @@ export type AdminUserDetail = {
       youtube:   "none" | "manual" | "oauth"
     }
   }
+  // Social accounts (slim) — campos visíveis no admin
+  socialAccounts?: {
+    instagram: AdminSocialAccount | null
+    tiktok:    AdminSocialAccount | null
+    youtube:   AdminSocialAccount | null
+  }
   recentMessages: Array<{
     id: string
     subject: string
@@ -802,6 +867,7 @@ export type AdminUserDetail = {
     status: string
     unreadCount: number
     lastMessageAt: string
+    campaign: { id: string; name: string } | null
   }>
 }
 
@@ -968,6 +1034,31 @@ export async function getAdminAiLog(id: string): Promise<AdminAiUsageLogDetail> 
   return await res.json() as AdminAiUsageLogDetail
 }
 
+// ===== Admin: get a campaign's queue + config for schedule simulation =====
+export type AdminCampaignSchedule = {
+  id: string
+  userId: string
+  name: string
+  status: string
+  createdAt: string
+  launchedAt: string | null
+  accountMonthlyEmailLimit: number
+  schedule: {
+    sendDays: number[]
+    sendHourStart: number
+    sendHourEnd: number
+    contactsPerWeek: number
+    loopCooldownDays: number
+  } | null
+  followup: { enabled: boolean; delayDays: number; steps: number } | null
+  queue: Array<{ brandId: string; brandName: string; emails: string[] }>
+}
+export async function getAdminCampaignSchedule(id: string): Promise<{ campaign: AdminCampaignSchedule }> {
+  const res = await apiFetch(`${BASE_URL}/admin/campaigns/${id}`, { method: "GET" })
+  if (!res.ok) throw new Error("Failed to load campaign")
+  return await res.json() as { campaign: AdminCampaignSchedule }
+}
+
 export async function getAdminEmail(id: string): Promise<AdminEmailDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/emails/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load email")
@@ -979,6 +1070,7 @@ export async function updateAdminUser(
   body: Partial<{
     firstName: string
     lastName: string
+    username: string
     role: "Creator" | "Adm"
     plan: PlanName
     planExpiresAt: string | null  // ISO ou null pra remover expiração
@@ -987,9 +1079,16 @@ export async function updateAdminUser(
     country: string
     city: string
     address: Partial<AddressFields>
+    addresses: Array<Partial<AdminAddressEntry>>
     followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
     templates: AdminTemplate[]
     followupTemplates: AdminFollowupTemplate[]
+    socialAccounts: Partial<Record<"instagram" | "tiktok" | "youtube", {
+      handle?: string | null
+      followers?: number
+      mediaCount?: number
+      engagementRate?: number
+    }>>
   }>,
 ): Promise<{ ok: true; user: any }> {
   const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, {

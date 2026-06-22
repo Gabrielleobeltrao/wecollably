@@ -1,21 +1,33 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, CheckCircle2, AlertCircle,
   Mail, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
-  User as UserIcon, Settings, Plus, Trash2, Clock, Gift,
-  Megaphone, AlertTriangle, Instagram, Youtube, Building2,
+  User as UserIcon, Plus, Trash2, Clock, Gift,
+  Megaphone, AlertTriangle, Instagram, Youtube,
+  Calendar, Repeat, Eye, Sparkles, Loader2,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
+import SimpleEmailEditor from "../components/SimpleEmailEditor"
+import AiSelect from "../components/AiSelect"
+import {
+  AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
+  AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
+} from "../lib/aiGeneratorOptions"
 import {
   isAdmin,
   listAdminUsers, getAdminUser, updateAdminUser, getAdminConversation,
-  toPublicUrl, planLabel,
+  toPublicUrl, planLabel, aiGenerateTemplate,
+  checkUsernameAvailable, getAdminCampaignSchedule,
   type AdminUserRow, type AdminUserDetail, type AdminTemplate, type AdminConversationView,
+  type AdminCampaignSchedule,
+  type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
 } from "../lib/api"
+import { buildContactSchedule } from "../lib/contactSchedule"
+import { effectiveStartDate } from "../lib/campaignSchedule"
 
-type Tab = "account" | "templates" | "inbox" | "settings"
+type Tab = "account" | "templates" | "inbox" | "campaigns"
 
 function useDebounced<T>(value: T, delay = 300): T {
   const [v, setV] = useState(value)
@@ -57,10 +69,33 @@ export default function AdmUsers() {
   const [detail, setDetail] = useState<AdminUserDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [editing, setEditing] = useState<Partial<AdminUserDetail["user"]>>({})
+  // Edits pendentes nos social accounts (não estão dentro de `editing` porque o
+  // backend retorna em campo top-level). Só envia no PATCH platforms com diff.
+  type SocialPatch = { handle?: string | null; followers?: number; mediaCount?: number; engagementRate?: number }
+  const [editingSocials, setEditingSocials] = useState<Partial<Record<"instagram" | "tiktok" | "youtube", SocialPatch>>>({})
+  // Resultado da checagem do email handle (username available / taken)
+  const [usernameCheck, setUsernameCheck] = useState<{ checking: boolean; result: { available: boolean; reason?: string } | null }>({ checking: false, result: null })
+  // Sub-modal de schedule completo da campanha (botão "View full schedule"
+  // dentro do CampaignsPanel). Carrega queue + config e roda buildContactSchedule.
+  const [scheduleCampaignId, setScheduleCampaignId] = useState<string | null>(null)
   const [planModalOpen, setPlanModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [tab, setTab] = useState<Tab>("account")
+  // Campanha selecionada no painel de campanhas (topo do popup). Default: a 1ª
+  // do array (mais relevante via ordem do backend: active > paused > ...).
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string>("")
   const [editingTemplate, setEditingTemplate] = useState<AdminTemplate | null>(null)
+  // Sub-modal de AI generate dentro do popup do user (acionado do "+ New AI" card
+  // ou do botão "AI" no header do editor). Resultado preenche o editingTemplate.
+  const [aiCreate, setAiCreate] = useState<{ type: "initial" | "followup" | "opened_noreply" } | null>(null)
+  const [aiPrompt, setAiPrompt] = useState("")
+  const [aiGenerating, setAiGenerating] = useState(false)
+  const [aiTone, setAiTone] = useState<AiTone | "">("")
+  const [aiLength, setAiLength] = useState<AiLength | "">("")
+  const [aiGoal, setAiGoal] = useState<AiGoal | "">("")
+  const [aiLanguage, setAiLanguage] = useState<AiLanguage | "">("")
+  const [aiFormat, setAiFormat] = useState<AiFormat | "">("")
+  const [aiEmoji, setAiEmoji] = useState<AiEmoji | "">("")
   const [viewConv, setViewConv] = useState<AdminConversationView | null>(null)
   const [viewConvLoading, setViewConvLoading] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
@@ -114,7 +149,7 @@ export default function AdmUsers() {
 
   // Load detail when openId changes
   useEffect(() => {
-    if (!openId) { setDetail(null); setEditing({}); setTab("account"); return }
+    if (!openId) { setDetail(null); setEditing({}); setEditingSocials({}); setUsernameCheck({ checking: false, result: null }); setTab("account"); setSelectedCampaignId(""); return }
     let alive = true
     ;(async () => {
       try {
@@ -122,12 +157,15 @@ export default function AdmUsers() {
         const d = await getAdminUser(openId)
         if (!alive) return
         setDetail(d)
+        // Seleciona a 1ª campanha por default (vem ordenada do backend)
+        setSelectedCampaignId(d.campaigns?.[0]?.id || "")
         // Nota: `role` propositadamente fora do editing — campo é informativo,
         // não editável pela UI pra evitar promoção acidental pra Adm. Pra mudar
         // role precisa direto no DB ou via endpoint dedicado com confirmação.
         setEditing({
           firstName: d.user.firstName,
           lastName:  d.user.lastName,
+          username:  d.user.username || "",
           plan:      d.user.plan,
           planExpiresAt: d.user.planExpiresAt || null,
           emailVerified: d.user.emailVerified,
@@ -143,6 +181,7 @@ export default function AdmUsers() {
             state:        d.user.address?.state        || "",
             zipCode:      d.user.address?.zipCode      || "",
           },
+          addresses:        d.user.addresses        || [],
           followupSettings: d.user.followupSettings || {},
           templates:        d.user.templates        || [],
         })
@@ -159,11 +198,14 @@ export default function AdmUsers() {
     if (!openId || !detail) return
     try {
       setSaving(true)
-      await updateAdminUser(openId, editing as any)
+      const body: any = { ...editing }
+      if (Object.keys(editingSocials).length > 0) body.socialAccounts = editingSocials
+      await updateAdminUser(openId, body)
       setToast({ type: "success", message: "User updated." })
       // refresh detail + list row
       const d = await getAdminUser(openId)
       setDetail(d)
+      setEditingSocials({})
       setRows(prev => prev.map(r =>
         r.id === openId
           ? { ...r, ...d.user, name: d.user.name }
@@ -354,12 +396,12 @@ export default function AdmUsers() {
       {openId && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[1000] bg-black/50 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
             onClick={() => setOpenId(null)}
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-3xl max-h-[95dvh] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full h-full sm:h-auto max-w-3xl lg:max-w-6xl xl:max-w-7xl sm:max-h-[92vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
@@ -381,9 +423,9 @@ export default function AdmUsers() {
                 </button>
               </div>
 
-              {/* Stats strip */}
+              {/* Stats strip — fixo no desktop; no mobile rola junto com o body */}
               {detail && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 px-5 pt-4 pb-3 border-b border-[#e6e8ec] shrink-0">
+                <div className="hidden sm:grid grid-cols-4 gap-2 px-5 pt-4 pb-3 border-b border-[#e6e8ec] shrink-0">
                   <StatPill icon={<MessageCircle size={12} />} label="Conversations" value={detail.stats.conversations} />
                   <StatPill icon={<Send size={12} />}          label="Sent"          value={detail.stats.outbound} />
                   <StatPill icon={<InboxIcon size={12} />}     label="Received"      value={detail.stats.inbound} />
@@ -400,7 +442,9 @@ export default function AdmUsers() {
                 <TabButton active={tab === "inbox"} onClick={() => setTab("inbox")} icon={<InboxIcon size={14} />}>
                   Inbox{detail ? ` (${detail.stats.conversations})` : ""}
                 </TabButton>
-                <TabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Settings size={14} />}>Settings</TabButton>
+                <TabButton active={tab === "campaigns"} onClick={() => setTab("campaigns")} icon={<Megaphone size={14} />}>
+                  Campaigns{detail?.campaigns ? ` (${detail.campaigns.length})` : ""}
+                </TabButton>
               </div>
 
               {/* Body */}
@@ -411,105 +455,145 @@ export default function AdmUsers() {
                   <div className="flex flex-col gap-5 p-5">
                     {tab === "account" && (
                       <>
+                        {/* Stats strip — só no mobile + só na tab Account.
+                            Em sm+ a versão fixa do header é exibida. */}
+                        <div className="sm:hidden grid grid-cols-2 gap-2 -mt-1">
+                          <StatPill icon={<MessageCircle size={12} />} label="Conversations" value={detail.stats.conversations} />
+                          <StatPill icon={<Send size={12} />}          label="Sent"          value={detail.stats.outbound} />
+                          <StatPill icon={<InboxIcon size={12} />}     label="Received"      value={detail.stats.inbound} />
+                          <StatPill icon={<FileText size={12} />}      label="Templates"     value={detail.stats.templates} />
+                        </div>
+
+                        {/* ===== Identity — todos os campos pessoais juntos ===== */}
                         <section>
                           <Label>Identity</Label>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <Field label="First name">
-                              <TextInput value={editing.firstName ?? ""} onChange={(v) => setEditing(p => ({ ...p, firstName: v }))} />
-                            </Field>
-                            <Field label="Last name">
-                              <TextInput value={editing.lastName ?? ""} onChange={(v) => setEditing(p => ({ ...p, lastName: v }))} />
-                            </Field>
-                            <Field label="Role (read-only)">
-                              <div className="h-9 px-3 rounded-full border border-[#e6e8ec] bg-[#f8f9fb] flex items-center">
-                                {detail.user.role === "Adm" ? (
-                                  <span className="text-[10px] font-bold rounded px-2 py-0.5 bg-[#2f2b54] text-white">ADMIN</span>
+                          <div className="rounded-2xl border border-[#e6e8ec] p-4 flex flex-col gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <Field label="First name">
+                                <TextInput value={editing.firstName ?? ""} onChange={(v) => setEditing(p => ({ ...p, firstName: v }))} />
+                              </Field>
+                              <Field label="Last name">
+                                <TextInput value={editing.lastName ?? ""} onChange={(v) => setEditing(p => ({ ...p, lastName: v }))} />
+                              </Field>
+                              <Field label="Phone" icon={<Phone size={12} />}>
+                                <TextInput value={editing.phone ?? ""} onChange={(v) => setEditing(p => ({ ...p, phone: v }))} />
+                              </Field>
+                              <Field label="Role (read-only)">
+                                <div className="h-9 px-3 rounded-full border border-[#e6e8ec] bg-[#f8f9fb] flex items-center">
+                                  {detail.user.role === "Adm" ? (
+                                    <span className="text-[10px] font-bold rounded px-2 py-0.5 bg-[#2f2b54] text-white">ADMIN</span>
+                                  ) : (
+                                    <span className="text-[10px] font-bold rounded px-2 py-0.5 bg-[#f0f2f6] text-[#64748b]">CREATOR</span>
+                                  )}
+                                </div>
+                              </Field>
+                              <div className="sm:col-span-2">
+                                <Field label="Email handle" icon={<Mail size={12} />}>
+                                  <div className="flex items-stretch gap-2">
+                                    <div className="flex-1 min-w-0 flex items-center h-9 rounded-full border border-[#e6e8ec] bg-white overflow-hidden focus-within:border-[#2f2b54]/40 focus-within:ring-2 focus-within:ring-[#2f2b54]/10">
+                                      <span className="pl-3 pr-1 text-[#98a2b3] text-sm select-none">@</span>
+                                      <input
+                                        type="text"
+                                        value={editing.username ?? ""}
+                                        onChange={(e) => {
+                                          const cleaned = e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, "")
+                                          setEditing(p => ({ ...p, username: cleaned }))
+                                          if (usernameCheck.result) setUsernameCheck({ checking: false, result: null })
+                                        }}
+                                        placeholder="handle"
+                                        className="flex-1 min-w-0 h-9 px-1 text-sm text-[#2f2b54] bg-transparent focus:outline-none"
+                                      />
+                                      <span className="pr-3 pl-1 text-[#98a2b3] text-xs select-none">@wecollably.com</span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        const handle = (editing.username || "").trim()
+                                        if (!handle) return
+                                        // Mesmo handle atual do user? Não bate o endpoint, é o próprio dele.
+                                        if (handle === (detail?.user.username || "")) {
+                                          setUsernameCheck({ checking: false, result: { available: true, reason: "current" } })
+                                          return
+                                        }
+                                        setUsernameCheck({ checking: true, result: null })
+                                        try {
+                                          const r = await checkUsernameAvailable(handle)
+                                          setUsernameCheck({ checking: false, result: r })
+                                        } catch {
+                                          setUsernameCheck({ checking: false, result: { available: false, reason: "request_failed" } })
+                                        }
+                                      }}
+                                      disabled={usernameCheck.checking || !(editing.username || "").trim()}
+                                      className="shrink-0 h-9 px-3 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff] inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                                    >
+                                      {usernameCheck.checking ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
+                                      {usernameCheck.checking ? "Checking…" : "Verify"}
+                                    </button>
+                                  </div>
+                                </Field>
+                                {usernameCheck.result ? (
+                                  <p className={`text-[10px] mt-1 font-semibold inline-flex items-center gap-1 ${
+                                    usernameCheck.result.available ? "text-emerald-700" : "text-red-700"
+                                  }`}>
+                                    {usernameCheck.result.available ? <CheckCircle2 size={11} /> : <AlertCircle size={11} />}
+                                    {usernameCheck.result.reason === "current"
+                                      ? "Current handle (no change)"
+                                      : usernameCheck.result.available
+                                        ? "Available"
+                                        : usernameCheck.result.reason === "taken"
+                                          ? "Already taken"
+                                          : usernameCheck.result.reason === "invalid"
+                                            ? "Invalid handle"
+                                            : usernameCheck.result.reason || "Not available"}
+                                  </p>
                                 ) : (
-                                  <span className="text-[10px] font-bold rounded px-2 py-0.5 bg-[#f0f2f6] text-[#64748b]">CREATOR</span>
+                                  <p className="text-[10px] text-[#98a2b3] mt-1">
+                                    Letters, digits, _.- only. Click <strong>Verify</strong> to check availability.
+                                  </p>
                                 )}
                               </div>
-                            </Field>
-                            <Field label="Plan">
-                              <PlanTriggerButton
-                                plan={(editing.plan as any) ?? "free"}
-                                expiresAt={editing.planExpiresAt ?? null}
-                                onClick={() => setPlanModalOpen(true)}
-                              />
-                            </Field>
-                          </div>
-                          <div className="mt-3 flex items-center justify-between rounded-2xl border border-[#e6e8ec] p-3">
-                            <div className="flex items-center gap-2 text-sm text-[#2f2b54]">
-                              {editing.emailVerified ? <CheckCircle2 size={16} className="text-emerald-500" /> : <AlertCircle size={16} className="text-amber-500" />}
-                              <span className="font-semibold">Email verified</span>
                             </div>
-                            <Toggle checked={!!editing.emailVerified} onChange={(v) => setEditing(p => ({ ...p, emailVerified: v }))} />
+                            <div className="flex items-center justify-between rounded-xl border border-[#e6e8ec] bg-[#fafbfc] p-3">
+                              <div className="flex items-center gap-2 text-sm text-[#2f2b54]">
+                                {editing.emailVerified ? <CheckCircle2 size={16} className="text-emerald-500" /> : <AlertCircle size={16} className="text-amber-500" />}
+                                <span className="font-semibold">Email verified</span>
+                              </div>
+                              <Toggle checked={!!editing.emailVerified} onChange={(v) => setEditing(p => ({ ...p, emailVerified: v }))} />
+                            </div>
                           </div>
                         </section>
 
+                        {/* ===== Location & timezone — info geográfica geral do user ===== */}
                         <section>
-                          <Label>Contact</Label>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <Field label="Phone"   icon={<Phone size={12} />}>
-                              <TextInput value={editing.phone ?? ""} onChange={(v) => setEditing(p => ({ ...p, phone: v }))} />
-                            </Field>
-                          </div>
-                        </section>
-
-                        <section>
-                          <Label>Address</Label>
-                          <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
-                            <div className="sm:col-span-2">
-                              <Field label="Zip code">
-                                <TextInput value={editing.address?.zipCode ?? ""} onChange={(v) => setEditing(p => ({ ...p, address: { ...(p.address || {}), zipCode: v } }))} />
-                              </Field>
-                            </div>
-                            <div className="sm:col-span-4">
-                              <Field label="Street">
-                                <TextInput value={editing.address?.street ?? ""} onChange={(v) => setEditing(p => ({ ...p, address: { ...(p.address || {}), street: v } }))} />
-                              </Field>
-                            </div>
-                            <div className="sm:col-span-2">
-                              <Field label="Number">
-                                <TextInput value={editing.address?.number ?? ""} onChange={(v) => setEditing(p => ({ ...p, address: { ...(p.address || {}), number: v } }))} />
-                              </Field>
-                            </div>
-                            <div className="sm:col-span-4">
-                              <Field label="Complement">
-                                <TextInput value={editing.address?.complement ?? ""} onChange={(v) => setEditing(p => ({ ...p, address: { ...(p.address || {}), complement: v } }))} />
-                              </Field>
-                            </div>
-                            <div className="sm:col-span-3">
-                              <Field label="Neighborhood">
-                                <TextInput value={editing.address?.neighborhood ?? ""} onChange={(v) => setEditing(p => ({ ...p, address: { ...(p.address || {}), neighborhood: v } }))} />
-                              </Field>
-                            </div>
-                            <div className="sm:col-span-3">
+                          <Label>Location & timezone</Label>
+                          <div className="rounded-2xl border border-[#e6e8ec] p-4 flex flex-col gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                               <Field label="City">
                                 <TextInput value={editing.city ?? ""} onChange={(v) => setEditing(p => ({ ...p, city: v }))} />
                               </Field>
-                            </div>
-                            <div className="sm:col-span-2">
-                              <Field label="State">
-                                <TextInput value={editing.address?.state ?? ""} onChange={(v) => setEditing(p => ({ ...p, address: { ...(p.address || {}), state: v } }))} />
-                              </Field>
-                            </div>
-                            <div className="sm:col-span-4">
                               <Field label="Country" icon={<MapPin size={12} />}>
                                 <TextInput value={editing.country ?? ""} onChange={(v) => setEditing(p => ({ ...p, country: v }))} />
                               </Field>
-                            </div>
-                            <div className="sm:col-span-8">
                               <Field label="Timezone (IANA)" icon={<Clock size={12} />}>
                                 <TextInput
                                   value={editing.timezone ?? ""}
                                   onChange={(v) => setEditing(p => ({ ...p, timezone: v }))}
                                 />
                               </Field>
-                              <p className="text-[10px] text-[#98a2b3] mt-1">
-                                Auto-detected on login via browser Intl. Used by marketing emails in "user local time" mode. Empty = falls back to server scheduler timezone.
-                              </p>
                             </div>
+                            <p className="text-[10px] text-[#98a2b3]">
+                              Timezone auto-detected on login. Used by marketing emails in "user local time" mode.
+                            </p>
                           </div>
+                        </section>
+
+                        {/* ===== Shipping addresses — multi-país, com primary toggle ===== */}
+                        <section>
+                          <Label>Shipping addresses</Label>
+                          <AddressesEditor
+                            addresses={editing.addresses ?? detail.user.addresses ?? []}
+                            onChange={(next) => setEditing(p => ({ ...p, addresses: next }))}
+                          />
                         </section>
 
                         <section>
@@ -541,34 +625,56 @@ export default function AdmUsers() {
                           </div>
                         </section>
 
-                        {/* Billing — qualquer plano pago com Stripe data */}
-                        {detail.user.plan !== "free" && detail.user.stripe && (
-                          <section>
-                            <Label>{planLabel(detail.user.plan)} plan / billing</Label>
-                            <div className="rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50 p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                              <UsageRow
-                                label="Subscription status"
-                                value={detail.user.stripe.status || "—"}
-                              />
-                              <UsageRow
-                                label="Period start"
-                                value={fmt(detail.user.stripe.currentPeriodStart || "")}
-                              />
-                              <UsageRow
-                                label="Next renewal"
-                                value={fmt(detail.user.stripe.currentPeriodEnd || "")}
-                              />
-                              <UsageRow
-                                label="Cancel at period end"
-                                value={detail.user.stripe.cancelAtPeriodEnd ? "Yes" : "No"}
-                              />
-                              <UsageRow
-                                label="First active at"
-                                value={fmt(detail.user.stripe.firstActiveAt || "")}
-                              />
+                        {/* ===== Billing & Payments ===== */}
+                        <section>
+                          <Label>Billing & Payments</Label>
+                          {detail.user.plan === "free" || !detail.user.stripe ? (
+                            <div className="rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-4 text-xs text-[#64748b]">
+                              <div className="flex items-center justify-between">
+                                <div>
+                                  <div className="text-sm font-bold text-[#2f2b54]">{planLabel(detail.user.plan)}</div>
+                                  <div className="text-[11px] text-[#98a2b3] mt-0.5">No active subscription.</div>
+                                </div>
+                                <button
+                                  onClick={() => setPlanModalOpen(true)}
+                                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff] transition"
+                                >
+                                  <Gift size={12} /> Change plan
+                                </button>
+                              </div>
                             </div>
-                          </section>
-                        )}
+                          ) : (
+                            <div className="rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50 p-4 flex flex-col gap-3">
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="text-sm font-bold text-[#2f2b54]">{planLabel(detail.user.plan)}</div>
+                                  <div className="text-[11px] text-[#98a2b3] mt-0.5">
+                                    Status:{" "}
+                                    <span className={`font-bold ${
+                                      detail.user.stripe.status === "active" || detail.user.stripe.status === "trialing"
+                                        ? "text-emerald-700"
+                                        : detail.user.stripe.status === "past_due" || detail.user.stripe.status === "unpaid"
+                                          ? "text-red-700"
+                                          : "text-[#64748b]"
+                                    }`}>{detail.user.stripe.status || "—"}</span>
+                                  </div>
+                                </div>
+                                <button
+                                  onClick={() => setPlanModalOpen(true)}
+                                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white text-[#5e51a8] border border-[#e9e3ff] text-xs font-bold hover:bg-[#f0eaff] transition shrink-0"
+                                >
+                                  <Gift size={12} /> Change
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs border-t border-amber-200/60 pt-3">
+                                <UsageRow label="Period start"        value={fmt(detail.user.stripe.currentPeriodStart || "")} />
+                                <UsageRow label="Next renewal"        value={fmt(detail.user.stripe.currentPeriodEnd || "")} />
+                                <UsageRow label="First active at"     value={fmt(detail.user.stripe.firstActiveAt || "")} />
+                                <UsageRow label="Cancel at period end" value={detail.user.stripe.cancelAtPeriodEnd ? "Yes" : "No"} />
+                              </div>
+                            </div>
+                          )}
+                        </section>
 
                         {/* ===== Email validity stats ===== */}
                         {detail.emailStats && (
@@ -578,18 +684,6 @@ export default function AdmUsers() {
                           </section>
                         )}
 
-                        {/* ===== Campaign info ===== */}
-                        <section>
-                          <Label>Campaign</Label>
-                          {detail.campaign ? (
-                            <CampaignSummaryCard c={detail.campaign} />
-                          ) : (
-                            <p className="text-xs text-[#64748b] rounded-2xl border border-dashed border-[#e6e8ec] bg-[#fafbfc] p-4 text-center italic">
-                              No campaign created yet.
-                            </p>
-                          )}
-                        </section>
-
                         {/* ===== Access log (Better Auth sessions) ===== */}
                         {detail.accessLog && (
                           <section>
@@ -598,166 +692,31 @@ export default function AdmUsers() {
                           </section>
                         )}
 
-                        {/* ===== Profile counts (addresses + socials) ===== */}
-                        {detail.profileCounts && (
+                        {/* ===== Social accounts ===== */}
+                        {detail.socialAccounts && (
                           <section>
-                            <Label>Profile</Label>
-                            <ProfileCountsCard counts={detail.profileCounts} />
+                            <Label>Social accounts</Label>
+                            <SocialAccountsCard
+                              accounts={detail.socialAccounts}
+                              edits={editingSocials}
+                              onChange={(platform, patch) => setEditingSocials(prev => ({
+                                ...prev,
+                                [platform]: { ...(prev[platform] || {}), ...patch },
+                              }))}
+                            />
                           </section>
                         )}
 
+                        {/* ===== Follow-ups (movido do Settings — mesma config
+                             que o user vê no popup de contato) ===== */}
                         <section>
-                          <Label>Recent outbound (last 10)</Label>
-                          {detail.recentMessages.length === 0 ? (
-                            <p className="text-xs text-[#64748b]">Nothing yet.</p>
-                          ) : (
-                            <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec]">
-                              {detail.recentMessages.map(m => (
-                                <li key={m.id} className="flex items-center gap-3 px-4 py-2.5 text-xs">
-                                  <Mail size={12} className="text-[#98a2b3] shrink-0" />
-                                  <div className="flex-1 min-w-0">
-                                    <div className="font-semibold text-[#2f2b54] truncate">{m.subject || "(no subject)"}</div>
-                                    <div className="text-[#64748b] truncate">
-                                      {m.brandName ? `${m.brandName} · ` : ""}{m.to}
-                                    </div>
-                                  </div>
-                                  <StatusBadge status={m.status} />
-                                  <span className="text-[#98a2b3] shrink-0">{fmt(m.createdAt)}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </section>
-                      </>
-                    )}
-
-                    {tab === "templates" && (() => {
-                      const allTpls   = editing.templates || []
-                      const initialTpls = allTpls
-                        .map((t, idx) => ({ t, idx }))
-                        .filter(({ t }) => (t.type || "initial") === "initial")
-                      const followupTpls = allTpls
-                        .map((t, idx) => ({ t, idx }))
-                        .filter(({ t }) => t.type === "followup")
-                      const renderRow = ({ t, idx }: { t: AdminTemplate; idx: number }) => (
-                        <li key={t.id || `idx-${idx}`} className="flex items-center gap-3 px-4 py-3">
-                          <FileText size={14} className="text-[#98a2b3] shrink-0" />
-                          <div className="flex-1 min-w-0">
-                            <div className="text-sm font-semibold text-[#2f2b54] truncate">{t.name || "(no name)"}</div>
-                            {t.title && <div className="text-xs text-[#64748b] truncate">{t.title}</div>}
-                          </div>
-                          <button
-                            onClick={() => setEditingTemplate(t)}
-                            className="text-xs font-bold text-[#2f2b54] hover:underline"
-                          >Edit</button>
-                          <button
-                            onClick={() => setEditing(p => ({ ...p, templates: (p.templates || []).filter((_, i) => i !== idx) }))}
-                            aria-label="Delete"
-                            className="w-7 h-7 rounded-full text-red-500 hover:bg-red-50 flex items-center justify-center"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </li>
-                      )
-                      return (
-                        <section className="flex flex-col gap-5">
-                          {/* Initial */}
-                          <div className="flex flex-col gap-2">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <Label>Initial outreach</Label>
-                                <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff] tabular-nums">
-                                  {initialTpls.length}
-                                </span>
-                              </div>
-                              <button
-                                onClick={() => setEditingTemplate({ id: "", name: "", title: "", body: "<p></p>", type: "initial" })}
-                                className="flex items-center gap-1 text-xs font-bold text-[#2f2b54] hover:underline"
-                              >
-                                <Plus size={12} strokeWidth={2.5} /> New initial
-                              </button>
-                            </div>
-                            {initialTpls.length === 0 ? (
-                              <p className="text-xs text-[#64748b]">No initial templates.</p>
-                            ) : (
-                              <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec]">
-                                {initialTpls.map(renderRow)}
-                              </ul>
-                            )}
-                          </div>
-
-                          {/* Follow-up */}
-                          <div className="flex flex-col gap-2">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <Label>Follow-ups</Label>
-                                <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-pink-100 text-pink-700 border border-pink-200 tabular-nums">
-                                  {followupTpls.length}
-                                </span>
-                              </div>
-                              <button
-                                onClick={() => setEditingTemplate({ id: "", name: "", title: "", body: "<p></p>", type: "followup" })}
-                                className="flex items-center gap-1 text-xs font-bold text-[#2f2b54] hover:underline"
-                              >
-                                <Plus size={12} strokeWidth={2.5} /> New follow-up
-                              </button>
-                            </div>
-                            {followupTpls.length === 0 ? (
-                              <p className="text-xs text-[#64748b]">No follow-up templates.</p>
-                            ) : (
-                              <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec]">
-                                {followupTpls.map(renderRow)}
-                              </ul>
-                            )}
-                          </div>
-
-                          <p className="text-[11px] text-[#98a2b3]">
-                            Changes are applied when you click <b>Save changes</b>.
-                          </p>
-                        </section>
-                      )
-                    })()}
-
-                    {tab === "inbox" && (
-                      <section>
-                        <Label>Recent conversations (last 10)</Label>
-                        {(detail.recentConversations || []).length === 0 ? (
-                          <p className="text-xs text-[#64748b]">No conversations yet.</p>
-                        ) : (
-                          <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec]">
-                            {(detail.recentConversations || []).map(c => (
-                              <li key={c.id}>
-                                <button
-                                  onClick={() => openConversation(c.id)}
-                                  className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[#f8f9fb] transition"
-                                >
-                                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-[10px] font-bold shrink-0">
-                                    {c.brandName.charAt(0).toUpperCase()}
-                                  </div>
-                                  <div className="flex-1 min-w-0">
-                                    <div className="text-sm font-semibold text-[#2f2b54] truncate">{c.brandName}</div>
-                                    <div className="text-xs text-[#64748b] truncate">{c.subject || "(no subject)"}</div>
-                                  </div>
-                                  {c.unreadCount > 0 && (
-                                    <span className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-[#2f2b54] text-white">{c.unreadCount}</span>
-                                  )}
-                                  <StatusBadge status={c.status} />
-                                  <span className="text-[11px] text-[#98a2b3] shrink-0">{fmt(c.lastMessageAt)}</span>
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </section>
-                    )}
-
-                    {tab === "settings" && (
-                      <>
-                        <section>
-                          <Label>Follow-ups (PRO)</Label>
+                          <Label>Follow-ups (default per-send)</Label>
                           <div className="rounded-2xl border border-[#e6e8ec] p-4 flex flex-col gap-3">
                             <div className="flex items-center justify-between">
-                              <span className="text-sm text-[#2f2b54] font-semibold">Enabled</span>
+                              <div>
+                                <div className="text-sm text-[#2f2b54] font-semibold">Enabled by default</div>
+                                <div className="text-[11px] text-[#64748b]">These values pre-fill the follow-up panel inside the user's contact popup.</div>
+                              </div>
                               <Toggle
                                 checked={!!editing.followupSettings?.enabled}
                                 onChange={(v) => setEditing(p => ({ ...p, followupSettings: { ...p.followupSettings, enabled: v } }))}
@@ -799,8 +758,163 @@ export default function AdmUsers() {
                           </div>
                         </section>
 
+                        <section>
+                          <Label>Recent outbound (last 10)</Label>
+                          {detail.recentMessages.length === 0 ? (
+                            <p className="text-xs text-[#64748b]">Nothing yet.</p>
+                          ) : (
+                            <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec]">
+                              {detail.recentMessages.map(m => (
+                                <li key={m.id} className="flex items-center gap-3 px-4 py-2.5 text-xs">
+                                  <Mail size={12} className="text-[#98a2b3] shrink-0" />
+                                  <div className="flex-1 min-w-0">
+                                    <div className="font-semibold text-[#2f2b54] truncate">{m.subject || "(no subject)"}</div>
+                                    <div className="text-[#64748b] truncate">
+                                      {m.brandName ? `${m.brandName} · ` : ""}{m.to}
+                                    </div>
+                                  </div>
+                                  <StatusBadge status={m.status} />
+                                  <span className="text-[#98a2b3] shrink-0">{fmt(m.createdAt)}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </section>
                       </>
                     )}
+
+                    {tab === "templates" && (() => {
+                      const allTpls = editing.templates || []
+                      const sections: Array<{
+                        type: "initial" | "followup" | "opened_noreply"
+                        title: string
+                        pillCls: string
+                      }> = [
+                        { type: "initial",        title: "Initial outreach",  pillCls: "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]" },
+                        { type: "followup",       title: "Follow-ups",        pillCls: "bg-pink-100 text-pink-700 border border-pink-200" },
+                        { type: "opened_noreply", title: "Opened · No reply", pillCls: "bg-cyan-100 text-cyan-700 border border-cyan-200" },
+                      ]
+                      const removeAt = (idx: number) =>
+                        setEditing(p => ({ ...p, templates: (p.templates || []).filter((_, i) => i !== idx) }))
+                      const openBlank = (type: "initial" | "followup" | "opened_noreply") =>
+                        setEditingTemplate({ id: "", name: "", title: "", body: "<p></p>", type })
+                      const openAi = (type: "initial" | "followup" | "opened_noreply") => {
+                        setAiCreate({ type })
+                        setAiPrompt("")
+                      }
+                      return (
+                        <section className="flex flex-col gap-6">
+                          {sections.map((sec) => {
+                            const items = allTpls
+                              .map((t, idx) => ({ t, idx }))
+                              .filter(({ t }) => (t.type || "initial") === sec.type)
+                            return (
+                              <div key={sec.type} className="flex flex-col gap-3">
+                                <div className="flex items-center gap-2">
+                                  <h3 className="text-sm font-bold text-[#2f2b54]">{sec.title}</h3>
+                                  <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums ${sec.pillCls}`}>
+                                    {items.length}
+                                  </span>
+                                </div>
+                                <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
+                                  {items.map(({ t, idx }) => (
+                                    <AdminTemplateCard
+                                      key={t.id || `idx-${idx}`}
+                                      t={t}
+                                      onEdit={() => setEditingTemplate(t)}
+                                      onDelete={() => removeAt(idx)}
+                                    />
+                                  ))}
+                                  {/* Card "+ New" — split Blank / AI, mesma vibe da página real */}
+                                  <div className="rounded-2xl border-2 border-dashed border-[#cbd5e1] min-h-[160px] grid grid-cols-2 overflow-hidden hover:border-[#2f2b54]/60 transition">
+                                    <button
+                                      type="button"
+                                      onClick={() => openBlank(sec.type)}
+                                      className="flex flex-col items-center justify-center gap-1 text-[#98a2b3] font-bold hover:text-[#2f2b54] hover:bg-[#f8f9fb] transition border-r-2 border-dashed border-[#cbd5e1]"
+                                    >
+                                      <span className="text-2xl leading-none">+</span>
+                                      <span className="text-xs">Blank</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openAi(sec.type)}
+                                      className="flex flex-col items-center justify-center gap-1 text-[#5e51a8] font-bold hover:text-[#bf2d99] hover:bg-gradient-to-br hover:from-[#f7f3ff] hover:to-[#fff1f8] transition"
+                                    >
+                                      <Sparkles size={16} />
+                                      <span className="text-xs">AI</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            )
+                          })}
+                          <p className="text-[11px] text-[#98a2b3]">
+                            Changes are applied when you click <b>Save changes</b>.
+                          </p>
+                        </section>
+                      )
+                    })()}
+
+                    {tab === "inbox" && (
+                      <section>
+                        <Label>Recent conversations (last 10)</Label>
+                        {(detail.recentConversations || []).length === 0 ? (
+                          <p className="text-xs text-[#64748b]">No conversations yet.</p>
+                        ) : (
+                          <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec]">
+                            {(detail.recentConversations || []).map(c => (
+                              <li key={c.id}>
+                                <button
+                                  onClick={() => openConversation(c.id)}
+                                  className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[#f8f9fb] transition"
+                                >
+                                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-[10px] font-bold shrink-0">
+                                    {c.brandName.charAt(0).toUpperCase()}
+                                  </div>
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <div className="text-sm font-semibold text-[#2f2b54] truncate">{c.brandName}</div>
+                                      {c.campaign && (
+                                        <span
+                                          title={`Campaign: ${c.campaign.name}`}
+                                          className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff] inline-flex items-center gap-1 uppercase tracking-wider shrink-0"
+                                        >
+                                          <Megaphone size={9} /> Camp
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-xs text-[#64748b] truncate">{c.subject || "(no subject)"}</div>
+                                  </div>
+                                  {c.unreadCount > 0 && (
+                                    <span className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-[#2f2b54] text-white">{c.unreadCount}</span>
+                                  )}
+                                  <StatusBadge status={c.status} />
+                                  <span className="text-[11px] text-[#98a2b3] shrink-0">{fmt(c.lastMessageAt)}</span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </section>
+                    )}
+
+                    {tab === "campaigns" && (
+                      <>
+                        {detail.campaigns && detail.campaigns.length > 0 ? (
+                          <CampaignsPanel
+                            campaigns={detail.campaigns}
+                            selectedId={selectedCampaignId}
+                            onSelect={setSelectedCampaignId}
+                            onViewSchedule={(id) => setScheduleCampaignId(id)}
+                          />
+                        ) : (
+                          <p className="text-xs text-[#64748b] rounded-2xl border border-dashed border-[#e6e8ec] bg-[#fafbfc] p-6 text-center italic">
+                            No campaign created yet.
+                          </p>
+                        )}
+                      </>
+                    )}
+
                   </div>
                 )}
               </div>
@@ -850,39 +964,63 @@ export default function AdmUsers() {
       {editingTemplate && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[1100] bg-black/60 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
             onClick={() => setEditingTemplate(null)}
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-xl max-h-[95dvh] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full h-full sm:h-auto max-w-xl sm:max-h-[90vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
             >
-              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
-                <h3 className="text-base font-bold text-[#2f2b54]">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
+                <h3 className="text-base font-bold text-[#2f2b54] truncate">
                   {editingTemplate.id ? `Edit "${editingTemplate.name || "untitled"}"` : "New template"}
                 </h3>
-                <button
-                  onClick={() => setEditingTemplate(null)}
-                  className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"
-                  aria-label="Close"
-                >
-                  <X size={18} />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => {
+                      const type = (editingTemplate.type || "initial") as "initial" | "followup" | "opened_noreply"
+                      setAiCreate({ type })
+                      setAiPrompt("")
+                    }}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full gradient-brand text-white text-xs font-bold hover:opacity-90 transition"
+                  >
+                    <Sparkles size={12} /> AI
+                  </button>
+                  <button
+                    onClick={() => setEditingTemplate(null)}
+                    className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"
+                    aria-label="Close"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4">
-                <Field label="Template name">
-                  <TextInput value={editingTemplate.name} onChange={(v) => setEditingTemplate(t => t && ({ ...t, name: v }))} />
-                </Field>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Field label="Template name">
+                    <TextInput value={editingTemplate.name} onChange={(v) => setEditingTemplate(t => t && ({ ...t, name: v }))} />
+                  </Field>
+                  <AiSelect
+                    label="Type"
+                    value={editingTemplate.type || "initial"}
+                    options={[
+                      { value: "initial",        label: "Initial outreach",  hint: "First contact pitch to the brand" },
+                      { value: "followup",       label: "Follow-up",         hint: "Auto-sent N days later with no reply" },
+                      { value: "opened_noreply", label: "Opened · No reply", hint: "Fires when brand opened but didn't reply" },
+                    ]}
+                    onChange={(v) => setEditingTemplate(t => t && ({ ...t, type: v as AdminTemplate["type"] }))}
+                  />
+                </div>
                 <Field label="Email subject">
                   <TextInput value={editingTemplate.title} onChange={(v) => setEditingTemplate(t => t && ({ ...t, title: v }))} />
                 </Field>
-                <Field label="Body (HTML)">
-                  <textarea
+                <div>
+                  <Label>Message</Label>
+                  <SimpleEmailEditor
                     value={editingTemplate.body}
-                    onChange={(e) => setEditingTemplate(t => t && ({ ...t, body: e.target.value }))}
-                    className="w-full min-h-[200px] rounded-2xl border border-[#e6e8ec] p-3 text-sm font-mono text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 resize-y"
+                    onChange={(newBody) => setEditingTemplate(t => t && ({ ...t, body: newBody }))}
                   />
-                </Field>
+                </div>
                 <p className="text-[11px] text-[#98a2b3]">
                   Variables: <code className="font-mono">{"{{firstName}}"}</code>{" "}
                   <code className="font-mono">{"{{companyName}}"}</code>
@@ -905,6 +1043,7 @@ export default function AdmUsers() {
                       name:  editingTemplate.name.trim(),
                       title: editingTemplate.title.trim(),
                       body:  editingTemplate.body,
+                      type:  editingTemplate.type || "initial",
                     }
                     setEditing(p => {
                       const list = [...(p.templates || [])]
@@ -928,16 +1067,144 @@ export default function AdmUsers() {
         </Portal>
       )}
 
+      {/* ===== Sub-modal: AI generate (Templates tab) =====
+         Reusa aiGenerateTemplate (cobra do admin logado). Resultado preenche o
+         editingTemplate — se o user clicou no card "+ New AI", abre o editor;
+         se já tava editando, sobrescreve subject + body in-place. */}
+      {aiCreate && (
+        <Portal>
+          <div
+            className="fixed inset-0 z-[1110] bg-black/60 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
+            onClick={() => { if (!aiGenerating) setAiCreate(null) }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative flex flex-col w-full h-full sm:h-auto max-w-2xl sm:max-h-[90vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
+            >
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full gradient-brand text-white flex items-center justify-center"><Sparkles size={14} /></div>
+                  <div>
+                    <h3 className="text-base font-bold text-[#2f2b54]">AI generate template</h3>
+                    <p className="text-[11px] text-[#64748b]">
+                      Type: <strong className="text-[#5e51a8]">
+                        {aiCreate.type === "initial" ? "Initial outreach" : aiCreate.type === "followup" ? "Follow-up" : "Opened · No reply"}
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setAiCreate(null)}
+                  disabled={aiGenerating}
+                  className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] disabled:opacity-50"
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <AiSelect label="Tone"     value={aiTone}     disabled={aiGenerating} options={AI_TONE_OPTIONS}     onChange={(v) => setAiTone(v as AiTone | "")} />
+                  <AiSelect label="Length"   value={aiLength}   disabled={aiGenerating} options={AI_LENGTH_OPTIONS}   onChange={(v) => setAiLength(v as AiLength | "")} />
+                  <AiSelect label="Goal"     value={aiGoal}     disabled={aiGenerating} options={AI_GOAL_OPTIONS}     onChange={(v) => setAiGoal(v as AiGoal | "")} />
+                  <AiSelect label="Language" value={aiLanguage} disabled={aiGenerating} options={AI_LANGUAGE_OPTIONS} onChange={(v) => setAiLanguage(v as AiLanguage | "")} />
+                  <AiSelect label="Format"   value={aiFormat}   disabled={aiGenerating} options={AI_FORMAT_OPTIONS}   onChange={(v) => setAiFormat(v as AiFormat | "")} />
+                  <AiSelect label="Emoji"    value={aiEmoji}    disabled={aiGenerating} options={AI_EMOJI_OPTIONS}    onChange={(v) => setAiEmoji(v as AiEmoji | "")} />
+                </div>
+                <Field label="Describe the template">
+                  <textarea
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value.slice(0, 800))}
+                    disabled={aiGenerating}
+                    placeholder={
+                      aiCreate.type === "followup"
+                        ? "e.g. Polite bump 7 days later asking if they had a chance to review"
+                        : aiCreate.type === "opened_noreply"
+                          ? "e.g. Brand opened but didn't reply — try a softer angle with new value prop"
+                          : "e.g. First outreach to beauty brands — friendly tone, mention my IG audience"
+                    }
+                    rows={4}
+                    className="w-full rounded-2xl border border-[#e6e8ec] bg-white px-4 py-3 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#5e51a8]/10 transition disabled:opacity-60"
+                  />
+                </Field>
+                <p className="text-[10px] text-[#98a2b3]">
+                  Generation is billed to the admin account currently logged in.
+                </p>
+              </div>
+              <div className="border-t border-[#e6e8ec] px-5 py-3 flex justify-end gap-2 shrink-0">
+                <button
+                  onClick={() => setAiCreate(null)}
+                  disabled={aiGenerating}
+                  className="px-4 h-10 rounded-full text-sm font-semibold text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50"
+                >Cancel</button>
+                <button
+                  onClick={async () => {
+                    if (aiPrompt.trim().length < 5) {
+                      setToast({ type: "info", message: "Describe what you want in a few words." })
+                      return
+                    }
+                    setAiGenerating(true)
+                    try {
+                      const { template: out } = await aiGenerateTemplate(aiPrompt.trim(), aiCreate.type, {
+                        ...(aiTone     ? { tone:     aiTone     } : {}),
+                        ...(aiLength   ? { length:   aiLength   } : {}),
+                        ...(aiGoal     ? { goal:     aiGoal     } : {}),
+                        ...(aiLanguage ? { language: aiLanguage } : {}),
+                        ...(aiFormat   ? { format:   aiFormat   } : {}),
+                        ...(aiEmoji    ? { emoji:    aiEmoji    } : {}),
+                      })
+                      // Se já tinha um template em edição (clicou AI no header do editor),
+                      // mantém id/name e só sobrescreve subject/body. Senão, abre novo.
+                      setEditingTemplate(prev => prev && prev.id ? {
+                        ...prev,
+                        title: out.subject || prev.title,
+                        body:  out.body || prev.body,
+                      } : {
+                        id:    "",
+                        name:  out.name || "",
+                        title: out.subject || "",
+                        body:  out.body || "<p></p>",
+                        type:  aiCreate.type,
+                      })
+                      setAiCreate(null)
+                      setAiPrompt("")
+                      setToast({ type: "success", message: "Template generated — review and click Add." })
+                    } catch (err: any) {
+                      setToast({ type: "error", message: err?.message || "Failed to generate." })
+                    } finally {
+                      setAiGenerating(false)
+                    }
+                  }}
+                  disabled={aiGenerating || aiPrompt.trim().length < 5}
+                  className="inline-flex items-center gap-2 h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                >
+                  {aiGenerating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                  {aiGenerating ? "Generating…" : "Generate"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      )}
+
+      {/* ===== Sub-modal: full schedule de uma campanha ===== */}
+      {scheduleCampaignId && (
+        <CampaignSchedulePopup
+          campaignId={scheduleCampaignId}
+          onClose={() => setScheduleCampaignId(null)}
+        />
+      )}
+
       {/* ===== Nested: read conversation thread ===== */}
       {(viewConvLoading || viewConv) && (
         <Portal>
           <div
-            className="fixed inset-0 z-[1100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[1100] bg-black/60 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
             onClick={() => setViewConv(null)}
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full max-w-2xl max-h-[95dvh] sm:max-h-[92vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full h-full sm:h-auto max-w-2xl sm:max-h-[92vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
             >
               {viewConvLoading || !viewConv ? (
                 <p className="p-8 text-sm text-[#64748b] text-center">Loading…</p>
@@ -1113,39 +1380,6 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
   )
 }
 
-// ===== Plan trigger button (mostra estado atual + abre modal) =====
-function PlanTriggerButton({
-  plan, expiresAt, onClick,
-}: {
-  plan: "free" | "pro" | "plus" | "max"
-  expiresAt: string | null
-  onClick: () => void
-}) {
-  const daysLeft = expiresAt
-    ? Math.max(0, Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 86400000))
-    : null
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="w-full h-9 px-3 rounded-full border border-[#e6e8ec] bg-white text-left flex items-center justify-between hover:border-[#2f2b54]/40 transition"
-    >
-      <span className="flex items-center gap-2 min-w-0">
-        <span className="text-sm font-semibold text-[#2f2b54] capitalize">{plan}</span>
-        {expiresAt && (
-          <span
-            title={`Reverts to free on ${new Date(expiresAt).toLocaleDateString()}`}
-            className="text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-200 rounded-full px-1.5 py-0.5 inline-flex items-center gap-1"
-          >
-            <Clock size={9} /> {daysLeft}d left
-          </span>
-        )}
-      </span>
-      <span className="text-[10px] font-bold text-[#6f6aa1]">Change ›</span>
-    </button>
-  )
-}
-
 // ===== Plan change modal — popup customizado =====
 // Plan radio + duration radio + reset preview ("Resets monthly on the Xth").
 // Save aplica em editing state local; Cancel descarta.
@@ -1223,12 +1457,12 @@ function PlanChangeModal({
   return (
     <Portal>
       <div
-        className="fixed inset-0 z-[1100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+        className="fixed inset-0 z-[1100] bg-black/50 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
         onClick={onCancel}
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md rounded-3xl bg-white shadow-2xl overflow-hidden"
+          className="w-full h-full sm:h-auto max-w-md rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden flex flex-col"
           role="dialog"
           aria-modal="true"
         >
@@ -1440,40 +1674,483 @@ function EmailStatsCard({ stats }: { stats: NonNullable<AdminUserDetail["emailSt
   )
 }
 
-// ===== Campaign summary card =====
-function CampaignSummaryCard({ c }: { c: NonNullable<AdminUserDetail["campaign"]> }) {
-  const statusCfg: Record<string, { label: string; cls: string }> = {
-    draft:     { label: "DRAFT",     cls: "bg-[#f0f2f6] text-[#64748b]" },
-    active:    { label: "ACTIVE",    cls: "bg-emerald-100 text-emerald-700" },
-    paused:    { label: "PAUSED",    cls: "bg-amber-100 text-amber-700" },
-    completed: { label: "COMPLETED", cls: "bg-[#f0eaff] text-[#5e51a8]" },
-    archived:  { label: "ARCHIVED",  cls: "bg-[#f8f9fb] text-[#98a2b3]" },
-  }
-  const s = statusCfg[c.status] || statusCfg.draft
-  const replyRate = c.stats.totalSent > 0 ? Math.round((c.stats.totalReplied / c.stats.totalSent) * 100) : 0
+// ===== Campaigns panel — select + detalhe expandido =====
+// Sempre visível no topo do popup quando o user tem ao menos 1 campanha.
+// Quando há múltiplas, mostra um <select> compacto pra alternar.
+type Campaign = NonNullable<AdminUserDetail["campaigns"]>[number]
+
+const CAMPAIGN_STATUS_CFG: Record<string, { label: string; cls: string }> = {
+  draft:     { label: "DRAFT",     cls: "bg-[#f0f2f6] text-[#64748b]" },
+  active:    { label: "ACTIVE",    cls: "bg-emerald-100 text-emerald-700" },
+  paused:    { label: "PAUSED",    cls: "bg-amber-100 text-amber-700" },
+  completed: { label: "COMPLETED", cls: "bg-[#f0eaff] text-[#5e51a8]" },
+  archived:  { label: "ARCHIVED",  cls: "bg-[#f8f9fb] text-[#98a2b3]" },
+}
+
+function CampaignsPanel({
+  campaigns, selectedId, onSelect, onViewSchedule,
+}: {
+  campaigns: Campaign[]
+  selectedId: string
+  onSelect: (id: string) => void
+  onViewSchedule: (campaignId: string) => void
+}) {
+  const current = campaigns.find((c) => c.id === selectedId) || campaigns[0]
+  if (!current) return null
   return (
     <div className="rounded-2xl border border-[#e9e3ff] bg-gradient-to-br from-[#faf7ff] to-white p-4">
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#5e51a8] to-[#bf2d99] text-white flex items-center justify-center shrink-0">
-            <Megaphone size={14} />
-          </div>
-          <span className="text-sm font-bold text-[#2f2b54] truncate">{c.name || "Untitled campaign"}</span>
+      {/* Header: select OR titulo */}
+      <div className="flex items-center gap-2 mb-3">
+        <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#5e51a8] to-[#bf2d99] text-white flex items-center justify-center shrink-0">
+          <Megaphone size={13} />
         </div>
-        <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 uppercase tracking-wider shrink-0 ${s.cls}`}>
-          {s.label}
+        {campaigns.length > 1 ? (
+          <select
+            value={current.id}
+            onChange={(e) => onSelect(e.target.value)}
+            className="flex-1 min-w-0 h-9 px-3 rounded-full border border-[#e9e3ff] bg-white text-sm font-bold text-[#2f2b54] focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#5e51a8]/10"
+          >
+            {campaigns.map((c) => (
+              <option key={c.id} value={c.id}>
+                {(c.name || "Untitled")} · {(CAMPAIGN_STATUS_CFG[c.status]?.label || c.status)}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="text-sm font-bold text-[#2f2b54] truncate flex-1">{current.name || "Untitled campaign"}</span>
+        )}
+        <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 uppercase tracking-wider shrink-0 ${(CAMPAIGN_STATUS_CFG[current.status] || CAMPAIGN_STATUS_CFG.draft).cls}`}>
+          {(CAMPAIGN_STATUS_CFG[current.status] || CAMPAIGN_STATUS_CFG.draft).label}
         </span>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+      <CampaignDetailBlock c={current} />
+      {/* CTA: abre sub-modal com calendário completo de envios */}
+      <button
+        type="button"
+        onClick={() => onViewSchedule(current.id)}
+        className="mt-3 w-full inline-flex items-center justify-center gap-2 h-10 rounded-full bg-[#5e51a8] text-white text-sm font-bold hover:bg-[#4a3f8a] transition"
+      >
+        <Calendar size={14} /> View full schedule
+      </button>
+    </div>
+  )
+}
+
+const DAY_SHORT = ["S","M","T","W","T","F","S"]
+
+function formatHour12(h: number) {
+  if (h === 0)  return "12 AM"
+  if (h === 12) return "12 PM"
+  if (h <  12) return `${h} AM`
+  return `${h - 12} PM`
+}
+
+function CampaignDetailBlock({ c }: { c: Campaign }) {
+  const replyRate = c.stats.totalSent > 0 ? Math.round((c.stats.totalReplied / c.stats.totalSent) * 100) : 0
+  return (
+    <div className="flex flex-col gap-3">
+      {/* Stats principais */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
         <UsageRow label="Brands"          value={c.brandIds.length} />
         <UsageRow label="Contacts queued" value={c.queueSize} />
         <UsageRow label="Sent"            value={c.stats.totalSent} />
         <UsageRow label={`Replied (${replyRate}%)`} value={c.stats.totalReplied} />
-        <UsageRow label="Opened"          value={c.stats.totalOpened} />
-        {c.launchedAt && <UsageRow label="Launched at" value={fmt(c.launchedAt)} />}
-        {c.pausedAt   && <UsageRow label="Paused at"   value={fmt(c.pausedAt)} />}
+      </div>
+
+      {/* Schedule — chips dias da semana + janela horária + cadência */}
+      {c.schedule && (
+        <div className="rounded-2xl border border-[#e9e3ff] bg-white p-3">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#5e51a8] mb-2 flex items-center gap-1.5">
+            <Calendar size={11} /> Schedule
+          </div>
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            {DAY_SHORT.map((d, i) => {
+              const on = c.schedule!.sendDays.includes(i)
+              return (
+                <span
+                  key={i}
+                  className={`w-7 h-7 rounded-full text-[11px] font-bold flex items-center justify-center ${
+                    on ? "bg-[#5e51a8] text-white" : "bg-[#f0f2f6] text-[#cbd5e1]"
+                  }`}
+                >
+                  {d}
+                </span>
+              )
+            })}
+            <span className="text-[11px] text-[#64748b] inline-flex items-center gap-1 ml-2">
+              <Clock size={11} /> {formatHour12(c.schedule.sendHourStart)} – {formatHour12(c.schedule.sendHourEnd)}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+            <UsageRow label="Per week"        value={c.schedule.contactsPerWeek} />
+            <UsageRow label="Loop cooldown"   value={`${c.schedule.loopCooldownDays}d`} />
+            <UsageRow label="Template rules"  value={c.templateRulesCount} />
+          </div>
+        </div>
+      )}
+
+      {/* Follow-up + Opened-no-reply */}
+      {(c.followup || c.openedNoreply) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {c.followup && (
+            <div className={`rounded-2xl border p-3 ${c.followup.enabled ? "border-[#e9e3ff] bg-white" : "border-[#e6e8ec] bg-[#fafbfc]"}`}>
+              <div className="text-[10px] font-bold uppercase tracking-wider mb-1.5 flex items-center gap-1.5 text-[#5e51a8]">
+                <Repeat size={11} /> Follow-up
+                <span className={`text-[9px] font-bold rounded-full px-1.5 py-0 ${c.followup.enabled ? "bg-emerald-100 text-emerald-700" : "bg-[#f0f2f6] text-[#98a2b3]"}`}>
+                  {c.followup.enabled ? "ON" : "OFF"}
+                </span>
+              </div>
+              {c.followup.enabled && (
+                <div className="text-xs text-[#2f2b54]">
+                  <strong>{c.followup.steps}</strong> step{c.followup.steps === 1 ? "" : "s"} · every <strong>{c.followup.delayDays}d</strong>
+                </div>
+              )}
+            </div>
+          )}
+          {c.openedNoreply && (
+            <div className={`rounded-2xl border p-3 ${c.openedNoreply.enabled ? "border-[#e9e3ff] bg-white" : "border-[#e6e8ec] bg-[#fafbfc]"}`}>
+              <div className="text-[10px] font-bold uppercase tracking-wider mb-1.5 flex items-center gap-1.5 text-[#5e51a8]">
+                <Eye size={11} /> Opened · no reply
+                <span className={`text-[9px] font-bold rounded-full px-1.5 py-0 ${c.openedNoreply.enabled ? "bg-emerald-100 text-emerald-700" : "bg-[#f0f2f6] text-[#98a2b3]"}`}>
+                  {c.openedNoreply.enabled ? "ON" : "OFF"}
+                </span>
+              </div>
+              {c.openedNoreply.enabled && (
+                <div className="text-xs text-[#2f2b54]">
+                  fires <strong>{c.openedNoreply.delayDays}d</strong> after open
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Datas + opened */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+        <UsageRow label="Opened"     value={c.stats.totalOpened} />
+        {c.launchedAt   && <UsageRow label="Launched"   value={fmt(c.launchedAt)} />}
+        {c.pausedAt     && <UsageRow label="Paused"     value={fmt(c.pausedAt)} />}
+        {c.completedAt  && <UsageRow label="Completed"  value={fmt(c.completedAt)} />}
         {c.stats.lastSentAt && <UsageRow label="Last sent" value={fmt(c.stats.lastSentAt)} />}
       </div>
+
+      {/* Activity log — events append-only do Campaign doc (últimos 10) */}
+      {c.events.length > 0 && (
+        <div className="rounded-2xl border border-[#e9e3ff] bg-white p-3">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#5e51a8] mb-2 flex items-center gap-1.5">
+            <Clock size={11} /> Activity log
+          </div>
+          <ul className="divide-y divide-[#f0f2f6]">
+            {c.events.map((ev, i) => (
+              <li key={i} className="flex items-center gap-2 py-1.5 text-[11px]">
+                <CampaignEventDot kind={ev.kind} />
+                <span className="text-[#2f2b54] font-semibold truncate flex-1">{ev.text}</span>
+                <span className="text-[#98a2b3] shrink-0">{fmt(ev.at)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Recent emails — últimos 10 messages associados à campanha */}
+      {c.recentEmails.length > 0 && (
+        <div className="rounded-2xl border border-[#e9e3ff] bg-white p-3">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#5e51a8] mb-2 flex items-center gap-1.5">
+            <Send size={11} /> Recent emails ({c.recentEmails.length})
+          </div>
+          <ul className="divide-y divide-[#f0f2f6]">
+            {c.recentEmails.map((m) => (
+              <li key={m.id} className="flex items-center gap-2 py-1.5 text-[11px]">
+                <span className={`w-5 h-5 rounded-full shrink-0 flex items-center justify-center ${
+                  m.direction === "outbound" ? "bg-[#eaeaf6] text-[#2f2b54]" : "bg-emerald-50 text-emerald-600"
+                }`}>
+                  {m.direction === "outbound" ? <Send size={10} /> : <InboxIcon size={10} />}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[#2f2b54] font-semibold truncate">{m.subject || "(no subject)"}</div>
+                  <div className="text-[#98a2b3] truncate">
+                    {m.direction === "outbound" ? `to ${m.toAddress}` : `from ${m.fromAddress}`}
+                    {m.isFollowup && <span className="ml-1 text-[#bf2d99] font-bold">· FU</span>}
+                    {m.opened && <span className="ml-1 text-blue-600 font-bold">· opened</span>}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {m.status && (
+                    <span className={`text-[9px] font-bold rounded px-1.5 py-0.5 ${
+                      m.status === "delivered" || m.status === "sent" ? "bg-emerald-50 text-emerald-700" :
+                      m.status === "bounced" || m.status === "failed" ? "bg-red-50 text-red-700" :
+                      "bg-[#f0f2f6] text-[#64748b]"
+                    } uppercase`}>{m.status}</span>
+                  )}
+                  <span className="text-[#98a2b3]">{fmt(m.createdAt)}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ===== Sub-modal: full schedule de uma campanha =====
+// Carrega queue + config via /admin/campaigns/:id, roda buildContactSchedule
+// (mesma engine que o user vê) e lista os próximos sends agrupados por dia.
+function CampaignSchedulePopup({
+  campaignId, onClose,
+}: {
+  campaignId: string
+  onClose: () => void
+}) {
+  const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+  const [data, setData] = useState<AdminCampaignSchedule | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    setLoading(true); setErr(null)
+    getAdminCampaignSchedule(campaignId)
+      .then((r) => { if (alive) setData(r.campaign) })
+      .catch((e) => alive && setErr(e?.message || "Failed to load schedule"))
+      .finally(() => alive && setLoading(false))
+    return () => { alive = false }
+  }, [campaignId])
+
+  const schedule = useMemo(() => {
+    if (!data) return null
+    const sched = data.schedule
+    if (!sched) return null
+    const contacts = data.queue.flatMap((q) =>
+      (q.emails || []).map((email) => ({ brandId: q.brandId, email })),
+    )
+    const today = new Date()
+    const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+    const simStart = data.launchedAt || data.createdAt
+    const rawStart = simStart
+      ? new Date(new Date(simStart).getFullYear(), new Date(simStart).getMonth(), new Date(simStart).getDate())
+      : todayMidnight
+    const startDate = effectiveStartDate(rawStart, todayMidnight)
+    const campaignBudget = data.accountMonthlyEmailLimit > 0
+      ? Math.floor(data.accountMonthlyEmailLimit * 0.8)
+      : null
+    return buildContactSchedule({
+      contacts,
+      followupEnabled: !!data.followup?.enabled,
+      followupSteps:   data.followup?.steps || 0,
+      followupDelayDays: data.followup?.delayDays || 7,
+      loopCooldownDays:  sched.loopCooldownDays,
+      sendDays:          sched.sendDays,
+      sendHourStart:     sched.sendHourStart,
+      sendHourEnd:       sched.sendHourEnd,
+      maxPerDay:         15,  // HARD_DAILY_CAP igual ao backend
+      contactsPerWeek:   sched.contactsPerWeek,
+      monthlyEmailBudget: campaignBudget,
+      startDate,
+    })
+  }, [data])
+
+  // Mapa brandId → name pra renderizar os rows sem segunda lookup
+  const brandNameById = useMemo(() => {
+    const m = new Map<string, string>()
+    if (data) for (const q of data.queue) m.set(q.brandId, q.brandName)
+    return m
+  }, [data])
+
+  // Dias com sends, ordenados ASC
+  const days = useMemo(() => {
+    if (!schedule) return []
+    return Array.from(schedule.byDay.entries())
+      .map(([key, list]) => ({ key, list, date: parseDateKey(key) }))
+      .sort((a, b) => +a.date - +b.date)
+  }, [schedule])
+
+  return (
+    <Portal>
+      <div
+        className="fixed inset-0 z-[1110] bg-black/60 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
+        onClick={onClose}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="relative flex flex-col w-full h-full sm:h-auto max-w-2xl sm:max-h-[90vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
+        >
+          <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#5e51a8] to-[#bf2d99] text-white flex items-center justify-center shrink-0">
+                <Calendar size={14} />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-[#2f2b54] truncate">Full schedule</h3>
+                {data && <p className="text-[11px] text-[#64748b] truncate">{data.name || "Untitled"}</p>}
+              </div>
+            </div>
+            <button
+              onClick={onClose}
+              aria-label="Close"
+              className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto p-5">
+            {loading ? (
+              <p className="text-sm text-[#64748b] text-center py-12">Loading…</p>
+            ) : err ? (
+              <p className="text-sm text-red-500 text-center py-12">{err}</p>
+            ) : !data || !schedule || days.length === 0 ? (
+              <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] p-8 text-center">
+                <Calendar size={28} className="text-[#cbd5e1] mx-auto" />
+                <p className="mt-3 text-sm text-[#64748b]">No sends scheduled.</p>
+                <p className="mt-1 text-[11px] text-[#98a2b3]">Queue is empty or campaign has no contacts.</p>
+              </div>
+            ) : (
+              <>
+                <div className="mb-3 grid grid-cols-3 gap-2 text-[11px]">
+                  <UsageRow label="Total sends" value={schedule.flat.length} />
+                  <UsageRow label="Days with sends" value={days.length} />
+                  <UsageRow label="Initials / FUs" value={`${schedule.flat.filter(a => a.kind === "initial" || a.kind === "re-initial").length} / ${schedule.flat.filter(a => a.kind === "followup").length}`} />
+                </div>
+                <ul className="flex flex-col gap-3">
+                  {days.map(({ key, list, date }) => (
+                    <li key={key} className="rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
+                      <div className="flex items-center justify-between px-3 py-2 bg-[#fafbfc] border-b border-[#f0f2f6]">
+                        <div>
+                          <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">
+                            {date.toLocaleDateString(undefined, { weekday: "long" })}
+                          </div>
+                          <div className="text-xs font-bold text-[#2f2b54]">
+                            {date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] tabular-nums">
+                          {list.length} send{list.length === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                      <ul className="divide-y divide-[#f0f2f6]">
+                        {list.map((a, i) => (
+                          <li key={i} className="flex items-center gap-2 px-3 py-2 text-[11px]">
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              a.kind === "followup" ? "bg-[#bf2d99]" :
+                              a.kind === "re-initial" ? "bg-emerald-500" :
+                              "bg-[#5e51a8]"
+                            }`} />
+                            <span className="font-mono tabular-nums text-[#64748b] shrink-0 w-12">
+                              {a.datetime.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+                            </span>
+                            <span className="font-semibold text-[#2f2b54] truncate flex-1">
+                              {brandNameById.get(a.brandId) || "(unknown)"}
+                            </span>
+                            <span className="text-[#98a2b3] truncate max-w-[180px]">
+                              {maskEmail(a.email)}
+                            </span>
+                            <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#64748b] uppercase shrink-0">
+                              {a.kind === "followup" ? `FU${a.step ? " #" + a.step : ""}` : a.kind === "re-initial" ? `RE ${a.cycle}` : "INIT"}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </Portal>
+  )
+}
+function parseDateKey(k: string): Date {
+  const [y, m, d] = k.split("-").map(Number)
+  return new Date(y, m - 1, d)
+}
+function maskEmail(email: string): string {
+  if (!email || !email.includes("@")) return "***"
+  const [local, domain] = email.split("@")
+  const visible = local.length > 2 ? local.slice(0, 2) : local.slice(0, 1)
+  return `${visible}***@${domain}`
+}
+
+const EVENT_DOT_CLS: Record<string, string> = {
+  created:   "bg-[#5e51a8]",
+  launched:  "bg-emerald-500",
+  paused:    "bg-amber-500",
+  resumed:   "bg-emerald-500",
+  completed: "bg-[#5e51a8]",
+  sent:      "bg-[#cbd5e1]",
+  reply:     "bg-pink-500",
+  skipped:   "bg-[#cbd5e1]",
+  swapped:   "bg-blue-500",
+}
+function CampaignEventDot({ kind }: { kind: string }) {
+  return <span className={`w-2 h-2 rounded-full shrink-0 ${EVENT_DOT_CLS[kind] || "bg-[#cbd5e1]"}`} />
+}
+
+// ===== Template card — mesmo visual do InfluencerTemplate (card-grid) =====
+function htmlPreview(html: string, maxLen = 140): string {
+  const text = (html || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+  return text.length > maxLen ? text.slice(0, maxLen) + "…" : text
+}
+function relTime(iso?: string): string {
+  if (!iso) return ""
+  const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000)
+  if (m < 1)   return "just now"
+  if (m < 60)  return `${m}m ago`
+  const h = Math.floor(m / 60)
+  if (h < 24)  return `${h}h ago`
+  const d = Math.floor(h / 24)
+  if (d < 30)  return `${d}d ago`
+  return new Date(iso).toLocaleDateString()
+}
+function AdminTemplateCard({
+  t, onEdit, onDelete,
+}: {
+  t: AdminTemplate
+  onEdit: () => void
+  onDelete: () => void
+}) {
+  const preview = htmlPreview(t.body, 160)
+  return (
+    <div className="group min-w-0 overflow-hidden flex flex-col gap-2 p-4 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-md transition relative">
+      <button
+        onClick={onDelete}
+        aria-label="Delete template"
+        className="absolute top-3 right-3 z-10 w-7 h-7 rounded-full text-red-500 hover:bg-red-50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
+      >
+        <Trash2 size={12} />
+      </button>
+      <button
+        onClick={onEdit}
+        className="text-left flex flex-col gap-2 w-full min-w-0 pr-8"
+      >
+        <h3 className="text-sm font-bold text-[#2f2b54] truncate w-full">{t.name || "(no name)"}</h3>
+        {t.title && (
+          <p className="text-[11px] text-[#64748b] truncate w-full">
+            <span className="font-semibold">Subject:</span> {t.title}
+          </p>
+        )}
+        <p
+          className="text-[11px] text-[#64748b] leading-relaxed w-full"
+          style={{
+            display: "-webkit-box",
+            WebkitLineClamp: 3,
+            WebkitBoxOrient: "vertical",
+            overflow: "hidden",
+            wordBreak: "break-word",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {preview || "(empty)"}
+        </p>
+        <div className="mt-1 flex items-center justify-between gap-3 w-full min-w-0">
+          <span className="text-[10px] text-[#98a2b3] truncate">
+            {t.updatedAt ? `Updated ${relTime(t.updatedAt)}` : "—"}
+          </span>
+          <span className="text-[10px] font-bold text-[#5e51a8] inline-flex items-center gap-0.5 shrink-0 transition-all group-hover:gap-1">
+            Edit <span aria-hidden>→</span>
+          </span>
+        </div>
+      </button>
     </div>
   )
 }
@@ -1546,41 +2223,273 @@ function AccessLogCard({ log }: { log: NonNullable<AdminUserDetail["accessLog"]>
 }
 
 // ===== Profile counts (addresses + socials) =====
-function ProfileCountsCard({ counts }: { counts: NonNullable<AdminUserDetail["profileCounts"]> }) {
-  const socials = [
-    { key: "instagram" as const, label: "Instagram", icon: <Instagram size={13} /> },
-    { key: "tiktok"    as const, label: "TikTok",    icon: <MessageCircle size={13} /> },
-    { key: "youtube"   as const, label: "YouTube",   icon: <Youtube size={13} /> },
-  ]
-  function socialPill(state: "none" | "manual" | "oauth") {
-    if (state === "oauth")  return <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-emerald-100 text-emerald-700 uppercase">Verified</span>
-    if (state === "manual") return <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#e9e3ff] text-[#5e51a8] uppercase">Manual</span>
-    return <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#98a2b3] uppercase">Empty</span>
+// ===== Social accounts card — handle, followers, engagement, source =====
+function fmtCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`
+  if (n >= 1_000)     return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}k`
+  return String(n)
+}
+// ===== Addresses editor — multi-país, com primary toggle =====
+function AddressesEditor({
+  addresses, onChange,
+}: {
+  addresses: Array<Partial<AdminAddressEntry>>
+  onChange: (next: Array<Partial<AdminAddressEntry>>) => void
+}) {
+  const update = (idx: number, patch: Partial<AdminAddressEntry>) => {
+    onChange(addresses.map((a, i) => i === idx ? { ...a, ...patch } : a))
+  }
+  const remove = (idx: number) => {
+    onChange(addresses.filter((_, i) => i !== idx))
+  }
+  const add = () => {
+    onChange([
+      ...addresses,
+      { label: "", country: "", city: "", street: "", number: "", complement: "", neighborhood: "", state: "", zipCode: "", isPrimary: addresses.length === 0 },
+    ])
+  }
+  const markPrimary = (idx: number) => {
+    onChange(addresses.map((a, i) => ({ ...a, isPrimary: i === idx })))
+  }
+  if (addresses.length === 0) {
+    return (
+      <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] p-6 text-center">
+        <p className="text-xs text-[#98a2b3] mb-3">No addresses yet.</p>
+        <button
+          type="button"
+          onClick={add}
+          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff] transition"
+        >
+          <Plus size={12} strokeWidth={2.5} /> Add address
+        </button>
+      </div>
+    )
   }
   return (
-    <div className="rounded-2xl border border-[#e6e8ec] p-4 flex flex-col gap-4">
-      <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-xl bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
-          <Building2 size={15} />
-        </div>
-        <div className="flex-1">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Shipping addresses</div>
-          <div className="text-sm font-bold text-[#2f2b54] tabular-nums">{counts.addresses} on file</div>
-        </div>
-      </div>
-      <div className="border-t border-[#f0f2f6] pt-3">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] mb-2">Social accounts</div>
-        <ul className="flex flex-col gap-1.5">
-          {socials.map((s) => (
-            <li key={s.key} className="flex items-center justify-between gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 text-[#2f2b54] font-semibold">
-                {s.icon} {s.label}
-              </span>
-              {socialPill(counts.socials[s.key])}
-            </li>
-          ))}
-        </ul>
-      </div>
+    <div className="flex flex-col gap-3">
+      {addresses.map((a, idx) => {
+        const isPrimary = !!a.isPrimary
+        return (
+          <div
+            key={a.id || `new-${idx}`}
+            className={`rounded-2xl border p-3.5 flex flex-col gap-3 ${isPrimary ? "border-[#5e51a8] bg-[#faf7ff]" : "border-[#e6e8ec] bg-white"}`}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[10px] font-bold text-[#98a2b3] tabular-nums">#{idx + 1}</span>
+                {isPrimary ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#5e51a8] text-white uppercase tracking-wider">
+                    <CheckCircle2 size={10} /> Primary
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => markPrimary(idx)}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold rounded-full px-2 py-0.5 border border-[#e6e8ec] text-[#64748b] hover:border-[#5e51a8] hover:text-[#5e51a8] uppercase tracking-wider"
+                  >
+                    Make primary
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => remove(idx)}
+                aria-label="Remove address"
+                className="w-7 h-7 rounded-full text-red-500 hover:bg-red-50 flex items-center justify-center"
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <div className="sm:col-span-5">
+                <Field label="Label">
+                  <TextInput value={a.label ?? ""} onChange={(v) => update(idx, { label: v })} />
+                </Field>
+              </div>
+              <div className="sm:col-span-4">
+                <Field label="Country" icon={<MapPin size={12} />}>
+                  <TextInput value={a.country ?? ""} onChange={(v) => update(idx, { country: v })} />
+                </Field>
+              </div>
+              <div className="sm:col-span-3">
+                <Field label="City">
+                  <TextInput value={a.city ?? ""} onChange={(v) => update(idx, { city: v })} />
+                </Field>
+              </div>
+              <div className="sm:col-span-7">
+                <Field label="Street">
+                  <TextInput value={a.street ?? ""} onChange={(v) => update(idx, { street: v })} />
+                </Field>
+              </div>
+              <div className="sm:col-span-2">
+                <Field label="Number">
+                  <TextInput value={a.number ?? ""} onChange={(v) => update(idx, { number: v })} />
+                </Field>
+              </div>
+              <div className="sm:col-span-3">
+                <Field label="Zip code">
+                  <TextInput value={a.zipCode ?? ""} onChange={(v) => update(idx, { zipCode: v })} />
+                </Field>
+              </div>
+              <div className="sm:col-span-5">
+                <Field label="Complement">
+                  <TextInput value={a.complement ?? ""} onChange={(v) => update(idx, { complement: v })} />
+                </Field>
+              </div>
+              <div className="sm:col-span-4">
+                <Field label="Neighborhood">
+                  <TextInput value={a.neighborhood ?? ""} onChange={(v) => update(idx, { neighborhood: v })} />
+                </Field>
+              </div>
+              <div className="sm:col-span-3">
+                <Field label="State">
+                  <TextInput value={a.state ?? ""} onChange={(v) => update(idx, { state: v })} />
+                </Field>
+              </div>
+            </div>
+          </div>
+        )
+      })}
+      <button
+        type="button"
+        onClick={add}
+        className="self-start inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff] transition"
+      >
+        <Plus size={12} strokeWidth={2.5} /> Add address
+      </button>
+    </div>
+  )
+}
+
+type SocialKey = "instagram" | "tiktok" | "youtube"
+type SocialEditPatch = { handle?: string | null; followers?: number; mediaCount?: number; engagementRate?: number }
+
+function SocialAccountsCard({
+  accounts, edits, onChange,
+}: {
+  accounts: NonNullable<AdminUserDetail["socialAccounts"]>
+  edits: Partial<Record<SocialKey, SocialEditPatch>>
+  onChange: (platform: SocialKey, patch: SocialEditPatch) => void
+}) {
+  const items: Array<{ key: SocialKey; label: string; icon: React.ReactNode; gradient: string }> = [
+    { key: "instagram", label: "Instagram", icon: <Instagram size={14} />,    gradient: "from-pink-400 to-fuchsia-500" },
+    { key: "tiktok",    label: "TikTok",    icon: <MessageCircle size={14} />, gradient: "from-cyan-400 to-sky-500" },
+    { key: "youtube",   label: "YouTube",   icon: <Youtube size={14} />,      gradient: "from-red-400 to-rose-500" },
+  ]
+  // Valor exibido: edit pendente > original do backend > vazio.
+  const getValue = <K extends keyof SocialEditPatch>(platform: SocialKey, field: K, fallback: any): any => {
+    const e = edits[platform]
+    if (e && field in e) return e[field]
+    return fallback
+  }
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {items.map((it) => {
+        const acc = accounts[it.key]
+        const source = acc?.source
+        const isOAuth = source === "oauth"
+        const handleVal     = String(getValue(it.key, "handle", acc?.handle || "") || "")
+        const followersVal  = Number(getValue(it.key, "followers", acc?.followers || 0))
+        const mediaVal      = Number(getValue(it.key, "mediaCount", acc?.mediaCount || 0))
+        const engageVal     = Number(getValue(it.key, "engagementRate", acc?.engagementRate || 0))
+        return (
+          <div
+            key={it.key}
+            className={`rounded-2xl border p-3 flex flex-col gap-2.5 ${isOAuth ? "border-emerald-200 bg-emerald-50/30" : "border-[#e9e3ff] bg-white"}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className={`w-7 h-7 rounded-full bg-gradient-to-br ${it.gradient} text-white flex items-center justify-center shrink-0`}>
+                  {it.icon}
+                </div>
+                <div className="text-sm font-bold text-[#2f2b54]">{it.label}</div>
+              </div>
+              {isOAuth ? (
+                <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-emerald-100 text-emerald-700 uppercase shrink-0">Verified</span>
+              ) : acc?.connected ? (
+                <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#e9e3ff] text-[#5e51a8] uppercase shrink-0">Manual</span>
+              ) : (
+                <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-[#f0f2f6] text-[#98a2b3] uppercase shrink-0">Empty</span>
+              )}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3] text-xs pointer-events-none">@</span>
+                <input
+                  type="text"
+                  value={handleVal.replace(/^@/, "")}
+                  onChange={(e) => onChange(it.key, { handle: e.target.value.trim() || null })}
+                  placeholder="handle"
+                  className="w-full h-8 pl-6 pr-2 rounded-lg border border-[#e6e8ec] bg-white text-xs text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#5e51a8] focus:ring-1 focus:ring-[#5e51a8]/20"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <SocialNumInput
+                  label="followers"
+                  value={followersVal}
+                  onChange={(v) => onChange(it.key, { followers: v })}
+                  placeholder="0"
+                  display={fmtCompact(followersVal)}
+                />
+                <SocialNumInput
+                  label={it.key === "youtube" ? "videos" : "posts"}
+                  value={mediaVal}
+                  onChange={(v) => onChange(it.key, { mediaCount: v })}
+                  placeholder="0"
+                  display={fmtCompact(mediaVal)}
+                />
+                <SocialNumInput
+                  label="engage %"
+                  value={engageVal}
+                  step={0.1}
+                  onChange={(v) => onChange(it.key, { engagementRate: v })}
+                  placeholder="0"
+                  display={`${engageVal.toFixed(1)}%`}
+                />
+              </div>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function SocialNumInput({
+  label, value, onChange, placeholder, display, step,
+}: {
+  label: string
+  value: number
+  onChange: (v: number) => void
+  placeholder?: string
+  display: string
+  step?: number
+}) {
+  const [editing, setEditing] = useState(false)
+  return (
+    <div className="text-center">
+      {editing ? (
+        <input
+          type="number"
+          autoFocus
+          min={0}
+          step={step ?? 1}
+          value={value}
+          onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
+          onBlur={() => setEditing(false)}
+          placeholder={placeholder}
+          className="w-full h-6 px-1 rounded border border-[#e6e8ec] bg-white text-xs text-[#2f2b54] text-center font-bold tabular-nums no-spinner focus:outline-none focus:border-[#5e51a8]"
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          className="w-full text-xs font-bold text-[#2f2b54] tabular-nums hover:bg-[#f0eaff] rounded px-1 leading-6"
+        >
+          {display}
+        </button>
+      )}
+      <div className="text-[9px] text-[#98a2b3]">{label}</div>
     </div>
   )
 }
