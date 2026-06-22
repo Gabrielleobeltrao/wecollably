@@ -1830,6 +1830,212 @@ export async function getAiUsageLogDetail(req: Request, res: Response) {
 }
 
 /**
+ * POST /admin/campaigns/:id/action
+ * Body: { action: "start" | "pause" | "resume" | "complete" | "archive" }
+ *
+ * Admin pode operar qualquer campanha (não filtra por userId). Replica a
+ * lógica das ações do user (pause silencia FUs+ONR, resume re-agenda) sem
+ * exigir que o admin esteja logado como o dono da campanha.
+ */
+export async function adminCampaignAction(req: Request, res: Response) {
+  try {
+    let oid: mongoose.Types.ObjectId
+    try { oid = new mongoose.Types.ObjectId(req.params.id) }
+    catch { return res.status(400).json({ error: "invalid_id" }) }
+
+    const action = String((req.body as any)?.action || "").trim()
+    const camp = await Campaign.findById(oid) as any
+    if (!camp) return res.status(404).json({ error: "campaign_not_found" })
+
+    const now = new Date()
+    const currentStatus = camp.status as string
+
+    // Tabela de transições válidas — protege contra estados inválidos.
+    const transitions: Record<string, string[]> = {
+      start:    ["draft"],
+      pause:    ["active"],
+      resume:   ["paused"],
+      complete: ["active", "paused"],
+      archive:  ["draft", "active", "paused", "completed"],
+    }
+    if (!transitions[action]) return res.status(400).json({ error: "invalid_action" })
+    if (!transitions[action].includes(currentStatus)) {
+      return res.status(400).json({ error: "invalid_transition", from: currentStatus, action })
+    }
+
+    if (action === "start") {
+      camp.status = "active"
+      camp.launchedAt = now
+      camp.events.push({ kind: "launched", at: now, text: "Campaign launched (by admin)" })
+      await camp.save()
+    } else if (action === "pause") {
+      camp.status = "paused"
+      camp.pausedAt = now
+      camp.events.push({ kind: "paused", at: now, text: "Campaign paused (by admin)" })
+      await camp.save()
+      // Silencia FUs/ONR pendentes nessa campanha
+      await Conversation.updateMany(
+        { campaignId: oid, status: "open" },
+        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_paused" } },
+      )
+    } else if (action === "resume") {
+      camp.status = "active"
+      camp.events.push({ kind: "resumed", at: now, text: "Campaign resumed (by admin)" })
+      await camp.save()
+      // Re-agenda FUs pendentes pra "now + delay" (mesma regra do user controller)
+      await Conversation.updateMany(
+        {
+          campaignId: oid,
+          status: "open",
+          $expr: { $lt: ["$followupIndex", "$followupMax"] },
+          stopReason: "campaign_paused",
+        },
+        [
+          {
+            $set: {
+              nextFollowupAt: {
+                $dateAdd: { startDate: now, unit: "day", amount: { $ifNull: ["$followupDelayDays", 7] } },
+              },
+              stopReason: null,
+            },
+          },
+        ],
+      )
+    } else if (action === "complete") {
+      camp.status = "completed"
+      camp.completedAt = now
+      camp.events.push({ kind: "completed", at: now, text: "Campaign completed (by admin)" })
+      await camp.save()
+      await Conversation.updateMany(
+        { campaignId: oid, status: "open" },
+        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_completed" } },
+      )
+    } else if (action === "archive") {
+      camp.status = "archived"
+      camp.events.push({ kind: "completed", at: now, text: "Campaign archived (by admin)", detail: "archived" })
+      await camp.save()
+    }
+
+    return res.json({ campaign: { id: String(camp._id), status: camp.status } })
+  } catch (err) {
+    console.error("[admin/campaigns:action] error:", err)
+    return res.status(500).json({ error: "failed_to_apply_action" })
+  }
+}
+
+/**
+ * PATCH /admin/campaigns/:id
+ * Atualiza settings da campanha (qualquer user) sem mexer em queue/brands/
+ * templates. Aceita: name, schedule.*, followup.*, openedNoreply.*.
+ * Sanitização defensiva pra valores inválidos cairem em defaults safe.
+ */
+export async function adminUpdateCampaignSettings(req: Request, res: Response) {
+  try {
+    let oid: mongoose.Types.ObjectId
+    try { oid = new mongoose.Types.ObjectId(req.params.id) }
+    catch { return res.status(400).json({ error: "invalid_id" }) }
+
+    const body = req.body || {}
+    const $set: Record<string, any> = {}
+
+    if (typeof body.name === "string") {
+      const n = body.name.trim().slice(0, 120)
+      if (n) $set.name = n
+    }
+
+    if (body.schedule && typeof body.schedule === "object") {
+      const s = body.schedule
+      // sendDays: array de 0..6 únicos
+      if (Array.isArray(s.sendDays)) {
+        const days = Array.from(new Set(
+          s.sendDays.map((d: any) => Math.floor(Number(d))).filter((d: number) => d >= 0 && d <= 6),
+        )).sort()
+        if (days.length > 0) $set["schedule.sendDays"] = days
+      }
+      if (Number.isFinite(Number(s.sendHourStart))) {
+        $set["schedule.sendHourStart"] = Math.max(0, Math.min(23, Math.floor(Number(s.sendHourStart))))
+      }
+      if (Number.isFinite(Number(s.sendHourEnd))) {
+        $set["schedule.sendHourEnd"]   = Math.max(1, Math.min(24, Math.floor(Number(s.sendHourEnd))))
+      }
+      if (Number.isFinite(Number(s.contactsPerWeek))) {
+        $set["schedule.contactsPerWeek"] = Math.max(1, Math.min(200, Math.floor(Number(s.contactsPerWeek))))
+      }
+      if (Number.isFinite(Number(s.loopCooldownDays))) {
+        $set["schedule.loopCooldownDays"] = Math.max(7, Math.min(365, Math.floor(Number(s.loopCooldownDays))))
+      }
+      if (typeof s.startDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) {
+        $set["schedule.startDate"] = new Date(s.startDate + "T00:00:00")
+      }
+    }
+
+    if (body.followup && typeof body.followup === "object") {
+      if (typeof body.followup.enabled === "boolean") {
+        $set["followup.enabled"] = body.followup.enabled
+      }
+      if (Number.isFinite(Number(body.followup.delayDays))) {
+        $set["followup.delayDays"] = Math.max(1, Math.min(60, Math.floor(Number(body.followup.delayDays))))
+      }
+      if (Array.isArray(body.followup.templateIds)) {
+        $set["followup.templateIds"] = body.followup.templateIds
+          .map((id: any) => String(id || "").trim())
+          .filter(Boolean)
+          .slice(0, 3)
+      }
+    }
+
+    if (body.openedNoreply && typeof body.openedNoreply === "object") {
+      if (typeof body.openedNoreply.enabled === "boolean") {
+        $set["openedNoreply.enabled"] = body.openedNoreply.enabled
+      }
+      if (Number.isFinite(Number(body.openedNoreply.delayDays))) {
+        $set["openedNoreply.delayDays"] = Math.max(0, Math.min(14, Math.floor(Number(body.openedNoreply.delayDays))))
+      }
+      if (typeof body.openedNoreply.templateId === "string") {
+        $set["openedNoreply.templateId"] = body.openedNoreply.templateId.trim()
+      }
+    }
+
+    if (typeof body.initialTemplateId === "string" && body.initialTemplateId.trim()) {
+      $set.initialTemplateId = body.initialTemplateId.trim()
+    }
+
+    if (Number.isFinite(Number(body.campaignQuotaPct))) {
+      const v = Number(body.campaignQuotaPct)
+      $set.campaignQuotaPct = Math.max(0.1, Math.min(1, v))
+    }
+
+    // brandIds + queue — substitui ambos. Frontend é responsável por keep em
+    // sync (admin remove brand → remove de ambos). Sanitiza: cada queue item
+    // tem brandId válido + emails lowercase/dedup.
+    if (Array.isArray(body.queue)) {
+      const queue = (body.queue as any[])
+        .map((q) => ({
+          brandId: q?.brandId ? new mongoose.Types.ObjectId(String(q.brandId)) : null,
+          emails: Array.isArray(q?.emails)
+            ? Array.from(new Set(q.emails.map((e: any) => String(e || "").toLowerCase().trim()).filter(Boolean)))
+            : [],
+        }))
+        .filter((q) => q.brandId && q.emails.length > 0)
+      $set.queue = queue
+      // brandIds = únicos derivados da queue (source-of-truth são os brandId no queue)
+      $set.brandIds = Array.from(new Set(queue.map((q) => String(q.brandId)))).map((id) => new mongoose.Types.ObjectId(id))
+    }
+
+    if (Object.keys($set).length === 0) {
+      return res.status(400).json({ error: "no_fields_to_update" })
+    }
+
+    const updated = await Campaign.findByIdAndUpdate(oid, { $set }, { new: true })
+    if (!updated) return res.status(404).json({ error: "campaign_not_found" })
+    return res.json({ campaign: { id: String(updated._id), status: updated.status } })
+  } catch (err) {
+    console.error("[admin/campaigns:update] error:", err)
+    return res.status(500).json({ error: "failed_to_update_campaign" })
+  }
+}
+
+/**
  * GET /admin/campaigns/:id
  * Devolve a queue completa + config da campanha pra admin poder simular o
  * schedule no popup do user (usando o mesmo buildContactSchedule do creator).
@@ -1853,6 +2059,18 @@ export async function adminGetCampaignSchedule(req: Request, res: Response) {
       : []
     const brandNameById = new Map<string, string>(brands.map((b) => [String(b._id), b.name]))
 
+    // Status por (brandId, email) baseado em Conversation — replied > sent > pending
+    const convs = await Conversation.find({ campaignId: oid })
+      .select({ brandId: 1, brandEmail: 1, status: 1 }).lean() as any[]
+    const statusMap = new Map<string, string>()
+    for (const c of convs) {
+      const key = `${String(c.brandId)}|${String(c.brandEmail || "").toLowerCase()}`
+      const cur = statusMap.get(key)
+      // replied tem prioridade total — preserva mesmo se houver convs antigas com outro status
+      if (c.status === "replied") statusMap.set(key, "replied")
+      else if (!cur || cur === "pending") statusMap.set(key, c.status === "open" ? "sent" : (c.status || "pending"))
+    }
+
     // Limite mensal do user (pro buildContactSchedule respeitar a cota)
     const user = await User.findById(camp.userId).lean() as any
     const userPlan = (user?.plan || "free") as keyof typeof PLAN_LIMITS
@@ -1867,23 +2085,36 @@ export async function adminGetCampaignSchedule(req: Request, res: Response) {
         createdAt:    camp.createdAt,
         launchedAt:   camp.launchedAt || null,
         accountMonthlyEmailLimit: accountMonthlyLimit,
+        campaignQuotaPct: Number(camp.campaignQuotaPct ?? 0.8),
+        initialTemplateId: camp.initialTemplateId || "",
         schedule: camp.schedule ? {
           sendDays:         Array.isArray(camp.schedule.sendDays) ? camp.schedule.sendDays : [1,2,3,4,5],
           sendHourStart:    Number(camp.schedule.sendHourStart ?? 9),
           sendHourEnd:      Number(camp.schedule.sendHourEnd   ?? 18),
           contactsPerWeek:  Number(camp.schedule.contactsPerWeek  ?? 5),
           loopCooldownDays: Number(camp.schedule.loopCooldownDays ?? 30),
+          startDate:        camp.schedule.startDate || null,
         } : null,
         followup: camp.followup ? {
           enabled:     !!camp.followup.enabled,
           delayDays:   Number(camp.followup.delayDays || 7),
           steps:       Array.isArray(camp.followup.templateIds) ? camp.followup.templateIds.filter(Boolean).length : 0,
+          templateIds: Array.isArray(camp.followup.templateIds) ? camp.followup.templateIds.filter(Boolean) : [],
         } : null,
-        queue: (camp.queue || []).map((q: any) => ({
-          brandId:   String(q.brandId),
-          brandName: brandNameById.get(String(q.brandId)) || "(unknown)",
-          emails:    Array.isArray(q.emails) ? q.emails : [],
-        })),
+        openedNoreply: camp.openedNoreply ? {
+          enabled:    !!camp.openedNoreply.enabled,
+          delayDays:  Number(camp.openedNoreply.delayDays ?? 2),
+          templateId: camp.openedNoreply.templateId || "",
+        } : null,
+        queue: (camp.queue || []).map((q: any) => {
+          const bid = String(q.brandId)
+          const emails: string[] = Array.isArray(q.emails) ? q.emails : []
+          const emailStatus: Record<string, string> = {}
+          for (const e of emails) {
+            emailStatus[e] = statusMap.get(`${bid}|${String(e).toLowerCase()}`) || "pending"
+          }
+          return { brandId: bid, brandName: brandNameById.get(bid) || "(unknown)", emails, emailStatus }
+        }),
       },
     })
   } catch (err) {

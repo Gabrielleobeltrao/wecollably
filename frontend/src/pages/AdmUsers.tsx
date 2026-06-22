@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
-  X, Search as SearchIcon, ChevronLeft, ChevronRight, CheckCircle2, AlertCircle,
+  X, Search as SearchIcon, ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, AlertCircle,
   Mail, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
-  User as UserIcon, Plus, Trash2, Clock, Gift,
+  User as UserIcon, Plus, Trash2, Clock, Gift, Settings,
   Megaphone, AlertTriangle, Instagram, Youtube,
   Calendar, Repeat, Eye, Sparkles, Loader2,
+  Play, Pause,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
@@ -19,9 +20,11 @@ import {
   isAdmin,
   listAdminUsers, getAdminUser, updateAdminUser, getAdminConversation,
   toPublicUrl, planLabel, aiGenerateTemplate,
-  checkUsernameAvailable, getAdminCampaignSchedule,
+  checkUsernameAvailable, getAdminCampaignSchedule, adminCampaignAction, adminUpdateCampaign,
+  listBrands, getBrand,
   type AdminUserRow, type AdminUserDetail, type AdminTemplate, type AdminConversationView,
-  type AdminCampaignSchedule, type AdminAddressEntry,
+  type AdminCampaignSchedule, type AdminAddressEntry, type AdminCampaignActionKind,
+  type AdminCampaignSettingsPatch, type Brand,
   type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
 } from "../lib/api"
 import { buildContactSchedule } from "../lib/contactSchedule"
@@ -78,6 +81,8 @@ export default function AdmUsers() {
   // Sub-modal de schedule completo da campanha (botão "View full schedule"
   // dentro do CampaignsPanel). Carrega queue + config e roda buildContactSchedule.
   const [scheduleCampaignId, setScheduleCampaignId] = useState<string | null>(null)
+  // Sub-modal de editar settings da campanha (botão "Edit settings")
+  const [editCampaign, setEditCampaign] = useState<Campaign | null>(null)
   const [planModalOpen, setPlanModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [tab, setTab] = useState<Tab>("account")
@@ -215,6 +220,27 @@ export default function AdmUsers() {
       setToast({ type: "error", message: e?.message || "Failed to update" })
     } finally {
       setSaving(false)
+    }
+  }
+
+  // Ações rápidas de campanha (start/pause/resume/complete/archive).
+  // Após sucesso, refetch do detail pra atualizar status + events na UI.
+  const [campaignActionBusy, setCampaignActionBusy] = useState(false)
+  async function handleCampaignAction(campaignId: string, action: AdminCampaignActionKind) {
+    if (!openId) return
+    // Confirm pra ações destrutivas/irreversíveis
+    if (action === "complete" && !confirm("Mark campaign as completed? Pending follow-ups will stop.")) return
+    if (action === "archive"  && !confirm("Archive this campaign? It will no longer be active.")) return
+    setCampaignActionBusy(true)
+    try {
+      await adminCampaignAction(campaignId, action)
+      const d = await getAdminUser(openId)
+      setDetail(d)
+      setToast({ type: "success", message: `Campaign ${action}d.` })
+    } catch (e: any) {
+      setToast({ type: "error", message: e?.message || `Failed to ${action}` })
+    } finally {
+      setCampaignActionBusy(false)
     }
   }
 
@@ -906,6 +932,9 @@ export default function AdmUsers() {
                             selectedId={selectedCampaignId}
                             onSelect={setSelectedCampaignId}
                             onViewSchedule={(id) => setScheduleCampaignId(id)}
+                            onAction={handleCampaignAction}
+                            actionBusy={campaignActionBusy}
+                            onEdit={(c) => setEditCampaign(c)}
                           />
                         ) : (
                           <p className="text-xs text-[#64748b] rounded-2xl border border-dashed border-[#e6e8ec] bg-[#fafbfc] p-6 text-center italic">
@@ -1192,6 +1221,24 @@ export default function AdmUsers() {
         <CampaignSchedulePopup
           campaignId={scheduleCampaignId}
           onClose={() => setScheduleCampaignId(null)}
+        />
+      )}
+
+      {/* ===== Sub-modal: editar settings da campanha ===== */}
+      {editCampaign && (
+        <CampaignEditModal
+          campaignId={editCampaign.id}
+          userTemplates={detail?.user.templates || []}
+          onClose={() => setEditCampaign(null)}
+          onSaved={async () => {
+            // Refetch detail pra refletir as mudanças
+            if (openId) {
+              const d = await getAdminUser(openId)
+              setDetail(d)
+            }
+            setEditCampaign(null)
+            setToast({ type: "success", message: "Campaign updated." })
+          }}
         />
       )}
 
@@ -1688,15 +1735,26 @@ const CAMPAIGN_STATUS_CFG: Record<string, { label: string; cls: string }> = {
 }
 
 function CampaignsPanel({
-  campaigns, selectedId, onSelect, onViewSchedule,
+  campaigns, selectedId, onSelect, onViewSchedule, onAction, actionBusy, onEdit,
 }: {
   campaigns: Campaign[]
   selectedId: string
   onSelect: (id: string) => void
   onViewSchedule: (campaignId: string) => void
+  onAction: (campaignId: string, action: AdminCampaignActionKind) => void
+  actionBusy: boolean
+  onEdit: (campaign: Campaign) => void
 }) {
   const current = campaigns.find((c) => c.id === selectedId) || campaigns[0]
   if (!current) return null
+  // Toggle único: start (draft), pause (active), resume (paused). Nada pra
+  // completed/archived — admin pode mexer pelo editor se precisar.
+  const status = current.status
+  const toggle =
+    status === "draft"  ? { key: "start"  as const, label: "Start",  icon: <Play size={12} />,  cls: "bg-emerald-500 text-white hover:bg-emerald-600" } :
+    status === "active" ? { key: "pause"  as const, label: "Pause",  icon: <Pause size={12} />, cls: "bg-amber-500 text-white hover:bg-amber-600" } :
+    status === "paused" ? { key: "resume" as const, label: "Resume", icon: <Play size={12} />,  cls: "bg-emerald-500 text-white hover:bg-emerald-600" } :
+    null
   return (
     <div className="rounded-2xl border border-[#e9e3ff] bg-gradient-to-br from-[#faf7ff] to-white p-4">
       {/* Header: select OR titulo */}
@@ -1723,27 +1781,41 @@ function CampaignsPanel({
           {(CAMPAIGN_STATUS_CFG[current.status] || CAMPAIGN_STATUS_CFG.draft).label}
         </span>
       </div>
+      {/* Toggle + Edit — logo abaixo do header, antes do detalhe */}
+      <div className="mb-3 flex items-center gap-2 flex-wrap">
+        {toggle && (
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={() => onAction(current.id, toggle.key)}
+            className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed transition ${toggle.cls}`}
+          >
+            {actionBusy ? <Loader2 size={12} className="animate-spin" /> : toggle.icon}
+            {toggle.label}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onEdit(current)}
+          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-bold bg-white text-[#5e51a8] border border-[#e9e3ff] hover:bg-[#f0eaff] transition"
+        >
+          <Settings size={12} /> Edit settings
+        </button>
+        <button
+          type="button"
+          onClick={() => onViewSchedule(current.id)}
+          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-bold bg-white text-[#5e51a8] border border-[#e9e3ff] hover:bg-[#f0eaff] transition"
+        >
+          <Calendar size={12} /> Full schedule
+        </button>
+      </div>
       <CampaignDetailBlock c={current} />
-      {/* CTA: abre sub-modal com calendário completo de envios */}
-      <button
-        type="button"
-        onClick={() => onViewSchedule(current.id)}
-        className="mt-3 w-full inline-flex items-center justify-center gap-2 h-10 rounded-full bg-[#5e51a8] text-white text-sm font-bold hover:bg-[#4a3f8a] transition"
-      >
-        <Calendar size={14} /> View full schedule
-      </button>
     </div>
   )
 }
 
 const DAY_SHORT = ["S","M","T","W","T","F","S"]
 
-function formatHour12(h: number) {
-  if (h === 0)  return "12 AM"
-  if (h === 12) return "12 PM"
-  if (h <  12) return `${h} AM`
-  return `${h - 12} PM`
-}
 
 function CampaignDetailBlock({ c }: { c: Campaign }) {
   const replyRate = c.stats.totalSent > 0 ? Math.round((c.stats.totalReplied / c.stats.totalSent) * 100) : 0
@@ -2069,6 +2141,959 @@ function maskEmail(email: string): string {
   const [local, domain] = email.split("@")
   const visible = local.length > 2 ? local.slice(0, 2) : local.slice(0, 1)
   return `${visible}***@${domain}`
+}
+
+// ===== Sub-modal: edit campaign settings =====
+// Cobre o que faz sentido editar fora do contexto do user: name, schedule
+// (dias, janela, contacts/week, loop cooldown), follow-up (enabled + delay)
+// e ONR (enabled + delay). Brands e templates ficam read-only — precisam dos
+// dados do user pra escolher e seria refactor grande.
+function formatHour12(h: number): string {
+  if (h === 0)  return "12 AM"
+  if (h === 12) return "12 PM"
+  if (h === 24) return "12 AM (next day)"
+  if (h < 12)   return `${h} AM`
+  return `${h - 12} PM`
+}
+
+function CampaignEditModal({
+  campaignId, userTemplates, onClose, onSaved,
+}: {
+  campaignId: string
+  userTemplates: AdminTemplate[]
+  onClose: () => void
+  onSaved: () => void
+}) {
+  // Carrega o detail completo (queue + IDs de template + budget) ao montar
+  const [loading, setLoading] = useState(true)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  const [data, setData] = useState<AdminCampaignSchedule | null>(null)
+  // Form state
+  const [name, setName] = useState("")
+  const [startDate, setStartDate] = useState<string>(new Date().toISOString().slice(0, 10))
+  const [sendDays, setSendDays] = useState<number[]>([1,2,3,4,5])
+  const [sendHourStart, setSendHourStart] = useState<number>(9)
+  const [sendHourEnd, setSendHourEnd] = useState<number>(18)
+  const [contactsPerWeek, setContactsPerWeek] = useState<number>(5)
+  const [loopCooldownDays, setLoopCooldownDays] = useState<number>(30)
+  const [budgetPct, setBudgetPct] = useState<number>(80)
+  const [initialTemplateId, setInitialTemplateId] = useState<string>("")
+  const [fuEnabled, setFuEnabled] = useState<boolean>(false)
+  const [fuDelay, setFuDelay] = useState<number>(7)
+  const [fuTemplateIds, setFuTemplateIds] = useState<string[]>([])
+  const [onrEnabled, setOnrEnabled] = useState<boolean>(false)
+  const [onrDelay, setOnrDelay] = useState<number>(2)
+  const [onrTemplateId, setOnrTemplateId] = useState<string>("")
+  const [queue, setQueue] = useState<Array<{ brandId: string; brandName: string; emails: string[] }>>([])
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    setLoading(true); setLoadErr(null)
+    getAdminCampaignSchedule(campaignId)
+      .then((r) => {
+        if (!alive) return
+        const c = r.campaign
+        setData(c)
+        setName(c.name || "")
+        if (c.schedule?.startDate) setStartDate(new Date(c.schedule.startDate).toISOString().slice(0, 10))
+        else if (c.launchedAt)     setStartDate(new Date(c.launchedAt).toISOString().slice(0, 10))
+        if (c.schedule) {
+          setSendDays(c.schedule.sendDays || [1,2,3,4,5])
+          setSendHourStart(c.schedule.sendHourStart)
+          setSendHourEnd(c.schedule.sendHourEnd)
+          setContactsPerWeek(c.schedule.contactsPerWeek)
+          setLoopCooldownDays(c.schedule.loopCooldownDays)
+        }
+        setBudgetPct(Math.round((c.campaignQuotaPct ?? 0.8) * 100))
+        setInitialTemplateId(c.initialTemplateId || "")
+        if (c.followup) {
+          setFuEnabled(c.followup.enabled)
+          setFuDelay(c.followup.delayDays)
+          setFuTemplateIds(c.followup.templateIds || [])
+        }
+        if (c.openedNoreply) {
+          setOnrEnabled(c.openedNoreply.enabled)
+          setOnrDelay(c.openedNoreply.delayDays)
+          setOnrTemplateId(c.openedNoreply.templateId || "")
+        }
+        setQueue(c.queue || [])
+      })
+      .catch((e) => alive && setLoadErr(e?.message || "Failed to load campaign"))
+      .finally(() => alive && setLoading(false))
+    return () => { alive = false }
+  }, [campaignId])
+
+  // Templates do user filtrados por tipo
+  const initialTemplates  = useMemo(() => userTemplates.filter((t) => (t.type || "initial") === "initial"),       [userTemplates])
+  const followupTemplates = useMemo(() => userTemplates.filter((t) => t.type === "followup"),                      [userTemplates])
+  const onrTemplates      = useMemo(() => userTemplates.filter((t) => t.type === "opened_noreply"),                [userTemplates])
+
+  // Opções de hora pros AiSelect
+  const hourStartOptions = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: formatHour12(h) }))
+  const hourEndOptions = Array.from({ length: 24 }, (_, h) => ({ value: String(h + 1), label: formatHour12(h + 1) }))
+    .filter((o) => Number(o.value) > sendHourStart)
+
+  // Cap (mesma fórmula do CampaignNew)
+  const EMAILS_PER_HOUR = 2
+  const HARD_DAILY_CAP = 15
+  const hoursWindow = Math.max(1, sendHourEnd - sendHourStart)
+  const maxPerDay = Math.min(HARD_DAILY_CAP, hoursWindow * EMAILS_PER_HOUR)
+  const maxPerWeek = Math.max(1, maxPerDay * sendDays.length)
+
+  // Budget mensal real (derivado do plano + percentual)
+  const accountLimit = data?.accountMonthlyEmailLimit || 0
+  const monthlyBudget = Math.floor(accountLimit * (budgetPct / 100))
+
+  // Cap "sustentável" de emails on-rotation — mesma fórmula do editor do user.
+  // sendsPerCycle = 1 initial + N follow-ups (se enabled). cycleLength = loop cooldown.
+  // O cap é o MENOR entre limite semanal, diário e mensal da conta.
+  const followupSteps = fuEnabled ? fuTemplateIds.length : 0
+  const sendsPerCycleTotal = 1 + followupSteps
+  const cycleLengthDays = Math.max(1, loopCooldownDays)
+  const planningDays = 30
+  const maxByWeekly  = sendsPerCycleTotal > 0 ? Math.floor(contactsPerWeek * cycleLengthDays / 7 / sendsPerCycleTotal) : 0
+  const maxByDaily   = sendsPerCycleTotal > 0 ? Math.floor(maxPerDay * cycleLengthDays * sendDays.length / 7 / sendsPerCycleTotal) : 0
+  const maxByAccount = monthlyBudget > 0 && sendsPerCycleTotal > 0 ? Math.floor(monthlyBudget * cycleLengthDays / planningDays / sendsPerCycleTotal) : 0
+  const capCandidates = [maxByWeekly, maxByDaily, maxByAccount].filter((n) => n > 0)
+  const maxSustainable = capCandidates.length > 0 ? Math.min(...capCandidates) : 0
+  const totalEmailsQueued = queue.reduce((s, q) => s + q.emails.length, 0)
+  const overCap = maxSustainable > 0 && totalEmailsQueued > maxSustainable
+  const capLimitedBy =
+    maxSustainable === 0 ? null :
+    maxByAccount === maxSustainable ? "account" :
+    maxByDaily   === maxSustainable ? "daily"   : "weekly"
+
+  function toggleDay(d: number) {
+    setSendDays((prev) => prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort())
+  }
+
+  function removeBrand(brandId: string) {
+    setQueue((prev) => prev.filter((q) => q.brandId !== brandId))
+  }
+
+  function removeBrandEmail(brandId: string, email: string) {
+    setQueue((prev) => prev
+      .map((q) => q.brandId === brandId ? { ...q, emails: q.emails.filter((e) => e !== email) } : q)
+      .filter((q) => q.emails.length > 0),
+    )
+  }
+
+  function moveFu(idx: number, dir: -1 | 1) {
+    setFuTemplateIds((prev) => {
+      const next = [...prev]
+      const j = idx + dir
+      if (j < 0 || j >= next.length) return prev
+      ;[next[idx], next[j]] = [next[j], next[idx]]
+      return next
+    })
+  }
+
+  async function handleSave() {
+    if (sendDays.length === 0) { setErr("Pick at least one send day."); return }
+    if (sendHourEnd <= sendHourStart) { setErr("End hour must be after start hour."); return }
+    if (!initialTemplateId) { setErr("Pick an initial template."); return }
+    if (overCap) {
+      const label = capLimitedBy === "account" ? "monthly account budget"
+        : capLimitedBy === "daily" ? "daily send window"
+        : "weekly contacts cap"
+      setErr(`Over sustainable cap (${totalEmailsQueued} / ${maxSustainable}) — limited by ${label}. Remove emails or raise the cap.`)
+      return
+    }
+    setSaving(true); setErr(null)
+    try {
+      const body: AdminCampaignSettingsPatch = {
+        name: name.trim(),
+        campaignQuotaPct: budgetPct / 100,
+        initialTemplateId,
+        schedule: { sendDays, sendHourStart, sendHourEnd, contactsPerWeek, loopCooldownDays, startDate },
+        followup: { enabled: fuEnabled, delayDays: fuDelay, templateIds: fuTemplateIds },
+        openedNoreply: { enabled: onrEnabled, delayDays: onrDelay, templateId: onrTemplateId },
+        queue: queue.map((q) => ({ brandId: q.brandId, emails: q.emails })),
+      }
+      await adminUpdateCampaign(campaignId, body)
+      onSaved()
+    } catch (e: any) {
+      setErr(e?.message || "Failed to save")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Portal>
+      <div
+        className="fixed inset-0 z-[1110] bg-black/60 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
+        onClick={() => { if (!saving) onClose() }}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="relative flex flex-col w-full h-full sm:h-auto max-w-3xl sm:max-h-[92vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
+        >
+          {/* Header limpo — sem gradient */}
+          <div className="shrink-0 bg-white px-5 py-4 border-b border-[#e6e8ec]">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
+                  <Settings size={16} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-[#2f2b54] truncate">Edit campaign settings</h3>
+                  {data && <p className="text-[11px] text-[#64748b] truncate">{data.name || "Untitled"}</p>}
+                </div>
+              </div>
+              <button
+                onClick={onClose}
+                disabled={saving}
+                aria-label="Close"
+                className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] text-[#64748b] flex items-center justify-center disabled:opacity-50 transition"
+              >
+                <X size={18} />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4 bg-gradient-to-b from-[#faf7ff] to-white">
+            {loading ? (
+              <p className="text-sm text-[#64748b] text-center py-8">Loading…</p>
+            ) : loadErr ? (
+              <p className="text-sm text-red-500 text-center py-8">{loadErr}</p>
+            ) : (
+              <>
+                <SettingsSection icon={<FileText size={14} />} accent="violet" title="Campaign name">
+                  <TextInput value={name} onChange={setName} />
+                </SettingsSection>
+
+                {/* ===== Account budget for this campaign ===== */}
+                <SettingsSection icon={<Gift size={14} />} accent="amber" title="Account budget" hint={`Out of the user's ${accountLimit} emails/month plan limit.`}>
+                  <div className="flex flex-col gap-3">
+                    {/* Display grande do valor calculado em pílulas */}
+                    <div className="flex items-end justify-between gap-3 flex-wrap">
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-3xl font-bold text-[#2f2b54] tabular-nums leading-none">{monthlyBudget}</span>
+                        <span className="text-xs text-[#98a2b3]">emails / month</span>
+                      </div>
+                      <span className="text-lg font-bold text-[#5e51a8] tabular-nums bg-[#f0eaff] border border-[#e9e3ff] rounded-full px-3 py-1">
+                        {budgetPct}%
+                      </span>
+                    </div>
+
+                    {/* Barra de progresso visual com track + fill animado */}
+                    <div className="relative">
+                      <div className="h-2.5 rounded-full bg-[#f0f2f6] overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-amber-400 via-pink-500 to-[#5e51a8] transition-all duration-200"
+                          style={{ width: `${budgetPct}%` }}
+                        />
+                      </div>
+                      <input
+                        type="range" min={10} max={100} step={5}
+                        value={budgetPct}
+                        onChange={(e) => setBudgetPct(Number(e.target.value))}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        aria-label="Account budget percentage"
+                      />
+                    </div>
+
+                    {/* Presets rápidos */}
+                    <div className="flex items-center gap-1.5">
+                      {[25, 50, 75, 100].map((p) => {
+                        const active = budgetPct === p
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setBudgetPct(p)}
+                            className={`flex-1 h-8 rounded-full text-[11px] font-bold tabular-nums transition ${
+                              active
+                                ? "bg-[#5e51a8] text-white shadow-sm"
+                                : "bg-[#f0f2f6] text-[#64748b] hover:bg-[#e6e8ec]"
+                            }`}
+                          >
+                            {p}%
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </SettingsSection>
+
+                {/* ===== Templates ===== */}
+                <SettingsSection icon={<FileText size={14} />} accent="pink" title="Templates" hint="From the user's saved templates.">
+                  <div className="flex flex-col gap-4">
+                    <AiSelect
+                      label="Initial template"
+                      value={initialTemplateId}
+                      options={[
+                        { value: "", label: "— pick a template —" },
+                        ...initialTemplates.map((t) => ({ value: t.id, label: t.name || "(no name)", hint: t.title })),
+                      ]}
+                      onChange={setInitialTemplateId}
+                    />
+                    {/* Follow-up templates — ordered list com + e reorder */}
+                    <div className="flex flex-col gap-2">
+                      <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">Follow-up sequence (up to 3)</div>
+                      {fuTemplateIds.length === 0 && (
+                        <p className="text-[11px] text-[#98a2b3] italic">No follow-ups configured.</p>
+                      )}
+                      {fuTemplateIds.map((id, i) => {
+                        const t = followupTemplates.find((x) => x.id === id)
+                        return (
+                          <div key={`${id}-${i}`} className="flex items-center gap-2">
+                            <span className="text-[10px] font-bold text-[#98a2b3] tabular-nums w-5">#{i+1}</span>
+                            <div className="flex-1 min-w-0">
+                              <AiSelect
+                                label=""
+                                value={id}
+                                options={followupTemplates.map((t) => ({ value: t.id, label: t.name || "(no name)", hint: t.title }))}
+                                onChange={(v) => setFuTemplateIds((prev) => prev.map((x, j) => j === i ? v : x))}
+                              />
+                            </div>
+                            <button type="button" onClick={() => moveFu(i, -1)} disabled={i === 0} className="w-7 h-7 rounded-full text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-30">↑</button>
+                            <button type="button" onClick={() => moveFu(i, 1)} disabled={i === fuTemplateIds.length - 1} className="w-7 h-7 rounded-full text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-30">↓</button>
+                            <button type="button" onClick={() => setFuTemplateIds((prev) => prev.filter((_, j) => j !== i))} aria-label="Remove" className="w-7 h-7 rounded-full text-red-500 hover:bg-red-50 flex items-center justify-center"><Trash2 size={12} /></button>
+                            {!t && (
+                              <span className="text-[9px] font-bold text-red-700">missing</span>
+                            )}
+                          </div>
+                        )
+                      })}
+                      {fuTemplateIds.length < 3 && followupTemplates.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setFuTemplateIds((prev) => [...prev, followupTemplates[0].id])}
+                          className="self-start inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff]"
+                        >
+                          <Plus size={12} /> Add follow-up step
+                        </button>
+                      )}
+                    </div>
+                    <AiSelect
+                      label="Opened · No reply template"
+                      value={onrTemplateId}
+                      options={[
+                        { value: "", label: "— none —" },
+                        ...onrTemplates.map((t) => ({ value: t.id, label: t.name || "(no name)", hint: t.title })),
+                      ]}
+                      onChange={setOnrTemplateId}
+                    />
+                  </div>
+                </SettingsSection>
+
+                {/* ===== Schedule ===== */}
+                <SettingsSection icon={<Calendar size={14} />} accent="violet" title="Schedule" hint="When and how often the engine fires.">
+                  <div className="flex flex-col gap-3">
+                    <Field label="Start date">
+                      <input
+                        type="date"
+                        value={startDate}
+                        onChange={(e) => setStartDate(e.target.value)}
+                        className="w-full h-9 px-3 rounded-full border border-[#e6e8ec] text-sm text-[#2f2b54] focus:outline-none focus:border-[#5e51a8]"
+                      />
+                    </Field>
+                    <div>
+                      <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-2">Send days</div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {["S","M","T","W","T","F","S"].map((d, i) => {
+                          const on = sendDays.includes(i)
+                          return (
+                            <button
+                              key={i} type="button" onClick={() => toggleDay(i)}
+                              className={`w-9 h-9 rounded-full text-xs font-bold transition ${on ? "bg-[#5e51a8] text-white" : "bg-[#f0f2f6] text-[#64748b] hover:bg-[#e6e8ec]"}`}
+                            >{d}</button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <AiSelect label="Start hour" value={String(sendHourStart)} options={hourStartOptions}
+                        onChange={(v) => { const n = Number(v); setSendHourStart(n); if (n >= sendHourEnd) setSendHourEnd(Math.min(24, n + 1)) }} />
+                      <AiSelect label="End hour" value={String(sendHourEnd)} options={hourEndOptions}
+                        onChange={(v) => setSendHourEnd(Math.max(sendHourStart + 1, Number(v)))} />
+                      <Field label={`Contacts / week (max ${maxPerWeek})`}>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number" min={1} max={maxPerWeek}
+                            value={contactsPerWeek}
+                            onChange={(e) => setContactsPerWeek(Math.max(1, Math.min(maxPerWeek, Number(e.target.value) || 1)))}
+                            className="flex-1 min-w-0 h-9 px-3 rounded-full border border-[#e6e8ec] text-sm focus:outline-none focus:border-[#5e51a8] no-spinner"
+                          />
+                          <button type="button" onClick={() => setContactsPerWeek(maxPerWeek)} disabled={contactsPerWeek === maxPerWeek}
+                            className="shrink-0 h-9 px-3 rounded-full bg-[#f0eaff] text-[#5e51a8] text-[10px] font-bold hover:bg-[#e6dcff] disabled:opacity-40 disabled:cursor-not-allowed uppercase tracking-wider transition">
+                            Max
+                          </button>
+                        </div>
+                      </Field>
+                      <Field label="Loop cooldown (days)">
+                        <input type="number" min={7} max={365} value={loopCooldownDays}
+                          onChange={(e) => setLoopCooldownDays(Math.max(7, Math.min(365, Number(e.target.value) || 7)))}
+                          className="w-full h-9 px-3 rounded-full border border-[#e6e8ec] text-sm focus:outline-none focus:border-[#5e51a8] no-spinner" />
+                      </Field>
+                    </div>
+                  </div>
+                </SettingsSection>
+
+                {/* ===== Follow-up / ONR ===== */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <SettingsSection icon={<Repeat size={14} />} accent="pink" title="Follow-up" rightSlot={<Toggle checked={fuEnabled} onChange={setFuEnabled} />}>
+                    <Field label="Delay between FUs (days)">
+                      <input type="number" min={1} max={60} value={fuDelay} disabled={!fuEnabled}
+                        onChange={(e) => setFuDelay(Math.max(1, Math.min(60, Number(e.target.value) || 1)))}
+                        className="w-full h-9 px-3 rounded-full border border-[#e6e8ec] text-sm focus:outline-none focus:border-[#5e51a8] disabled:opacity-50 no-spinner" />
+                    </Field>
+                  </SettingsSection>
+                  <SettingsSection icon={<Eye size={14} />} accent="cyan" title="Opened · No reply" rightSlot={<Toggle checked={onrEnabled} onChange={setOnrEnabled} />}>
+                    <Field label="Delay after open (days)">
+                      <input type="number" min={0} max={14} value={onrDelay} disabled={!onrEnabled}
+                        onChange={(e) => setOnrDelay(Math.max(0, Math.min(14, Number(e.target.value) || 0)))}
+                        className="w-full h-9 px-3 rounded-full border border-[#e6e8ec] text-sm focus:outline-none focus:border-[#5e51a8] disabled:opacity-50 no-spinner" />
+                    </Field>
+                  </SettingsSection>
+                </div>
+
+                {/* ===== Brands ===== */}
+                <SettingsSection
+                  icon={<Megaphone size={14} />}
+                  accent="violet"
+                  title={`Brands (${queue.length})`}
+                  hint="Pick brands + which emails to include. Status comes from conversations."
+                >
+                  <BrandsManager
+                    queue={queue}
+                    setQueue={setQueue}
+                    totalEmailsQueued={totalEmailsQueued}
+                    maxSustainable={maxSustainable}
+                    overCap={overCap}
+                    capLimitedBy={capLimitedBy}
+                  />
+                </SettingsSection>
+
+                {err && (
+                  <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 flex items-center gap-1.5">
+                    <AlertCircle size={12} /> {err}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="border-t border-[#e6e8ec] bg-white px-5 py-3 flex justify-end gap-2 shrink-0">
+            <button onClick={onClose} disabled={saving}
+              className="px-4 h-10 rounded-full text-sm font-semibold text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50 transition">Cancel</button>
+            <button onClick={handleSave} disabled={saving || loading}
+              className="flex items-center gap-2 h-10 px-6 rounded-full gradient-brand text-white text-sm font-bold hover:opacity-90 disabled:opacity-50 shadow-lg shadow-fuchsia-500/20 transition">
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+              {saving ? "Saving…" : "Save changes"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Portal>
+  )
+}
+
+// ===== Email status pill + dot =====
+const STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
+  replied:  { bg: "bg-emerald-100", color: "text-emerald-700", label: "Replied" },
+  sent:     { bg: "bg-blue-100",    color: "text-blue-700",    label: "Sent" },
+  open:     { bg: "bg-blue-100",    color: "text-blue-700",    label: "Sent" },
+  bounced:  { bg: "bg-red-100",     color: "text-red-700",     label: "Bounced" },
+  pending:  { bg: "bg-[#f0f2f6]",   color: "text-[#64748b]",   label: "Pending" },
+}
+function EmailStatusBadge({ status }: { status: string }) {
+  const s = STATUS_STYLE[status] || STATUS_STYLE.pending
+  return (
+    <span className={`text-[9px] font-bold rounded-full px-2 py-0.5 uppercase tracking-wider ${s.bg} ${s.color}`}>
+      {s.label}
+    </span>
+  )
+}
+function EmailStatusDot({ status }: { status: string }) {
+  const cls =
+    status === "replied" ? "bg-emerald-500" :
+    status === "sent" || status === "open" ? "bg-blue-500" :
+    status === "bounced" ? "bg-red-500" :
+    "bg-[#cbd5e1]"
+  return <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${cls}`} title={status} />
+}
+
+// ===== Brands manager — cap-aware + per-brand email picker =====
+// Compõe stats no topo (count + cap + warning), lista de brands no queue como
+// cards expansíveis com checkboxes de TODOS os emails da brand (não só os no
+// queue), busca + adição de nova brand. Respeita o sustainable cap.
+function BrandsManager({
+  queue, setQueue, totalEmailsQueued, maxSustainable, overCap, capLimitedBy,
+}: {
+  queue: AdminCampaignSchedule["queue"]
+  setQueue: React.Dispatch<React.SetStateAction<AdminCampaignSchedule["queue"]>>
+  totalEmailsQueued: number
+  maxSustainable: number
+  overCap: boolean
+  capLimitedBy: "account" | "weekly" | "daily" | null
+}) {
+  const [expandedBrandId, setExpandedBrandId] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+
+  // Quantos emails ainda cabem no queue antes de bater no cap. Quando = 0,
+  // checkboxes não-marcados ficam disabled — não dá pra ADD mais nada.
+  const roomLeft = maxSustainable > 0 ? Math.max(0, maxSustainable - totalEmailsQueued) : Infinity
+  const capLabel = capLimitedBy === "account" ? "monthly account budget"
+    : capLimitedBy === "daily" ? "daily send window"
+    : capLimitedBy === "weekly" ? "weekly contacts cap" : null
+
+  return (
+    <div className="flex flex-col gap-3">
+      {/* Stats header */}
+      <div className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap ${
+        overCap ? "border-red-300 bg-red-50"
+        : roomLeft === 0 ? "border-amber-300 bg-amber-50"
+        : "border-[#e9e3ff] bg-[#faf7ff]"
+      }`}>
+        <div className="flex items-center gap-3 text-xs">
+          <span className="inline-flex items-baseline gap-1">
+            <strong className={`text-base tabular-nums ${overCap ? "text-red-700" : "text-[#2f2b54]"}`}>{totalEmailsQueued}</strong>
+            <span className="text-[#64748b]">/ {maxSustainable || "—"} emails</span>
+          </span>
+          <span className="text-[#cbd5e1]">·</span>
+          <span className="text-[#64748b]">{queue.length} brand{queue.length === 1 ? "" : "s"}</span>
+          {!overCap && Number.isFinite(roomLeft) && (
+            <>
+              <span className="text-[#cbd5e1]">·</span>
+              <span className={roomLeft === 0 ? "text-amber-700 font-bold" : "text-[#64748b]"}>
+                {roomLeft} room
+              </span>
+            </>
+          )}
+        </div>
+        {overCap ? (
+          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-700">
+            <AlertTriangle size={11} /> Over cap — remove emails (limited by {capLabel})
+          </span>
+        ) : roomLeft === 0 && (
+          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700">
+            <AlertTriangle size={11} /> Cap reached — limited by {capLabel}
+          </span>
+        )}
+      </div>
+
+      {/* Lista de brands no queue */}
+      {queue.length === 0 ? (
+        <p className="text-[11px] text-[#98a2b3] italic">Queue is empty. Add a brand below.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {queue.map((q) => (
+            <BrandQueueCard
+              key={q.brandId}
+              entry={q}
+              roomLeft={roomLeft}
+              expanded={expandedBrandId === q.brandId}
+              onToggle={() => setExpandedBrandId((prev) => prev === q.brandId ? null : q.brandId)}
+              onChangeEmails={(emails) => setQueue((prev) => prev
+                .map((x) => x.brandId === q.brandId ? { ...x, emails } : x)
+                .filter((x) => x.emails.length > 0),
+              )}
+              onRemove={() => setQueue((prev) => prev.filter((x) => x.brandId !== q.brandId))}
+            />
+          ))}
+        </ul>
+      )}
+
+      {/* Add brand */}
+      {!adding ? (
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          disabled={roomLeft === 0}
+          title={roomLeft === 0 ? `Cap reached (${maxSustainable}). Remove emails or raise the cap.` : undefined}
+          className="self-start inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff] disabled:opacity-50 disabled:cursor-not-allowed transition"
+        >
+          <Plus size={12} /> Add brand
+        </button>
+      ) : (
+        <AddBrandSearch
+          existingBrandIds={queue.map((q) => q.brandId)}
+          roomLeft={roomLeft}
+          onCancel={() => setAdding(false)}
+          onPick={(brand, emails) => {
+            setQueue((prev) => {
+              const exists = prev.find((q) => q.brandId === brand._id)
+              if (exists) {
+                return prev.map((q) => q.brandId === brand._id ? {
+                  ...q,
+                  emails: Array.from(new Set([...q.emails, ...emails])),
+                } : q)
+              }
+              return [...prev, { brandId: brand._id, brandName: brand.name, emails, emailStatus: {} }]
+            })
+            setAdding(false)
+            setExpandedBrandId(brand._id)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+// Card de brand no queue — expansível, mostra TODOS os emails da brand (busca
+// via getBrand on-demand quando expande) com checkbox + status.
+function BrandQueueCard({
+  entry, roomLeft, expanded, onToggle, onChangeEmails, onRemove,
+}: {
+  entry: AdminCampaignSchedule["queue"][number]
+  roomLeft: number
+  expanded: boolean
+  onToggle: () => void
+  onChangeEmails: (emails: string[]) => void
+  onRemove: () => void
+}) {
+  const [allEmails, setAllEmails] = useState<Array<{ email: string; pro?: boolean }> | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (!expanded || allEmails !== null) return
+    let alive = true
+    setLoading(true)
+    getBrand(entry.brandId)
+      .then((b) => {
+        if (!alive) return
+        const list = Array.isArray(b.emailList) ? b.emailList : []
+        const norm = list
+          .map((x: any) => typeof x === "string" ? { email: x } : { email: x?.email, pro: !!x?.pro })
+          .filter((x) => !!x.email)
+        setAllEmails(norm as any)
+      })
+      .catch(() => alive && setAllEmails([]))
+      .finally(() => alive && setLoading(false))
+    return () => { alive = false }
+  }, [expanded, allEmails, entry.brandId])
+
+  const statuses = entry.emails.map((e) => entry.emailStatus?.[e] || "pending")
+  const brandStatus =
+    statuses.includes("replied") ? "replied" :
+    statuses.some((s) => s === "sent" || s === "open") ? "sent" :
+    "pending"
+
+  return (
+    <li className="rounded-xl border border-[#e9e3ff] bg-white overflow-hidden">
+      <div className="flex items-center gap-2 px-3 py-2.5">
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex-1 min-w-0 flex items-center gap-2 text-left"
+        >
+          <ChevronDown size={14} className={`text-[#98a2b3] shrink-0 transition-transform ${expanded ? "rotate-180" : "-rotate-90"}`} />
+          <span className="text-sm font-bold text-[#2f2b54] truncate">{entry.brandName}</span>
+          <EmailStatusBadge status={brandStatus} />
+          <span className="text-[10px] text-[#98a2b3] tabular-nums">{entry.emails.length}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label="Remove brand"
+          className="w-7 h-7 rounded-full text-red-500 hover:bg-red-50 flex items-center justify-center shrink-0"
+        ><Trash2 size={12} /></button>
+      </div>
+      {expanded && (
+        <div className="border-t border-[#f0eaff] bg-[#fafbff] p-3">
+          {loading ? (
+            <p className="text-[11px] text-[#98a2b3] text-center py-2">Loading emails…</p>
+          ) : !allEmails || allEmails.length === 0 ? (
+            <p className="text-[11px] text-[#98a2b3] text-center py-2">No emails on this brand.</p>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {allEmails.map(({ email, pro }) => {
+                const inQueue = entry.emails.includes(email)
+                const status = entry.emailStatus?.[email] || "pending"
+                const replied = status === "replied"
+                // Quando o cap chegou em 0, bloqueia adicionar novos — mas
+                // ainda permite desmarcar (UX: usuário tem que tirar antes de
+                // adicionar outro). Cap reached → checkbox vazio fica disabled.
+                const blocked = !inQueue && roomLeft <= 0
+                return (
+                  <li key={email}>
+                    <label
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg ${
+                        replied ? "bg-emerald-50" : "hover:bg-white"
+                      } ${blocked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
+                      title={blocked ? "Cap reached — remove emails before adding more." : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={inQueue}
+                        disabled={blocked}
+                        onChange={() => {
+                          if (inQueue) onChangeEmails(entry.emails.filter((e) => e !== email))
+                          else onChangeEmails([...entry.emails, email])
+                        }}
+                        className="accent-[#5e51a8] disabled:cursor-not-allowed"
+                      />
+                      <span className="text-xs text-[#2f2b54] truncate flex-1">{email}</span>
+                      {pro && (
+                        <span className="text-[8px] font-bold rounded px-1.5 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-white shrink-0">PRO</span>
+                      )}
+                      {inQueue && <EmailStatusBadge status={status} />}
+                    </label>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          <p className="text-[10px] text-[#98a2b3] mt-2">
+            Uncheck to remove. Brands with <strong>0 emails</strong> are dropped from the queue on save.
+          </p>
+        </div>
+      )}
+    </li>
+  )
+}
+
+// Inline search pra adicionar brand nova — listBrands (debounced)
+function AddBrandSearch({
+  existingBrandIds, roomLeft, onPick, onCancel,
+}: {
+  existingBrandIds: string[]
+  roomLeft: number
+  onPick: (brand: Brand, emails: string[]) => void
+  onCancel: () => void
+}) {
+  const [q, setQ] = useState("")
+  const [results, setResults] = useState<Brand[]>([])
+  const [loading, setLoading] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [selected, setSelected] = useState<Brand | null>(null)
+  const [pickedEmails, setPickedEmails] = useState<string[]>([])
+  const PAGE_SIZE = 20
+
+  // Reset paginação quando query muda
+  useEffect(() => {
+    let alive = true
+    const t = setTimeout(() => {
+      setLoading(true)
+      setPage(1)
+      listBrands({ q: q.trim() || undefined, limit: PAGE_SIZE, page: 1 })
+        .then((r) => {
+          if (!alive) return
+          setResults(r.data)
+          setTotalPages(r.totalPages || 1)
+          setTotal(r.total || r.data.length)
+        })
+        .catch(() => { if (alive) { setResults([]); setTotalPages(1); setTotal(0) } })
+        .finally(() => { if (alive) setLoading(false) })
+    }, 250)
+    return () => { clearTimeout(t); alive = false }
+  }, [q])
+
+  async function loadMore() {
+    if (loadingMore || page >= totalPages) return
+    setLoadingMore(true)
+    try {
+      const next = page + 1
+      const r = await listBrands({ q: q.trim() || undefined, limit: PAGE_SIZE, page: next })
+      setResults((prev) => [...prev, ...r.data])
+      setPage(next)
+      setTotalPages(r.totalPages || totalPages)
+    } catch { /* swallow */ }
+    finally { setLoadingMore(false) }
+  }
+
+  function pickBrand(b: Brand) {
+    setSelected(b)
+    const list = Array.isArray(b.emailList) ? b.emailList : []
+    const emails = list.map((x: any) => typeof x === "string" ? x : x?.email).filter(Boolean) as string[]
+    // Pré-marca só até o cap (não enche além do permitido)
+    setPickedEmails(Number.isFinite(roomLeft) ? emails.slice(0, roomLeft) : emails)
+  }
+
+  const overPick = pickedEmails.length > roomLeft
+  const wouldExceed = (currentCount: number, willAdd: boolean) =>
+    willAdd && Number.isFinite(roomLeft) && currentCount >= roomLeft
+
+  return (
+    <div className="rounded-xl border border-[#e9e3ff] bg-[#faf7ff] p-3 flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-bold text-[#5e51a8]">{selected ? "Pick emails" : "Search brand"}</span>
+        <div className="flex items-center gap-2">
+          {Number.isFinite(roomLeft) && (
+            <span className="text-[10px] font-bold text-[#5e51a8] bg-white border border-[#e9e3ff] rounded-full px-2 py-0.5 tabular-nums">
+              {roomLeft} left
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label="Close"
+            className="w-7 h-7 rounded-full hover:bg-white text-[#64748b] flex items-center justify-center"
+          ><X size={14} /></button>
+        </div>
+      </div>
+
+      {!selected ? (
+        <>
+          <div className="relative">
+            <SearchIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
+            <input
+              type="text"
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search brands…"
+              className="w-full h-9 pl-9 pr-3 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#5e51a8]"
+            />
+          </div>
+          {loading ? (
+            <p className="text-[11px] text-[#98a2b3] text-center py-2">Searching…</p>
+          ) : results.length === 0 ? (
+            <p className="text-[11px] text-[#98a2b3] text-center py-2">No brands found.</p>
+          ) : (
+            <>
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] text-[#98a2b3]">
+                  Showing <strong className="text-[#64748b] tabular-nums">{results.length}</strong> of <strong className="text-[#64748b] tabular-nums">{total}</strong>
+                </span>
+              </div>
+              <ul className="max-h-[280px] overflow-y-auto bg-white rounded-xl border border-[#e6e8ec] divide-y divide-[#f0f2f6]">
+                {results.map((b) => {
+                  const already = existingBrandIds.includes(b._id)
+                  return (
+                    <li key={b._id}>
+                      <button
+                        type="button"
+                        disabled={already}
+                        onClick={() => pickBrand(b)}
+                        className="w-full text-left px-3 py-2 hover:bg-[#f8f9fb] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-[#2f2b54] truncate">{b.name}</div>
+                          <div className="text-[10px] text-[#98a2b3] truncate">{(b.tags || []).join(" · ")}</div>
+                        </div>
+                        {already && <span className="text-[9px] font-bold text-[#98a2b3] uppercase shrink-0">In queue</span>}
+                      </button>
+                    </li>
+                  )
+                })}
+                {page < totalPages && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={loadMore}
+                      disabled={loadingMore}
+                      className="w-full px-3 py-2.5 text-xs font-bold text-[#5e51a8] hover:bg-[#faf7ff] disabled:opacity-50 flex items-center justify-center gap-1.5"
+                    >
+                      {loadingMore ? <Loader2 size={12} className="animate-spin" /> : <ChevronDown size={12} />}
+                      {loadingMore ? "Loading…" : `Load more (${total - results.length} remaining)`}
+                    </button>
+                  </li>
+                )}
+              </ul>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-[#2f2b54] truncate">{selected.name}</div>
+              <div className="text-[10px] text-[#98a2b3]">Pick which emails to add</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setSelected(null); setPickedEmails([]) }}
+              className="text-[10px] font-bold text-[#5e51a8] hover:underline"
+            >← back</button>
+          </div>
+          <ul className="bg-white rounded-xl border border-[#e6e8ec] divide-y divide-[#f0f2f6] max-h-[200px] overflow-y-auto">
+            {(Array.isArray(selected.emailList) ? selected.emailList : []).map((raw: any, i: number) => {
+              const e = (typeof raw === "string" ? raw : raw?.email) as string
+              if (!e) return null
+              const checked = pickedEmails.includes(e)
+              const blocked = wouldExceed(pickedEmails.length, !checked)
+              return (
+                <li key={`${e}-${i}`}>
+                  <label
+                    className={`flex items-center gap-2 px-3 py-2 ${blocked ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-[#f8f9fb]"}`}
+                    title={blocked ? "Cap reached — uncheck others first." : undefined}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={blocked}
+                      onChange={() => setPickedEmails((prev) => checked ? prev.filter((x) => x !== e) : [...prev, e])}
+                      className="accent-[#5e51a8] disabled:cursor-not-allowed"
+                    />
+                    <span className="text-xs text-[#2f2b54] truncate flex-1">{e}</span>
+                    {(typeof raw === "object" && raw?.pro) && (
+                      <span className="text-[9px] font-bold rounded px-1.5 py-0.5 bg-gradient-to-r from-amber-300 to-pink-400 text-white shrink-0">PRO</span>
+                    )}
+                  </label>
+                </li>
+              )
+            })}
+          </ul>
+          <div className="flex items-center justify-between gap-2">
+            <span className={`text-[10px] font-bold tabular-nums ${overPick ? "text-red-600" : "text-[#64748b]"}`}>
+              {pickedEmails.length} selected{Number.isFinite(roomLeft) ? ` / ${roomLeft} fit` : ""}
+            </span>
+            <button
+              type="button"
+              onClick={() => onPick(selected, pickedEmails)}
+              disabled={pickedEmails.length === 0 || overPick}
+              title={overPick ? "Selection exceeds cap." : undefined}
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full gradient-brand text-white text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90 transition"
+            >
+              <Plus size={12} /> Add {pickedEmails.length} email{pickedEmails.length === 1 ? "" : "s"}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+// ===== Section card pro CampaignEditModal =====
+// Cores hex inline pra evitar purge do Tailwind em classes dinâmicas (from-X-100
+// montadas via Record acabavam não sendo emitidas no CSS, deixando o header sem
+// background). Inline styles sempre funcionam.
+const SECTION_ACCENT_STYLE: Record<string, { bg: string; color: string }> = {
+  violet: { bg: "#f0eaff", color: "#5e51a8" },
+  pink:   { bg: "#fce7f3", color: "#bf2d99" },
+  amber:  { bg: "#fef3c7", color: "#b45309" },
+  cyan:   { bg: "#cffafe", color: "#0e7490" },
+}
+function SettingsSection({
+  icon, accent, title, hint, rightSlot, children,
+}: {
+  icon: React.ReactNode
+  accent: keyof typeof SECTION_ACCENT_STYLE
+  title: string
+  hint?: string
+  rightSlot?: React.ReactNode
+  children: React.ReactNode
+}) {
+  const a = SECTION_ACCENT_STYLE[accent] || SECTION_ACCENT_STYLE.violet
+  return (
+    <section className="rounded-2xl bg-white border border-[#e9e3ff] shadow-sm">
+      <header className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#f0eaff]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+            style={{ background: a.bg, color: a.color }}
+          >
+            {icon}
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-[#2f2b54] leading-tight">{title}</div>
+            {hint && <div className="text-[10px] text-[#98a2b3] leading-tight mt-0.5">{hint}</div>}
+          </div>
+        </div>
+        {rightSlot && <div className="shrink-0">{rightSlot}</div>}
+      </header>
+      <div className="p-4">{children}</div>
+    </section>
+  )
 }
 
 const EVENT_DOT_CLS: Record<string, string> = {

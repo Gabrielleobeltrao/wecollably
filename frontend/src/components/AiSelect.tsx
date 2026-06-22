@@ -30,7 +30,10 @@ export default function AiSelect({
     return () => document.removeEventListener("mousedown", onDoc)
   }, [open])
 
-  const selected = options.find((o) => o.value === value) || options[0]
+  // options pode vir vazio (ex: user não tem templates do tipo) — render
+  // placeholder em vez de quebrar com selected.label de undefined.
+  const selected = options.find((o) => o.value === value) || options[0] || { value: "", label: "—", hint: undefined }
+  const hasOptions = options.length > 0
 
   return (
     <div className="min-w-0">
@@ -40,7 +43,7 @@ export default function AiSelect({
       <div ref={wrapRef} className="relative">
         <button
           type="button"
-          disabled={disabled}
+          disabled={disabled || !hasOptions}
           onClick={() => setOpen((o) => !o)}
           aria-haspopup="listbox"
           aria-expanded={open}
@@ -50,7 +53,9 @@ export default function AiSelect({
               : "border-[#e6e8ec] hover:border-[#2f2b54]/40"
           }`}
         >
-          <span className="font-semibold text-[#2f2b54] truncate">{selected.label}</span>
+          <span className={`font-semibold truncate ${hasOptions ? "text-[#2f2b54]" : "text-[#98a2b3] italic"}`}>
+            {hasOptions ? selected.label : "No options available"}
+          </span>
           <ChevronDown size={14} className={`text-[#64748b] shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
         </button>
         {open && (
