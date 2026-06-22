@@ -658,6 +658,7 @@ export type AdminUserRow = {
   name: string
   firstName: string
   lastName: string
+  username?: string             // local-part do email da plataforma (<username>@wecollably.com)
   role: "Creator" | "Adm"
   plan: PlanName
   planExpiresAt: string | null  // ISO — quando setado, plan expira nessa data
