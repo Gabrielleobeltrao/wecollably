@@ -1,7 +1,7 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
 import dayjs from "dayjs"
-import { User, isPlanUpgrade } from "../models/user.js"
+import { User, isPlanUpgrade, PLAN_LIMITS } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
@@ -946,7 +946,7 @@ export async function getUserDetail(req: Request, res: Response) {
       conversationCount, outboundCount, inboundCount, recentMessages, recentConvs,
       // Novos: email validity stats + campaign + addresses count
       deliveredCount, bouncedCount, openedCount, repliedConvCount,
-      campaign,
+      campaigns,
       // ===== Access log (Better Auth sessions) =====
       // Agregado e lista das últimas 10 sessões. Sem instrumentação extra:
       // session.createdAt = login, session.updatedAt = última atividade,
@@ -964,7 +964,7 @@ export async function getUserDetail(req: Request, res: Response) {
         .lean(),
       Conversation.find({ userId: oid })
         .sort({ lastMessageAt: -1 }).limit(10)
-        .select({ brandId: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1 })
+        .select({ brandId: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1, campaignId: 1 })
         .lean(),
       // Email validity:
       //   delivered = messages com status="delivered" (Resend confirmou)
@@ -975,8 +975,9 @@ export async function getUserDetail(req: Request, res: Response) {
       Message.countDocuments({ userId: oid, direction: "outbound", status: "bounced" }),
       Message.countDocuments({ userId: oid, direction: "outbound", firstOpenAt: { $ne: null } }),
       Conversation.countDocuments({ userId: oid, status: "replied" }),
-      // Campanha primária do user (active > paused > draft > completed)
-      Campaign.findOne({ userId: oid }).sort({ status: 1, createdAt: -1 }).lean(),
+      // Todas as campanhas do user — admin escolhe via select no popup.
+      // Ordem: active > paused > draft > completed > archived; tie-break por data desc.
+      Campaign.find({ userId: oid }).sort({ status: 1, createdAt: -1 }).lean(),
       // Stats de sessão agregadas
       sessionsCol.aggregate([
         { $match: sessionMatch },
@@ -1033,6 +1034,93 @@ export async function getUserDetail(req: Request, res: Response) {
       }
     })
 
+    // ===== Campaigns enrichment =====
+    // Pra cada campanha do user, anexa:
+    //  - events (últimos 10 do array embutido no doc — pause/resume/launch/...)
+    //  - recentEmails (últimas 10 messages associadas a conv.campaignId = c._id)
+    // 1 lookup de conversations + 1 de messages por campanha. Admin only — custo OK.
+    const campaignStatusOrder: Record<string, number> = {
+      active: 0, paused: 1, draft: 2, completed: 3, archived: 4,
+    }
+    const sortedCampaigns = [...(campaigns as any[])].sort((a, b) => {
+      const oa = campaignStatusOrder[a.status] ?? 99
+      const ob = campaignStatusOrder[b.status] ?? 99
+      if (oa !== ob) return oa - ob
+      return +new Date(b.createdAt) - +new Date(a.createdAt)
+    })
+    const campaignsEnriched = await Promise.all(sortedCampaigns.map(async (c: any) => {
+      const convs = await Conversation.find({ campaignId: c._id, userId: oid })
+        .select({ _id: 1, brandId: 1, brandEmail: 1 }).lean() as any[]
+      const convMap = new Map<string, any>(convs.map((cv) => [String(cv._id), cv]))
+      const convIds = convs.map((cv) => cv._id)
+      const recentMsgs = convIds.length > 0
+        ? await Message.find({ conversationId: { $in: convIds } })
+            .sort({ createdAt: -1 }).limit(10)
+            .select({ subject: 1, toAddress: 1, fromAddress: 1, direction: 1, status: 1, createdAt: 1, firstOpenAt: 1, isFollowup: 1, conversationId: 1 })
+            .lean() as any[]
+        : []
+      return {
+        id:           String(c._id),
+        name:         c.name,
+        status:       c.status,
+        brandIds:     (c.brandIds || []).map((b: any) => String(b)),
+        queueSize:    Array.isArray(c.queue)
+          ? c.queue.reduce((sum: number, q: any) => sum + (Array.isArray(q.emails) ? q.emails.length : 0), 0)
+          : 0,
+        stats: {
+          totalSent:    c.stats?.totalSent    || 0,
+          totalReplied: c.stats?.totalReplied || 0,
+          totalOpened:  c.stats?.totalOpened  || 0,
+          lastSentAt:   c.stats?.lastSentAt   || null,
+        },
+        schedule: c.schedule ? {
+          sendDays:         Array.isArray(c.schedule.sendDays) ? c.schedule.sendDays : [],
+          sendHourStart:    Number(c.schedule.sendHourStart),
+          sendHourEnd:      Number(c.schedule.sendHourEnd),
+          contactsPerWeek:  Number(c.schedule.contactsPerWeek),
+          loopCooldownDays: Number(c.schedule.loopCooldownDays),
+        } : null,
+        followup: c.followup ? {
+          enabled:   !!c.followup.enabled,
+          delayDays: Number(c.followup.delayDays || 0),
+          steps:     Array.isArray(c.followup.templateIds) ? c.followup.templateIds.filter(Boolean).length : 0,
+        } : null,
+        openedNoreply: c.openedNoreply ? {
+          enabled:   !!c.openedNoreply.enabled,
+          delayDays: Number(c.openedNoreply.delayDays || 0),
+        } : null,
+        templateRulesCount: Array.isArray(c.templateRules) ? c.templateRules.length : 0,
+        createdAt:   c.createdAt,
+        launchedAt:  c.launchedAt,
+        pausedAt:    c.pausedAt,
+        completedAt: c.completedAt,
+        events: Array.isArray(c.events)
+          ? c.events.slice(-10).reverse().map((e: any) => ({
+              kind:   e.kind,
+              text:   e.text,
+              detail: e.detail || null,
+              at:     e.at,
+            }))
+          : [],
+        recentEmails: recentMsgs.map((m: any) => {
+          const cv = convMap.get(String(m.conversationId))
+          return {
+            id:          String(m._id),
+            subject:     m.subject || "",
+            direction:   m.direction,
+            status:      m.status || null,
+            toAddress:   m.toAddress || "",
+            fromAddress: m.fromAddress || "",
+            isFollowup:  !!m.isFollowup,
+            opened:      !!m.firstOpenAt,
+            createdAt:   m.createdAt,
+            brandId:     cv ? String(cv.brandId) : null,
+            brandEmail:  cv ? cv.brandEmail : null,
+          }
+        }),
+      }
+    }))
+
     return res.json({
       user: {
         id:            String(user._id),
@@ -1058,6 +1146,21 @@ export async function getUserDetail(req: Request, res: Response) {
           state:        user.address?.state        || "",
           zipCode:      user.address?.zipCode      || "",
         },
+        // Lista de endereços (multi-país) — UI principal usa esse array.
+        // Cada entry tem _id pra delete/edit estável + isPrimary pra default.
+        addresses: Array.isArray(user.addresses) ? user.addresses.map((a: any) => ({
+          id:           String(a._id || ""),
+          label:        a.label || "",
+          country:      a.country || "",
+          city:         a.city || "",
+          street:       a.street || "",
+          number:       a.number || "",
+          complement:   a.complement || "",
+          neighborhood: a.neighborhood || "",
+          state:        a.state || "",
+          zipCode:      a.zipCode || "",
+          isPrimary:    !!a.isPrimary,
+        })) : [],
         birthday:      user.birthday || "",
         status:        user.status || "active",
         totalEmailsSent:         user.totalEmailsSent || 0,
@@ -1101,29 +1204,7 @@ export async function getUserDetail(req: Request, res: Response) {
         opened:    openedCount,
         replied:   repliedConvCount,
       },
-      // ===== Campaign info =====
-      // Mais recente / ativa (1 por user por design). null se nunca criou.
-      campaign: campaign ? {
-        id:           String((campaign as any)._id),
-        name:         (campaign as any).name,
-        status:       (campaign as any).status,
-        brandIds:     ((campaign as any).brandIds || []).map((b: any) => String(b)),
-        queueSize:    Array.isArray((campaign as any).queue)
-          ? (campaign as any).queue.reduce(
-              (sum: number, q: any) => sum + (Array.isArray(q.emails) ? q.emails.length : 0),
-              0,
-            )
-          : 0,
-        stats: {
-          totalSent:    (campaign as any).stats?.totalSent    || 0,
-          totalReplied: (campaign as any).stats?.totalReplied || 0,
-          totalOpened:  (campaign as any).stats?.totalOpened  || 0,
-          lastSentAt:   (campaign as any).stats?.lastSentAt   || null,
-        },
-        createdAt:   (campaign as any).createdAt,
-        launchedAt:  (campaign as any).launchedAt,
-        pausedAt:    (campaign as any).pausedAt,
-      } : null,
+      campaigns: campaignsEnriched,
       // ===== Access log =====
       // Da coleção `sessions` do Better Auth. Sem instrumentação extra de
       // login/logout: createdAt = login; updatedAt = última atividade;
@@ -1148,6 +1229,27 @@ export async function getUserDetail(req: Request, res: Response) {
           youtube:   socialState(user?.socialAccounts?.youtube),
         },
       },
+      // ===== Social accounts (slim) — só campos visíveis no admin =====
+      socialAccounts: (() => {
+        const pick = (s: any) => s ? {
+          connected:        !!s.connected,
+          source:           s.source || null,
+          verified:         !!s.verified,
+          handle:           s.handle || null,
+          followers:        Number(s.followers || 0),
+          mediaCount:       Number(s.mediaCount || 0),
+          engagementRate:   Number(s.engagementRate || 0),
+          accountType:      s.accountType || null,
+          platformVerified: !!s.platformVerified,
+          lastSyncedAt:     s.lastSyncedAt || null,
+          connectedAt:      s.connectedAt || null,
+        } : null
+        return {
+          instagram: pick(user?.socialAccounts?.instagram),
+          tiktok:    pick(user?.socialAccounts?.tiktok),
+          youtube:   pick(user?.socialAccounts?.youtube),
+        }
+      })(),
       recentMessages: (recentMessages as any[]).map((m) => {
         const brandIdStr = convToBrand.get(String(m.conversationId)) || ""
         const brandName = brandNameById.get(brandIdStr) || ""
@@ -1160,15 +1262,20 @@ export async function getUserDetail(req: Request, res: Response) {
           createdAt: m.createdAt,
         }
       }),
-      recentConversations: (recentConvs as any[]).map((c) => ({
-        id:            String(c._id),
-        brandId:       String(c.brandId),
-        brandName:     brandNameById.get(String(c.brandId)) || "(unknown)",
-        subject:       c.subject || "",
-        status:        c.status,
-        unreadCount:   c.unreadCount || 0,
-        lastMessageAt: c.lastMessageAt,
-      })),
+      recentConversations: (recentConvs as any[]).map((c) => {
+        const campId = c.campaignId ? String(c.campaignId) : null
+        const camp = campId ? campaignsEnriched.find((x) => x.id === campId) : null
+        return {
+          id:            String(c._id),
+          brandId:       String(c.brandId),
+          brandName:     brandNameById.get(String(c.brandId)) || "(unknown)",
+          subject:       c.subject || "",
+          status:        c.status,
+          unreadCount:   c.unreadCount || 0,
+          lastMessageAt: c.lastMessageAt,
+          campaign:      camp ? { id: camp.id, name: camp.name } : null,
+        }
+      }),
     })
   } catch (err) {
     console.error("[admin/users:detail] error:", err)
@@ -1245,6 +1352,35 @@ export async function updateUserByAdmin(req: Request, res: Response) {
         if (typeof a[key] === "string") $set[`address.${key}`] = (a[key] as string).trim()
       }
     }
+    // addresses[] — substitui o array inteiro. Cada entry tem _id estável
+    // (preservamos quando vem; geramos quando vazio). Garante que UM e só um
+    // tem isPrimary=true (auto-marca o primeiro se admin não escolheu nenhum).
+    if (Array.isArray(req.body.addresses)) {
+      const norm = (req.body.addresses as any[])
+        .map((a) => ({
+          ...(a?.id ? { _id: a.id } : {}),
+          label:        String(a?.label || "").trim().slice(0, 60),
+          country:      String(a?.country || "").trim().slice(0, 80),
+          city:         String(a?.city || "").trim().slice(0, 100),
+          street:       String(a?.street || "").trim().slice(0, 200),
+          number:       String(a?.number || "").trim().slice(0, 30),
+          complement:   String(a?.complement || "").trim().slice(0, 100),
+          neighborhood: String(a?.neighborhood || "").trim().slice(0, 100),
+          state:        String(a?.state || "").trim().slice(0, 60),
+          zipCode:      String(a?.zipCode || "").trim().slice(0, 20),
+          isPrimary:    !!a?.isPrimary,
+        }))
+        // Pula entries 100% vazias (admin removeu de fato)
+        .filter((a) => a.label || a.country || a.city || a.street || a.zipCode)
+      // Garante 1 primary só. Se nenhum marcado e tem entries, o 1º vira primary.
+      let primarySeen = false
+      for (const a of norm) {
+        if (a.isPrimary && !primarySeen) { primarySeen = true }
+        else a.isPrimary = false
+      }
+      if (!primarySeen && norm.length > 0) norm[0].isPrimary = true
+      $set.addresses = norm
+    }
     // Validações
     if ($set.role && !["Creator", "Adm"].includes($set.role)) {
       return res.status(400).json({ error: "invalid_role" })
@@ -1283,6 +1419,32 @@ export async function updateUserByAdmin(req: Request, res: Response) {
         .map((t) => ({ id: t?.id || undefined, body: String(t?.body || "").trim() }))
         .filter((t) => t.body.length > 0)
     }
+    // socialAccounts — admin pode preencher/sobrescrever manualmente.
+    // Preserva source="oauth" (não rouba o vínculo OAuth real); senão marca
+    // "manual" quando tem qualquer conteúdo. Sanitização: handle clamp, números
+    // não-negativos, engagementRate ∈ [0, 100].
+    if (req.body.socialAccounts && typeof req.body.socialAccounts === "object") {
+      const platforms = ["instagram", "tiktok", "youtube"] as const
+      const currentDoc: any = await User.findById(oid).select({ socialAccounts: 1 }).lean()
+      for (const p of platforms) {
+        const sa = (req.body.socialAccounts as any)[p]
+        if (!sa || typeof sa !== "object") continue
+        const handle = sa.handle != null ? String(sa.handle).trim().replace(/^@/, "").slice(0, 100) : ""
+        const followers      = Math.max(0, Math.floor(Number(sa.followers)      || 0))
+        const mediaCount     = Math.max(0, Math.floor(Number(sa.mediaCount)     || 0))
+        const engagementRate = Math.max(0, Math.min(100, Number(sa.engagementRate) || 0))
+        const hasContent = !!handle || followers > 0 || mediaCount > 0 || engagementRate > 0
+        const currentSource = currentDoc?.socialAccounts?.[p]?.source || null
+        const newSource = currentSource === "oauth" ? "oauth" : (hasContent ? "manual" : null)
+        $set[`socialAccounts.${p}.handle`]         = handle || null
+        $set[`socialAccounts.${p}.followers`]      = followers
+        $set[`socialAccounts.${p}.mediaCount`]     = mediaCount
+        $set[`socialAccounts.${p}.engagementRate`] = engagementRate
+        $set[`socialAccounts.${p}.connected`]      = hasContent
+        $set[`socialAccounts.${p}.source`]         = newSource
+      }
+    }
+
     // Recalcula `name` se firstName/lastName foram alterados
     if ($set.firstName !== undefined || $set.lastName !== undefined) {
       const current = await User.findById(oid).select({ firstName: 1, lastName: 1 }).lean() as any
@@ -1664,5 +1826,68 @@ export async function getAiUsageLogDetail(req: Request, res: Response) {
   } catch (err) {
     console.error("[admin/ai-logs:get] error:", err)
     return res.status(500).json({ error: "failed_to_load_log" })
+  }
+}
+
+/**
+ * GET /admin/campaigns/:id
+ * Devolve a queue completa + config da campanha pra admin poder simular o
+ * schedule no popup do user (usando o mesmo buildContactSchedule do creator).
+ * Inclui brand names pra renderizar bonito sem segunda chamada.
+ */
+export async function adminGetCampaignSchedule(req: Request, res: Response) {
+  try {
+    let oid: mongoose.Types.ObjectId
+    try { oid = new mongoose.Types.ObjectId(req.params.id) }
+    catch { return res.status(400).json({ error: "invalid_id" }) }
+
+    const camp = await Campaign.findById(oid).lean() as any
+    if (!camp) return res.status(404).json({ error: "campaign_not_found" })
+
+    // Mapa brandId → name pra renderizar a lista de envios sem 2ª query
+    const brandIds = Array.from(new Set(
+      (camp.queue || []).map((q: any) => String(q.brandId)).filter(Boolean),
+    ))
+    const brands = brandIds.length > 0
+      ? await Brand.find({ _id: { $in: brandIds } }).select({ name: 1 }).lean() as any[]
+      : []
+    const brandNameById = new Map<string, string>(brands.map((b) => [String(b._id), b.name]))
+
+    // Limite mensal do user (pro buildContactSchedule respeitar a cota)
+    const user = await User.findById(camp.userId).lean() as any
+    const userPlan = (user?.plan || "free") as keyof typeof PLAN_LIMITS
+    const accountMonthlyLimit = PLAN_LIMITS[userPlan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
+
+    return res.json({
+      campaign: {
+        id:           String(camp._id),
+        userId:       String(camp.userId),
+        name:         camp.name,
+        status:       camp.status,
+        createdAt:    camp.createdAt,
+        launchedAt:   camp.launchedAt || null,
+        accountMonthlyEmailLimit: accountMonthlyLimit,
+        schedule: camp.schedule ? {
+          sendDays:         Array.isArray(camp.schedule.sendDays) ? camp.schedule.sendDays : [1,2,3,4,5],
+          sendHourStart:    Number(camp.schedule.sendHourStart ?? 9),
+          sendHourEnd:      Number(camp.schedule.sendHourEnd   ?? 18),
+          contactsPerWeek:  Number(camp.schedule.contactsPerWeek  ?? 5),
+          loopCooldownDays: Number(camp.schedule.loopCooldownDays ?? 30),
+        } : null,
+        followup: camp.followup ? {
+          enabled:     !!camp.followup.enabled,
+          delayDays:   Number(camp.followup.delayDays || 7),
+          steps:       Array.isArray(camp.followup.templateIds) ? camp.followup.templateIds.filter(Boolean).length : 0,
+        } : null,
+        queue: (camp.queue || []).map((q: any) => ({
+          brandId:   String(q.brandId),
+          brandName: brandNameById.get(String(q.brandId)) || "(unknown)",
+          emails:    Array.isArray(q.emails) ? q.emails : [],
+        })),
+      },
+    })
+  } catch (err) {
+    console.error("[admin/campaigns:get] error:", err)
+    return res.status(500).json({ error: "failed_to_load_campaign" })
   }
 }
