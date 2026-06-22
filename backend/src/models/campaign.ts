@@ -108,6 +108,11 @@ const CampaignSchema = new Schema(
       loopCooldownDays: { type: Number, default: 30, min: 7, max: 365 },
     },
 
+    // Quota da conta que essa campanha pode usar — fração do limite mensal do
+    // plano (0.1 = 10%, 1.0 = 100%). Default 0.8 (mesma constante que estava
+    // antes hardcoded). Lido pelo dispatcher pra capar o budget mensal.
+    campaignQuotaPct: { type: Number, default: 0.8, min: 0.1, max: 1 },
+
     // Stop conditions (opcionais — implementadas pelo scheduler quando ativar)
     stops: {
       onReplyCount: { type: Number, default: null },   // pausa ao atingir N replies

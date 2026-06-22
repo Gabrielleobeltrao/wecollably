@@ -1,6 +1,6 @@
 import { Router } from "express"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
-import { getOverview, listAllUsers, getUserDetail, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, listAiUsageLogs, getAiUsageLogDetail, adminGetCampaignSchedule } from "../controllers/admin.controller.js"
+import { getOverview, listAllUsers, getUserDetail, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, listAiUsageLogs, getAiUsageLogDetail, adminGetCampaignSchedule, adminCampaignAction, adminUpdateCampaignSettings } from "../controllers/admin.controller.js"
 
 const router = Router()
 
@@ -14,5 +14,7 @@ router.get("/admin/emails/:id", requireAuth, requireAdm, getEmailDetail)
 router.get("/admin/ai-logs",    requireAuth, requireAdm, listAiUsageLogs)
 router.get("/admin/ai-logs/:id", requireAuth, requireAdm, getAiUsageLogDetail)
 router.get("/admin/campaigns/:id", requireAuth, requireAdm, adminGetCampaignSchedule)
+router.post("/admin/campaigns/:id/action", requireAuth, requireAdm, adminCampaignAction)
+router.patch("/admin/campaigns/:id",       requireAuth, requireAdm, adminUpdateCampaignSettings)
 
 export default router
