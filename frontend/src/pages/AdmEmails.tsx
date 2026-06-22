@@ -247,6 +247,14 @@ export default function AdmEmails() {
                       <span className="text-sm font-semibold text-[#2f2b54] truncate">{m.subject || "(no subject)"}</span>
                       <StatusBadge status={m.status} />
                       <KindBadge isFollowup={m.isFollowup} followupIndex={m.followupIndex} direction={m.direction} />
+                      {m.campaign && (
+                        <span
+                          title={`Campaign: ${m.campaign.name}`}
+                          className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff] inline-flex items-center gap-1 uppercase tracking-wider"
+                        >
+                          <Megaphone size={10} /> Campaign
+                        </span>
+                      )}
                       {m.openCount > 0 && (
                         <span className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-blue-50 text-blue-600 inline-flex items-center gap-1">
                           <Eye size={10} /> {m.openCount}
