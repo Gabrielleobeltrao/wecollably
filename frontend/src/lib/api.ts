@@ -731,7 +731,9 @@ export type AdminSocialAccount = {
 }
 
 export type AdminAddressEntry = {
-  id: string
+  // Vazio até o backend persistir + devolver — entries novos no editor admin
+  // são criados sem id (gerado server-side no save).
+  id?: string
   label: string
   country: string
   city: string
