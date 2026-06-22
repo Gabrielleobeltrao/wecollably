@@ -1046,20 +1046,73 @@ export type AdminCampaignSchedule = {
   createdAt: string
   launchedAt: string | null
   accountMonthlyEmailLimit: number
+  campaignQuotaPct: number
+  initialTemplateId: string
   schedule: {
     sendDays: number[]
     sendHourStart: number
     sendHourEnd: number
     contactsPerWeek: number
     loopCooldownDays: number
+    startDate: string | null
   } | null
-  followup: { enabled: boolean; delayDays: number; steps: number } | null
-  queue: Array<{ brandId: string; brandName: string; emails: string[] }>
+  followup: { enabled: boolean; delayDays: number; steps: number; templateIds: string[] } | null
+  openedNoreply: { enabled: boolean; delayDays: number; templateId: string } | null
+  queue: Array<{
+    brandId: string
+    brandName: string
+    emails: string[]
+    /** Status por email (replied / sent / pending / bounced). Vazio = pending. */
+    emailStatus: Record<string, string>
+  }>
 }
 export async function getAdminCampaignSchedule(id: string): Promise<{ campaign: AdminCampaignSchedule }> {
   const res = await apiFetch(`${BASE_URL}/admin/campaigns/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load campaign")
   return await res.json() as { campaign: AdminCampaignSchedule }
+}
+
+export type AdminCampaignSettingsPatch = {
+  name?: string
+  campaignQuotaPct?: number  // 0.1..1
+  initialTemplateId?: string
+  schedule?: Partial<{
+    sendDays: number[]
+    sendHourStart: number
+    sendHourEnd: number
+    contactsPerWeek: number
+    loopCooldownDays: number
+    startDate: string  // YYYY-MM-DD
+  }>
+  followup?: Partial<{ enabled: boolean; delayDays: number; templateIds: string[] }>
+  openedNoreply?: Partial<{ enabled: boolean; delayDays: number; templateId: string }>
+  queue?: Array<{ brandId: string; emails: string[] }>
+}
+export async function adminUpdateCampaign(id: string, body: AdminCampaignSettingsPatch): Promise<{ campaign: { id: string; status: string } }> {
+  const res = await apiFetch(`${BASE_URL}/admin/campaigns/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update campaign")
+  return data as { campaign: { id: string; status: string } }
+}
+
+export type AdminCampaignActionKind = "start" | "pause" | "resume" | "complete" | "archive"
+export async function adminCampaignAction(id: string, action: AdminCampaignActionKind): Promise<{ campaign: { id: string; status: string } }> {
+  const res = await apiFetch(`${BASE_URL}/admin/campaigns/${id}/action`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const err: any = new Error(data?.error || "Action failed")
+    err.code = data?.error
+    throw err
+  }
+  return data as { campaign: { id: string; status: string } }
 }
 
 export async function getAdminEmail(id: string): Promise<AdminEmailDetail> {
