@@ -21,7 +21,7 @@ import {
   toPublicUrl, planLabel, aiGenerateTemplate,
   checkUsernameAvailable, getAdminCampaignSchedule,
   type AdminUserRow, type AdminUserDetail, type AdminTemplate, type AdminConversationView,
-  type AdminCampaignSchedule,
+  type AdminCampaignSchedule, type AdminAddressEntry,
   type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
 } from "../lib/api"
 import { buildContactSchedule } from "../lib/contactSchedule"
