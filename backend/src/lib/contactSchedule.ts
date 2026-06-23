@@ -157,9 +157,13 @@ export function buildContactSchedule({
       let followupCount = 0
       const brandsToday = new Set<string>()
 
+      // Anti-spam: 1 email por brand POR DIA. Se a única opção disponível é
+      // pra uma brand já tocada hoje, NÃO manda — adia pro próximo dia. Antes
+      // tinha fallback `pickIdx = 0` que disparava na mesma brand mesmo assim,
+      // fazendo cluster de N emails pra um único receiver (Mimecast/Gmail veem
+      // como spam e bouncam todos com 554 security policies).
       function tryFireFollowup(): boolean {
-        let idx = pending.findIndex((f) => f.dueAfter <= cursor && !brandsToday.has(f.contact.brandId))
-        if (idx === -1) idx = pending.findIndex((f) => f.dueAfter <= cursor)
+        const idx = pending.findIndex((f) => f.dueAfter <= cursor && !brandsToday.has(f.contact.brandId))
         if (idx === -1) return false
         const p = pending.splice(idx, 1)[0]
         assignOnDay(p.contact, "followup", p.cycle, p.step)
@@ -168,8 +172,7 @@ export function buildContactSchedule({
         return true
       }
       function tryFireInitial(): boolean {
-        let reIdx = pendingRe.findIndex((r) => r.dueAfter <= cursor && !brandsToday.has(r.contact.brandId))
-        if (reIdx === -1) reIdx = pendingRe.findIndex((r) => r.dueAfter <= cursor)
+        const reIdx = pendingRe.findIndex((r) => r.dueAfter <= cursor && !brandsToday.has(r.contact.brandId))
         if (reIdx !== -1) {
           const re = pendingRe.splice(reIdx, 1)[0]
           assignOnDay(re.contact, "re-initial", re.cycle)
@@ -179,8 +182,8 @@ export function buildContactSchedule({
           return true
         }
         if (initialsLeftQueue.length > 0) {
-          let pickIdx = initialsLeftQueue.findIndex((c) => !brandsToday.has(c.brandId))
-          if (pickIdx === -1) pickIdx = 0
+          const pickIdx = initialsLeftQueue.findIndex((c) => !brandsToday.has(c.brandId))
+          if (pickIdx === -1) return false
           const contact = initialsLeftQueue.splice(pickIdx, 1)[0]
           assignOnDay(contact, "initial", 1)
           brandsToday.add(contact.brandId)
