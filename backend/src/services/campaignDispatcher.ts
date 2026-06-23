@@ -12,7 +12,7 @@ import { Campaign } from "../models/campaign.js"
 import { User, PLAN_LIMITS } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
-import { buildContactSchedule, type ContactInput } from "../lib/contactSchedule.js"
+import { buildContactSchedule, type ContactInput, type ContactAssignment } from "../lib/contactSchedule.js"
 import { dateKey } from "../lib/campaignSchedule.js"
 import {
   fillPlaceholders,
@@ -205,10 +205,17 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   })
 
   // ===== Pega as assignments de HOJE que já passaram do horário =====
+  // Defensive: mesmo que o buildContactSchedule já enforce 1 por brand/dia,
+  // dedupamos por brandId aqui pra garantir que um tick NUNCA dispare 2+
+  // emails pra mesma brand (anti-cluster pra gateway tipo Mimecast).
   const todayKey = dateKey(today)
-  const todayAssignments = (schedule.byDay.get(todayKey) || [])
-    .filter((a) => a.kind === "initial" || a.kind === "re-initial")  // followup/re-initial gerenciados separadamente
-    .filter((a) => a.datetime <= now)
+  const dedupByBrand = new Map<string, ContactAssignment>()
+  for (const a of (schedule.byDay.get(todayKey) || [])) {
+    if (a.kind !== "initial" && a.kind !== "re-initial") continue
+    if (a.datetime > now) continue
+    if (!dedupByBrand.has(a.brandId)) dedupByBrand.set(a.brandId, a)
+  }
+  const todayAssignments = Array.from(dedupByBrand.values())
   if (todayAssignments.length === 0) return result
 
   // ===== Resolve templates =====

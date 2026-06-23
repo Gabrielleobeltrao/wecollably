@@ -183,12 +183,12 @@ export function buildContactSchedule({
       // Anti-collision: brands já usadas hoje (preferência por novas)
       const brandsToday = new Set<string>()
 
-      // Helper: tenta puxar um followup vencido — preferindo brand não usada
+      // Anti-spam: 1 email por brand POR DIA. Se a única opção é uma brand já
+      // tocada hoje, NÃO manda — adia pro próximo dia. Antes tinha fallback
+      // que disparava na mesma brand mesmo assim, fazendo cluster de N emails
+      // pra um único receiver (gateways como Mimecast bouncam tudo com 554).
       function tryFireFollowup(): boolean {
-        // Preferência: brand não usada hoje + vencido
-        let idx = pending.findIndex((f) => f.dueAfter <= cursor && !brandsToday.has(f.contact.brandId))
-        // Fallback: qualquer vencido (vai duplicar brand)
-        if (idx === -1) idx = pending.findIndex((f) => f.dueAfter <= cursor)
+        const idx = pending.findIndex((f) => f.dueAfter <= cursor && !brandsToday.has(f.contact.brandId))
         if (idx === -1) return false
         const p = pending.splice(idx, 1)[0]
         assignOnDay(p.contact, "followup", p.cycle, p.step)
@@ -197,9 +197,8 @@ export function buildContactSchedule({
         return true
       }
       function tryFireInitial(): boolean {
-        // 1. Re-initials vencidos (mesma preferência brand-not-yet-today)
-        let reIdx = pendingRe.findIndex((r) => r.dueAfter <= cursor && !brandsToday.has(r.contact.brandId))
-        if (reIdx === -1) reIdx = pendingRe.findIndex((r) => r.dueAfter <= cursor)
+        // 1. Re-initials vencidos — só brand não tocada hoje
+        const reIdx = pendingRe.findIndex((r) => r.dueAfter <= cursor && !brandsToday.has(r.contact.brandId))
         if (reIdx !== -1) {
           const re = pendingRe.splice(reIdx, 1)[0]
           assignOnDay(re.contact, "re-initial", re.cycle)
@@ -208,10 +207,10 @@ export function buildContactSchedule({
           initialCount++
           return true
         }
-        // 2. First-cycle initials — preferência brand-not-yet-today na queue
+        // 2. First-cycle initials — só brand não tocada hoje
         if (initialsLeftQueue.length > 0) {
-          let pickIdx = initialsLeftQueue.findIndex((c) => !brandsToday.has(c.brandId))
-          if (pickIdx === -1) pickIdx = 0  // fallback
+          const pickIdx = initialsLeftQueue.findIndex((c) => !brandsToday.has(c.brandId))
+          if (pickIdx === -1) return false
           const contact = initialsLeftQueue.splice(pickIdx, 1)[0]
           assignOnDay(contact, "initial", 1)
           brandsToday.add(contact.brandId)
