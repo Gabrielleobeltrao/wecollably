@@ -2122,3 +2122,40 @@ export async function adminGetCampaignSchedule(req: Request, res: Response) {
     return res.status(500).json({ error: "failed_to_load_campaign" })
   }
 }
+
+/**
+ * POST /admin/brands/:id/emails/unbounce — limpa bouncedAt + bounceReason
+ * de um email específico de uma brand. Permite ao admin reabilitar um
+ * endereço marcado erroneamente como bounced (provider falso positivo,
+ * mailbox temporariamente cheia, etc.) sem ter que recriar o email.
+ * Body: { email: string }
+ */
+export async function adminClearBrandEmailBounce(req: Request, res: Response) {
+  try {
+    const id = req.params.id
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ error: "invalid_brand_id" })
+    }
+    const email = String(req.body?.email || "").trim().toLowerCase()
+    if (!email) return res.status(400).json({ error: "missing_email" })
+
+    // arrayFilters case-insensitive: gravamos lowercased mas histórico pode
+    // ter capitalização variada. Match por regex i ancorada.
+    const result = await Brand.updateOne(
+      { _id: new mongoose.Types.ObjectId(id) },
+      {
+        $set: {
+          "emailList.$[em].bouncedAt":    null,
+          "emailList.$[em].bounceReason": null,
+        },
+      },
+      { arrayFilters: [{ "em.email": new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") }] },
+    )
+
+    if (result.matchedCount === 0) return res.status(404).json({ error: "brand_not_found" })
+    return res.json({ ok: true, modified: result.modifiedCount })
+  } catch (err) {
+    console.error("[admin/brands:unbounce] error:", err)
+    return res.status(500).json({ error: "failed_to_clear_bounce" })
+  }
+}

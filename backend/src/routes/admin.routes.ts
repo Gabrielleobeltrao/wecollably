@@ -1,6 +1,6 @@
 import { Router } from "express"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
-import { getOverview, listAllUsers, getUserDetail, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, listAiUsageLogs, getAiUsageLogDetail, adminGetCampaignSchedule, adminCampaignAction, adminUpdateCampaignSettings } from "../controllers/admin.controller.js"
+import { getOverview, listAllUsers, getUserDetail, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, listAiUsageLogs, getAiUsageLogDetail, adminGetCampaignSchedule, adminCampaignAction, adminUpdateCampaignSettings, adminClearBrandEmailBounce } from "../controllers/admin.controller.js"
 
 const router = Router()
 
@@ -16,5 +16,6 @@ router.get("/admin/ai-logs/:id", requireAuth, requireAdm, getAiUsageLogDetail)
 router.get("/admin/campaigns/:id", requireAuth, requireAdm, adminGetCampaignSchedule)
 router.post("/admin/campaigns/:id/action", requireAuth, requireAdm, adminCampaignAction)
 router.patch("/admin/campaigns/:id",       requireAuth, requireAdm, adminUpdateCampaignSettings)
+router.post("/admin/brands/:id/emails/unbounce", requireAuth, requireAdm, adminClearBrandEmailBounce)
 
 export default router
