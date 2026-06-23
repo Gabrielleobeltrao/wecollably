@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, CheckCircle2, AlertTriangle, HelpCircle, Loader2 } from "lucide-react"
+import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, CheckCircle2, AlertTriangle, HelpCircle, Loader2, RotateCcw } from "lucide-react"
 import EmailVerifiedBadge from "../components/EmailVerifiedBadge"
 import InputText from "../components/InputText"
 import BrandsSearch from "../components/Search"
@@ -19,6 +19,7 @@ import {
   uploadBrandImage,
   refreshBrandAiContext,
   previewBrandAiContext,
+  adminClearBrandEmailBounce,
   toPublicUrl,
 } from "../lib/api"
 
@@ -232,6 +233,33 @@ export default function AdmBrands() {
       list[i] = { ...list[i], [key]: value }
       return { ...prev, emailList: list }
     })
+  }
+
+  // Map de índice da row → "unbouncing" pra mostrar loader só naquela linha
+  const [unbouncing, setUnbouncing] = useState<number | null>(null)
+  async function handleUnbounce(i: number) {
+    if (!selectedBrand?._id) {
+      setToast({ type: "info", message: "Save the brand first." })
+      return
+    }
+    const row: any = selectedBrand.emailList[i]
+    if (!row?.email) return
+    setUnbouncing(i)
+    try {
+      await adminClearBrandEmailBounce(selectedBrand._id, row.email)
+      // Zera local pra UI virar branca/verde imediatamente sem refetch
+      setSelectedBrand(prev => {
+        if (!prev) return prev
+        const list = [...prev.emailList]
+        list[i] = { ...list[i], bouncedAt: null, bounceReason: null } as any
+        return { ...prev, emailList: list }
+      })
+      setToast({ type: "success", message: "Email marked as active." })
+    } catch (e: any) {
+      setToast({ type: "error", message: e?.message || "Failed to clear bounce." })
+    } finally {
+      setUnbouncing(null)
+    }
   }
 
   // Upload da imagem
@@ -867,6 +895,18 @@ export default function AdmBrands() {
                           />
                           <span className="text-xs font-bold text-[#2f2b54]">PRO</span>
                         </label>
+                        {isBounced && (
+                          <button
+                            type="button"
+                            onClick={() => handleUnbounce(i)}
+                            disabled={unbouncing === i || !selectedBrand._id}
+                            title={selectedBrand._id ? "Clear bounce — reactivate this email" : "Save brand first"}
+                            className="inline-flex items-center gap-1.5 h-9 px-3 shrink-0 rounded-full bg-white border border-[#e6e8ec] text-[#2f2b54] text-xs font-bold hover:bg-[#f0f2f6] disabled:opacity-50 disabled:cursor-not-allowed transition self-end sm:self-center"
+                          >
+                            {unbouncing === i ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}
+                            {unbouncing === i ? "Clearing…" : "Mark as active"}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => removeEmailRow(i)}

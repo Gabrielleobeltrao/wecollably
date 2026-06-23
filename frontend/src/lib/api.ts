@@ -1115,6 +1115,19 @@ export async function adminCampaignAction(id: string, action: AdminCampaignActio
   return data as { campaign: { id: string; status: string } }
 }
 
+// Reabilita um email marcado como bounced — admin clica "Mark as active" na
+// row vermelha do email list e o endpoint zera bouncedAt + bounceReason.
+export async function adminClearBrandEmailBounce(brandId: string, email: string): Promise<{ ok: true; modified: number }> {
+  const res = await apiFetch(`${BASE_URL}/admin/brands/${brandId}/emails/unbounce`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to clear bounce")
+  return data as { ok: true; modified: number }
+}
+
 export async function getAdminEmail(id: string): Promise<AdminEmailDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/emails/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load email")
