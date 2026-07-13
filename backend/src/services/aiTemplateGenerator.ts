@@ -233,6 +233,8 @@ export async function generateTemplate({
     lines.push("")
     lines.push("Brand insight (factual research — cite naturally when relevant, never invent):")
     lines.push(brandContext.trim())
+    lines.push("")
+    lines.push(`Today's date is ${new Date().toISOString().slice(0, 10)}. Only call something in the brand insight "new", "recent", or "just launched" if the insight text itself states a date within the last 6 months of today. If it gives an older date, or no date at all, treat it as an established fact about the brand (e.g. "your X line") — never frame it as recent news.`)
   }
 
   // Prompt opcional: quando o user só selecionou goal + brand, a IA já tem o

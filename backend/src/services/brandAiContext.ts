@@ -28,9 +28,14 @@ const TTL_MS = TTL_DAYS * 24 * 60 * 60 * 1000
 
 const SYSTEM_PROMPT = `You research consumer brands for content creators who are about to pitch them via email. Write a TIGHT briefing — strictly 100–150 words, two short paragraphs max — covering only the essentials a creator needs:
 - Brand positioning, voice, and core niche
-- One or two main product lines
-- One recent launch/campaign worth mentioning (last 6–12 months), only if notable
+- One or two main product lines (evergreen — no date needed, these are just "what they sell")
 - Type of creator content they typically partner with
+
+RECENCY RULE — this is the part that has been going wrong, follow it exactly:
+- You will be told today's date. Only mention a launch, campaign, collab, or news item if it happened within the last 6 months of that date.
+- Anything older than 6 months is NOT "recent" — it's just an existing product. Either fold it into the evergreen product-line description (no time framing at all) or leave it out entirely. Never say "recently launched", "just dropped", "new collection" etc. about something older than 6 months.
+- If you DO mention a time-bound item, you MUST state the actual month and year in the text itself (e.g. "In March 2026, they launched..."). Never use relative phrasing like "recently" or "last year" with no date attached — downstream readers cannot verify recency from vague words alone, only from an explicit date.
+- If you find no launch/campaign within the last 6 months, simply omit that part of the briefing. Do not stretch older news to fill the space.
 
 Skip exhaustive history, founder bios, mission-statement fluff, and anything a generic search would already surface.
 
@@ -111,7 +116,11 @@ export async function fetchBrandSummary(
   }
 
   const tagsLine = args.tags?.length ? ` (categories: ${args.tags.join(", ")})` : ""
-  const userPrompt = `Research the brand "${name}"${tagsLine} and write the briefing following the system prompt rules. Output strictly in English.`
+  // Ancora a LLM na data real — sem isso ela não tem como julgar se um launch
+  // é "recente" (o próprio corte de conhecimento do modelo não é confiável
+  // pra isso, e sem data explícita ela puxa qualquer notícia encontrada).
+  const todayStr = new Date().toISOString().slice(0, 10)
+  const userPrompt = `Today's date is ${todayStr}. Research the brand "${name}"${tagsLine} and write the briefing following the system prompt rules — apply the 6-month recency window relative to today's date above. Output strictly in English.`
 
   try {
     const resp = await fetch(OPENAI_RESPONSES_URL, {
