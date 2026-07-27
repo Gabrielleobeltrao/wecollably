@@ -2,8 +2,10 @@
 FROM node:20-alpine AS build
 WORKDIR /app
 
+# --include=dev: o Coolify injeta NODE_ENV=production como build arg, o que
+# faria o npm pular as devDependencies (e o tsc não existiria pro build)
 COPY package*.json ./
-RUN npm ci
+RUN npm ci --include=dev
 
 COPY tsconfig.json ./
 COPY src ./src
