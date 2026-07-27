@@ -1,0 +1,7 @@
+node_modules
+dist
+.env
+.env.*
+*.mjs
+scripts/local
+npm-debug.log*
