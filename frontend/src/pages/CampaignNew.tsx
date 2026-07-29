@@ -3,15 +3,22 @@ import { useNavigate, Link } from "react-router-dom"
 import {
   Megaphone, Mail, FileText, Repeat, Calendar, Sparkles, Settings, Play, Trash2,
   Search as SearchIcon, X, Check, AlertCircle, Filter as FilterIcon,
-  Building2, Info, Shield, Clock, ChevronDown, CornerDownRight, Flame,
+  Building2, Info, Shield, Clock, ChevronDown, CornerDownRight, Flame, Globe,
 } from "lucide-react"
 import Toast from "../components/Toast"
+import ConfirmDialog from "../components/ConfirmDialog"
+import AiSelect from "../components/AiSelect"
+import {
+  AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
+  AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
+} from "../lib/aiGeneratorOptions"
 import {
   listBrands, listBrandTags, createCampaign, launchCampaign, toPublicUrl, getBrand,
-  listCampaigns, deleteCampaign, getCampaign, updateCampaign,
+  listCampaigns, deleteCampaign, getCampaign, updateCampaign, fetchCurrentUser,
   type Brand, type BrandEmail, type BrandTagCount,
   type CampaignFollowupConfig, type CampaignTemplateRule,
-  type CampaignSummary,
+  type CampaignSummary, type CampaignAiConfig,
+  type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
 } from "../lib/api"
 import Portal from "../components/Portal"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
@@ -46,6 +53,20 @@ const HARD_DAILY_CAP = 15
 // Cap absoluto do campo "emails por semana" — proteção mesmo com janelas
 // e dias maximizados.
 const ABSOLUTE_WEEKLY_CAP = 100
+
+// Resumo dos dias de envio pro rótulo recolhido do Schedule.
+// [1,2,3,4,5] → "Mon–Fri" · [1,3,5] → "Mon, Wed, Fri"
+const DAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+function formatSendDaysShort(days: number[]): string {
+  const sorted = [...(days || [])].sort((a, b) => a - b)
+  if (sorted.length === 0) return "No days"
+  if (sorted.length === 7) return "Every day"
+  const isRun = sorted.every((d, i) => i === 0 || d === sorted[i - 1] + 1)
+  if (isRun && sorted.length > 2) {
+    return `${DAY_ABBR[sorted[0]]}–${DAY_ABBR[sorted[sorted.length - 1]]}`
+  }
+  return sorted.map((d) => DAY_ABBR[d]).join(", ")
+}
 
 function todayISO(): string {
   return new Date().toISOString().slice(0, 10)
@@ -98,7 +119,10 @@ export default function CampaignNew() {
   const openedNoreplyTemplates = useMemo(() => allTemplates.filter((t) => t.type === "opened_noreply"), [allTemplates])
 
   // ===== Form state =====
-  const [name, setName] = useState("Campaign")
+  // Nome não é mais editável (uma campanha por conta). Fica no state só pra
+  // preservar o nome de campanhas já existentes ao salvar edições — criações
+  // novas mandam vazio e o backend gera um por data.
+  const [name, setName] = useState("")
   // Quota desta campanha sobre o limite mensal da conta (em %). Max 80% —
   // sempre reservamos pelo menos 20% pra outras campanhas + envios manuais.
   // Valor em decimal (0.0 a 0.8).
@@ -169,6 +193,12 @@ export default function CampaignNew() {
   // Quando off, regras ficam em state mas não vão pro backend (reativar restaura).
   const [templateRules, setTemplateRules] = useState<CampaignTemplateRule[]>([])
   const [monthRulesEnabled, setMonthRulesEnabled] = useState(false)
+  // Geração por IA — modo PADRÃO em campanhas novas. Escreve o inicial e os
+  // follow-ups. O template escolhido continua obrigatório: é o fallback se o
+  // usuário trocar pro modo template.
+  // (O default do model no backend segue false — campanhas antigas, sem o
+  // campo, não podem virar IA sozinhas e começar a gastar créditos.)
+  const [aiGeneration, setAiGeneration] = useState<CampaignAiConfig>({ enabled: true, prompt: "" })
 
   // Loop / re-attempt config — SEMPRE ATIVO. Quando a brand não responde
   // após initial + follow-ups, espera o cooldown e dispara um novo ciclo.
@@ -181,6 +211,10 @@ export default function CampaignNew() {
 
   // Schedule
   const [contactsPerWeek, setContactsPerWeek] = useState<number>(5)
+  // Enquanto o usuário não mexer no campo (que agora vive no Advanced), o
+  // ritmo acompanha o máximo permitido pelos dias × janela. Assim quem não
+  // abre o Advanced roda no teto, e quem ajusta tem a escolha respeitada.
+  const [weeklyTouched, setWeeklyTouched] = useState(false)
   const [startDate, setStartDate] = useState<string>(todayISO())
   const [sendDays, setSendDays] = useState<number[]>([1, 2, 3, 4, 5])
   // Janela de envio (horário do dia) — anti-spam: nada de 3am
@@ -196,6 +230,7 @@ export default function CampaignNew() {
   const [existingCampaign, setExistingCampaign] = useState<CampaignSummary | null>(null)
   const [editLoading, setEditLoading] = useState(false)
   const [deletingExisting, setDeletingExisting] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const isEditMode = !!existingCampaign
 
   useEffect(() => {
@@ -258,7 +293,20 @@ export default function CampaignNew() {
           const rules = Array.isArray(c.templateRules) ? c.templateRules : []
           setTemplateRules(rules)
           setMonthRulesEnabled(rules.length > 0)
+          setAiGeneration({
+            enabled:  !!c.aiGeneration?.enabled,
+            prompt:   c.aiGeneration?.prompt   || "",
+            tone:     c.aiGeneration?.tone     || "",
+            length:   c.aiGeneration?.length   || "",
+            goal:     c.aiGeneration?.goal     || "",
+            language: c.aiGeneration?.language || "",
+            format:   c.aiGeneration?.format   || "",
+            emoji:    c.aiGeneration?.emoji    || "",
+          })
+          // Campanha existente já tem um ritmo escolhido — respeita em vez de
+          // reescrever pro teto.
           setContactsPerWeek(c.schedule?.contactsPerWeek ?? 5)
+          setWeeklyTouched(true)
           setStartDate(
             c.schedule?.startDate
               ? new Date(c.schedule.startDate).toISOString().slice(0, 10)
@@ -297,6 +345,7 @@ export default function CampaignNew() {
         followup: fu,
         openedNoreply: onr,
         templateRules: monthRulesEnabled ? templateRules.filter((r) => r.templateId) : [],
+        aiGeneration,
         schedule: { contactsPerWeek, startDate, sendDays, sendHourStart, sendHourEnd, loopCooldownDays },
       })
       setToast({ type: "success", message: "Changes saved" })
@@ -310,7 +359,8 @@ export default function CampaignNew() {
 
   async function handleDeleteExisting() {
     if (!existingCampaign) return
-    if (!confirm(`Delete current campaign "${existingCampaign.name}"? Drafts are removed; active/paused are archived.`)) return
+    // Confirmação passa pelo ConfirmDialog (disparo real vem do onConfirm)
+    if (!confirmDelete) { setConfirmDelete(true); return }
     setDeletingExisting(true)
     try {
       await deleteCampaign(existingCampaign._id)
@@ -469,11 +519,13 @@ export default function CampaignNew() {
   const sendDaysCount = Math.max(1, sendDays.length)
   const maxPerWeek = Math.min(ABSOLUTE_WEEKLY_CAP, sendDaysCount * maxPerDay)
 
-  // Auto-clamp: quando user reduz dias ou aperta a janela horária, o weekly
-  // pode ficar acima do novo teto — corta automaticamente.
+  // Sem ajuste manual, o ritmo fica colado no teto (default = max). Depois que
+  // o user edita, só clampa pra baixo quando o teto encolhe (menos dias ou
+  // janela mais apertada), pra nunca deixar um valor inválido salvo.
   useEffect(() => {
-    if (contactsPerWeek > maxPerWeek) setContactsPerWeek(maxPerWeek)
-  }, [maxPerWeek]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!weeklyTouched) setContactsPerWeek(maxPerWeek)
+    else if (contactsPerWeek > maxPerWeek) setContactsPerWeek(maxPerWeek)
+  }, [maxPerWeek, weeklyTouched]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Volume da campanha (input do engine):
   //  - totalBrands = quantas brands na lista (UI counter)
@@ -513,6 +565,25 @@ export default function CampaignNew() {
         ? u.emailsPerMonthLimit
         : null
     } catch { return null }
+  }, [])
+
+  // Créditos de IA — usados pra dizer quantos e-mails a geração automática
+  // ainda cobre. Cache do localStorage primeiro (UX imediata), confirmado
+  // pelo /user/me logo em seguida.
+  const [aiCreditsLeft, setAiCreditsLeft] = useState<number | null>(() => {
+    try {
+      const u = JSON.parse(localStorage.getItem("user") || "null") || {}
+      const r = u?.aiCredits?.remaining
+      return typeof r === "number" ? r : null
+    } catch { return null }
+  })
+  useEffect(() => {
+    fetchCurrentUser()
+      .then((u) => {
+        const r = u?.aiCredits?.remaining
+        if (typeof r === "number") setAiCreditsLeft(r)
+      })
+      .catch(() => { /* mantém o cache */ })
   }, [])
   const campaignMonthlyEmailBudget = accountMonthlyEmailLimit !== null
     ? Math.floor(accountMonthlyEmailLimit * campaignQuotaPct)
@@ -578,10 +649,14 @@ export default function CampaignNew() {
   const derivedDailyCap = Math.min(maxPerDay, Math.max(1, Math.ceil(contactsPerWeek / sendDaysCount)))
   // Validation
   const errors: string[] = []
-  if (!name.trim()) errors.push("Give your campaign a name")
-  if (!initialTemplateId) errors.push("Pick an initial template")
+  // Template só é exigido no modo template — com IA não existe template.
+  if (!aiGeneration.enabled && !initialTemplateId) errors.push("Pick an initial template")
+  // Mesma regra do popup: sem um goal escolhido, a IA precisa de briefing.
+  if (aiGeneration.enabled && !aiGeneration.goal && aiGeneration.prompt.trim().length < 5) {
+    errors.push("Describe your pitch, or pick a Goal for the AI")
+  }
   if (totalBrands === 0) errors.push("Select at least one brand")
-  if (followup.enabled && followup.templateIds.filter(Boolean).length === 0) {
+  if (!aiGeneration.enabled && followup.enabled && followup.templateIds.filter(Boolean).length === 0) {
     errors.push("Add at least one follow-up template (or turn off follow-ups)")
   }
   // Bloqueia save quando passou do cap sustentável — força user a ajustar
@@ -615,6 +690,7 @@ export default function CampaignNew() {
         followup: fu,
         openedNoreply: onr,
         templateRules: monthRulesEnabled ? templateRules.filter((r) => r.templateId) : [],
+        aiGeneration,
         schedule: { contactsPerWeek, startDate, sendDays, sendHourStart, sendHourEnd, loopCooldownDays },
       })
       // Quando NÃO é draft, já ativa direto (draft → active) pra evitar passo
@@ -656,54 +732,73 @@ export default function CampaignNew() {
       <div className="mt-1 lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-6">
         <div className="min-w-0">
 
-      {/* ============== 1. BASICS (nome + quota da conta) ============== */}
+      {/* Sem campo de nome: só existe uma campanha por conta, então nomeá-la
+          não ajuda a distinguir nada. O backend gera um nome por data, que só
+          aparece quando a campanha vira histórico. */}
+
+      {/* ============== 1. BRANDS — quem receber ==============
+          Vem primeiro pra bater com a ordem prometida no empty state
+          ("Pick brands → Write templates → Set a pace → Launch"). */}
       <Section
         n={1}
-        icon={<FileText size={14} />}
-        title="Basics"
-        subtitle="Name + monthly budget share."
+        icon={<Building2 size={14} />}
+        title="Brands"
+        subtitle="Who you want to reach."
       >
-        <Field label="Campaign name">
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value.slice(0, 120))}
-            placeholder="e.g. Spring beauty drops"
-            className="w-full h-10 px-4 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10"
-          />
-        </Field>
+        {/* Capacity hint — derivado das settings de schedule + loop. Mostra
+            o teto sustentável e avisa se passou. */}
+        {maxSustainableEmails !== null && (
+          <div className={`mb-3 rounded-xl border p-3 flex items-start gap-2.5 text-xs ${
+            overCapacity
+              ? "border-amber-300 bg-amber-50"
+              : "border-[#e9e3ff] bg-[#faf7ff]"
+          }`}>
+            <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+              overCapacity ? "bg-amber-100 text-amber-700" : "bg-[#f0eaff] text-[#5e51a8]"
+            }`}>
+              <Sparkles size={14} />
+            </div>
+            <div className="flex-1">
+              <div className="font-bold text-[#2f2b54]">
+                {overCapacity ? (
+                  <><span className="text-amber-700">{totalInitials}</span> picked · cap <span className="text-amber-700">{maxSustainableEmails}</span></>
+                ) : (
+                  <>Cap: <span className="text-[#5e51a8]">~{maxSustainableEmails}</span> contacts on rotation</>
+                )}
+              </div>
+              {overCapacity && (
+                <div className="text-[#64748b] mt-0.5">
+                  Excess queues past 24mo — {
+                    capLimitedBy === "account"
+                      ? "upgrade your plan or pick fewer."
+                      : "raise the cap in Schedule, cut the cooldown, or pick fewer."
+                  }
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
-        <div className="mt-5">
-          <QuotaSlider
-            valuePct={Math.round(campaignQuotaPct * 100)}
-            maxPct={Math.round(CAMPAIGN_QUOTA_MAX * 100)}
-            onChange={(p) => setCampaignQuotaPct(p / 100)}
-            accountLimit={accountMonthlyEmailLimit}
-            campaignBudget={campaignMonthlyEmailBudget}
-          />
-        </div>
-      </Section>
-
-      {/* ============== 2. TEMPLATES (initial + conditional rules por mês) ============== */}
-      <Section
-        n={2}
-        icon={<FileText size={14} />}
-        title="Templates"
-        subtitle="Default email + optional month overrides."
-      >
-        <TemplatesSection
-          initialTemplates={initialTemplates}
-          initialTemplateId={initialTemplateId}
-          onInitialTemplateChange={setInitialTemplateId}
-          templateRules={templateRules}
-          onTemplateRulesChange={setTemplateRules}
-          monthRulesEnabled={monthRulesEnabled}
-          onMonthRulesEnabledChange={setMonthRulesEnabled}
+        <BrandsSummary
+          brands={brands}
+          brandEmailSelections={brandEmailSelections}
+          pickedBrandsCache={pickedBrandsCache}
+          onOpenPicker={() => setBrandModalOpen(true)}
+          loading={brandsLoading}
+          brandsTotal={brandsTotal}
         />
       </Section>
 
-      {/* ============== FOLLOW-UPS (sem header numerado — só o block) ============== */}
-      <section className="mt-6 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
+      {/* ============== 2. FOLLOW-UPS — o que acontece depois ==============
+          Os três blocos (follow-up regular, opened·no-reply e loop) respondem
+          à MESMA pergunta: "e se a brand não responder?". Antes eram três
+          cards soltos sem numeração; agora são um passo só. */}
+      <Section
+        n={2}
+        icon={<Repeat size={14} />}
+        title="Follow-ups"
+        subtitle="What happens when a brand doesn't reply."
+      >
         <CampaignFollowupBlock
           enabled={followup.enabled}
           onEnabledChange={(v) => setFollowup((f) => ({ ...f, enabled: v }))}
@@ -715,11 +810,13 @@ export default function CampaignNew() {
           maxCount={FU_MAX_COUNT}
           minDelay={FU_MIN_DELAY}
           maxDelay={FU_MAX_DELAY}
+          aiMode={aiGeneration.enabled}
+          steps={followup.steps ?? followup.templateIds.filter(Boolean).length}
+          onStepsChange={(n) => setFollowup((f) => ({ ...f, steps: n }))}
         />
-      </section>
 
-      {/* ============== OPENED · NO REPLY (conditional follow-up) ============== */}
-      <section className="mt-6 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
+        <div className="my-5 border-t border-dashed border-[#e6e8ec]" />
+
         <OpenedNoreplyBlock
           enabled={openedNoreply.enabled}
           onEnabledChange={(v) => setOpenedNoreply((p) => ({ ...p, enabled: v }))}
@@ -728,88 +825,61 @@ export default function CampaignNew() {
           delayDays={openedNoreply.delayDays}
           onDelayChange={(d) => setOpenedNoreply((p) => ({ ...p, delayDays: d }))}
           templates={openedNoreplyTemplates}
+          aiMode={aiGeneration.enabled}
         />
-      </section>
 
-      {/* ============== LOOP / RE-ATTEMPT CYCLE (sempre on) ============== */}
-      <section className="mt-6 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
-        <LoopSequenceBlock
-          cooldownDays={loopCooldownDays}
-          onCooldownChange={setLoopCooldownDays}
-          minCooldown={LOOP_MIN_COOLDOWN}
-          maxCooldown={LOOP_MAX_COOLDOWN}
-          followupSteps={followupSteps}
-        />
-      </section>
+        {/* Loop está sempre ligado e o default (30d) serve pra quase todo mundo
+            — é ajuste fino, não decisão de setup. Fica recolhido, com o valor
+            atual visível no rótulo. */}
+        <Advanced
+          label="Loop sequence if no reply"
+          hint={`${loopCooldownDays}d cooldown`}
+        >
+          <LoopSequenceBlock
+            cooldownDays={loopCooldownDays}
+            onCooldownChange={setLoopCooldownDays}
+            minCooldown={LOOP_MIN_COOLDOWN}
+            maxCooldown={LOOP_MAX_COOLDOWN}
+            followupSteps={followupSteps}
+            showHeader={false}
+          />
+        </Advanced>
+      </Section>
 
-      {/* ============== 3. SCHEDULE ============== */}
+      {/* ============== 3. TEMPLATES — o que enviar ============== */}
       <Section
         n={3}
-        icon={<Calendar size={14} />}
-        title="Schedule"
-        subtitle="Pace + sending window."
+        icon={<FileText size={14} />}
+        title="Templates"
+        subtitle="How your emails get written."
       >
-        {/* CRITICAL NOTE — explica como o teto semanal é derivado de dias × janela */}
-        <div className="rounded-xl border-2 border-amber-300 bg-gradient-to-br from-amber-50 to-orange-50 p-3.5 mb-5 flex items-start gap-3">
-          <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <Info size={14} />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-[#2f2b54]">
-              Weekly total = initials + follow-ups
-            </p>
-            <p className="text-[11px] text-[#64748b] mt-0.5">
-              Hard cap: <strong>1 every 30 min</strong> · <strong>{HARD_DAILY_CAP}/day</strong>.
-            </p>
-            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white/70 border border-amber-200 px-3 py-1 text-[11px] text-[#2f2b54]">
-              <span className="tabular-nums">{sendDays.length}d</span>
-              <span className="text-amber-700">×</span>
-              <span className="tabular-nums">{maxPerDay}/day</span>
-              <span className="text-amber-700">=</span>
-              <strong className="text-[#5e51a8] tabular-nums">{maxPerWeek}/wk max</strong>
-            </div>
-          </div>
-        </div>
+        <TemplatesSection
+          initialTemplates={initialTemplates}
+          initialTemplateId={initialTemplateId}
+          onInitialTemplateChange={setInitialTemplateId}
+          templateRules={templateRules}
+          onTemplateRulesChange={setTemplateRules}
+          monthRulesEnabled={monthRulesEnabled}
+          onMonthRulesEnabledChange={setMonthRulesEnabled}
+          aiGeneration={aiGeneration}
+          onAiGenerationChange={setAiGeneration}
+          aiCreditsLeft={aiCreditsLeft}
+          contactsPerMonth={Math.round(contactsPerWeek * 30 / 7)}
+        />
+      </Section>
 
-        <Field label={`Emails per week (max ${maxPerWeek} with current settings)`}>
-          <div className="flex items-center gap-3">
-            <input
-              type="number"
-              min={1}
-              max={maxPerWeek}
-              value={contactsPerWeek}
-              onChange={(e) => setContactsPerWeek(Math.max(1, Math.min(maxPerWeek, Number(e.target.value) || 1)))}
-              className="flex-1 h-11 px-4 rounded-full border-2 border-[#e6e8ec] bg-white text-base font-bold text-[#2f2b54] focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#5e51a8]/10 no-spinner"
-            />
-            <button
-              type="button"
-              onClick={() => setContactsPerWeek(maxPerWeek)}
-              disabled={contactsPerWeek === maxPerWeek}
-              className="h-11 px-4 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff] disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-              title="Fill to the cap allowed by your send days and hours"
-            >
-              Use max
-            </button>
-          </div>
-        </Field>
-
-        {/* Linha de derivação — mostra per-day baseado em maxPerDay (não 15 fixo).
-            Quando o user atinge o cap, anuncia explicitamente. */}
-        <div className="mt-2 flex items-center gap-2 text-[11px] text-[#64748b] flex-wrap">
-          <span>
-            Max <strong className="text-[#5e51a8] tabular-nums">{derivedDailyCap}</strong>/day
-            {contactsPerWeek < sendDaysCount && (
-              <> — most days will have 0</>
-            )}
-          </span>
-          {contactsPerWeek >= maxPerWeek && (
-            <span className="text-amber-700 font-bold">
-              ⚠ At cap. Add days or extend window for more.
-            </span>
-          )}
-        </div>
-
-        <div className="mt-4">
+      {/* ============== SCHEDULE — avançado ==============
+          Os defaults (Seg–Sex, 9h–18h, ritmo no teto) servem pra maioria, e
+          errar aqui só deixa a campanha mais lenta — não quebra nada. Fica
+          recolhido pra que criar uma campanha seja: brands → follow-ups →
+          como escrever. */}
+      <section className="mt-6 rounded-2xl border border-[#e6e8ec] bg-white px-5 lg:px-6 py-4">
+        <Advanced
+          bare
+          label="Schedule and limits"
+          hint={`${formatSendDaysShort(sendDays)} · ${formatHour12(sendHourStart)}–${formatHour12(sendHourEnd)} · ${contactsPerWeek}/wk`}
+        >
+        <div>
           <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-2">
             Send on these days only
           </div>
@@ -836,7 +906,7 @@ export default function CampaignNew() {
         </div>
 
         {/* ===== Sending window (horário do dia) ===== */}
-        <div className="mt-5">
+        <div>
           <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-2 flex items-center gap-1.5">
             <Clock size={12} /> Sending window (your local timezone)
           </div>
@@ -874,90 +944,117 @@ export default function CampaignNew() {
           </p>
         </div>
 
-        {/* ===== Deliverability protection panel (read-only) ===== */}
-        <div className="mt-5 rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-teal-50 p-4">
-          <div className="flex items-center gap-2 mb-3">
-            <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-              <Shield size={14} />
+        {/* Detalhes de limite/quota/deliverability — corretos e úteis, mas não
+            são decisão de setup. Ficam a um clique. */}
+          {/* Ritmo semanal — por padrão fica no teto que os dias × janela
+              permitem; quem quiser ir mais devagar ajusta aqui. */}
+          <div>
+          <Field label={`Emails per week (max ${maxPerWeek} with current settings)`}>
+            <div className="flex items-center gap-3">
+              <input
+                type="number"
+                min={1}
+                max={maxPerWeek}
+                value={contactsPerWeek}
+                onChange={(e) => {
+                  setWeeklyTouched(true)
+                  setContactsPerWeek(Math.max(1, Math.min(maxPerWeek, Number(e.target.value) || 1)))
+                }}
+                className="flex-1 h-11 px-4 rounded-full border-2 border-[#e6e8ec] bg-white text-base font-bold text-[#2f2b54] focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#5e51a8]/10 no-spinner"
+              />
+              <button
+                type="button"
+                onClick={() => { setWeeklyTouched(false); setContactsPerWeek(maxPerWeek) }}
+                disabled={contactsPerWeek === maxPerWeek}
+                className="h-11 px-4 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff] disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                title="Fill to the cap allowed by your send days and hours"
+              >
+                Use max
+              </button>
             </div>
-            <div>
-              <div className="text-sm font-bold text-[#2f2b54]">Deliverability</div>
-              <div className="text-[11px] text-[#64748b]">Anti-spam rules — always on.</div>
-            </div>
+          </Field>
+
+          <div className="mt-2 flex items-center gap-2 text-[11px] text-[#64748b] flex-wrap">
+            <span>
+              Max <strong className="text-[#5e51a8] tabular-nums">{derivedDailyCap}</strong>/day
+              {contactsPerWeek < sendDaysCount && (
+                <> — most days will have 0</>
+              )}
+            </span>
+            {contactsPerWeek >= maxPerWeek && (
+              <span className="text-amber-700 font-bold">
+                ⚠ At cap. Add days or extend window for more.
+              </span>
+            )}
           </div>
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-[#2f2b54]">
-            <RuleRow><strong>Max {maxPerDay}/day</strong> in your {hoursWindow}h window</RuleRow>
-            <RuleRow><strong>1 every 30 min</strong> — never faster</RuleRow>
-            <RuleRow><strong>30-day cooldown</strong> per contact</RuleRow>
-            <RuleRow><strong>Auto-pause</strong> on 3+ bounces / 24h</RuleRow>
-            <RuleRow><strong>Skips</strong> replies & unsubscribes</RuleRow>
-            <RuleRow><strong>Even spread</strong> across hours</RuleRow>
-          </ul>
-        </div>
+          </div>
 
-        {/* Projection — agora consome o schedule engine real */}
-      </Section>
-
-      {/* ============== 4. BRANDS (summary + botão pra abrir modal) ============== */}
-      <Section
-        n={4}
-        icon={<Building2 size={14} />}
-        title="Brands"
-        subtitle="Who to reach."
-      >
-        {/* Capacity hint — derivado das settings de schedule + loop. Mostra
-            o teto sustentável e avisa se passou. */}
-        {maxSustainableEmails !== null && (
-          <div className={`mb-3 rounded-xl border p-3 flex items-start gap-2.5 text-xs ${
-            overCapacity
-              ? "border-amber-300 bg-amber-50"
-              : "border-[#e9e3ff] bg-[#faf7ff]"
-          }`}>
-            <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
-              overCapacity ? "bg-amber-100 text-amber-700" : "bg-[#f0eaff] text-[#5e51a8]"
-            }`}>
-              <Sparkles size={14} />
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 flex items-start gap-3">
+            <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Info size={14} />
             </div>
-            <div className="flex-1">
-              <div className="font-bold text-[#2f2b54]">
-                {overCapacity ? (
-                  <><span className="text-amber-700">{totalInitials}</span> picked · cap <span className="text-amber-700">{maxSustainableEmails}</span></>
-                ) : (
-                  <>Cap: <span className="text-[#5e51a8]">~{maxSustainableEmails}</span> contacts on rotation</>
-                )}
-                {capLimitedBy === "account" && accountMonthlyEmailLimit !== null && (
-                  <span className="ml-1 text-[10px] font-normal text-[#98a2b3]">
-                    ({Math.round(campaignQuotaPct * 100)}% of {accountMonthlyEmailLimit}/mo)
-                  </span>
-                )}
-              </div>
-              <div className="text-[#64748b] mt-0.5">
-                {contactsPerWeek}/wk · {loopCooldownDays}d cooldown
-                {followupSteps > 0 && <> · {followupSteps} FU ({sendsPerCycleTotal}/cycle)</>}
-                {" — "}cycle ~<strong>{cycleLengthDays}d</strong>, ≈
-                <strong className="text-[#5e51a8]"> {Math.round((maxSustainableEmails ?? 0) * planningDays / cycleLengthDays)} initials/mo</strong>
-                {followupSteps > 0 && <> + <strong className="text-[#bf2d99]">{Math.round((maxSustainableEmails ?? 0) * followupSteps * planningDays / cycleLengthDays)} FU/mo</strong></>}.
-                {overCapacity && (
-                  <> Excess queues past 24mo — {
-                    capLimitedBy === "account"
-                      ? "upgrade plan or pick fewer."
-                      : "raise cap, cut cooldown, or pick fewer."
-                  }</>
-                )}
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-bold text-[#2f2b54]">
+                Weekly total = initials + follow-ups
+              </p>
+              <p className="text-[11px] text-[#64748b] mt-0.5">
+                Hard cap: <strong>1 every 30 min</strong> · <strong>{HARD_DAILY_CAP}/day</strong>.
+              </p>
+              <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white/70 border border-amber-200 px-3 py-1 text-[11px] text-[#2f2b54]">
+                <span className="tabular-nums">{sendDays.length}d</span>
+                <span className="text-amber-700">×</span>
+                <span className="tabular-nums">{maxPerDay}/day</span>
+                <span className="text-amber-700">=</span>
+                <strong className="text-[#5e51a8] tabular-nums">{maxPerWeek}/wk max</strong>
               </div>
             </div>
           </div>
-        )}
 
-        <BrandsSummary
-          brands={brands}
-          brandEmailSelections={brandEmailSelections}
-          pickedBrandsCache={pickedBrandsCache}
-          onOpenPicker={() => setBrandModalOpen(true)}
-          loading={brandsLoading}
-          brandsTotal={brandsTotal}
-        />
-      </Section>
+          <div>
+            <QuotaSlider
+              valuePct={Math.round(campaignQuotaPct * 100)}
+              maxPct={Math.round(CAMPAIGN_QUOTA_MAX * 100)}
+              onChange={(p) => setCampaignQuotaPct(p / 100)}
+              accountLimit={accountMonthlyEmailLimit}
+              campaignBudget={campaignMonthlyEmailBudget}
+            />
+          </div>
+
+          {/* Projeção do que o setup atual produz por mês */}
+          {maxSustainableEmails !== null && (
+            <p className="text-[11px] text-[#64748b] leading-relaxed">
+              With {contactsPerWeek}/wk and a {loopCooldownDays}d cooldown
+              {followupSteps > 0 && <> plus {followupSteps} follow-up{followupSteps === 1 ? "" : "s"}</>},
+              one cycle takes ~<strong className="text-[#2f2b54]">{cycleLengthDays}d</strong> and
+              produces ≈
+              <strong className="text-[#5e51a8]"> {Math.round((maxSustainableEmails ?? 0) * planningDays / cycleLengthDays)} initials/mo</strong>
+              {followupSteps > 0 && <> + <strong className="text-[#bf2d99]">{Math.round((maxSustainableEmails ?? 0) * followupSteps * planningDays / cycleLengthDays)} follow-ups/mo</strong></>}.
+            </p>
+          )}
+
+          {/* ===== Deliverability protection panel (read-only) ===== */}
+          <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-teal-50 p-4">
+            <div className="flex items-center gap-2 mb-3">
+              <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                <Shield size={14} />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-[#2f2b54]">Deliverability</div>
+                <div className="text-[11px] text-[#64748b]">Anti-spam rules — always on.</div>
+              </div>
+            </div>
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-[#2f2b54]">
+              <RuleRow><strong>Max {maxPerDay}/day</strong> in your {hoursWindow}h window</RuleRow>
+              <RuleRow><strong>1 every 30 min</strong> — never faster</RuleRow>
+              <RuleRow><strong>30-day cooldown</strong> per contact</RuleRow>
+              <RuleRow><strong>Auto-pause</strong> on 3+ bounces / 24h</RuleRow>
+              <RuleRow><strong>Skips</strong> replies & unsubscribes</RuleRow>
+              <RuleRow><strong>Even spread</strong> across hours</RuleRow>
+            </ul>
+          </div>
+        </Advanced>
+      </section>
+
 
       {/* Modal de seleção de brands — vive no parent (state lá), só renderiza quando aberto */}
       {brandModalOpen && (
@@ -1041,7 +1138,7 @@ export default function CampaignNew() {
               <button
                 type="button"
                 onClick={() => handleLaunch(true)}
-                disabled={saving || !name.trim() || !initialTemplateId || totalBrands === 0 || overCapacity}
+                disabled={saving || (!aiGeneration.enabled && !initialTemplateId) || totalBrands === 0 || overCapacity}
                 className="h-11 px-5 rounded-full border border-[#e6e8ec] text-sm font-bold text-[#2f2b54] hover:bg-[#f0f2f6] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Save as draft
@@ -1079,6 +1176,36 @@ export default function CampaignNew() {
           </div>
         </aside>
       </div>
+
+      {existingCampaign && (
+        <ConfirmDialog
+          open={confirmDelete}
+          title={existingCampaign.status === "draft"
+            ? "Delete this draft?"
+            : "Stop and archive this campaign?"}
+          description={existingCampaign.status === "draft" ? (
+            <>
+              <strong className="text-[#2f2b54]">{existingCampaign.name}</strong> was never
+              launched, so it will be removed permanently.
+            </>
+          ) : (
+            <>
+              <strong className="text-[#2f2b54]">{existingCampaign.name}</strong> will stop sending
+              and move to your archive. Threads already started stay in your inbox, and replies
+              keep arriving normally.
+            </>
+          )}
+          note="This frees the slot so you can set up a new campaign."
+          confirmLabel={existingCampaign.status === "draft" ? "Delete draft" : "Stop and archive"}
+          cancelLabel="Keep it"
+          busy={deletingExisting}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={async () => {
+            await handleDeleteExisting()
+            setConfirmDelete(false)
+          }}
+        />
+      )}
 
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
     </main>
@@ -1470,10 +1597,194 @@ function PrettySelect({
 // ============================================================
 const MONTHS_LABEL = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
+// Estimativa de créditos por e-mail gerado — espelha AI_EMAIL_ESTIMATED_COST
+// no backend (services/campaignAiEmail.ts). Mudou lá, muda aqui.
+const AI_EMAIL_ESTIMATED_COST = 15
+
+/**
+ * WriteModeChoice — a decisão de origem do e-mail inicial: template fixo ou
+ * escrito por IA. Duas cartas lado a lado em vez de um switch, porque não é
+ * "ligar um extra": é escolher entre dois modos que se excluem.
+ */
+function WriteModeChoice({ aiEnabled, onChange }: {
+  aiEnabled: boolean
+  onChange: (useAi: boolean) => void
+}) {
+  const options = [
+    {
+      useAi: true,
+      icon: <Sparkles size={16} />,
+      title: "Let AI write it",
+      desc: "A fresh email per brand — initial and follow-ups — written from what AI finds about them. Same engine as the Generate button on a brand.",
+      cost: `~${AI_EMAIL_ESTIMATED_COST} AI credits per email`,
+    },
+    {
+      useAi: false,
+      icon: <FileText size={16} />,
+      title: "Use my template",
+      desc: "The same email goes to every brand, with merge tags filled in per contact.",
+      cost: "No AI credits",
+    },
+  ]
+
+  return (
+    <div>
+      <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-2">
+        How should each email be written?
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {options.map((o) => {
+          const active = o.useAi === aiEnabled
+          return (
+            <button
+              key={o.title}
+              type="button"
+              onClick={() => onChange(o.useAi)}
+              aria-pressed={active}
+              className={`text-left rounded-2xl border-2 p-4 transition ${
+                active
+                  ? "border-[#5e51a8] bg-[#faf7ff]"
+                  : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/30"
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                  active ? "bg-[#f0eaff] text-[#5e51a8]" : "bg-[#f0f2f6] text-[#98a2b3]"
+                }`}>
+                  {o.icon}
+                </span>
+                <span className={`text-sm font-bold ${active ? "text-[#2f2b54]" : "text-[#64748b]"}`}>
+                  {o.title}
+                </span>
+                {active && <Check size={14} className="text-[#5e51a8] ml-auto shrink-0" />}
+              </div>
+              <p className="text-[11px] text-[#64748b] mt-2 leading-relaxed">{o.desc}</p>
+              <div className={`mt-2 text-[10px] font-bold ${
+                o.useAi ? "text-[#bf2d99]" : "text-[#98a2b3]"
+              }`}>
+                {o.cost}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * AiGenerationBlock — configuração do modo IA (só renderiza quando ele está
+ * escolhido). O ponto sensível é expectativa: cada envio gasta créditos e,
+ * quando acabam, a campanha PAUSA. Por isso o aviso de saldo fica aqui,
+ * comparando o que os créditos cobrem com o ritmo da campanha.
+ */
+function AiGenerationBlock({ value, onChange, creditsLeft, contactsPerMonth }: {
+  value: CampaignAiConfig
+  onChange: (v: CampaignAiConfig) => void
+  creditsLeft: number | null
+  contactsPerMonth: number
+}) {
+  const emailsCovered = creditsLeft === null
+    ? null
+    : Math.floor(creditsLeft / AI_EMAIL_ESTIMATED_COST)
+  const shortfall = emailsCovered !== null && contactsPerMonth > 0
+    ? contactsPerMonth - emailsCovered
+    : 0
+
+  // Mesma regra do BrandPopup: com um goal escolhido, a IA já tem intenção
+  // suficiente (o contexto da brand vem da pesquisa), então o prompt vira
+  // opcional. Sem goal, exigimos um mínimo de briefing.
+  const promptOptional = !!value.goal
+  const set = (patch: Partial<CampaignAiConfig>) => onChange({ ...value, ...patch })
+
+  return (
+    <div className="flex flex-col gap-3">
+          {/* Contexto: o que a IA usa pra escrever */}
+          <div className="flex items-start gap-2 rounded-xl bg-[#faf7ff] border border-[#e9e3ff] px-3 py-2">
+            <Globe size={13} className="text-[#5e51a8] shrink-0 mt-0.5" />
+            <p className="text-[11px] text-[#615a8a] leading-snug">
+              Each email lands with real context about the brand — products, recent launches and
+              brand voice — researched per brand at send time.
+            </p>
+          </div>
+
+          {/* Controles iguais aos do popup de contato */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <AiSelect label="Tone"     value={value.tone     || ""} options={AI_TONE_OPTIONS}     onChange={(v) => set({ tone:     v as AiTone     | "" })} />
+            <AiSelect label="Length"   value={value.length   || ""} options={AI_LENGTH_OPTIONS}   onChange={(v) => set({ length:   v as AiLength   | "" })} />
+            <AiSelect label="Goal"     value={value.goal     || ""} options={AI_GOAL_OPTIONS}     onChange={(v) => set({ goal:     v as AiGoal     | "" })} />
+            <AiSelect label="Language" value={value.language || ""} options={AI_LANGUAGE_OPTIONS} onChange={(v) => set({ language: v as AiLanguage | "" })} />
+            <AiSelect label="Format"   value={value.format   || ""} options={AI_FORMAT_OPTIONS}   onChange={(v) => set({ format:   v as AiFormat   | "" })} />
+            <AiSelect label="Emoji"    value={value.emoji    || ""} options={AI_EMOJI_OPTIONS}    onChange={(v) => set({ emoji:    v as AiEmoji    | "" })} />
+          </div>
+
+          <Field label={promptOptional ? "Extra details (optional)" : "Describe your pitch"}>
+            <textarea
+              value={value.prompt}
+              onChange={(e) => set({ prompt: e.target.value.slice(0, 800) })}
+              rows={3}
+              placeholder={promptOptional
+                ? "Optional: any extra angle or specifics you want mentioned in every email"
+                : "e.g. Pitch a paid collab for their new launch — mention my 32k IG audience and ask for their media kit"}
+              className="w-full px-4 py-3 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#5e51a8]/10 resize-none"
+            />
+          </Field>
+          {!promptOptional && (
+            <p className="text-[11px] text-[#98a2b3] -mt-1">
+              Pick a <strong className="text-[#64748b]">Goal</strong> above and this becomes optional.
+            </p>
+          )}
+
+          {/* Aviso de crédito — o dado decisivo antes de ligar isso */}
+          {emailsCovered !== null && (
+            <div className={`rounded-xl border p-3 flex items-start gap-2.5 ${
+              emailsCovered === 0
+                ? "border-red-200 bg-red-50"
+                : shortfall > 0
+                  ? "border-amber-300 bg-amber-50"
+                  : "border-emerald-200 bg-emerald-50"
+            }`}>
+              <AlertCircle size={14} className={`shrink-0 mt-0.5 ${
+                emailsCovered === 0 ? "text-red-600"
+                  : shortfall > 0 ? "text-amber-700" : "text-emerald-700"
+              }`} />
+              <div className="text-[11px] leading-relaxed">
+                {emailsCovered === 0 ? (
+                  <>
+                    <strong className="text-red-700">You have no AI credits left.</strong> With this
+                    on, the campaign won't send at all — it pauses on the first email. Upgrade your
+                    plan or wait for your credits to renew.
+                  </>
+                ) : shortfall > 0 ? (
+                  <>
+                    <strong className="text-amber-900">
+                      Your credits cover about {emailsCovered} email{emailsCovered === 1 ? "" : "s"}
+                    </strong>{" "}
+                    — this campaign sends around {contactsPerMonth}/month. The campaign will{" "}
+                    <strong>pause automatically</strong> once credits run out (roughly {shortfall} email
+                    {shortfall === 1 ? "" : "s"} short). You'll see a warning before that happens.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-emerald-800">
+                      Your credits cover about {emailsCovered} emails
+                    </strong>{" "}
+                    — enough for this campaign's ~{contactsPerMonth}/month. If they ever run out,
+                    the campaign pauses instead of sending the plain template.
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+    </div>
+  )
+}
+
 function TemplatesSection({
   initialTemplates, initialTemplateId, onInitialTemplateChange,
   templateRules, onTemplateRulesChange,
   monthRulesEnabled, onMonthRulesEnabledChange,
+  aiGeneration, onAiGenerationChange, aiCreditsLeft, contactsPerMonth,
 }: {
   initialTemplates: Template[]
   initialTemplateId: string
@@ -1482,6 +1793,11 @@ function TemplatesSection({
   onTemplateRulesChange: (rules: CampaignTemplateRule[]) => void
   monthRulesEnabled: boolean
   onMonthRulesEnabledChange: (v: boolean) => void
+  aiGeneration: CampaignAiConfig
+  onAiGenerationChange: (v: CampaignAiConfig) => void
+  aiCreditsLeft: number | null
+  /** Envios estimados por mês — pra comparar com o que os créditos cobrem. */
+  contactsPerMonth: number
 }) {
   function addRule() {
     if (initialTemplates.length === 0) return
@@ -1522,7 +1838,27 @@ function TemplatesSection({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* ===== Initial template (sempre visível, obrigatório) ===== */}
+      {/* ===== Como o email é escrito — escolha entre template e IA ===== */}
+      <WriteModeChoice
+        aiEnabled={aiGeneration.enabled}
+        onChange={(useAi) => onAiGenerationChange({ ...aiGeneration, enabled: useAi })}
+      />
+
+      {/* Config da IA — primeiro no modo IA, que é o padrão */}
+      {aiGeneration.enabled && (
+        <AiGenerationBlock
+          value={aiGeneration}
+          onChange={onAiGenerationChange}
+          creditsLeft={aiCreditsLeft}
+          contactsPerMonth={contactsPerMonth}
+        />
+      )}
+
+      {/* Template e regras por mês só existem no modo template. Com IA o email
+          é escrito do zero a cada envio — não há template pra escolher nem pra
+          sobrescrever por mês. */}
+      {!aiGeneration.enabled && (
+      <>
       <div>
         <Field label="Initial template">
           {initialTemplates.length === 0 ? (
@@ -1662,6 +1998,8 @@ function TemplatesSection({
           </div>
         )}
       </div>
+      </>
+      )}
     </div>
   )
 }
@@ -2563,6 +2901,7 @@ function OpenedNoreplyBlock({
   templateId, onTemplateIdChange,
   delayDays, onDelayChange,
   templates,
+  aiMode = false,
 }: {
   enabled: boolean
   onEnabledChange: (v: boolean) => void
@@ -2571,8 +2910,11 @@ function OpenedNoreplyBlock({
   delayDays: number
   onDelayChange: (d: number) => void
   templates: Template[]
+  /** Campanha escreve por IA — não precisa de template pra ativar. */
+  aiMode?: boolean
 }) {
-  const hasTpls = templates.length > 0
+  // Com IA não há template pra escolher, então o toggle nunca fica bloqueado.
+  const hasTpls = aiMode || templates.length > 0
   return (
     <div>
       <div className="flex items-start justify-between gap-3">
@@ -2613,13 +2955,21 @@ function OpenedNoreplyBlock({
             </div>
           ) : (
             <>
-              <Field label="Template">
-                <InitialTemplatePicker
-                  templates={templates}
-                  value={templateId}
-                  onChange={onTemplateIdChange}
-                />
-              </Field>
+              {aiMode ? (
+                <p className="text-[11px] text-[#64748b] leading-relaxed">
+                  AI writes this one too, told that the contact opened but didn't reply — so it
+                  acknowledges the interest without being pushy about it. Uses AI credits like
+                  any other email.
+                </p>
+              ) : (
+                <Field label="Template">
+                  <InitialTemplatePicker
+                    templates={templates}
+                    value={templateId}
+                    onChange={onTemplateIdChange}
+                  />
+                </Field>
+              )}
               <Field label="Delay after open detected (days)">
                 <div className="flex items-center gap-3">
                   <input
@@ -2650,30 +3000,41 @@ function LoopSequenceBlock({
   cooldownDays, onCooldownChange,
   minCooldown, maxCooldown,
   followupSteps,
+  showHeader = true,
 }: {
   cooldownDays: number
   onCooldownChange: (v: number) => void
   minCooldown: number
   maxCooldown: number
   followupSteps: number
+  /** false quando o bloco vive dentro de um <Advanced> que já o nomeia. */
+  showHeader?: boolean
 }) {
   return (
     <div>
-      <div className="flex items-start gap-3 min-w-0 mb-4">
-        <span className="w-8 h-8 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
-          <Repeat size={14} />
-        </span>
-        <div className="min-w-0">
-          <div className="text-sm font-bold text-[#2f2b54]">Loop sequence if no reply</div>
-          <div className="text-[11px] text-[#64748b] mt-0.5">
-            Cooldown counts from each initial in CALENDAR MONTHS (30d ≈ 1 month, 60d ≈ 2 months).
-            After the cooldown, we send a new initial on the same day-of-month
-            (follow-ups happen INSIDE the window). Always on — stops only on reply, pause, or delete.
+      {showHeader ? (
+        <div className="flex items-start gap-3 min-w-0 mb-4">
+          <span className="w-8 h-8 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
+            <Repeat size={14} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-[#2f2b54]">Loop sequence if no reply</div>
+            <div className="text-[11px] text-[#64748b] mt-0.5">
+              Cooldown counts from each initial in CALENDAR MONTHS (30d ≈ 1 month, 60d ≈ 2 months).
+              After the cooldown, we send a new initial on the same day-of-month
+              (follow-ups happen INSIDE the window). Always on — stops only on reply, pause, or delete.
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <p className="text-[11px] text-[#64748b] mb-4 leading-relaxed">
+          Cooldown counts from each initial in calendar months (30d ≈ 1 month). After it passes,
+          we send a new initial on the same day-of-month — follow-ups happen inside the window.
+          Always on: stops only on reply, pause, or delete.
+        </p>
+      )}
 
-      <div className="pl-11 flex flex-col gap-3">
+      <div className={`flex flex-col gap-3 ${showHeader ? "pl-11" : ""}`}>
         <Field label={`Cooldown between cycles (min ${minCooldown} days)`}>
           <div className="flex items-center gap-3">
             <input
@@ -2735,6 +3096,7 @@ function CampaignFollowupBlock({
   enabled, onEnabledChange, delayDays, onDelayChange,
   templateIds, onTemplateIdsChange, followupTemplates,
   maxCount, minDelay, maxDelay,
+  aiMode = false, steps = 0, onStepsChange,
 }: {
   enabled: boolean
   onEnabledChange: (v: boolean) => void
@@ -2746,7 +3108,12 @@ function CampaignFollowupBlock({
   maxCount: number
   minDelay: number
   maxDelay: number
+  /** Campanha escreve por IA — pede quantidade, não templates. */
+  aiMode?: boolean
+  steps?: number
+  onStepsChange?: (n: number) => void
 }) {
+  const activeCount = aiMode ? steps : templateIds.filter(Boolean).length
   const visibleSlots = Math.max(1, templateIds.length || (enabled ? 1 : 0))
   const canAddMore = templateIds.length < maxCount
   const hasFuTemplates = followupTemplates.length > 0
@@ -2777,8 +3144,8 @@ function CampaignFollowupBlock({
           <span className="min-w-0">
             <div className="text-sm font-bold text-[#2f2b54]">Auto follow-up</div>
             <div className="text-[11px] text-[#64748b] truncate">
-              {enabled && templateIds.filter(Boolean).length > 0
-                ? `${templateIds.filter(Boolean).length} follow-up${templateIds.filter(Boolean).length > 1 ? "s" : ""} · every ${delayDays}d`
+              {enabled && activeCount > 0
+                ? `${activeCount} follow-up${activeCount > 1 ? "s" : ""} · every ${delayDays}d${aiMode ? " · written by AI" : ""}`
                 : "Disabled — brand only gets the initial email"}
             </div>
           </span>
@@ -2798,7 +3165,39 @@ function CampaignFollowupBlock({
       {/* Body — só renderiza quando enabled */}
       {enabled && (
         <div className="mt-4 pl-11 flex flex-col gap-3">
-          {!hasFuTemplates ? (
+          {aiMode ? (
+            /* Modo IA — não há templates pra escolher; só quantos e o intervalo */
+            <>
+              <div className="flex items-center gap-2 text-xs text-[#2f2b54] flex-wrap">
+                <span>Send</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={maxCount}
+                  value={steps || 1}
+                  onChange={(e) => onStepsChange?.(
+                    Math.max(1, Math.min(maxCount, Number(e.target.value) || 1)),
+                  )}
+                  className="w-14 h-8 px-2 rounded-lg border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#2f2b54]/40 no-spinner"
+                />
+                <span>follow-up{(steps || 1) > 1 ? "s" : ""}, waiting</span>
+                <input
+                  type="number"
+                  min={minDelay}
+                  max={maxDelay}
+                  value={delayDays}
+                  onChange={(e) => onDelayChange(Math.max(minDelay, Math.min(maxDelay, Number(e.target.value || 0))))}
+                  className="w-14 h-8 px-2 rounded-lg border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#2f2b54]/40 no-spinner"
+                />
+                <span>days between each</span>
+              </div>
+              <p className="text-[10px] text-[#98a2b3] leading-relaxed">
+                AI writes each one on the spot, with the previous email as context so it brings a
+                new angle instead of repeating itself. Each follow-up uses AI credits, same as the
+                initial email.
+              </p>
+            </>
+          ) : !hasFuTemplates ? (
             <div className="rounded-2xl border border-[#e6e8ec] bg-[#f8f9fb] p-3 text-xs text-[#64748b]">
               You don't have any <b className="text-[#2f2b54]">follow-up templates</b> yet. Create one in
               <Link to="/template" className="font-bold text-[#2f2b54] hover:underline"> /template → Follow-ups</Link> tab, then come back.
@@ -2996,6 +3395,50 @@ function RuleRow({ children }: { children: React.ReactNode }) {
       <Check size={12} className="text-emerald-600 shrink-0 mt-0.5" strokeWidth={3} />
       <span>{children}</span>
     </li>
+  )
+}
+
+/**
+ * Advanced — bloco recolhido pra detalhes que são corretos e úteis, mas não
+ * são decisão de setup (limites derivados, quota, painel de deliverability).
+ * Mantém a informação acessível sem pesar a tela no primeiro contato.
+ */
+function Advanced({ label, hint, bare = false, children }: {
+  label: string
+  /** Valor atual resumido — deixa o usuário conferir sem precisar expandir. */
+  hint?: string
+  /**
+   * true quando o bloco é o único conteúdo do card. Sem isso, a borda de topo
+   * (que serve pra separar de conteúdo acima) vira uma linha solta no vazio.
+   */
+  bare?: boolean
+  children: React.ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className={bare ? "" : "mt-5 border-t border-[#f0f2f6] pt-4"}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="w-full inline-flex items-center gap-1.5 text-[11px] font-bold text-[#64748b] hover:text-[#5e51a8] uppercase tracking-wider transition-colors"
+      >
+        <ChevronDown size={14} className={`transition-transform ${open ? "rotate-180" : ""}`} />
+        {label}
+        {hint && !open && (
+          <span className="ml-auto normal-case tracking-normal font-semibold text-[#98a2b3]">
+            {hint}
+          </span>
+        )}
+      </button>
+      {/* Respiro maior quando aberto: o conteúdo do Advanced costuma ser denso
+          (campos, painéis, sliders) e colava no botão. */}
+      {open && (
+        <div className="mt-5 pt-5 border-t border-[#f0f2f6] flex flex-col gap-5">
+          {children}
+        </div>
+      )}
+    </div>
   )
 }
 
