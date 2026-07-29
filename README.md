@@ -83,6 +83,7 @@ wecollably/
 │       │   ├── outreach.ts            # Subject/body, threading headers, tracking pixel injection
 │       │   ├── manualCooldown.ts      # Anti-spam: 72h cooldown per (user × brand email)
 │       │   ├── campaignDispatcher.ts  # Deterministic LCG batch picker, round-robin by brand
+│       │   ├── campaignAiEmail.ts     # Per-brand AI email/follow-up for campaigns (credits + pause)
 │       │   ├── attachmentStorage.ts   # GridFS upload / stream / delete helpers
 │       │   ├── aiTemplateGenerator.ts # GPT-4o-mini prompt + structured output
 │       │   ├── emailParser.ts         # Strip quoted reply chains from HTML/text
@@ -123,8 +124,8 @@ wecollably/
             ├── Inbox.tsx             # Email-client style: full-width list ⇄ full-page email view
             ├── InfluencerTemplate.tsx # Manage outreach templates (initial / followup / opened_noreply)
             ├── InfluencerProfile.tsx  # Personal info + Addresses + Social accounts + Follow-ups + Billing
-            ├── Campaigns.tsx         # Active campaign dashboard
-            ├── CampaignNew.tsx       # Configure / edit the campaign
+            ├── Campaigns.tsx         # Active campaign dashboard + expandable brand cards
+            ├── CampaignNew.tsx       # Configure / edit the campaign (route: /campaigns/config)
             ├── CampaignDetail.tsx    # Detail view + brand swap + per-cycle metrics
             ├── CampaignSchedulePage.tsx # Per-day, per-hour, brand-avatar schedule visualization
             ├── CampaignLogs.tsx      # Full activity log (append-only events)
@@ -145,7 +146,12 @@ wecollably/
 - **AI template generator** — GPT-4o-mini writes the subject + body from a short prompt. The prompt is fed with the user's available template variables so generated drafts immediately use real values (no unrendered placeholders). Cost is metered against per-plan AI credits.
 - **Multi-address profile** — creators can register multiple addresses with per-entry country (for those using mailbox forwarders abroad). Auto-marks first as primary, exposed as template vars (`{{address}}`, `{{addressBlock}}`, `{{addresses}}`).
 - **Automated follow-ups (Plus+)** — cadence + max-count per contact + monthly cap, all enforced; follow-ups stop the moment a brand replies or bounces.
-- **Campaigns (Max only)** — one outreach campaign per account. Pick brands + initial template + optional follow-ups + optional "opened-no-reply" follow-up + optional per-month template overrides; the engine picks a deterministic per-day batch (LCG seed, round-robin by brand) inside the configured weekday/hour window and a calendar-month cooldown. Cycle-aware re-runs skip replied brands; swap modal lets the creator replace replied contacts with a 3-month manual-send cooldown. Dashboard shows live stats, schedule preview, brand list, append-only activity log; the full schedule page renders the exact send-by-day/hour breakdown with brand avatars. A sustainable-cap guard blocks save if the picked brand count would exceed the safe pace.
+- **Campaigns (Max only)** — one outreach campaign per account, configured in three steps (**Brands → Follow-ups → Templates**) plus a collapsed *Schedule and limits* block whose defaults (Mon–Fri, 9 AM–6 PM, pace at the allowed cap) suit most setups. The engine picks a deterministic per-day batch (LCG seed, round-robin by brand) inside the configured weekday/hour window and a calendar-month cooldown. Cycle-aware re-runs skip replied brands; a swap modal replaces replied contacts, which carry a 3-month manual-send cooldown. A sustainable-cap guard blocks save if the picked brand count would exceed the safe pace.
+  - **How emails get written** — an explicit choice between **AI (default)** and a fixed template:
+    - **AI mode** writes a unique email per brand for *all three* kinds — initial, follow-ups and opened-no-reply — through the same path as the Generate button on a brand (web-cached brand research → `generateTemplate` → token-metered credits). Follow-ups receive the previous email as context so they bring a new angle instead of repeating. Voice controls (tone / length / goal / language / format / emoji) are stored **on the campaign**, so generating a one-off email elsewhere never shifts the campaign's voice. No template is required in this mode.
+    - **Template mode** sends the same email to everyone with merge tags, and unlocks per-month template overrides.
+  - **AI credits guardrail** — each generated email costs ~15 credits, so a campaign can outrun a plan's monthly allowance. When credits run out the campaign **pauses** (`pausedReason: ai_credits_exhausted`) rather than silently sending the plain template; a transient provider error only skips that contact and retries next tick. The setup form shows how many emails the current balance covers, and the dashboard warns in amber before it happens and in red once it has, with both exits (turn AI off, or upgrade).
+  - **Dashboard** — deliberately thin: status, three metrics (Sent / Replies / Brands), a one-line config summary, and **expandable brand cards** ordered by urgency (replied → soonest follow-up → rest). Collapsed, a card shows state and the next action; expanded, it breaks down each contact's cycle, follow-ups sent, next send, last activity, a link to the thread, and the anti-spam hold *explained* with its release date. Full schedule and full activity log live on their own pages (`/campaigns/schedule`, `/campaigns/logs`) instead of being duplicated here.
 - **All-in-one inbox** — full-width header (search / tabs / filters / density / refresh / keyboard shortcuts) over an email-client UX:
   - **List view**: 3-line rows (brand + email · subject · 2-line preview) with a clean right column (date over minimalist colored chips: Reply / Opened / FU / Campaign / Files / Deleting).
   - **Email view**: opens full-page, all messages stack chronologically as plain email cards (no chat bubbles); HTML renders untouched at full width with images, tables, CTAs. Reply composer is inline below the thread.
@@ -183,6 +189,8 @@ WeCollably has 4 tiers. The price ladder + feature gates are centralized in `bac
 | Auto follow-ups  | —  | —   | ✓   | ✓   |
 | Opened-no-reply  | —  | —   | ✓   | ✓   |
 | **Campaigns**    | —  | —   | —   | **✓** |
+
+> **AI credits vs. AI-written campaigns.** 1 credit = 100 tokens, and a generated campaign email costs ~15 credits — so Max's 300/month covers roughly 20 emails. A campaign running 5/week with 2 follow-ups consumes far more than that, which is why running out is treated as an expected state (auto-pause + warnings) rather than an edge case. Raising the ceiling is a pricing decision: bump `PLAN_LIMITS[*].aiCredits` in `backend/src/models/user.ts`.
 
 **Quota anchor logic** (`lib/quotaPeriod.ts`):
 1. Admin grant active (`planExpiresAt` in future) → quotas reset on the day-of-month matching `planGrantedAt`.
@@ -473,6 +481,8 @@ Whenever shipping a release that touches plans or pricing:
 - [x] AI template generator (GPT-4o-mini, credit-metered)
 - [x] Opened-but-no-reply conditional follow-up
 - [x] Campaigns (single active per account, deterministic scheduler, full schedule visualization, cycle-aware re-runs, swap modal)
+- [x] AI-written campaign emails (per-brand initial + follow-ups + ONR, credit-metered, auto-pause when credits run out)
+- [x] Campaign UX pass — 3-step setup with advanced blocks collapsed, expandable per-brand cards with follow-up timings and anti-spam holds
 - [x] Multi-address profile (per-country for mailbox forwarders)
 - [x] YouTube OAuth (channel + Analytics demographics)
 - [x] TikTok OAuth (Login Kit + video.list metrics)
