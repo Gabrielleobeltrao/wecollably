@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import HomeCreator from './pages/HomeCreator'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
@@ -126,14 +126,18 @@ function App() {
               </Layout>
             }
           />
+          {/* A página serve tanto pra criar quanto pra editar a campanha —
+              "/new" mentia no modo edição. "/new" fica como redirect pra não
+              quebrar links salvos. */}
           <Route
-            path="/campaigns/new"
+            path="/campaigns/config"
             element={
               <Layout>
                 <CampaignNew />
               </Layout>
             }
           />
+          <Route path="/campaigns/new" element={<Navigate to="/campaigns/config" replace />} />
           <Route
             path="/campaigns/logs"
             element={

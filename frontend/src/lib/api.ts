@@ -323,6 +323,11 @@ export type CampaignFollowupConfig = {
   enabled: boolean
   delayDays: number
   templateIds: string[]
+  /**
+   * Quantos follow-ups enviar. No modo template espelha templateIds.length;
+   * no modo IA (sem templates) é a única fonte da quantidade.
+   */
+  steps?: number
 }
 
 // Follow-up CONDICIONAL pra contatos que ABRIRAM o email mas não responderam.
@@ -413,6 +418,63 @@ export type CampaignDetail = CampaignSummary & {
   repliedEmails?: Record<string, string[]>
   cycleByEmail?:  Record<string, Record<string, number>>
   repliedMeta?:   Array<{ brandId: string; email: string; repliedAt: string; cooldownEndsAt: string }>
+  // Estado detalhado por brandId → email. Alimenta os cards expansíveis de
+  // brand no dashboard (próximo follow-up, bloqueios, ciclo). Emails que nunca
+  // receberam envio NÃO aparecem aqui — a UI trata ausência como "pending".
+  contactState?:  Record<string, Record<string, ContactState>>
+  // Nome do template inicial resolvido no backend (evita lookup no localStorage,
+  // que fica stale e mostra "not found" com a campanha íntegra).
+  initialTemplateName?: string | null
+  aiGeneration?: CampaignAiConfig
+  // Motivo da pausa vigente. null = pausa manual.
+  pausedReason?: "ai_credits_exhausted" | null
+  // Só vem preenchido quando aiGeneration.enabled — alimenta os avisos de
+  // crédito no dashboard (sem crédito, a campanha PAUSA).
+  aiCredits?: CampaignAiCredits | null
+}
+
+export type CampaignAiConfig = {
+  enabled: boolean
+  /** Briefing livre, igual ao campo de prompt do BrandPopup. */
+  prompt: string
+  // Personalização — mesmos controles do popup de contato. "" = Auto.
+  tone?: AiTone | ""
+  length?: AiLength | ""
+  goal?: AiGoal | ""
+  language?: AiLanguage | ""
+  format?: AiFormat | ""
+  emoji?: AiEmoji | ""
+}
+
+export type CampaignAiCredits = {
+  limit: number
+  used: number
+  remaining: number
+  monthKey: string
+  /** ISO — quando os créditos renovam. */
+  resetAt: string
+  /** Quantos e-mails com IA os créditos restantes ainda cobrem (estimativa). */
+  emailsLeft: number
+  costPerEmail: number
+}
+
+export type ContactState = {
+  state: "pending" | "sent" | "replied"
+  cycle: number
+  conversationId: string | null
+  lastMessageAt: string | null
+  unreadCount: number
+  repliedAt: string | null
+  nextFollowupAt: string | null
+  nextFollowupKind?: "followup" | "opened-no-reply"
+  followupIndex: number
+  followupMax: number
+  onrSent?: boolean
+  stopReason?: string | null
+  // Janela em que nenhum envio novo sai pra esse contato.
+  // "replied" = 3 meses pós-resposta · "cycle" = cooldown do loop
+  blockedUntil: string | null
+  blockReason: "replied" | "cycle" | null
 }
 
 export async function swapCampaignContact(
@@ -440,6 +502,7 @@ export type CreateCampaignPayload = {
   openedNoreply?: CampaignOpenedNoreplyConfig
   templateRules?: CampaignTemplateRule[]
   reEngagementRules?: CampaignReEngagementRule[]
+  aiGeneration?: CampaignAiConfig
   schedule?: Partial<CampaignSchedule>
   stops?: { onReplyCount?: number | null; onSentAll?: boolean }
 }

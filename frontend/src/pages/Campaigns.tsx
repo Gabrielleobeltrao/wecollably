@@ -3,21 +3,21 @@ import { Link } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
-  ArrowRightLeft, X, Search, Check,
+  ArrowRightLeft, X, Search, Check, ChevronDown, Ban,
   Crown, Eye, ShieldCheck, ArrowRight, Flame,
 } from "lucide-react"
 import Toast from "../components/Toast"
 import { FloatingSparkles } from "../components/PlanAnimations"
 import Portal from "../components/Portal"
+import ConfirmDialog from "../components/ConfirmDialog"
 import UpgradePlan from "../components/UpgradePlan"
 import {
   listCampaigns, getCampaign, launchCampaign, pauseCampaign, resumeCampaignAction,
   deleteCampaign, getBrand, toPublicUrl, listBrands, swapCampaignContact, fetchCurrentUser,
   hasCampaigns, planLabel,
   type CampaignSummary, type CampaignDetail, type Brand, type PlanName,
+  type ContactState,
 } from "../lib/api"
-import { buildCampaignSchedule, effectiveStartDate } from "../lib/campaignSchedule"
-import CampaignCalendar from "../components/CampaignCalendar"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 
 // Status considerados "ativos" — não permitem criar nova campanha.
@@ -81,6 +81,7 @@ export default function Campaigns() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
   const [userPlan, setUserPlan] = useState<PlanName>("free")
 
@@ -129,6 +130,8 @@ export default function Campaigns() {
 
   async function handleAction(action: "launch" | "pause" | "resume" | "delete") {
     if (!primary) return
+    // Delete passa pelo modal de confirmação (o disparo real vem do onConfirm)
+    if (action === "delete" && !confirmDelete) { setConfirmDelete(true); return }
     setBusy(true)
     try {
       if (action === "launch") {
@@ -141,7 +144,6 @@ export default function Campaigns() {
         const u = await resumeCampaignAction(primary._id); setPrimary(u)
         setToast({ type: "success", message: "Campaign resumed" })
       } else if (action === "delete") {
-        if (!confirm("Delete this campaign? Drafts are removed; active/paused are archived.")) return
         await deleteCampaign(primary._id)
         setToast({ type: "success", message: "Done" })
         // Recarrega a lista
@@ -193,7 +195,7 @@ export default function Campaigns() {
           </div>
           {!primary && (
             <Link
-              to="/campaigns/new"
+              to="/campaigns/config"
               className="h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-1.5 hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
             >
               <Sparkles size={14} /> Start campaign
@@ -209,7 +211,7 @@ export default function Campaigns() {
       )}
 
       {loading ? (
-        <p className="mt-8 text-sm text-[#64748b] text-center py-12">Loading…</p>
+        <DashboardSkeleton />
       ) : !primary ? (
         <EmptyState />
       ) : (
@@ -253,10 +255,75 @@ export default function Campaigns() {
         </section>
       )}
 
+      {primary && (
+        <ConfirmDialog
+          open={confirmDelete}
+          title={primary.status === "draft" ? "Delete this draft?" : "Stop and archive this campaign?"}
+          description={primary.status === "draft" ? (
+            <>
+              <strong className="text-[#2f2b54]">{primary.name}</strong> was never launched,
+              so it will be removed permanently.
+            </>
+          ) : (
+            <>
+              <strong className="text-[#2f2b54]">{primary.name}</strong> will stop sending and move
+              to your archive. Threads already started stay in your inbox, and replies keep
+              arriving normally.
+            </>
+          )}
+          note="This frees the slot so you can start a new campaign."
+          confirmLabel={primary.status === "draft" ? "Delete draft" : "Stop and archive"}
+          cancelLabel="Keep it"
+          busy={busy}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={async () => {
+            await handleAction("delete")
+            setConfirmDelete(false)
+          }}
+        />
+      )}
+
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
     </main>
   )
 }
+
+// ============================================================
+// DashboardSkeleton — placeholder com a MESMA silhueta do dashboard real
+// (stats, barra de config, cards de brand), pra não haver salto de layout
+// quando os dados chegam.
+// ============================================================
+function DashboardSkeleton() {
+  return (
+    <div className="mt-6 flex flex-col gap-4 animate-pulse" aria-busy="true" aria-label="Loading campaign">
+      <div className="rounded-3xl border border-[#e6e8ec] bg-white p-6">
+        <div className="h-5 w-48 rounded bg-[#f0f2f6]" />
+        <div className="h-3 w-32 rounded bg-[#f6f7f9] mt-3" />
+      </div>
+      <div className="grid grid-cols-3 gap-3">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="rounded-2xl border border-[#e6e8ec] bg-white p-4">
+            <div className="h-3 w-12 rounded bg-[#f0f2f6]" />
+            <div className="h-6 w-10 rounded bg-[#f0f2f6] mt-3" />
+          </div>
+        ))}
+      </div>
+      <div className="rounded-2xl border border-[#e6e8ec] bg-white h-11" />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="rounded-2xl border border-[#e6e8ec] bg-white p-4 flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-[#f0f2f6] shrink-0" />
+            <div className="flex-1 space-y-2">
+              <div className="h-3 w-1/2 rounded bg-[#f0f2f6]" />
+              <div className="h-2 w-1/3 rounded bg-[#f6f7f9]" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 
 // ============================================================
 // Empty state — organizado como página: pill de regra + seção
@@ -264,25 +331,22 @@ export default function Campaigns() {
 // ============================================================
 function EmptyState() {
   const steps = [
+    // Estes passos espelham, na ordem, as seções numeradas do formulário de
+    // configuração. Se mudar uma, mude a outra.
     {
       icon: <Building2 size={16} />,
       title: "Pick brands",
-      desc: "Choose the brands you want to reach. Up to ~120-360 contacts depending on your pace and cooldown.",
+      desc: "Choose the brands you want to reach. We show the cap your pace supports.",
     },
     {
-      icon: <FileText size={16} />,
-      title: "Write templates",
-      desc: "One initial template plus optional follow-ups. Personalize per contact with merge tags.",
+      icon: <Repeat size={16} />,
+      title: "Set follow-ups",
+      desc: "How many nudges a brand gets before the campaign moves on. Optional.",
     },
     {
-      icon: <Calendar size={16} />,
-      title: "Set a pace",
-      desc: "Pick send days, sending hours, weekly cap and loop cooldown. We enforce anti-spam limits.",
-    },
-    {
-      icon: <Play size={16} />,
-      title: "Launch & relax",
-      desc: "The engine fires initials, follow-ups, and re-attempts on a loop until each brand replies.",
+      icon: <Sparkles size={16} />,
+      title: "Choose how it's written",
+      desc: "Let AI write a unique email per brand, or send your own template to everyone.",
     },
   ]
   return (
@@ -307,7 +371,7 @@ function EmptyState() {
         <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-3">
           What you'll set up
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {steps.map((s, i) => (
             <div
               key={s.title}
@@ -332,7 +396,7 @@ function EmptyState() {
 
       {/* Microcopy — sem CTA duplicado, o botão no header é o único entry */}
       <p className="text-[11px] text-[#98a2b3] text-center">
-        Takes ~2 minutes to configure. You can save as draft and finish later.
+        Then hit Launch. Takes ~2 minutes — you can save as draft and finish later.
       </p>
     </div>
   )
@@ -349,37 +413,27 @@ function RunningCampaignDashboard({
   onAction: (action: "launch" | "pause" | "resume" | "delete") => void
   onCampaignChange?: (next: CampaignDetail) => void
 }) {
-  // Lookup do template inicial no user.templates (localStorage) pra mostrar
-  // nome legível + body inteiro (sem truncar — UI usa scroll/line-clamp
-  // quando o template é muito longo).
-  const { templateName, templateBody } = (() => {
+  // Nome do template vem resolvido do backend. Fallback pro localStorage só
+  // cobre payloads antigos (campanha carregada antes do deploy do campo).
+  const templateName = c.initialTemplateName ?? (() => {
     try {
       const u = JSON.parse(localStorage.getItem("user") || "null") || {}
       const tpls: any[] = Array.isArray(u.templates) ? u.templates : []
-      const found = tpls.find(
-        (t) => String(t._id || t.id || "") === String(c.initialTemplateId),
-      )
-      if (!found) return { templateName: null as string | null, templateBody: null as string | null }
-      const name = found.name || found.title || null
-      const raw: string = typeof found.body === "string" ? found.body : ""
-      const plain = raw.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim()
-      return { templateName: name, templateBody: plain || null }
-    } catch { return { templateName: null, templateBody: null } }
+      const found = tpls.find((t) => String(t._id || t.id || "") === String(c.initialTemplateId))
+      return found?.name || found?.title || null
+    } catch { return null }
   })()
   const totalBrands = c.brandIds.length
-  // Total de CONTATOS = soma de emails escolhidos em todas as brands do queue.
-  // Cada brand pode ter múltiplos emails (multi-contact), então totalContacts
-  // pode ser maior que totalBrands.
-  const totalContacts = (c.queue || []).reduce(
-    (sum, q) => sum + (Array.isArray(q.emails) ? q.emails.length : 0),
-    0,
-  )
   const sentCount = c.queue.filter(
     (q) => q.status === "sent" || q.status === "replied" || q.status === "completed",
   ).length
   const repliedCount = c.stats.totalReplied
-  const openedCount = c.stats.totalOpened
   const replyRate = sentCount > 0 ? Math.round((repliedCount / sentCount) * 100) : 0
+  const [upgradeOpen, setUpgradeOpen] = useState(false)
+  const cachedUser = (() => {
+    try { return JSON.parse(localStorage.getItem("user") || "null") || {} }
+    catch { return {} }
+  })()
 
   return (
     <div className="mt-6 flex flex-col gap-4">
@@ -441,7 +495,7 @@ function RunningCampaignDashboard({
             {/* Gear → vai pra página de configuração (CampaignNew). Delete
                 ficou movido pra lá, junto com as outras edições. */}
             <Link
-              to="/campaigns/new"
+              to="/campaigns/config"
               className="h-10 w-10 rounded-full border border-[#e6e8ec] text-[#64748b] hover:text-[#5e51a8] hover:border-[#5e51a8]/40 hover:bg-[#f0eaff] inline-flex items-center justify-center"
               aria-label="Configure campaign"
               title="Configure campaign"
@@ -453,32 +507,18 @@ function RunningCampaignDashboard({
 
       </section>
 
-      {/* Aviso scheduler */}
-      {c.status === "active" && (
-        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3 text-sm text-amber-900">
-          <AlertCircle size={16} className="shrink-0 mt-0.5" />
-          <div>
-            <strong>Heads up:</strong> the automatic scheduler isn't wired yet — the campaign
-            is saved as active, but actual sends will start once we ship the scheduler job.
-            Until then, you can pause/resume/edit the config here.
-          </div>
-        </section>
-      )}
+      {/* Aviso de créditos de IA — com geração automática ligada, ficar sem
+          crédito PAUSA a campanha. Fica logo abaixo do hero por ser a única
+          coisa que pode parar os envios sem o usuário ter pedido. */}
+      <AiCreditsNotice campaign={c} onUpgrade={() => setUpgradeOpen(true)} />
 
-      {/* Stats grid */}
-      <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <StatTile
-          icon={<Building2 size={14} />}
-          label="Brands"
-          value={String(totalBrands)}
-          hint={totalContacts > 0 ? `${totalContacts} contact${totalContacts === 1 ? "" : "s"}` : undefined}
-          accent="lavender"
-        />
+      {/* Stats — só os 3 números que geram decisão. Detalhes por contato
+          vivem nos cards de brand abaixo. */}
+      <section className="grid grid-cols-3 gap-3">
         <StatTile
           icon={<Mail size={14} />}
           label="Sent"
           value={String(c.stats.totalSent)}
-          hint={sentCount > 0 ? `${sentCount} brand${sentCount === 1 ? "" : "s"} reached` : undefined}
           accent="lavender"
         />
         <StatTile
@@ -489,117 +529,216 @@ function RunningCampaignDashboard({
           accent="pink"
         />
         <StatTile
-          icon={<CheckCircle2 size={14} />}
-          label="Opens"
-          value={String(openedCount)}
+          icon={<Building2 size={14} />}
+          label="Brands"
+          value={String(totalBrands)}
           accent="lavender"
         />
       </section>
 
-      {/* Cards de config — ordem: Schedule, Follow-ups, Initial template, Account quota */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 flex items-stretch gap-3">
-          <div className="flex-1 min-w-0">
-            <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] flex items-center gap-1.5 mb-2">
-              <Calendar size={14} /> Schedule
-            </div>
-            <div className="text-xs text-[#64748b]">
-              <strong className="text-[#2f2b54]">{c.schedule.contactsPerWeek}</strong>/week
-            </div>
-            <div className="text-[11px] text-[#98a2b3] mt-1 inline-flex items-center gap-1">
-              <Clock size={10} />
-              {formatHour12(c.schedule.sendHourStart)}–{formatHour12(c.schedule.sendHourEnd)}
-            </div>
-            <div className="text-[11px] text-[#98a2b3] mt-1">
-              <span>Days: <strong className="text-[#2f2b54]">{c.schedule.sendDays.map((d) => ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][d]).join(", ")}</strong></span>
-            </div>
-          </div>
-          <Link
-            to="/campaigns/schedule"
-            className="shrink-0 rounded-xl border border-[#e6e8ec] bg-gradient-to-br from-[#f7f5ff] to-[#fdf2fa] hover:from-[#efeaff] hover:to-[#fce7f3] hover:border-[#bf2d99] text-[#5e51a8] hover:text-[#bf2d99] transition-colors flex flex-col items-center justify-center px-4 gap-1.5 min-w-[80px]"
-          >
-            <Calendar size={18} />
-            <span className="text-[10px] font-bold uppercase tracking-wider text-center leading-tight">Full<br/>schedule</span>
-          </Link>
-        </div>
-        <InfoCard icon={<Repeat size={14} />} title="Follow-ups">
-          {c.followup.enabled ? (
-            <div className="text-xs text-[#64748b]">
-              <strong className="text-[#2f2b54]">{c.followup.templateIds.length}</strong>{" "}
-              step{c.followup.templateIds.length === 1 ? "" : "s"} ·{" "}
-              <strong className="text-[#2f2b54]">{c.followup.delayDays}d</strong> delay between each
-            </div>
-          ) : (
-            <span className="text-xs text-[#98a2b3]">Off</span>
-          )}
-          {/* Opened but no reply — sub-info no mesmo card já que é conceitualmente
-              relacionado (também é um follow-up, mas condicional) */}
-          <div className="mt-2 pt-2 border-t border-dashed border-[#f0f2f6]">
-            <div className="text-[10px] font-bold text-[#bf2d99] uppercase tracking-wider mb-0.5 flex items-center gap-1">
-              <Mail size={9} /> Opened but no reply
-            </div>
-            {c.openedNoreply?.enabled && c.openedNoreply.templateId ? (
-              <div className="text-[11px] text-[#64748b]">
-                Fires <strong className="text-[#2f2b54]">{c.openedNoreply.delayDays ?? 2}d</strong>{" "}
-                after open (if no reply)
-              </div>
-            ) : (
-              <span className="text-[11px] text-[#98a2b3]">Off</span>
-            )}
-          </div>
-        </InfoCard>
-        <InfoCard icon={<FileText size={14} />} title="Initial template">
-          {templateName ? (
-            <div className="flex flex-col h-full min-h-0">
-              <div className="text-sm font-semibold text-[#2f2b54] truncate shrink-0">{templateName}</div>
-              {templateBody && (
-                <div className="text-[11px] text-[#64748b] mt-1 leading-relaxed flex-1 min-h-0 overflow-y-auto pr-1">
-                  {templateBody}
-                </div>
-              )}
-            </div>
-          ) : (
-            <span className="text-xs text-[#98a2b3] italic">Template not found in your library</span>
-          )}
-        </InfoCard>
-        <AccountQuotaCard campaign={c} />
-      </section>
+      {/* Resumo da config em uma linha. O detalhe completo mora no Configure
+          (⚙) e no /campaigns/schedule — aqui é só orientação rápida. */}
+      <ConfigSummaryBar campaign={c} templateName={templateName} />
 
-      {/* Template rules + follow-up templates. Grid 2-col só quando AMBOS
-          renderizam; quando só um, o grid vira 1-col pra ele ocupar 100%. */}
-      {(() => {
-        const hasRules = Array.isArray(c.templateRules) && c.templateRules.length > 0
-        const hasFollowups = !!c.followup?.enabled
-          && (c.followup.templateIds || []).filter(Boolean).length > 0
-        if (!hasRules && !hasFollowups) return null
-        const cols = hasRules && hasFollowups ? "lg:grid-cols-2" : "lg:grid-cols-1"
-        return (
-          <div className={`grid grid-cols-1 ${cols} gap-3 items-stretch`}>
-            {hasRules && <TemplateRulesCard campaign={c} />}
-            {hasFollowups && <FollowupTemplatesCard campaign={c} />}
-          </div>
-        )
-      })()}
+      {/* Brands — o conteúdo principal do hub: o que está acontecendo com cada
+          contato. Cards expansíveis com timings, bloqueios e estado do ciclo. */}
+      <CampaignBrandsList campaign={c} onCampaignChange={onCampaignChange} />
 
-      {/* Row: lista de brands (esquerda, mais larga) + calendar preview (direita).
-          Ratio 3:2. Calendar é o LEADER de altura — sua altura natural define a
-          altura da row. Brands list usa absolute pra NÃO contribuir pra essa
-          altura (em desktop). Assim brands list = calendar height, com scroll.
-          Em mobile (<lg) volta a stacked, sem absolute. */}
-      <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3 items-stretch">
-        <div className="relative lg:min-h-0">
-          <div className="lg:absolute lg:inset-0">
-            <CampaignBrandsList campaign={c} onCampaignChange={onCampaignChange} />
-          </div>
-        </div>
-        <CampaignScheduleVisualization campaign={c} />
-      </section>
-
-      {/* Activity logs — últimas 15 ações */}
+      {/* Activity logs — últimos 3 eventos; histórico completo em /campaigns/logs */}
       <ActivityLogs campaign={c} />
 
+      <UpgradePlan
+        open={upgradeOpen}
+        onClose={() => setUpgradeOpen(false)}
+        user={{
+          plan: cachedUser?.plan,
+          monthEmailsSent: cachedUser?.monthEmailsSent,
+          emailsPerMonthLimit: cachedUser?.emailsPerMonthLimit,
+        }}
+        reason="AI-written emails use AI credits. Upgrade for a bigger monthly allowance."
+        defaultPlan="max"
+      />
     </div>
   )
+}
+
+// ============================================================
+// AiCreditsNotice — o aviso de crédito da geração por IA.
+//
+// Três estados, por ordem de gravidade:
+//   1. Campanha JÁ pausada por falta de crédito  → vermelho, com as saídas
+//   2. Créditos acabando (cobre < 1 semana)      → âmbar, preventivo
+//   3. Tudo certo                                → não renderiza nada
+//
+// Não renderiza quando a IA está desligada — sem geração, sem consumo.
+// ============================================================
+function AiCreditsNotice({ campaign: c, onUpgrade }: {
+  campaign: CampaignDetail
+  onUpgrade: () => void
+}) {
+  if (!c.aiGeneration?.enabled) return null
+
+  const pausedByAi = c.status === "paused" && c.pausedReason === "ai_credits_exhausted"
+  const credits = c.aiCredits
+  if (!pausedByAi && !credits) return null
+
+  const emailsLeft = credits?.emailsLeft ?? 0
+  // Envios previstos por semana — referência pra saber se o saldo é urgente.
+  const perWeek = c.schedule?.contactsPerWeek ?? 5
+  const runningLow = !pausedByAi && emailsLeft > 0 && emailsLeft < perWeek
+
+  if (!pausedByAi && !runningLow) return null
+
+  const resetLabel = credits?.resetAt ? fmtDate(credits.resetAt) : null
+
+  return (
+    <section className={`rounded-2xl border p-4 flex items-start gap-3 ${
+      pausedByAi ? "border-red-200 bg-red-50" : "border-amber-300 bg-amber-50"
+    }`}>
+      <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+        pausedByAi ? "bg-red-100 text-red-600" : "bg-amber-100 text-amber-700"
+      }`}>
+        {pausedByAi ? <Ban size={15} /> : <AlertCircle size={15} />}
+      </div>
+      <div className="flex-1 min-w-0">
+        {pausedByAi ? (
+          <>
+            <div className="text-sm font-bold text-red-800">
+              Campaign paused — AI credits ran out
+            </div>
+            <p className="text-xs text-red-700 mt-1 leading-relaxed">
+              You turned on AI-written emails, and your credits are gone, so sending stopped
+              instead of falling back to your template.
+              {resetLabel && <> Credits renew on <strong>{resetLabel}</strong>.</>}
+            </p>
+            <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+              <Link
+                to="/campaigns/config"
+                className="h-8 px-3 rounded-full bg-white border border-red-200 text-[11px] font-bold text-red-700 hover:bg-red-100 inline-flex items-center gap-1.5"
+              >
+                <Sparkles size={11} /> Turn off AI and resume with my template
+              </Link>
+              <button
+                type="button"
+                onClick={onUpgrade}
+                className="h-8 px-3 rounded-full gradient-brand text-white text-[11px] font-bold hover:opacity-90 inline-flex items-center gap-1.5"
+              >
+                <Crown size={11} /> Get more credits
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="text-sm font-bold text-amber-900">
+              AI credits running low — about {emailsLeft} email{emailsLeft === 1 ? "" : "s"} left
+            </div>
+            <p className="text-xs text-amber-800 mt-1 leading-relaxed">
+              This campaign sends ~{perWeek}/week. When credits hit zero the campaign{" "}
+              <strong>pauses automatically</strong> — it won't fall back to your template.
+              {resetLabel && <> Renews on <strong>{resetLabel}</strong>.</>}
+            </p>
+          </>
+        )}
+      </div>
+    </section>
+  )
+}
+
+// ============================================================
+// ConfigSummaryBar — toda a configuração da campanha resumida numa linha.
+// Substituiu os 4 cards de config: o detalhe completo já vive no Configure
+// (⚙) e em /campaigns/schedule, então repetir aqui era ruído.
+// ============================================================
+const DAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+// Compacta dias consecutivos: [1,2,3,4,5] → "Mon–Fri"; [1,3,5] → "Mon, Wed, Fri"
+function formatSendDays(days: number[]): string {
+  const sorted = [...(days || [])].sort((a, b) => a - b)
+  if (sorted.length === 0) return "—"
+  if (sorted.length === 7) return "Every day"
+  const isRun = sorted.every((d, i) => i === 0 || d === sorted[i - 1] + 1)
+  if (isRun && sorted.length > 2) {
+    return `${DAY_ABBR[sorted[0]]}–${DAY_ABBR[sorted[sorted.length - 1]]}`
+  }
+  return sorted.map((d) => DAY_ABBR[d]).join(", ")
+}
+
+function ConfigSummaryBar({ campaign: c, templateName }: {
+  campaign: CampaignDetail
+  templateName: string | null
+}) {
+  const fuCount = c.followup?.enabled
+    ? (c.followup.templateIds || []).filter(Boolean).length
+    : 0
+  const aiOn = !!c.aiGeneration?.enabled
+  const bits: string[] = [
+    `${c.schedule.contactsPerWeek}/week`,
+    formatSendDays(c.schedule.sendDays),
+    `${formatHour12(c.schedule.sendHourStart)}–${formatHour12(c.schedule.sendHourEnd)}`,
+    fuCount > 0 ? `${fuCount} follow-up${fuCount === 1 ? "" : "s"}` : "No follow-ups",
+  ]
+  // Com IA ligada o template não é o que sai — é só fallback dos follow-ups.
+  if (!aiOn && templateName) bits.push(templateName)
+
+  return (
+    <section className="rounded-2xl border border-[#e6e8ec] bg-white px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+      <div className="flex items-center gap-2 min-w-0 text-xs text-[#64748b]">
+        <Settings size={13} className="text-[#98a2b3] shrink-0" />
+        {aiOn && (
+          <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]">
+            <Sparkles size={9} /> AI writes each email
+          </span>
+        )}
+        <span className="truncate">
+          {bits.map((b, i) => (
+            <span key={b + i}>
+              {i > 0 && <span className="text-[#cbd5e1] mx-1.5">·</span>}
+              <span className={i === 0 ? "font-bold text-[#2f2b54]" : ""}>{b}</span>
+            </span>
+          ))}
+        </span>
+      </div>
+      <Link
+        to="/campaigns/schedule"
+        className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#5e51a8] hover:text-[#bf2d99] transition-colors"
+      >
+        <Calendar size={12} /> Full schedule
+      </Link>
+    </section>
+  )
+}
+
+// ============================================================
+// Helpers de tempo relativo — usados nos cards de brand pra comunicar
+// "quando" sem obrigar o usuário a fazer conta com datas.
+// ============================================================
+const MS_DAY = 86_400_000
+
+// "in 3 days" / "tomorrow" / "in 4h" / "any moment now"
+function relFuture(iso: string | null | undefined, now = Date.now()): string | null {
+  if (!iso) return null
+  const diff = new Date(iso).getTime() - now
+  if (Number.isNaN(diff)) return null
+  if (diff <= 0) return "any moment now"
+  const days = Math.floor(diff / MS_DAY)
+  if (days >= 2) return `in ${days} days`
+  const hours = Math.round(diff / 3_600_000)
+  if (hours >= 24) return "tomorrow"
+  if (hours >= 1) return `in ${hours}h`
+  return "in <1h"
+}
+
+// "3 days ago" / "yesterday" / "2h ago"
+function relPast(iso: string | null | undefined, now = Date.now()): string | null {
+  if (!iso) return null
+  const diff = now - new Date(iso).getTime()
+  if (Number.isNaN(diff) || diff < 0) return null
+  const days = Math.floor(diff / MS_DAY)
+  if (days >= 2) return `${days} days ago`
+  if (days === 1) return "yesterday"
+  const hours = Math.floor(diff / 3_600_000)
+  if (hours >= 1) return `${hours}h ago`
+  return "just now"
 }
 
 // ============================================================
@@ -637,181 +776,92 @@ function CampaignBrandsList({ campaign: c, onCampaignChange }: { campaign: Campa
     return map
   }, [c.queue])
 
-  // Indexes live de estado por brand+email (vem do backend em getCampaign)
-  const repliedSet = useMemo(() => {
-    const s = new Set<string>()
-    for (const [bid, list] of Object.entries(c.repliedEmails || {})) {
-      for (const em of list) s.add(`${bid}|${String(em).toLowerCase()}`)
-    }
-    return s
-  }, [c.repliedEmails])
-  const sentSet = useMemo(() => {
-    const s = new Set<string>()
-    for (const [bid, list] of Object.entries(c.sentEmails || {})) {
-      for (const em of list) s.add(`${bid}|${String(em).toLowerCase()}`)
-    }
-    return s
-  }, [c.sentEmails])
-
   const totalContacts = c.brandIds.reduce(
     (sum, id) => sum + (emailsByBrand.get(id)?.length || 0),
     0,
   )
 
+  // Ordena brands por urgência: quem precisa de atenção primeiro.
+  //  1. respondeu (a vitória — usuário deve agir no inbox)
+  //  2. follow-up mais próximo de sair
+  //  3. resto (pending, sem data)
+  const orderedIds = useMemo(() => {
+    const rank = (id: string) => {
+      const states = Object.values(c.contactState?.[id] || {})
+      if (states.some((s) => s.state === "replied")) return 0
+      const nexts = states
+        .map((s) => (s.nextFollowupAt ? new Date(s.nextFollowupAt).getTime() : Infinity))
+        .filter((n) => Number.isFinite(n))
+      return nexts.length > 0 ? 1 : 2
+    }
+    const nextAt = (id: string) => {
+      const states = Object.values(c.contactState?.[id] || {})
+      const nexts = states
+        .map((s) => (s.nextFollowupAt ? new Date(s.nextFollowupAt).getTime() : Infinity))
+      return Math.min(...nexts, Infinity)
+    }
+    return [...c.brandIds].sort((a, b) => {
+      const ra = rank(a), rb = rank(b)
+      if (ra !== rb) return ra - rb
+      return nextAt(a) - nextAt(b)
+    })
+  }, [c.brandIds, c.contactState])
+
   return (
-    // h-full + min-h-0 garantem que o card ocupa a altura do grid item
-    // (alinhado com o calendar à direita). overflow-hidden no wrapper +
-    // overflow-y-auto na ul fazem o scroll interno funcionar até o final.
-    <div className="rounded-2xl border border-[#e6e8ec] bg-white flex flex-col h-full min-h-0 overflow-hidden">
-      <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-3 border-b border-[#f0f2f6] shrink-0">
-        <div className="flex items-center gap-1.5 text-[#5e51a8]">
-          <Building2 size={14} />
+    <section className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5">
+          <Building2 size={14} className="text-[#5e51a8]" />
           <span className="text-xs font-bold text-[#2f2b54]">Campaign brands</span>
-        </div>
-        <div className="flex items-center gap-2">
-          {(c.repliedMeta?.length || 0) > 0 && (
-            <button
-              type="button"
-              onClick={() => setSwapOpen(true)}
-              className="inline-flex items-center gap-1 text-[10px] font-bold text-[#bf2d99] hover:text-[#5e51a8] bg-[#fdf2fa] hover:bg-[#f7f3ff] border border-[#fbd0e8] hover:border-[#e9e3ff] rounded-full px-2 py-0.5 transition-colors"
-              title="Swap replied contacts out of the rotation"
-            >
-              <ArrowRightLeft size={10} />
-              Swap replied ({c.repliedMeta?.length})
-            </button>
-          )}
           <span className="text-[10px] font-bold text-[#cbd5e1] tabular-nums">
-            {c.brandIds.length} brand{c.brandIds.length === 1 ? "" : "s"} · {totalContacts} contact{totalContacts === 1 ? "" : "s"}
+            {c.brandIds.length} · {totalContacts} contact{totalContacts === 1 ? "" : "s"}
           </span>
         </div>
+        {(c.repliedMeta?.length || 0) > 0 && (
+          <button
+            type="button"
+            onClick={() => setSwapOpen(true)}
+            className="inline-flex items-center gap-1 text-[10px] font-bold text-[#bf2d99] hover:text-[#5e51a8] bg-[#fdf2fa] hover:bg-[#f7f3ff] border border-[#fbd0e8] hover:border-[#e9e3ff] rounded-full px-2 py-0.5 transition-colors"
+            title="Swap replied contacts out of the rotation"
+          >
+            <ArrowRightLeft size={10} />
+            Swap replied ({c.repliedMeta?.length})
+          </button>
+        )}
       </div>
 
       {loading ? (
-        <p className="text-xs text-[#98a2b3] text-center py-6">Loading brands…</p>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="rounded-2xl border border-[#e6e8ec] bg-white p-4 animate-pulse">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-full bg-[#f0f2f6] shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-3 w-1/2 rounded bg-[#f0f2f6]" />
+                  <div className="h-2 w-1/3 rounded bg-[#f6f7f9]" />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : c.brandIds.length === 0 ? (
-        <p className="text-xs text-[#98a2b3] italic text-center py-6">
+        <p className="text-xs text-[#98a2b3] italic text-center py-8 rounded-2xl border border-dashed border-[#e6e8ec]">
           No brands selected.
         </p>
       ) : (
-        <ul className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#f0f2f6]">
-          {c.brandIds.map((id) => {
-            const brand = brands[id]
-            const emails = emailsByBrand.get(id) || []
-            const name = brand?.name || `Brand ${id.slice(-6)}`
-            const imgUrl = brand?.imageUrl ? toPublicUrl(brand.imageUrl) : null
-            return (
-              <li key={id} className="px-4 py-3 hover:bg-[#fafbfc] transition">
-                <div className="flex items-center gap-2.5">
-                  <div className={`w-8 h-8 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-                    imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(name)}`
-                  }`}>
-                    {imgUrl ? (
-                      <img src={imgUrl} alt={name} className="w-full h-full object-cover" loading="lazy" />
-                    ) : (
-                      <span className="text-white text-[11px] font-bold">{initialOf(name)}</span>
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs font-semibold text-[#2f2b54] truncate">{name}</div>
-                  </div>
-                  {/* Reply rate inline — útil pra ver saúde de cada brand
-                     dentro da campanha. Só renderiza com ≥3 envios pra evitar
-                     o caso 1/1 = 100%. */}
-                  {(() => {
-                    const convs = brand?.stats?.conversationCount || 0
-                    const replies = brand?.stats?.replyCount || 0
-                    if (convs < 3) return null
-                    const rate = Math.round((replies / convs) * 100)
-                    return (
-                      <span className={`text-[10px] font-bold tabular-nums shrink-0 ${
-                        rate >= 30 ? "text-emerald-600"
-                          : rate >= 10 ? "text-amber-600"
-                          : "text-[#64748b]"
-                      }`}>
-                        {rate}% reply
-                      </span>
-                    )
-                  })()}
-                  <div className="text-[10px] font-bold text-[#64748b] tabular-nums shrink-0 inline-flex items-center gap-1">
-                    <Mail size={10} className="text-[#98a2b3]" />
-                    {emails.length}
-                  </div>
-                </div>
-                {/* Lista de emails mascarados dessa brand — coloridos por estado:
-                    pink = replied (banido de novos sends)
-                    emerald = sent (conv ativa no ciclo atual)
-                    lavender = pending (sem conv OU expirou cooldown → próximo ciclo)
-                    Indicador "C{n}" mostra qual ciclo o email está. */}
-                {emails.length > 0 && (
-                  <div className="mt-2 pl-10 flex flex-wrap gap-1">
-                    {emails.map((em) => {
-                      const key = `${id}|${em.toLowerCase()}`
-                      const isReplied = repliedSet.has(key)
-                      const isSent    = !isReplied && sentSet.has(key)
-                      // # de ciclos já completados (= count de convs existentes)
-                      const completedCycles = c.cycleByEmail?.[id]?.[em.toLowerCase()] || 0
-                      // Ciclo a exibir:
-                      //  - replied/sent: o ciclo da última conv (= completedCycles)
-                      //  - pending: o PRÓXIMO ciclo a rodar (= completedCycles + 1)
-                      const cycleNumber = isReplied || isSent ? completedCycles : completedCycles + 1
-                      // Mostra cycle em todos exceto Replied. Pra Sent/Pending,
-                      // sempre mostra (inclusive C1) — ajuda usuário a saber onde
-                      // cada email está no ciclo de vida da campanha.
-                      const showCycle = !isReplied && cycleNumber >= 1
-                      const cls = isReplied
-                        ? "text-[#bf2d99] bg-[#fdf2fa] border-[#fbd0e8]"
-                        : isSent
-                          ? "text-emerald-700 bg-emerald-50 border-emerald-200"
-                          : "text-[#5e51a8] bg-[#f7f3ff] border-[#e9e3ff]"
-                      const stateLabel = isReplied ? "Replied · no further sends" : isSent ? "Sent" : "Pending"
-                      const cycleLabel = showCycle ? ` · Cycle ${cycleNumber}` : ""
-                      return (
-                        <span
-                          key={em}
-                          className={`text-[10px] font-medium border rounded-md px-1.5 py-0.5 tabular-nums truncate max-w-full inline-flex items-center gap-1 ${cls}`}
-                          title={`${maskEmail(em)} — ${stateLabel}${cycleLabel}`}
-                        >
-                          {isReplied && <span aria-hidden>↩</span>}
-                          {isSent && <span aria-hidden>✓</span>}
-                          {maskEmail(em)}
-                          {showCycle && (
-                            <span className="opacity-70 font-bold">·C{cycleNumber}</span>
-                          )}
-                        </span>
-                      )
-                    })}
-                  </div>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
+          {orderedIds.map((id) => (
+            <BrandCard
+              key={id}
+              brandId={id}
+              brand={brands[id]}
+              emails={emailsByBrand.get(id) || []}
+              states={c.contactState?.[id] || {}}
+              cycleByEmail={c.cycleByEmail?.[id] || {}}
+            />
+          ))}
+        </div>
       )}
-
-      {/* Legenda fixa — explica o significado das cores das pílulas de email.
-          shrink-0 garante que não desaparece quando a lista de brands precisa
-          rolar. Mesmas cores/borders que as pílulas pra leitura imediata. */}
-      <div className="shrink-0 border-t border-[#f0f2f6] bg-[#fafbfc] px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px] text-[#64748b]">
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#f7f3ff] border border-[#e9e3ff]" />
-          Pending
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-50 border border-emerald-200" />
-          <span aria-hidden className="text-emerald-700 -ml-0.5">✓</span>
-          Sent
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#fdf2fa] border border-[#fbd0e8]" />
-          <span aria-hidden className="text-[#bf2d99] -ml-0.5">↩</span>
-          Replied
-          <span className="text-[#98a2b3]">· no further sends</span>
-        </span>
-        <span className="inline-flex items-center gap-1 text-[#98a2b3]">
-          <span className="font-bold text-[#64748b]">·C1</span>
-          cycle indicator (C1 = first attempt, C2 = re-cycle, …)
-        </span>
-      </div>
 
       {swapOpen && (
         <SwapRepliedModal
@@ -822,6 +872,323 @@ function CampaignBrandsList({ campaign: c, onCampaignChange }: { campaign: Campa
           }}
         />
       )}
+    </section>
+  )
+}
+
+// ============================================================
+// BrandCard — card expansível com o estado completo de uma brand na campanha.
+//
+// Fechado: quem é, em que pé está, e o que acontece a seguir.
+// Aberto:  cada contato com seus timings — próximo follow-up, bloqueio
+//          anti-spam (3 meses pós-resposta), cooldown de ciclo e atalho
+//          pra thread no inbox.
+// ============================================================
+type BrandRollup = {
+  tone: "replied" | "sent" | "pending"
+  label: string
+  nextAt: string | null
+  nextKind: "followup" | "opened-no-reply" | null
+  blockedUntil: string | null
+  unread: number
+}
+
+function rollupBrand(emails: string[], states: Record<string, ContactState>): BrandRollup {
+  const list = emails.map((em) => states[em.toLowerCase()]).filter(Boolean) as ContactState[]
+  const replied = list.filter((s) => s.state === "replied")
+  const sent = list.filter((s) => s.state === "sent")
+  const unread = list.reduce((sum, s) => sum + (s.unreadCount || 0), 0)
+
+  // Próximo follow-up = o mais cedo entre os contatos ativos
+  let nextAt: string | null = null
+  let nextKind: BrandRollup["nextKind"] = null
+  for (const s of sent) {
+    if (!s.nextFollowupAt) continue
+    if (!nextAt || new Date(s.nextFollowupAt) < new Date(nextAt)) {
+      nextAt = s.nextFollowupAt
+      nextKind = s.nextFollowupKind ?? "followup"
+    }
+  }
+
+  // Bloqueio a exibir = o mais longo dos anti-spam ativos (só quando não há
+  // nada agendado — senão a informação útil é o próximo envio, não o bloqueio)
+  let blockedUntil: string | null = null
+  if (!nextAt) {
+    for (const s of [...replied, ...sent]) {
+      if (!s.blockedUntil) continue
+      if (new Date(s.blockedUntil).getTime() <= Date.now()) continue
+      if (!blockedUntil || new Date(s.blockedUntil) > new Date(blockedUntil)) {
+        blockedUntil = s.blockedUntil
+      }
+    }
+  }
+
+  if (replied.length > 0) {
+    return {
+      tone: "replied",
+      label: replied.length === list.length && list.length > 1
+        ? "All replied"
+        : `${replied.length} replied`,
+      nextAt, nextKind, blockedUntil, unread,
+    }
+  }
+  if (sent.length > 0) {
+    return { tone: "sent", label: "In progress", nextAt, nextKind, blockedUntil, unread }
+  }
+  return { tone: "pending", label: "Queued", nextAt: null, nextKind: null, blockedUntil: null, unread }
+}
+
+const TONE: Record<BrandRollup["tone"], { pill: string; dot: string }> = {
+  replied: { pill: "bg-[#fdf2fa] text-[#bf2d99] border-[#fbd0e8]", dot: "bg-[#bf2d99]" },
+  sent:    { pill: "bg-emerald-50 text-emerald-700 border-emerald-200", dot: "bg-emerald-500" },
+  pending: { pill: "bg-[#f7f3ff] text-[#5e51a8] border-[#e9e3ff]", dot: "bg-[#a99fe0]" },
+}
+
+function BrandCard({ brandId, brand, emails, states, cycleByEmail }: {
+  brandId: string
+  brand: Brand | null | undefined
+  emails: string[]
+  states: Record<string, ContactState>
+  cycleByEmail: Record<string, number>
+}) {
+  const [open, setOpen] = useState(false)
+  const name = brand?.name || `Brand ${brandId.slice(-6)}`
+  const imgUrl = brand?.imageUrl ? toPublicUrl(brand.imageUrl) : null
+  const roll = rollupBrand(emails, states)
+  const tone = TONE[roll.tone]
+
+  return (
+    <div className={`rounded-2xl border bg-white transition-colors ${
+      open ? "border-[#5e51a8]/40" : "border-[#e6e8ec] hover:border-[#5e51a8]/25"
+    }`}>
+      {/* ===== Cabeçalho (sempre visível) ===== */}
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="w-full text-left px-4 py-3.5 flex items-start gap-3"
+      >
+        <div className={`w-9 h-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+          imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(name)}`
+        }`}>
+          {imgUrl ? (
+            <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
+          ) : (
+            <span className="text-white text-xs font-bold">{initialOf(name)}</span>
+          )}
+        </div>
+
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-bold text-[#2f2b54] truncate">{name}</span>
+            {roll.unread > 0 && (
+              <span className="shrink-0 text-[9px] font-bold text-white bg-[#bf2d99] rounded-full px-1.5 py-0.5">
+                {roll.unread} new
+              </span>
+            )}
+          </div>
+
+          {/* Linha de estado — o "o que está acontecendo" em uma frase */}
+          <div className="mt-1 flex items-center gap-2 flex-wrap">
+            <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 border inline-flex items-center gap-1 ${tone.pill}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />
+              {roll.label}
+            </span>
+            <span className="text-[10px] text-[#98a2b3] tabular-nums inline-flex items-center gap-1">
+              <Mail size={9} /> {emails.length}
+            </span>
+          </div>
+
+          {/* Próxima ação — a informação mais acionável do card */}
+          {roll.nextAt ? (
+            <div className="mt-1.5 text-[11px] text-[#64748b] inline-flex items-center gap-1.5">
+              <Clock size={11} className="text-[#5e51a8]" />
+              {roll.nextKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
+              <strong className="text-[#2f2b54]">{relFuture(roll.nextAt)}</strong>
+            </div>
+          ) : roll.blockedUntil ? (
+            <div className="mt-1.5 text-[11px] text-[#98a2b3] inline-flex items-center gap-1.5">
+              <Ban size={11} />
+              Paused until <strong className="text-[#64748b]">{fmtDate(roll.blockedUntil)}</strong>
+            </div>
+          ) : (
+            <div className="mt-1.5 text-[11px] text-[#98a2b3] inline-flex items-center gap-1.5">
+              <Clock size={11} />
+              Waiting for its turn in the queue
+            </div>
+          )}
+        </div>
+
+        <ChevronDown
+          size={16}
+          className={`shrink-0 mt-0.5 text-[#98a2b3] transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      {/* ===== Detalhe por contato (expandido) ===== */}
+      {open && (
+        <div className="border-t border-[#f0f2f6] px-4 py-3 flex flex-col gap-2.5">
+          {emails.length === 0 && (
+            <p className="text-[11px] text-[#98a2b3] italic">No contacts selected for this brand.</p>
+          )}
+          {emails.map((em) => (
+            <ContactRow
+              key={em}
+              email={em}
+              state={states[em.toLowerCase()]}
+              cycle={cycleByEmail[em.toLowerCase()] || 0}
+            />
+          ))}
+
+          {brand?.stats && (brand.stats.conversationCount || 0) >= 3 && (
+            <div className="pt-2 mt-0.5 border-t border-dashed border-[#f0f2f6] text-[10px] text-[#98a2b3]">
+              Lifetime with this brand:{" "}
+              <strong className="text-[#64748b] tabular-nums">
+                {brand.stats.replyCount || 0}/{brand.stats.conversationCount} replies
+              </strong>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ============================================================
+// ContactRow — um email da brand com seu estado e timings completos.
+// ============================================================
+function ContactRow({ email, state, cycle }: {
+  email: string
+  state: ContactState | undefined
+  cycle: number
+}) {
+  // Sem entrada no contactState = nunca recebeu envio → pending do ciclo 1
+  const s: ContactState = state || {
+    state: "pending", cycle, conversationId: null, lastMessageAt: null,
+    unreadCount: 0, repliedAt: null, nextFollowupAt: null,
+    followupIndex: 0, followupMax: 0, blockedUntil: null, blockReason: null,
+  }
+  const isReplied = s.state === "replied"
+  const isSent = s.state === "sent"
+  const cycleNumber = isReplied || isSent ? (s.cycle || cycle) : (s.cycle || cycle) + 1
+
+  const pillCls = isReplied
+    ? "text-[#bf2d99] bg-[#fdf2fa] border-[#fbd0e8]"
+    : isSent
+      ? "text-emerald-700 bg-emerald-50 border-emerald-200"
+      : "text-[#5e51a8] bg-[#f7f3ff] border-[#e9e3ff]"
+
+  const blockActive = !!s.blockedUntil && new Date(s.blockedUntil).getTime() > Date.now()
+
+  return (
+    <div className="rounded-xl bg-[#fafbfc] border border-[#f0f2f6] px-3 py-2.5">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className={`text-[10px] font-medium border rounded-md px-1.5 py-0.5 inline-flex items-center gap-1 ${pillCls}`}>
+          {isReplied && <span aria-hidden>↩</span>}
+          {isSent && <span aria-hidden>✓</span>}
+          {maskEmail(email)}
+        </span>
+        <span className="text-[9px] font-bold text-[#98a2b3] uppercase tracking-wider">
+          Cycle {cycleNumber}
+        </span>
+        {s.conversationId && (
+          <Link
+            to={`/inbox?conv=${s.conversationId}`}
+            className="ml-auto text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1 transition-colors"
+          >
+            <Inbox size={10} /> Open thread
+          </Link>
+        )}
+      </div>
+
+      {/* Fatos do contato — só renderiza as linhas que têm dado real */}
+      <div className="mt-2 flex flex-col gap-1 text-[11px]">
+        {isReplied && s.repliedAt && (
+          <Fact
+            icon={<CheckCircle2 size={10} className="text-[#bf2d99]" />}
+            label="Replied"
+            value={relPast(s.repliedAt) || fmtDate(s.repliedAt)}
+            strong
+          />
+        )}
+
+        {isSent && s.followupMax > 0 && (
+          <Fact
+            icon={<Repeat size={10} className="text-[#5e51a8]" />}
+            label="Follow-ups"
+            value={`${s.followupIndex} of ${s.followupMax} sent`}
+          />
+        )}
+
+        {s.nextFollowupAt && (
+          <Fact
+            icon={<Clock size={10} className="text-[#5e51a8]" />}
+            label={s.nextFollowupKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
+            value={`${relFuture(s.nextFollowupAt)} · ${fmtDate(s.nextFollowupAt)}`}
+            strong
+          />
+        )}
+
+        {s.lastMessageAt && (
+          <Fact
+            icon={<Mail size={10} className="text-[#98a2b3]" />}
+            label="Last activity"
+            value={relPast(s.lastMessageAt) || fmtDate(s.lastMessageAt)}
+          />
+        )}
+
+        {/* Bloqueio — a regra anti-spam explicada, não só a data */}
+        {blockActive && (
+          <div className={`mt-0.5 rounded-lg px-2 py-1.5 flex items-start gap-1.5 ${
+            s.blockReason === "replied"
+              ? "bg-[#fdf2fa] border border-[#fbd0e8]"
+              : "bg-[#f8f9fb] border border-[#eef0f4]"
+          }`}>
+            <Ban size={10} className={`shrink-0 mt-0.5 ${
+              s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"
+            }`} />
+            <span className="text-[10px] text-[#64748b] leading-relaxed">
+              {s.blockReason === "replied" ? (
+                <>
+                  <strong className="text-[#bf2d99]">Anti-spam hold</strong> — this contact
+                  replied, so no new sends for 3 months. Frees up{" "}
+                  <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>.
+                </>
+              ) : (
+                <>
+                  <strong className="text-[#64748b]">Cycle cooldown</strong> — next attempt
+                  opens <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>.
+                </>
+              )}
+            </span>
+          </div>
+        )}
+
+        {s.state === "pending" && (
+          <Fact
+            icon={<Clock size={10} className="text-[#98a2b3]" />}
+            label="Status"
+            value="Not contacted yet"
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Fact({ icon, label, value, strong }: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  strong?: boolean
+}) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="shrink-0">{icon}</span>
+      <span className="text-[#98a2b3]">{label}</span>
+      <span className={strong ? "font-bold text-[#2f2b54] ml-auto" : "text-[#64748b] ml-auto"}>
+        {value}
+      </span>
     </div>
   )
 }
@@ -1122,81 +1489,6 @@ function SwapRepliedModal({
   )
 }
 
-// ============================================================
-// CampaignScheduleVisualization — roda o engine de scheduling com os params
-// da campanha rodando e renderiza o CampaignCalendar compartilhado.
-// ============================================================
-function CampaignScheduleVisualization({ campaign: c }: { campaign: CampaignDetail }) {
-  // Limite mensal da conta (vem do localStorage user)
-  const accountMonthlyEmailLimit = useMemo<number | null>(() => {
-    try {
-      const u = JSON.parse(localStorage.getItem("user") || "null") || {}
-      return typeof u.emailsPerMonthLimit === "number" && u.emailsPerMonthLimit > 0
-        ? u.emailsPerMonthLimit
-        : null
-    } catch { return null }
-  }, [])
-  // Quota da campanha — pra simplicidade usa o teto (80%); o user pode
-  // ajustar isso no Configure page e re-salvar.
-  const campaignMonthlyEmailBudget = accountMonthlyEmailLimit !== null
-    ? Math.floor(accountMonthlyEmailLimit * 0.8)
-    : null
-
-  // Total de initials = soma de emails escolhidos
-  const totalInitials = (c.queue || []).reduce(
-    (sum, q) => sum + (Array.isArray(q.emails) ? q.emails.length : 0),
-    0,
-  )
-  const followupSteps = c.followup?.enabled
-    ? (c.followup.templateIds || []).filter(Boolean).length
-    : 0
-  const maxPerDay = 15  // mesmo HARD_DAILY_CAP do CampaignNew
-  // Lê do campaign schedule persistido (default 30 se schema antigo)
-  const loopCooldownDays = c.schedule?.loopCooldownDays ?? 30
-
-  const today = useMemo(() => {
-    const d = new Date()
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate())
-  }, [])
-
-  // Start date do simulador = quando a campanha começou (launchedAt) ou foi
-  // criada (createdAt). Assim os meses ANTES de hoje também mostram a
-  // organização agendada — user pode navegar pra trás no calendar e ver
-  // como ficou o histórico, mesmo formato dos meses futuros.
-  const simStartDate = useMemo(() => {
-    const iso = c.launchedAt || c.createdAt
-    if (!iso) return today
-    const d = new Date(iso)
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate())
-  }, [c.launchedAt, c.createdAt, today])
-
-  const schedulePreview = useMemo(() => buildCampaignSchedule({
-    totalInitials,
-    followupEnabled: !!c.followup?.enabled,
-    followupSteps,
-    followupDelayDays: c.followup?.delayDays ?? 7,
-    loopCooldownDays,
-    sendDays: c.schedule?.sendDays || [1, 2, 3, 4, 5],
-    maxPerDay,
-    contactsPerWeek: c.schedule?.contactsPerWeek ?? 5,
-    monthlyEmailBudget: campaignMonthlyEmailBudget,
-    // Pula hoje pra próximo dia possível (não tenta fire today se já tarde)
-    startDate: effectiveStartDate(simStartDate, today),
-  }), [c, totalInitials, followupSteps, campaignMonthlyEmailBudget, simStartDate, today])
-
-  return (
-    <CampaignCalendar
-      sendDays={c.schedule?.sendDays || [1, 2, 3, 4, 5]}
-      sendHourStart={c.schedule?.sendHourStart ?? 9}
-      sendHourEnd={c.schedule?.sendHourEnd ?? 18}
-      totalBrands={c.brandIds.length}
-      maxPerDay={maxPerDay}
-      schedulePreview={schedulePreview}
-      today={today}
-      showExtras={false}
-    />
-  )
-}
 
 // ============================================================
 // ActivityLogs — sintetiza eventos da campanha a partir do que tá persistido
@@ -1213,6 +1505,10 @@ type LogEntry = {
   detail?: string
 }
 
+// Só os eventos mais recentes no hub — o histórico completo (com filtros)
+// já tem página própria em /campaigns/logs.
+const RECENT_EVENTS = 3
+
 function ActivityLogs({ campaign: c }: { campaign: CampaignDetail }) {
   const entries: LogEntry[] = useMemo(() => {
     // Prefer eventos persistidos (append-only no backend) — eles preservam
@@ -1226,7 +1522,7 @@ function ActivityLogs({ campaign: c }: { campaign: CampaignDetail }) {
           detail: e.detail || undefined,
         }))
         .sort((a, b) => b.at.getTime() - a.at.getTime())
-        .slice(0, 15)
+        .slice(0, RECENT_EVENTS)
     }
 
     // FALLBACK: campanhas antigas (criadas antes do append-only events) —
@@ -1248,7 +1544,7 @@ function ActivityLogs({ campaign: c }: { campaign: CampaignDetail }) {
       }
     }
     list.sort((a, b) => b.at.getTime() - a.at.getTime())
-    return list.slice(0, 15)
+    return list.slice(0, RECENT_EVENTS)
   }, [c])
 
   const cfg: Record<LogKind, { icon: React.ReactNode; color: string; bg: string }> = {
@@ -1315,362 +1611,6 @@ function ActivityLogs({ campaign: c }: { campaign: CampaignDetail }) {
   )
 }
 
-// ============================================================
-// CardCarousel — slider lateral pra cards com múltiplos items. Quando há
-// 1 só, renderiza sem chrome de navegação. Quando 2+, mostra ‹ › + counter
-// + dots. Usa translateX com transition pra slide suave.
-// ============================================================
-function CardCarousel({ children }: { children: React.ReactNode[] }) {
-  const items = children.filter(Boolean)
-  const [idx, setIdx] = useState(0)
-  const safeIdx = Math.min(idx, items.length - 1)
-  if (items.length === 0) return null
-  if (items.length === 1) return <div>{items[0]}</div>
-
-  return (
-    <div className="flex flex-col gap-2 min-h-0 flex-1">
-      <div className="relative overflow-hidden flex-1 min-h-0">
-        <div
-          className="flex transition-transform duration-300 ease-out h-full"
-          style={{ transform: `translateX(-${safeIdx * 100}%)` }}
-        >
-          {items.map((it, i) => (
-            <div key={i} className="w-full shrink-0 min-w-0">
-              {it}
-            </div>
-          ))}
-        </div>
-      </div>
-      {/* Nav: prev + dots + next */}
-      <div className="flex items-center justify-between gap-2 shrink-0">
-        <button
-          type="button"
-          onClick={() => setIdx((p) => Math.max(0, p - 1))}
-          disabled={safeIdx === 0}
-          aria-label="Previous"
-          className="w-7 h-7 rounded-full border border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40 hover:text-[#5e51a8] flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed transition"
-        >
-          ‹
-        </button>
-        <div className="flex items-center gap-1.5">
-          {items.map((_, i) => (
-            <button
-              key={i}
-              type="button"
-              onClick={() => setIdx(i)}
-              aria-label={`Go to ${i + 1}`}
-              className={`h-1.5 rounded-full transition-all ${
-                i === safeIdx ? "w-6 bg-[#5e51a8]" : "w-1.5 bg-[#e6e8ec] hover:bg-[#cbd5e1]"
-              }`}
-            />
-          ))}
-          <span className="ml-2 text-[10px] font-bold text-[#98a2b3] tabular-nums">
-            {safeIdx + 1} / {items.length}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={() => setIdx((p) => Math.min(items.length - 1, p + 1))}
-          disabled={safeIdx === items.length - 1}
-          aria-label="Next"
-          className="w-7 h-7 rounded-full border border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40 hover:text-[#5e51a8] flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed transition"
-        >
-          ›
-        </button>
-      </div>
-    </div>
-  )
-}
-
-// ============================================================
-// Helpers — lookup completo de templates do localStorage (nome, title, body)
-// ============================================================
-const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-
-type LookupTemplate = { name: string; title: string; body: string }
-
-function useTemplateLookup(): Record<string, LookupTemplate> {
-  return useMemo<Record<string, LookupTemplate>>(() => {
-    try {
-      const u = JSON.parse(localStorage.getItem("user") || "null") || {}
-      const tpls: any[] = Array.isArray(u.templates) ? u.templates : []
-      const map: Record<string, LookupTemplate> = {}
-      for (const t of tpls) {
-        const id = String(t._id || t.id || "")
-        if (id) map[id] = {
-          name: t.name || t.title || "(untitled)",
-          title: t.title || "",
-          body: t.body || "",
-        }
-      }
-      return map
-    } catch { return {} }
-  }, [])
-}
-
-// Strip HTML + colapsa whitespace pra preview limpo de body
-function templatePreview(body: string, maxLen = 140): string {
-  const plain = (body || "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim()
-  return plain.length > maxLen ? plain.slice(0, maxLen).trim() + "…" : plain
-}
-
-// ============================================================
-// TemplateRulesCard — regras de "Template by month" enriquecidas com
-// title + preview do body de cada template. Esconde quando não tem regras.
-// ============================================================
-function TemplateRulesCard({ campaign: c }: { campaign: CampaignDetail }) {
-  const rules = Array.isArray(c.templateRules) ? c.templateRules : []
-  const templates = useTemplateLookup()
-  if (rules.length === 0) return null
-
-  const ruleItems = rules.map((r, i) => {
-    const tpl = templates[r.templateId]
-    const tplName = tpl?.name || `Template ${String(r.templateId).slice(-6)}`
-    const activeMonths = Array.isArray(r.months) ? r.months : []
-    return (
-      <div key={i} className="rounded-xl border border-[#e6e8ec] bg-[#fafbfc] p-3 flex flex-col gap-2 h-full">
-        <div className="flex items-start justify-between gap-2 flex-wrap">
-          <div className="text-sm font-semibold text-[#2f2b54] flex items-center gap-2">
-            <span className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">
-              Rule {i + 1}
-            </span>
-            {r.label && <span className="truncate">{r.label}</span>}
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {MONTHS_SHORT.map((m, mIdx) => {
-              const monthNum = mIdx + 1
-              const active = activeMonths.length === 0 || activeMonths.includes(monthNum)
-              return (
-                <span
-                  key={monthNum}
-                  className={`text-[9px] font-bold rounded px-1 py-0.5 uppercase tracking-wider ${
-                    active
-                      ? "bg-[#5e51a8] text-white"
-                      : "bg-white border border-[#e6e8ec] text-[#cbd5e1]"
-                  }`}
-                >
-                  {m}
-                </span>
-              )
-            })}
-          </div>
-        </div>
-
-        <div className="rounded-lg bg-white border border-[#e9e3ff] p-3 flex flex-col gap-1 flex-1">
-          <div className="text-[10px] font-bold text-[#5e51a8] uppercase tracking-wider flex items-center gap-1">
-            <FileText size={10} /> {tplName}
-          </div>
-          {tpl?.title && (
-            <div className="text-xs font-semibold text-[#2f2b54] truncate">
-              {tpl.title}
-            </div>
-          )}
-          {tpl?.body && (
-            <div className="text-[11px] text-[#64748b] leading-relaxed">
-              {templatePreview(tpl.body, 140)}
-            </div>
-          )}
-          {!tpl && (
-            <div className="text-[11px] text-[#98a2b3] italic">
-              Template not found in your library
-            </div>
-          )}
-        </div>
-
-        {activeMonths.length === 0 && (
-          <div className="text-[10px] text-[#98a2b3] italic">
-            No months selected — applies every month (default).
-          </div>
-        )}
-      </div>
-    )
-  })
-
-  return (
-    <section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 h-full flex flex-col">
-      <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] flex items-center gap-1.5 mb-3 shrink-0">
-        <Calendar size={14} /> Template overrides by month
-        <span className="text-[#cbd5e1] font-normal normal-case ml-1">
-          · {rules.length} rule{rules.length === 1 ? "" : "s"}
-        </span>
-      </div>
-      <CardCarousel>{ruleItems}</CardCarousel>
-      <p className="text-[10px] text-[#98a2b3] mt-3 shrink-0 leading-relaxed">
-        When the current month matches a rule, that template replaces the default initial.<br />
-        First matching rule wins.
-      </p>
-    </section>
-  )
-}
-
-// ============================================================
-// FollowupTemplatesCard — mostra os templates de follow-up configurados
-// (com title + preview do body de cada). Só renderiza se follow-up enabled
-// e tem templates selecionados.
-// ============================================================
-function FollowupTemplatesCard({ campaign: c }: { campaign: CampaignDetail }) {
-  const templates = useTemplateLookup()
-  if (!c.followup?.enabled) return null
-  const ids = (c.followup.templateIds || []).filter(Boolean)
-  if (ids.length === 0) return null
-
-  const fuItems = ids.map((id, i) => {
-    const tpl = templates[id]
-    const tplName = tpl?.name || `Template ${String(id).slice(-6)}`
-    return (
-      <div key={i} className="rounded-xl border border-[#e6e8ec] bg-[#fafbfc] p-3 flex flex-col gap-2 h-full">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="text-sm font-semibold text-[#2f2b54] flex items-center gap-2">
-            <span className="text-[10px] font-bold text-pink-700 bg-pink-100 border border-pink-200 rounded px-1.5 py-0.5 uppercase tracking-wider">
-              FU #{i + 1}
-            </span>
-            <span className="truncate">{tplName}</span>
-          </div>
-          <div className="text-[10px] text-[#98a2b3] tabular-nums">
-            +{c.followup.delayDays * (i + 1)}d from initial
-          </div>
-        </div>
-        {tpl?.body ? (
-          <div className="rounded-lg bg-white border border-pink-100 p-2.5 flex-1">
-            <div className="text-[11px] text-[#64748b] leading-relaxed">
-              {templatePreview(tpl.body, 140)}
-            </div>
-          </div>
-        ) : !tpl ? (
-          <div className="text-[11px] text-[#98a2b3] italic">
-            Template not found in your library
-          </div>
-        ) : null}
-      </div>
-    )
-  })
-
-  return (
-    <section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 h-full flex flex-col">
-      <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] flex items-center gap-1.5 mb-3 shrink-0">
-        <Repeat size={14} /> Follow-up templates
-        <span className="text-[#cbd5e1] font-normal normal-case ml-1">
-          · {ids.length} step{ids.length === 1 ? "" : "s"} · {c.followup.delayDays}d apart
-        </span>
-      </div>
-      <CardCarousel>{fuItems}</CardCarousel>
-      <p className="text-[10px] text-[#98a2b3] mt-3 shrink-0 leading-relaxed">
-        Sent on the same thread as the initial email (no new subject).<br />
-        Stops automatically when the brand replies.
-      </p>
-    </section>
-  )
-}
-
-// ============================================================
-// AccountQuotaCard — mostra quanto da quota mensal de emails da conta
-// essa campanha está reservando, com barra visual.
-// ============================================================
-function AccountQuotaCard({ campaign: c }: { campaign: CampaignDetail }) {
-  // Limite mensal da conta + uso REAL (vem do localStorage user, populado
-  // no /user/me). null = plano unlimited.
-  const { limit: accountMonthlyEmailLimit, actualUsed } = useMemo<{ limit: number | null; actualUsed: number }>(() => {
-    try {
-      const u = JSON.parse(localStorage.getItem("user") || "null") || {}
-      const lim = typeof u.emailsPerMonthLimit === "number" && u.emailsPerMonthLimit > 0
-        ? u.emailsPerMonthLimit : null
-      const used = typeof u.monthEmailsSent === "number" ? u.monthEmailsSent : 0
-      return { limit: lim, actualUsed: used }
-    } catch { return { limit: null, actualUsed: 0 } }
-  }, [])
-
-  // Projeção: quanto a campanha vai consumir/mês em steady state.
-  //   sends/mês = totalContatos × sendsPerCycle × (30 / cycleDays)
-  // sendsPerCycle = 1 + followupSteps. cycleDays = loopCooldownDays do schedule.
-  const totalContacts = (c.queue || []).reduce(
-    (sum, q) => sum + (Array.isArray(q.emails) ? q.emails.length : 0),
-    0,
-  )
-  const followupSteps = c.followup?.enabled
-    ? (c.followup.templateIds || []).filter(Boolean).length
-    : 0
-  const sendsPerCycle = 1 + followupSteps
-  const cooldownDays = c.schedule?.loopCooldownDays ?? 30
-  const projectedMonthly = Math.round(totalContacts * sendsPerCycle * (30 / cooldownDays))
-
-  // Percentuais separados pra cada linha (atual vs projetado)
-  const actualPct = accountMonthlyEmailLimit
-    ? Math.min(100, Math.round((actualUsed / accountMonthlyEmailLimit) * 100))
-    : null
-  const projPct = accountMonthlyEmailLimit
-    ? Math.min(100, Math.round((projectedMonthly / accountMonthlyEmailLimit) * 100))
-    : null
-
-  // Cor escala com uso: roxo (brand) < 60%, âmbar < 90%, vermelho >= 90%.
-  function barColor(pct: number | null) {
-    if (pct === null) return "bg-[#5e51a8]"
-    if (pct >= 90) return "bg-red-500"
-    if (pct >= 60) return "bg-amber-500"
-    return "bg-[#5e51a8]"
-  }
-  function textColor(pct: number | null) {
-    if (pct === null) return "text-[#5e51a8]"
-    if (pct >= 90) return "text-red-600"
-    if (pct >= 60) return "text-amber-700"
-    return "text-[#5e51a8]"
-  }
-
-  return (
-    <InfoCard icon={<Sparkles size={14} />} title="Account quota">
-      {accountMonthlyEmailLimit === null ? (
-        <span className="text-xs text-[#98a2b3] italic">Your plan has no monthly limit.</span>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {/* ===== Linha 1: USO REAL este mês ===== */}
-          <div>
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
-                Actual this month
-              </div>
-              <span className={`text-[11px] font-bold tabular-nums ${textColor(actualPct)}`}>
-                {actualPct}%
-              </span>
-            </div>
-            <div className="mt-1 text-xs text-[#64748b]">
-              <strong className="text-[#2f2b54] tabular-nums">{actualUsed}</strong> of{" "}
-              <strong className="text-[#2f2b54] tabular-nums">{accountMonthlyEmailLimit}</strong> sent
-            </div>
-            <div className="mt-1.5 h-2 rounded-full bg-[#f0f2f6] overflow-hidden">
-              <div
-                className={`h-full transition-all duration-300 ${barColor(actualPct)}`}
-                style={{ width: `${actualPct}%` }}
-              />
-            </div>
-          </div>
-
-          {/* ===== Linha 2: PROJEÇÃO desta campanha ===== */}
-          <div className="pt-2 border-t border-dashed border-[#f0f2f6]">
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
-                This campaign projection
-              </div>
-              <span className={`text-[11px] font-bold tabular-nums ${textColor(projPct)}`}>
-                {projPct}%
-              </span>
-            </div>
-            <div className="mt-1 text-xs text-[#64748b]">
-              ~<strong className="text-[#2f2b54] tabular-nums">{projectedMonthly}</strong>/month at steady state
-            </div>
-            <div className="mt-1.5 h-2 rounded-full bg-[#f0f2f6] overflow-hidden">
-              <div
-                className={`h-full transition-all duration-300 ${barColor(projPct)}`}
-                style={{ width: `${projPct}%` }}
-              />
-            </div>
-            <div className="mt-1 text-[10px] text-[#98a2b3]">
-              Estimated budget once the cycle stabilizes.
-            </div>
-          </div>
-        </div>
-      )}
-    </InfoCard>
-  )
-}
 
 function StatTile({
   icon, label, value, hint, accent,
@@ -1693,29 +1633,6 @@ function StatTile({
   )
 }
 
-function InfoCard({
-  icon, title, children, action,
-}: {
-  icon: React.ReactNode
-  title: string
-  children: React.ReactNode
-  // Slot opcional pro canto superior direito (botão, link, etc)
-  action?: React.ReactNode
-}) {
-  return (
-    <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 h-full flex flex-col">
-      <div className="flex items-start justify-between gap-2 mb-2 shrink-0">
-        <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] flex items-center gap-1.5">
-          {icon} {title}
-        </div>
-        {action && <div className="shrink-0">{action}</div>}
-      </div>
-      <div className="flex-1 min-h-0 flex flex-col">
-        {children}
-      </div>
-    </div>
-  )
-}
 
 // ============================================================
 // SwapBrandCard — card visual rico (estilo "Pick brands" do CampaignNew)
