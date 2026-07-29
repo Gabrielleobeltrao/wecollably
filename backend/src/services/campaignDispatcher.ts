@@ -22,6 +22,7 @@ import {
   startOutreach,
 } from "./outreach.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
+import { generateCampaignEmail } from "./campaignAiEmail.js"
 import { getCooldownFor } from "./manualCooldown.js"
 import dayjs from "dayjs"
 
@@ -221,7 +222,9 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   // ===== Resolve templates =====
   const userTemplates: any[] = Array.isArray(user.templates) ? user.templates : []
   const tpl = pickTemplateForToday(campaign, userTemplates)
-  if (!tpl) {
+  // Sem template só é impeditivo no modo template. Com IA o corpo e o assunto
+  // vêm da geração, então uma template apagada não pode travar a campanha.
+  if (!tpl && !campaign.aiGeneration?.enabled) {
     console.warn(`[campaignDispatcher] campaign ${campaign._id} has no valid template — skipping`)
     return result
   }
@@ -229,6 +232,17 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   const fuTemplateIds = followupEnabled && Array.isArray(campaign.followup.templateIds)
     ? campaign.followup.templateIds.filter(Boolean)
     : []
+
+  // Campanha com IA escreve TODOS os emails (inicial e follow-ups). O corpo
+  // dos follow-ups é gerado pelo followupSender no momento do disparo.
+  const aiEnabled = !!campaign.aiGeneration?.enabled
+
+  // Quantos follow-ups agendar. Sem IA = 1 por template escolhido. Com IA não
+  // há templates, então vem do campo `steps` — sem isso o outreach agendaria
+  // zero follow-ups e a sequência morreria no inicial.
+  const fuSteps = aiEnabled
+    ? Math.max(0, Number(campaign.followup?.steps) || 0)
+    : fuTemplateIds.length
 
   // ===== Pré-carrega brands pra montar template vars =====
   const brandIds = Array.from(new Set(todayAssignments.map((a) => a.brandId)))
@@ -300,15 +314,69 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
       continue
     }
 
-    // ===== Render template =====
+    // ===== Monta o conteúdo do email =====
     const normalizedList = Array.isArray(brand.emailList)
       ? brand.emailList.map((e: any) => (typeof e === "string" ? { email: e } : e))
       : []
     const info = normalizedList.find((e: any) => String(e?.email || "").toLowerCase() === a.email)
     const firstName = info?.firstname || inferFirstNameFromEmail(a.email)
     const vars = { firstName, companyName: brand.name || "", ...buildSocialVars(user) }
-    const subject = fillPlaceholders(tpl.title || "", vars)
-    const renderedHtml = fillPlaceholders(tpl.body || "", vars)
+
+    let subject: string
+    let renderedHtml: string
+
+    if (aiEnabled) {
+      // ===== Geração por IA (mesmo caminho do BrandPopup) =====
+      const gen = await generateCampaignEmail({
+        userDoc:  user,
+        brandId:  a.brandId,
+        prompt:   String(campaign.aiGeneration?.prompt || ""),
+        options:  campaign.aiGeneration || {},
+      })
+
+      if (gen.status === "credits_exhausted" || gen.status === "not_configured") {
+        // Decisão de produto: em vez de enviar a template (que o user não
+        // escolheu pra este envio), pausa e avisa. O motivo fica persistido
+        // pra UI explicar e oferecer as saídas.
+        const t = new Date()
+        const reasonText = gen.status === "credits_exhausted"
+          ? "Auto-paused: AI credits ran out"
+          : "Auto-paused: AI generation is not available"
+        await Campaign.updateOne(
+          { _id: campaign._id, status: "active" },
+          {
+            $set: { status: "paused", pausedAt: t, pausedReason: "ai_credits_exhausted" },
+            $push: { events: { kind: "paused", at: t, text: reasonText, detail: "ai_credits" } },
+          },
+        )
+        await Conversation.updateMany(
+          { campaignId: campaign._id, status: "open" },
+          { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_paused" } },
+        )
+        result.paused = true
+        return result
+      }
+
+      if (gen.status === "failed") {
+        // Erro transitório (rede/provider) — NÃO pausa a campanha. Pula este
+        // contato; o próximo tick tenta de novo.
+        await Campaign.updateOne(
+          { _id: campaign._id },
+          { $push: { events: { kind: "skipped", at: new Date(), text: `Skipped ${brand.name}: AI generation failed`, detail: gen.reason } } },
+        )
+        result.skipped++
+        continue
+      }
+
+      // A IA já escreve com o nome da brand/contato embutido, mas ainda
+      // passamos pelo fillPlaceholders: se ela usar {{firstName}} etc, resolve.
+      subject = fillPlaceholders(gen.subject || tpl.title || "", vars)
+      renderedHtml = fillPlaceholders(gen.body, vars)
+    } else {
+      subject = fillPlaceholders(tpl.title || "", vars)
+      renderedHtml = fillPlaceholders(tpl.body || "", vars)
+    }
+
     const BASE = process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181"
     const trackingId = newTrackingId()
     const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)
@@ -321,9 +389,9 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
         subject:    subject || "(no subject)",
         html:       trackedHtml,
         trackingId,
-        followup: followupEnabled && fuTemplateIds.length > 0
-          ? { enabled: true, delayDays: followupDelayDays, templateIds: fuTemplateIds }
-          : { enabled: false, delayDays: 7, templateIds: [] },
+        followup: followupEnabled && fuSteps > 0
+          ? { enabled: true, delayDays: followupDelayDays, templateIds: fuTemplateIds, steps: fuSteps }
+          : { enabled: false, delayDays: 7, templateIds: [], steps: 0 },
       })
 
       // Marca conv como sendo dessa campaign (vital pra reply/open hooks)

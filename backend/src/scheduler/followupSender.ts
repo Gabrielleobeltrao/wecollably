@@ -7,6 +7,7 @@ import { Message } from "../models/message.js"
 import { Campaign } from "../models/campaign.js"
 import { getMailer } from "../services/mailer/index.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
+import { generateCampaignFollowup } from "../services/campaignAiEmail.js"
 import {
   fillPlaceholders,
   inferFirstNameFromEmail,
@@ -72,9 +73,13 @@ async function processOneConversation(conv: any) {
   // Belt-and-suspenders: a rota /campaigns/:id/pause já zera nextFollowupAt em
   // bulk, mas se o sender pegou a conv num race condition (paused entre claim
   // e fire), aborta sem enviar.
+  // Campanha dona da conv (quando houver) — precisamos dela pro status E pra
+  // saber se os emails desta campanha são escritos por IA.
+  let campaign: any = null
   if (conv.campaignId) {
-    const camp = await Campaign.findById(conv.campaignId).select("status").lean() as any
-    if (!camp || camp.status !== "active") {
+    campaign = await Campaign.findById(conv.campaignId)
+      .select("status aiGeneration").lean() as any
+    if (!campaign || campaign.status !== "active") {
       await Conversation.updateOne(
         { _id: conv._id },
         { $set: { nextFollowupAt: null, stopReason: "campaign_not_active" } },
@@ -192,11 +197,58 @@ async function processOneConversation(conv: any) {
 
   const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
 
-  const rawHtml = fuTpl?.body?.trim()
-    ? fuTpl.body
-    : `<p>Hi {{firstName}},</p>
+  // ===== Corpo do follow-up: IA ou template =====
+  // Campanhas com aiGeneration escrevem TODOS os emails por IA, não só o
+  // inicial — senão a voz mudaria no meio da thread.
+  let rawHtml: string | null = null
+
+  if (campaign?.aiGeneration?.enabled) {
+    const gen = await generateCampaignFollowup({
+      userDoc:      user,
+      brandId:      String(conv.brandId || ""),
+      campaignPrompt: String(campaign.aiGeneration?.prompt || ""),
+      previousHtml: String(lastOutbound.html || lastOutbound.text || ""),
+      stepNumber:   newIndex,
+      options:      campaign.aiGeneration || {},
+    })
+
+    if (gen.status === "credits_exhausted" || gen.status === "not_configured") {
+      // Mesma regra do inicial: sem crédito, a campanha PAUSA em vez de mandar
+      // algo que o usuário não escolheu.
+      const t = new Date()
+      await Campaign.updateOne(
+        { _id: conv.campaignId, status: "active" },
+        {
+          $set: { status: "paused", pausedAt: t, pausedReason: "ai_credits_exhausted" },
+          $push: { events: { kind: "paused", at: t, text: "Auto-paused: AI credits ran out on a follow-up", detail: "ai_credits" } },
+        },
+      )
+      await Conversation.updateMany(
+        { campaignId: conv.campaignId, status: "open" },
+        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_paused" } },
+      )
+      return
+    }
+
+    if (gen.status === "failed") {
+      // Transitório — reagenda pra daqui a pouco em vez de queimar o step.
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $set: { nextFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
+      )
+      return
+    }
+
+    rawHtml = gen.body
+  }
+
+  if (!rawHtml) {
+    rawHtml = fuTpl?.body?.trim()
+      ? fuTpl.body
+      : `<p>Hi {{firstName}},</p>
 <p>Just following up on my previous email about {{companyName}}. I'd love to hear your thoughts when you have a moment.</p>
 <p>Best,<br/>${[user.firstName, user.lastName].filter(Boolean).join(" ")}</p>`
+  }
 
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
   const renderedHtml = fillPlaceholders(rawHtml, vars)
@@ -319,7 +371,11 @@ async function processOneOnr(conv: any) {
     User.findById(conv.userId).lean() as Promise<any>,
     Campaign.findById(conv.campaignId).lean() as Promise<any>,
   ])
-  if (!user || !campaign?.openedNoreply?.enabled || !campaign.openedNoreply.templateId) {
+  // Template de ONR só é exigido no modo template — com IA o corpo é gerado
+  // aqui mesmo, então não há template pra checar.
+  const onrAiMode = !!campaign?.aiGeneration?.enabled
+  if (!user || !campaign?.openedNoreply?.enabled
+      || (!onrAiMode && !campaign.openedNoreply.templateId)) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null } })
     return
   }
@@ -348,10 +404,10 @@ async function processOneOnr(conv: any) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: dayjs().add(60, "minute").toDate() } })
     return
   }
-  // Resolve template
+  // Resolve template (só no modo template — com IA o corpo vem da geração)
   const userTpls: any[] = Array.isArray(user.templates) ? user.templates : []
   const tpl = userTpls.find((t) => String(t?._id || t?.id) === String(campaign.openedNoreply.templateId))
-  if (!tpl?.body) {
+  if (!onrAiMode && !tpl?.body) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null, onrSent: true } })
     return
   }
@@ -383,8 +439,49 @@ async function processOneOnr(conv: any) {
   // checkCooldown não se aplica aqui.
 
   const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
+
+  // ONR também é um follow-up — em campanha com IA, escrito por IA.
+  let onrHtml: string | null = null
+  if (campaign?.aiGeneration?.enabled) {
+    const gen = await generateCampaignFollowup({
+      userDoc:        user,
+      brandId:        String(conv.brandId || ""),
+      campaignPrompt: [
+        String(campaign.aiGeneration?.prompt || ""),
+        "This contact OPENED the previous email but did not reply — acknowledge their interest lightly, without being pushy about the fact that they opened it.",
+      ].filter(Boolean).join("\n\n"),
+      previousHtml:   String(lastOutbound.html || lastOutbound.text || ""),
+      stepNumber:     (conv.followupIndex || 0) + 1,
+      options:        campaign.aiGeneration || {},
+    })
+
+    if (gen.status === "credits_exhausted" || gen.status === "not_configured") {
+      const t = new Date()
+      await Campaign.updateOne(
+        { _id: campaign._id, status: "active" },
+        {
+          $set: { status: "paused", pausedAt: t, pausedReason: "ai_credits_exhausted" },
+          $push: { events: { kind: "paused", at: t, text: "Auto-paused: AI credits ran out on a follow-up", detail: "ai_credits" } },
+        },
+      )
+      await Conversation.updateMany(
+        { campaignId: campaign._id, status: "open" },
+        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_paused" } },
+      )
+      return
+    }
+    if (gen.status === "failed") {
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $set: { nextOnrFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
+      )
+      return
+    }
+    onrHtml = gen.body
+  }
+
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
-  const renderedHtml = fillPlaceholders(tpl.body, vars)
+  const renderedHtml = fillPlaceholders(onrHtml || tpl?.body || "", vars)
   const BASE = process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181"
   const trackingId = newTrackingId()
   const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)

@@ -4,6 +4,8 @@ import { Campaign } from "../models/campaign.js"
 import { Brand } from "../models/brand.js"
 import { User, hasCampaigns } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
+import { getAiCreditsStatus } from "../services/aiCredits.js"
+import { estimateAiEmailsLeft, AI_EMAIL_ESTIMATED_COST } from "../services/campaignAiEmail.js"
 
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -59,31 +61,90 @@ function sanitizeReEngagementRules(raw: any, validTemplateIds: Set<string>): ReE
   return out
 }
 
-function sanitizeFollowup(raw: any): { enabled: boolean; delayDays: number; templateIds: string[] } {
-  if (!raw || typeof raw !== "object") return { enabled: false, delayDays: 7, templateIds: [] }
+/**
+ * @param aiMode  campanha escreve por IA — nesse caso não há templates de
+ *                follow-up, e a quantidade vem de `steps`.
+ */
+function sanitizeFollowup(
+  raw: any,
+  aiMode = false,
+): { enabled: boolean; delayDays: number; templateIds: string[]; steps: number } {
+  if (!raw || typeof raw !== "object") {
+    return { enabled: false, delayDays: 7, templateIds: [], steps: 0 }
+  }
   const ids = Array.isArray(raw.templateIds)
     ? raw.templateIds.map((x: any) => String(x || "").trim()).filter(Boolean).slice(0, 3)
     : []
   let delay = Number(raw.delayDays)
   if (!Number.isFinite(delay)) delay = 7
   delay = Math.max(3, Math.min(30, Math.floor(delay)))
+
+  // No modo template a quantidade É o número de templates — manter os dois em
+  // sincronia evita divergência silenciosa entre o que foi escolhido e o que
+  // é enviado.
+  const rawSteps = Number(raw.steps)
+  const steps = aiMode
+    ? Math.max(0, Math.min(3, Number.isFinite(rawSteps) ? Math.floor(rawSteps) : 0))
+    : ids.length
+
   return {
-    enabled: !!raw.enabled && ids.length > 0,
+    enabled: !!raw.enabled && steps > 0,
     delayDays: delay,
     templateIds: ids,
+    steps,
   }
 }
 
 // Sanitize do opened-no-reply: single template + delay 0-14d. Só "enabled"
 // se templateId não-vazio (mesmo padrão do followup).
-function sanitizeOpenedNoreply(raw: any): { enabled: boolean; templateId: string; delayDays: number } {
+/**
+ * aiGeneration — quando ligado, o dispatcher escreve cada email inicial via IA
+ * em vez de renderizar a template. O prompt é o mesmo briefing livre do
+ * BrandPopup (opcional: brandId + defaults do user já dão contexto).
+ */
+/**
+ * Nome automático pra campanhas criadas sem nome. Só serve pra distinguir
+ * campanhas arquivadas no histórico — a campanha ativa é sempre "a sua".
+ * Ex: "Campaign · Jul 2026"
+ */
+function defaultCampaignName(): string {
+  const now = new Date()
+  const month = now.toLocaleString("en-US", { month: "short" })
+  return `Campaign · ${month} ${now.getFullYear()}`
+}
+
+const AI_OPTION_FIELDS = ["tone", "length", "goal", "language", "format", "emoji"] as const
+
+function sanitizeAiGeneration(raw: any): Record<string, any> {
+  const empty: Record<string, any> = { enabled: false, prompt: "" }
+  for (const f of AI_OPTION_FIELDS) empty[f] = ""
+  if (!raw || typeof raw !== "object") return empty
+
+  const out: Record<string, any> = {
+    enabled: !!raw.enabled,
+    prompt: String(raw.prompt || "").trim().slice(0, 800),
+  }
+  // Valores válidos são validados pelo gerador (que ignora o que não conhece);
+  // aqui só limitamos tamanho pra não guardar lixo.
+  for (const f of AI_OPTION_FIELDS) out[f] = String(raw[f] || "").trim().slice(0, 40)
+  return out
+}
+
+/**
+ * @param aiMode  campanha escreve por IA — o ONR não precisa de template,
+ *                o corpo é gerado no momento do disparo.
+ */
+function sanitizeOpenedNoreply(
+  raw: any,
+  aiMode = false,
+): { enabled: boolean; templateId: string; delayDays: number } {
   if (!raw || typeof raw !== "object") return { enabled: false, templateId: "", delayDays: 2 }
   const templateId = String(raw.templateId || "").trim()
   let delay = Number(raw.delayDays)
   if (!Number.isFinite(delay)) delay = 2
   delay = Math.max(0, Math.min(14, Math.floor(delay)))
   return {
-    enabled: !!raw.enabled && !!templateId,
+    enabled: !!raw.enabled && (aiMode || !!templateId),
     templateId,
     delayDays: delay,
   }
@@ -143,10 +204,17 @@ export async function createCampaign(req: Request, res: Response) {
 
   const body = req.body || {}
   const name = String(body.name || "").trim().slice(0, 120)
-  if (!name) return res.status(400).json({ error: "missing_name" })
+  // Nome é opcional: como só existe uma campanha por conta, pedir um nome era
+  // burocracia. Ele continua existindo pra identificar campanhas ARQUIVADAS no
+  // histórico, então geramos um a partir da data quando não vem do cliente.
+  const finalName = name || defaultCampaignName()
 
+  // No modo IA não há template: o dispatcher escreve cada email na hora.
+  const aiGeneration = sanitizeAiGeneration(body.aiGeneration)
   const initialTemplateId = String(body.initialTemplateId || "").trim()
-  if (!initialTemplateId) return res.status(400).json({ error: "missing_initial_template" })
+  if (!initialTemplateId && !aiGeneration.enabled) {
+    return res.status(400).json({ error: "missing_initial_template" })
+  }
 
   // Valida templates contra o user + plano libera campanha
   const user = await User.findById(userId).select({ templates: 1, plan: 1 }).lean() as any
@@ -156,21 +224,25 @@ export async function createCampaign(req: Request, res: Response) {
   }
 
   const userTemplates: any[] = Array.isArray(user.templates) ? user.templates : []
-  const initialTpl = userTemplates.find((t) => String(t._id) === initialTemplateId)
-  if (!initialTpl) return res.status(400).json({ error: "invalid_initial_template" })
-
-  const followup = sanitizeFollowup(body.followup)
-  const openedNoreply = sanitizeOpenedNoreply(body.openedNoreply)
-  // Valida que templateId do opened-no-reply pertence ao user
-  if (openedNoreply.enabled && !userTemplates.some((t) => String(t._id) === openedNoreply.templateId)) {
-    return res.status(400).json({ error: "invalid_opened_noreply_template" })
+  if (initialTemplateId) {
+    const initialTpl = userTemplates.find((t) => String(t._id) === initialTemplateId)
+    if (!initialTpl) return res.status(400).json({ error: "invalid_initial_template" })
   }
-  // Valida templateIds de follow-up também (se enabled)
-  if (followup.enabled) {
-    const invalid = followup.templateIds.filter(
-      (id) => !userTemplates.some((t) => String(t._id) === id),
-    )
-    if (invalid.length > 0) return res.status(400).json({ error: "invalid_followup_templates" })
+
+  const followup = sanitizeFollowup(body.followup, aiGeneration.enabled)
+  const openedNoreply = sanitizeOpenedNoreply(body.openedNoreply, aiGeneration.enabled)
+  // No modo IA não há templates de follow-up/ONR pra validar — o corpo de cada
+  // email é gerado no disparo.
+  if (!aiGeneration.enabled) {
+    if (openedNoreply.enabled && !userTemplates.some((t) => String(t._id) === openedNoreply.templateId)) {
+      return res.status(400).json({ error: "invalid_opened_noreply_template" })
+    }
+    if (followup.enabled) {
+      const invalid = followup.templateIds.filter(
+        (id) => !userTemplates.some((t) => String(t._id) === id),
+      )
+      if (invalid.length > 0) return res.status(400).json({ error: "invalid_followup_templates" })
+    }
   }
 
   // Template rules + re-engagement (ambos opcionais)
@@ -231,7 +303,7 @@ export async function createCampaign(req: Request, res: Response) {
 
   const campaign = await Campaign.create({
     userId,
-    name,
+    name: finalName,
     status: "draft",
     brandIds:          ownedIds,
     queue,
@@ -240,6 +312,7 @@ export async function createCampaign(req: Request, res: Response) {
     openedNoreply,
     templateRules,
     reEngagementRules,
+    aiGeneration,
     schedule,
     stops,
     events: [{ kind: "created", at: new Date(), text: "Campaign created" }],
@@ -271,17 +344,39 @@ export async function listCampaigns(req: Request, res: Response) {
  * receba sempre os mesmos campos enriquecidos.
  */
 async function attachLiveState(campaign: any) {
+  // Nome do template inicial resolvido aqui (não no frontend via localStorage,
+  // que fica stale e faz a UI mostrar "template not found" com a campanha sã).
+  let initialTemplateName: string | null = null
+  if (campaign?.initialTemplateId && campaign?.userId) {
+    const owner = await User.findById(campaign.userId).select({ templates: 1 }).lean() as any
+    const tpl = (owner?.templates || []).find(
+      (t: any) => String(t._id) === String(campaign.initialTemplateId),
+    )
+    initialTemplateName = tpl?.name || null
+  }
+
   const cooldownDays = Number(campaign?.schedule?.loopCooldownDays) || 30
   const COOLDOWN_MS = cooldownDays * 86_400_000
   const REPLY_COOLDOWN_MS = 90 * 86_400_000  // 3 meses
 
   const convs = await Conversation.find({ campaignId: campaign._id })
-    .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1, repliedAt: 1 }).lean() as any[]
+    .select({
+      brandId: 1, brandEmail: 1, status: 1, createdAt: 1, repliedAt: 1,
+      lastMessageAt: 1, unreadCount: 1,
+      followupIndex: 1, followupMax: 1, nextFollowupAt: 1,
+      nextOnrFollowupAt: 1, onrSent: 1, stopReason: 1,
+    }).lean() as any[]
 
   const cycleByEmail: Record<string, Record<string, number>> = {}
   const sentEmails: Record<string, string[]> = {}
   const repliedEmails: Record<string, string[]> = {}
-  const latestByPair = new Map<string, { createdAt: Date; replied: boolean; repliedAt: Date | null }>()
+  type PairInfo = {
+    createdAt: Date
+    replied: boolean
+    repliedAt: Date | null
+    latest: any            // conv mais recente do par — fonte dos timings
+  }
+  const latestByPair = new Map<string, PairInfo>()
 
   for (const c of convs) {
     const bid = String(c.brandId)
@@ -297,6 +392,7 @@ async function attachLiveState(campaign: any) {
         createdAt: c.createdAt,
         replied: prev?.replied || isReplied,
         repliedAt: isReplied ? (c.repliedAt || c.createdAt) : (prev?.repliedAt || null),
+        latest: c,
       })
     } else if (isReplied) {
       latestByPair.set(key, {
@@ -322,36 +418,121 @@ async function attachLiveState(campaign: any) {
   // FILTRO: só inclui replied que AINDA estão no queue (= swappáveis).
   const repliedMeta: Array<{ brandId: string; email: string; repliedAt: string; cooldownEndsAt: string }> = []
 
+  // Estado detalhado por (brandId, email) — alimenta os cards expansíveis de
+  // brand no dashboard. Consolida numa struct só tudo que a UI precisa mostrar:
+  // em que ponto do ciclo está, quando sai o próximo follow-up, e se há
+  // bloqueio ativo (reply = 3 meses, ou cooldown do loop).
+  const contactState: Record<string, Record<string, any>> = {}
+  const putState = (bid: string, em: string, s: any) => {
+    if (!contactState[bid]) contactState[bid] = {}
+    contactState[bid][em] = s
+  }
+
   const now = Date.now()
   for (const [key, info] of latestByPair) {
     const [bid, em] = key.split("|")
+    const last = info.latest || {}
+    const cycle = cycleByEmail[bid]?.[em] || 0
+    // Campos comuns a qualquer estado
+    const base = {
+      cycle,
+      conversationId: last._id ? String(last._id) : null,
+      lastMessageAt: last.lastMessageAt ? new Date(last.lastMessageAt).toISOString() : null,
+      unreadCount: Number(last.unreadCount) || 0,
+    }
+
     if (info.replied) {
       // repliedEmails (pra pílulas) inclui TUDO (mostra histórico mesmo se
       // swappado). Mas repliedMeta (pro popup) inclui só quem ainda está no queue.
       if (!repliedEmails[bid]) repliedEmails[bid] = []
       repliedEmails[bid].push(em)
+      const repliedAt = info.repliedAt || info.createdAt
+      const cooldownEndsAt = new Date(+new Date(repliedAt) + REPLY_COOLDOWN_MS).toISOString()
       if (queueSet.has(key)) {
-        const repliedAt = info.repliedAt || info.createdAt
         repliedMeta.push({
           brandId: bid,
           email: em,
           repliedAt: new Date(repliedAt).toISOString(),
-          cooldownEndsAt: new Date(+new Date(repliedAt) + REPLY_COOLDOWN_MS).toISOString(),
+          cooldownEndsAt,
         })
       }
+      putState(bid, em, {
+        ...base,
+        state: "replied",
+        repliedAt: new Date(repliedAt).toISOString(),
+        // Bloqueio anti-spam: nenhum envio novo pra esse par por 3 meses.
+        blockedUntil: cooldownEndsAt,
+        blockReason: "replied",
+        nextFollowupAt: null,
+        followupIndex: Number(last.followupIndex) || 0,
+        followupMax: Number(last.followupMax) || 0,
+      })
       continue
     }
+
     // Última conv ainda dentro do cooldown → "Sent · ciclo atual"
+    const cycleEndsAt = new Date(+new Date(info.createdAt) + COOLDOWN_MS).toISOString()
     if (now - new Date(info.createdAt).getTime() < COOLDOWN_MS) {
       if (!sentEmails[bid]) sentEmails[bid] = []
       sentEmails[bid].push(em)
+      putState(bid, em, {
+        ...base,
+        state: "sent",
+        // ONR (abriu mas não respondeu) tem precedência sobre o follow-up
+        // regular — o followupSender cancela o regular quando ONR dispara.
+        nextFollowupAt: last.nextOnrFollowupAt
+          ? new Date(last.nextOnrFollowupAt).toISOString()
+          : last.nextFollowupAt ? new Date(last.nextFollowupAt).toISOString() : null,
+        nextFollowupKind: last.nextOnrFollowupAt ? "opened-no-reply" : "followup",
+        followupIndex: Number(last.followupIndex) || 0,
+        followupMax: Number(last.followupMax) || 0,
+        onrSent: !!last.onrSent,
+        stopReason: last.stopReason || null,
+        // Quando a sequência acaba sem resposta, o par fica em espera até o
+        // cooldown do loop expirar e um novo ciclo começar.
+        blockedUntil: cycleEndsAt,
+        blockReason: "cycle",
+        repliedAt: null,
+      })
+      continue
     }
-    // else: passou do cooldown e não respondeu → cai como "pending do próximo ciclo"
-    //       (frontend rende como Pending + cycle badge)
+    // Passou do cooldown e não respondeu → pending do próximo ciclo
+    putState(bid, em, {
+      ...base,
+      state: "pending",
+      nextFollowupAt: null,
+      followupIndex: 0,
+      followupMax: 0,
+      blockedUntil: null,
+      blockReason: null,
+      repliedAt: null,
+    })
   }
   // Sort por repliedAt asc (mais antigo primeiro)
   repliedMeta.sort((a, b) => +new Date(a.repliedAt) - +new Date(b.repliedAt))
-  return { ...campaign, sentEmails, repliedEmails, cycleByEmail, repliedMeta }
+  // Status de créditos de IA — só quando a campanha usa geração automática.
+  // Alimenta o aviso no dashboard: com a IA ligada, ficar sem crédito PAUSA a
+  // campanha, então o usuário precisa ver isso chegando.
+  let aiCredits: any = null
+  if (campaign?.aiGeneration?.enabled && campaign?.userId) {
+    const owner = await User.findById(campaign.userId)
+      .select({ plan: 1, stripe: 1, aiCreditsUsage: 1 }).lean() as any
+    if (owner) {
+      const status = getAiCreditsStatus(owner)
+      aiCredits = {
+        ...status,
+        emailsLeft: estimateAiEmailsLeft(status.remaining),
+        costPerEmail: AI_EMAIL_ESTIMATED_COST,
+      }
+    }
+  }
+
+  return {
+    ...campaign,
+    sentEmails, repliedEmails, cycleByEmail, repliedMeta, contactState,
+    initialTemplateName,
+    aiCredits,
+  }
 }
 
 /**
@@ -408,8 +589,18 @@ export async function updateCampaign(req: Request, res: Response) {
     }
   }
 
-  if (body.followup !== undefined) $set.followup = sanitizeFollowup(body.followup)
-  if (body.openedNoreply !== undefined) $set.openedNoreply = sanitizeOpenedNoreply(body.openedNoreply)
+  // aiGeneration precisa ser resolvido ANTES do followup: é ele que decide se
+  // a quantidade de follow-ups vem de `steps` ou do número de templates.
+  const aiUpdate = body.aiGeneration !== undefined ? sanitizeAiGeneration(body.aiGeneration) : null
+  if (aiUpdate) $set.aiGeneration = aiUpdate
+  if (body.followup !== undefined) {
+    const aiMode = aiUpdate ? aiUpdate.enabled : !!existing?.aiGeneration?.enabled
+    $set.followup = sanitizeFollowup(body.followup, aiMode)
+  }
+  if (body.openedNoreply !== undefined) {
+    const aiMode = aiUpdate ? aiUpdate.enabled : !!existing?.aiGeneration?.enabled
+    $set.openedNoreply = sanitizeOpenedNoreply(body.openedNoreply, aiMode)
+  }
   if (typeof body.initialTemplateId === "string" && body.initialTemplateId.trim()) {
     $set.initialTemplateId = body.initialTemplateId.trim()
   }
@@ -594,7 +785,10 @@ export async function resumeCampaign(req: Request, res: Response) {
     {
       // Não zera pausedAt — preserva histórico do último pause; o events array
       // é a fonte autoritativa pra "quando pausou pela última vez".
-      $set: { status: "active" },
+      // pausedReason SIM é zerado: ele descreve a pausa vigente, e ao retomar
+      // não há mais pausa. (Se os créditos ainda estiverem zerados, o próximo
+      // tick do dispatcher pausa de novo e regrava o motivo.)
+      $set: { status: "active", pausedReason: null },
       $push: { events: { kind: "resumed", at: now, text: "Campaign resumed" } },
     },
     { new: true },

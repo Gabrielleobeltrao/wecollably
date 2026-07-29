@@ -7,10 +7,12 @@ const AiUsageLogSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
 
-    // Identifica QUAL endpoint/feature consumiu — pra quando tivermos +1 fluxo de AI
+    // Identifica QUAL endpoint/feature consumiu.
+    //  template_generate = geração manual (Templates page / BrandPopup)
+    //  campaign_email    = geração automática por envio do campaignDispatcher
     feature: {
       type: String,
-      enum: ["template_generate"],
+      enum: ["template_generate", "campaign_email"],
       required: true,
       index: true,
     },

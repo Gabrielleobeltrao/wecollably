@@ -45,12 +45,47 @@ const CampaignSchema = new Schema(
     queue:    { type: [CampaignQueueItemSchema], default: [] },
 
     // ===== Content =====
-    initialTemplateId: { type: String, required: true }, // id da template do user.templates[]
+    // id da template do user.templates[]. Obrigatório só no modo template —
+    // com aiGeneration.enabled o corpo e o assunto vêm da geração, então não
+    // há template pra exigir.
+    initialTemplateId: {
+      type: String,
+      required: function (this: any) { return !this.aiGeneration?.enabled },
+      default: "",
+    },
+
+    // Geração por IA do email inicial. Quando ligado, o dispatcher escreve um
+    // email novo POR CONTATO usando o mesmo caminho do BrandPopup (contexto
+    // web-cached da brand + generateTemplate), em vez de renderizar a template.
+    //
+    // Custo: cada envio consome créditos de IA (~12-18). Se os créditos zerarem
+    // no meio da campanha, o dispatcher PAUSA a campanha (pausedReason=
+    // "ai_credits_exhausted") em vez de enviar algo que o user não escolheu.
+    // A template continua obrigatória — é o que volta a valer se o user
+    // desligar a IA, e o que alimenta follow-ups (que não usam IA).
+    aiGeneration: {
+      enabled: { type: Boolean, default: false },
+      // Briefing livre — equivale ao campo de prompt do BrandPopup.
+      prompt:  { type: String,  default: "", maxlength: 800 },
+      // Personalização, os mesmos controles do popup de contato. Guardados na
+      // campanha (e não só em user.aiGeneratorDefaults) pra que a voz dela não
+      // mude quando o usuário gerar um email avulso com outras opções.
+      // "" = Auto (o modelo decide).
+      tone:     { type: String, default: "" },
+      length:   { type: String, default: "" },
+      goal:     { type: String, default: "" },
+      language: { type: String, default: "" },
+      format:   { type: String, default: "" },
+      emoji:    { type: String, default: "" },
+    },
 
     followup: {
       enabled:     { type: Boolean,  default: false },
       delayDays:   { type: Number,   default: 7,  min: 3, max: 30 },
       templateIds: { type: [String], default: [] }, // ordered, max 3
+      // Quantos follow-ups enviar. No modo template é sempre igual a
+      // templateIds.length; no modo IA (sem templates) é a única fonte.
+      steps:       { type: Number,   default: 0, min: 0, max: 3 },
     },
 
     // Conditional follow-up: dispara só pra contatos que ABRIRAM um email
@@ -131,6 +166,16 @@ const CampaignSchema = new Schema(
     launchedAt:  { type: Date, default: null },
     pausedAt:    { type: Date, default: null },
     completedAt: { type: Date, default: null },
+
+    // Por que a campanha foi pausada. null = pausa manual do usuário.
+    // "ai_credits_exhausted" = o dispatcher parou porque a geração por IA
+    // ficou sem créditos — a UI usa isso pra explicar e oferecer as saídas
+    // (esperar o reset, fazer upgrade, ou desligar a IA).
+    pausedReason: {
+      type: String,
+      enum: ["ai_credits_exhausted", null],
+      default: null,
+    },
 
     // Log de eventos persistido — append-only. Cada transição de status,
     // envio, reply ou skip é gravada aqui pra UI mostrar histórico real

@@ -105,8 +105,13 @@ export async function trackOpen(req: Request, res: Response) {
           )
           // Schedule ONR follow-up se a campaign tem openedNoreply.enabled
           // e ainda não foi enviado pra essa conv.
-          const camp = await Campaign.findById(conv.campaignId).select("openedNoreply").lean() as any
-          if (camp?.openedNoreply?.enabled && camp.openedNoreply.templateId && !conv.onrSent) {
+          const camp = await Campaign.findById(conv.campaignId)
+            .select("openedNoreply aiGeneration").lean() as any
+          // Campanha com IA não tem template de ONR — o corpo é gerado na hora
+          // do disparo, então basta o toggle estar ligado.
+          const onrReady = camp?.openedNoreply?.enabled
+            && (camp.aiGeneration?.enabled || !!camp.openedNoreply.templateId)
+          if (onrReady && !conv.onrSent) {
             const delayDays = Number.isFinite(camp.openedNoreply.delayDays) ? camp.openedNoreply.delayDays : 2
             const fireAt = new Date(now.getTime() + delayDays * 86_400_000)
             await Conversation.updateOne(

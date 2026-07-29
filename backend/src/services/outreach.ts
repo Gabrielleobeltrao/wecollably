@@ -177,6 +177,12 @@ type StartOutreachInput = {
     enabled: boolean
     delayDays: number
     templateIds: string[]   // ordem importa: [0] = FU#1, [1] = FU#2, etc.
+    /**
+     * Quantos follow-ups agendar. Omitido = templateIds.length (comportamento
+     * padrão). Campanhas com IA mandam explícito, porque não têm templates —
+     * o corpo de cada follow-up é gerado na hora do disparo.
+     */
+    steps?: number
   }
 }
 
@@ -277,15 +283,20 @@ export async function startOutreach(input: StartOutreachInput) {
   const replyAddress = fromAddress
 
   // ===== Follow-up snapshot =====
-  // Config vem do POPUP de contato (por-envio). Só agenda se plan=pro + enabled
-  // + pelo menos 1 template selecionado.
+  // Config vem do POPUP de contato (por-envio) ou do campaignDispatcher.
+  // Normalmente o número de follow-ups = número de templates escolhidos. Mas
+  // campanhas com geração por IA não têm templates — nesses casos o chamador
+  // manda `steps` com a quantidade desejada.
   const fuInput = input.followup || { enabled: false, delayDays: 15, templateIds: [] }
   const fuTemplateIds = Array.isArray(fuInput.templateIds)
     ? fuInput.templateIds.filter(Boolean)
     : []
-  const fuEnabled   = hasFollowups((user as any).plan) && !!fuInput.enabled && fuTemplateIds.length > 0
+  const fuSteps = Number.isFinite((fuInput as any).steps)
+    ? Math.max(0, Number((fuInput as any).steps))
+    : fuTemplateIds.length
+  const fuEnabled   = hasFollowups((user as any).plan) && !!fuInput.enabled && fuSteps > 0
   const fuDelayDays = Number.isFinite(fuInput.delayDays) ? Number(fuInput.delayDays) : 15
-  const fuMax       = fuEnabled ? fuTemplateIds.length : 0
+  const fuMax       = fuEnabled ? fuSteps : 0
   const firstFollowupAt = fuEnabled
     ? new Date(Date.now() + fuDelayDays * 86_400_000)
     : null
