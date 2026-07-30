@@ -254,7 +254,7 @@ export function CampaignScheduleView({ campaign, brands }: {
         </section>
 
         {/* ===== Coluna direita: detalhe do dia selecionado ===== */}
-        <section className="rounded-2xl border border-[#e6e8ec] bg-white flex flex-col min-h-[500px]">
+        <section className="rounded-2xl border border-[#e6e8ec] bg-white flex flex-col lg:min-h-[500px]">
           <div className="px-4 pt-4 pb-3 border-b border-[#f0f2f6]">
             <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">
               {selectedDate.toLocaleDateString(undefined, { weekday: "long" })}

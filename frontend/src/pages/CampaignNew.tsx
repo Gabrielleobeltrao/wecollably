@@ -1898,7 +1898,7 @@ function TemplatesSection({
         </div>
 
         {!monthRulesEnabled ? null : templateRules.length < 12 && initialTemplates.length > 0 ? (
-          <div className="pl-11 mt-3 mb-3 flex justify-end">
+          <div className="pl-0 sm:pl-11 mt-3 mb-3 flex justify-end">
             <button
               type="button"
               onClick={addRule}
@@ -1910,11 +1910,11 @@ function TemplatesSection({
         ) : null}
 
         {!monthRulesEnabled ? null : templateRules.length === 0 ? (
-          <p className="text-xs text-[#98a2b3] pl-11">
+          <p className="text-xs text-[#98a2b3] pl-0 sm:pl-11">
             No rules yet — click <strong>Add rule</strong> to set one up.
           </p>
         ) : (
-          <div className="pl-11 flex flex-col gap-3">
+          <div className="pl-0 sm:pl-11 flex flex-col gap-3">
             {templateRules.map((rule, idx) => (
               <div key={idx} className="rounded-2xl border border-[#e6e8ec] bg-[#f8f9fb] p-3 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -2545,7 +2545,7 @@ function OpenedNoreplyBlock({
       </div>
 
       {enabled && (
-        <div className="mt-4 pl-11 flex flex-col gap-3">
+        <div className="mt-4 pl-0 sm:pl-11 flex flex-col gap-3">
           {!hasTpls ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">
               <strong>No "opened but no reply" templates yet.</strong> Create one in{" "}
@@ -2633,7 +2633,7 @@ function LoopSequenceBlock({
         </p>
       )}
 
-      <div className={`flex flex-col gap-3 ${showHeader ? "pl-11" : ""}`}>
+      <div className={`flex flex-col gap-3 ${showHeader ? "pl-0 sm:pl-11" : ""}`}>
         <Field label={`Cooldown between cycles (min ${minCooldown} days)`}>
           <div className="flex items-center gap-3">
             <input
@@ -2763,7 +2763,7 @@ function CampaignFollowupBlock({
 
       {/* Body — só renderiza quando enabled */}
       {enabled && (
-        <div className="mt-4 pl-11 flex flex-col gap-3">
+        <div className="mt-4 pl-0 sm:pl-11 flex flex-col gap-3">
           {aiMode ? (
             /* Modo IA — não há templates pra escolher; só quantos e o intervalo */
             <>

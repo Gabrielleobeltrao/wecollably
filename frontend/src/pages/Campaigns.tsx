@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
-  ArrowRightLeft, Search, Check, Ban, Filter,
+  ArrowRightLeft, Search, Check, Ban, Filter, ChevronLeft,
   Crown, Eye, ShieldCheck, ArrowRight,
 } from "lucide-react"
 import Toast from "../components/Toast"
@@ -319,7 +319,7 @@ function DashboardSkeleton() {
         <div className="h-5 w-48 rounded bg-[#f0f2f6]" />
         <div className="h-3 w-32 rounded bg-[#f6f7f9] mt-3" />
       </div>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {[0, 1, 2].map((i) => (
           <div key={i} className="rounded-2xl border border-[#e6e8ec] bg-white p-4">
             <div className="h-3 w-12 rounded bg-[#f0f2f6]" />
@@ -558,7 +558,7 @@ function RunningCampaignDashboard({
 
       {/* Stats — só os 3 números que geram decisão. Detalhes por contato
           vivem nos cards de brand abaixo. */}
-      <section className="grid grid-cols-3 gap-3">
+      <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <StatTile
           icon={<Mail size={14} />}
           label="Sent"
@@ -572,12 +572,14 @@ function RunningCampaignDashboard({
           hint={sentCount > 0 ? `${replyRate}% rate` : undefined}
           accent="pink"
         />
-        <StatTile
-          icon={<Building2 size={14} />}
-          label="Brands"
-          value={String(totalBrands)}
-          accent="lavender"
-        />
+        <div className="col-span-2 sm:col-span-1">
+          <StatTile
+            icon={<Building2 size={14} />}
+            label="Brands"
+            value={String(totalBrands)}
+            accent="lavender"
+          />
+        </div>
       </section>
 
       {/* Resumo da config em uma linha. O detalhe completo mora no Configure
@@ -751,14 +753,16 @@ function ConfigSummaryBar({ campaign: c, templateName, onOpenSchedule }: {
 
   return (
     <section className="rounded-2xl border border-[#e6e8ec] bg-white px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-      <div className="flex items-center gap-2 min-w-0 text-xs text-[#64748b]">
-        <Settings size={13} className="text-[#98a2b3] shrink-0" />
+      <div className="flex items-start sm:items-center gap-2 min-w-0 text-xs text-[#64748b] flex-wrap">
+        <Settings size={13} className="text-[#98a2b3] shrink-0 mt-0.5 sm:mt-0" />
         {aiOn && (
           <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]">
             <Sparkles size={9} /> AI writes each email
           </span>
         )}
-        <span className="truncate">
+        {/* Quebra em vez de truncar: em telas estreitas o truncate deixava
+            só "5/week · Mon…", que não informa nada. */}
+        <span className="min-w-0">
           {bits.map((b, i) => (
             <span key={b + i}>
               {i > 0 && <span className="text-[#cbd5e1] mx-1.5">·</span>}
@@ -937,8 +941,8 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
       {/* Busca + filtro por estado. Com dezenas de contatos, achar "aquele
           que respondeu" ou "os da marca X" a olho não escala. */}
       {!loading && contacts.length > 0 && (
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="relative flex-1 min-w-[180px]">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="relative sm:flex-1 sm:min-w-[180px]">
             <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
             <input
               type="text"
@@ -948,7 +952,9 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
               className="w-full h-9 pl-9 pr-3 rounded-xl border border-[#e6e8ec] bg-white text-xs text-[#2f2b54] focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#e9e3ff] transition"
             />
           </div>
-          <div className="flex items-center gap-1 flex-wrap">
+          {/* Rolagem horizontal em vez de quebrar em fileiras: 4 chips com
+              contagem viravam 2-3 linhas num telefone. */}
+          <div className="flex items-center gap-1 overflow-x-auto sm:overflow-visible sm:flex-wrap -mx-1 px-1 pb-0.5 sm:mx-0 sm:px-0 sm:pb-0">
             {([
               ["all",     "All"],
               ["pending", "Queued"],
@@ -964,7 +970,7 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
                   key={key}
                   type="button"
                   onClick={() => setStateFilter(key)}
-                  className={`h-9 px-3 rounded-xl text-[11px] font-bold transition inline-flex items-center gap-1.5 border ${
+                  className={`h-9 px-3 shrink-0 rounded-xl text-[11px] font-bold transition inline-flex items-center gap-1.5 border ${
                     active
                       ? "border-[#5e51a8] bg-[#f0eaff] text-[#5e51a8]"
                       : "border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40"
@@ -1227,6 +1233,11 @@ function SwapRepliedModal({
   const [filterTags, setFilterTags] = useState<Set<string>>(new Set())
   const [availableTags, setAvailableTags] = useState<BrandTagCount[]>([])
   const [filterOpen, setFilterOpen] = useState(false)
+  // Mobile mostra UM painel por vez: empilhados, cada um com scroll próprio
+  // dentro de um modal limitado a 95dvh, viravam duas janelinhas espremidas.
+  // Aberto pelo botão Swap de um card, o contato já vem escolhido — então
+  // começa direto no passo 2, senão o usuário escolheria a mesma coisa 2x.
+  const [mobileStep, setMobileStep] = useState<1 | 2>(focusKey ? 2 : 1)
   const filterBtnRef = useRef<HTMLButtonElement>(null)
   const [err, setErr] = useState<string | null>(null)
 
@@ -1358,11 +1369,11 @@ function SwapRepliedModal({
       ) : undefined}
       onClose={onClose}
       footer={(
-        <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           {/* A troca desenhada: sai → entra. Cada lado é um slot com moldura
               própria, então dá pra ver de relance o que já foi escolhido e o
               que falta — em vez de uma frase pedindo as duas coisas. */}
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0 sm:flex-1">
             <SwapSlot
               tone="out"
               email={selected ? maskEmail(selected.email) : null}
@@ -1380,7 +1391,7 @@ function SwapRepliedModal({
             />
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center justify-end gap-2 shrink-0">
             {err && (
               <span className="text-[11px] font-medium text-red-600 mr-1">{err}</span>
             )}
@@ -1403,8 +1414,10 @@ function SwapRepliedModal({
       )}
     >
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[280px,1fr] divide-y md:divide-y-0 md:divide-x divide-[#f0f2f6]">
-          {/* LEFT: replied list (estreita) */}
-          <div className="flex flex-col min-h-0 overflow-hidden">
+          {/* LEFT: contatos em hold. No mobile só aparece no passo 1. */}
+          <div className={`flex-col min-h-0 overflow-hidden ${
+            mobileStep === 1 ? "flex" : "hidden"
+          } md:flex`}>
             <div className="px-4 py-2 bg-[#fdf2fa] border-b border-[#fbd0e8]">
               <div className="text-[10px] font-bold text-[#bf2d99] uppercase tracking-wider">
                 Contacts on hold ({replied.length})
@@ -1420,7 +1433,7 @@ function SwapRepliedModal({
                   <button
                     key={`${r.brandId}|${r.email}`}
                     type="button"
-                    onClick={() => setSelectedRepliedIdx(i)}
+                    onClick={() => { setSelectedRepliedIdx(i); setMobileStep(2) }}
                     aria-pressed={isActive}
                     className={`relative w-full text-left p-3 rounded-2xl border-2 transition ${
                       isActive
@@ -1449,11 +1462,20 @@ function SwapRepliedModal({
             </div>
           </div>
 
-          {/* RIGHT: replacement picker — grid de cards estilo "Pick contacts" */}
-          <div className="flex flex-col min-h-0 overflow-hidden bg-[#fafbfc]">
+          {/* RIGHT: candidatos. No mobile só aparece no passo 2. */}
+          <div className={`flex-col min-h-0 overflow-hidden bg-[#fafbfc] ${
+            mobileStep === 2 ? "flex" : "hidden"
+          } md:flex`}>
             <div className="shrink-0 px-5 pt-4 pb-3 bg-white border-b border-[#f0f2f6]">
               <div className="flex items-center justify-between gap-3 mb-3">
                 <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setMobileStep(1)}
+                    className="md:hidden mb-1.5 text-[10px] font-bold text-[#64748b] hover:text-[#5e51a8] inline-flex items-center gap-1"
+                  >
+                    <ChevronLeft size={12} /> Back to contacts on hold
+                  </button>
                   <div className="text-[10px] font-bold text-[#5e51a8] uppercase tracking-wider">
                     Pick a replacement contact
                   </div>
