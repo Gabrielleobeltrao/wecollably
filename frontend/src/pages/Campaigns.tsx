@@ -798,18 +798,6 @@ function relFuture(iso: string | null | undefined, now = Date.now()): string | n
   return "in <1h"
 }
 
-// "3 days ago" / "yesterday" / "2h ago"
-function relPast(iso: string | null | undefined, now = Date.now()): string | null {
-  if (!iso) return null
-  const diff = now - new Date(iso).getTime()
-  if (Number.isNaN(diff) || diff < 0) return null
-  const days = Math.floor(diff / MS_DAY)
-  if (days >= 2) return `${days} days ago`
-  if (days === 1) return "yesterday"
-  const hours = Math.floor(diff / 3_600_000)
-  if (hours >= 1) return `${hours}h ago`
-  return "just now"
-}
 
 // ============================================================
 // CampaignContactsList — o que a campanha realmente opera são CONTATOS,
@@ -940,7 +928,7 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
           No contacts selected.
         </p>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           {contacts.map((entry) => (
             <ContactCard
               key={entry.key}
@@ -1006,7 +994,7 @@ function ContactCard({ entry, onSwap }: {
   const cycleNumber = s.state === "pending" ? (s.cycle || 0) + 1 : (s.cycle || 1)
 
   return (
-    <div className="rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#5e51a8]/25 transition-colors px-4 py-3.5">
+    <div className="h-full flex flex-col rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#5e51a8]/25 transition-colors px-4 py-3.5">
       {/* ===== Identidade: o contato, com a brand como contexto ===== */}
       <div className="flex items-start gap-3">
         <div className={`w-9 h-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
@@ -1030,6 +1018,8 @@ function ContactCard({ entry, onSwap }: {
           </div>
           <div className="text-[11px] text-[#98a2b3] truncate inline-flex items-center gap-1">
             <Building2 size={9} className="shrink-0" /> {brandName}
+            <span className="text-[#cbd5e1]">·</span>
+            <span className="tabular-nums">Cycle {cycleNumber}</span>
           </div>
         </div>
 
@@ -1039,63 +1029,52 @@ function ContactCard({ entry, onSwap }: {
         </span>
       </div>
 
-      {/* ===== Fatos ===== */}
-      <div className="mt-3 pt-3 border-t border-[#f0f2f6] flex flex-col gap-1 text-[11px]">
-        {/* Próxima ação primeiro — é o que o usuário quer saber */}
+      {/* ===== Estado =====
+          UMA linha só. Antes eram até 5 fatos, e como metade deles é
+          condicional (last activity, follow-ups, hold), cards vizinhos
+          ficavam com alturas diferentes — o vão que sobrava lia como buraco.
+          O que importa aqui é o mesmo pra todo contato: o que acontece a
+          seguir. O resto está na thread. */}
+      <div className="mt-3 pt-3 border-t border-[#f0f2f6] text-[11px]">
         {s.nextFollowupAt ? (
-          <Fact
-            icon={<Clock size={10} className="text-[#5e51a8]" />}
-            label={s.nextFollowupKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
-            value={`${relFuture(s.nextFollowupAt)} · ${fmtDate(s.nextFollowupAt)}`}
-            strong
-          />
-        ) : !blockActive && s.state === "pending" ? (
-          <Fact
-            icon={<Clock size={10} className="text-[#98a2b3]" />}
-            label="Next send"
-            value="Waiting for its turn"
-          />
-        ) : null}
-
-        {s.state === "replied" && s.repliedAt && (
-          <Fact
-            icon={<CheckCircle2 size={10} className="text-[#bf2d99]" />}
-            label="Replied"
-            value={relPast(s.repliedAt) || fmtDate(s.repliedAt)}
-            strong
-          />
+          <div className="flex items-center gap-1.5">
+            <Clock size={11} className="text-[#5e51a8] shrink-0" />
+            <span className="text-[#64748b]">
+              {s.nextFollowupKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
+            </span>
+            <span className="ml-auto font-bold text-[#2f2b54] text-right">
+              {relFuture(s.nextFollowupAt)}
+            </span>
+          </div>
+        ) : blockActive ? (
+          <div className="flex items-center gap-1.5">
+            <Ban size={11} className={`shrink-0 ${
+              s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"
+            }`} />
+            <span className="text-[#64748b]">
+              {s.blockReason === "replied" ? "On hold until" : "Next cycle opens"}
+            </span>
+            <span className="ml-auto font-bold text-[#2f2b54] text-right">
+              {fmtDate(s.blockedUntil)}
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5">
+            <Clock size={11} className="text-[#98a2b3] shrink-0" />
+            <span className="text-[#64748b]">Next send</span>
+            <span className="ml-auto text-[#98a2b3] text-right">Waiting for its turn</span>
+          </div>
         )}
 
+        {/* Progresso da sequência — só quando há sequência em curso */}
         {s.state === "sent" && s.followupMax > 0 && (
-          <Fact
-            icon={<Repeat size={10} className="text-[#5e51a8]" />}
-            label="Follow-ups"
-            value={`${s.followupIndex} of ${s.followupMax} sent`}
-          />
-        )}
-
-        {s.lastMessageAt && (
-          <Fact
-            icon={<Mail size={10} className="text-[#98a2b3]" />}
-            label="Last activity"
-            value={relPast(s.lastMessageAt) || fmtDate(s.lastMessageAt)}
-          />
-        )}
-
-        <Fact
-          icon={<Repeat size={10} className="text-[#98a2b3]" />}
-          label="Cycle"
-          value={String(cycleNumber)}
-        />
-
-        {/* Bloqueio como mais uma linha de fato. A explicação da regra fica
-            uma vez só no rodapé da lista — repetir em cada card era ruído. */}
-        {blockActive && (
-          <Fact
-            icon={<Ban size={10} className={s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"} />}
-            label={s.blockReason === "replied" ? "On hold until" : "Next cycle opens"}
-            value={fmtDate(s.blockedUntil)}
-          />
+          <div className="mt-1 flex items-center gap-1.5">
+            <Repeat size={11} className="text-[#98a2b3] shrink-0" />
+            <span className="text-[#64748b]">Follow-ups</span>
+            <span className="ml-auto text-[#64748b] tabular-nums">
+              {s.followupIndex} of {s.followupMax}
+            </span>
+          </div>
         )}
       </div>
 
@@ -1103,7 +1082,7 @@ function ContactCard({ entry, onSwap }: {
           em hold por 3 meses, então trocá-lo é a ação natural aqui: sem isso
           o usuário teria que caçá-lo no modal geral. */}
       {(s.conversationId || onSwap) && (
-        <div className="mt-2.5 flex items-center gap-3 flex-wrap">
+        <div className="mt-auto pt-2.5 flex items-center gap-3 flex-wrap">
           {s.conversationId && (
             <Link
               to={`/inbox?conv=${s.conversationId}`}
@@ -1128,22 +1107,6 @@ function ContactCard({ entry, onSwap }: {
   )
 }
 
-function Fact({ icon, label, value, strong }: {
-  icon: React.ReactNode
-  label: string
-  value: string
-  strong?: boolean
-}) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <span className="shrink-0">{icon}</span>
-      <span className="text-[#98a2b3]">{label}</span>
-      <span className={strong ? "font-bold text-[#2f2b54] ml-auto" : "text-[#64748b] ml-auto"}>
-        {value}
-      </span>
-    </div>
-  )
-}
 
 // ============================================================
 // SwapRepliedModal — popup pra substituir emails que responderam por
