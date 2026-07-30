@@ -54,6 +54,14 @@ const HARD_DAILY_CAP = 15
 // e dias maximizados.
 const ABSOLUTE_WEEKLY_CAP = 100
 
+// ===== Padrão comercial =====
+// Seg–Sex, 9h–18h. É o default de campanha nova (e o alvo do "Reset to
+// business hours"). Espelha os defaults do schedule em models/campaign.ts —
+// mudou lá, muda aqui.
+const BUSINESS_DAYS = [1, 2, 3, 4, 5]
+const BUSINESS_HOUR_START = 9
+const BUSINESS_HOUR_END = 18
+
 // Resumo dos dias de envio pro rótulo recolhido do Schedule.
 // [1,2,3,4,5] → "Mon–Fri" · [1,3,5] → "Mon, Wed, Fri"
 const DAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -216,10 +224,10 @@ export default function CampaignNew() {
   // abre o Advanced roda no teto, e quem ajusta tem a escolha respeitada.
   const [weeklyTouched, setWeeklyTouched] = useState(false)
   const [startDate, setStartDate] = useState<string>(todayISO())
-  const [sendDays, setSendDays] = useState<number[]>([1, 2, 3, 4, 5])
+  const [sendDays, setSendDays] = useState<number[]>(BUSINESS_DAYS)
   // Janela de envio (horário do dia) — anti-spam: nada de 3am
-  const [sendHourStart, setSendHourStart] = useState<number>(9)
-  const [sendHourEnd,   setSendHourEnd]   = useState<number>(18)
+  const [sendHourStart, setSendHourStart] = useState<number>(BUSINESS_HOUR_START)
+  const [sendHourEnd,   setSendHourEnd]   = useState<number>(BUSINESS_HOUR_END)
 
   // UI state
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
@@ -507,6 +515,22 @@ export default function CampaignNew() {
       const next = has ? prev.filter((x) => x !== d) : [...prev, d].sort()
       return next.length === 0 ? prev : next  // não deixa zerar (sem dias = sem envios)
     })
+  }
+
+  // Já está no padrão comercial? Usado pra só oferecer o reset quando ele
+  // muda alguma coisa.
+  const isBusinessDefault =
+    sendHourStart === BUSINESS_HOUR_START &&
+    sendHourEnd === BUSINESS_HOUR_END &&
+    sendDays.length === BUSINESS_DAYS.length &&
+    BUSINESS_DAYS.every((d) => sendDays.includes(d))
+
+  function resetToBusinessHours() {
+    setSendDays([...BUSINESS_DAYS])
+    setSendHourStart(BUSINESS_HOUR_START)
+    setSendHourEnd(BUSINESS_HOUR_END)
+    // Volta o ritmo a acompanhar o teto: a janela mudou, o cap mudou junto.
+    setWeeklyTouched(false)
   }
 
   // ===== Anti-spam math (derivado de sendDays + janela horária) =====
@@ -880,8 +904,21 @@ export default function CampaignNew() {
           hint={`${formatSendDaysShort(sendDays)} · ${formatHour12(sendHourStart)}–${formatHour12(sendHourEnd)} · ${contactsPerWeek}/wk`}
         >
         <div>
-          <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-2">
-            Send on these days only
+          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+            <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">
+              Send on these days only
+            </div>
+            {/* Volta pro padrão comercial. Sem isso, apertar a janela era um
+                caminho só de ida — não havia como saber qual era o default. */}
+            {!isBusinessDefault && (
+              <button
+                type="button"
+                onClick={resetToBusinessHours}
+                className="text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] transition-colors"
+              >
+                Reset to business hours
+              </button>
+            )}
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
             {DAYS_LABEL.map((lbl, d) => {
