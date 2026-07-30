@@ -483,37 +483,21 @@ function RunningCampaignDashboard({
           que importa aqui. O nome segue identificando campanhas arquivadas
           na lista de "Past campaigns". */}
       <section className="rounded-3xl border border-[#e6e8ec] bg-gradient-to-br from-white to-[#faf7ff] p-5 lg:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-          <div className="min-w-0 sm:flex-1">
-            <h2 className="text-xl font-bold text-[#2f2b54] flex items-center gap-2">
-              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS_DOT[c.status]}`} />
-              {STATUS_HEADING[c.status]}
-            </h2>
-            <div className="mt-2 text-xs text-[#64748b] flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 sm:flex-wrap">
-              {c.launchedAt && (
-                <span className="inline-flex items-center gap-1">
-                  <Play size={11} /> Launched {fmtDate(c.launchedAt)}
-                </span>
-              )}
-              {c.pausedAt && c.status === "paused" && (
-                <span className="inline-flex items-center gap-1">
-                  <Pause size={11} /> Paused {fmtDate(c.pausedAt)}
-                </span>
-              )}
-              {c.stats.lastSentAt && (
-                <span className="inline-flex items-center gap-1">
-                  <Mail size={11} /> Last send {fmtDateTime(c.stats.lastSentAt)}
-                </span>
-              )}
-            </div>
-          </div>
+        {/* Sem as datas de launch/pause/last send: elas já estão no Activity
+            log logo abaixo e no card de cada contato. Aqui sobra o que se
+            decide olhando pro topo — em que estado está e o que fazer. */}
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-xl font-bold text-[#2f2b54] flex items-center gap-2 min-w-0">
+            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS_DOT[c.status]}`} />
+            <span className="truncate">{STATUS_HEADING[c.status]}</span>
+          </h2>
 
-          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+          <div className="flex items-center gap-2 shrink-0">
             {c.status === "draft" && (
               <button
                 onClick={() => onAction("launch")}
                 disabled={busy}
-                className="h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 flex-1 sm:flex-none"
+                className="h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50"
               >
                 <Play size={14} /> Launch
               </button>
@@ -522,7 +506,7 @@ function RunningCampaignDashboard({
               <button
                 onClick={() => onAction("pause")}
                 disabled={busy}
-                className="h-10 px-4 rounded-full border border-amber-200 bg-amber-50 text-sm font-bold text-amber-700 hover:bg-amber-100 inline-flex items-center justify-center gap-2 disabled:opacity-50 flex-1 sm:flex-none"
+                className="h-10 px-4 rounded-full border border-amber-200 bg-amber-50 text-sm font-bold text-amber-700 hover:bg-amber-100 inline-flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 <Pause size={14} /> Pause
               </button>
@@ -531,7 +515,7 @@ function RunningCampaignDashboard({
               <button
                 onClick={() => onAction("resume")}
                 disabled={busy}
-                className="h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 flex-1 sm:flex-none"
+                className="h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50"
               >
                 <Play size={14} /> Resume
               </button>
