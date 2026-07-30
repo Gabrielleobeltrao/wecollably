@@ -15,7 +15,7 @@ import {
 import {
   listBrands, listBrandTags, createCampaign, launchCampaign, toPublicUrl, getBrand,
   listCampaigns, deleteCampaign, getCampaign, updateCampaign, fetchCurrentUser,
-  type Brand, type BrandEmail, type BrandTagCount,
+  type Brand, type BrandTagCount,
   type CampaignFollowupConfig, type CampaignTemplateRule,
   type CampaignSummary, type CampaignAiConfig,
   type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
@@ -164,7 +164,6 @@ export default function CampaignNew() {
   // Toggle "show only selected" — filtra grid pra mostrar só brands marcadas
   const [viewSelectedOnly, setViewSelectedOnly] = useState(false)
   // Qual card tem o popover de email aberto (1 por vez)
-  const [emailPopoverBrandId, setEmailPopoverBrandId] = useState<string | null>(null)
   // Modal de seleção de brands aberto/fechado
   const [brandModalOpen, setBrandModalOpen] = useState(false)
   const BRANDS_PER_PAGE = 30
@@ -432,14 +431,6 @@ export default function CampaignNew() {
   // Backend já filtra por search + tags — frontend só renderiza
   const filteredBrands = brands
 
-  // Extrai todos os emails (string) da emailList de uma brand
-  function allBrandEmails(b: Brand): string[] {
-    if (!Array.isArray(b.emailList)) return []
-    return b.emailList
-      .map((e: any) => typeof e === "string" ? e : (e?.email || ""))
-      .map((s: string) => s.trim())
-      .filter(Boolean)
-  }
 
   // Helper: bloqueia adição que ultrapassa o cap sustentável. Remoção sempre
   // é permitida. Retorna true se a operação está OK, false se foi bloqueada
@@ -457,35 +448,17 @@ export default function CampaignNew() {
     return false
   }
 
-  function toggleBrand(id: string, b?: Brand) {
-    // Deselecionar (remover) — sempre OK
-    if (id in brandEmailSelections) {
-      setBrandEmailSelections((prev) => {
-        const next = { ...prev }
-        delete next[id]
-        return next
-      })
-      if (emailPopoverBrandId === id) setEmailPopoverBrandId(null)
-      return
-    }
-    // Adicionar — checa cap antes
-    const brand = b || brands.find((x) => x._id === id)
-    const newEmails = brand ? allBrandEmails(brand) : []
-    if (!canAdd(newEmails.length)) return
-    setBrandEmailSelections((prev) => ({ ...prev, [id]: newEmails }))
-    if (brand) setPickedBrandsCache((c) => ({ ...c, [id]: brand }))
-  }
 
-  function setBrandEmails(brandId: string, emails: string[]) {
+  function setBrandEmails(brandId: string, emails: string[], brand?: Brand) {
     const currentCount = (brandEmailSelections[brandId] || []).length
     const delta = emails.length - currentCount
     // Crescendo? Checa cap antes
     if (delta > 0 && !canAdd(delta)) return
+    if (brand) setPickedBrandsCache((c) => ({ ...c, [brandId]: brand }))
     setBrandEmailSelections((prev) => {
       const next = { ...prev }
       if (emails.length === 0) {
         delete next[brandId]
-        if (emailPopoverBrandId === brandId) setEmailPopoverBrandId(null)
       } else {
         next[brandId] = emails
       }
@@ -495,7 +468,6 @@ export default function CampaignNew() {
 
   function clearSelection() {
     setBrandEmailSelections({})
-    setEmailPopoverBrandId(null)
     setViewSelectedOnly(false)
   }
 
@@ -1101,8 +1073,7 @@ export default function CampaignNew() {
           pickedBrandsCache={pickedBrandsCache}
           viewSelectedOnly={viewSelectedOnly}
           onToggleViewSelected={() => setViewSelectedOnly((v) => !v)}
-          onToggleBrand={(id, b) => toggleBrand(id, b)}
-          onChangeBrandEmails={(id, emails) => setBrandEmails(id, emails)}
+          onChangeBrandEmails={(id, emails, brand) => setBrandEmails(id, emails, brand)}
           onClearAll={clearSelection}
           onClose={() => setBrandModalOpen(false)}
           totalInitials={totalInitials}
@@ -2148,7 +2119,7 @@ function BrandPickerModal({
   availableTags, filterTags, onFilterTagsChange,
   brandEmailSelections, pickedBrandsCache,
   viewSelectedOnly, onToggleViewSelected,
-  onToggleBrand, onChangeBrandEmails,
+  onChangeBrandEmails,
   onClearAll, onClose,
   totalInitials, maxSustainableEmails,
 }: {
@@ -2167,8 +2138,7 @@ function BrandPickerModal({
   pickedBrandsCache: Record<string, Brand>
   viewSelectedOnly: boolean
   onToggleViewSelected: () => void
-  onToggleBrand: (id: string, b: Brand) => void
-  onChangeBrandEmails: (id: string, emails: string[]) => void
+  onChangeBrandEmails: (id: string, emails: string[], brand?: Brand) => void
   onClearAll: () => void
   onClose: () => void
   totalInitials: number
@@ -2251,7 +2221,7 @@ function BrandPickerModal({
               <input
                 value={brandSearch}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Search brands…"
+                placeholder="Search by brand…"
                 className="w-full h-10 pl-9 pr-9 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#2f2b54]/40"
               />
               {brandSearch && (
@@ -2359,7 +2329,7 @@ function BrandPickerModal({
                 {viewSelectedOnly && (
                   <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#e9e3ff] bg-[#f7f3ff] px-3 py-2">
                     <span className="text-xs text-[#5e51a8] font-bold">
-                      Showing only the {totalSelected} brand{totalSelected === 1 ? "" : "s"} you picked contacts from
+                      Showing only your {totalInitials} selected contact{totalInitials === 1 ? "" : "s"}
                     </span>
                     <button
                       type="button"
@@ -2371,32 +2341,38 @@ function BrandPickerModal({
                   </div>
                 )}
 
-                {/* Lista de uma coluna: a leitura é vertical e uniforme.
-                    A grade de 3 colunas obrigava a varrer em zigue-zague
-                    cards de altura variável. */}
+                {/* Uma linha por CONTATO. Os endereços de uma mesma brand
+                    saem em sequência (a iteração é por brand), então a leitura
+                    continua agrupada sem precisar de cabeçalho de grupo. */}
                 <div className="flex flex-col gap-2">
-                  {displayedBrands.map((b) => {
-                    const selectedEmails = brandEmailSelections[b._id] || null
-                    // Adicionar essa brand passaria do cap? (só pras não selecionadas)
-                    const brandEmailCount = Array.isArray(b.emailList)
-                      ? b.emailList.filter((e: any) => {
-                          const addr = typeof e === "string" ? e : e?.email
-                          return typeof addr === "string" && addr.trim().length > 0
-                        }).length
-                      : 0
-                    const blockedByCap = selectedEmails === null
-                      && maxSustainableEmails !== null
-                      && totalInitials + brandEmailCount > maxSustainableEmails
-                    return (
-                      <BrandPickRow
-                        key={b._id}
-                        brand={b}
-                        selectedEmails={selectedEmails}
-                        onToggle={() => onToggleBrand(b._id, b)}
-                        onChangeEmails={(emails) => onChangeBrandEmails(b._id, emails)}
-                        blockedByCap={blockedByCap}
-                      />
-                    )
+                  {displayedBrands.flatMap((b) => {
+                    const picked = brandEmailSelections[b._id] || []
+                    const emails = Array.isArray(b.emailList)
+                      ? b.emailList
+                          .map((e: any) => (typeof e === "string" ? { email: e } : e))
+                          .filter((e: any) => typeof e?.email === "string" && e.email.trim())
+                      : []
+                    // Uma vaga a mais cabe? (só bloqueia adicionar)
+                    const atCapNow = maxSustainableEmails !== null
+                      && totalInitials >= maxSustainableEmails
+                    return emails.map((e: any) => {
+                      const isOn = picked.includes(e.email)
+                      return (
+                        <ContactPickRow
+                          key={`${b._id}|${e.email}`}
+                          brand={b}
+                          email={e}
+                          selected={isOn}
+                          disabled={atCapNow}
+                          onToggle={() => {
+                            const next = isOn
+                              ? picked.filter((x) => x !== e.email)
+                              : [...picked, e.email]
+                            onChangeBrandEmails(b._id, next, b)
+                          }}
+                        />
+                      )
+                    })
                   })}
                 </div>
 
@@ -2569,126 +2545,70 @@ function FilterPopover({
 }
 
 // ============================================================
-// BrandPickRow — uma linha por brand, com os contatos escolhidos inline.
+// ContactPickRow — uma linha por CONTATO, não por brand.
 //
-// Substituiu um card em grade que carregava 8 informações de uma vez (tags,
-// selo de popular, taxa de resposta, badge PRO, botão "Edit emails" abrindo
-// um popover flutuante). Pra decidir "quero falar com essa brand?" bastam
-// três: quem é, quantos contatos tem, e se está escolhida.
+// A campanha envia pra endereços: é o endereço que ocupa vaga no cap, que
+// entra no ciclo e que leva o hold anti-spam. Listar brands obrigava a
+// expandir pra ver (e escolher) o que de fato importa — e escondia que uma
+// brand com 4 endereços custa 4 vagas.
 //
-// A escolha de endereços específicos virou expansão inline — some o popover
-// posicionado por getBoundingClientRect e o botão que competia com o clique
-// da própria linha.
+// Mesma anatomia do card de contato no dashboard: e-mail como identidade,
+// brand como contexto.
 // ============================================================
-function BrandPickRow({
-  brand: b, selectedEmails, onToggle, onChangeEmails, blockedByCap,
+function ContactPickRow({
+  brand: b, email, selected, disabled, onToggle,
 }: {
   brand: Brand
-  selectedEmails: string[] | null   // null = brand não selecionada
+  email: { email: string; pro?: boolean }
+  selected: boolean
+  /** Cap estourado — só bloqueia ADICIONAR; remover é sempre possível. */
+  disabled?: boolean
   onToggle: () => void
-  onChangeEmails: (emails: string[]) => void
-  blockedByCap?: boolean
 }) {
-  const [expanded, setExpanded] = useState(false)
-  const selected = selectedEmails !== null
-  const allEmails = useMemo(() => {
-    if (!Array.isArray(b.emailList)) return [] as BrandEmail[]
-    return b.emailList.map((e: any) => (typeof e === "string" ? { email: e } : e))
-  }, [b.emailList])
-  const total = allEmails.length
-  const picked = selectedEmails?.length ?? 0
   const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
-  // Só faz sentido escolher endereços quando há mais de um.
-  const canExpand = selected && total > 1
-
-  function toggleEmail(addr: string) {
-    const cur = selectedEmails || []
-    const next = cur.includes(addr) ? cur.filter((x) => x !== addr) : [...cur, addr]
-    onChangeEmails(next)
-  }
+  const blocked = disabled && !selected
 
   return (
-    <div className={`rounded-xl border transition ${
-      selected ? "border-[#5e51a8] bg-[#faf7ff]" : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/30"
-    } ${blockedByCap && !selected ? "opacity-50" : ""}`}>
-      <div className="flex items-center gap-3 px-3 py-2.5">
-        {/* Linha inteira alterna a brand — alvo grande, sem competir com nada */}
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-pressed={selected}
-          title={blockedByCap && !selected
-            ? "Adding this brand would go past your sustainable cap"
-            : undefined}
-          className="flex-1 min-w-0 flex items-center gap-3 text-left"
-        >
-          <span className={`w-5 h-5 rounded-md shrink-0 border-2 flex items-center justify-center transition ${
-            selected ? "bg-[#5e51a8] border-[#5e51a8] text-white" : "border-[#cbd5e1] bg-white"
-          }`}>
-            {selected && <Check size={12} strokeWidth={3} />}
-          </span>
+    <button
+      type="button"
+      onClick={() => { if (!blocked) onToggle() }}
+      aria-pressed={selected}
+      title={blocked ? "Adding this contact would go past your sustainable cap" : undefined}
+      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border text-left transition ${
+        selected
+          ? "border-[#5e51a8] bg-[#faf7ff]"
+          : blocked
+            ? "border-[#e6e8ec] bg-[#fafbfc] opacity-50 cursor-not-allowed"
+            : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/30"
+      }`}
+    >
+      <span className={`w-5 h-5 rounded-md shrink-0 border-2 flex items-center justify-center transition ${
+        selected ? "bg-[#5e51a8] border-[#5e51a8] text-white" : "border-[#cbd5e1] bg-white"
+      }`}>
+        {selected && <Check size={12} strokeWidth={3} />}
+      </span>
 
-          <span className={`w-8 h-8 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-            imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
-          }`}>
-            {imgUrl ? (
-              <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
-            ) : (
-              <span className="text-white text-[11px] font-bold">{initialOf(b.name)}</span>
-            )}
-          </span>
-
-          <span className="text-sm font-semibold text-[#2f2b54] truncate">{b.name}</span>
-        </button>
-
-        {/* Contagem — clicável só quando há endereços pra escolher */}
-        {canExpand ? (
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="shrink-0 text-[11px] font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1 tabular-nums transition-colors"
-          >
-            {picked} of {total}
-            <ChevronDown size={12} className={`transition-transform ${expanded ? "rotate-180" : ""}`} />
-          </button>
+      <span className={`w-8 h-8 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+        imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
+      }`}>
+        {imgUrl ? (
+          <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
         ) : (
-          <span className="shrink-0 text-[11px] text-[#98a2b3] tabular-nums">
-            {total} contact{total === 1 ? "" : "s"}
-          </span>
+          <span className="text-white text-[11px] font-bold">{initialOf(b.name)}</span>
         )}
-      </div>
+      </span>
 
-      {/* Endereços — inline, sem popover */}
-      {expanded && canExpand && (
-        <div className="px-3 pb-2.5 pt-0.5 flex flex-col gap-1 border-t border-[#f0f2f6] mt-0.5">
-          {allEmails.map((e) => {
-            const on = (selectedEmails || []).includes(e.email)
-            return (
-              <button
-                key={e.email}
-                type="button"
-                onClick={() => toggleEmail(e.email)}
-                className="flex items-center gap-2 py-1 text-left group"
-              >
-                <span className={`w-4 h-4 rounded shrink-0 border-2 flex items-center justify-center transition ${
-                  on ? "bg-[#5e51a8] border-[#5e51a8] text-white" : "border-[#cbd5e1] bg-white"
-                }`}>
-                  {on && <Check size={10} strokeWidth={3} />}
-                </span>
-                <span className={`text-[11px] truncate ${on ? "text-[#2f2b54]" : "text-[#98a2b3]"}`}>
-                  {e.email}
-                </span>
-                {e.pro && (
-                  <span className="text-[8px] font-bold rounded px-1 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white shrink-0">
-                    PRO
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </div>
+      <span className="flex-1 min-w-0">
+        <span className="block text-sm font-semibold text-[#2f2b54] truncate">{email.email}</span>
+        <span className="block text-[11px] text-[#98a2b3] truncate">{b.name}</span>
+      </span>
+
+      {email.pro && (
+        <span className="shrink-0 text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white">
+          PRO
+        </span>
       )}
-    </div>
+    </button>
   )
 }
 
