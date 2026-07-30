@@ -3,12 +3,12 @@ import { Link } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
-  ArrowRightLeft, X, Search, Check, Ban,
+  ArrowRightLeft, Search, Check, Ban,
   Crown, Eye, ShieldCheck, ArrowRight, Flame,
 } from "lucide-react"
 import Toast from "../components/Toast"
 import { FloatingSparkles } from "../components/PlanAnimations"
-import Portal from "../components/Portal"
+import ModalShell from "../components/ModalShell"
 import ConfirmDialog from "../components/ConfirmDialog"
 import UpgradePlan from "../components/UpgradePlan"
 import {
@@ -791,6 +791,8 @@ function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: Cam
   const [brands, setBrands] = useState<Record<string, Brand | null>>({})
   const [loading, setLoading] = useState(true)
   const [swapOpen, setSwapOpen] = useState(false)
+  // Swap disparado de um card específico — abre o modal já naquele contato.
+  const [swapTarget, setSwapTarget] = useState<string | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -839,6 +841,7 @@ function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: Cam
     }
     const rank = (e: ContactEntry) =>
       e.state.state === "replied" ? 0 : e.state.nextFollowupAt ? 1 : 2
+    // (usado abaixo pra decidir se a nota do hold aparece)
     const nextAt = (e: ContactEntry) =>
       e.state.nextFollowupAt ? new Date(e.state.nextFollowupAt).getTime() : Infinity
     return list.sort((a, b) => {
@@ -847,6 +850,10 @@ function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: Cam
       return nextAt(a) - nextAt(b)
     })
   }, [c.brandIds, c.contactState, c.cycleByEmail, emailsByBrand, brands])
+
+  const hasHold = contacts.some(
+    (e) => !!e.state.blockedUntil && new Date(e.state.blockedUntil).getTime() > Date.now(),
+  )
 
   return (
     <section className="flex flex-col gap-3">
@@ -892,15 +899,32 @@ function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: Cam
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
           {contacts.map((entry) => (
-            <ContactCard key={entry.key} entry={entry} />
+            <ContactCard
+              key={entry.key}
+              entry={entry}
+              onSwap={entry.state.state === "replied"
+                ? () => setSwapTarget(entry.key)
+                : undefined}
+            />
           ))}
         </div>
       )}
 
-      {swapOpen && (
+      {/* A regra do hold explicada UMA vez, no rodapé — em cada card virava
+          ruído, e o que muda entre eles é só a data. */}
+      {!loading && hasHold && (
+        <p className="text-[10px] text-[#98a2b3] leading-relaxed">
+          <Ban size={10} className="inline -mt-0.5 mr-1" />
+          Contacts that replied go on a 3-month anti-spam hold. It applies to that address only —
+          other contacts at the same brand keep receiving normally.
+        </p>
+      )}
+
+      {(swapOpen || swapTarget) && (
         <SwapRepliedModal
           campaign={c}
-          onClose={() => setSwapOpen(false)}
+          focusKey={swapTarget}
+          onClose={() => { setSwapOpen(false); setSwapTarget(null) }}
           onSwapped={(next) => {
             onCampaignChange?.(next)
           }}
@@ -911,11 +935,10 @@ function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: Cam
 }
 
 // ============================================================
-// ContactCard — um contato (email) e o que está acontecendo com ele.
-//
-// Fechado: de qual brand é, em que pé está, e o que acontece a seguir.
-// Aberto:  ciclo, follow-ups já enviados, última atividade, atalho pra
-//          thread e o bloqueio anti-spam explicado (não só datado).
+// ContactCard — um contato (email) e o que está acontecendo com ele:
+// próxima ação, resposta, progresso dos follow-ups, última atividade,
+// ciclo e bloqueio. Tudo visível — com um contato por card, esconder
+// atrás de um clique não se paga.
 // ============================================================
 const TONE: Record<ContactState["state"], { pill: string; dot: string; label: string }> = {
   replied: { pill: "bg-[#fdf2fa] text-[#bf2d99] border-[#fbd0e8]", dot: "bg-[#bf2d99]", label: "Replied" },
@@ -923,7 +946,11 @@ const TONE: Record<ContactState["state"], { pill: string; dot: string; label: st
   pending: { pill: "bg-[#f7f3ff] text-[#5e51a8] border-[#e9e3ff]", dot: "bg-[#a99fe0]", label: "Queued" },
 }
 
-function ContactCard({ entry }: { entry: ContactEntry }) {
+function ContactCard({ entry, onSwap }: {
+  entry: ContactEntry
+  /** Só vem preenchido pra contatos que responderam (os swappáveis). */
+  onSwap?: () => void
+}) {
   const { brand, brandId, email, state: s } = entry
   const brandName = brand?.name || `Brand ${brandId.slice(-6)}`
   const imgUrl = brand?.imageUrl ? toPublicUrl(brand.imageUrl) : null
@@ -1016,44 +1043,42 @@ function ContactCard({ entry }: { entry: ContactEntry }) {
           label="Cycle"
           value={String(cycleNumber)}
         />
+
+        {/* Bloqueio como mais uma linha de fato. A explicação da regra fica
+            uma vez só no rodapé da lista — repetir em cada card era ruído. */}
+        {blockActive && (
+          <Fact
+            icon={<Ban size={10} className={s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"} />}
+            label={s.blockReason === "replied" ? "On hold until" : "Next cycle opens"}
+            value={fmtDate(s.blockedUntil)}
+          />
+        )}
       </div>
 
-      {/* ===== Bloqueio anti-spam — o escopo por ENDEREÇO precisa ficar claro,
-          senão parece que a brand inteira travou ===== */}
-      {blockActive && (
-        <div className={`mt-2.5 rounded-lg px-2.5 py-2 flex items-start gap-1.5 ${
-          s.blockReason === "replied"
-            ? "bg-[#fdf2fa] border border-[#fbd0e8]"
-            : "bg-[#f8f9fb] border border-[#eef0f4]"
-        }`}>
-          <Ban size={10} className={`shrink-0 mt-0.5 ${
-            s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"
-          }`} />
-          <span className="text-[10px] text-[#64748b] leading-relaxed">
-            {s.blockReason === "replied" ? (
-              <>
-                <strong className="text-[#bf2d99]">Anti-spam hold</strong> — replied, so nothing
-                new goes to this address until{" "}
-                <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>. Other
-                contacts at {brandName} keep going.
-              </>
-            ) : (
-              <>
-                <strong className="text-[#64748b]">Cycle cooldown</strong> — next attempt to this
-                address opens <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>.
-              </>
-            )}
-          </span>
+      {/* Ações — thread e, pra quem respondeu, o swap direto. O contato está
+          em hold por 3 meses, então trocá-lo é a ação natural aqui: sem isso
+          o usuário teria que caçá-lo no modal geral. */}
+      {(s.conversationId || onSwap) && (
+        <div className="mt-2.5 flex items-center gap-3 flex-wrap">
+          {s.conversationId && (
+            <Link
+              to={`/inbox?conv=${s.conversationId}`}
+              className="text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1 transition-colors"
+            >
+              <Inbox size={10} /> Open thread
+            </Link>
+          )}
+          {onSwap && (
+            <button
+              type="button"
+              onClick={onSwap}
+              className="text-[10px] font-bold text-[#bf2d99] hover:text-[#5e51a8] inline-flex items-center gap-1 transition-colors"
+              title="Replace this contact with another one to keep the rotation full"
+            >
+              <ArrowRightLeft size={10} /> Swap contact
+            </button>
+          )}
         </div>
-      )}
-
-      {s.conversationId && (
-        <Link
-          to={`/inbox?conv=${s.conversationId}`}
-          className="mt-2.5 text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1 transition-colors"
-        >
-          <Inbox size={10} /> Open thread
-        </Link>
       )}
     </div>
   )
@@ -1082,13 +1107,21 @@ function Fact({ icon, label, value, strong }: {
 // Cap preservado naturalmente (1-pra-1 swap).
 // ============================================================
 function SwapRepliedModal({
-  campaign, onClose, onSwapped,
+  campaign, onClose, onSwapped, focusKey,
 }: {
   campaign: CampaignDetail
   onClose: () => void
   onSwapped: (next: CampaignDetail) => void
+  /** "brandId|email" — abre já nesse contato (vem do botão Swap do card). */
+  focusKey?: string | null
 }) {
-  const [selectedRepliedIdx, setSelectedRepliedIdx] = useState(0)
+  const [selectedRepliedIdx, setSelectedRepliedIdx] = useState(() => {
+    if (!focusKey) return 0
+    const i = (campaign.repliedMeta || []).findIndex(
+      (r) => `${r.brandId}|${r.email.toLowerCase()}` === focusKey,
+    )
+    return i >= 0 ? i : 0
+  })
   const [brandQuery, setBrandQuery] = useState("")
   const [brandOptions, setBrandOptions] = useState<Brand[]>([])
   const [pickedBrandId, setPickedBrandId] = useState<string | null>(null)
@@ -1213,33 +1246,50 @@ function SwapRepliedModal({
   }
 
   return (
-    <Portal>
-    <div
-      // Renderiza via Portal pra escapar do stacking context da página
-      // (wrapper do Layout tem z-10 que prendia o modal abaixo do sidebar
-      // com z-30). z-[1000] alinha com os outros modais full-screen (Brands,
-      // UpgradePlan, etc.).
-      className="fixed inset-0 z-[1000] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
-    >
-      <div className="bg-white rounded-3xl shadow-2xl max-w-5xl w-full max-h-[88vh] flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-[#f0f2f6]">
-          <div>
-            <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2">
-              <ArrowRightLeft size={16} className="text-[#bf2d99]" />
-              Swap replied contacts
-            </h2>
-            <p className="text-[11px] text-[#64748b] mt-1">
-              Brands that replied are locked for 3 months (anti-spam). Pick a replacement to keep the rotation full.
-            </p>
+    <ModalShell
+      icon={<ArrowRightLeft size={16} className="text-[#bf2d99] shrink-0" />}
+      title="Swap replied contacts"
+      subtitle="A contact that replied is on a 3-month anti-spam hold. Swap in another address to keep the rotation full."
+      badges={replied.length > 0 ? (
+        <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#fdf2fa] text-[#bf2d99] border border-[#fbd0e8] tabular-nums shrink-0">
+          {replied.length} on hold
+        </span>
+      ) : undefined}
+      onClose={onClose}
+      footer={(
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="text-[11px] text-[#64748b]">
+            {selected && pickedEmail ? (
+              <span>
+                <strong className="text-[#bf2d99]">{maskEmail(selected.email)}</strong>
+                <span className="mx-2 text-[#cbd5e1]">→</span>
+                <strong className="text-[#5e51a8]">{maskEmail(pickedEmail)}</strong>
+              </span>
+            ) : (
+              <span className="italic">Pick a replied contact + a replacement email</span>
+            )}
           </div>
-          <button onClick={onClose} className="text-[#98a2b3] hover:text-[#2f2b54] shrink-0">
-            <X size={18} />
-          </button>
+          {err && (
+            <span className="text-[11px] font-medium text-red-600 ml-auto mr-3">{err}</span>
+          )}
+          <div className="flex gap-2">
+            <button
+              onClick={onClose}
+              className="text-xs font-bold text-[#64748b] hover:text-[#2f2b54] px-3 py-1.5"
+            >
+              Cancel
+            </button>
+            <button
+              disabled={!selected || !pickedEmail || swapping}
+              onClick={doSwap}
+              className="text-xs font-bold text-white bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] rounded-full px-4 py-1.5 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition"
+            >
+              {swapping ? "Swapping…" : "Swap"}
+            </button>
+          </div>
         </div>
-
-        {/* Body */}
+      )}
+    >
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[260px,1fr] divide-y md:divide-y-0 md:divide-x divide-[#f0f2f6]">
           {/* LEFT: replied list (estreita) */}
           <div className="flex flex-col min-h-0 overflow-hidden">
@@ -1334,41 +1384,7 @@ function SwapRepliedModal({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="border-t border-[#f0f2f6] px-6 py-3 flex items-center justify-between gap-3 shrink-0">
-          <div className="text-[11px] text-[#64748b]">
-            {selected && pickedEmail ? (
-              <span>
-                <strong className="text-[#bf2d99]">{maskEmail(selected.email)}</strong>
-                <span className="mx-2 text-[#cbd5e1]">→</span>
-                <strong className="text-[#5e51a8]">{maskEmail(pickedEmail)}</strong>
-              </span>
-            ) : (
-              <span className="italic">Pick a replied contact + a replacement email</span>
-            )}
-          </div>
-          {err && (
-            <span className="text-[11px] font-medium text-red-600 ml-auto mr-3">{err}</span>
-          )}
-          <div className="flex gap-2">
-            <button
-              onClick={onClose}
-              className="text-xs font-bold text-[#64748b] hover:text-[#2f2b54] px-3 py-1.5"
-            >
-              Cancel
-            </button>
-            <button
-              disabled={!selected || !pickedEmail || swapping}
-              onClick={doSwap}
-              className="text-xs font-bold text-white bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] rounded-full px-4 py-1.5 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition"
-            >
-              {swapping ? "Swapping…" : "Swap"}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-    </Portal>
+    </ModalShell>
   )
 }
 

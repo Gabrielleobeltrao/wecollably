@@ -21,6 +21,7 @@ import {
   type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
 } from "../lib/api"
 import Portal from "../components/Portal"
+import ModalShell from "../components/ModalShell"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 import {
   buildCampaignSchedule, effectiveStartDate,
@@ -2235,40 +2236,42 @@ function BrandPickerModal({
   }, [showInfiniteScroll, loadingMore, loading, onLoadMore])
 
   return (
-    <Portal>
-      <div
-        className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
-        onClick={onClose}
-      >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="relative flex flex-col w-full max-w-md sm:max-w-3xl lg:max-w-5xl max-h-[95dvh] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#e6e8ec] shrink-0">
-            <div className="flex items-center gap-2 min-w-0 flex-wrap">
-              <Building2 size={16} className="text-[#5e51a8] shrink-0" />
-              <h2 className="text-base font-bold text-[#2f2b54] truncate">Pick brands</h2>
-              <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] tabular-nums shrink-0">
-                {totalSelected} brands · {totalInitials} emails
-              </span>
-              {maxSustainableEmails !== null && (
-                <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums shrink-0 inline-flex items-center gap-1 ${
-                  atCap
-                    ? "bg-amber-100 text-amber-700 border border-amber-200"
-                    : "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                }`}>
-                  <Sparkles size={10} />
-                  {atCap
-                    ? `Cap reached (${maxSustainableEmails})`
-                    : `${roomLeft} email${roomLeft === 1 ? "" : "s"} left of ${maxSustainableEmails}`}
-                </span>
-              )}
-            </div>
-            <button onClick={onClose} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]">
-              <X size={18} />
-            </button>
-          </div>
+    <ModalShell
+      icon={<Building2 size={16} className="text-[#5e51a8] shrink-0" />}
+      title="Pick brands"
+      subtitle="Each brand can contribute one or more contacts. Your pace decides how many the rotation sustains."
+      badges={(
+        <>
+          <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] tabular-nums shrink-0">
+            {totalSelected} brands · {totalInitials} emails
+          </span>
+          {maxSustainableEmails !== null && (
+            <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums shrink-0 inline-flex items-center gap-1 ${
+              atCap
+                ? "bg-amber-100 text-amber-700 border border-amber-200"
+                : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+            }`}>
+              <Sparkles size={10} />
+              {atCap
+                ? `Cap reached (${maxSustainableEmails})`
+                : `${roomLeft} email${roomLeft === 1 ? "" : "s"} left of ${maxSustainableEmails}`}
+            </span>
+          )}
+        </>
+      )}
+      onClose={onClose}
+      footer={(
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
+          >
+            Done · {totalSelected} brand{totalSelected === 1 ? "" : "s"}
+          </button>
+        </div>
+      )}
+    >
 
           {/* Toolbar */}
           <div className="px-5 py-3 border-b border-[#e6e8ec] flex items-center gap-2 flex-wrap shrink-0">
@@ -2449,30 +2452,17 @@ function BrandPickerModal({
             )}
           </div>
 
-          {/* Footer */}
-          <div className="px-5 py-3 border-t border-[#e6e8ec] flex items-center justify-end gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
-            >
-              Done · {totalSelected} brand{totalSelected === 1 ? "" : "s"}
-            </button>
-          </div>
-
-          {/* Filter popover — ancorado ao botão Filter, com lista de tags */}
-          {filterPopoverOpen && (
-            <FilterPopover
-              anchorRef={filterBtnRef}
-              availableTags={availableTags}
-              selectedTags={filterTags}
-              onChange={onFilterTagsChange}
-              onClose={() => setFilterPopoverOpen(false)}
-            />
-          )}
-        </div>
-      </div>
-    </Portal>
+      {/* Filter popover — ancorado ao botão Filter, com lista de tags */}
+      {filterPopoverOpen && (
+        <FilterPopover
+          anchorRef={filterBtnRef}
+          availableTags={availableTags}
+          selectedTags={filterTags}
+          onChange={onFilterTagsChange}
+          onClose={() => setFilterPopoverOpen(false)}
+        />
+      )}
+    </ModalShell>
   )
 }
 
