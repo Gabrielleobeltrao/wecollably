@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
-  ArrowRightLeft, Search, Ban,
+  ArrowRightLeft, Search, Check, Ban,
   Crown, Eye, ShieldCheck, ArrowRight,
 } from "lucide-react"
 import Toast from "../components/Toast"
@@ -16,7 +16,7 @@ import {
   deleteCampaign, getBrand, toPublicUrl, listBrands, swapCampaignContact, fetchCurrentUser,
   hasCampaigns, planLabel,
   type CampaignSummary, type CampaignDetail, type Brand, type PlanName,
-  type ContactState,
+  type ContactState, type BrandEmail,
 } from "../lib/api"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 
@@ -1152,7 +1152,6 @@ function SwapRepliedModal({
   const sentinelRef = useRef<HTMLDivElement>(null)
 
   const replied = campaign.repliedMeta || []
-  const currentBrandIds = useMemo(() => new Set(campaign.brandIds.map(String)), [campaign.brandIds])
   // Emails já no queue de qualquer brand (pra excluir do picker)
   const emailsInQueue = useMemo(() => {
     const s = new Set<string>()
@@ -1380,22 +1379,34 @@ function SwapRepliedModal({
               {loading ? (
                 <p className="text-xs text-[#98a2b3] text-center py-8">Loading brands…</p>
               ) : brandOptions.length === 0 ? (
-                <p className="text-xs text-[#98a2b3] italic text-center py-8">No brands match your search.</p>
+                <p className="text-xs text-[#98a2b3] italic text-center py-8">No available contacts match your search.</p>
               ) : (
                 <>
+                  {/* Mesma unidade do "Pick contacts": um card por endereço.
+                      Endereços já na campanha não entram — não dá pra trocar
+                      um contato por outro que já está lá. */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {brandOptions.map((b) => (
-                      <SwapBrandCard
-                        key={b._id}
-                        brand={b}
-                        isPicked={b._id === pickedBrandId}
-                        inCampaign={currentBrandIds.has(b._id)}
-                        emailsInQueue={emailsInQueue}
-                        pickedEmail={b._id === pickedBrandId ? pickedEmail : null}
-                        onPickBrand={() => setPickedBrandId(b._id === pickedBrandId ? null : b._id)}
-                        onPickEmail={(em) => { setPickedBrandId(b._id); setPickedEmail(em) }}
-                      />
-                    ))}
+                    {brandOptions.flatMap((b) => {
+                      const emails: BrandEmail[] = Array.isArray(b.emailList)
+                        ? b.emailList
+                            .map((e) => (typeof e === "string" ? { email: e } : e))
+                            .filter((e) => typeof e?.email === "string" && e.email.trim())
+                        : []
+                      return emails
+                        .filter((e) => !emailsInQueue.has(`${b._id}|${e.email.toLowerCase()}`))
+                        .map((e) => (
+                          <SwapContactCard
+                            key={`${b._id}|${e.email}`}
+                            brand={b}
+                            email={e}
+                            picked={pickedBrandId === b._id && pickedEmail === e.email.toLowerCase()}
+                            onPick={() => {
+                              setPickedBrandId(b._id)
+                              setPickedEmail(e.email.toLowerCase())
+                            }}
+                          />
+                        ))
+                    })}
                   </div>
                   {hasMore && (
                     <div ref={sentinelRef} className="py-4 text-center text-[11px] text-[#98a2b3]">
@@ -1561,103 +1572,59 @@ function StatTile({
 
 
 // ============================================================
-// SwapBrandRow — mesma gramática visual do BrandPickRow ("Pick contacts"):
-// linha enxuta, avatar 32, nome, contagem, endereços inline. A diferença é
-// a semântica de escolha — aqui é UM endereço (substituto), não vários.
-//
-// Também perdeu tags, selo de popular e taxa de resposta: pra escolher um
-// substituto o que importa é o endereço estar livre, não o histórico da marca.
+// SwapContactCard — o candidato a substituto, na mesma anatomia do card de
+// "Pick contacts": e-mail como identidade, brand como contexto. Radio em vez
+// de checkbox porque só um endereço assume a vaga.
 // ============================================================
-function SwapBrandCard({
-  brand: b, isPicked, inCampaign, emailsInQueue,
-  pickedEmail, onPickBrand, onPickEmail,
-}: {
+function SwapContactCard({ brand: b, email, picked, onPick }: {
   brand: Brand
-  isPicked: boolean
-  inCampaign: boolean
-  emailsInQueue: Set<string>
-  pickedEmail: string | null
-  onPickBrand: () => void
-  onPickEmail: (email: string) => void
+  email: { email: string; pro?: boolean }
+  picked: boolean
+  onPick: () => void
 }) {
-  const allEmails = useMemo(() => {
-    if (!Array.isArray(b.emailList)) return [] as Array<{ email: string; pro: boolean }>
-    return b.emailList
-      .map((e: any) => typeof e === "string"
-        ? { email: e.toLowerCase().trim(), pro: false }
-        : { email: String(e?.email || "").toLowerCase().trim(), pro: !!e?.pro })
-      .filter((e) => e.email)
-  }, [b.emailList])
   const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
-  // Endereços já na campanha não podem entrar de novo.
-  const free = allEmails.filter((e) => !emailsInQueue.has(`${b._id}|${e.email}`))
 
   return (
-    <div className={`rounded-xl border transition ${
-      isPicked ? "border-[#5e51a8] bg-[#faf7ff]" : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/30"
-    }`}>
-      <button
-        type="button"
-        onClick={onPickBrand}
-        className="w-full flex items-center gap-3 px-3 py-2.5 text-left"
-      >
-        <span className={`w-8 h-8 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+    <button
+      type="button"
+      onClick={onPick}
+      aria-pressed={picked}
+      className={`relative w-full text-left p-3 rounded-2xl border-2 transition ${
+        picked
+          ? "border-[#5e51a8] bg-[#faf7ff] shadow-sm"
+          : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/40 hover:shadow-sm"
+      }`}
+    >
+      {picked && (
+        <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#5e51a8] text-white flex items-center justify-center shadow-sm">
+          <Check size={11} strokeWidth={3} />
+        </span>
+      )}
+
+      <div className="flex items-center gap-2 min-w-0 pr-6">
+        <span className={`w-6 h-6 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
           imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
         }`}>
           {imgUrl ? (
             <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
           ) : (
-            <span className="text-white text-[11px] font-bold">{initialOf(b.name)}</span>
+            <span className="text-white text-[9px] font-bold">{initialOf(b.name)}</span>
           )}
         </span>
+        <span className="text-[11px] text-[#98a2b3] truncate">{b.name}</span>
+      </div>
 
-        <span className="flex-1 min-w-0">
-          <span className="text-sm font-semibold text-[#2f2b54] truncate block">{b.name}</span>
-          {inCampaign && (
-            <span className="text-[10px] text-[#98a2b3]">already in this campaign</span>
-          )}
+      <div className="mt-2 flex items-center gap-1.5 min-w-0">
+        <span className={`text-sm font-semibold truncate ${picked ? "text-[#5e51a8]" : "text-[#2f2b54]"}`}>
+          {email.email}
         </span>
-
-        <span className="shrink-0 text-[11px] text-[#98a2b3] tabular-nums">
-          {free.length} free
-        </span>
-      </button>
-
-      {/* Endereços — só quando a brand está escolhida. Radio: um substituto. */}
-      {isPicked && (
-        <div className="px-3 pb-2.5 pt-0.5 flex flex-col gap-1 border-t border-[#f0f2f6] mt-0.5">
-          {free.length === 0 ? (
-            <p className="text-[11px] text-[#98a2b3] italic py-1">
-              Every address here is already in the campaign.
-            </p>
-          ) : free.map(({ email: em, pro }) => {
-            const on = pickedEmail === em
-            return (
-              <button
-                key={em}
-                type="button"
-                onClick={(e) => { e.stopPropagation(); onPickEmail(em) }}
-                className="flex items-center gap-2 py-1 text-left"
-              >
-                <span className={`w-4 h-4 rounded-full shrink-0 border-2 flex items-center justify-center transition ${
-                  on ? "border-[#5e51a8]" : "border-[#cbd5e1]"
-                }`}>
-                  {on && <span className="w-2 h-2 rounded-full bg-[#5e51a8]" />}
-                </span>
-                <span className={`text-[11px] truncate ${on ? "text-[#2f2b54] font-semibold" : "text-[#98a2b3]"}`}>
-                  {em}
-                </span>
-                {pro && (
-                  <span className="text-[8px] font-bold rounded px-1 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white shrink-0">
-                    PRO
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </div>
-      )}
-    </div>
+        {email.pro && (
+          <span className="shrink-0 text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white">
+            PRO
+          </span>
+        )}
+      </div>
+    </button>
   )
 }
 

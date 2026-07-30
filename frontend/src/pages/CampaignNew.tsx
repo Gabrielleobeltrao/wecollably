@@ -15,7 +15,7 @@ import {
 import {
   listBrands, listBrandTags, createCampaign, launchCampaign, toPublicUrl, getBrand,
   listCampaigns, deleteCampaign, getCampaign, updateCampaign, fetchCurrentUser,
-  type Brand, type BrandTagCount,
+  type Brand, type BrandEmail, type BrandTagCount,
   type CampaignFollowupConfig, type CampaignTemplateRule,
   type CampaignSummary, type CampaignAiConfig,
   type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
@@ -2307,7 +2307,7 @@ function BrandPickerModal({
               <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] px-5 py-8 text-center">
                 <p className="text-xs text-[#64748b]">
                   {brandSearch || filterTags.size > 0
-                    ? "No brands match your search/filters."
+                    ? "No contacts match your search/filters."
                     : "No brands in your list yet."}
                 </p>
                 {!brandSearch && filterTags.size === 0 && (
@@ -2341,24 +2341,24 @@ function BrandPickerModal({
                   </div>
                 )}
 
-                {/* Uma linha por CONTATO. Os endereços de uma mesma brand
-                    saem em sequência (a iteração é por brand), então a leitura
+                {/* Um card por CONTATO. Os endereços de uma mesma brand saem
+                    em sequência (a iteração é por brand), então a leitura
                     continua agrupada sem precisar de cabeçalho de grupo. */}
-                <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {displayedBrands.flatMap((b) => {
                     const picked = brandEmailSelections[b._id] || []
-                    const emails = Array.isArray(b.emailList)
+                    const emails: BrandEmail[] = Array.isArray(b.emailList)
                       ? b.emailList
-                          .map((e: any) => (typeof e === "string" ? { email: e } : e))
-                          .filter((e: any) => typeof e?.email === "string" && e.email.trim())
+                          .map((e) => (typeof e === "string" ? { email: e } : e))
+                          .filter((e) => typeof e?.email === "string" && e.email.trim())
                       : []
                     // Uma vaga a mais cabe? (só bloqueia adicionar)
                     const atCapNow = maxSustainableEmails !== null
                       && totalInitials >= maxSustainableEmails
-                    return emails.map((e: any) => {
+                    return emails.map((e) => {
                       const isOn = picked.includes(e.email)
                       return (
-                        <ContactPickRow
+                        <ContactPickCard
                           key={`${b._id}|${e.email}`}
                           brand={b}
                           email={e}
@@ -2545,17 +2545,13 @@ function FilterPopover({
 }
 
 // ============================================================
-// ContactPickRow — uma linha por CONTATO, não por brand.
+// ContactPickCard — um card por CONTATO.
 //
-// A campanha envia pra endereços: é o endereço que ocupa vaga no cap, que
-// entra no ciclo e que leva o hold anti-spam. Listar brands obrigava a
-// expandir pra ver (e escolher) o que de fato importa — e escondia que uma
-// brand com 4 endereços custa 4 vagas.
-//
-// Mesma anatomia do card de contato no dashboard: e-mail como identidade,
-// brand como contexto.
+// A campanha envia pra endereços: é o endereço que ocupa vaga no cap, entra
+// no ciclo e leva o hold anti-spam. Por isso o e-mail é a identidade do card
+// e a brand é o contexto — mesma anatomia do card de contato no dashboard.
 // ============================================================
-function ContactPickRow({
+function ContactPickCard({
   brand: b, email, selected, disabled, onToggle,
 }: {
   brand: Brand
@@ -2574,40 +2570,47 @@ function ContactPickRow({
       onClick={() => { if (!blocked) onToggle() }}
       aria-pressed={selected}
       title={blocked ? "Adding this contact would go past your sustainable cap" : undefined}
-      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border text-left transition ${
+      className={`relative w-full text-left p-3 rounded-2xl border-2 transition ${
         selected
-          ? "border-[#5e51a8] bg-[#faf7ff]"
+          ? "border-[#5e51a8] bg-[#faf7ff] shadow-sm"
           : blocked
             ? "border-[#e6e8ec] bg-[#fafbfc] opacity-50 cursor-not-allowed"
-            : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/30"
+            : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/40 hover:shadow-sm"
       }`}
     >
-      <span className={`w-5 h-5 rounded-md shrink-0 border-2 flex items-center justify-center transition ${
-        selected ? "bg-[#5e51a8] border-[#5e51a8] text-white" : "border-[#cbd5e1] bg-white"
-      }`}>
-        {selected && <Check size={12} strokeWidth={3} />}
-      </span>
-
-      <span className={`w-8 h-8 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-        imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
-      }`}>
-        {imgUrl ? (
-          <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
-        ) : (
-          <span className="text-white text-[11px] font-bold">{initialOf(b.name)}</span>
-        )}
-      </span>
-
-      <span className="flex-1 min-w-0">
-        <span className="block text-sm font-semibold text-[#2f2b54] truncate">{email.email}</span>
-        <span className="block text-[11px] text-[#98a2b3] truncate">{b.name}</span>
-      </span>
-
-      {email.pro && (
-        <span className="shrink-0 text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white">
-          PRO
+      {selected && (
+        <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#5e51a8] text-white flex items-center justify-center shadow-sm">
+          <Check size={11} strokeWidth={3} />
         </span>
       )}
+
+      {/* Brand como contexto — pequena, no topo */}
+      <div className="flex items-center gap-2 min-w-0 pr-6">
+        <span className={`w-6 h-6 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+          imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
+        }`}>
+          {imgUrl ? (
+            <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
+          ) : (
+            <span className="text-white text-[9px] font-bold">{initialOf(b.name)}</span>
+          )}
+        </span>
+        <span className="text-[11px] text-[#98a2b3] truncate">{b.name}</span>
+      </div>
+
+      {/* Contato — a identidade do card */}
+      <div className="mt-2 flex items-center gap-1.5 min-w-0">
+        <span className={`text-sm font-semibold truncate ${
+          selected ? "text-[#5e51a8]" : "text-[#2f2b54]"
+        }`}>
+          {email.email}
+        </span>
+        {email.pro && (
+          <span className="shrink-0 text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white">
+            PRO
+          </span>
+        )}
+      </div>
     </button>
   )
 }
