@@ -3,20 +3,21 @@ import { Link } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
-  ArrowRightLeft, Search, Check, Ban,
+  ArrowRightLeft, Search, Check, Ban, Filter,
   Crown, Eye, ShieldCheck, ArrowRight,
 } from "lucide-react"
 import Toast from "../components/Toast"
 import { FloatingSparkles } from "../components/PlanAnimations"
 import ModalShell from "../components/ModalShell"
+import FilterPopover from "../components/FilterPopover"
 import ConfirmDialog from "../components/ConfirmDialog"
 import UpgradePlan from "../components/UpgradePlan"
 import {
   listCampaigns, getCampaign, launchCampaign, pauseCampaign, resumeCampaignAction,
-  deleteCampaign, getBrand, toPublicUrl, listBrands, swapCampaignContact, fetchCurrentUser,
+  deleteCampaign, getBrand, toPublicUrl, listBrands, listBrandTags, swapCampaignContact, fetchCurrentUser,
   hasCampaigns, planLabel,
   type CampaignSummary, type CampaignDetail, type Brand, type PlanName,
-  type ContactState, type BrandEmail,
+  type ContactState, type BrandEmail, type BrandTagCount,
 } from "../lib/api"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 
@@ -1145,6 +1146,12 @@ function SwapRepliedModal({
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
   const [swapping, setSwapping] = useState(false)
+  // Filtro por tags — mesmo mecanismo do "Pick contacts", pra que os dois
+  // modais busquem no diretório do mesmo jeito.
+  const [filterTags, setFilterTags] = useState<Set<string>>(new Set())
+  const [availableTags, setAvailableTags] = useState<BrandTagCount[]>([])
+  const [filterOpen, setFilterOpen] = useState(false)
+  const filterBtnRef = useRef<HTMLButtonElement>(null)
   const [err, setErr] = useState<string | null>(null)
 
   const BRANDS_PER_PAGE = 20
@@ -1163,13 +1170,20 @@ function SwapRepliedModal({
 
   const selected = replied[selectedRepliedIdx]
 
+  // Tags disponíveis pro filtro — carregadas uma vez ao abrir o modal.
+  useEffect(() => {
+    listBrandTags({ top: 40 })
+      .then(setAvailableTags)
+      .catch(() => setAvailableTags([]))
+  }, [])
+
   // Busca brands quando query muda (debounced via setTimeout simples) — page 1
   useEffect(() => {
     let alive = true
     const id = setTimeout(async () => {
       setLoading(true)
       try {
-        const r = await listBrands({ q: brandQuery, page: 1, limit: BRANDS_PER_PAGE })
+        const r = await listBrands({ q: brandQuery, tags: [...filterTags], page: 1, limit: BRANDS_PER_PAGE })
         if (!alive) return
         setBrandOptions(r.data)
         setPage(1)
@@ -1183,14 +1197,15 @@ function SwapRepliedModal({
       }
     }, 200)
     return () => { alive = false; clearTimeout(id) }
-  }, [brandQuery])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [brandQuery, filterTags])
 
   async function loadMoreBrands() {
     if (loadingMore || !hasMore) return
     setLoadingMore(true)
     try {
       const next = page + 1
-      const r = await listBrands({ q: brandQuery, page: next, limit: BRANDS_PER_PAGE })
+      const r = await listBrands({ q: brandQuery, tags: [...filterTags], page: next, limit: BRANDS_PER_PAGE })
       setBrandOptions((prev) => [...prev, ...r.data])
       setPage(next)
       setHasMore(r.page < r.totalPages)
@@ -1306,7 +1321,7 @@ function SwapRepliedModal({
         </div>
       )}
     >
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[260px,1fr] divide-y md:divide-y-0 md:divide-x divide-[#f0f2f6]">
+        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[280px,1fr] divide-y md:divide-y-0 md:divide-x divide-[#f0f2f6]">
           {/* LEFT: replied list (estreita) */}
           <div className="flex flex-col min-h-0 overflow-hidden">
             <div className="px-4 py-2 bg-[#fdf2fa] border-b border-[#fbd0e8]">
@@ -1317,34 +1332,45 @@ function SwapRepliedModal({
                 Replied · locked for 3 months
               </div>
             </div>
-            <ul className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#f0f2f6]">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-2">
               {replied.map((r, i) => {
                 const isActive = i === selectedRepliedIdx
                 return (
-                  <li key={`${r.brandId}|${r.email}`}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedRepliedIdx(i)}
-                      className={`w-full text-left px-4 py-3 transition border-l-2 ${
-                        isActive
-                          ? "bg-[#fdf2fa] border-[#bf2d99]"
-                          : "border-transparent hover:bg-[#fafbfc]"
-                      }`}
-                    >
-                      <div className="text-xs font-semibold text-[#2f2b54] truncate">{maskEmail(r.email)}</div>
-                      <div className="text-[10px] text-[#98a2b3] mt-0.5 truncate inline-flex items-center gap-1">
-                        <Building2 size={9} className="shrink-0" />
+                  <button
+                    key={`${r.brandId}|${r.email}`}
+                    type="button"
+                    onClick={() => setSelectedRepliedIdx(i)}
+                    aria-pressed={isActive}
+                    className={`relative w-full text-left p-3 rounded-2xl border-2 transition ${
+                      isActive
+                        ? "border-[#bf2d99] bg-[#fdf2fa] shadow-sm"
+                        : "border-[#e6e8ec] bg-white hover:border-[#bf2d99]/40 hover:shadow-sm"
+                    }`}
+                  >
+                    {isActive && (
+                      <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#bf2d99] text-white flex items-center justify-center shadow-sm">
+                        <Check size={11} strokeWidth={3} />
+                      </span>
+                    )}
+                    <div className="flex items-center gap-2 min-w-0 pr-6">
+                      <Building2 size={11} className="text-[#98a2b3] shrink-0" />
+                      <span className="text-[11px] text-[#98a2b3] truncate">
                         {brandNames[r.brandId] || `Brand ${r.brandId.slice(-6)}`}
-                      </div>
-                      <div className="text-[10px] text-[#98a2b3] mt-0.5 flex items-center gap-1.5">
-                        <Clock size={10} />
-                        replied {fmtDate(r.repliedAt)} · {fmtCooldown(r.cooldownEndsAt)}
-                      </div>
-                    </button>
-                  </li>
+                      </span>
+                    </div>
+                    <div className={`mt-2 text-sm font-semibold truncate ${
+                      isActive ? "text-[#bf2d99]" : "text-[#2f2b54]"
+                    }`}>
+                      {maskEmail(r.email)}
+                    </div>
+                    <div className="mt-1.5 text-[10px] text-[#98a2b3] flex items-center gap-1.5">
+                      <Clock size={10} />
+                      {fmtCooldown(r.cooldownEndsAt)}
+                    </div>
+                  </button>
                 )
               })}
-            </ul>
+            </div>
           </div>
 
           {/* RIGHT: replacement picker — grid de cards estilo "Pick contacts" */}
@@ -1363,16 +1389,53 @@ function SwapRepliedModal({
                   )}
                 </div>
               </div>
-              <div className="relative">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
-                <input
-                  type="text"
-                  value={brandQuery}
-                  onChange={(e) => setBrandQuery(e.target.value)}
-                  placeholder="Search brands to find contacts…"
-                  className="w-full pl-9 pr-3 py-2 text-sm border border-[#e6e8ec] rounded-xl focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#e9e3ff] bg-white transition"
-                />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
+                  <input
+                    type="text"
+                    value={brandQuery}
+                    onChange={(e) => setBrandQuery(e.target.value)}
+                    placeholder="Search by brand…"
+                    className="w-full pl-9 pr-3 py-2 text-sm border border-[#e6e8ec] rounded-xl focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#e9e3ff] bg-white transition"
+                  />
+                </div>
+                <button
+                  ref={filterBtnRef}
+                  type="button"
+                  onClick={() => setFilterOpen((o) => !o)}
+                  className={`shrink-0 h-9 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                    filterTags.size > 0
+                      ? "border-[#5e51a8] bg-[#f0eaff] text-[#5e51a8]"
+                      : "border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40"
+                  }`}
+                >
+                  <Filter size={12} /> Filter
+                  {filterTags.size > 0 && (
+                    <span className="tabular-nums">({filterTags.size})</span>
+                  )}
+                </button>
               </div>
+
+              {/* Tags ativas — removíveis sem reabrir o popover */}
+              {filterTags.size > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {[...filterTags].map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => setFilterTags((prev) => {
+                        const next = new Set(prev)
+                        next.delete(tag)
+                        return next
+                      })}
+                      className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff] inline-flex items-center gap-1 hover:bg-[#e6dcff]"
+                    >
+                      {tag} <span aria-hidden>×</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto p-3">
@@ -1422,6 +1485,15 @@ function SwapRepliedModal({
           </div>
         </div>
 
+      {filterOpen && (
+        <FilterPopover
+          anchorRef={filterBtnRef}
+          availableTags={availableTags}
+          selectedTags={filterTags}
+          onChange={setFilterTags}
+          onClose={() => setFilterOpen(false)}
+        />
+      )}
     </ModalShell>
   )
 }
