@@ -352,8 +352,8 @@ function EmptyState() {
     // configuração. Se mudar uma, mude a outra.
     {
       icon: <Building2 size={16} />,
-      title: "Pick brands",
-      desc: "Choose the brands you want to reach. We show the cap your pace supports.",
+      title: "Pick contacts",
+      desc: "Browse the verified directory and choose which addresses enter the rotation.",
     },
     {
       icon: <Repeat size={16} />,
@@ -851,6 +851,16 @@ function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: Cam
     })
   }, [c.brandIds, c.contactState, c.cycleByEmail, emailsByBrand, brands])
 
+  // Nome por brandId — o modal de swap usa pra dizer de qual brand é cada
+  // contato em hold (o repliedMeta só traz o id).
+  const brandNames = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const [id, b] of Object.entries(brands)) {
+      if (b?.name) map[id] = b.name
+    }
+    return map
+  }, [brands])
+
   const hasHold = contacts.some(
     (e) => !!e.state.blockedUntil && new Date(e.state.blockedUntil).getTime() > Date.now(),
   )
@@ -924,6 +934,7 @@ function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: Cam
         <SwapRepliedModal
           campaign={c}
           focusKey={swapTarget}
+          brandNames={brandNames}
           onClose={() => { setSwapOpen(false); setSwapTarget(null) }}
           onSwapped={(next) => {
             onCampaignChange?.(next)
@@ -1107,13 +1118,16 @@ function Fact({ icon, label, value, strong }: {
 // Cap preservado naturalmente (1-pra-1 swap).
 // ============================================================
 function SwapRepliedModal({
-  campaign, onClose, onSwapped, focusKey,
+  campaign, onClose, onSwapped, focusKey, brandNames = {},
 }: {
   campaign: CampaignDetail
   onClose: () => void
   onSwapped: (next: CampaignDetail) => void
   /** "brandId|email" — abre já nesse contato (vem do botão Swap do card). */
   focusKey?: string | null
+  /** brandId → nome. repliedMeta só traz o id, e sem o nome o usuário não
+   *  sabe de qual brand é o contato que está trocando. */
+  brandNames?: Record<string, string>
 }) {
   const [selectedRepliedIdx, setSelectedRepliedIdx] = useState(() => {
     if (!focusKey) return 0
@@ -1260,9 +1274,14 @@ function SwapRepliedModal({
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="text-[11px] text-[#64748b]">
             {selected && pickedEmail ? (
-              <span>
-                <strong className="text-[#bf2d99]">{maskEmail(selected.email)}</strong>
-                <span className="mx-2 text-[#cbd5e1]">→</span>
+              <span className="inline-flex items-center gap-2 flex-wrap">
+                <span>
+                  <strong className="text-[#bf2d99]">{maskEmail(selected.email)}</strong>
+                  {brandNames[selected.brandId] && (
+                    <span className="text-[#98a2b3]"> · {brandNames[selected.brandId]}</span>
+                  )}
+                </span>
+                <span className="text-[#cbd5e1]">→</span>
                 <strong className="text-[#5e51a8]">{maskEmail(pickedEmail)}</strong>
               </span>
             ) : (
@@ -1293,8 +1312,13 @@ function SwapRepliedModal({
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[260px,1fr] divide-y md:divide-y-0 md:divide-x divide-[#f0f2f6]">
           {/* LEFT: replied list (estreita) */}
           <div className="flex flex-col min-h-0 overflow-hidden">
-            <div className="px-4 py-2 bg-[#fdf2fa] border-b border-[#fbd0e8] text-[10px] font-bold text-[#bf2d99] uppercase tracking-wider">
-              Replied ({replied.length})
+            <div className="px-4 py-2 bg-[#fdf2fa] border-b border-[#fbd0e8]">
+              <div className="text-[10px] font-bold text-[#bf2d99] uppercase tracking-wider">
+                Contacts on hold ({replied.length})
+              </div>
+              <div className="text-[10px] text-[#b07ba0] mt-0.5">
+                Replied · locked for 3 months
+              </div>
             </div>
             <ul className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#f0f2f6]">
               {replied.map((r, i) => {
@@ -1311,6 +1335,10 @@ function SwapRepliedModal({
                       }`}
                     >
                       <div className="text-xs font-semibold text-[#2f2b54] truncate">{maskEmail(r.email)}</div>
+                      <div className="text-[10px] text-[#98a2b3] mt-0.5 truncate inline-flex items-center gap-1">
+                        <Building2 size={9} className="shrink-0" />
+                        {brandNames[r.brandId] || `Brand ${r.brandId.slice(-6)}`}
+                      </div>
                       <div className="text-[10px] text-[#98a2b3] mt-0.5 flex items-center gap-1.5">
                         <Clock size={10} />
                         replied {fmtDate(r.repliedAt)} · {fmtCooldown(r.cooldownEndsAt)}
@@ -1322,19 +1350,21 @@ function SwapRepliedModal({
             </ul>
           </div>
 
-          {/* RIGHT: replacement picker — grid de cards estilo "Pick brands" */}
+          {/* RIGHT: replacement picker — grid de cards estilo "Pick contacts" */}
           <div className="flex flex-col min-h-0 overflow-hidden bg-[#fafbfc]">
             <div className="shrink-0 px-5 pt-4 pb-3 bg-white border-b border-[#f0f2f6]">
               <div className="flex items-center justify-between gap-3 mb-3">
-                <div className="text-[10px] font-bold text-[#5e51a8] uppercase tracking-wider">
-                  Pick a replacement
-                </div>
-                {selected && (
-                  <div className="text-[11px] text-[#64748b] inline-flex items-center gap-1.5">
-                    <span>Replacing:</span>
-                    <span className="font-bold text-[#bf2d99]">{maskEmail(selected.email)}</span>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold text-[#5e51a8] uppercase tracking-wider">
+                    Pick a replacement contact
                   </div>
-                )}
+                  {selected && (
+                    <div className="text-[11px] text-[#64748b] mt-0.5 truncate">
+                      Taking over from{" "}
+                      <span className="font-bold text-[#bf2d99]">{maskEmail(selected.email)}</span>
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="relative">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
@@ -1342,7 +1372,7 @@ function SwapRepliedModal({
                   type="text"
                   value={brandQuery}
                   onChange={(e) => setBrandQuery(e.target.value)}
-                  placeholder="Search brands…"
+                  placeholder="Search brands to find contacts…"
                   className="w-full pl-9 pr-3 py-2 text-sm border border-[#e6e8ec] rounded-xl focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#e9e3ff] bg-white transition"
                 />
               </div>
@@ -1355,7 +1385,7 @@ function SwapRepliedModal({
                 <p className="text-xs text-[#98a2b3] italic text-center py-8">No brands match your search.</p>
               ) : (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {brandOptions.map((b) => (
                       <SwapBrandCard
                         key={b._id}
@@ -1534,7 +1564,7 @@ function StatTile({
 
 
 // ============================================================
-// SwapBrandCard — card visual rico (estilo "Pick brands" do CampaignNew)
+// SwapBrandCard — card visual rico (estilo "Pick contacts" do CampaignNew)
 // usado dentro do SwapRepliedModal. Mostra avatar + nome + tags + email
 // count + grid de emails pickable inline quando a brand está selecionada.
 // ============================================================

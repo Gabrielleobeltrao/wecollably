@@ -2238,12 +2238,12 @@ function BrandPickerModal({
   return (
     <ModalShell
       icon={<Building2 size={16} className="text-[#5e51a8] shrink-0" />}
-      title="Pick brands"
-      subtitle="Each brand can contribute one or more contacts. Your pace decides how many the rotation sustains."
+      title="Pick contacts"
+      subtitle="Browse by brand and choose which addresses enter the rotation. Your pace decides how many it sustains."
       badges={(
         <>
           <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] tabular-nums shrink-0">
-            {totalSelected} brands · {totalInitials} emails
+            {totalInitials} contact{totalInitials === 1 ? "" : "s"} · {totalSelected} brand{totalSelected === 1 ? "" : "s"}
           </span>
           {maxSustainableEmails !== null && (
             <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums shrink-0 inline-flex items-center gap-1 ${
@@ -2254,7 +2254,7 @@ function BrandPickerModal({
               <Sparkles size={10} />
               {atCap
                 ? `Cap reached (${maxSustainableEmails})`
-                : `${roomLeft} email${roomLeft === 1 ? "" : "s"} left of ${maxSustainableEmails}`}
+                : `${roomLeft} contact${roomLeft === 1 ? "" : "s"} left of ${maxSustainableEmails}`}
             </span>
           )}
         </>
@@ -2267,7 +2267,7 @@ function BrandPickerModal({
             onClick={onClose}
             className="h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
           >
-            Done · {totalSelected} brand{totalSelected === 1 ? "" : "s"}
+            Done · {totalInitials} contact{totalInitials === 1 ? "" : "s"}
           </button>
         </div>
       )}
@@ -2388,7 +2388,7 @@ function BrandPickerModal({
                 {viewSelectedOnly && (
                   <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#e9e3ff] bg-[#f7f3ff] px-3 py-2">
                     <span className="text-xs text-[#5e51a8] font-bold">
-                      Showing only your {totalSelected} selected brand{totalSelected === 1 ? "" : "s"}
+                      Showing only the {totalSelected} brand{totalSelected === 1 ? "" : "s"} you picked contacts from
                     </span>
                     <button
                       type="button"
