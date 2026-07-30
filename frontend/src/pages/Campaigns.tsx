@@ -60,6 +60,25 @@ function maskEmailsInText(s: string | null | undefined): string {
   return s.replace(EMAIL_RE, (m) => maskEmail(m))
 }
 
+// Status como título do hero — em vez do nome, que é gerado por data e não
+// diz nada quando existe uma campanha só. Frase, não rótulo: o badge já
+// cobre o rótulo curto nos outros lugares.
+const STATUS_HEADING: Record<CampaignSummary["status"], string> = {
+  draft:     "Ready to launch",
+  active:    "Running",
+  paused:    "Paused",
+  completed: "Completed",
+  archived:  "Archived",
+}
+
+const STATUS_DOT: Record<CampaignSummary["status"], string> = {
+  draft:     "bg-[#cbd5e1]",
+  active:    "bg-emerald-500",
+  paused:    "bg-amber-500",
+  completed: "bg-[#5e51a8]",
+  archived:  "bg-[#cbd5e1]",
+}
+
 function StatusBadge({ status }: { status: CampaignSummary["status"] }) {
   const cfg = {
     draft:     { label: "Draft",     cls: "bg-[#f0f2f6] text-[#64748b] border border-[#e6e8ec]", icon: <FileText size={10} /> },
@@ -261,14 +280,12 @@ export default function Campaigns() {
           title={primary.status === "draft" ? "Delete this draft?" : "Stop and archive this campaign?"}
           description={primary.status === "draft" ? (
             <>
-              <strong className="text-[#2f2b54]">{primary.name}</strong> was never launched,
-              so it will be removed permanently.
+              This draft was never launched, so it will be removed permanently.
             </>
           ) : (
             <>
-              <strong className="text-[#2f2b54]">{primary.name}</strong> will stop sending and move
-              to your archive. Threads already started stay in your inbox, and replies keep
-              arriving normally.
+              The campaign will stop sending and move to your archive. Threads already started
+              stay in your inbox, and replies keep arriving normally.
             </>
           )}
           note="This frees the slot so you can start a new campaign."
@@ -437,14 +454,17 @@ function RunningCampaignDashboard({
 
   return (
     <div className="mt-6 flex flex-col gap-4">
-      {/* Hero card — nome + status + ações */}
+      {/* Hero card — status + ações. Sem nome: só existe uma campanha por
+          conta e o nome é gerado por data, então o estado é a informação
+          que importa aqui. O nome segue identificando campanhas arquivadas
+          na lista de "Past campaigns". */}
       <section className="rounded-3xl border border-[#e6e8ec] bg-gradient-to-br from-white to-[#faf7ff] p-5 lg:p-6">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-xl font-bold text-[#2f2b54] truncate">{c.name}</h2>
-              <StatusBadge status={c.status} />
-            </div>
+            <h2 className="text-xl font-bold text-[#2f2b54] flex items-center gap-2">
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS_DOT[c.status]}`} />
+              {STATUS_HEADING[c.status]}
+            </h2>
             <div className="mt-2 text-xs text-[#64748b] flex items-center gap-3 flex-wrap">
               {c.launchedAt && (
                 <span className="inline-flex items-center gap-1">

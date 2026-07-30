@@ -1109,7 +1109,7 @@ export default function CampaignNew() {
             onClick={handleDeleteExisting}
             disabled={deletingExisting || saving}
             className="h-11 px-4 rounded-full border border-red-200 text-sm font-bold text-red-600 hover:bg-red-50 hover:border-red-300 inline-flex items-center gap-2 disabled:opacity-50"
-            title={`Delete current "${existingCampaign?.name}"`}
+            title="Stop this campaign and free the slot for a new one"
           >
             <Trash2 size={14} /> {deletingExisting ? "Deleting…" : "Delete current campaign"}
           </button>
@@ -1185,14 +1185,12 @@ export default function CampaignNew() {
             : "Stop and archive this campaign?"}
           description={existingCampaign.status === "draft" ? (
             <>
-              <strong className="text-[#2f2b54]">{existingCampaign.name}</strong> was never
-              launched, so it will be removed permanently.
+              This draft was never launched, so it will be removed permanently.
             </>
           ) : (
             <>
-              <strong className="text-[#2f2b54]">{existingCampaign.name}</strong> will stop sending
-              and move to your archive. Threads already started stay in your inbox, and replies
-              keep arriving normally.
+              The campaign will stop sending and move to your archive. Threads already started
+              stay in your inbox, and replies keep arriving normally.
             </>
           )}
           note="This frees the slot so you can set up a new campaign."
