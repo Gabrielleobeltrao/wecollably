@@ -10,6 +10,7 @@ import Toast from "../components/Toast"
 import { FloatingSparkles } from "../components/PlanAnimations"
 import ModalShell from "../components/ModalShell"
 import FilterPopover from "../components/FilterPopover"
+import { CampaignScheduleView } from "./CampaignSchedulePage"
 import ConfirmDialog from "../components/ConfirmDialog"
 import UpgradePlan from "../components/UpgradePlan"
 import {
@@ -448,6 +449,28 @@ function RunningCampaignDashboard({
   const repliedCount = c.stats.totalReplied
   const replyRate = sentCount > 0 ? Math.round((repliedCount / sentCount) * 100) : 0
   const [upgradeOpen, setUpgradeOpen] = useState(false)
+  const [scheduleOpen, setScheduleOpen] = useState(false)
+  // Brands da campanha carregadas AQUI (não dentro da lista de contatos):
+  // o modal de schedule precisa do mesmo mapa, e buscar duas vezes seria
+  // desperdício.
+  const [brands, setBrands] = useState<Record<string, Brand | null>>({})
+  const [brandsLoading, setBrandsLoading] = useState(true)
+
+  useEffect(() => {
+    let alive = true
+    setBrandsLoading(true)
+    Promise.allSettled(c.brandIds.map((id) => getBrand(id))).then((results) => {
+      if (!alive) return
+      const map: Record<string, Brand | null> = {}
+      c.brandIds.forEach((id, i) => {
+        const r = results[i]
+        map[id] = r.status === "fulfilled" ? r.value : null
+      })
+      setBrands(map)
+      setBrandsLoading(false)
+    })
+    return () => { alive = false }
+  }, [c.brandIds])
   const cachedUser = (() => {
     try { return JSON.parse(localStorage.getItem("user") || "null") || {} }
     catch { return {} }
@@ -559,14 +582,38 @@ function RunningCampaignDashboard({
 
       {/* Resumo da config em uma linha. O detalhe completo mora no Configure
           (⚙) e no /campaigns/schedule — aqui é só orientação rápida. */}
-      <ConfigSummaryBar campaign={c} templateName={templateName} />
+      <ConfigSummaryBar
+        campaign={c}
+        templateName={templateName}
+        onOpenSchedule={() => setScheduleOpen(true)}
+      />
 
       {/* Contatos — o conteúdo principal do hub. Cada card é um contato
           (o que o anti-spam de fato governa), com a brand como contexto. */}
-      <CampaignContactsList campaign={c} onCampaignChange={onCampaignChange} />
+      <CampaignContactsList
+        campaign={c}
+        brands={brands}
+        brandsLoading={brandsLoading}
+        onCampaignChange={onCampaignChange}
+      />
 
       {/* Activity logs — últimos 3 eventos; histórico completo em /campaigns/logs */}
       <ActivityLogs campaign={c} />
+
+      {/* Schedule em modal: ver o plano do mês não deveria custar sair da
+          campanha e perder o contexto (e o scroll) do dashboard. */}
+      {scheduleOpen && (
+        <ModalShell
+          icon={<Calendar size={16} className="text-[#5e51a8] shrink-0" />}
+          title="Campaign schedule"
+          subtitle="Day-by-day plan. Multi-contact brands spread out."
+          onClose={() => setScheduleOpen(false)}
+        >
+          <div className="flex-1 min-h-0 overflow-y-auto p-4">
+            <CampaignScheduleView campaign={c} brands={brands} />
+          </div>
+        </ModalShell>
+      )}
 
       <UpgradePlan
         open={upgradeOpen}
@@ -684,9 +731,10 @@ function formatSendDays(days: number[]): string {
   return sorted.map((d) => DAY_ABBR[d]).join(", ")
 }
 
-function ConfigSummaryBar({ campaign: c, templateName }: {
+function ConfigSummaryBar({ campaign: c, templateName, onOpenSchedule }: {
   campaign: CampaignDetail
   templateName: string | null
+  onOpenSchedule: () => void
 }) {
   const fuCount = c.followup?.enabled
     ? (c.followup.templateIds || []).filter(Boolean).length
@@ -719,12 +767,13 @@ function ConfigSummaryBar({ campaign: c, templateName }: {
           ))}
         </span>
       </div>
-      <Link
-        to="/campaigns/schedule"
+      <button
+        type="button"
+        onClick={onOpenSchedule}
         className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#5e51a8] hover:text-[#bf2d99] transition-colors"
       >
         <Calendar size={12} /> Full schedule
-      </Link>
+      </button>
     </section>
   )
 }
@@ -788,28 +837,16 @@ function pendingState(cycle: number): ContactState {
   }
 }
 
-function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: CampaignDetail; onCampaignChange?: (next: CampaignDetail) => void }) {
-  const [brands, setBrands] = useState<Record<string, Brand | null>>({})
-  const [loading, setLoading] = useState(true)
+function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignChange }: {
+  campaign: CampaignDetail
+  brands: Record<string, Brand | null>
+  brandsLoading: boolean
+  onCampaignChange?: (next: CampaignDetail) => void
+}) {
+  const loading = brandsLoading
   const [swapOpen, setSwapOpen] = useState(false)
   // Swap disparado de um card específico — abre o modal já naquele contato.
   const [swapTarget, setSwapTarget] = useState<string | null>(null)
-
-  useEffect(() => {
-    let alive = true
-    setLoading(true)
-    Promise.allSettled(c.brandIds.map((id) => getBrand(id))).then((results) => {
-      if (!alive) return
-      const map: Record<string, Brand | null> = {}
-      c.brandIds.forEach((id, i) => {
-        const r = results[i]
-        map[id] = r.status === "fulfilled" ? r.value : null
-      })
-      setBrands(map)
-      setLoading(false)
-    })
-    return () => { alive = false }
-  }, [c.brandIds])
 
   // Index dos emails escolhidos por brand (vem do queue persistido)
   const emailsByBrand = useMemo(() => {
@@ -1192,7 +1229,6 @@ function SwapRepliedModal({
       }
     }, 200)
     return () => { alive = false; clearTimeout(id) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [brandQuery, filterTags])
 
   async function loadMoreBrands() {

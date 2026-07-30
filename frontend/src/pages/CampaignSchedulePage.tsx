@@ -36,53 +36,20 @@ const KIND_CONFIG: Record<ContactAssignmentKind, { color: string; bg: string; bo
   "re-initial": { color: "text-emerald-700", bg: "bg-emerald-50",  border: "border-emerald-200", label: "Re-initial", short: "RE" },
 }
 
-export default function CampaignSchedulePage() {
-  const navigate = useNavigate()
-  const [campaign, setCampaign] = useState<CampaignDetail | null>(null)
-  const [brands, setBrands] = useState<Record<string, Brand | null>>({})
-  const [loading, setLoading] = useState(true)
-  const [err, setErr] = useState<string | null>(null)
+// ============================================================
+// CampaignScheduleView — o conteúdo do schedule (calendário + detalhe do
+// dia). Recebe a campanha já carregada pra poder viver tanto na página
+// quanto num modal, sem refazer o fetch nem duplicar o layout.
+// ============================================================
+export function CampaignScheduleView({ campaign, brands }: {
+  campaign: CampaignDetail
+  brands: Record<string, Brand | null>
+}) {
   const [viewDate, setViewDate] = useState(() => {
     const d = new Date()
     return new Date(d.getFullYear(), d.getMonth(), 1)
   })
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
-
-  useEffect(() => {
-    let alive = true
-    setLoading(true)
-    listCampaigns()
-      .then(async (items) => {
-        if (!alive) return
-        const order: Record<string, number> = {
-          active: 0, paused: 1, draft: 2, completed: 3, archived: 4,
-        }
-        const sorted = [...items].sort((a, b) => (order[a.status] ?? 99) - (order[b.status] ?? 99))
-        const top = sorted[0]
-        if (!top) {
-          if (alive) { setCampaign(null); setLoading(false) }
-          return
-        }
-        try {
-          const detail = await getCampaign(top._id)
-          if (!alive) return
-          setCampaign(detail)
-          const results = await Promise.allSettled(detail.brandIds.map((id) => getBrand(id)))
-          if (!alive) return
-          const map: Record<string, Brand | null> = {}
-          detail.brandIds.forEach((id, i) => {
-            const r = results[i]
-            map[id] = r.status === "fulfilled" ? r.value : null
-          })
-          setBrands(map)
-        } catch (e: any) {
-          if (alive) setErr(e?.message || "Failed to load campaign")
-        }
-      })
-      .catch((e) => alive && setErr(e?.message || "Failed to load"))
-      .finally(() => alive && setLoading(false))
-    return () => { alive = false }
-  }, [])
 
   const today = useMemo(() => {
     const d = new Date()
@@ -162,9 +129,226 @@ export default function CampaignSchedulePage() {
   function nextMonth() { setViewDate(new Date(year, month + 1, 1)) }
   function goToday()   { setViewDate(new Date(today.getFullYear(), today.getMonth(), 1)); setSelectedDay(dateKey(today)) }
 
+  // Sem queue não há o que projetar (campanha recém-criada, por exemplo).
+  if (!schedule) {
+    return (
+      <p className="text-xs text-[#98a2b3] italic text-center py-10">
+        Nothing scheduled yet — pick contacts to see the plan.
+      </p>
+    )
+  }
+
+  return (
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3 items-start">
+        {/* ===== Coluna esquerda: calendar grande ===== */}
+        <section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[#5e51a8]">
+              <Calendar size={14} />
+              <span className="text-xs font-bold text-[#2f2b54]">Month view</span>
+            </div>
+            <button
+              type="button"
+              onClick={goToday}
+              className="text-[10px] font-bold text-[#5e51a8] hover:underline"
+            >
+              Today
+            </button>
+          </div>
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={prevMonth}
+              aria-label="Previous month"
+              className="w-7 h-7 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"
+            >
+              ‹
+            </button>
+            <span className="text-xs font-bold text-[#2f2b54] capitalize">{monthLabel}</span>
+            <button
+              type="button"
+              onClick={nextMonth}
+              aria-label="Next month"
+              className="w-7 h-7 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"
+            >
+              ›
+            </button>
+          </div>
+          <div className="grid grid-cols-7 gap-1 text-center">
+            {DAY_LABELS.map((d, i) => (
+              <div key={i} className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
+                {d}
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-7 gap-1">
+            {cells.map(({ date, inMonth }, i) => {
+              const k = dateKey(date)
+              const list = schedule.byDay.get(k) || []
+              const counts = list.reduce(
+                (acc, a) => {
+                  if (a.kind === "initial" || a.kind === "re-initial") acc.initial++
+                  else if (a.kind === "followup") acc.followup++
+                  return acc
+                },
+                { initial: 0, followup: 0 },
+              )
+              const total = counts.initial + counts.followup
+              const isToday = k === dateKey(today)
+              const isSelected = k === selectedKey
+              const hasSends = total > 0 && inMonth
+              const baseCls = "aspect-square rounded-md flex flex-col items-center justify-center transition relative leading-none p-0.5 cursor-pointer"
+              let cls = ""
+              if (!inMonth) {
+                cls = "text-[#cbd5e1] text-[10px] font-semibold cursor-default"
+              } else if (isSelected) {
+                cls = "bg-[#5e51a8] text-white ring-2 ring-[#5e51a8]/40 ring-offset-1 font-bold"
+              } else if (isToday) {
+                cls = "bg-[#f0eaff] text-[#5e51a8] ring-2 ring-[#5e51a8]/30 ring-offset-1 font-bold text-[10px]"
+              } else if (hasSends) {
+                cls = "bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] text-[10px] font-semibold hover:ring-2 hover:ring-[#5e51a8]/20"
+              } else {
+                cls = "text-[#64748b] text-[10px] font-semibold hover:bg-[#f8f9fb]"
+              }
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => inMonth && setSelectedDay(k)}
+                  disabled={!inMonth}
+                  className={`${baseCls} ${cls}`}
+                  title={hasSends ? `${counts.initial} initial · ${counts.followup} follow-up` : undefined}
+                >
+                  <span className={hasSends ? "text-[9px] opacity-70" : ""}>{date.getDate()}</span>
+                  {hasSends && (
+                    <span className="text-[11px] font-bold tabular-nums leading-none flex items-baseline gap-0.5">
+                      {counts.initial > 0 && (
+                        <span className={isSelected ? "text-white" : "text-[#5e51a8]"}>{counts.initial}</span>
+                      )}
+                      {counts.initial > 0 && counts.followup > 0 && (
+                        <span className={isSelected ? "text-white/60" : "text-[#cbd5e1]"}>·</span>
+                      )}
+                      {counts.followup > 0 && (
+                        <span className={isSelected ? "text-white" : "text-[#bf2d99]"}>{counts.followup}</span>
+                      )}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Legend compacta */}
+          <div className="border-t border-[#f0f2f6] pt-2 text-[10px] text-[#98a2b3] flex items-center gap-3 flex-wrap">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded bg-[#5e51a8]" /> Selected
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] border border-[#e9e3ff]" /> Has sends
+            </span>
+            <span>
+              Numbers: <strong className="text-[#5e51a8]">init</strong> · <strong className="text-[#bf2d99]">fu</strong>
+            </span>
+          </div>
+
+        </section>
+
+        {/* ===== Coluna direita: detalhe do dia selecionado ===== */}
+        <section className="rounded-2xl border border-[#e6e8ec] bg-white flex flex-col min-h-[500px]">
+          <div className="px-4 pt-4 pb-3 border-b border-[#f0f2f6]">
+            <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">
+              {selectedDate.toLocaleDateString(undefined, { weekday: "long" })}
+            </div>
+            <div className="text-base font-bold text-[#2f2b54] mt-0.5">
+              {selectedDate.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}
+            </div>
+            <div className="text-[11px] text-[#64748b] mt-1 flex items-center gap-2 flex-wrap">
+              <span className="tabular-nums">
+                <strong className="text-[#5e51a8]">{selectedAssignments.filter((a) => a.kind === "initial" || a.kind === "re-initial").length}</strong> initial
+              </span>
+              <span>·</span>
+              <span className="tabular-nums">
+                <strong className="text-[#bf2d99]">{selectedAssignments.filter((a) => a.kind === "followup").length}</strong> follow-up
+              </span>
+              <span>·</span>
+              <span className="tabular-nums">
+                <strong className="text-[#2f2b54]">{selectedAssignments.length}</strong> total
+              </span>
+            </div>
+          </div>
+
+          {selectedAssignments.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center py-12 text-center px-4">
+              <Calendar size={28} className="text-[#cbd5e1]" />
+              <p className="mt-3 text-sm text-[#64748b]">No sends this day.</p>
+            </div>
+          ) : (
+            <ul className="flex-1 overflow-y-auto divide-y divide-[#f0f2f6]">
+              {selectedAssignments.map((a, i) => {
+                const brand = brands[a.brandId]
+                const name = brand?.name || `Brand ${a.brandId.slice(-6)}`
+                const imgUrl = brand?.imageUrl ? toPublicUrl(brand.imageUrl) : null
+                const cfg = KIND_CONFIG[a.kind]
+                // Range de horas: do timestamp do slot até o próximo (ou
+                // 30min depois se for o último). Dá uma janela tipo
+                // "9:00 – 10:30" em vez de hora pontual.
+                const next = selectedAssignments[i + 1]
+                const endTime = next
+                  ? next.datetime
+                  : new Date(a.datetime.getTime() + 30 * 60 * 1000)
+                return (
+                  <li key={i} className="px-4 py-3 hover:bg-[#fafbfc] transition flex items-center gap-3">
+                    {/* Range de horas */}
+                    <div className="shrink-0 w-20 text-right">
+                      <div className="text-[11px] font-bold text-[#2f2b54] tabular-nums leading-tight">
+                        {fmtTime(a.datetime)}
+                      </div>
+                      <div className="text-[9px] text-[#98a2b3] tabular-nums leading-tight">
+                        – {fmtTime(endTime)}
+                      </div>
+                    </div>
+                    {/* Avatar brand — foto se houver, gradient+letra como fallback */}
+                    <div className={`w-8 h-8 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+                      imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(name)}`
+                    }`}>
+                      {imgUrl ? (
+                        <img src={imgUrl} alt={name} className="w-full h-full object-cover" loading="lazy" />
+                      ) : (
+                        <span className="text-white text-[10px] font-bold">{initialOf(name)}</span>
+                      )}
+                    </div>
+                    {/* Info */}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-semibold text-[#2f2b54] truncate">{name}</span>
+                        <span className={`text-[9px] font-bold uppercase tracking-wider rounded px-1.5 py-0.5 ${cfg.bg} ${cfg.color}`}>
+                          {a.kind === "followup" && a.step ? `${cfg.short} #${a.step}` : a.kind === "re-initial" ? `${cfg.short} · cycle ${a.cycle}` : cfg.short}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-[#64748b] mt-0.5 tabular-nums">
+                        {maskEmail(a.email)}
+                      </div>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+  )
+}
+
+// ============================================================
+// CampaignSchedulePage — rota /campaigns/schedule. Mantida pra links diretos
+// e refresh; o caminho normal agora é o modal, aberto do próprio dashboard.
+// ============================================================
+export default function CampaignSchedulePage() {
+  const navigate = useNavigate()
+  const { campaign, brands, loading, err } = useCampaignWithBrands()
+
   return (
     <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
-      {/* Header */}
       <div className="mt-10 flex items-center gap-3 flex-wrap">
         <div className="w-9 h-9 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
           <Calendar size={16} />
@@ -198,205 +382,50 @@ export default function CampaignSchedulePage() {
         </div>
       )}
 
-      {!loading && campaign && schedule && (
-        <div className="mt-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3 items-start">
-          {/* ===== Coluna esquerda: calendar grande ===== */}
-          <section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[#5e51a8]">
-                <Calendar size={14} />
-                <span className="text-xs font-bold text-[#2f2b54]">Month view</span>
-              </div>
-              <button
-                type="button"
-                onClick={goToday}
-                className="text-[10px] font-bold text-[#5e51a8] hover:underline"
-              >
-                Today
-              </button>
-            </div>
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={prevMonth}
-                aria-label="Previous month"
-                className="w-7 h-7 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"
-              >
-                ‹
-              </button>
-              <span className="text-xs font-bold text-[#2f2b54] capitalize">{monthLabel}</span>
-              <button
-                type="button"
-                onClick={nextMonth}
-                aria-label="Next month"
-                className="w-7 h-7 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"
-              >
-                ›
-              </button>
-            </div>
-            <div className="grid grid-cols-7 gap-1 text-center">
-              {DAY_LABELS.map((d, i) => (
-                <div key={i} className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
-                  {d}
-                </div>
-              ))}
-            </div>
-            <div className="grid grid-cols-7 gap-1">
-              {cells.map(({ date, inMonth }, i) => {
-                const k = dateKey(date)
-                const list = schedule.byDay.get(k) || []
-                const counts = list.reduce(
-                  (acc, a) => {
-                    if (a.kind === "initial" || a.kind === "re-initial") acc.initial++
-                    else if (a.kind === "followup") acc.followup++
-                    return acc
-                  },
-                  { initial: 0, followup: 0 },
-                )
-                const total = counts.initial + counts.followup
-                const isToday = k === dateKey(today)
-                const isSelected = k === selectedKey
-                const hasSends = total > 0 && inMonth
-                const baseCls = "aspect-square rounded-md flex flex-col items-center justify-center transition relative leading-none p-0.5 cursor-pointer"
-                let cls = ""
-                if (!inMonth) {
-                  cls = "text-[#cbd5e1] text-[10px] font-semibold cursor-default"
-                } else if (isSelected) {
-                  cls = "bg-[#5e51a8] text-white ring-2 ring-[#5e51a8]/40 ring-offset-1 font-bold"
-                } else if (isToday) {
-                  cls = "bg-[#f0eaff] text-[#5e51a8] ring-2 ring-[#5e51a8]/30 ring-offset-1 font-bold text-[10px]"
-                } else if (hasSends) {
-                  cls = "bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] text-[10px] font-semibold hover:ring-2 hover:ring-[#5e51a8]/20"
-                } else {
-                  cls = "text-[#64748b] text-[10px] font-semibold hover:bg-[#f8f9fb]"
-                }
-                return (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => inMonth && setSelectedDay(k)}
-                    disabled={!inMonth}
-                    className={`${baseCls} ${cls}`}
-                    title={hasSends ? `${counts.initial} initial · ${counts.followup} follow-up` : undefined}
-                  >
-                    <span className={hasSends ? "text-[9px] opacity-70" : ""}>{date.getDate()}</span>
-                    {hasSends && (
-                      <span className="text-[11px] font-bold tabular-nums leading-none flex items-baseline gap-0.5">
-                        {counts.initial > 0 && (
-                          <span className={isSelected ? "text-white" : "text-[#5e51a8]"}>{counts.initial}</span>
-                        )}
-                        {counts.initial > 0 && counts.followup > 0 && (
-                          <span className={isSelected ? "text-white/60" : "text-[#cbd5e1]"}>·</span>
-                        )}
-                        {counts.followup > 0 && (
-                          <span className={isSelected ? "text-white" : "text-[#bf2d99]"}>{counts.followup}</span>
-                        )}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* Legend compacta */}
-            <div className="border-t border-[#f0f2f6] pt-2 text-[10px] text-[#98a2b3] flex items-center gap-3 flex-wrap">
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded bg-[#5e51a8]" /> Selected
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] border border-[#e9e3ff]" /> Has sends
-              </span>
-              <span>
-                Numbers: <strong className="text-[#5e51a8]">init</strong> · <strong className="text-[#bf2d99]">fu</strong>
-              </span>
-            </div>
-
-          </section>
-
-          {/* ===== Coluna direita: detalhe do dia selecionado ===== */}
-          <section className="rounded-2xl border border-[#e6e8ec] bg-white flex flex-col min-h-[500px]">
-            <div className="px-4 pt-4 pb-3 border-b border-[#f0f2f6]">
-              <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">
-                {selectedDate.toLocaleDateString(undefined, { weekday: "long" })}
-              </div>
-              <div className="text-base font-bold text-[#2f2b54] mt-0.5">
-                {selectedDate.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}
-              </div>
-              <div className="text-[11px] text-[#64748b] mt-1 flex items-center gap-2 flex-wrap">
-                <span className="tabular-nums">
-                  <strong className="text-[#5e51a8]">{selectedAssignments.filter((a) => a.kind === "initial" || a.kind === "re-initial").length}</strong> initial
-                </span>
-                <span>·</span>
-                <span className="tabular-nums">
-                  <strong className="text-[#bf2d99]">{selectedAssignments.filter((a) => a.kind === "followup").length}</strong> follow-up
-                </span>
-                <span>·</span>
-                <span className="tabular-nums">
-                  <strong className="text-[#2f2b54]">{selectedAssignments.length}</strong> total
-                </span>
-              </div>
-            </div>
-
-            {selectedAssignments.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center py-12 text-center px-4">
-                <Calendar size={28} className="text-[#cbd5e1]" />
-                <p className="mt-3 text-sm text-[#64748b]">No sends this day.</p>
-              </div>
-            ) : (
-              <ul className="flex-1 overflow-y-auto divide-y divide-[#f0f2f6]">
-                {selectedAssignments.map((a, i) => {
-                  const brand = brands[a.brandId]
-                  const name = brand?.name || `Brand ${a.brandId.slice(-6)}`
-                  const imgUrl = brand?.imageUrl ? toPublicUrl(brand.imageUrl) : null
-                  const cfg = KIND_CONFIG[a.kind]
-                  // Range de horas: do timestamp do slot até o próximo (ou
-                  // 30min depois se for o último). Dá uma janela tipo
-                  // "9:00 – 10:30" em vez de hora pontual.
-                  const next = selectedAssignments[i + 1]
-                  const endTime = next
-                    ? next.datetime
-                    : new Date(a.datetime.getTime() + 30 * 60 * 1000)
-                  return (
-                    <li key={i} className="px-4 py-3 hover:bg-[#fafbfc] transition flex items-center gap-3">
-                      {/* Range de horas */}
-                      <div className="shrink-0 w-20 text-right">
-                        <div className="text-[11px] font-bold text-[#2f2b54] tabular-nums leading-tight">
-                          {fmtTime(a.datetime)}
-                        </div>
-                        <div className="text-[9px] text-[#98a2b3] tabular-nums leading-tight">
-                          – {fmtTime(endTime)}
-                        </div>
-                      </div>
-                      {/* Avatar brand — foto se houver, gradient+letra como fallback */}
-                      <div className={`w-8 h-8 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-                        imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(name)}`
-                      }`}>
-                        {imgUrl ? (
-                          <img src={imgUrl} alt={name} className="w-full h-full object-cover" loading="lazy" />
-                        ) : (
-                          <span className="text-white text-[10px] font-bold">{initialOf(name)}</span>
-                        )}
-                      </div>
-                      {/* Info */}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-xs font-semibold text-[#2f2b54] truncate">{name}</span>
-                          <span className={`text-[9px] font-bold uppercase tracking-wider rounded px-1.5 py-0.5 ${cfg.bg} ${cfg.color}`}>
-                            {a.kind === "followup" && a.step ? `${cfg.short} #${a.step}` : a.kind === "re-initial" ? `${cfg.short} · cycle ${a.cycle}` : cfg.short}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-[#64748b] mt-0.5 tabular-nums">
-                          {maskEmail(a.email)}
-                        </div>
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </section>
+      {!loading && campaign && (
+        <div className="mt-6">
+          <CampaignScheduleView campaign={campaign} brands={brands} />
         </div>
       )}
     </main>
   )
+}
+
+// Loader compartilhado: pega a campanha prioritária + as brands dela.
+function useCampaignWithBrands() {
+  const [campaign, setCampaign] = useState<CampaignDetail | null>(null)
+  const [brands, setBrands] = useState<Record<string, Brand | null>>({})
+  const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    setLoading(true)
+    listCampaigns()
+      .then(async (items) => {
+        if (!alive) return
+        const order: Record<string, number> = {
+          active: 0, paused: 1, draft: 2, completed: 3, archived: 4,
+        }
+        const sorted = [...items].sort((a, b) => (order[a.status] ?? 99) - (order[b.status] ?? 99))
+        const top = sorted[0]
+        if (!top) { setCampaign(null); return }
+        const detail = await getCampaign(top._id)
+        if (!alive) return
+        setCampaign(detail)
+        const results = await Promise.allSettled(detail.brandIds.map((id) => getBrand(id)))
+        if (!alive) return
+        const map: Record<string, Brand | null> = {}
+        detail.brandIds.forEach((id, i) => {
+          const r = results[i]
+          map[id] = r.status === "fulfilled" ? r.value : null
+        })
+        setBrands(map)
+      })
+      .catch((e) => alive && setErr(e?.message || "Failed to load"))
+      .finally(() => alive && setLoading(false))
+    return () => { alive = false }
+  }, [])
+
+  return { campaign, brands, loading, err }
 }
