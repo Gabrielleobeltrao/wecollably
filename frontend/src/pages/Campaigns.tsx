@@ -1283,27 +1283,30 @@ function SwapRepliedModal({
       ) : undefined}
       onClose={onClose}
       footer={(
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="text-[11px] text-[#64748b]">
-            {selected && pickedEmail ? (
-              <span className="inline-flex items-center gap-2 flex-wrap">
-                <span>
-                  <strong className="text-[#bf2d99]">{maskEmail(selected.email)}</strong>
-                  {brandNames[selected.brandId] && (
-                    <span className="text-[#98a2b3]"> · {brandNames[selected.brandId]}</span>
-                  )}
-                </span>
-                <span className="text-[#cbd5e1]">→</span>
-                <strong className="text-[#5e51a8]">{maskEmail(pickedEmail)}</strong>
-              </span>
-            ) : (
-              <span className="italic">Pick a replied contact + a replacement email</span>
-            )}
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          {/* A troca desenhada: sai → entra. Cada lado é um slot com moldura
+              própria, então dá pra ver de relance o que já foi escolhido e o
+              que falta — em vez de uma frase pedindo as duas coisas. */}
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <SwapSlot
+              tone="out"
+              email={selected ? maskEmail(selected.email) : null}
+              brand={selected ? brandNames[selected.brandId] : null}
+              placeholder="Pick a contact on hold"
+            />
+            <ArrowRight size={14} className="text-[#cbd5e1] shrink-0" />
+            <SwapSlot
+              tone="in"
+              email={pickedEmail}
+              brand={pickedBrandId ? brandNames[pickedBrandId] : null}
+              placeholder="Pick a replacement"
+            />
           </div>
-          {err && (
-            <span className="text-[11px] font-medium text-red-600 ml-auto mr-3">{err}</span>
-          )}
-          <div className="flex gap-2">
+
+          <div className="flex items-center gap-2 shrink-0">
+            {err && (
+              <span className="text-[11px] font-medium text-red-600 mr-1">{err}</span>
+            )}
             <button
               onClick={onClose}
               className="text-xs font-bold text-[#64748b] hover:text-[#2f2b54] px-3 py-1.5"
@@ -1313,8 +1316,9 @@ function SwapRepliedModal({
             <button
               disabled={!selected || !pickedEmail || swapping}
               onClick={doSwap}
-              className="text-xs font-bold text-white bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] rounded-full px-4 py-1.5 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              className="h-9 text-xs font-bold text-white bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] rounded-full px-5 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition inline-flex items-center gap-1.5"
             >
+              <ArrowRightLeft size={12} />
               {swapping ? "Swapping…" : "Swap"}
             </button>
           </div>
@@ -1642,6 +1646,44 @@ function StatTile({
   )
 }
 
+
+// ============================================================
+// SwapSlot — um lado da troca no rodapé. Vazio, mostra o que falta escolher;
+// preenchido, mostra contato + brand. As duas molduras lado a lado com a seta
+// no meio comunicam a operação sem precisar de frase explicativa.
+// ============================================================
+function SwapSlot({ tone, email, brand, placeholder }: {
+  tone: "out" | "in"
+  email: string | null
+  brand?: string | null
+  placeholder: string
+}) {
+  const filled = !!email
+  const cls = !filled
+    ? "border-dashed border-[#e6e8ec] bg-white text-[#98a2b3]"
+    : tone === "out"
+      ? "border-[#fbd0e8] bg-[#fdf2fa]"
+      : "border-[#e9e3ff] bg-[#f7f3ff]"
+
+  return (
+    <div className={`flex-1 min-w-0 rounded-xl border px-2.5 py-1.5 ${cls}`}>
+      {filled ? (
+        <>
+          <div className={`text-[11px] font-bold truncate ${
+            tone === "out" ? "text-[#bf2d99]" : "text-[#5e51a8]"
+          }`}>
+            {email}
+          </div>
+          {brand && (
+            <div className="text-[10px] text-[#98a2b3] truncate">{brand}</div>
+          )}
+        </>
+      ) : (
+        <div className="text-[11px] italic truncate py-0.5">{placeholder}</div>
+      )}
+    </div>
+  )
+}
 
 // ============================================================
 // SwapContactCard — o candidato a substituto, na mesma anatomia do card de
