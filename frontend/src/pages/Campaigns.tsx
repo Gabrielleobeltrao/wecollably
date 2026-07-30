@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
-  ArrowRightLeft, X, Search, Check, ChevronDown, Ban,
+  ArrowRightLeft, X, Search, Check, Ban,
   Crown, Eye, ShieldCheck, ArrowRight, Flame,
 } from "lucide-react"
 import Toast from "../components/Toast"
@@ -924,7 +924,6 @@ const TONE: Record<ContactState["state"], { pill: string; dot: string; label: st
 }
 
 function ContactCard({ entry }: { entry: ContactEntry }) {
-  const [open, setOpen] = useState(false)
   const { brand, brandId, email, state: s } = entry
   const brandName = brand?.name || `Brand ${brandId.slice(-6)}`
   const imgUrl = brand?.imageUrl ? toPublicUrl(brand.imageUrl) : null
@@ -936,16 +935,9 @@ function ContactCard({ entry }: { entry: ContactEntry }) {
   const cycleNumber = s.state === "pending" ? (s.cycle || 0) + 1 : (s.cycle || 1)
 
   return (
-    <div className={`rounded-2xl border bg-white transition-colors ${
-      open ? "border-[#5e51a8]/40" : "border-[#e6e8ec] hover:border-[#5e51a8]/25"
-    }`}>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="w-full text-left px-4 py-3.5 flex items-start gap-3"
-      >
-        {/* Avatar da brand — contexto de quem é o contato */}
+    <div className="rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#5e51a8]/25 transition-colors px-4 py-3.5">
+      {/* ===== Identidade: o contato, com a brand como contexto ===== */}
+      <div className="flex items-start gap-3">
         <div className={`w-9 h-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
           imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(brandName)}`
         }`}>
@@ -957,7 +949,6 @@ function ContactCard({ entry }: { entry: ContactEntry }) {
         </div>
 
         <div className="flex-1 min-w-0">
-          {/* O CONTATO é o título; a brand é o contexto logo abaixo */}
           <div className="flex items-center gap-2">
             <span className="text-sm font-bold text-[#2f2b54] truncate">{maskEmail(email)}</span>
             {s.unreadCount > 0 && (
@@ -969,127 +960,100 @@ function ContactCard({ entry }: { entry: ContactEntry }) {
           <div className="text-[11px] text-[#98a2b3] truncate inline-flex items-center gap-1">
             <Building2 size={9} className="shrink-0" /> {brandName}
           </div>
-
-          <div className="mt-1.5 flex items-center gap-2 flex-wrap">
-            <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 border inline-flex items-center gap-1 ${tone.pill}`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />
-              {tone.label}
-            </span>
-            <span className="text-[9px] font-bold text-[#98a2b3] uppercase tracking-wider">
-              Cycle {cycleNumber}
-            </span>
-          </div>
-
-          {/* Próxima ação — a informação mais acionável do card */}
-          {s.nextFollowupAt ? (
-            <div className="mt-1.5 text-[11px] text-[#64748b] inline-flex items-center gap-1.5">
-              <Clock size={11} className="text-[#5e51a8]" />
-              {s.nextFollowupKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
-              <strong className="text-[#2f2b54]">{relFuture(s.nextFollowupAt)}</strong>
-            </div>
-          ) : blockActive ? (
-            <div className="mt-1.5 text-[11px] text-[#98a2b3] inline-flex items-center gap-1.5">
-              <Ban size={11} />
-              {s.blockReason === "replied" ? "Anti-spam hold until" : "Next cycle opens"}{" "}
-              <strong className="text-[#64748b]">{fmtDate(s.blockedUntil)}</strong>
-            </div>
-          ) : (
-            <div className="mt-1.5 text-[11px] text-[#98a2b3] inline-flex items-center gap-1.5">
-              <Clock size={11} />
-              Waiting for its turn in the queue
-            </div>
-          )}
         </div>
 
-        <ChevronDown
-          size={16}
-          className={`shrink-0 mt-0.5 text-[#98a2b3] transition-transform ${open ? "rotate-180" : ""}`}
+        <span className={`shrink-0 text-[10px] font-bold rounded-full px-2 py-0.5 border inline-flex items-center gap-1 ${tone.pill}`}>
+          <span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />
+          {tone.label}
+        </span>
+      </div>
+
+      {/* ===== Fatos ===== */}
+      <div className="mt-3 pt-3 border-t border-[#f0f2f6] flex flex-col gap-1 text-[11px]">
+        {/* Próxima ação primeiro — é o que o usuário quer saber */}
+        {s.nextFollowupAt ? (
+          <Fact
+            icon={<Clock size={10} className="text-[#5e51a8]" />}
+            label={s.nextFollowupKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
+            value={`${relFuture(s.nextFollowupAt)} · ${fmtDate(s.nextFollowupAt)}`}
+            strong
+          />
+        ) : !blockActive && s.state === "pending" ? (
+          <Fact
+            icon={<Clock size={10} className="text-[#98a2b3]" />}
+            label="Next send"
+            value="Waiting for its turn"
+          />
+        ) : null}
+
+        {s.state === "replied" && s.repliedAt && (
+          <Fact
+            icon={<CheckCircle2 size={10} className="text-[#bf2d99]" />}
+            label="Replied"
+            value={relPast(s.repliedAt) || fmtDate(s.repliedAt)}
+            strong
+          />
+        )}
+
+        {s.state === "sent" && s.followupMax > 0 && (
+          <Fact
+            icon={<Repeat size={10} className="text-[#5e51a8]" />}
+            label="Follow-ups"
+            value={`${s.followupIndex} of ${s.followupMax} sent`}
+          />
+        )}
+
+        {s.lastMessageAt && (
+          <Fact
+            icon={<Mail size={10} className="text-[#98a2b3]" />}
+            label="Last activity"
+            value={relPast(s.lastMessageAt) || fmtDate(s.lastMessageAt)}
+          />
+        )}
+
+        <Fact
+          icon={<Repeat size={10} className="text-[#98a2b3]" />}
+          label="Cycle"
+          value={String(cycleNumber)}
         />
-      </button>
+      </div>
 
-      {/* ===== Detalhe (expandido) ===== */}
-      {open && (
-        <div className="border-t border-[#f0f2f6] px-4 py-3 flex flex-col gap-1 text-[11px]">
-          {s.state === "replied" && s.repliedAt && (
-            <Fact
-              icon={<CheckCircle2 size={10} className="text-[#bf2d99]" />}
-              label="Replied"
-              value={relPast(s.repliedAt) || fmtDate(s.repliedAt)}
-              strong
-            />
-          )}
-
-          {s.state === "sent" && s.followupMax > 0 && (
-            <Fact
-              icon={<Repeat size={10} className="text-[#5e51a8]" />}
-              label="Follow-ups"
-              value={`${s.followupIndex} of ${s.followupMax} sent`}
-            />
-          )}
-
-          {s.nextFollowupAt && (
-            <Fact
-              icon={<Clock size={10} className="text-[#5e51a8]" />}
-              label={s.nextFollowupKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
-              value={`${relFuture(s.nextFollowupAt)} · ${fmtDate(s.nextFollowupAt)}`}
-              strong
-            />
-          )}
-
-          {s.lastMessageAt && (
-            <Fact
-              icon={<Mail size={10} className="text-[#98a2b3]" />}
-              label="Last activity"
-              value={relPast(s.lastMessageAt) || fmtDate(s.lastMessageAt)}
-            />
-          )}
-
-          {s.state === "pending" && (
-            <Fact
-              icon={<Clock size={10} className="text-[#98a2b3]" />}
-              label="Status"
-              value="Not contacted yet"
-            />
-          )}
-
-          {/* Bloqueio — a regra anti-spam explicada, não só a data */}
-          {blockActive && (
-            <div className={`mt-1.5 rounded-lg px-2 py-1.5 flex items-start gap-1.5 ${
-              s.blockReason === "replied"
-                ? "bg-[#fdf2fa] border border-[#fbd0e8]"
-                : "bg-[#f8f9fb] border border-[#eef0f4]"
-            }`}>
-              <Ban size={10} className={`shrink-0 mt-0.5 ${
-                s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"
-              }`} />
-              <span className="text-[10px] text-[#64748b] leading-relaxed">
-                {s.blockReason === "replied" ? (
-                  <>
-                    <strong className="text-[#bf2d99]">Anti-spam hold</strong> — this contact
-                    replied, so no new sends to this address for 3 months. Frees up{" "}
-                    <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>. Other
-                    contacts at {brandName} are unaffected.
-                  </>
-                ) : (
-                  <>
-                    <strong className="text-[#64748b]">Cycle cooldown</strong> — next attempt to
-                    this address opens{" "}
-                    <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>.
-                  </>
-                )}
-              </span>
-            </div>
-          )}
-
-          {s.conversationId && (
-            <Link
-              to={`/inbox?conv=${s.conversationId}`}
-              className="mt-1.5 self-start text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1 transition-colors"
-            >
-              <Inbox size={10} /> Open thread
-            </Link>
-          )}
+      {/* ===== Bloqueio anti-spam — o escopo por ENDEREÇO precisa ficar claro,
+          senão parece que a brand inteira travou ===== */}
+      {blockActive && (
+        <div className={`mt-2.5 rounded-lg px-2.5 py-2 flex items-start gap-1.5 ${
+          s.blockReason === "replied"
+            ? "bg-[#fdf2fa] border border-[#fbd0e8]"
+            : "bg-[#f8f9fb] border border-[#eef0f4]"
+        }`}>
+          <Ban size={10} className={`shrink-0 mt-0.5 ${
+            s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"
+          }`} />
+          <span className="text-[10px] text-[#64748b] leading-relaxed">
+            {s.blockReason === "replied" ? (
+              <>
+                <strong className="text-[#bf2d99]">Anti-spam hold</strong> — replied, so nothing
+                new goes to this address until{" "}
+                <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>. Other
+                contacts at {brandName} keep going.
+              </>
+            ) : (
+              <>
+                <strong className="text-[#64748b]">Cycle cooldown</strong> — next attempt to this
+                address opens <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>.
+              </>
+            )}
+          </span>
         </div>
+      )}
+
+      {s.conversationId && (
+        <Link
+          to={`/inbox?conv=${s.conversationId}`}
+          className="mt-2.5 text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1 transition-colors"
+        >
+          <Inbox size={10} /> Open thread
+        </Link>
       )}
     </div>
   )
