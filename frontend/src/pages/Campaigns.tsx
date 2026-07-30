@@ -448,6 +448,30 @@ function RunningCampaignDashboard({
   ).length
   const repliedCount = c.stats.totalReplied
   const replyRate = sentCount > 0 ? Math.round((repliedCount / sentCount) * 100) : 0
+
+  // Linha de estado do hero. Cada status responde a uma pergunta diferente:
+  // draft = "por que nada saiu?", paused = "está parado mesmo?",
+  // active = "está andando?".
+  const statusLine = (() => {
+    switch (c.status) {
+      case "draft":
+        return "Nothing is sending yet — launch when you're ready."
+      case "paused":
+        return c.pausedAt
+          ? `No emails go out until you resume · paused ${fmtDate(c.pausedAt)}`
+          : "No emails go out until you resume."
+      case "completed":
+        return "Every contact in the rotation has been reached."
+      case "archived":
+        return "Archived — kept for reference only."
+      default:
+        return c.stats.lastSentAt
+          ? `Sending on schedule · last email ${fmtDateTime(c.stats.lastSentAt)}`
+          : c.launchedAt
+            ? `Launched ${fmtDate(c.launchedAt)} · first emails go out on the next slot`
+            : "Sending on schedule."
+    }
+  })()
   const [upgradeOpen, setUpgradeOpen] = useState(false)
   const [scheduleOpen, setScheduleOpen] = useState(false)
   // Brands da campanha carregadas AQUI (não dentro da lista de contatos):
@@ -483,14 +507,17 @@ function RunningCampaignDashboard({
           que importa aqui. O nome segue identificando campanhas arquivadas
           na lista de "Past campaigns". */}
       <section className="rounded-3xl border border-[#e6e8ec] bg-gradient-to-br from-white to-[#faf7ff] p-5 lg:p-6">
-        {/* Sem as datas de launch/pause/last send: elas já estão no Activity
-            log logo abaixo e no card de cada contato. Aqui sobra o que se
-            decide olhando pro topo — em que estado está e o que fazer. */}
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="text-xl font-bold text-[#2f2b54] flex items-center gap-2 min-w-0">
-            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS_DOT[c.status]}`} />
-            <span className="truncate">{STATUS_HEADING[c.status]}</span>
-          </h2>
+        {/* Em vez das três datas soltas (que vivem no Activity log), uma
+            frase que diz o que o estado SIGNIFICA — sobretudo em paused,
+            onde o usuário precisa saber que nada está saindo. */}
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="text-xl font-bold text-[#2f2b54] flex items-center gap-2 min-w-0">
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS_DOT[c.status]}`} />
+              <span className="truncate">{STATUS_HEADING[c.status]}</span>
+            </h2>
+            <p className="text-xs text-[#64748b] mt-1">{statusLine}</p>
+          </div>
 
           <div className="flex items-center gap-2 shrink-0">
             {c.status === "draft" && (

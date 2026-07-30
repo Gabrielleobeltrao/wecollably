@@ -1120,8 +1120,7 @@ export default function CampaignNew() {
       {/* ============== Footer ============== */}
       {/* Só Cancel + Save. O delete saiu daqui pro fim do bloco de Schedule:
           ação destrutiva não pertence ao fluxo de salvar. */}
-      <div className="mt-8 flex items-center justify-end gap-2">
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+      <div className="mt-8 flex items-center gap-2 sm:gap-3 sm:justify-end">
           <Link
             to="/campaigns"
             className="h-11 px-5 rounded-full text-sm font-bold text-[#64748b] hover:bg-[#f0f2f6] inline-flex items-center justify-center shrink-0"
@@ -1134,7 +1133,7 @@ export default function CampaignNew() {
               type="button"
               onClick={handleSaveChanges}
               disabled={!canSubmit || editLoading}
-              className="h-11 px-6 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-fuchsia-500/20 flex-1 sm:flex-none"
+              className="h-11 px-6 sm:px-8 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-fuchsia-500/20 flex-1 sm:flex-none"
             >
               <Check size={14} /> {saving ? "Saving…" : "Save changes"}
             </button>
@@ -1153,13 +1152,12 @@ export default function CampaignNew() {
                 type="button"
                 onClick={() => handleLaunch(false)}
                 disabled={!canSubmit}
-                className="h-11 px-6 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-fuchsia-500/20 flex-1 sm:flex-none"
+                className="h-11 px-6 sm:px-8 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-fuchsia-500/20 flex-1 sm:flex-none"
               >
                 <Play size={14} /> {saving ? "Launching…" : "Launch campaign"}
               </button>
             </>
           )}
-        </div>
       </div>
 
         </div>
