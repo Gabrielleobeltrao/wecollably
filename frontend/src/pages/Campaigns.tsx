@@ -854,13 +854,8 @@ function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: Cam
 
   // Nome por brandId — o modal de swap usa pra dizer de qual brand é cada
   // contato em hold (o repliedMeta só traz o id).
-  const brandNames = useMemo(() => {
-    const map: Record<string, string> = {}
-    for (const [id, b] of Object.entries(brands)) {
-      if (b?.name) map[id] = b.name
-    }
-    return map
-  }, [brands])
+  // Passa os objetos inteiros (não só o nome): o modal usa o avatar pra
+  // desenhar os contatos em hold com a mesma anatomia dos candidatos.
 
   const hasHold = contacts.some(
     (e) => !!e.state.blockedUntil && new Date(e.state.blockedUntil).getTime() > Date.now(),
@@ -935,7 +930,7 @@ function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: Cam
         <SwapRepliedModal
           campaign={c}
           focusKey={swapTarget}
-          brandNames={brandNames}
+          brandsById={brands}
           onClose={() => { setSwapOpen(false); setSwapTarget(null) }}
           onSwapped={(next) => {
             onCampaignChange?.(next)
@@ -1119,16 +1114,16 @@ function Fact({ icon, label, value, strong }: {
 // Cap preservado naturalmente (1-pra-1 swap).
 // ============================================================
 function SwapRepliedModal({
-  campaign, onClose, onSwapped, focusKey, brandNames = {},
+  campaign, onClose, onSwapped, focusKey, brandsById = {},
 }: {
   campaign: CampaignDetail
   onClose: () => void
   onSwapped: (next: CampaignDetail) => void
   /** "brandId|email" — abre já nesse contato (vem do botão Swap do card). */
   focusKey?: string | null
-  /** brandId → nome. repliedMeta só traz o id, e sem o nome o usuário não
-   *  sabe de qual brand é o contato que está trocando. */
-  brandNames?: Record<string, string>
+  /** brandId → brand. O repliedMeta só traz o id; sem isso o usuário não vê
+   *  de qual brand é o contato que está trocando (nem o avatar dela). */
+  brandsById?: Record<string, Brand | null>
 }) {
   const [selectedRepliedIdx, setSelectedRepliedIdx] = useState(() => {
     if (!focusKey) return 0
@@ -1291,14 +1286,16 @@ function SwapRepliedModal({
             <SwapSlot
               tone="out"
               email={selected ? maskEmail(selected.email) : null}
-              brand={selected ? brandNames[selected.brandId] : null}
+              brand={selected ? brandsById[selected.brandId] : null}
+              fallbackId={selected?.brandId}
               placeholder="Pick a contact on hold"
             />
-            <ArrowRight size={14} className="text-[#cbd5e1] shrink-0" />
+            <ArrowRight size={16} className="text-[#cbd5e1] shrink-0" />
             <SwapSlot
               tone="in"
               email={pickedEmail}
-              brand={pickedBrandId ? brandNames[pickedBrandId] : null}
+              brand={pickedBrandId ? brandOptions.find((b) => b._id === pickedBrandId) : null}
+              fallbackId={pickedBrandId || undefined}
               placeholder="Pick a replacement"
             />
           </div>
@@ -1356,12 +1353,7 @@ function SwapRepliedModal({
                         <Check size={11} strokeWidth={3} />
                       </span>
                     )}
-                    <div className="flex items-center gap-2 min-w-0 pr-6">
-                      <Building2 size={11} className="text-[#98a2b3] shrink-0" />
-                      <span className="text-[11px] text-[#98a2b3] truncate">
-                        {brandNames[r.brandId] || `Brand ${r.brandId.slice(-6)}`}
-                      </span>
-                    </div>
+                    <BrandLine brand={brandsById[r.brandId]} fallbackId={r.brandId} />
                     <div className={`mt-2 text-sm font-semibold truncate ${
                       isActive ? "text-[#bf2d99]" : "text-[#2f2b54]"
                     }`}>
@@ -1648,39 +1640,73 @@ function StatTile({
 
 
 // ============================================================
+// BrandLine — cabeçalho de brand dos cards do modal (avatar + nome). Um só
+// componente pros três lugares (contatos em hold, candidatos e o rodapé da
+// troca), senão um deles acaba com ícone genérico e os outros com avatar.
+// ============================================================
+function BrandLine({ brand: b, fallbackId, size = 24 }: {
+  brand?: Brand | null
+  fallbackId?: string
+  size?: number
+}) {
+  const name = b?.name || (fallbackId ? `Brand ${fallbackId.slice(-6)}` : "Brand")
+  const imgUrl = b?.imageUrl ? toPublicUrl(b.imageUrl) : null
+  return (
+    <div className="flex items-center gap-2 min-w-0 pr-6">
+      <span
+        className={`rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+          imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(name)}`
+        }`}
+        style={{ width: size, height: size }}
+      >
+        {imgUrl ? (
+          <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
+        ) : (
+          <span className="text-white text-[9px] font-bold">{initialOf(name)}</span>
+        )}
+      </span>
+      <span className="text-[11px] text-[#98a2b3] truncate">{name}</span>
+    </div>
+  )
+}
+
+// ============================================================
 // SwapSlot — um lado da troca no rodapé. Vazio, mostra o que falta escolher;
 // preenchido, mostra contato + brand. As duas molduras lado a lado com a seta
 // no meio comunicam a operação sem precisar de frase explicativa.
 // ============================================================
-function SwapSlot({ tone, email, brand, placeholder }: {
+function SwapSlot({ tone, email, brand, fallbackId, placeholder }: {
   tone: "out" | "in"
   email: string | null
-  brand?: string | null
+  brand?: Brand | null
+  fallbackId?: string
   placeholder: string
 }) {
   const filled = !!email
+  // Mesma moldura dos cards das colunas (rounded-2xl + border-2), pra que o
+  // rodapé leia como "esses dois cards estão trocando de lugar".
   const cls = !filled
-    ? "border-dashed border-[#e6e8ec] bg-white text-[#98a2b3]"
+    ? "border-dashed border-[#e6e8ec] bg-white"
     : tone === "out"
       ? "border-[#fbd0e8] bg-[#fdf2fa]"
       : "border-[#e9e3ff] bg-[#f7f3ff]"
 
+  if (!filled) {
+    return (
+      <div className={`flex-1 min-w-0 rounded-2xl border-2 px-3 py-2.5 ${cls}`}>
+        <div className="text-[11px] italic text-[#98a2b3] truncate">{placeholder}</div>
+      </div>
+    )
+  }
+
   return (
-    <div className={`flex-1 min-w-0 rounded-xl border px-2.5 py-1.5 ${cls}`}>
-      {filled ? (
-        <>
-          <div className={`text-[11px] font-bold truncate ${
-            tone === "out" ? "text-[#bf2d99]" : "text-[#5e51a8]"
-          }`}>
-            {email}
-          </div>
-          {brand && (
-            <div className="text-[10px] text-[#98a2b3] truncate">{brand}</div>
-          )}
-        </>
-      ) : (
-        <div className="text-[11px] italic truncate py-0.5">{placeholder}</div>
-      )}
+    <div className={`flex-1 min-w-0 rounded-2xl border-2 px-3 py-2 ${cls}`}>
+      <BrandLine brand={brand} fallbackId={fallbackId} size={18} />
+      <div className={`mt-1 text-[12px] font-bold truncate ${
+        tone === "out" ? "text-[#bf2d99]" : "text-[#5e51a8]"
+      }`}>
+        {email}
+      </div>
     </div>
   )
 }
@@ -1696,8 +1722,6 @@ function SwapContactCard({ brand: b, email, picked, onPick }: {
   picked: boolean
   onPick: () => void
 }) {
-  const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
-
   return (
     <button
       type="button"
@@ -1715,18 +1739,7 @@ function SwapContactCard({ brand: b, email, picked, onPick }: {
         </span>
       )}
 
-      <div className="flex items-center gap-2 min-w-0 pr-6">
-        <span className={`w-6 h-6 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-          imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
-        }`}>
-          {imgUrl ? (
-            <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
-          ) : (
-            <span className="text-white text-[9px] font-bold">{initialOf(b.name)}</span>
-          )}
-        </span>
-        <span className="text-[11px] text-[#98a2b3] truncate">{b.name}</span>
-      </div>
+      <BrandLine brand={b} />
 
       <div className="mt-2 flex items-center gap-1.5 min-w-0">
         <span className={`text-sm font-semibold truncate ${picked ? "text-[#5e51a8]" : "text-[#2f2b54]"}`}>
