@@ -835,6 +835,11 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
   const [swapOpen, setSwapOpen] = useState(false)
   // Swap disparado de um card específico — abre o modal já naquele contato.
   const [swapTarget, setSwapTarget] = useState<string | null>(null)
+  const [query, setQuery] = useState("")
+  // Filtro por estado: é o eixo que importa aqui (quem respondeu, quem
+  // está em sequência, quem ainda não saiu). Tags de brand são coisa do
+  // diretório, não desta lista.
+  const [stateFilter, setStateFilter] = useState<"all" | ContactState["state"]>("all")
 
   // Index dos emails escolhidos por brand (vem do queue persistido)
   const emailsByBrand = useMemo(() => {
@@ -882,7 +887,23 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
   // Passa os objetos inteiros (não só o nome): o modal usa o avatar pra
   // desenhar os contatos em hold com a mesma anatomia dos candidatos.
 
-  const hasHold = contacts.some(
+  const counts = useMemo(() => {
+    const acc = { all: contacts.length, pending: 0, sent: 0, replied: 0 }
+    for (const e of contacts) acc[e.state.state]++
+    return acc
+  }, [contacts])
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return contacts.filter((e) => {
+      if (stateFilter !== "all" && e.state.state !== stateFilter) return false
+      if (!q) return true
+      const brandName = e.brand?.name?.toLowerCase() || ""
+      return e.email.toLowerCase().includes(q) || brandName.includes(q)
+    })
+  }, [contacts, query, stateFilter])
+
+  const hasHold = visible.some(
     (e) => !!e.state.blockedUntil && new Date(e.state.blockedUntil).getTime() > Date.now(),
   )
 
@@ -893,7 +914,9 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
           <Mail size={14} className="text-[#5e51a8]" />
           <span className="text-xs font-bold text-[#2f2b54]">Campaign contacts</span>
           <span className="text-[10px] font-bold text-[#cbd5e1] tabular-nums">
-            {contacts.length} across {c.brandIds.length} brand{c.brandIds.length === 1 ? "" : "s"}
+            {visible.length < contacts.length
+              ? `${visible.length} of ${contacts.length}`
+              : `${contacts.length} across ${c.brandIds.length} brand${c.brandIds.length === 1 ? "" : "s"}`}
           </span>
         </div>
         {(c.repliedMeta?.length || 0) > 0 && (
@@ -908,6 +931,51 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
           </button>
         )}
       </div>
+
+      {/* Busca + filtro por estado. Com dezenas de contatos, achar "aquele
+          que respondeu" ou "os da marca X" a olho não escala. */}
+      {!loading && contacts.length > 0 && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search contact or brand…"
+              className="w-full h-9 pl-9 pr-3 rounded-xl border border-[#e6e8ec] bg-white text-xs text-[#2f2b54] focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#e9e3ff] transition"
+            />
+          </div>
+          <div className="flex items-center gap-1 flex-wrap">
+            {([
+              ["all",     "All"],
+              ["pending", "Queued"],
+              ["sent",    "In progress"],
+              ["replied", "Replied"],
+            ] as const).map(([key, label]) => {
+              const n = counts[key]
+              const active = stateFilter === key
+              // Esconde estados vazios — filtro que devolve zero é ruído.
+              if (n === 0 && key !== "all") return null
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setStateFilter(key)}
+                  className={`h-9 px-3 rounded-xl text-[11px] font-bold transition inline-flex items-center gap-1.5 border ${
+                    active
+                      ? "border-[#5e51a8] bg-[#f0eaff] text-[#5e51a8]"
+                      : "border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40"
+                  }`}
+                >
+                  {label}
+                  <span className="tabular-nums opacity-60">{n}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -927,9 +995,20 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
         <p className="text-xs text-[#98a2b3] italic text-center py-8 rounded-2xl border border-dashed border-[#e6e8ec]">
           No contacts selected.
         </p>
+      ) : visible.length === 0 ? (
+        <div className="text-center py-8 rounded-2xl border border-dashed border-[#e6e8ec]">
+          <p className="text-xs text-[#98a2b3] italic">No contact matches this search.</p>
+          <button
+            type="button"
+            onClick={() => { setQuery(""); setStateFilter("all") }}
+            className="mt-2 text-[11px] font-bold text-[#5e51a8] hover:text-[#bf2d99]"
+          >
+            Clear filters
+          </button>
+        </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          {contacts.map((entry) => (
+          {visible.map((entry) => (
             <ContactCard
               key={entry.key}
               entry={entry}
