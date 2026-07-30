@@ -560,9 +560,9 @@ function RunningCampaignDashboard({
           (⚙) e no /campaigns/schedule — aqui é só orientação rápida. */}
       <ConfigSummaryBar campaign={c} templateName={templateName} />
 
-      {/* Brands — o conteúdo principal do hub: o que está acontecendo com cada
-          contato. Cards expansíveis com timings, bloqueios e estado do ciclo. */}
-      <CampaignBrandsList campaign={c} onCampaignChange={onCampaignChange} />
+      {/* Contatos — o conteúdo principal do hub. Cada card é um contato
+          (o que o anti-spam de fato governa), com a brand como contexto. */}
+      <CampaignContactsList campaign={c} onCampaignChange={onCampaignChange} />
 
       {/* Activity logs — últimos 3 eventos; histórico completo em /campaigns/logs */}
       <ActivityLogs campaign={c} />
@@ -762,11 +762,32 @@ function relPast(iso: string | null | undefined, now = Date.now()): string | nul
 }
 
 // ============================================================
-// CampaignBrandsList — lista de brands da campanha + número de contatos
-// (emails escolhidos). Faz batch fetch dos brands via getBrand em paralelo
-// (pra mostrar nome + avatar). Lista scrollable se passar de N items.
+// CampaignContactsList — o que a campanha realmente opera são CONTATOS,
+// não brands: o cooldown anti-spam, o ciclo e a sequência de follow-ups
+// vivem no par (brandId, email). Agrupar por brand achatava justamente
+// isso — uma brand pode ter um contato bloqueado por 3 meses e outro em
+// pleno follow-up. Cada card é um contato, com a brand como contexto.
 // ============================================================
-function CampaignBrandsList({ campaign: c, onCampaignChange }: { campaign: CampaignDetail; onCampaignChange?: (next: CampaignDetail) => void }) {
+type ContactEntry = {
+  key: string
+  brandId: string
+  email: string
+  brand: Brand | null | undefined
+  state: ContactState
+  cycle: number
+}
+
+// Estado default pra contatos que ainda não receberam nenhum envio (não
+// aparecem no contactState, que é derivado das Conversations).
+function pendingState(cycle: number): ContactState {
+  return {
+    state: "pending", cycle, conversationId: null, lastMessageAt: null,
+    unreadCount: 0, repliedAt: null, nextFollowupAt: null,
+    followupIndex: 0, followupMax: 0, blockedUntil: null, blockReason: null,
+  }
+}
+
+function CampaignContactsList({ campaign: c, onCampaignChange }: { campaign: CampaignDetail; onCampaignChange?: (next: CampaignDetail) => void }) {
   const [brands, setBrands] = useState<Record<string, Brand | null>>({})
   const [loading, setLoading] = useState(true)
   const [swapOpen, setSwapOpen] = useState(false)
@@ -796,45 +817,45 @@ function CampaignBrandsList({ campaign: c, onCampaignChange }: { campaign: Campa
     return map
   }, [c.queue])
 
-  const totalContacts = c.brandIds.reduce(
-    (sum, id) => sum + (emailsByBrand.get(id)?.length || 0),
-    0,
-  )
-
-  // Ordena brands por urgência: quem precisa de atenção primeiro.
-  //  1. respondeu (a vitória — usuário deve agir no inbox)
-  //  2. follow-up mais próximo de sair
-  //  3. resto (pending, sem data)
-  const orderedIds = useMemo(() => {
-    const rank = (id: string) => {
-      const states = Object.values(c.contactState?.[id] || {})
-      if (states.some((s) => s.state === "replied")) return 0
-      const nexts = states
-        .map((s) => (s.nextFollowupAt ? new Date(s.nextFollowupAt).getTime() : Infinity))
-        .filter((n) => Number.isFinite(n))
-      return nexts.length > 0 ? 1 : 2
+  // Achata (brand × emails) numa lista de contatos, ordenada por urgência:
+  //   1. respondeu     — a vitória, exige ação no inbox
+  //   2. tem envio agendado — mais próximo primeiro
+  //   3. o resto       — pendentes e bloqueados
+  const contacts = useMemo<ContactEntry[]>(() => {
+    const list: ContactEntry[] = []
+    for (const brandId of c.brandIds) {
+      for (const email of emailsByBrand.get(brandId) || []) {
+        const lower = email.toLowerCase()
+        const cycle = c.cycleByEmail?.[brandId]?.[lower] || 0
+        list.push({
+          key: `${brandId}|${lower}`,
+          brandId,
+          email,
+          brand: brands[brandId],
+          state: c.contactState?.[brandId]?.[lower] || pendingState(cycle),
+          cycle,
+        })
+      }
     }
-    const nextAt = (id: string) => {
-      const states = Object.values(c.contactState?.[id] || {})
-      const nexts = states
-        .map((s) => (s.nextFollowupAt ? new Date(s.nextFollowupAt).getTime() : Infinity))
-      return Math.min(...nexts, Infinity)
-    }
-    return [...c.brandIds].sort((a, b) => {
+    const rank = (e: ContactEntry) =>
+      e.state.state === "replied" ? 0 : e.state.nextFollowupAt ? 1 : 2
+    const nextAt = (e: ContactEntry) =>
+      e.state.nextFollowupAt ? new Date(e.state.nextFollowupAt).getTime() : Infinity
+    return list.sort((a, b) => {
       const ra = rank(a), rb = rank(b)
       if (ra !== rb) return ra - rb
       return nextAt(a) - nextAt(b)
     })
-  }, [c.brandIds, c.contactState])
+  }, [c.brandIds, c.contactState, c.cycleByEmail, emailsByBrand, brands])
 
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-1.5">
-          <Building2 size={14} className="text-[#5e51a8]" />
-          <span className="text-xs font-bold text-[#2f2b54]">Campaign brands</span>
+          <Mail size={14} className="text-[#5e51a8]" />
+          <span className="text-xs font-bold text-[#2f2b54]">Campaign contacts</span>
           <span className="text-[10px] font-bold text-[#cbd5e1] tabular-nums">
-            {c.brandIds.length} · {totalContacts} contact{totalContacts === 1 ? "" : "s"}
+            {contacts.length} across {c.brandIds.length} brand{c.brandIds.length === 1 ? "" : "s"}
           </span>
         </div>
         {(c.repliedMeta?.length || 0) > 0 && (
@@ -864,21 +885,14 @@ function CampaignBrandsList({ campaign: c, onCampaignChange }: { campaign: Campa
             </div>
           ))}
         </div>
-      ) : c.brandIds.length === 0 ? (
+      ) : contacts.length === 0 ? (
         <p className="text-xs text-[#98a2b3] italic text-center py-8 rounded-2xl border border-dashed border-[#e6e8ec]">
-          No brands selected.
+          No contacts selected.
         </p>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
-          {orderedIds.map((id) => (
-            <BrandCard
-              key={id}
-              brandId={id}
-              brand={brands[id]}
-              emails={emailsByBrand.get(id) || []}
-              states={c.contactState?.[id] || {}}
-              cycleByEmail={c.cycleByEmail?.[id] || {}}
-            />
+          {contacts.map((entry) => (
+            <ContactCard key={entry.key} entry={entry} />
           ))}
         </div>
       )}
@@ -897,139 +911,87 @@ function CampaignBrandsList({ campaign: c, onCampaignChange }: { campaign: Campa
 }
 
 // ============================================================
-// BrandCard — card expansível com o estado completo de uma brand na campanha.
+// ContactCard — um contato (email) e o que está acontecendo com ele.
 //
-// Fechado: quem é, em que pé está, e o que acontece a seguir.
-// Aberto:  cada contato com seus timings — próximo follow-up, bloqueio
-//          anti-spam (3 meses pós-resposta), cooldown de ciclo e atalho
-//          pra thread no inbox.
+// Fechado: de qual brand é, em que pé está, e o que acontece a seguir.
+// Aberto:  ciclo, follow-ups já enviados, última atividade, atalho pra
+//          thread e o bloqueio anti-spam explicado (não só datado).
 // ============================================================
-type BrandRollup = {
-  tone: "replied" | "sent" | "pending"
-  label: string
-  nextAt: string | null
-  nextKind: "followup" | "opened-no-reply" | null
-  blockedUntil: string | null
-  unread: number
+const TONE: Record<ContactState["state"], { pill: string; dot: string; label: string }> = {
+  replied: { pill: "bg-[#fdf2fa] text-[#bf2d99] border-[#fbd0e8]", dot: "bg-[#bf2d99]", label: "Replied" },
+  sent:    { pill: "bg-emerald-50 text-emerald-700 border-emerald-200", dot: "bg-emerald-500", label: "In progress" },
+  pending: { pill: "bg-[#f7f3ff] text-[#5e51a8] border-[#e9e3ff]", dot: "bg-[#a99fe0]", label: "Queued" },
 }
 
-function rollupBrand(emails: string[], states: Record<string, ContactState>): BrandRollup {
-  const list = emails.map((em) => states[em.toLowerCase()]).filter(Boolean) as ContactState[]
-  const replied = list.filter((s) => s.state === "replied")
-  const sent = list.filter((s) => s.state === "sent")
-  const unread = list.reduce((sum, s) => sum + (s.unreadCount || 0), 0)
-
-  // Próximo follow-up = o mais cedo entre os contatos ativos
-  let nextAt: string | null = null
-  let nextKind: BrandRollup["nextKind"] = null
-  for (const s of sent) {
-    if (!s.nextFollowupAt) continue
-    if (!nextAt || new Date(s.nextFollowupAt) < new Date(nextAt)) {
-      nextAt = s.nextFollowupAt
-      nextKind = s.nextFollowupKind ?? "followup"
-    }
-  }
-
-  // Bloqueio a exibir = o mais longo dos anti-spam ativos (só quando não há
-  // nada agendado — senão a informação útil é o próximo envio, não o bloqueio)
-  let blockedUntil: string | null = null
-  if (!nextAt) {
-    for (const s of [...replied, ...sent]) {
-      if (!s.blockedUntil) continue
-      if (new Date(s.blockedUntil).getTime() <= Date.now()) continue
-      if (!blockedUntil || new Date(s.blockedUntil) > new Date(blockedUntil)) {
-        blockedUntil = s.blockedUntil
-      }
-    }
-  }
-
-  if (replied.length > 0) {
-    return {
-      tone: "replied",
-      label: replied.length === list.length && list.length > 1
-        ? "All replied"
-        : `${replied.length} replied`,
-      nextAt, nextKind, blockedUntil, unread,
-    }
-  }
-  if (sent.length > 0) {
-    return { tone: "sent", label: "In progress", nextAt, nextKind, blockedUntil, unread }
-  }
-  return { tone: "pending", label: "Queued", nextAt: null, nextKind: null, blockedUntil: null, unread }
-}
-
-const TONE: Record<BrandRollup["tone"], { pill: string; dot: string }> = {
-  replied: { pill: "bg-[#fdf2fa] text-[#bf2d99] border-[#fbd0e8]", dot: "bg-[#bf2d99]" },
-  sent:    { pill: "bg-emerald-50 text-emerald-700 border-emerald-200", dot: "bg-emerald-500" },
-  pending: { pill: "bg-[#f7f3ff] text-[#5e51a8] border-[#e9e3ff]", dot: "bg-[#a99fe0]" },
-}
-
-function BrandCard({ brandId, brand, emails, states, cycleByEmail }: {
-  brandId: string
-  brand: Brand | null | undefined
-  emails: string[]
-  states: Record<string, ContactState>
-  cycleByEmail: Record<string, number>
-}) {
+function ContactCard({ entry }: { entry: ContactEntry }) {
   const [open, setOpen] = useState(false)
-  const name = brand?.name || `Brand ${brandId.slice(-6)}`
+  const { brand, brandId, email, state: s } = entry
+  const brandName = brand?.name || `Brand ${brandId.slice(-6)}`
   const imgUrl = brand?.imageUrl ? toPublicUrl(brand.imageUrl) : null
-  const roll = rollupBrand(emails, states)
-  const tone = TONE[roll.tone]
+  const tone = TONE[s.state]
+
+  const blockActive = !!s.blockedUntil && new Date(s.blockedUntil).getTime() > Date.now()
+  // Ciclo a exibir: replied/sent mostram o ciclo corrente; pending mostra o
+  // PRÓXIMO, que é o que vai rodar.
+  const cycleNumber = s.state === "pending" ? (s.cycle || 0) + 1 : (s.cycle || 1)
 
   return (
     <div className={`rounded-2xl border bg-white transition-colors ${
       open ? "border-[#5e51a8]/40" : "border-[#e6e8ec] hover:border-[#5e51a8]/25"
     }`}>
-      {/* ===== Cabeçalho (sempre visível) ===== */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         className="w-full text-left px-4 py-3.5 flex items-start gap-3"
       >
+        {/* Avatar da brand — contexto de quem é o contato */}
         <div className={`w-9 h-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-          imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(name)}`
+          imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(brandName)}`
         }`}>
           {imgUrl ? (
             <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
           ) : (
-            <span className="text-white text-xs font-bold">{initialOf(name)}</span>
+            <span className="text-white text-xs font-bold">{initialOf(brandName)}</span>
           )}
         </div>
 
         <div className="flex-1 min-w-0">
+          {/* O CONTATO é o título; a brand é o contexto logo abaixo */}
           <div className="flex items-center gap-2">
-            <span className="text-sm font-bold text-[#2f2b54] truncate">{name}</span>
-            {roll.unread > 0 && (
+            <span className="text-sm font-bold text-[#2f2b54] truncate">{maskEmail(email)}</span>
+            {s.unreadCount > 0 && (
               <span className="shrink-0 text-[9px] font-bold text-white bg-[#bf2d99] rounded-full px-1.5 py-0.5">
-                {roll.unread} new
+                {s.unreadCount} new
               </span>
             )}
           </div>
+          <div className="text-[11px] text-[#98a2b3] truncate inline-flex items-center gap-1">
+            <Building2 size={9} className="shrink-0" /> {brandName}
+          </div>
 
-          {/* Linha de estado — o "o que está acontecendo" em uma frase */}
-          <div className="mt-1 flex items-center gap-2 flex-wrap">
+          <div className="mt-1.5 flex items-center gap-2 flex-wrap">
             <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 border inline-flex items-center gap-1 ${tone.pill}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />
-              {roll.label}
+              {tone.label}
             </span>
-            <span className="text-[10px] text-[#98a2b3] tabular-nums inline-flex items-center gap-1">
-              <Mail size={9} /> {emails.length}
+            <span className="text-[9px] font-bold text-[#98a2b3] uppercase tracking-wider">
+              Cycle {cycleNumber}
             </span>
           </div>
 
           {/* Próxima ação — a informação mais acionável do card */}
-          {roll.nextAt ? (
+          {s.nextFollowupAt ? (
             <div className="mt-1.5 text-[11px] text-[#64748b] inline-flex items-center gap-1.5">
               <Clock size={11} className="text-[#5e51a8]" />
-              {roll.nextKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
-              <strong className="text-[#2f2b54]">{relFuture(roll.nextAt)}</strong>
+              {s.nextFollowupKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
+              <strong className="text-[#2f2b54]">{relFuture(s.nextFollowupAt)}</strong>
             </div>
-          ) : roll.blockedUntil ? (
+          ) : blockActive ? (
             <div className="mt-1.5 text-[11px] text-[#98a2b3] inline-flex items-center gap-1.5">
               <Ban size={11} />
-              Paused until <strong className="text-[#64748b]">{fmtDate(roll.blockedUntil)}</strong>
+              {s.blockReason === "replied" ? "Anti-spam hold until" : "Next cycle opens"}{" "}
+              <strong className="text-[#64748b]">{fmtDate(s.blockedUntil)}</strong>
             </div>
           ) : (
             <div className="mt-1.5 text-[11px] text-[#98a2b3] inline-flex items-center gap-1.5">
@@ -1045,153 +1007,90 @@ function BrandCard({ brandId, brand, emails, states, cycleByEmail }: {
         />
       </button>
 
-      {/* ===== Detalhe por contato (expandido) ===== */}
+      {/* ===== Detalhe (expandido) ===== */}
       {open && (
-        <div className="border-t border-[#f0f2f6] px-4 py-3 flex flex-col gap-2.5">
-          {emails.length === 0 && (
-            <p className="text-[11px] text-[#98a2b3] italic">No contacts selected for this brand.</p>
-          )}
-          {emails.map((em) => (
-            <ContactRow
-              key={em}
-              email={em}
-              state={states[em.toLowerCase()]}
-              cycle={cycleByEmail[em.toLowerCase()] || 0}
+        <div className="border-t border-[#f0f2f6] px-4 py-3 flex flex-col gap-1 text-[11px]">
+          {s.state === "replied" && s.repliedAt && (
+            <Fact
+              icon={<CheckCircle2 size={10} className="text-[#bf2d99]" />}
+              label="Replied"
+              value={relPast(s.repliedAt) || fmtDate(s.repliedAt)}
+              strong
             />
-          ))}
+          )}
 
-          {brand?.stats && (brand.stats.conversationCount || 0) >= 3 && (
-            <div className="pt-2 mt-0.5 border-t border-dashed border-[#f0f2f6] text-[10px] text-[#98a2b3]">
-              Lifetime with this brand:{" "}
-              <strong className="text-[#64748b] tabular-nums">
-                {brand.stats.replyCount || 0}/{brand.stats.conversationCount} replies
-              </strong>
+          {s.state === "sent" && s.followupMax > 0 && (
+            <Fact
+              icon={<Repeat size={10} className="text-[#5e51a8]" />}
+              label="Follow-ups"
+              value={`${s.followupIndex} of ${s.followupMax} sent`}
+            />
+          )}
+
+          {s.nextFollowupAt && (
+            <Fact
+              icon={<Clock size={10} className="text-[#5e51a8]" />}
+              label={s.nextFollowupKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
+              value={`${relFuture(s.nextFollowupAt)} · ${fmtDate(s.nextFollowupAt)}`}
+              strong
+            />
+          )}
+
+          {s.lastMessageAt && (
+            <Fact
+              icon={<Mail size={10} className="text-[#98a2b3]" />}
+              label="Last activity"
+              value={relPast(s.lastMessageAt) || fmtDate(s.lastMessageAt)}
+            />
+          )}
+
+          {s.state === "pending" && (
+            <Fact
+              icon={<Clock size={10} className="text-[#98a2b3]" />}
+              label="Status"
+              value="Not contacted yet"
+            />
+          )}
+
+          {/* Bloqueio — a regra anti-spam explicada, não só a data */}
+          {blockActive && (
+            <div className={`mt-1.5 rounded-lg px-2 py-1.5 flex items-start gap-1.5 ${
+              s.blockReason === "replied"
+                ? "bg-[#fdf2fa] border border-[#fbd0e8]"
+                : "bg-[#f8f9fb] border border-[#eef0f4]"
+            }`}>
+              <Ban size={10} className={`shrink-0 mt-0.5 ${
+                s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"
+              }`} />
+              <span className="text-[10px] text-[#64748b] leading-relaxed">
+                {s.blockReason === "replied" ? (
+                  <>
+                    <strong className="text-[#bf2d99]">Anti-spam hold</strong> — this contact
+                    replied, so no new sends to this address for 3 months. Frees up{" "}
+                    <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>. Other
+                    contacts at {brandName} are unaffected.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-[#64748b]">Cycle cooldown</strong> — next attempt to
+                    this address opens{" "}
+                    <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>.
+                  </>
+                )}
+              </span>
             </div>
+          )}
+
+          {s.conversationId && (
+            <Link
+              to={`/inbox?conv=${s.conversationId}`}
+              className="mt-1.5 self-start text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1 transition-colors"
+            >
+              <Inbox size={10} /> Open thread
+            </Link>
           )}
         </div>
       )}
-    </div>
-  )
-}
-
-// ============================================================
-// ContactRow — um email da brand com seu estado e timings completos.
-// ============================================================
-function ContactRow({ email, state, cycle }: {
-  email: string
-  state: ContactState | undefined
-  cycle: number
-}) {
-  // Sem entrada no contactState = nunca recebeu envio → pending do ciclo 1
-  const s: ContactState = state || {
-    state: "pending", cycle, conversationId: null, lastMessageAt: null,
-    unreadCount: 0, repliedAt: null, nextFollowupAt: null,
-    followupIndex: 0, followupMax: 0, blockedUntil: null, blockReason: null,
-  }
-  const isReplied = s.state === "replied"
-  const isSent = s.state === "sent"
-  const cycleNumber = isReplied || isSent ? (s.cycle || cycle) : (s.cycle || cycle) + 1
-
-  const pillCls = isReplied
-    ? "text-[#bf2d99] bg-[#fdf2fa] border-[#fbd0e8]"
-    : isSent
-      ? "text-emerald-700 bg-emerald-50 border-emerald-200"
-      : "text-[#5e51a8] bg-[#f7f3ff] border-[#e9e3ff]"
-
-  const blockActive = !!s.blockedUntil && new Date(s.blockedUntil).getTime() > Date.now()
-
-  return (
-    <div className="rounded-xl bg-[#fafbfc] border border-[#f0f2f6] px-3 py-2.5">
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className={`text-[10px] font-medium border rounded-md px-1.5 py-0.5 inline-flex items-center gap-1 ${pillCls}`}>
-          {isReplied && <span aria-hidden>↩</span>}
-          {isSent && <span aria-hidden>✓</span>}
-          {maskEmail(email)}
-        </span>
-        <span className="text-[9px] font-bold text-[#98a2b3] uppercase tracking-wider">
-          Cycle {cycleNumber}
-        </span>
-        {s.conversationId && (
-          <Link
-            to={`/inbox?conv=${s.conversationId}`}
-            className="ml-auto text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1 transition-colors"
-          >
-            <Inbox size={10} /> Open thread
-          </Link>
-        )}
-      </div>
-
-      {/* Fatos do contato — só renderiza as linhas que têm dado real */}
-      <div className="mt-2 flex flex-col gap-1 text-[11px]">
-        {isReplied && s.repliedAt && (
-          <Fact
-            icon={<CheckCircle2 size={10} className="text-[#bf2d99]" />}
-            label="Replied"
-            value={relPast(s.repliedAt) || fmtDate(s.repliedAt)}
-            strong
-          />
-        )}
-
-        {isSent && s.followupMax > 0 && (
-          <Fact
-            icon={<Repeat size={10} className="text-[#5e51a8]" />}
-            label="Follow-ups"
-            value={`${s.followupIndex} of ${s.followupMax} sent`}
-          />
-        )}
-
-        {s.nextFollowupAt && (
-          <Fact
-            icon={<Clock size={10} className="text-[#5e51a8]" />}
-            label={s.nextFollowupKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
-            value={`${relFuture(s.nextFollowupAt)} · ${fmtDate(s.nextFollowupAt)}`}
-            strong
-          />
-        )}
-
-        {s.lastMessageAt && (
-          <Fact
-            icon={<Mail size={10} className="text-[#98a2b3]" />}
-            label="Last activity"
-            value={relPast(s.lastMessageAt) || fmtDate(s.lastMessageAt)}
-          />
-        )}
-
-        {/* Bloqueio — a regra anti-spam explicada, não só a data */}
-        {blockActive && (
-          <div className={`mt-0.5 rounded-lg px-2 py-1.5 flex items-start gap-1.5 ${
-            s.blockReason === "replied"
-              ? "bg-[#fdf2fa] border border-[#fbd0e8]"
-              : "bg-[#f8f9fb] border border-[#eef0f4]"
-          }`}>
-            <Ban size={10} className={`shrink-0 mt-0.5 ${
-              s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"
-            }`} />
-            <span className="text-[10px] text-[#64748b] leading-relaxed">
-              {s.blockReason === "replied" ? (
-                <>
-                  <strong className="text-[#bf2d99]">Anti-spam hold</strong> — this contact
-                  replied, so no new sends for 3 months. Frees up{" "}
-                  <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>.
-                </>
-              ) : (
-                <>
-                  <strong className="text-[#64748b]">Cycle cooldown</strong> — next attempt
-                  opens <strong className="text-[#2f2b54]">{fmtDate(s.blockedUntil)}</strong>.
-                </>
-              )}
-            </span>
-          </div>
-        )}
-
-        {s.state === "pending" && (
-          <Fact
-            icon={<Clock size={10} className="text-[#98a2b3]" />}
-            label="Status"
-            value="Not contacted yet"
-          />
-        )}
-      </div>
     </div>
   )
 }
