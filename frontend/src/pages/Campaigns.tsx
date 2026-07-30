@@ -483,13 +483,13 @@ function RunningCampaignDashboard({
           que importa aqui. O nome segue identificando campanhas arquivadas
           na lista de "Past campaigns". */}
       <section className="rounded-3xl border border-[#e6e8ec] bg-gradient-to-br from-white to-[#faf7ff] p-5 lg:p-6">
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+          <div className="min-w-0 sm:flex-1">
             <h2 className="text-xl font-bold text-[#2f2b54] flex items-center gap-2">
               <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS_DOT[c.status]}`} />
               {STATUS_HEADING[c.status]}
             </h2>
-            <div className="mt-2 text-xs text-[#64748b] flex items-center gap-3 flex-wrap">
+            <div className="mt-2 text-xs text-[#64748b] flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 sm:flex-wrap">
               {c.launchedAt && (
                 <span className="inline-flex items-center gap-1">
                   <Play size={11} /> Launched {fmtDate(c.launchedAt)}
@@ -508,12 +508,12 @@ function RunningCampaignDashboard({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
             {c.status === "draft" && (
               <button
                 onClick={() => onAction("launch")}
                 disabled={busy}
-                className="h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 disabled:opacity-50"
+                className="h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 flex-1 sm:flex-none"
               >
                 <Play size={14} /> Launch
               </button>
@@ -522,7 +522,7 @@ function RunningCampaignDashboard({
               <button
                 onClick={() => onAction("pause")}
                 disabled={busy}
-                className="h-10 px-4 rounded-full border border-amber-200 bg-amber-50 text-sm font-bold text-amber-700 hover:bg-amber-100 inline-flex items-center gap-2 disabled:opacity-50"
+                className="h-10 px-4 rounded-full border border-amber-200 bg-amber-50 text-sm font-bold text-amber-700 hover:bg-amber-100 inline-flex items-center justify-center gap-2 disabled:opacity-50 flex-1 sm:flex-none"
               >
                 <Pause size={14} /> Pause
               </button>
@@ -531,7 +531,7 @@ function RunningCampaignDashboard({
               <button
                 onClick={() => onAction("resume")}
                 disabled={busy}
-                className="h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 disabled:opacity-50"
+                className="h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 flex-1 sm:flex-none"
               >
                 <Play size={14} /> Resume
               </button>

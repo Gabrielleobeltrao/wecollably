@@ -1095,24 +1095,27 @@ export default function CampaignNew() {
       )}
 
       {/* ============== Footer ============== */}
-      <div className="mt-8 flex items-center justify-between gap-3 flex-wrap">
+      {/* No mobile a ordem inverte (order-*): ação principal primeiro e a
+          destrutiva por último, longe do polegar. Cada botão ocupa a largura
+          toda — alvos de toque, não pílulas espremidas na diagonal. */}
+      <div className="mt-8 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
         {/* Delete da campanha existente — só aparece em modo EDIÇÃO */}
         {isEditMode ? (
           <button
             type="button"
             onClick={handleDeleteExisting}
             disabled={deletingExisting || saving}
-            className="h-11 px-4 rounded-full border border-red-200 text-sm font-bold text-red-600 hover:bg-red-50 hover:border-red-300 inline-flex items-center gap-2 disabled:opacity-50"
+            className="h-11 px-4 rounded-full border border-red-200 text-sm font-bold text-red-600 hover:bg-red-50 hover:border-red-300 inline-flex items-center justify-center gap-2 disabled:opacity-50 w-full sm:w-auto"
             title="Stop this campaign and free the slot for a new one"
           >
             <Trash2 size={14} /> {deletingExisting ? "Deleting…" : "Delete current campaign"}
           </button>
-        ) : <span />}
+        ) : <span className="hidden sm:block" />}
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
           <Link
             to="/campaigns"
-            className="h-11 px-5 rounded-full text-sm font-bold text-[#64748b] hover:bg-[#f0f2f6] inline-flex items-center"
+            className="h-11 px-5 rounded-full text-sm font-bold text-[#64748b] hover:bg-[#f0f2f6] inline-flex items-center justify-center w-full sm:w-auto"
           >
             Cancel
           </Link>
@@ -1122,7 +1125,7 @@ export default function CampaignNew() {
               type="button"
               onClick={handleSaveChanges}
               disabled={!canSubmit || editLoading}
-              className="h-11 px-6 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-fuchsia-500/20"
+              className="h-11 px-6 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-fuchsia-500/20 w-full sm:w-auto"
             >
               <Check size={14} /> {saving ? "Saving…" : "Save changes"}
             </button>
@@ -1133,7 +1136,7 @@ export default function CampaignNew() {
                 type="button"
                 onClick={() => handleLaunch(true)}
                 disabled={saving || (!aiGeneration.enabled && !initialTemplateId) || totalBrands === 0 || overCapacity}
-                className="h-11 px-5 rounded-full border border-[#e6e8ec] text-sm font-bold text-[#2f2b54] hover:bg-[#f0f2f6] disabled:opacity-50 disabled:cursor-not-allowed"
+                className="h-11 px-5 rounded-full border border-[#e6e8ec] text-sm font-bold text-[#2f2b54] hover:bg-[#f0f2f6] disabled:opacity-50 disabled:cursor-not-allowed w-full sm:w-auto"
               >
                 Save as draft
               </button>
@@ -1141,7 +1144,7 @@ export default function CampaignNew() {
                 type="button"
                 onClick={() => handleLaunch(false)}
                 disabled={!canSubmit}
-                className="h-11 px-6 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-fuchsia-500/20"
+                className="h-11 px-6 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-fuchsia-500/20 w-full sm:w-auto"
               >
                 <Play size={14} /> {saving ? "Launching…" : "Launch campaign"}
               </button>
