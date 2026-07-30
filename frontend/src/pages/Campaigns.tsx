@@ -3,8 +3,8 @@ import { Link } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
-  ArrowRightLeft, Search, Check, Ban,
-  Crown, Eye, ShieldCheck, ArrowRight, Flame,
+  ArrowRightLeft, Search, Ban,
+  Crown, Eye, ShieldCheck, ArrowRight,
 } from "lucide-react"
 import Toast from "../components/Toast"
 import { FloatingSparkles } from "../components/PlanAnimations"
@@ -1146,7 +1146,6 @@ function SwapRepliedModal({
   const [hasMore, setHasMore] = useState(false)
   const [swapping, setSwapping] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [popularThreshold, setPopularThreshold] = useState<number | undefined>(undefined)
 
   const BRANDS_PER_PAGE = 20
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -1176,7 +1175,6 @@ function SwapRepliedModal({
         setBrandOptions(r.data)
         setPage(1)
         setHasMore(r.page < r.totalPages)
-        setPopularThreshold(r.popularThreshold)
         // Reseta scroll pro topo quando muda query
         if (scrollRef.current) scrollRef.current.scrollTop = 0
       } catch {
@@ -1396,7 +1394,6 @@ function SwapRepliedModal({
                         pickedEmail={b._id === pickedBrandId ? pickedEmail : null}
                         onPickBrand={() => setPickedBrandId(b._id === pickedBrandId ? null : b._id)}
                         onPickEmail={(em) => { setPickedBrandId(b._id); setPickedEmail(em) }}
-                        popularThreshold={popularThreshold}
                       />
                     ))}
                   </div>
@@ -1564,13 +1561,16 @@ function StatTile({
 
 
 // ============================================================
-// SwapBrandCard — card visual rico (estilo "Pick contacts" do CampaignNew)
-// usado dentro do SwapRepliedModal. Mostra avatar + nome + tags + email
-// count + grid de emails pickable inline quando a brand está selecionada.
+// SwapBrandRow — mesma gramática visual do BrandPickRow ("Pick contacts"):
+// linha enxuta, avatar 32, nome, contagem, endereços inline. A diferença é
+// a semântica de escolha — aqui é UM endereço (substituto), não vários.
+//
+// Também perdeu tags, selo de popular e taxa de resposta: pra escolher um
+// substituto o que importa é o endereço estar livre, não o histórico da marca.
 // ============================================================
 function SwapBrandCard({
   brand: b, isPicked, inCampaign, emailsInQueue,
-  pickedEmail, onPickBrand, onPickEmail, popularThreshold,
+  pickedEmail, onPickBrand, onPickEmail,
 }: {
   brand: Brand
   isPicked: boolean
@@ -1579,7 +1579,6 @@ function SwapBrandCard({
   pickedEmail: string | null
   onPickBrand: () => void
   onPickEmail: (email: string) => void
-  popularThreshold?: number
 }) {
   const allEmails = useMemo(() => {
     if (!Array.isArray(b.emailList)) return [] as Array<{ email: string; pro: boolean }>
@@ -1589,151 +1588,73 @@ function SwapBrandCard({
         : { email: String(e?.email || "").toLowerCase().trim(), pro: !!e?.pro })
       .filter((e) => e.email)
   }, [b.emailList])
-  const totalEmails = allEmails.length
-  const hasProEmail = allEmails.some((e) => e.pro)
-  const tags = (b.tags || []).filter(Boolean).slice(0, 2)
   const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
-
-  // Engagement signals — mesma lógica das outras telas (BrandPreview / picker
-  // do CampaignNew). Reply rate só quando há ≥3 envios pra evitar ruído.
-  const convs = b.stats?.conversationCount || 0
-  const replies = b.stats?.replyCount || 0
-  const replyRate = convs >= 3 ? Math.round((replies / convs) * 100) : null
-  const isPopular = !!(
-    popularThreshold !== undefined
-    && Number.isFinite(popularThreshold)
-    && (b.stats?.score || 0) >= popularThreshold
-  )
+  // Endereços já na campanha não podem entrar de novo.
+  const free = allEmails.filter((e) => !emailsInQueue.has(`${b._id}|${e.email}`))
 
   return (
-    <div className={`rounded-2xl border-2 transition overflow-hidden ${
-      isPicked
-        ? "border-[#5e51a8] bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] shadow-sm"
-        : "border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-sm"
+    <div className={`rounded-xl border transition ${
+      isPicked ? "border-[#5e51a8] bg-[#faf7ff]" : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/30"
     }`}>
       <button
         type="button"
         onClick={onPickBrand}
-        className="w-full text-left flex items-start gap-3 p-3 relative"
+        className="w-full flex items-center gap-3 px-3 py-2.5 text-left"
       >
-        {isPicked && (
-          <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#5e51a8] text-white flex items-center justify-center shadow-sm">
-            <Check size={11} strokeWidth={3} />
-          </div>
-        )}
-
-        <div className={`w-11 h-11 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+        <span className={`w-8 h-8 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
           imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
         }`}>
           {imgUrl ? (
-            <img src={imgUrl} alt={b.name} className="w-full h-full object-cover" loading="lazy" />
+            <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
           ) : (
-            <span className="text-white text-sm font-bold">{initialOf(b.name)}</span>
+            <span className="text-white text-[11px] font-bold">{initialOf(b.name)}</span>
           )}
-        </div>
+        </span>
 
-        <div className="flex-1 min-w-0 pr-4">
-          <div className="flex items-center gap-1.5">
-            <span className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</span>
-            {/* Flame inline ao lado do nome — top 10% por engagement score. */}
-            {isPopular && (
-              <Flame size={11} className="text-pink-500 shrink-0" />
-            )}
-          </div>
-          {tags.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {tags.map((t) => (
-                <span
-                  key={t}
-                  className={`text-[9px] font-bold rounded-full px-1.5 py-0.5 uppercase tracking-wider ${
-                    isPicked ? "bg-white/70 text-[#5e51a8] border border-[#e9e3ff]" : "bg-[#f0f2f6] text-[#64748b]"
-                  }`}
-                >
-                  {t}
-                </span>
-              ))}
-            </div>
+        <span className="flex-1 min-w-0">
+          <span className="text-sm font-semibold text-[#2f2b54] truncate block">{b.name}</span>
+          {inCampaign && (
+            <span className="text-[10px] text-[#98a2b3]">already in this campaign</span>
           )}
-          <div className="mt-1.5 flex items-center gap-2 text-[11px] flex-wrap">
-            <span className="inline-flex items-center gap-1.5">
-              <Mail size={10} className="text-[#98a2b3] shrink-0" />
-              <span className={`tabular-nums font-semibold ${isPicked ? "text-[#5e51a8]" : "text-[#64748b]"}`}>
-                {totalEmails} email{totalEmails === 1 ? "" : "s"}
-              </span>
-            </span>
-            {hasProEmail && (
-              <span className="text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white shrink-0">
-                PRO
-              </span>
-            )}
-            {/* Reply rate inline — sinal mais útil pra decidir quem substituir. */}
-            {replyRate !== null && (
-              <>
-                <span className="text-[#cbd5e1]">·</span>
-                <span className={`inline-flex items-center gap-0.5 font-bold ${
-                  replyRate >= 30
-                    ? "text-emerald-600"
-                    : replyRate >= 10
-                      ? "text-amber-600"
-                      : "text-[#64748b]"
-                }`}>
-                  {replyRate}% reply
-                </span>
-              </>
-            )}
-            {inCampaign && (
-              <span className="text-[9px] font-bold text-[#5e51a8] bg-[#f7f3ff] border border-[#e9e3ff] rounded px-1 py-0.5">
-                In campaign
-              </span>
-            )}
-          </div>
-        </div>
+        </span>
+
+        <span className="shrink-0 text-[11px] text-[#98a2b3] tabular-nums">
+          {free.length} free
+        </span>
       </button>
 
-      {/* Email picker inline — só quando a brand está selecionada */}
+      {/* Endereços — só quando a brand está escolhida. Radio: um substituto. */}
       {isPicked && (
-        <div className="px-3 pb-3 pt-1 border-t border-[#e9e3ff] bg-white/60">
-          <div className="text-[9px] font-bold text-[#5e51a8] uppercase tracking-wider mb-1.5">
-            Pick email
-          </div>
-          {allEmails.length === 0 ? (
-            <span className="text-[10px] text-[#98a2b3] italic">No emails available on this brand</span>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {allEmails.map(({ email: em, pro }) => {
-                const alreadyInQueue = emailsInQueue.has(`${b._id}|${em}`)
-                const isThis = em === pickedEmail
-                return (
-                  <button
-                    key={em}
-                    type="button"
-                    disabled={alreadyInQueue}
-                    onClick={(e) => { e.stopPropagation(); onPickEmail(em) }}
-                    className={`text-[10px] font-medium border rounded-md px-2 py-1 transition inline-flex items-center gap-1 ${
-                      alreadyInQueue
-                        ? "text-[#cbd5e1] bg-[#f0f2f6] border-[#e6e8ec] cursor-not-allowed line-through"
-                        : isThis
-                          ? "text-white bg-[#5e51a8] border-[#5e51a8] shadow-sm"
-                          : "text-[#5e51a8] bg-white border-[#e9e3ff] hover:bg-[#f7f3ff] hover:border-[#5e51a8]"
-                    }`}
-                    title={alreadyInQueue ? "Already in queue" : "Pick this email"}
-                  >
-                    {isThis && <Check size={9} strokeWidth={3} />}
-                    {maskEmail(em)}
-                    {pro && (
-                      <span className={`text-[7px] font-bold rounded px-0.5 uppercase tracking-wider ${
-                        isThis
-                          ? "bg-white/30 text-white"
-                          : "bg-gradient-to-r from-amber-400 to-pink-500 text-white"
-                      }`}>
-                        PRO
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          )}
+        <div className="px-3 pb-2.5 pt-0.5 flex flex-col gap-1 border-t border-[#f0f2f6] mt-0.5">
+          {free.length === 0 ? (
+            <p className="text-[11px] text-[#98a2b3] italic py-1">
+              Every address here is already in the campaign.
+            </p>
+          ) : free.map(({ email: em, pro }) => {
+            const on = pickedEmail === em
+            return (
+              <button
+                key={em}
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onPickEmail(em) }}
+                className="flex items-center gap-2 py-1 text-left"
+              >
+                <span className={`w-4 h-4 rounded-full shrink-0 border-2 flex items-center justify-center transition ${
+                  on ? "border-[#5e51a8]" : "border-[#cbd5e1]"
+                }`}>
+                  {on && <span className="w-2 h-2 rounded-full bg-[#5e51a8]" />}
+                </span>
+                <span className={`text-[11px] truncate ${on ? "text-[#2f2b54] font-semibold" : "text-[#98a2b3]"}`}>
+                  {em}
+                </span>
+                {pro && (
+                  <span className="text-[8px] font-bold rounded px-1 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white shrink-0">
+                    PRO
+                  </span>
+                )}
+              </button>
+            )
+          })}
         </div>
       )}
     </div>

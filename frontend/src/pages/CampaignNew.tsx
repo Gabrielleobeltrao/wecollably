@@ -3,7 +3,7 @@ import { useNavigate, Link } from "react-router-dom"
 import {
   Megaphone, Mail, FileText, Repeat, Calendar, Sparkles, Settings, Play, Trash2,
   Search as SearchIcon, X, Check, AlertCircle, Filter as FilterIcon,
-  Building2, Info, Shield, Clock, ChevronDown, CornerDownRight, Flame, Globe,
+  Building2, Info, Shield, Clock, ChevronDown, CornerDownRight, Globe,
 } from "lucide-react"
 import Toast from "../components/Toast"
 import ConfirmDialog from "../components/ConfirmDialog"
@@ -103,15 +103,6 @@ function templateId(t: Template): string {
   return String(t._id || t.id || "")
 }
 
-// Mascara emails na UI pra evitar vazar contatos (mostra primeiras 2 letras +
-// *** + domínio). Ex: john.doe@gmail.com → jo***@gmail.com
-function maskEmail(email: string): string {
-  if (typeof email !== "string" || !email.includes("@")) return "***"
-  const [local, domain] = email.split("@")
-  if (!local || !domain) return "***"
-  const visible = local.length > 2 ? local.slice(0, 2) : local.slice(0, 1)
-  return `${visible}***@${domain}`
-}
 
 export default function CampaignNew() {
   const navigate = useNavigate()
@@ -152,7 +143,6 @@ export default function CampaignNew() {
   // Total absoluto de brands disponíveis pro user (vem do API). brands.length
   // só reflete a página carregada — esse aqui é o número correto pra UI.
   const [brandsTotal, setBrandsTotal] = useState(0)
-  const [popularThreshold, setPopularThreshold] = useState<number | undefined>(undefined)
   const [brandSearch, setBrandSearch] = useState("")
   const debouncedBrandSearch = useDebounced(brandSearch, 300)
   // Filtros (modal/popover dentro do brand picker)
@@ -402,7 +392,6 @@ export default function CampaignNew() {
         setBrandsPage(1)
         setBrandsHasMore(r.page < r.totalPages)
         setBrandsTotal(r.total)  // total absoluto pro contador da UI
-        setPopularThreshold(r.popularThreshold)
       })
       .catch(() => alive && setToast({ type: "error", message: "Failed to load brands" }))
       .finally(() => alive && setBrandsLoading(false))
@@ -1112,16 +1101,12 @@ export default function CampaignNew() {
           pickedBrandsCache={pickedBrandsCache}
           viewSelectedOnly={viewSelectedOnly}
           onToggleViewSelected={() => setViewSelectedOnly((v) => !v)}
-          emailPopoverBrandId={emailPopoverBrandId}
           onToggleBrand={(id, b) => toggleBrand(id, b)}
-          onOpenEmailPicker={(id) => setEmailPopoverBrandId(id)}
-          onClosePopover={() => setEmailPopoverBrandId(null)}
           onChangeBrandEmails={(id, emails) => setBrandEmails(id, emails)}
           onClearAll={clearSelection}
-          onClose={() => { setEmailPopoverBrandId(null); setBrandModalOpen(false) }}
+          onClose={() => setBrandModalOpen(false)}
           totalInitials={totalInitials}
           maxSustainableEmails={maxSustainableEmails}
-          popularThreshold={popularThreshold}
         />
       )}
 
@@ -2163,10 +2148,9 @@ function BrandPickerModal({
   availableTags, filterTags, onFilterTagsChange,
   brandEmailSelections, pickedBrandsCache,
   viewSelectedOnly, onToggleViewSelected,
-  emailPopoverBrandId,
-  onToggleBrand, onOpenEmailPicker, onClosePopover, onChangeBrandEmails,
+  onToggleBrand, onChangeBrandEmails,
   onClearAll, onClose,
-  totalInitials, maxSustainableEmails, popularThreshold,
+  totalInitials, maxSustainableEmails,
 }: {
   brands: Brand[]
   loading: boolean
@@ -2183,16 +2167,12 @@ function BrandPickerModal({
   pickedBrandsCache: Record<string, Brand>
   viewSelectedOnly: boolean
   onToggleViewSelected: () => void
-  emailPopoverBrandId: string | null
   onToggleBrand: (id: string, b: Brand) => void
-  onOpenEmailPicker: (id: string) => void
-  onClosePopover: () => void
   onChangeBrandEmails: (id: string, emails: string[]) => void
   onClearAll: () => void
   onClose: () => void
   totalInitials: number
   maxSustainableEmails: number | null
-  popularThreshold?: number
 }) {
   const totalSelected = Object.keys(brandEmailSelections).length
   // Cap state pra UI: quantos emails ainda cabem antes de bater no cap
@@ -2239,35 +2219,26 @@ function BrandPickerModal({
     <ModalShell
       icon={<Building2 size={16} className="text-[#5e51a8] shrink-0" />}
       title="Pick contacts"
-      subtitle="Browse by brand and choose which addresses enter the rotation. Your pace decides how many it sustains."
-      badges={(
-        <>
-          <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] tabular-nums shrink-0">
-            {totalInitials} contact{totalInitials === 1 ? "" : "s"} · {totalSelected} brand{totalSelected === 1 ? "" : "s"}
-          </span>
-          {maxSustainableEmails !== null && (
-            <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums shrink-0 inline-flex items-center gap-1 ${
-              atCap
-                ? "bg-amber-100 text-amber-700 border border-amber-200"
-                : "bg-emerald-50 text-emerald-700 border border-emerald-200"
-            }`}>
-              <Sparkles size={10} />
-              {atCap
-                ? `Cap reached (${maxSustainableEmails})`
-                : `${roomLeft} contact${roomLeft === 1 ? "" : "s"} left of ${maxSustainableEmails}`}
-            </span>
-          )}
-        </>
-      )}
+      badges={atCap ? (
+        <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-700 border border-amber-200 shrink-0">
+          Cap reached
+        </span>
+      ) : undefined}
       onClose={onClose}
       footer={(
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <span className="text-[11px] text-[#64748b] tabular-nums">
+            <strong className="text-[#2f2b54]">{totalInitials}</strong> contact{totalInitials === 1 ? "" : "s"} selected
+            {maxSustainableEmails !== null && !atCap && (
+              <span className="text-[#98a2b3]"> · room for {roomLeft} more</span>
+            )}
+          </span>
           <button
             type="button"
             onClick={onClose}
             className="h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
           >
-            Done · {totalInitials} contact{totalInitials === 1 ? "" : "s"}
+            Done
           </button>
         </div>
       )}
@@ -2400,11 +2371,13 @@ function BrandPickerModal({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {/* Lista de uma coluna: a leitura é vertical e uniforme.
+                    A grade de 3 colunas obrigava a varrer em zigue-zague
+                    cards de altura variável. */}
+                <div className="flex flex-col gap-2">
                   {displayedBrands.map((b) => {
                     const selectedEmails = brandEmailSelections[b._id] || null
-                    // Calcula se adicionar essa brand passaria do cap
-                    // (só relevante pra brands ainda NÃO selecionadas)
+                    // Adicionar essa brand passaria do cap? (só pras não selecionadas)
                     const brandEmailCount = Array.isArray(b.emailList)
                       ? b.emailList.filter((e: any) => {
                           const addr = typeof e === "string" ? e : e?.email
@@ -2415,17 +2388,13 @@ function BrandPickerModal({
                       && maxSustainableEmails !== null
                       && totalInitials + brandEmailCount > maxSustainableEmails
                     return (
-                      <BrandPickCard
+                      <BrandPickRow
                         key={b._id}
                         brand={b}
                         selectedEmails={selectedEmails}
                         onToggle={() => onToggleBrand(b._id, b)}
-                        onOpenEmailPicker={() => onOpenEmailPicker(b._id)}
-                        popoverOpen={emailPopoverBrandId === b._id}
-                        onClosePopover={onClosePopover}
                         onChangeEmails={(emails) => onChangeBrandEmails(b._id, emails)}
                         blockedByCap={blockedByCap}
-                        popularThreshold={popularThreshold}
                       />
                     )
                   })}
@@ -2600,317 +2569,129 @@ function FilterPopover({
 }
 
 // ============================================================
-// BrandPickCard — card visual rico pro multi-select de brands.
-// Quando selecionado, mostra X/Y emails e abre um popover pra escolher
-// quais emails da brand entram na campanha.
+// BrandPickRow — uma linha por brand, com os contatos escolhidos inline.
+//
+// Substituiu um card em grade que carregava 8 informações de uma vez (tags,
+// selo de popular, taxa de resposta, badge PRO, botão "Edit emails" abrindo
+// um popover flutuante). Pra decidir "quero falar com essa brand?" bastam
+// três: quem é, quantos contatos tem, e se está escolhida.
+//
+// A escolha de endereços específicos virou expansão inline — some o popover
+// posicionado por getBoundingClientRect e o botão que competia com o clique
+// da própria linha.
 // ============================================================
-function BrandPickCard({
-  brand: b, selectedEmails, onToggle, onOpenEmailPicker,
-  popoverOpen, onClosePopover, onChangeEmails,
-  blockedByCap, popularThreshold,
+function BrandPickRow({
+  brand: b, selectedEmails, onToggle, onChangeEmails, blockedByCap,
 }: {
   brand: Brand
   selectedEmails: string[] | null   // null = brand não selecionada
   onToggle: () => void
-  onOpenEmailPicker: () => void
-  popoverOpen: boolean
-  onClosePopover: () => void
   onChangeEmails: (emails: string[]) => void
-  blockedByCap?: boolean  // true = adicionar essa brand passaria do cap sustentável
-  popularThreshold?: number  // threshold do top 10% (vem do listBrands)
+  blockedByCap?: boolean
 }) {
+  const [expanded, setExpanded] = useState(false)
   const selected = selectedEmails !== null
   const allEmails = useMemo(() => {
     if (!Array.isArray(b.emailList)) return [] as BrandEmail[]
-    return b.emailList.map((e: any) => typeof e === "string" ? { email: e } : e)
+    return b.emailList.map((e: any) => (typeof e === "string" ? { email: e } : e))
   }, [b.emailList])
-  const totalEmails = allEmails.length
-  const selectedCount = selectedEmails?.length ?? 0
-  const hasProEmail = allEmails.some((e) => e.pro)
-  const tags = (b.tags || []).filter(Boolean).slice(0, 2)
+  const total = allEmails.length
+  const picked = selectedEmails?.length ?? 0
   const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
+  // Só faz sentido escolher endereços quando há mais de um.
+  const canExpand = selected && total > 1
 
-  // Stats: ajudam o user a decidir quais brands incluir na campanha.
-  // Reply rate só quando há ≥3 envios pra evitar ruído (1 reply em 1 envio = 100%).
-  const convs = b.stats?.conversationCount || 0
-  const replies = b.stats?.replyCount || 0
-  const replyRate = convs >= 3 ? Math.round((replies / convs) * 100) : null
-  const isPopular = !!(
-    popularThreshold !== undefined
-    && Number.isFinite(popularThreshold)
-    && (b.stats?.score || 0) >= popularThreshold
-  )
-
-  const cardRef = useRef<HTMLDivElement>(null)
+  function toggleEmail(addr: string) {
+    const cur = selectedEmails || []
+    const next = cur.includes(addr) ? cur.filter((x) => x !== addr) : [...cur, addr]
+    onChangeEmails(next)
+  }
 
   return (
-    <div ref={cardRef} className="relative">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-pressed={selected}
-        title={blockedByCap ? "Adding this brand would exceed the sustainable cap. Raise weekly cap, cooldown, or sending window to pick more." : undefined}
-        className={`w-full relative text-left flex items-start gap-3 p-3 rounded-2xl border-2 transition group ${
-          selected
-            ? "border-[#5e51a8] bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] shadow-sm"
-            : blockedByCap
-              ? "border-[#e6e8ec] bg-[#fafbfc] opacity-60 hover:border-amber-300"
-              : "border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-sm"
-        }`}
-      >
-        {selected && (
-          <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#5e51a8] text-white flex items-center justify-center shadow-sm">
-            <Check size={11} strokeWidth={3} />
-          </div>
-        )}
-
-        <div
-          className={`w-11 h-11 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-            imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
-          }`}
+    <div className={`rounded-xl border transition ${
+      selected ? "border-[#5e51a8] bg-[#faf7ff]" : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/30"
+    } ${blockedByCap && !selected ? "opacity-50" : ""}`}>
+      <div className="flex items-center gap-3 px-3 py-2.5">
+        {/* Linha inteira alterna a brand — alvo grande, sem competir com nada */}
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-pressed={selected}
+          title={blockedByCap && !selected
+            ? "Adding this brand would go past your sustainable cap"
+            : undefined}
+          className="flex-1 min-w-0 flex items-center gap-3 text-left"
         >
-          {imgUrl ? (
-            <img src={imgUrl} alt={b.name} className="w-full h-full object-cover" loading="lazy" />
-          ) : (
-            <span className="text-white text-sm font-bold">{initialOf(b.name)}</span>
-          )}
-        </div>
+          <span className={`w-5 h-5 rounded-md shrink-0 border-2 flex items-center justify-center transition ${
+            selected ? "bg-[#5e51a8] border-[#5e51a8] text-white" : "border-[#cbd5e1] bg-white"
+          }`}>
+            {selected && <Check size={12} strokeWidth={3} />}
+          </span>
 
-        <div className="flex-1 min-w-0 pr-4">
-          <div className="flex items-center gap-1.5">
-            <span className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</span>
-            {/* Flame inline ao lado do nome — indica que essa brand tá no top 10%
-               de engajamento. Sutil pra não roubar atenção dos controles. */}
-            {isPopular && (
-              <Flame size={11} className="text-pink-500 shrink-0" />
+          <span className={`w-8 h-8 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+            imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
+          }`}>
+            {imgUrl ? (
+              <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
+            ) : (
+              <span className="text-white text-[11px] font-bold">{initialOf(b.name)}</span>
             )}
-          </div>
+          </span>
 
-          {tags.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {tags.map((t) => (
-                <span
-                  key={t}
-                  className={`text-[9px] font-bold rounded-full px-1.5 py-0.5 uppercase tracking-wider ${
-                    selected ? "bg-white/70 text-[#5e51a8] border border-[#e9e3ff]" : "bg-[#f0f2f6] text-[#64748b]"
-                  }`}
-                >
-                  {t}
-                </span>
-              ))}
-            </div>
-          )}
+          <span className="text-sm font-semibold text-[#2f2b54] truncate">{b.name}</span>
+        </button>
 
-          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-              <Mail size={10} className="text-[#98a2b3] shrink-0" />
-              <span className={`tabular-nums font-semibold truncate ${
-                selected ? "text-[#5e51a8]" : "text-[#64748b]"
-              }`}>
-                {selected ? `${selectedCount}/${totalEmails}` : totalEmails} contact{totalEmails === 1 ? "" : "s"}
-                {selected && selectedCount < totalEmails && <span className="text-[#98a2b3] font-normal"> picked</span>}
-              </span>
-              {hasProEmail && (
-                <span className="text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white shrink-0">
-                  PRO
-                </span>
-              )}
-              {/* Reply rate inline — sinal mais útil pra decidir quais brands incluir
-                 numa campanha. Cor verde > 30%, amarelo 10-30%, cinza < 10%. */}
-              {replyRate !== null && (
-                <>
-                  <span className="text-[#cbd5e1]">·</span>
-                  <span className={`inline-flex items-center gap-0.5 font-bold ${
-                    replyRate >= 30
-                      ? "text-emerald-600"
-                      : replyRate >= 10
-                        ? "text-amber-600"
-                        : "text-[#64748b]"
-                  }`}>
-                    {replyRate}% reply
-                  </span>
-                </>
-              )}
-            </div>
-            {totalEmails > 0 && (
+        {/* Contagem — clicável só quando há endereços pra escolher */}
+        {canExpand ? (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="shrink-0 text-[11px] font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1 tabular-nums transition-colors"
+          >
+            {picked} of {total}
+            <ChevronDown size={12} className={`transition-transform ${expanded ? "rotate-180" : ""}`} />
+          </button>
+        ) : (
+          <span className="shrink-0 text-[11px] text-[#98a2b3] tabular-nums">
+            {total} contact{total === 1 ? "" : "s"}
+          </span>
+        )}
+      </div>
+
+      {/* Endereços — inline, sem popover */}
+      {expanded && canExpand && (
+        <div className="px-3 pb-2.5 pt-0.5 flex flex-col gap-1 border-t border-[#f0f2f6] mt-0.5">
+          {allEmails.map((e) => {
+            const on = (selectedEmails || []).includes(e.email)
+            return (
               <button
+                key={e.email}
                 type="button"
-                onClick={(e) => { e.stopPropagation(); onOpenEmailPicker() }}
-                className={`-mr-4 text-[10px] font-bold inline-flex items-center gap-0.5 transition shrink-0 whitespace-nowrap ${
-                  selected
-                    ? "text-[#5e51a8] hover:text-[#bf2d99]"
-                    : "text-[#64748b] hover:text-[#5e51a8]"
-                }`}
+                onClick={() => toggleEmail(e.email)}
+                className="flex items-center gap-2 py-1 text-left group"
               >
-                {selected ? "Edit emails" : "Pick emails"} ↓
+                <span className={`w-4 h-4 rounded shrink-0 border-2 flex items-center justify-center transition ${
+                  on ? "bg-[#5e51a8] border-[#5e51a8] text-white" : "border-[#cbd5e1] bg-white"
+                }`}>
+                  {on && <Check size={10} strokeWidth={3} />}
+                </span>
+                <span className={`text-[11px] truncate ${on ? "text-[#2f2b54]" : "text-[#98a2b3]"}`}>
+                  {e.email}
+                </span>
+                {e.pro && (
+                  <span className="text-[8px] font-bold rounded px-1 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white shrink-0">
+                    PRO
+                  </span>
+                )}
               </button>
-            )}
-          </div>
+            )
+          })}
         </div>
-      </button>
-
-      {/* Popover inline com seletor de emails — disponível mesmo quando a brand
-          não está selecionada; o usuário pode picar emails específicos pra
-          adicionar (cada email marcado adiciona a brand com aquele subset). */}
-      {popoverOpen && (
-        <BrandEmailPopover
-          anchorRef={cardRef}
-          brand={b}
-          allEmails={allEmails}
-          selectedEmails={selectedEmails || []}
-          onChange={onChangeEmails}
-          onClose={onClosePopover}
-        />
       )}
     </div>
   )
 }
 
-// ============================================================
-// BrandEmailPopover — flutua abaixo do card via Portal + getBoundingClientRect.
-// Lista os emails da brand com checkbox + PRO badge. Mudanças aplicadas inline.
-// ============================================================
-function BrandEmailPopover({
-  anchorRef, brand: b, allEmails, selectedEmails, onChange, onClose,
-}: {
-  anchorRef: React.RefObject<HTMLDivElement | null>
-  brand: Brand
-  allEmails: BrandEmail[]
-  selectedEmails: string[]
-  onChange: (emails: string[]) => void
-  onClose: () => void
-}) {
-  const popRef = useRef<HTMLDivElement>(null)
-  const [rect, setRect] = useState<{ top: number; left: number; width: number } | null>(null)
-
-  useEffect(() => {
-    function update() {
-      const el = anchorRef.current
-      if (!el) return
-      const r = el.getBoundingClientRect()
-      setRect({ top: r.bottom + 6, left: r.left, width: Math.max(r.width, 280) })
-    }
-    update()
-    window.addEventListener("scroll", update, true)
-    window.addEventListener("resize", update)
-    return () => {
-      window.removeEventListener("scroll", update, true)
-      window.removeEventListener("resize", update)
-    }
-  }, [anchorRef])
-
-  // Click fora fecha
-  useEffect(() => {
-    function onDoc(e: MouseEvent) {
-      if (popRef.current?.contains(e.target as Node)) return
-      if (anchorRef.current?.contains(e.target as Node)) return
-      onClose()
-    }
-    document.addEventListener("mousedown", onDoc)
-    return () => document.removeEventListener("mousedown", onDoc)
-  }, [onClose, anchorRef])
-
-  function toggleEmail(email: string) {
-    const has = selectedEmails.includes(email)
-    if (has) onChange(selectedEmails.filter((x) => x !== email))
-    else onChange([...selectedEmails, email])
-  }
-  function selectAllEmails() {
-    onChange(allEmails.map((e) => e.email))
-  }
-  function clearAllEmails() {
-    onChange([])
-  }
-
-  if (!rect) return null
-
-  return (
-    <Portal>
-      <div
-        ref={popRef}
-        className="fixed z-[1100] rounded-2xl border-2 border-[#5e51a8] bg-white shadow-2xl overflow-hidden"
-        style={{ top: rect.top, left: rect.left, width: rect.width, maxHeight: 360 }}
-      >
-        {/* Header */}
-        <div className="px-3 py-2.5 border-b border-[#e6e8ec] flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-xs font-bold text-[#2f2b54] truncate">Pick emails for {b.name}</div>
-            <div className="text-[10px] text-[#98a2b3]">
-              {selectedEmails.length} of {allEmails.length} selected
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-7 h-7 rounded-full hover:bg-[#f0f2f6] text-[#64748b] flex items-center justify-center shrink-0"
-            aria-label="Close"
-          >
-            <X size={12} />
-          </button>
-        </div>
-
-        {/* Bulk actions */}
-        <div className="px-3 py-1.5 border-b border-[#f0f2f6] flex items-center gap-2">
-          <button
-            type="button"
-            onClick={selectAllEmails}
-            className="text-[10px] font-bold text-[#5e51a8] hover:underline"
-          >
-            Select all
-          </button>
-          <span className="text-[#cbd5e1]">·</span>
-          <button
-            type="button"
-            onClick={clearAllEmails}
-            className="text-[10px] font-bold text-[#98a2b3] hover:text-[#bf2d99]"
-          >
-            Clear all
-          </button>
-        </div>
-
-        {/* Email list */}
-        <ul className="overflow-y-auto" style={{ maxHeight: 260 }}>
-          {allEmails.length === 0 ? (
-            <li className="px-3 py-4 text-center text-xs text-[#98a2b3]">
-              This brand has no email contacts yet.
-            </li>
-          ) : (
-            allEmails.map((e) => {
-              const checked = selectedEmails.includes(e.email)
-              return (
-                <li key={e.email}>
-                  <button
-                    type="button"
-                    onClick={() => toggleEmail(e.email)}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-left text-sm transition hover:bg-[#f8f9fb] ${
-                      checked ? "bg-[#f7f3ff]" : ""
-                    }`}
-                  >
-                    <div className={`w-4 h-4 rounded-md border-2 flex items-center justify-center shrink-0 ${
-                      checked ? "border-[#5e51a8] bg-[#5e51a8] text-white" : "border-[#cbd5e1]"
-                    }`}>
-                      {checked && <Check size={10} strokeWidth={3} />}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs font-semibold text-[#2f2b54] truncate">
-                        {e.firstname ? `${e.firstname} · ` : ""}{maskEmail(e.email)}
-                      </div>
-                    </div>
-                    {e.pro && (
-                      <span className="text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white shrink-0">
-                        PRO
-                      </span>
-                    )}
-                  </button>
-                </li>
-              )
-            })
-          )}
-        </ul>
-      </div>
-    </Portal>
-  )
-}
 
 // ============================================================
 // LoopSequenceBlock — toggle pra ativar re-attempt infinito quando a brand
