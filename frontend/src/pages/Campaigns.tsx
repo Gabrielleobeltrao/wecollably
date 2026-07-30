@@ -908,7 +908,9 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
   )
 
   return (
-    <section className="flex flex-col gap-3">
+    // mt-4 extra: os blocos acima (stats, resumo) são linhas compactas; aqui
+    // começa o conteúdo principal e ele precisa de respiro pra se separar.
+    <section className="mt-4 flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-1.5">
           <Mail size={14} className="text-[#5e51a8]" />
