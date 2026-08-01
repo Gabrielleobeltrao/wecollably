@@ -444,36 +444,33 @@ export default function Home() {
             filhas diretas do flex gap-6 da página, a nota ganhava 24px de
             cada lado e virava um vão. ===== */}
       {user && (
-        <div className="flex flex-col gap-1.5">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <StatTile
-              icon={<Mail size={14} />}
-              label="Contacts this month"
-              value={emailLimit ? `${emailUsed} / ${emailLimit}` : String(emailUsed)}
-              pct={emailLimit ? emailPct : null}
-              warn={emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
-            />
-            <StatTile
-              icon={<Sparkles size={14} />}
-              label="AI credits left"
-              value={aiCreditsLimit ? `${aiCreditsRemaining} / ${aiCreditsLimit}` : String(aiCreditsRemaining)}
-              /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
-              pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
-              warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
-            />
-            <StatTile
-              icon={<Repeat size={14} />}
-              label="Follow-ups this month"
-              value={fuLimit !== null ? `${fuUsed} / ${fuLimit}` : String(fuUsed)}
-              pct={fuLimit !== null ? fuPct : null}
-              hint={fuLimit === null ? "No separate cap" : `${fuRemaining} remaining`}
-            />
-          </div>
-          <p className="text-[11px] text-[#98a2b3] text-right">
-            Renews {user.plan !== "free"
-              ? <span className="font-bold text-[#6f6aa1]">{resetLabel}</span>
-              : <span className="font-bold text-[#6f6aa1]">the 1st of each month</span>}
-          </p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <StatTile
+            icon={<Mail size={14} />}
+            label="Contacts this month"
+            value={emailLimit ? `${emailUsed} / ${emailLimit}` : String(emailUsed)}
+            pct={emailLimit ? emailPct : null}
+            warn={emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
+            /* A data de renovação mora AQUI, no tile da quota que ela
+               governa. Solta abaixo da grade, era uma linha de 11px num
+               vão de 60px (filha direta do flex gap-6 da página). */
+            hint={`Renews ${user.plan !== "free" ? resetLabel : "the 1st"}`}
+          />
+          <StatTile
+            icon={<Sparkles size={14} />}
+            label="AI credits left"
+            value={aiCreditsLimit ? `${aiCreditsRemaining} / ${aiCreditsLimit}` : String(aiCreditsRemaining)}
+            /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
+            pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
+            warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
+          />
+          <StatTile
+            icon={<Repeat size={14} />}
+            label="Follow-ups this month"
+            value={fuLimit !== null ? `${fuUsed} / ${fuLimit}` : String(fuUsed)}
+            pct={fuLimit !== null ? fuPct : null}
+            hint={fuLimit === null ? "No separate cap" : `${fuRemaining} remaining`}
+          />
         </div>
       )}
 
