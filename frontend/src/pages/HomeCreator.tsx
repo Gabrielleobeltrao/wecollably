@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { Mail, Repeat, Send, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign } from "lucide-react"
+import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { authClient } from "../lib/authClient"
 import { fetchCurrentUser, listConversations, toPublicUrl, hasFollowups, type ConversationListItem, type PlanName } from "../lib/api"
-import AchievementBadges from "../components/AchievementBadges"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import SuggestBrandModal from "../components/SuggestBrandModal"
@@ -552,55 +551,8 @@ export default function Home() {
         </section>
       </div>
 
-      {/* ===== Platform email card — reforça que ESSE é o email que o creator
-            usa pra mandar e onde brand replies chegam ===== */}
-      {user && <PlatformEmailCard username={user.username} />}
-
-      {/* ===== Stats strip (4 KPIs compactos) ===== */}
-      {user && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <StatTile
-            icon={<Mail size={14} />}
-            label="Contacts this month"
-            value={emailLimit ? `${emailUsed} / ${emailLimit}` : String(emailUsed)}
-            pct={emailLimit ? emailPct : null}
-            warn={emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
-          />
-          <StatTile
-            icon={<Sparkles size={14} />}
-            label="AI credits left"
-            value={aiCreditsLimit ? `${aiCreditsRemaining} / ${aiCreditsLimit}` : String(aiCreditsRemaining)}
-            /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
-            pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
-            warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
-          />
-          <StatTile
-            icon={<Repeat size={14} />}
-            label="Follow-ups this month"
-            value={fuLimit !== null ? `${fuUsed} / ${fuLimit}` : String(fuUsed)}
-            pct={fuLimit !== null ? fuPct : null}
-            hint={fuLimit === null ? "No separate cap" : `${fuRemaining} remaining`}
-          />
-          <StatTile
-            icon={<Send size={14} />}
-            label="Total contacts"
-            value={String(user.totalEmailsSent)}
-            hint="lifetime"
-          />
-        </div>
-      )}
-
-      {/* Nota explicativa sobre o ciclo de reset (varia por plano) */}
-      {user && (
-        <p className="text-[11px] text-[#98a2b3] -mt-3">
-          {user.plan !== "free"
-            ? <>Your monthly contacts &amp; AI credits renew on <span className="font-bold text-[#6f6aa1]">{resetLabel}</span> — anchored to your billing date so you always get exactly one cycle per payment.</>
-            : <>Your monthly contacts &amp; AI credits renew on the <span className="font-bold text-[#6f6aa1]">1st of each month</span>. Paid plans get a renewal aligned to their billing date.</>
-          }
-        </p>
-      )}
-
-      {/* ===== Suggest brand banner (compacto) ===== */}
+      {/* ===== Suggest brand — fica junto do bloco de brands, que é o
+            contexto em que a pessoa sente falta de uma marca ===== */}
       <button
         onClick={() => setSuggestOpen(true)}
         className="group flex items-center justify-between gap-4 rounded-2xl border border-[#e6e8ec] bg-white px-5 py-3 hover:border-[#2f2b54]/40 transition"
@@ -617,19 +569,52 @@ export default function Home() {
         </span>
       </button>
 
-      {/* ===== Achievements (mantém) ===== */}
-      {user && (
-        <AchievementBadges
-          plan={user.plan}
-          stats={{
-            totalEmailsSent: user.totalEmailsSent,
-            monthEmailsSent: user.monthEmailsSent,
-            emailsPerMonthLimit: user.emailsPerMonthLimit,
-            totalFollowupEmailsSent: user.totalFollowupEmailsSent,
-            monthFollowupsSent: user.monthFollowupsSent,
-          }}
-        />
-      )}
+      {/* ===== Sua conta =====
+            Separado do conteúdo acima por um respiro maior: ali em cima é o
+            que exige ação hoje (respostas, marcas), aqui é estado da conta.
+            Antes os dois níveis vinham intercalados. ===== */}
+      <div className="pt-2 flex flex-col gap-3">
+        {user && <PlatformEmailCard username={user.username} />}
+
+        {/* 3 KPIs — os que mudam decisão. "Total contacts (lifetime)" saiu:
+            número que só cresce e não muda o que você faz hoje. */}
+        {user && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <StatTile
+              icon={<Mail size={14} />}
+              label="Contacts this month"
+              value={emailLimit ? `${emailUsed} / ${emailLimit}` : String(emailUsed)}
+              pct={emailLimit ? emailPct : null}
+              warn={emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
+            />
+            <StatTile
+              icon={<Sparkles size={14} />}
+              label="AI credits left"
+              value={aiCreditsLimit ? `${aiCreditsRemaining} / ${aiCreditsLimit}` : String(aiCreditsRemaining)}
+              /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
+              pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
+              warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
+            />
+            <StatTile
+              icon={<Repeat size={14} />}
+              label="Follow-ups this month"
+              value={fuLimit !== null ? `${fuUsed} / ${fuLimit}` : String(fuUsed)}
+              pct={fuLimit !== null ? fuPct : null}
+              hint={fuLimit === null ? "No separate cap" : `${fuRemaining} remaining`}
+            />
+          </div>
+        )}
+
+        {/* Renovação em uma linha. O parágrafo anterior explicava a mecânica
+            de anchoring da cobrança — detalhe de billing, não de home. */}
+        {user && (
+          <p className="text-[11px] text-[#98a2b3]">
+            Renews {user.plan !== "free"
+              ? <span className="font-bold text-[#6f6aa1]">{resetLabel}</span>
+              : <span className="font-bold text-[#6f6aa1]">the 1st of each month</span>}
+          </p>
+        )}
+      </div>
 
       <UpgradePlan
         open={showUpgrade}
