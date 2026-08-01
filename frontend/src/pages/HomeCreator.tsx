@@ -438,6 +438,43 @@ export default function Home() {
         )}
       </div>
 
+      {/* ===== Quotas — logo abaixo da saudação: é o "como estou hoje"
+            que enquadra tudo que vem depois ===== */}
+      {user && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <StatTile
+            icon={<Mail size={14} />}
+            label="Contacts this month"
+            value={emailLimit ? `${emailUsed} / ${emailLimit}` : String(emailUsed)}
+            pct={emailLimit ? emailPct : null}
+            warn={emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
+          />
+          <StatTile
+            icon={<Sparkles size={14} />}
+            label="AI credits left"
+            value={aiCreditsLimit ? `${aiCreditsRemaining} / ${aiCreditsLimit}` : String(aiCreditsRemaining)}
+            /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
+            pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
+            warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
+          />
+          <StatTile
+            icon={<Repeat size={14} />}
+            label="Follow-ups this month"
+            value={fuLimit !== null ? `${fuUsed} / ${fuLimit}` : String(fuUsed)}
+            pct={fuLimit !== null ? fuPct : null}
+            hint={fuLimit === null ? "No separate cap" : `${fuRemaining} remaining`}
+          />
+        </div>
+      )}
+
+      {user && (
+        <p className="text-[11px] text-[#98a2b3] -mt-1.5">
+          Renews {user.plan !== "free"
+            ? <span className="font-bold text-[#6f6aa1]">{resetLabel}</span>
+            : <span className="font-bold text-[#6f6aa1]">the 1st of each month</span>}
+        </p>
+      )}
+
       {/* ===== Recently received (2/3) + Featured Brand (1/3) ===== */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Recently received — altura travada na do BrandPreview (420px) +
@@ -569,52 +606,8 @@ export default function Home() {
         </span>
       </button>
 
-      {/* ===== Sua conta =====
-            Separado do conteúdo acima por um respiro maior: ali em cima é o
-            que exige ação hoje (respostas, marcas), aqui é estado da conta.
-            Antes os dois níveis vinham intercalados. ===== */}
-      <div className="pt-2 flex flex-col gap-3">
-        {user && <PlatformEmailCard username={user.username} />}
-
-        {/* 3 KPIs — os que mudam decisão. "Total contacts (lifetime)" saiu:
-            número que só cresce e não muda o que você faz hoje. */}
-        {user && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <StatTile
-              icon={<Mail size={14} />}
-              label="Contacts this month"
-              value={emailLimit ? `${emailUsed} / ${emailLimit}` : String(emailUsed)}
-              pct={emailLimit ? emailPct : null}
-              warn={emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
-            />
-            <StatTile
-              icon={<Sparkles size={14} />}
-              label="AI credits left"
-              value={aiCreditsLimit ? `${aiCreditsRemaining} / ${aiCreditsLimit}` : String(aiCreditsRemaining)}
-              /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
-              pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
-              warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
-            />
-            <StatTile
-              icon={<Repeat size={14} />}
-              label="Follow-ups this month"
-              value={fuLimit !== null ? `${fuUsed} / ${fuLimit}` : String(fuUsed)}
-              pct={fuLimit !== null ? fuPct : null}
-              hint={fuLimit === null ? "No separate cap" : `${fuRemaining} remaining`}
-            />
-          </div>
-        )}
-
-        {/* Renovação em uma linha. O parágrafo anterior explicava a mecânica
-            de anchoring da cobrança — detalhe de billing, não de home. */}
-        {user && (
-          <p className="text-[11px] text-[#98a2b3]">
-            Renews {user.plan !== "free"
-              ? <span className="font-bold text-[#6f6aa1]">{resetLabel}</span>
-              : <span className="font-bold text-[#6f6aa1]">the 1st of each month</span>}
-          </p>
-        )}
-      </div>
+      {/* ===== Endereço da plataforma — referência, não ação: fica no fim ===== */}
+      {user && <PlatformEmailCard username={user.username} />}
 
       <UpgradePlan
         open={showUpgrade}
