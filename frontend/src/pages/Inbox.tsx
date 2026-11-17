@@ -7,6 +7,7 @@ import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import {
   listConversations,
   getConversation,
+  getInboxSummary,
   markConversationRead,
   archiveConversation,
   replyToConversation,
@@ -25,6 +26,7 @@ import {
   type ConversationDetail,
   type ThreadMessage,
   type ManualCooldownStatus,
+  type InboxSummary,
 } from "../lib/api"
 import CountdownPill from "../components/CountdownPill"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
@@ -445,9 +447,13 @@ export default function Inbox() {
   const [tab, setTab] = useState<Tab>("open")
   const [items, setItems] = useState<ConversationListItem[]>([])
   const [loadingList, setLoadingList] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [hasMore, setHasMore] = useState(false)
+  const [nextCursor, setNextCursor] = useState<{ before: string; beforeId: string } | null>(null)
+  const [summary, setSummary] = useState<InboxSummary | null>(null)
   const [listErr, setListErr] = useState<string | null>(null)
   const [query, setQuery] = useState("")
-  const [filter, setFilter] = useState<FilterKey>("awaiting_you")
+  const [filter, setFilter] = useState<FilterKey>("all")
   const [dateRange, setDateRange] = useState<DateRange>("all")
   const [sortBy, setSortBy] = useState<SortBy>(() => {
     try { return (localStorage.getItem(LS_SORT_BY) as SortBy) || "newest" } catch { return "newest" }
@@ -519,6 +525,9 @@ export default function Inbox() {
   const [sending, setSending] = useState(false)
   const [sendErr, setSendErr] = useState<string | null>(null)
   const threadEndRef = useRef<HTMLDivElement | null>(null)
+  const listScrollRef = useRef<HTMLDivElement | null>(null)
+  const listEndRef = useRef<HTMLDivElement | null>(null)
+  const loadMoreLock = useRef(false)
 
   function pickFiles() { fileInputRef.current?.click() }
   function removeAttachment(idx: number) {
@@ -615,9 +624,42 @@ export default function Inbox() {
     return campaignTargets.has(makeTargetKey(it.brandId, it.brandEmail))
   }
 
+  async function loadMoreConversations() {
+    if (loadMoreLock.current || !hasMore || !nextCursor) return
+    loadMoreLock.current = true
+    setLoadingMore(true)
+    try {
+      const data = await listConversations({
+        status: tab === "archived" ? "archived" : undefined,
+        trash: tab === "trash",
+        limit: 100,
+        includeTotalUnread: false,
+        before: nextCursor.before,
+        beforeId: nextCursor.beforeId,
+      })
+      const nextItems = tab === "open" ? data.items.filter(c => c.status !== "archived") : data.items
+      setItems(prev => {
+        const seen = new Set(prev.map(item => item.id))
+        return [...prev, ...nextItems.filter(item => !seen.has(item.id))]
+      })
+      setHasMore(data.hasMore)
+      setNextCursor(data.nextCursor)
+    } catch (e: any) {
+      setListErr(e?.message || "Failed to load more conversations")
+    } finally {
+      loadMoreLock.current = false
+      setLoadingMore(false)
+    }
+  }
+
   // Fetch list
   useEffect(() => {
     let alive = true
+    loadMoreLock.current = false
+    setItems([])
+    setHasMore(false)
+    setNextCursor(null)
+    setSummary(null)
     ;(async () => {
       setLoadingList(true)
       setListErr(null)
@@ -626,12 +668,15 @@ export default function Inbox() {
           status: tab === "archived" ? "archived" : undefined,
           trash:  tab === "trash",
           limit: 100,
+          includeTotalUnread: false,
         })
         if (!alive) return
         const filtered = tab === "open"
           ? data.items.filter(c => c.status !== "archived")
           : data.items
         setItems(filtered)
+        setHasMore(data.hasMore)
+        setNextCursor(data.nextCursor)
       } catch (e: any) {
         if (alive) setListErr(e?.message || "Failed to load")
       } finally {
@@ -640,6 +685,41 @@ export default function Inbox() {
     })()
     return () => { alive = false }
   }, [tab, refreshKey])
+
+  // Resumo persistido no backend, independente dos 100 itens da lista.
+  // A leitura do cache é rápida; se estiver vencido, o backend atualiza em background.
+  useEffect(() => {
+    let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const scope = tab === "open" ? "active" : tab
+    async function loadSummary() {
+      try {
+        const result = await getInboxSummary(scope)
+        if (!alive) return
+        if (result.summary) setSummary(result.summary)
+        timer = setTimeout(loadSummary, result.stale ? 1_500 : 15_000)
+      } catch {
+        if (alive) timer = setTimeout(loadSummary, 15_000)
+      }
+    }
+    void loadSummary()
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [tab, refreshKey])
+
+  // Carrega o próximo lote quando o marcador no fim da lista entra na área visível.
+  useEffect(() => {
+    const root = listScrollRef.current
+    const target = listEndRef.current
+    if (!root || !target || !hasMore || loadingList || loadingMore) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) void loadMoreConversations()
+    }, { root, rootMargin: "500px" })
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [hasMore, loadingList, loadingMore, tab, refreshKey, items])
 
   // Quando activeId muda, sincroniza com a URL (?conv=...) pra refresh manter o estado
   useEffect(() => {
@@ -745,17 +825,18 @@ export default function Inbox() {
       return true
     })
 
-    // Sort
-    if (sortBy === "newest") {
+    // All is the complete inbox timeline, always ordered by last activity.
+    const activeSort = filter === "all" ? "newest" : sortBy
+    if (activeSort === "newest") {
       list.sort((a, b) => +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt))
-    } else if (sortBy === "oldest") {
+    } else if (activeSort === "oldest") {
       list.sort((a, b) => +new Date(a.lastMessageAt) - +new Date(b.lastMessageAt))
-    } else if (sortBy === "unread") {
+    } else if (activeSort === "unread") {
       list.sort((a, b) => {
         if ((b.unreadCount || 0) !== (a.unreadCount || 0)) return (b.unreadCount || 0) - (a.unreadCount || 0)
         return +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt)
       })
-    } else if (sortBy === "most_replies") {
+    } else if (activeSort === "most_replies") {
       list.sort((a, b) => (b.followupIndex || 0) - (a.followupIndex || 0))
     }
     return list
@@ -767,24 +848,15 @@ export default function Inbox() {
     return buckets
   }, [filtered])
 
-  const filterCounts = useMemo(() => ({
-    all:            items.length,
-    awaiting_you:   items.filter(i => i.lastDirection === "inbound").length,
-    awaiting_brand: items.filter(i => i.lastDirection === "outbound").length,
-    followup:       items.filter(i => (i.followupIndex || 0) > 0).length,
-    campaign:       items.filter((i) => isFromCampaign(i)).length,
-  }), [items, campaignConvIds, campaignTargets])
-
-  const totalUnread = useMemo(
-    () => items.reduce((acc, it) => acc + (it.unreadCount || 0), 0),
-    [items],
-  )
-
-  // Convs com atividade nos últimos 7 dias — pro header "Z this week"
-  const weekCount = useMemo(() => {
-    const cutoff = Date.now() - 7 * 86_400_000
-    return items.filter((it) => +new Date(it.lastMessageAt) >= cutoff).length
-  }, [items])
+  const filterCounts = {
+    all: summary?.total ?? 0,
+    awaiting_you: summary?.received ?? 0,
+    awaiting_brand: summary?.sent ?? 0,
+    followup: summary?.followups ?? 0,
+    campaign: summary?.campaign ?? 0,
+  }
+  const totalUnread = summary?.unread ?? 0
+  const weekCount = summary?.thisWeek ?? 0
 
   // ===== Refresh manual (puxa nova lista do backend) =====
   const [refreshing, setRefreshing] = useState(false)
@@ -813,8 +885,13 @@ export default function Inbox() {
         status: tab === "archived" ? "archived" : undefined,
         trash:  tab === "trash",
         limit: 100,
+        includeTotalUnread: false,
       })
-      setItems(data.items)
+      setItems(tab === "open" ? data.items.filter(c => c.status !== "archived") : data.items)
+      setHasMore(data.hasMore)
+      setNextCursor(data.nextCursor)
+      const summaryResult = await getInboxSummary(tab === "open" ? "active" : tab, true)
+      if (summaryResult.summary) setSummary(summaryResult.summary)
     } catch { /* silencioso — UI já mostra erro no fetch principal */ }
     finally { setRefreshing(false) }
   }
@@ -1004,7 +1081,7 @@ export default function Inbox() {
             <div className="flex items-center gap-2">
               <InboxIcon size={18} className="text-[#5e51a8]" />
               <span className="text-sm font-bold text-[#2f2b54]">Inbox</span>
-              {totalUnread > 0 && (
+              {summary && totalUnread > 0 && (
                 <span className="text-[10px] font-bold gradient-brand text-white rounded-full px-1.5 py-0.5 tabular-nums">
                   {totalUnread}
                 </span>
@@ -1020,13 +1097,13 @@ export default function Inbox() {
               </button>
             </div>
             <p className="hidden sm:block text-[10px] text-[#64748b] mt-0.5">
-              <span className={totalUnread > 0 ? "font-bold text-[#bf2d99]" : ""}>
-                {totalUnread} unread
+              <span className={summary && totalUnread > 0 ? "font-bold text-[#bf2d99]" : ""}>
+                {summary ? totalUnread : "—"} unread
               </span>
               <span className="text-[#cbd5e1]"> · </span>
-              <span><strong className="text-[#2f2b54]">{items.length}</strong> total</span>
+              <span><strong className="text-[#2f2b54]">{summary?.total ?? "—"}</strong> total</span>
               <span className="text-[#cbd5e1]"> · </span>
-              <span><strong className="text-[#2f2b54]">{weekCount}</strong> this week</span>
+              <span><strong className="text-[#2f2b54]">{summary ? weekCount : "—"}</strong> this week</span>
             </p>
           </div>
 
@@ -1088,9 +1165,9 @@ export default function Inbox() {
               <option value="90d">Last 90d</option>
             </select>
             <select
-              value={sortBy}
+              value={filter === "all" ? "newest" : sortBy}
               onChange={(e) => setSortBy(e.target.value as SortBy)}
-              disabled={tab !== "open"}
+              disabled={tab !== "open" || filter === "all"}
               className="h-8 pl-2.5 pr-7 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] text-[10px] font-bold text-[#64748b] focus:outline-none cursor-pointer appearance-none bg-no-repeat"
               style={{ backgroundImage: "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='3'><path d='m6 9 6 6 6-6'/></svg>\")", backgroundPosition: "right 8px center" }}
             >
@@ -1164,6 +1241,7 @@ export default function Inbox() {
           {tab === "open" && (
             <>
               {([
+                { k: "all",            label: "All" },
                 { k: "awaiting_you",   label: "Received" },
                 { k: "awaiting_brand", label: "Sent" },
                 { k: "followup",       label: "Follow-up" },
@@ -1180,7 +1258,7 @@ export default function Inbox() {
                 >
                   {label}
                   <span className={`text-[10px] tabular-nums ${filter === k ? "text-white/70" : "text-[#98a2b3]"}`}>
-                    {filterCounts[k]}
+                    {summary ? filterCounts[k] : "—"}
                   </span>
                 </button>
               ))}
@@ -1235,7 +1313,7 @@ export default function Inbox() {
             <div className="w-full flex items-center gap-2 text-[11px] text-[#64748b]">
               <Archive size={12} className="text-[#98a2b3] shrink-0" />
               <span>
-                <strong className="text-[#2f2b54] tabular-nums">{items.length}</strong> archived
+                <strong className="text-[#2f2b54] tabular-nums">{summary?.total ?? "—"}</strong> archived
                 <span className="text-[#cbd5e1]"> · </span>
                 These don't count toward your active inbox. Open one to <strong className="text-[#5e51a8]">Unarchive</strong>.
               </span>
@@ -1247,7 +1325,7 @@ export default function Inbox() {
               <div className="inline-flex items-center gap-2 min-w-0">
                 <Trash2 size={12} className="text-[#98a2b3] shrink-0" />
                 <span className="truncate">
-                  <strong className="text-[#2f2b54] tabular-nums">{items.length}</strong> in trash
+                  <strong className="text-[#2f2b54] tabular-nums">{summary?.total ?? "—"}</strong> in trash
                   <span className="text-[#cbd5e1]"> · </span>
                   Auto-deleted after <strong className="text-[#2f2b54]">15 days</strong>. Open one to restore or delete now.
                 </span>
@@ -1272,7 +1350,7 @@ export default function Inbox() {
       {!activeId ? (
       /* ========== LIST VIEW (full-width) ========== */
       <section className="flex flex-col flex-1 overflow-hidden">
-        <div className="flex-1 overflow-y-auto px-2 sm:px-4 lg:px-10">
+        <div ref={listScrollRef} className="flex-1 overflow-y-auto px-2 sm:px-4 lg:px-10">
           {loadingList && <p className="text-sm text-[#64748b] p-4">Loading…</p>}
           {listErr && <p className="text-sm text-red-600 p-4">{listErr}</p>}
           {!loadingList && !listErr && filtered.length === 0 && (
@@ -1287,7 +1365,11 @@ export default function Inbox() {
             </div>
           )}
 
-          {tab === "open" ? (
+          {tab === "open" && filter === "all" ? (
+            filtered.map(it => density === "compact"
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} />)
+          ) : tab === "open" ? (
             // Agrupado em buckets (ordem importa — replied primeiro pra puxar atenção)
             (["replied", "opened", "awaiting", "followup", "cold"] as Bucket[]).map(b => {
               const list = grouped[b]
@@ -1337,6 +1419,11 @@ export default function Inbox() {
             filtered.map(it => density === "compact"
               ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} />
               : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} />)
+          )}
+          {hasMore && (
+            <div ref={listEndRef} className="flex justify-center p-4 text-xs text-[#64748b]">
+              {loadingMore ? "Loading more conversations…" : "Scroll to load more"}
+            </div>
           )}
         </div>
       </section>
