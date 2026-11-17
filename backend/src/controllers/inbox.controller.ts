@@ -5,6 +5,7 @@ import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
 import { getMailer } from "../services/mailer/index.js"
 import { User } from "../models/user.js"
+import { getCachedInboxSummary, invalidateInboxSummary, type InboxSummaryScope } from "../services/inboxSummary.js"
 import { checkCooldown } from "../services/manualCooldown.js"
 import { injectOpenPixel, newTrackingId } from "./../services/outreach.js"
 import { uploadAttachment, openDownloadStream, getAttachmentInfo } from "../services/attachmentStorage.js"
@@ -30,7 +31,7 @@ function stripTrackingPixel(html: string): string {
 
 /**
  * GET /inbox/conversations
- * Query: ?status=open|replied|archived|closed&limit=50&before=<ISO-date>
+ * Query: ?status=open|replied|archived|closed&limit=50&before=<ISO-date>&beforeId=<id>
  */
 export async function listConversationsHandler(req: Request, res: Response) {
   const userId = getUserId(req)
@@ -40,6 +41,10 @@ export async function listConversationsHandler(req: Request, res: Response) {
   const trash  = String(req.query.trash || "") === "true"
   const limit  = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200)
   const before = typeof req.query.before === "string" ? new Date(req.query.before) : null
+  const beforeId = typeof req.query.beforeId === "string" && mongoose.isValidObjectId(req.query.beforeId)
+    ? new mongoose.Types.ObjectId(req.query.beforeId)
+    : null
+  const includeTotalUnread = String(req.query.includeTotalUnread || "true") !== "false"
 
   const q: any = { userId }
   // Trash: só convs com deletedAt setado. Caso contrário, exclui as trash.
@@ -49,12 +54,21 @@ export async function listConversationsHandler(req: Request, res: Response) {
     q.deletedAt = null
     if (status) q.status = status
   }
-  if (before && !isNaN(before.getTime())) q.lastMessageAt = { $lt: before }
+  if (before && !isNaN(before.getTime())) {
+    q.$or = beforeId
+      ? [
+          { lastMessageAt: { $lt: before } },
+          { lastMessageAt: before, _id: { $lt: beforeId } },
+        ]
+      : [{ lastMessageAt: { $lt: before } }]
+  }
 
   const convs = await Conversation.find(q)
-    .sort({ lastMessageAt: -1 })
-    .limit(limit)
+    .sort({ lastMessageAt: -1, _id: -1 })
+    .limit(limit + 1)
     .lean()
+  const hasMore = convs.length > limit
+  if (hasMore) convs.pop()
 
   // Fetch brands em batch — pula convs sem brandId (inbound de sender desconhecido)
   const brandIds = Array.from(new Set(convs.map(c => c.brandId ? String(c.brandId) : null).filter(Boolean)))
@@ -111,15 +125,29 @@ export async function listConversationsHandler(req: Request, res: Response) {
     }
   })
 
-  const totalUnread = await Conversation.aggregate([
-    { $match: { userId: new mongoose.Types.ObjectId(userId), status: { $ne: "archived" } } },
-    { $group: { _id: null, sum: { $sum: "$unreadCount" } } },
-  ])
+  const unreadTotal = includeTotalUnread
+    ? await Conversation.aggregate([
+        { $match: { userId: new mongoose.Types.ObjectId(userId), status: { $ne: "archived" } } },
+        { $group: { _id: null, sum: { $sum: "$unreadCount" } } },
+      ])
+    : []
 
   return res.json({
     items,
-    totalUnread: totalUnread[0]?.sum || 0,
+    hasMore,
+    nextCursor: hasMore && convs.length > 0
+      ? { before: convs[convs.length - 1].lastMessageAt, beforeId: String(convs[convs.length - 1]._id) }
+      : null,
+    totalUnread: unreadTotal[0]?.sum || 0,
   })
+}
+
+export async function getInboxSummaryHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  const scope = req.query.scope === "archived" || req.query.scope === "trash" ? req.query.scope : "active"
+  const result = await getCachedInboxSummary(userId, scope as InboxSummaryScope, String(req.query.refresh || "") === "true")
+  return res.json(result)
 }
 
 /**
@@ -216,6 +244,7 @@ export async function markReadHandler(req: Request, res: Response) {
     { $set: { unreadCount: 0 } },
   )
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_found" })
+  await invalidateInboxSummary(userId)
   return res.json({ ok: true })
 }
 
@@ -239,6 +268,7 @@ export async function archiveConversationHandler(req: Request, res: Response) {
     { $set: { status: next } },
   )
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_found" })
+  await invalidateInboxSummary(userId)
   return res.json({ ok: true, status: next })
 }
 
@@ -259,6 +289,7 @@ export async function trashConversationHandler(req: Request, res: Response) {
     { $set: { deletedAt: new Date(), nextFollowupAt: null } },
   )
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_found_or_already_trashed" })
+  await invalidateInboxSummary(userId)
   return res.json({ ok: true })
 }
 
@@ -277,6 +308,7 @@ export async function restoreConversationHandler(req: Request, res: Response) {
     { $set: { deletedAt: null } },
   )
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_in_trash" })
+  await invalidateInboxSummary(userId)
   return res.json({ ok: true })
 }
 
@@ -295,6 +327,7 @@ export async function deleteConversationHandler(req: Request, res: Response) {
   if (!conv.deletedAt) return res.status(400).json({ error: "must_be_in_trash_first" })
   await Message.deleteMany({ conversationId: convId })
   await Conversation.deleteOne({ _id: convId, userId })
+  await invalidateInboxSummary(userId)
   return res.json({ ok: true })
 }
 
@@ -595,6 +628,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
       },
     )
 
+    await invalidateInboxSummary(userId)
     return res.json({ ok: true, messageId: msg._id.toString() })
   } catch (e: any) {
     await Message.updateOne(

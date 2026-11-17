@@ -6,6 +6,7 @@ import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { Campaign } from "../models/campaign.js"
 import { getMailer } from "../services/mailer/index.js"
+import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import {
   fillPlaceholders,
@@ -276,6 +277,7 @@ async function processOneConversation(conv: any) {
         },
       },
     )
+    void invalidateInboxSummary(String(conv.userId))
 
     // Contadores do user
     const mk = getMonthKey()
@@ -345,6 +347,7 @@ async function processOneOnr(conv: any) {
         $push: { events: { kind: "paused", at: new Date(), text: "Auto-paused: monthly email cap reached", detail: "monthly_cap" } },
       },
     )
+    void invalidateInboxSummary(String(conv.userId))
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: dayjs().add(60, "minute").toDate() } })
     return
   }
@@ -436,6 +439,7 @@ async function processOneOnr(conv: any) {
         },
       },
     )
+    void invalidateInboxSummary(String(conv.userId))
     // Bump usage
     const mk = getMonthKey()
     await User.updateOne(
