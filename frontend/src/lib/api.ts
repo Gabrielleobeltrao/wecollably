@@ -1859,18 +1859,53 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
-export async function listConversations(opts?: { status?: string; trash?: boolean; limit?: number; before?: string }) {
+export async function listConversations(opts?: {
+  status?: string
+  trash?: boolean
+  limit?: number
+  before?: string
+  beforeId?: string
+  includeTotalUnread?: boolean
+}) {
   const qs = new URLSearchParams()
   if (opts?.status) qs.set("status", opts.status)
   if (opts?.trash)  qs.set("trash", "true")
   if (opts?.limit)  qs.set("limit", String(opts.limit))
   if (opts?.before) qs.set("before", opts.before)
+  if (opts?.beforeId) qs.set("beforeId", opts.beforeId)
+  if (opts?.includeTotalUnread === false) qs.set("includeTotalUnread", "false")
   const res = await apiFetch(`${API_ORIGIN}/inbox/conversations?${qs.toString()}`, {
     headers: { ...authHeaders() },
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to load conversations")
-  return data as { items: ConversationListItem[]; totalUnread: number }
+  return data as {
+    items: ConversationListItem[]
+    hasMore: boolean
+    nextCursor: { before: string; beforeId: string } | null
+    totalUnread: number
+  }
+}
+
+export type InboxSummary = {
+  total: number
+  received: number
+  sent: number
+  followups: number
+  campaign: number
+  unread: number
+  thisWeek: number
+}
+
+export async function getInboxSummary(scope: "active" | "archived" | "trash", refresh = false) {
+  const qs = new URLSearchParams({ scope })
+  if (refresh) qs.set("refresh", "true")
+  const res = await apiFetch(`${API_ORIGIN}/inbox/summary?${qs.toString()}`, {
+    headers: { ...authHeaders() },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load inbox summary")
+  return data as { summary: InboxSummary | null; computedAt: string | null; stale: boolean }
 }
 
 export async function trashConversation(id: string) {

@@ -5,6 +5,7 @@ import { User, hasFollowups } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { getMailer } from "./mailer/index.js"
+import { invalidateInboxSummary } from "./inboxSummary.js"
 
 // ===== Helpers (template placeholders, tracking) =====
 
@@ -114,6 +115,7 @@ export async function startCustomEmail(input: {
     followupIndex: 0,
     followupMax:   0,
   })
+  void invalidateInboxSummary(String(input.userId))
 
   const msg = await Message.create({
     conversationId: conv._id,
@@ -319,6 +321,7 @@ export async function startOutreach(input: StartOutreachInput) {
     followupTemplateIds: fuTemplateIds,
     nextFollowupAt:      firstFollowupAt,
   })
+  void invalidateInboxSummary(String(input.userId))
 
   // Stats: incrementa conversationCount da brand e recalcula score.
   // Fire-and-forget — falha aqui não deve quebrar o envio. Recalc do score

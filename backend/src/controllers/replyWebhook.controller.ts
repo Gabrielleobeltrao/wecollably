@@ -8,6 +8,7 @@ import { Brand, computeBrandScore } from "../models/brand.js"
 import { Campaign } from "../models/campaign.js"
 import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
 import { uploadAttachment } from "../services/attachmentStorage.js"
+import { invalidateInboxSummary } from "../services/inboxSummary.js"
 
 // Payload normalizado — internamente trabalhamos na shape PascalCase do
 // Postmark (histórico), mas o handler aceita tanto Postmark quanto Resend
@@ -511,6 +512,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         $inc: { unreadCount: 1 },
       },
     )
+    await invalidateInboxSummary(String(conv.userId))
 
     // User.firstReplyAt: seta no PRIMEIRO reply que o criador recebe na vida.
     // Idempotente — filter { firstReplyAt: null } garante que o update só vinga
