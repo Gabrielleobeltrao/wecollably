@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react"
+import { useSearchParams } from "react-router-dom"
 import { SlidersHorizontal, X, LayoutGrid, List, Mail } from "lucide-react"
 import BrandsFilter from "../components/BrandsFilter"
 import Search from "../components/Search"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import Portal from "../components/Portal"
-import { listBrands, toPublicUrl, type Brand, type ListBrandsResponse } from "../lib/api"
+import { getBrand, listBrands, listEmailDrafts, toPublicUrl, type Brand, type EmailDraft, type ListBrandsResponse } from "../lib/api"
 
 type ViewMode = "grid" | "list"
 const PER_PAGE_OPTIONS = [12, 24, 48]
@@ -23,6 +24,8 @@ function useDebounced<T>(value: T, delay = 300): T {
 }
 
 export default function Brands() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const draftIdFromUrl = searchParams.get("draftId")
   // --- filters and pagination state ---
   const [q, setQ] = useState("")                         // search text
   const debouncedQ = useDebounced(q, 300)                // debounce to reduce API calls
@@ -40,6 +43,7 @@ export default function Brands() {
   const [selectedBrand, setSelectedBrand] = useState<Brand | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
+  const [resumeDraft, setResumeDraft] = useState<EmailDraft | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
 
   // --- view & per-page preferences (persisted no localStorage) ---
@@ -88,6 +92,32 @@ export default function Brands() {
   // When filters (except page/limit) change, reset to page 1
   useEffect(() => { setPage(1) }, [debouncedQ, selectedTags])
   useEffect(() => { setPageInput(String(page)) }, [page])
+
+  useEffect(() => {
+    if (!draftIdFromUrl) return
+    let alive = true
+    ;(async () => {
+      try {
+        const { drafts } = await listEmailDrafts()
+        const draft = drafts.find(item => item.id === draftIdFromUrl && item.kind === "brand")
+        if (!draft?.brandId) throw new Error("Brand draft not found")
+        const brand = await getBrand(draft.brandId)
+        if (!alive) return
+        setResumeDraft(draft)
+        setSelectedBrand(brand)
+        setDetailsOpen(false)
+        setContactOpen(true)
+        setSearchParams(current => {
+          const next = new URLSearchParams(current)
+          next.delete("draftId")
+          return next
+        }, { replace: true })
+      } catch (error: any) {
+        if (alive) setErr(error?.message || "Could not open this brand draft")
+      }
+    })()
+    return () => { alive = false }
+  }, [draftIdFromUrl, setSearchParams])
 
   // Load API data whenever filters/pagination change
   useEffect(() => {
@@ -192,6 +222,8 @@ export default function Brands() {
         onOpenContact={() => setContactOpen(true)}
         onDismissAll={closeAll}
         popularThreshold={popularThreshold}
+        outreachDraft={resumeDraft}
+        onOutreachDraftConsumed={() => setResumeDraft(null)}
       />
 
       {/* MODAL de filtros */}
