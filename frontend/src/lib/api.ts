@@ -1528,6 +1528,46 @@ export type SendBrandEmailsPayload = {
 }
 
 export type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
+export type EmailDraft = {
+  id: string
+  kind?: "custom" | "brand"
+  brandId?: string
+  brandName?: string
+  recipients: string[]
+  recipientText: string
+  subject: string
+  html: string
+  attachments: TemplateAttachment[]
+  updatedAt: string
+}
+
+export async function listEmailDrafts() {
+  const res = await apiFetch(`${BASE_URL}/outreach/drafts`, { headers: authHeaders() })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load drafts")
+  return data as { drafts: EmailDraft[] }
+}
+
+export async function saveEmailDraft(payload: Omit<EmailDraft, "id" | "updatedAt"> & { id?: string }) {
+  const res = await apiFetch(`${BASE_URL}/outreach/drafts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to save draft")
+  return data as { draft: EmailDraft }
+}
+
+export async function deleteEmailDraft(id: string) {
+  const res = await apiFetch(`${BASE_URL}/outreach/drafts/${id}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to delete draft")
+  return data as { ok: true }
+}
 
 /**
  * Compose manual no Inbox — envia pra um ou mais destinatários arbitrários,
@@ -1753,7 +1793,11 @@ export type ConversationListItem = {
   lastOutboundOpenCount: number
   // True se alguma message da thread tem anexo (metadata-only)
   hasAttachments: boolean
+  isStarred: boolean
+  categoryId: string | null
 }
+
+export type InboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" | "star" | "heart" }
 
 export type ConversationDetail = {
   id: string
@@ -1803,10 +1847,28 @@ export async function listConversations(opts?: {
   before?: string
   beforeId?: string
   includeTotalUnread?: boolean
+  starred?: boolean
+  dateFrom?: string
+  dateTo?: string
+  sender?: string
+  unreadOnly?: boolean
+  attachmentsOnly?: boolean
+  followupOnly?: boolean
+  coldOnly?: boolean
+  categoryId?: string
 }) {
   const qs = new URLSearchParams()
   if (opts?.status) qs.set("status", opts.status)
   if (opts?.trash)  qs.set("trash", "true")
+  if (opts?.starred) qs.set("starred", "true")
+  if (opts?.dateFrom) qs.set("dateFrom", opts.dateFrom)
+  if (opts?.dateTo) qs.set("dateTo", opts.dateTo)
+  if (opts?.sender) qs.set("sender", opts.sender)
+  if (opts?.unreadOnly) qs.set("unreadOnly", "true")
+  if (opts?.attachmentsOnly) qs.set("attachmentsOnly", "true")
+  if (opts?.followupOnly) qs.set("followupOnly", "true")
+  if (opts?.coldOnly) qs.set("coldOnly", "true")
+  if (opts?.categoryId) qs.set("categoryId", opts.categoryId)
   if (opts?.limit)  qs.set("limit", String(opts.limit))
   if (opts?.before) qs.set("before", opts.before)
   if (opts?.beforeId) qs.set("beforeId", opts.beforeId)
@@ -1923,6 +1985,78 @@ export async function archiveConversation(id: string, archived: boolean) {
   return data as { ok: true; status: string }
 }
 
+export async function setConversationStarred(id: string, starred: boolean) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/star`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ starred }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update favorite")
+  return data as { ok: true; isStarred: boolean }
+}
+
+export async function listInboxCategories() {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/categories`, { headers: { ...authHeaders() } })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load categories")
+  return data as { categories: InboxCategory[] }
+}
+
+export async function createInboxCategory(name: string, color: string, icon: InboxCategory["icon"] = "tag") {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/categories`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ name, color, icon }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to create category")
+  return data as { category: InboxCategory }
+}
+
+export async function updateInboxCategory(id: string, name: string, color: string, icon: InboxCategory["icon"]) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/categories/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ name, color, icon }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update category")
+  return data as { category: InboxCategory }
+}
+
+export async function deleteInboxCategory(id: string) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/categories/${id}`, {
+    method: "DELETE",
+    headers: { ...authHeaders() },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to delete category")
+  return data as { ok: true }
+}
+
+export async function setConversationCategory(id: string, categoryId: string | null) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/category`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ categoryId }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update category")
+  return data as { ok: true; categoryId: string | null }
+}
+
+export async function bulkConversations(ids: string[], action: "archive" | "trash" | "category", categoryId?: string | null) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/bulk`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ ids, action, ...(action === "category" ? { categoryId } : {}) }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update conversations")
+  return data as { ok: true; modifiedCount: number }
+}
+
 export async function pauseFollowup(id: string) {
   const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/followup-pause`, {
     method: "POST",
@@ -1969,6 +2103,17 @@ export async function replyToConversation(id: string, payload: {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to send reply")
   return data as { ok: true; messageId: string }
+}
+
+export async function forwardConversationMessage(id: string, payload: { messageId: string; to: string; note?: string }) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/forward`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to forward email")
+  return data as { ok: true; conversationId: string; messageId: string }
 }
 
 // ===== Social accounts =====

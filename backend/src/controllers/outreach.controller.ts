@@ -1,4 +1,5 @@
 import { Request, Response } from "express"
+import mongoose from "mongoose"
 import dayjs from "dayjs"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import {
@@ -11,6 +12,7 @@ import {
   newTrackingId,
 } from "../services/outreach.js"
 import { User, PLAN_LIMITS, hasProContacts, type PlanName } from "../models/user.js"
+import { EmailDraft } from "../models/emailDraft.js"
 import { Brand } from "../models/brand.js"
 import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
@@ -422,6 +424,82 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
   } catch {}
 
   return res.json({ ok: true, ...result, ...(freshUser ? { user: freshUser } : {}) })
+}
+
+function serializeEmailDraft(draft: any) {
+  return {
+    id: String(draft._id),
+    kind: draft.kind === "brand" ? "brand" : "custom",
+    brandId: draft.brandId ? String(draft.brandId) : undefined,
+    brandName: draft.brandName || "",
+    recipients: draft.recipients || [],
+    recipientText: draft.recipientText || "",
+    subject: draft.subject || "",
+    html: draft.html || "",
+    attachments: (draft.attachments || []).map((attachment: any) => ({
+      filename: attachment.filename,
+      contentType: attachment.contentType || undefined,
+      content: attachment.content,
+      size: attachment.size || 0,
+    })),
+    updatedAt: draft.updatedAt,
+  }
+}
+
+export async function listCustomEmailDraftsHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  const drafts = await EmailDraft.find({ userId }).sort({ updatedAt: -1, _id: -1 }).lean()
+  return res.json({ drafts: drafts.map(serializeEmailDraft) })
+}
+
+export async function saveCustomEmailDraftHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  const body = req.body || {}
+  const kind = body.kind === "brand" ? "brand" : "custom"
+  const brandId = typeof body.brandId === "string" && mongoose.isValidObjectId(body.brandId) ? body.brandId : null
+  if (kind === "brand" && !brandId) return res.status(400).json({ error: "invalid_brand_id" })
+  const brandName = kind === "brand" && typeof body.brandName === "string" ? body.brandName.slice(0, 200) : ""
+  const recipients = Array.isArray(body.recipients)
+    ? body.recipients.filter((value: unknown) => typeof value === "string").slice(0, 100).map((value: string) => value.trim().toLowerCase()).filter(Boolean)
+    : []
+  const subject = typeof body.subject === "string" ? body.subject.slice(0, 998) : ""
+  const html = typeof body.html === "string" ? body.html : ""
+  const recipientText = typeof body.recipientText === "string" ? body.recipientText.slice(0, 2_000) : ""
+  if (html.length > 2_000_000) return res.status(413).json({ error: "draft_too_large" })
+
+  const sanitized = sanitizeAttachments(body.attachments)
+  if (sanitized.error) return res.status(400).json({ error: sanitized.error.code, ...sanitized.error })
+  const attachments = sanitized.attachments.map(attachment => ({
+    ...attachment,
+    size: Math.floor(attachment.content.length * 0.75),
+  }))
+
+  const draftId = typeof body.id === "string" ? body.id : ""
+  let draft: any
+  if (draftId) {
+    if (!mongoose.isValidObjectId(draftId)) return res.status(400).json({ error: "invalid_id" })
+    draft = await EmailDraft.findOneAndUpdate(
+      { _id: draftId, userId },
+      { $set: { kind, brandId, brandName, recipients, recipientText, subject, html, attachments } },
+      { new: true, runValidators: true },
+    ).lean()
+    if (!draft) return res.status(404).json({ error: "not_found" })
+  } else {
+    draft = await EmailDraft.create({ userId, kind, brandId, brandName, recipients, recipientText, subject, html, attachments })
+    draft = draft.toObject()
+  }
+  return res.json({ draft: serializeEmailDraft(draft) })
+}
+
+export async function deleteCustomEmailDraftHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
+  const result = await EmailDraft.deleteOne({ _id: req.params.id, userId })
+  if (!result.deletedCount) return res.status(404).json({ error: "not_found" })
+  return res.json({ ok: true })
 }
 
 // Keep import for backward-compatible export (used externally if any)
