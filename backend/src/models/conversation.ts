@@ -25,6 +25,8 @@ const ConversationSchema = new Schema(
       enum: ["open", "replied", "archived", "closed"],
       default: "open",
     },
+    isStarred: { type: Boolean, default: false, index: true },
+    categoryId: { type: Schema.Types.ObjectId, ref: "InboxCategory", default: null, index: true },
 
     // Quantos inbound messages ainda não foram vistos pelo creator.
     unreadCount: { type: Number, default: 0 },
