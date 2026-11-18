@@ -1,13 +1,15 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
 import { Conversation } from "../models/conversation.js"
+import { InboxCategory } from "../models/inboxCategory.js"
 import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
 import { getMailer } from "../services/mailer/index.js"
-import { User } from "../models/user.js"
+import { User, PLAN_LIMITS, type PlanName } from "../models/user.js"
 import { getCachedInboxSummary, invalidateInboxSummary, type InboxSummaryScope } from "../services/inboxSummary.js"
 import { checkCooldown } from "../services/manualCooldown.js"
-import { injectOpenPixel, newTrackingId } from "./../services/outreach.js"
+import { injectOpenPixel, newTrackingId, startCustomEmail } from "../services/outreach.js"
+import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import { uploadAttachment, openDownloadStream, getAttachmentInfo } from "../services/attachmentStorage.js"
 
 function getUserId(req: Request): string {
@@ -39,12 +41,23 @@ export async function listConversationsHandler(req: Request, res: Response) {
 
   const status = typeof req.query.status === "string" ? req.query.status : null
   const trash  = String(req.query.trash || "") === "true"
+  const starred = String(req.query.starred || "") === "true"
   const limit  = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200)
   const before = typeof req.query.before === "string" ? new Date(req.query.before) : null
   const beforeId = typeof req.query.beforeId === "string" && mongoose.isValidObjectId(req.query.beforeId)
     ? new mongoose.Types.ObjectId(req.query.beforeId)
     : null
   const includeTotalUnread = String(req.query.includeTotalUnread || "true") !== "false"
+  const dateFrom = typeof req.query.dateFrom === "string" ? new Date(req.query.dateFrom) : null
+  const dateTo = typeof req.query.dateTo === "string" ? new Date(req.query.dateTo) : null
+  const sender = typeof req.query.sender === "string" ? req.query.sender.trim() : ""
+  const unreadOnly = String(req.query.unreadOnly || "") === "true"
+  const attachmentsOnly = String(req.query.attachmentsOnly || "") === "true"
+  const followupOnly = String(req.query.followupOnly || "") === "true"
+  const coldOnly = String(req.query.coldOnly || "") === "true"
+  const categoryId = typeof req.query.categoryId === "string" && mongoose.isValidObjectId(req.query.categoryId)
+    ? req.query.categoryId
+    : null
 
   const q: any = { userId }
   // Trash: só convs com deletedAt setado. Caso contrário, exclui as trash.
@@ -53,7 +66,26 @@ export async function listConversationsHandler(req: Request, res: Response) {
   } else {
     q.deletedAt = null
     if (status) q.status = status
+    if (starred) q.isStarred = true
   }
+  if (categoryId) q.categoryId = new mongoose.Types.ObjectId(categoryId)
+  const dateBounds: Record<string, Date> = {}
+  if (dateFrom && !isNaN(dateFrom.getTime())) dateBounds.$gte = dateFrom
+  if (dateTo && !isNaN(dateTo.getTime())) dateBounds.$lte = dateTo
+  // Narrow cold-filter pages to older conversations on the server. The inbox
+  // also checks the latest direction client-side to exclude unanswered inbound mail.
+  if (coldOnly) {
+    const coldBefore = new Date(Date.now() - 14 * 86_400_000)
+    if (!dateBounds.$lte || coldBefore < dateBounds.$lte) dateBounds.$lte = coldBefore
+  }
+  if (Object.keys(dateBounds).length) q.lastMessageAt = dateBounds
+  if (sender) {
+    const escapedSender = sender.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    q.brandEmail = { $regex: escapedSender, $options: "i" }
+  }
+  if (unreadOnly) q.unreadCount = { $gt: 0 }
+  if (attachmentsOnly) q.hasAttachments = true
+  if (followupOnly) q.$and = [...(q.$and || []), { $or: [{ followupIndex: { $gt: 0 } }, { nextFollowupAt: { $ne: null } }] }]
   if (before && !isNaN(before.getTime())) {
     q.$or = beforeId
       ? [
@@ -122,6 +154,8 @@ export async function listConversationsHandler(req: Request, res: Response) {
       lastOutboundOpenedAt:  lastOut?.firstOpenAt || null,
       lastOutboundOpenCount: Array.isArray(lastOut?.openEvents) ? lastOut.openEvents.length : 0,
       hasAttachments:        !!c.hasAttachments,
+      isStarred:             !!c.isStarred,
+      categoryId:            c.categoryId ? String(c.categoryId) : null,
     }
   })
 
@@ -270,6 +304,142 @@ export async function archiveConversationHandler(req: Request, res: Response) {
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_found" })
   await invalidateInboxSummary(userId)
   return res.json({ ok: true, status: next })
+}
+
+export async function setConversationStarredHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
+  const isStarred = req.body?.starred === true
+  const result = await Conversation.updateOne(
+    { _id: req.params.id, userId, deletedAt: null },
+    { $set: { isStarred } },
+  )
+  if (result.matchedCount === 0) return res.status(404).json({ error: "not_found" })
+  return res.json({ ok: true, isStarred })
+}
+
+export async function listInboxCategoriesHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  const categories = await InboxCategory.find({ userId }).sort({ createdAt: 1, _id: 1 }).lean()
+  return res.json({ categories: categories.map(category => ({ id: String(category._id), name: category.name, color: category.color || "#5e51a8", icon: category.icon || "tag" })) })
+}
+
+const INBOX_CATEGORY_COLORS = ["#5e51a8", "#bf2d99", "#168a63", "#d97706", "#2563eb", "#dc2626", "#0891b2", "#7c3aed"]
+const INBOX_CATEGORY_ICONS = ["tag", "calendar", "gift", "briefcase", "star", "heart"]
+
+function readInboxCategoryStyle(body: any) {
+  return {
+    color: INBOX_CATEGORY_COLORS.includes(body?.color) ? body.color : INBOX_CATEGORY_COLORS[0],
+    icon: INBOX_CATEGORY_ICONS.includes(body?.icon) ? body.icon : INBOX_CATEGORY_ICONS[0],
+  }
+}
+
+export async function createInboxCategoryHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  const name = typeof req.body?.name === "string" ? req.body.name.trim().replace(/\s+/g, " ") : ""
+  const { color, icon } = readInboxCategoryStyle(req.body)
+  if (!name || name.length > 40) return res.status(400).json({ error: "invalid_category_name" })
+  const normalizedName = name.toLocaleLowerCase()
+  const existing = await InboxCategory.findOne({ userId, normalizedName }).lean()
+  if (existing) return res.status(409).json({ error: "category_already_exists" })
+  try {
+    const category = await InboxCategory.create({ userId, name, normalizedName, color, icon })
+    return res.status(201).json({ category: { id: String(category._id), name: category.name, color: category.color, icon: category.icon } })
+  } catch (error: any) {
+    if (error?.code === 11000) return res.status(409).json({ error: "category_already_exists" })
+    throw error
+  }
+}
+
+export async function updateInboxCategoryHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
+  const name = typeof req.body?.name === "string" ? req.body.name.trim().replace(/\s+/g, " ") : ""
+  if (!name || name.length > 40) return res.status(400).json({ error: "invalid_category_name" })
+  const normalizedName = name.toLocaleLowerCase()
+  const existing = await InboxCategory.findOne({ userId, normalizedName, _id: { $ne: req.params.id } }).lean()
+  if (existing) return res.status(409).json({ error: "category_already_exists" })
+  const { color, icon } = readInboxCategoryStyle(req.body)
+  try {
+    const category = await InboxCategory.findOneAndUpdate(
+      { _id: req.params.id, userId },
+      { $set: { name, normalizedName, color, icon } },
+      { new: true, runValidators: true },
+    ).lean()
+    if (!category) return res.status(404).json({ error: "not_found" })
+    return res.json({ category: { id: String(category._id), name: category.name, color: category.color, icon: category.icon || "tag" } })
+  } catch (error: any) {
+    if (error?.code === 11000) return res.status(409).json({ error: "category_already_exists" })
+    throw error
+  }
+}
+
+export async function deleteInboxCategoryHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
+  const category = await InboxCategory.findOneAndDelete({ _id: req.params.id, userId })
+  if (!category) return res.status(404).json({ error: "not_found" })
+  await Conversation.updateMany({ userId, categoryId: category._id }, { $set: { categoryId: null } })
+  return res.json({ ok: true })
+}
+
+export async function setConversationCategoryHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
+  const rawCategoryId = req.body?.categoryId
+  if (rawCategoryId !== null && (typeof rawCategoryId !== "string" || !mongoose.isValidObjectId(rawCategoryId))) {
+    return res.status(400).json({ error: "invalid_category_id" })
+  }
+  if (rawCategoryId) {
+    const categoryExists = await InboxCategory.exists({ _id: rawCategoryId, userId })
+    if (!categoryExists) return res.status(404).json({ error: "category_not_found" })
+  }
+  const result = await Conversation.updateOne(
+    { _id: req.params.id, userId, deletedAt: null },
+    { $set: { categoryId: rawCategoryId ? new mongoose.Types.ObjectId(rawCategoryId) : null } },
+  )
+  if (result.matchedCount === 0) return res.status(404).json({ error: "not_found" })
+  return res.json({ ok: true, categoryId: rawCategoryId || null })
+}
+
+export async function bulkConversationsHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  const ids = req.body?.ids
+  const action = req.body?.action
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((id: unknown) => typeof id === "string" && mongoose.isValidObjectId(id))) {
+    return res.status(400).json({ error: "invalid_ids" })
+  }
+  let update: any
+  if (action === "archive") {
+    update = { $set: { status: "archived" } }
+  } else if (action === "trash") {
+    update = { $set: { deletedAt: new Date(), nextFollowupAt: null } }
+  } else if (action === "category") {
+    const rawCategoryId = req.body?.categoryId
+    if (rawCategoryId !== null && (typeof rawCategoryId !== "string" || !mongoose.isValidObjectId(rawCategoryId))) {
+      return res.status(400).json({ error: "invalid_category_id" })
+    }
+    if (rawCategoryId) {
+      const categoryExists = await InboxCategory.exists({ _id: rawCategoryId, userId })
+      if (!categoryExists) return res.status(404).json({ error: "category_not_found" })
+    }
+    update = { $set: { categoryId: rawCategoryId ? new mongoose.Types.ObjectId(rawCategoryId) : null } }
+  } else {
+    return res.status(400).json({ error: "invalid_action" })
+  }
+  const result = await Conversation.updateMany(
+    { userId, _id: { $in: ids }, deletedAt: null },
+    update,
+  )
+  await invalidateInboxSummary(userId)
+  return res.json({ ok: true, modifiedCount: result.modifiedCount })
 }
 
 export const TRASH_TTL_DAYS = 15
@@ -636,5 +806,119 @@ export async function replyToConversationHandler(req: Request, res: Response) {
       { $set: { status: "failed", error: e?.message || String(e) } },
     )
     return res.status(500).json({ error: "send_failed", detail: e?.message || String(e) })
+  }
+}
+
+/** Encaminha uma mensagem selecionada como um novo email/conversa. */
+export async function forwardConversationMessageHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
+
+  const { messageId, to: rawTo, note: rawNote } = req.body || {}
+  if (!mongoose.isValidObjectId(messageId)) return res.status(400).json({ error: "invalid_message_id" })
+  const to = String(rawTo || "").trim().toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return res.status(400).json({ error: "invalid_recipient_email" })
+
+  const [conversation, message, user] = await Promise.all([
+    Conversation.findOne({ _id: req.params.id, userId, deletedAt: null }).lean() as any,
+    Message.findOne({ _id: messageId, conversationId: req.params.id, userId }).lean() as any,
+    User.findById(userId).lean() as any,
+  ])
+  if (!conversation) return res.status(404).json({ error: "not_found" })
+  if (!message) return res.status(404).json({ error: "message_not_found" })
+  if (!user) return res.status(401).json({ error: "user_not_found" })
+
+  const plan = (user.plan || "free") as PlanName
+  const limit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
+  const monthKey = getQuotaPeriodKey(user)
+  const used = user.emailUsage?.monthKey === monthKey ? Number(user.emailUsage?.sent || 0) : 0
+
+  // Reserva atomicamente uma unidade para dois envios simultâneos não excederem a quota.
+  let reservation = await User.updateOne(
+    { _id: userId, "emailUsage.monthKey": monthKey, "emailUsage.sent": { $lt: limit } },
+    { $inc: { "emailUsage.sent": 1, totalEmailsSent: 1 } },
+  )
+  if (reservation.modifiedCount === 0) {
+    reservation = await User.updateOne(
+      { _id: userId, "emailUsage.monthKey": { $ne: monthKey } },
+      { $set: { "emailUsage.monthKey": monthKey, "emailUsage.sent": 1 }, $inc: { totalEmailsSent: 1 } },
+    )
+  }
+  if (reservation.modifiedCount === 0) {
+    return res.status(403).json({ error: "email_month_quota_exceeded", limit, used, remaining: Math.max(0, limit - used), requested: 1 })
+  }
+
+  try {
+    const sourceAttachments = Array.isArray(message.attachments) ? message.attachments : []
+    if (sourceAttachments.length > 5) {
+      await User.updateOne({ _id: userId, "emailUsage.monthKey": monthKey }, { $inc: { "emailUsage.sent": -1, totalEmailsSent: -1 } })
+      return res.status(400).json({ error: "too_many_attachments", max: 5 })
+    }
+
+    const attachments: Array<{ filename: string; content: string; contentType?: string }> = []
+    let totalBytes = 0
+    for (const attachment of sourceAttachments) {
+      if (!attachment.gridfsId) continue
+      const info = await getAttachmentInfo(attachment.gridfsId)
+      if (!info) throw Object.assign(new Error("forward_attachment_unavailable"), { code: "forward_attachment_unavailable" })
+      totalBytes += info.length
+      if (totalBytes > 10 * 1024 * 1024) {
+        await User.updateOne({ _id: userId, "emailUsage.monthKey": monthKey }, { $inc: { "emailUsage.sent": -1, totalEmailsSent: -1 } })
+        return res.status(413).json({ error: "attachments_too_large", maxBytes: 10 * 1024 * 1024 })
+      }
+
+      const stream = openDownloadStream(attachment.gridfsId)
+      const chunks: Buffer[] = []
+      const content = await new Promise<Buffer>((resolve, reject) => {
+        stream.on("data", (chunk: Buffer | Uint8Array) => chunks.push(Buffer.from(chunk)))
+        stream.on("end", () => resolve(Buffer.concat(chunks)))
+        stream.on("error", reject)
+      })
+      attachments.push({
+        filename: attachment.filename || info.filename,
+        content: content.toString("base64"),
+        contentType: attachment.contentType || info.contentType,
+      })
+    }
+
+    const from = message.fromAddress
+      ? `${message.fromName ? `${message.fromName} ` : ""}<${message.fromAddress}>`
+      : message.fromName || "Unknown sender"
+    const date = new Date(message.createdAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })
+    const escapeHtml = (value: unknown) => String(value || "").replace(/[&<>\"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!)
+    const note = String(rawNote || "").trim().slice(0, 5000)
+    const sourceHtml = stripTrackingPixel(message.html || "") || `<pre>${escapeHtml(message.text)}</pre>`
+    const html = [
+      note ? `<div>${escapeHtml(note).replace(/\n/g, "<br>")}</div><br>` : "",
+      `<div>---------- Forwarded message ----------</div>`,
+      `<div><strong>From:</strong> ${escapeHtml(from)}</div>`,
+      `<div><strong>Date:</strong> ${escapeHtml(date)} UTC</div>`,
+      `<div><strong>Subject:</strong> ${escapeHtml(message.subject || "(no subject)")}</div>`,
+      `<div><strong>To:</strong> ${escapeHtml(message.toAddress)}</div><br>`,
+      `<blockquote style="margin:0;border-left:2px solid #d1d5db;padding-left:12px">${sourceHtml}</blockquote>`,
+    ].join("")
+    const text = [
+      note,
+      "---------- Forwarded message ----------",
+      `From: ${from}`,
+      `Date: ${date} UTC`,
+      `Subject: ${message.subject || "(no subject)"}`,
+      `To: ${message.toAddress}`,
+      "",
+      message.text || "",
+    ].filter(Boolean).join("\n")
+    const subject = /^fwd:/i.test(message.subject || "") ? message.subject : `Fwd: ${message.subject || "(no subject)"}`
+    const trackingId = newTrackingId()
+    const trackedHtml = injectOpenPixel(html, process.env.PUBLIC_API_BASE_URL || "http://localhost:3000", trackingId)
+    const result = await startCustomEmail({ userId, toEmail: to, subject, html: trackedHtml, text, trackingId, attachments })
+    return res.json({ ok: true, ...result })
+  } catch (error: any) {
+    await User.updateOne(
+      { _id: userId, "emailUsage.monthKey": monthKey, "emailUsage.sent": { $gt: 0 } },
+      { $inc: { "emailUsage.sent": -1, totalEmailsSent: -1 } },
+    ).catch(() => {})
+    if (error?.code === "forward_attachment_unavailable") return res.status(422).json({ error: "forward_attachment_unavailable" })
+    return res.status(500).json({ error: "forward_failed", detail: error?.message || String(error) })
   }
 }

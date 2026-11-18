@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { X, Send, Paperclip, RefreshCw, FileText } from "lucide-react"
 import Portal from "./Portal"
 import SimpleEmailEditor from "./SimpleEmailEditor"
-import { sendCustomEmail, type TemplateAttachment } from "../lib/api"
+import { sendCustomEmail, saveEmailDraft, deleteEmailDraft, type TemplateAttachment, type EmailDraft } from "../lib/api"
 
 /**
  * Compose manual no Inbox — destinatário arbitrário (sem preset de brand),
@@ -14,12 +14,14 @@ import { sendCustomEmail, type TemplateAttachment } from "../lib/api"
 const EMAIL_RX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export default function ComposeEmailModal({
-  open, onClose, onSent,
+  open, onClose, onSent, onDraftSaved, draft,
 }: {
   open: boolean
   onClose: () => void
   // Chamado quando o user envia. conversationIds = uma conv por destinatário.
-  onSent?: (conversationIds: string[]) => void
+  onSent?: (conversationIds: string[], draftId?: string) => void
+  onDraftSaved?: (draft: EmailDraft) => void
+  draft?: EmailDraft | null
 }) {
   const [recipients, setRecipients] = useState<string[]>([])
   const [toInput, setToInput] = useState("")
@@ -27,6 +29,9 @@ export default function ComposeEmailModal({
   const [body, setBody] = useState("")
   const [attachments, setAttachments] = useState<TemplateAttachment[]>([])
   const [sending, setSending] = useState(false)
+  const [savingDraft, setSavingDraft] = useState(false)
+  const [draftSaved, setDraftSaved] = useState(false)
+  const [savedDraftId, setSavedDraftId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -35,8 +40,15 @@ export default function ComposeEmailModal({
     if (open) {
       setError(null)
       setSending(false)
+      setRecipients(draft?.recipients || [])
+      setToInput(draft?.recipientText || "")
+      setSubject(draft?.subject || "")
+      setBody(draft?.html || "")
+      setAttachments(draft?.attachments || [])
+      setSavedDraftId(draft?.id || null)
+      setDraftSaved(false)
     }
-  }, [open])
+  }, [open, draft])
 
   // Adiciona o que tá digitado como pill. Suporta múltiplos emails separados
   // por vírgula/espaço/newline (paste). Ignora duplicados e formatos inválidos.
@@ -74,10 +86,12 @@ export default function ComposeEmailModal({
   }
 
   function removeRecipient(idx: number) {
+    setDraftSaved(false)
     setRecipients(r => r.filter((_, i) => i !== idx))
   }
 
   const canSend = recipients.length > 0 && subject.trim().length > 0 && body.trim().length > 0 && !sending
+  const canSaveDraft = !sending && !savingDraft && Boolean(recipients.length > 0 || toInput.trim() || subject.trim() || body.trim() || attachments.length > 0)
 
   async function pickFiles() { fileInputRef.current?.click() }
 
@@ -120,13 +134,39 @@ export default function ComposeEmailModal({
       totalAdded += f.size
     }
     if (next.length > 0) {
+      setDraftSaved(false)
       setError(null)
       setAttachments([...attachments, ...next])
     }
   }
 
   function removeAttachment(idx: number) {
+    setDraftSaved(false)
     setAttachments(attachments.filter((_, i) => i !== idx))
+  }
+
+  async function handleSaveDraft() {
+    if (!canSaveDraft) return
+    setSavingDraft(true)
+    setDraftSaved(false)
+    setError(null)
+    try {
+      const result = await saveEmailDraft({
+        ...(savedDraftId ? { id: savedDraftId } : {}),
+        recipients,
+        recipientText: toInput,
+        subject,
+        html: body,
+        attachments,
+      })
+      setSavedDraftId(result.draft.id)
+      setDraftSaved(true)
+      onDraftSaved?.(result.draft)
+    } catch (e: any) {
+      setError(e?.message === "draft_too_large" ? "This draft is too large to save." : "Could not save the draft. Try again.")
+    } finally {
+      setSavingDraft(false)
+    }
   }
 
   async function handleSend() {
@@ -150,6 +190,8 @@ export default function ComposeEmailModal({
         html: body,
         attachments: attachments.length > 0 ? attachments : undefined,
       })
+      const draftId = savedDraftId
+      if (draftId) await deleteEmailDraft(draftId).catch(() => {})
       // Reset state pro próximo abre
       setRecipients([])
       setToInput("")
@@ -157,7 +199,7 @@ export default function ComposeEmailModal({
       setBody("")
       setAttachments([])
       onClose()
-      onSent?.(r.conversationIds)
+      onSent?.(r.conversationIds, draftId || undefined)
     } catch (e: any) {
       const code = e?.message || "send_failed"
       const msg = code === "invalid_recipient_email"
@@ -181,7 +223,7 @@ export default function ComposeEmailModal({
         <div className="w-full h-full sm:h-auto max-w-2xl sm:max-h-[90vh] flex flex-col rounded-none sm:rounded-3xl bg-white shadow-2xl overflow-hidden">
           {/* Header */}
           <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
-            <h2 className="text-base font-bold text-[#2f2b54]">New email</h2>
+            <h2 className="text-base font-bold text-[#2f2b54]">{draft ? "Edit draft" : "New email"}</h2>
             <button
               type="button"
               onClick={onClose}
@@ -226,7 +268,7 @@ export default function ComposeEmailModal({
                 <input
                   type="text"
                   value={toInput}
-                  onChange={(e) => setToInput(e.target.value)}
+                  onChange={(e) => { setDraftSaved(false); setToInput(e.target.value) }}
                   onKeyDown={onToKeyDown}
                   onBlur={commitInput}
                   placeholder={recipients.length === 0 ? "recipient@example.com" : ""}
@@ -249,7 +291,7 @@ export default function ComposeEmailModal({
               <input
                 type="text"
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
+                onChange={(e) => { setDraftSaved(false); setSubject(e.target.value) }}
                 placeholder="Hello there"
                 disabled={sending}
                 className="w-full h-11 px-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition disabled:opacity-60"
@@ -260,7 +302,7 @@ export default function ComposeEmailModal({
               <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
                 Body
               </label>
-              <SimpleEmailEditor value={body} onChange={setBody} />
+              <SimpleEmailEditor value={body} onChange={value => { setDraftSaved(false); setBody(value) }} />
             </div>
 
             {/* Attachments */}
@@ -329,6 +371,14 @@ export default function ComposeEmailModal({
               className="px-4 h-10 rounded-full text-sm font-semibold text-[#64748b] hover:bg-[#f0f2f6] transition disabled:opacity-50"
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveDraft()}
+              disabled={!canSaveDraft}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-[#e6e8ec] px-3 sm:px-4 text-xs font-bold text-[#5e51a8] hover:bg-[#f0edff] transition disabled:opacity-50"
+            >
+              {savingDraft ? <><RefreshCw size={13} className="animate-spin" /> Saving…</> : draftSaved ? <><FileText size={13} /> Saved</> : <><FileText size={13} /> Save draft</>}
             </button>
             <button
               type="button"

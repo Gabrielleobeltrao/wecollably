@@ -1,16 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { useSearchParams } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import Portal from "../components/Portal"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon, PenSquare } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon, PenSquare, Forward as ForwardIcon, Menu, Tag, Plus, Folder, CalendarDays, Gift, Briefcase, Star, Heart, Pencil } from "lucide-react"
 import ComposeEmailModal from "../components/ComposeEmailModal"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import {
   listConversations,
+  listEmailDrafts,
+  deleteEmailDraft,
   getConversation,
   getInboxSummary,
   markConversationRead,
   archiveConversation,
+  listInboxCategories,
+  createInboxCategory,
+  updateInboxCategory,
+  deleteInboxCategory,
+  setConversationCategory,
+  bulkConversations,
   replyToConversation,
+  forwardConversationMessage,
   pauseFollowup,
   pauseAllFollowups,
   resumeFollowup,
@@ -27,12 +36,15 @@ import {
   type ThreadMessage,
   type ManualCooldownStatus,
   type InboxSummary,
+  type InboxCategory,
+  type EmailDraft,
 } from "../lib/api"
 import CountdownPill from "../components/CountdownPill"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 
 type Tab = "open" | "archived" | "trash"
-type FilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup" | "campaign"
+type MailboxFilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup" | "campaign"
+type FilterKey = MailboxFilterKey | `category:${string}`
 
 type Bucket = "replied" | "opened" | "awaiting" | "followup" | "cold"
 const BUCKET_LABEL: Record<Bucket, string> = {
@@ -47,9 +59,27 @@ const LS_DENSITY           = "wecollably.inbox.density"   // "compact" | "cozy"
 const LS_SORT_BY           = "wecollably.inbox.sortBy"
 
 type Density   = "compact" | "cozy"
-type DateRange = "all" | "7d" | "30d" | "90d"
+type DateRange = "all" | "7d" | "30d" | "90d" | "custom"
 type SortBy    = "newest" | "oldest" | "unread" | "most_replies"
-type QuickFilter = "unread" | "has_attachments" | "cold"  // "cold" = sem mensagem em 14+ dias
+type QuickFilter = "unread" | "has_attachments" | "followup" | "cold"  // "cold" = sem mensagem em 14+ dias
+const CATEGORY_COLORS = ["#5e51a8", "#bf2d99", "#168a63", "#d97706", "#2563eb", "#dc2626", "#0891b2", "#7c3aed"]
+const CATEGORY_ICONS = [
+  { id: "tag", label: "General", component: Tag },
+  { id: "calendar", label: "Events", component: CalendarDays },
+  { id: "gift", label: "Gifted", component: Gift },
+  { id: "briefcase", label: "Business", component: Briefcase },
+  { id: "star", label: "Priority", component: Star },
+  { id: "heart", label: "Favorites", component: Heart },
+] as const
+type CategoryIconKey = typeof CATEGORY_ICONS[number]["id"]
+const CATEGORY_ICON_COMPONENTS: Record<CategoryIconKey, typeof Tag> = {
+  tag: Tag, calendar: CalendarDays, gift: Gift, briefcase: Briefcase, star: Star, heart: Heart,
+}
+
+function CategoryGlyph({ icon, color, size = 14, className = "" }: { icon?: string; color?: string; size?: number; className?: string }) {
+  const Glyph = CATEGORY_ICON_COMPONENTS[(icon || "tag") as CategoryIconKey] || Tag
+  return <Glyph size={size} className={className} style={color ? { color } : undefined} />
+}
 function bucketFor(it: ConversationListItem): Bucket {
   if (it.lastDirection === "inbound") return "replied"
   if (it.nextFollowupAt) return "followup"
@@ -243,22 +273,143 @@ function AttachmentCard({
 
 // Versão compacta — uma linha por conv. Avatar pequeno + brand + preview + tempo.
 // Status chip simbólico (ponto colorido por bucket) pra não poluir.
+function CategoryPicker({
+  categories, currentCategoryId, onSelect, onCreate,
+}: {
+  categories: InboxCategory[]
+  currentCategoryId: string | null
+  onSelect: (categoryId: string | null) => void
+  onCreate: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [menuPosition, setMenuPosition] = useState<React.CSSProperties>({})
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const current = categories.find(category => category.id === currentCategoryId)
+  function toggleMenu() {
+    if (open) { setOpen(false); return }
+    const rect = triggerRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const width = Math.min(248, window.innerWidth - 16)
+    const height = Math.min(320, window.innerHeight - 24)
+    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+    const belowSpace = window.innerHeight - rect.bottom - 12
+    const top = belowSpace >= Math.min(height, 190)
+      ? rect.bottom + 6
+      : Math.max(12, Math.min(rect.top - height - 6, window.innerHeight - height - 12))
+    setMenuPosition({ left, top, width, maxHeight: height })
+    setOpen(true)
+  }
+  useEffect(() => {
+    if (!open) return
+    const close = () => setOpen(false)
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") close() }
+    document.addEventListener("scroll", close, true)
+    window.addEventListener("resize", close)
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.removeEventListener("scroll", close, true)
+      window.removeEventListener("resize", close)
+      document.removeEventListener("keydown", onKeyDown)
+    }
+  }, [open])
+  return (
+    <div className="self-center shrink-0" onClick={event => event.stopPropagation()}>
+      <button ref={triggerRef} type="button" onClick={toggleMenu} aria-label={current ? `Category: ${current.name}` : "Assign category"} aria-expanded={open} title={current ? `Category: ${current.name}` : "Assign category"} className={`mx-1 flex h-8 w-8 items-center justify-center rounded-lg transition hover:bg-white ${current ? "" : "text-[#98a2b3] hover:text-[#5e51a8]"}`}>
+        <CategoryGlyph icon={current?.icon} color={current?.color} size={15} className="shrink-0" />
+      </button>
+      {open && <Portal>
+        <button type="button" aria-label="Close category picker" className="fixed inset-0 z-[1400] cursor-default bg-transparent" onClick={() => setOpen(false)} />
+        <div className="fixed z-[1401] overflow-hidden rounded-xl border border-[#e6e8ec] bg-white py-1 shadow-2xl shadow-[#2f2b54]/20" style={menuPosition} onClick={event => event.stopPropagation()}>
+          <p className="px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Move to category</p>
+          <div className="max-h-[calc(100%-72px)] overflow-y-auto">
+            {currentCategoryId && <button type="button" onClick={() => { onSelect(null); setOpen(false) }} className="flex min-h-9 w-full items-center gap-2 px-3 text-left text-xs text-[#64748b] hover:bg-[#f8f9fb]"><Folder size={13} /> Remove category</button>}
+            {categories.map(category => <button key={category.id} type="button" onClick={() => { onSelect(category.id); setOpen(false) }} className={`flex min-h-9 w-full items-center gap-2 px-3 text-left text-xs hover:bg-[#f8f9fb] ${currentCategoryId === category.id ? "font-semibold text-[#2f2b54]" : "text-[#475467]"}`}><CategoryGlyph icon={category.icon} color={category.color} size={13} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{category.name}</span>{currentCategoryId === category.id && <span className="text-[#5e51a8]">✓</span>}</button>)}
+            {categories.length === 0 && <p className="px-3 py-3 text-xs text-[#98a2b3]">No categories created yet.</p>}
+          </div>
+          <div className="mt-1 border-t border-[#f0f2f6] pt-1">
+            <button type="button" onClick={() => { setOpen(false); onCreate() }} className="flex min-h-9 w-full items-center gap-2 px-3 text-left text-xs font-semibold text-[#5e51a8] hover:bg-[#f8f9fb]"><Plus size={13} /> Create category</button>
+          </div>
+        </div>
+      </Portal>}
+    </div>
+  )
+}
+
+function BulkCategoryPicker({
+  categories, disabled, onSelect,
+}: {
+  categories: InboxCategory[]
+  disabled: boolean
+  onSelect: (categoryId: string | null) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [menuPosition, setMenuPosition] = useState<React.CSSProperties>({})
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  function toggleMenu() {
+    if (disabled) return
+    if (open) { setOpen(false); return }
+    const rect = triggerRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const width = Math.min(248, window.innerWidth - 16)
+    const height = Math.min(320, window.innerHeight - 24)
+    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+    const belowSpace = window.innerHeight - rect.bottom - 12
+    const top = belowSpace >= Math.min(height, 190)
+      ? rect.bottom + 6
+      : Math.max(12, Math.min(rect.top - height - 6, window.innerHeight - height - 12))
+    setMenuPosition({ left, top, width, maxHeight: height })
+    setOpen(true)
+  }
+  useEffect(() => {
+    if (!open) return
+    const close = () => setOpen(false)
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") close() }
+    document.addEventListener("scroll", close, true)
+    window.addEventListener("resize", close)
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.removeEventListener("scroll", close, true)
+      window.removeEventListener("resize", close)
+      document.removeEventListener("keydown", onKeyDown)
+    }
+  }, [open])
+  return <>
+    <button ref={triggerRef} type="button" disabled={disabled} onClick={toggleMenu} aria-label="Categorize selected conversations" aria-expanded={open} title="Assign selected conversations to a category" className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[10px] font-bold text-[#5e51a8] transition hover:bg-[#f0edff] disabled:opacity-50">
+      <Tag size={12} /><span className="hidden sm:inline">Categorize</span><ChevronDown size={11} />
+    </button>
+    {open && <Portal>
+      <button type="button" aria-label="Close category picker" className="fixed inset-0 z-[1400] cursor-default bg-transparent" onClick={() => setOpen(false)} />
+      <div className="fixed z-[1401] overflow-hidden rounded-xl border border-[#e6e8ec] bg-white py-1 shadow-2xl shadow-[#2f2b54]/20" style={menuPosition}>
+        <p className="px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Apply to selected</p>
+        <div className="max-h-[calc(100%-72px)] overflow-y-auto">
+          <button type="button" onClick={() => { onSelect(null); setOpen(false) }} className="flex min-h-9 w-full items-center gap-2 px-3 text-left text-xs text-[#64748b] hover:bg-[#f8f9fb]"><Folder size={13} /> Remove category</button>
+          {categories.map(category => <button key={category.id} type="button" onClick={() => { onSelect(category.id); setOpen(false) }} className="flex min-h-9 w-full items-center gap-2 px-3 text-left text-xs text-[#475467] hover:bg-[#f8f9fb]"><CategoryGlyph icon={category.icon} color={category.color} size={13} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{category.name}</span></button>)}
+          {categories.length === 0 && <p className="px-3 py-3 text-xs text-[#98a2b3]">No categories created yet.</p>}
+        </div>
+      </div>
+    </Portal>}
+  </>
+}
+
 function CompactRow({
-  it, active, onClick, fromCampaign,
+  it, active, onClick, fromCampaign, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen,
 }: {
   it: ConversationListItem
   active: boolean
   onClick: () => void
   fromCampaign?: boolean
+  selected?: boolean
+  onToggleSelected?: () => void
+  categories: InboxCategory[]
+  onSelectCategory: (categoryId: string | null) => void
+  onCreateCategory: () => void
+  detailOpen?: boolean
 }) {
   const unread = (it.unreadCount || 0) > 0
   return (
-    <button
-      onClick={onClick}
-      className={`w-full text-left flex items-center gap-2 px-3 py-2 border-b border-[#f0f2f6] hover:bg-[#f0f2f6] transition ${
-        active ? "bg-[#f0f2f6]" : ""
-      }`}
-    >
+    <div className={`w-full flex items-center gap-2 border-b border-[#f0f2f6] hover:bg-[#f0f2f6] transition ${active || selected ? "bg-[#f0f2f6]" : ""}`}>
+      {onToggleSelected && <input type="checkbox" checked={!!selected} onChange={onToggleSelected} aria-label={`Select ${it.brandName}`} className="ml-2 h-[18px] w-[18px] accent-[#5e51a8] shrink-0" />}
+      <button type="button" onClick={onClick} className="min-w-0 flex-1 text-left flex items-center gap-2 py-2 pr-1">
       {/* Notification badge no lugar onde antes ficava o dot colorido por
          bucket. Bucket fica visível pelo header sticky em cima da seção, então
          não perdemos a info de status. min-w-4 reserva espaço quando NÃO há
@@ -277,44 +428,50 @@ function CompactRow({
           <span className="text-white text-[10px] font-bold">{initialOf(it.brandName)}</span>
         )}
       </div>
-      <span className={`text-xs truncate w-[100px] shrink-0 ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
+      <span className={`text-xs truncate ${detailOpen ? "w-[76px]" : "w-[76px] lg:w-[100px]"} shrink-0 ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
         {it.brandName}
       </span>
       <span className="text-[11px] text-[#64748b] truncate flex-1 min-w-0">
         {it.lastDirection === "outbound" ? "You: " : ""}{it.lastPreview || it.subject || ""}
       </span>
       {fromCampaign && <Megaphone size={10} className="text-[#5e51a8] shrink-0" />}
-      <span className="text-[10px] text-[#98a2b3] tabular-nums shrink-0 w-10 text-right">
+      {it.lastDirection === "inbound" && <InboxIcon size={11} aria-label="Received" className="text-[#bf2d99] shrink-0 lg:hidden" />}
+      <span className="text-[10px] text-[#98a2b3] tabular-nums shrink-0 w-8 lg:w-10 text-right">
         {formatRelative(it.lastMessageAt)}
       </span>
-    </button>
+      </button>
+      <CategoryPicker categories={categories} currentCategoryId={it.categoryId} onSelect={onSelectCategory} onCreate={onCreateCategory} />
+    </div>
   )
 }
 
 function ConversationRow({
-  it, active, onClick, bucket, fromCampaign,
+  it, active, onClick, bucket, fromCampaign, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen,
 }: {
   it: ConversationListItem
   active: boolean
   onClick: () => void
   bucket: Bucket
   fromCampaign?: boolean
+  selected?: boolean
+  onToggleSelected?: () => void
+  categories: InboxCategory[]
+  onSelectCategory: (categoryId: string | null) => void
+  onCreateCategory: () => void
+  detailOpen?: boolean
 }) {
   const unread = (it.unreadCount || 0) > 0
   const showEmail = it.brandId && it.brandEmail && it.brandEmail !== it.brandName
   const preview = `${it.lastDirection === "outbound" ? "You: " : ""}${it.lastPreview || ""}`
   return (
-    <button
-      onClick={onClick}
-      className={`w-full text-left px-4 py-3 border-b border-[#e6e8ec] hover:bg-[#f0f2f6] transition ${
-        active ? "bg-[#f0f2f6]" : ""
-      }`}
-    >
-      <div className="flex items-start gap-3">
+    <div className={`w-full flex items-start border-b border-[#e6e8ec] hover:bg-[#f0f2f6] transition ${active || selected ? "bg-[#f0f2f6]" : ""}`}>
+      {onToggleSelected && <input type="checkbox" checked={!!selected} onChange={onToggleSelected} aria-label={`Select ${it.brandName}`} className={`ml-2 ${detailOpen ? "mt-[13px]" : "mt-[13px] lg:mt-[17px]"} h-[18px] w-[18px] accent-[#5e51a8] shrink-0`} />}
+      <button type="button" onClick={onClick} className={`flex-1 min-w-0 text-left ${detailOpen ? "px-2 py-2" : "px-2 py-2 lg:px-3 lg:py-2.5"}`}>
+      <div className={`flex items-start ${detailOpen ? "gap-2" : "gap-2 lg:gap-2.5"}`}>
         {/* Avatar com badge unread — wrapper externo é só `relative` pra que
             o badge possa estourar pra fora; a img/inicial fica num inner com
             overflow-hidden separado, senão o badge ficaria clipado. */}
-        <div className="w-9 h-9 shrink-0 relative">
+        <div className={`${detailOpen ? "w-7 h-7" : "w-7 h-7 lg:w-8 lg:h-8"} shrink-0 relative`}>
           <div
             className={`w-full h-full rounded-full overflow-hidden ${
               it.brandImageUrl
@@ -325,7 +482,7 @@ function ConversationRow({
             {it.brandImageUrl ? (
               <img src={toPublicUrl(it.brandImageUrl)} alt={it.brandName} className="w-full h-full object-cover" />
             ) : (
-              <span className="text-white text-sm font-bold">{initialOf(it.brandName)}</span>
+              <span className="text-white text-xs font-bold">{initialOf(it.brandName)}</span>
             )}
           </div>
           {unread && (
@@ -341,22 +498,32 @@ function ConversationRow({
             L3 — preview, 2 linhas clamped */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className={`text-sm truncate ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
-              {it.brandName}
-            </span>
-            {showEmail && (
-              <span className="text-[11px] text-[#6f6aa1] truncate font-mono hidden sm:inline">
-                {maskEmail(it.brandEmail!)}
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <span className={`text-[13px] truncate ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
+                {it.brandName}
+              </span>
+              {showEmail && (
+                <span className={`text-[10px] text-[#6f6aa1] truncate font-mono ${detailOpen ? "hidden" : "hidden lg:inline"}`}>
+                  {maskEmail(it.brandEmail!)}
+                </span>
+              )}
+            </div>
+            {(bucket === "replied" || fromCampaign) && (
+              <span className={`text-[9px] font-semibold shrink-0 ${detailOpen ? "" : "lg:hidden"} ${bucket === "replied" ? "text-[#bf2d99]" : "text-[#5e51a8]"}`}>
+                {bucket === "replied" ? "Received" : "Campaign"}
               </span>
             )}
+            <span className={`text-[10px] tabular-nums whitespace-nowrap shrink-0 ${detailOpen ? "" : "lg:hidden"} ${unread ? "font-bold text-[#bf2d99]" : "text-[#98a2b3]"}`}>
+              {formatRelative(it.lastMessageAt)}
+            </span>
           </div>
 
-          <div className={`mt-0.5 text-sm truncate ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
+          <div className={`mt-0.5 text-[13px] truncate ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
             {it.subject || <span className="text-[#98a2b3] italic font-normal">(no subject)</span>}
           </div>
 
           {preview.trim() && (
-            <p className="mt-0.5 text-xs text-[#64748b] leading-snug line-clamp-2">
+            <p className="mt-0.5 text-[11px] text-[#64748b] leading-snug line-clamp-2">
               {preview}
             </p>
           )}
@@ -365,8 +532,8 @@ function ConversationRow({
         {/* Coluna direita: data + chips empilhados verticalmente.
             Data no topo (sempre visível), chips embaixo como anotação clean.
             Em mobile, oculta tudo exceto a data pra economizar espaço. */}
-        <div className="flex flex-col items-end gap-1 shrink-0 w-[90px] md:w-[120px]">
-          <span className={`text-[11px] tabular-nums whitespace-nowrap ${unread ? "font-bold text-[#bf2d99]" : "text-[#98a2b3]"}`}>
+        {!detailOpen && <div className="hidden lg:flex flex-col items-end gap-1 shrink-0 w-[76px] md:w-[100px]">
+          <span className={`text-[10px] tabular-nums whitespace-nowrap ${unread ? "font-bold text-[#bf2d99]" : "text-[#98a2b3]"}`}>
             {formatRelative(it.lastMessageAt)}
           </span>
           <div className="hidden md:flex flex-col items-end gap-0.5 max-w-full">
@@ -419,9 +586,11 @@ function ConversationRow({
               />
             )}
           </div>
-        </div>
+        </div>}
       </div>
-    </button>
+      </button>
+      <CategoryPicker categories={categories} currentCategoryId={it.categoryId} onSelect={onSelectCategory} onCreate={onCreateCategory} />
+    </div>
   )
 }
 
@@ -441,47 +610,176 @@ function formatStopReason(reason: string): string {
 }
 
 export default function Inbox() {
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialConv = searchParams.get("conv")
 
   const [tab, setTab] = useState<Tab>("open")
+  const [draftsView, setDraftsView] = useState(false)
+  const [drafts, setDrafts] = useState<EmailDraft[]>([])
+  const [draftsLoading, setDraftsLoading] = useState(false)
+  const [draftsError, setDraftsError] = useState<string | null>(null)
+  const [draftToEdit, setDraftToEdit] = useState<EmailDraft | null>(null)
   const [items, setItems] = useState<ConversationListItem[]>([])
+  const [categories, setCategories] = useState<InboxCategory[]>([])
+  const [categoryCreateOpen, setCategoryCreateOpen] = useState(false)
+  const [categoryCreateTargetId, setCategoryCreateTargetId] = useState<string | null>(null)
+  const [categoryEditTargetId, setCategoryEditTargetId] = useState<string | null>(null)
+  const [categoryNameDraft, setCategoryNameDraft] = useState("")
+  const [categoryColorDraft, setCategoryColorDraft] = useState(CATEGORY_COLORS[0])
+  const [categoryIconDraft, setCategoryIconDraft] = useState<CategoryIconKey>("tag")
+  const [categoryPendingDelete, setCategoryPendingDelete] = useState<InboxCategory | null>(null)
+  const [categoryDeleteBusy, setCategoryDeleteBusy] = useState(false)
+  const [categoryDeleteError, setCategoryDeleteError] = useState<string | null>(null)
+  const [categoryError, setCategoryError] = useState<string | null>(null)
+  const [categoryBusy, setCategoryBusy] = useState(false)
   const [loadingList, setLoadingList] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(false)
   const [nextCursor, setNextCursor] = useState<{ before: string; beforeId: string } | null>(null)
   const [summary, setSummary] = useState<InboxSummary | null>(null)
   const [listErr, setListErr] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [bulkBusy, setBulkBusy] = useState(false)
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState<FilterKey>("all")
+  const categoryFilterId = filter.startsWith("category:") ? filter.slice("category:".length) : null
+  useEffect(() => { setSelectedIds(new Set()) }, [tab, filter])
   const [dateRange, setDateRange] = useState<DateRange>("all")
+  const [dateFrom, setDateFrom] = useState("")
+  const [dateTo, setDateTo] = useState("")
+  const [senderDraft, setSenderDraft] = useState("")
+  const [senderFilter, setSenderFilter] = useState("")
   const [sortBy, setSortBy] = useState<SortBy>(() => {
     try { return (localStorage.getItem(LS_SORT_BY) as SortBy) || "newest" } catch { return "newest" }
   })
   const [quickFilters, setQuickFilters] = useState<Set<QuickFilter>>(new Set())
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [density, setDensity] = useState<Density>(() => {
     try { return (localStorage.getItem(LS_DENSITY) as Density) || "cozy" } catch { return "cozy" }
   })
   useEffect(() => { try { localStorage.setItem(LS_DENSITY, density) } catch {} }, [density])
   useEffect(() => { try { localStorage.setItem(LS_SORT_BY, sortBy) } catch {} }, [sortBy])
-  // Toggle pra colapsar filtros no mobile — desktop sempre vê tudo (sm:hidden no botão).
-  const [showFilters, setShowFilters] = useState(false)
+  const [mobileMailboxOpen, setMobileMailboxOpen] = useState(false)
   // Compose modal — email custom (sem brand)
   const [composeOpen, setComposeOpen] = useState(false)
   // Bump pra forçar refetch da lista (usado após compose enviar)
   const [refreshKey, setRefreshKey] = useState(0)
 
-  // ProductTour listener: quando o tour quer apontar pros filtros/quickfilters
-  // (que ficam `hidden` no mobile), abrimos eles aqui pra evitar o tour pular
-  // os steps por achar o target em 0×0.
+  async function reloadDrafts() {
+    setDraftsLoading(true)
+    setDraftsError(null)
+    try {
+      const result = await listEmailDrafts()
+      setDrafts(result.drafts)
+    } catch (error: any) {
+      setDraftsError(error?.message || "Failed to load drafts")
+    } finally {
+      setDraftsLoading(false)
+    }
+  }
+
+  function openCompose(draft: EmailDraft | null = null) {
+    setDraftToEdit(draft)
+    setComposeOpen(true)
+  }
+
+  function handleDraftSaved(draft: EmailDraft) {
+    setDraftsError(null)
+    setDrafts(current => [draft, ...current.filter(item => item.id !== draft.id)])
+  }
+
+  async function removeDraft(draft: EmailDraft) {
+    if (!window.confirm(`Delete the draft “${draft.subject || "No subject"}”?`)) return
+    try {
+      await deleteEmailDraft(draft.id)
+      if (draft.kind === "brand" && draft.brandId) {
+        try { localStorage.removeItem(`wecollably.draft.brand.${draft.brandId}`) } catch {}
+      }
+      setDrafts(current => current.filter(item => item.id !== draft.id))
+    } catch (error: any) {
+      setDraftsError(error?.message || "Failed to delete draft")
+    }
+  }
+
   useEffect(() => {
-    function onShowFilters() { setShowFilters(true) }
-    window.addEventListener("product-tour:inbox:show-filters", onShowFilters as any)
-    return () => window.removeEventListener("product-tour:inbox:show-filters", onShowFilters as any)
+    if (!mobileMailboxOpen) return
+    function onEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setMobileMailboxOpen(false)
+    }
+    document.addEventListener("keydown", onEscape)
+    return () => document.removeEventListener("keydown", onEscape)
+  }, [mobileMailboxOpen])
+
+  useEffect(() => {
+    let alive = true
+    listInboxCategories()
+      .then(result => { if (alive) setCategories(result.categories) })
+      .catch(() => { /* category list can be retried when the inbox reloads */ })
+    return () => { alive = false }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    setDraftsLoading(true)
+    listEmailDrafts()
+      .then(result => { if (alive) setDrafts(result.drafts) })
+      .catch((error: any) => { if (alive) setDraftsError(error?.message || "Failed to load drafts") })
+      .finally(() => { if (alive) setDraftsLoading(false) })
+    return () => { alive = false }
   }, [])
 
   // Refs pra atalhos de teclado: focus search com Cmd+K
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  useEffect(() => {
+    if (!filterMenuOpen) return
+    const previousOverflow = document.body.style.overflow
+    const isMobile = window.matchMedia("(max-width: 1023px)").matches
+    if (isMobile) document.body.style.overflow = "hidden"
+    function onPointerDown(event: PointerEvent) {
+      if (window.matchMedia("(min-width: 1024px)").matches && !(event.target as HTMLElement).closest('[data-tour="inbox-quickfilters"]')) {
+        setFilterMenuOpen(false)
+      }
+    }
+    function onEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setFilterMenuOpen(false)
+    }
+    document.addEventListener("pointerdown", onPointerDown)
+    document.addEventListener("keydown", onEscape)
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown)
+      document.removeEventListener("keydown", onEscape)
+      if (isMobile) document.body.style.overflow = previousOverflow
+    }
+  }, [filterMenuOpen])
+
+  const conversationFilterParams = useMemo(() => {
+    let from: string | undefined
+    let to: string | undefined
+    if (dateRange === "custom") {
+      if (dateFrom) {
+        const [year, month, day] = dateFrom.split("-").map(Number)
+        from = new Date(year, month - 1, day, 0, 0, 0, 0).toISOString()
+      }
+      if (dateTo) {
+        const [year, month, day] = dateTo.split("-").map(Number)
+        to = new Date(year, month - 1, day, 23, 59, 59, 999).toISOString()
+      }
+    } else if (dateRange !== "all") {
+      const days = { "7d": 7, "30d": 30, "90d": 90 }[dateRange]
+      from = new Date(Date.now() - days * 86_400_000).toISOString()
+    }
+    return {
+      dateFrom: from,
+      dateTo: to,
+      sender: senderFilter.trim() || undefined,
+      unreadOnly: quickFilters.has("unread"),
+      attachmentsOnly: quickFilters.has("has_attachments"),
+      followupOnly: quickFilters.has("followup") || filter === "followup",
+      coldOnly: quickFilters.has("cold"),
+      categoryId: categoryFilterId || undefined,
+    }
+  }, [dateRange, dateFrom, dateTo, senderFilter, quickFilters, filter, categoryFilterId])
   function toggleQuickFilter(q: QuickFilter) {
     setQuickFilters((prev) => {
       const next = new Set(prev)
@@ -524,6 +822,13 @@ export default function Inbox() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [sending, setSending] = useState(false)
   const [sendErr, setSendErr] = useState<string | null>(null)
+  const [forwardMessage, setForwardMessage] = useState<ThreadMessage | null>(null)
+  const [forwardTo, setForwardTo] = useState("")
+  const [forwardNote, setForwardNote] = useState("")
+  const [forwarding, setForwarding] = useState(false)
+  const [forwardError, setForwardError] = useState<string | null>(null)
+  const [forwardSent, setForwardSent] = useState(false)
+  const [forwardedConversationId, setForwardedConversationId] = useState<string | null>(null)
   const threadEndRef = useRef<HTMLDivElement | null>(null)
   const listScrollRef = useRef<HTMLDivElement | null>(null)
   const listEndRef = useRef<HTMLDivElement | null>(null)
@@ -632,6 +937,7 @@ export default function Inbox() {
       const data = await listConversations({
         status: tab === "archived" ? "archived" : undefined,
         trash: tab === "trash",
+        ...(tab === "open" ? conversationFilterParams : {}),
         limit: 100,
         includeTotalUnread: false,
         before: nextCursor.before,
@@ -659,7 +965,6 @@ export default function Inbox() {
     setItems([])
     setHasMore(false)
     setNextCursor(null)
-    setSummary(null)
     ;(async () => {
       setLoadingList(true)
       setListErr(null)
@@ -667,6 +972,7 @@ export default function Inbox() {
         const data = await listConversations({
           status: tab === "archived" ? "archived" : undefined,
           trash:  tab === "trash",
+          ...(tab === "open" ? conversationFilterParams : {}),
           limit: 100,
           includeTotalUnread: false,
         })
@@ -684,29 +990,27 @@ export default function Inbox() {
       }
     })()
     return () => { alive = false }
-  }, [tab, refreshKey])
+  }, [tab, refreshKey, conversationFilterParams])
 
-  // Resumo persistido no backend, independente dos 100 itens da lista.
-  // A leitura do cache é rápida; se estiver vencido, o backend atualiza em background.
+  // O resumo tem ciclo próprio, independente do filtro da lista. Mantemos os
+  // valores atuais em tela até o escopo mudar ou chegar uma atualização pedida.
   useEffect(() => {
     let alive = true
     let timer: ReturnType<typeof setTimeout> | undefined
+    let attempts = 0
     const scope = tab === "open" ? "active" : tab
-    async function loadSummary() {
+    async function loadInitialSummary() {
       try {
         const result = await getInboxSummary(scope)
         if (!alive) return
         if (result.summary) setSummary(result.summary)
-        timer = setTimeout(loadSummary, result.stale ? 1_500 : 15_000)
+        else if (++attempts < 12) timer = setTimeout(loadInitialSummary, 700)
       } catch {
-        if (alive) timer = setTimeout(loadSummary, 15_000)
+        if (alive && ++attempts < 12) timer = setTimeout(loadInitialSummary, 1_500)
       }
     }
-    void loadSummary()
-    return () => {
-      alive = false
-      if (timer) clearTimeout(timer)
-    }
+    void loadInitialSummary()
+    return () => { alive = false; if (timer) clearTimeout(timer) }
   }, [tab, refreshKey])
 
   // Carrega o próximo lote quando o marcador no fim da lista entra na área visível.
@@ -792,12 +1096,10 @@ export default function Inbox() {
       textQ = textQ.replace(/(?:^|\s)from:\S+/gi, "").trim()
     }
 
-    // Date range cutoff
-    const cutoff = (() => {
-      if (dateRange === "all") return null
-      const days = { "7d": 7, "30d": 30, "90d": 90 }[dateRange]
-      return Date.now() - days * 86_400_000
-    })()
+    // Mantém os filtros aplicados também na página carregada enquanto a próxima
+    // página já está sendo buscada com os mesmos critérios no backend.
+    const fromMs = conversationFilterParams.dateFrom ? +new Date(conversationFilterParams.dateFrom) : null
+    const toMs = conversationFilterParams.dateTo ? +new Date(conversationFilterParams.dateTo) : null
     const COLD_MS = 14 * 86_400_000
 
     const list = items.filter(it => {
@@ -808,12 +1110,16 @@ export default function Inbox() {
       }
       // from: filtra por email do contato
       if (fromQ && !(it.brandEmail || "").toLowerCase().includes(fromQ)) return false
+      if (senderFilter && !(it.brandEmail || "").toLowerCase().includes(senderFilter.toLowerCase())) return false
       // Date range
-      if (cutoff !== null && +new Date(it.lastMessageAt) < cutoff) return false
+      const messageTime = +new Date(it.lastMessageAt)
+      if (fromMs !== null && messageTime < fromMs) return false
+      if (toMs !== null && messageTime > toMs) return false
       // Primary filter pill
+      if (categoryFilterId && it.categoryId !== categoryFilterId) return false
       if (filter === "awaiting_you"   && it.lastDirection !== "inbound") return false
       if (filter === "awaiting_brand" && it.lastDirection !== "outbound") return false
-      if (filter === "followup"       && (it.followupIndex || 0) <= 0) return false
+      if ((filter === "followup" || quickFilters.has("followup")) && (it.followupIndex || 0) <= 0 && !it.nextFollowupAt) return false
       if (filter === "campaign"       && !isFromCampaign(it)) return false
       // Quick filters (AND entre eles)
       if (quickFilters.has("unread") && (it.unreadCount || 0) === 0) return false
@@ -840,7 +1146,17 @@ export default function Inbox() {
       list.sort((a, b) => (b.followupIndex || 0) - (a.followupIndex || 0))
     }
     return list
-  }, [items, query, filter, dateRange, sortBy, quickFilters, campaignConvIds, campaignTargets])
+  }, [items, query, filter, dateRange, dateFrom, dateTo, senderFilter, sortBy, quickFilters, campaignConvIds, campaignTargets, conversationFilterParams])
+
+  const filteredDrafts = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return drafts
+    return drafts.filter(draft => {
+      const bodyText = (draft.html || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")
+      const haystack = `${draft.brandName || ""} ${draft.recipients.join(" ")} ${draft.recipientText} ${draft.subject} ${bodyText}`.toLowerCase()
+      return haystack.includes(q)
+    })
+  }, [drafts, query])
 
   const grouped = useMemo(() => {
     const buckets: Record<Bucket, ConversationListItem[]> = { replied: [], opened: [], awaiting: [], followup: [], cold: [] }
@@ -848,13 +1164,18 @@ export default function Inbox() {
     return buckets
   }, [filtered])
 
-  const filterCounts = {
+  const filterCounts: Record<MailboxFilterKey, number> = {
     all: summary?.total ?? 0,
     awaiting_you: summary?.received ?? 0,
     awaiting_brand: summary?.sent ?? 0,
     followup: summary?.followups ?? 0,
     campaign: summary?.campaign ?? 0,
   }
+  const activeFilterCount = (dateRange !== "all" ? 1 : 0)
+    + (senderFilter ? 1 : 0)
+    + (filter !== "all" ? 1 : 0)
+    + quickFilters.size
+    + (filter !== "all" && sortBy !== "newest" ? 1 : 0)
   const totalUnread = summary?.unread ?? 0
   const weekCount = summary?.thisWeek ?? 0
 
@@ -881,19 +1202,155 @@ export default function Inbox() {
     if (refreshing) return
     setRefreshing(true)
     try {
+      if (draftsView) {
+        await reloadDrafts()
+        return
+      }
       const data = await listConversations({
         status: tab === "archived" ? "archived" : undefined,
         trash:  tab === "trash",
+        ...(tab === "open" ? conversationFilterParams : {}),
         limit: 100,
         includeTotalUnread: false,
       })
       setItems(tab === "open" ? data.items.filter(c => c.status !== "archived") : data.items)
       setHasMore(data.hasMore)
       setNextCursor(data.nextCursor)
-      const summaryResult = await getInboxSummary(tab === "open" ? "active" : tab, true)
+      const summaryScope = tab === "open" ? "active" : tab
+      let summaryResult = await getInboxSummary(summaryScope, true)
       if (summaryResult.summary) setSummary(summaryResult.summary)
+      for (let attempt = 0; summaryResult.stale && attempt < 12; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 500))
+        summaryResult = await getInboxSummary(summaryScope)
+        if (summaryResult.summary) setSummary(summaryResult.summary)
+      }
     } catch { /* silencioso — UI já mostra erro no fetch principal */ }
     finally { setRefreshing(false) }
+  }
+
+  function toggleSelected(id: string) {
+    setSelectedIds(current => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  async function assignCategory(item: ConversationListItem, categoryId: string | null) {
+    const previous = item.categoryId
+    setItems(current => current.map(row => row.id === item.id ? { ...row, categoryId } : row))
+    try {
+      await setConversationCategory(item.id, categoryId)
+    } catch (error: any) {
+      setItems(current => current.map(row => row.id === item.id ? { ...row, categoryId: previous } : row))
+      setListErr(error?.message || "Failed to update category")
+    }
+  }
+
+  async function saveNewCategory() {
+    const name = categoryNameDraft.trim()
+    if (!name || categoryBusy) return
+    setCategoryBusy(true)
+    setCategoryError(null)
+    try {
+      const category = categoryEditTargetId
+        ? (await updateInboxCategory(categoryEditTargetId, name, categoryColorDraft, categoryIconDraft)).category
+        : (await createInboxCategory(name, categoryColorDraft, categoryIconDraft)).category
+      if (categoryEditTargetId) {
+        setCategories(current => current.map(item => item.id === category.id ? category : item))
+      } else {
+        setCategories(current => [...current, category])
+      }
+      if (!categoryEditTargetId && categoryCreateTargetId) {
+        const item = items.find(row => row.id === categoryCreateTargetId)
+        if (item) await assignCategory(item, category.id)
+      }
+      setCategoryNameDraft("")
+      setCategoryColorDraft(CATEGORY_COLORS[0])
+      setCategoryIconDraft("tag")
+      setCategoryEditTargetId(null)
+      setCategoryCreateTargetId(null)
+      setCategoryCreateOpen(false)
+    } catch (error: any) {
+      setCategoryError(error?.message === "category_already_exists" ? "A category with this name already exists." : error?.message || "Could not create category.")
+    } finally {
+      setCategoryBusy(false)
+    }
+  }
+
+  function editCategory(category: InboxCategory) {
+    setCategoryEditTargetId(category.id)
+    setCategoryCreateTargetId(null)
+    setCategoryNameDraft(category.name)
+    setCategoryColorDraft(category.color)
+    setCategoryIconDraft((category.icon || "tag") as CategoryIconKey)
+    setCategoryError(null)
+    setCategoryCreateOpen(true)
+  }
+
+  function createCategoryForConversation(conversationId: string | null = null) {
+    setCategoryEditTargetId(null)
+    setCategoryCreateTargetId(conversationId)
+    setCategoryNameDraft("")
+    setCategoryColorDraft(CATEGORY_COLORS[0])
+    setCategoryIconDraft("tag")
+    setCategoryError(null)
+    setCategoryCreateOpen(true)
+  }
+
+  async function removeCategory(category: InboxCategory) {
+    setCategoryDeleteError(null)
+    setCategoryPendingDelete(category)
+  }
+
+  async function confirmDeleteCategory() {
+    if (!categoryPendingDelete || categoryDeleteBusy) return
+    const category = categoryPendingDelete
+    setCategoryDeleteBusy(true)
+    setCategoryDeleteError(null)
+    try {
+      await deleteInboxCategory(category.id)
+      setCategories(current => current.filter(item => item.id !== category.id))
+      setItems(current => current.map(item => item.categoryId === category.id ? { ...item, categoryId: null } : item))
+      if (categoryFilterId === category.id) setFilter("all")
+      setCategoryPendingDelete(null)
+    } catch (error: any) {
+      setCategoryDeleteError(error?.message || "Failed to delete category. Please try again.")
+    } finally {
+      setCategoryDeleteBusy(false)
+    }
+  }
+
+  async function runBulkAction(action: "archive" | "trash") {
+    const ids = [...selectedIds]
+    if (!ids.length || bulkBusy) return
+    setBulkBusy(true)
+    try {
+      await bulkConversations(ids, action)
+      setSelectedIds(new Set())
+      if (activeId && ids.includes(activeId)) setActiveId(null)
+      setRefreshKey(key => key + 1)
+    } catch (error: any) {
+      setListErr(error?.message || "Failed to update conversations")
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  async function runBulkCategory(categoryId: string | null) {
+    const ids = [...selectedIds]
+    if (!ids.length || bulkBusy) return
+    setBulkBusy(true)
+    try {
+      await bulkConversations(ids, "category", categoryId)
+      setItems(current => current.map(item => ids.includes(item.id) ? { ...item, categoryId } : item))
+      setSelectedIds(new Set())
+    } catch (error: any) {
+      setListErr(error?.message || "Failed to categorize conversations")
+    } finally {
+      setBulkBusy(false)
+    }
   }
 
   // ===== Keyboard shortcuts: Cmd+K → focus search, J/K (↓/↑) → navega =====
@@ -983,6 +1440,49 @@ export default function Inbox() {
     }
   }
 
+  function openForward(message: ThreadMessage) {
+    setForwardMessage(message)
+    setForwardTo("")
+    setForwardNote("")
+    setForwardError(null)
+    setForwardSent(false)
+    setForwardedConversationId(null)
+  }
+
+  async function handleForward() {
+    if (!activeId || !forwardMessage || forwarding || forwardSent) return
+    const to = forwardTo.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      setForwardError("Enter a valid email address.")
+      return
+    }
+    setForwarding(true)
+    setForwardError(null)
+    try {
+      const result = await forwardConversationMessage(activeId, {
+        messageId: forwardMessage.id,
+        to,
+        note: forwardNote.trim() || undefined,
+      })
+      setForwardSent(true)
+      setForwardedConversationId(result.conversationId)
+      setRefreshKey(key => key + 1)
+    } catch (error: any) {
+      const code = String(error?.message || "")
+      setForwardError(code === "email_month_quota_exceeded"
+        ? "You have no email sends left this month."
+        : code === "forward_attachment_unavailable"
+          ? "An attachment could not be loaded, so the message was not forwarded."
+          : code === "attachments_too_large"
+            ? "The message attachments exceed the 10 MB forwarding limit."
+            : code === "invalid_recipient_email"
+              ? "Enter a valid email address."
+              : "Could not forward this email. Please try again.")
+    } finally {
+      setForwarding(false)
+    }
+  }
+
   async function handlePauseFollowup() {
     if (!activeId) return
     try {
@@ -1069,306 +1569,298 @@ export default function Inbox() {
     }
   }
 
+  function renderFilterPanel(idSuffix: string) {
+    return <section role="dialog" aria-modal={idSuffix === "mobile"} aria-labelledby={`inbox-filter-title-${idSuffix}`} className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white text-[#2f2b54] shadow-2xl shadow-[#2f2b54]/20 lg:max-h-[min(78vh,720px)] lg:w-[380px] lg:rounded-2xl">
+      <header className="flex shrink-0 items-center justify-between border-b border-[#f0f2f6] px-5 py-4">
+        <div><h2 id={`inbox-filter-title-${idSuffix}`} className="text-sm font-bold">Filters</h2><p className="mt-0.5 text-[11px] text-[#98a2b3]">Narrow down your inbox conversations.</p></div>
+        <button type="button" onClick={() => setFilterMenuOpen(false)} aria-label="Close filters" className="flex h-8 w-8 items-center justify-center rounded-full text-[#98a2b3] hover:bg-[#f0f2f6] hover:text-[#2f2b54]"><X size={16} /></button>
+      </header>
+      <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        <div>
+          <h3 className="mb-2.5 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Date range</h3>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {([ ["all", "All time"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"], ["custom", "Custom range"] ] as Array<[DateRange, string]>).map(([key, label]) => <button key={key} type="button" disabled={tab !== "open"} aria-pressed={dateRange === key} onClick={() => setDateRange(key)} className={`min-h-10 rounded-xl border px-2.5 text-[11px] font-semibold transition disabled:opacity-40 ${dateRange === key ? "border-[#5e51a8]/30 bg-[#f0edff] text-[#4b3d91]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#c9c3e8] hover:bg-[#faf9ff]"}`}>{label}</button>)}
+          </div>
+          {dateRange === "custom" && <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="text-[11px] font-semibold text-[#64748b]">From<input type="date" value={dateFrom} max={dateTo || undefined} onChange={event => setDateFrom(event.target.value)} disabled={tab !== "open"} className="mt-1 h-10 w-full rounded-lg border border-[#e6e8ec] bg-[#f8f9fb] px-3 text-xs text-[#2f2b54] [color-scheme:light] focus:border-[#5e51a8]/50 focus:outline-none" /></label>
+            <label className="text-[11px] font-semibold text-[#64748b]">To<input type="date" value={dateTo} min={dateFrom || undefined} onChange={event => setDateTo(event.target.value)} disabled={tab !== "open"} className="mt-1 h-10 w-full rounded-lg border border-[#e6e8ec] bg-[#f8f9fb] px-3 text-xs text-[#2f2b54] [color-scheme:light] focus:border-[#5e51a8]/50 focus:outline-none" /></label>
+          </div>}
+          {dateRange === "custom" && <p className="mt-1.5 text-[10px] text-[#98a2b3]">Set either date for an open-ended range, or both for a specific period.</p>}
+        </div>
+
+        <div className="border-t border-[#f0f2f6] pt-4">
+          <h3 className="mb-2.5 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Sender</h3>
+          <div className="flex gap-2">
+            <input type="text" value={senderDraft} onChange={event => setSenderDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter") setSenderFilter(senderDraft.trim()) }} placeholder="Email address" disabled={tab !== "open"} className="h-10 min-w-0 flex-1 rounded-lg border border-[#e6e8ec] bg-[#f8f9fb] px-3 text-xs text-[#2f2b54] placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50 focus:outline-none disabled:opacity-40" />
+            <button type="button" onClick={() => setSenderFilter(senderDraft.trim())} disabled={tab !== "open"} className="h-10 rounded-lg bg-[#f0edff] px-3 text-[11px] font-bold text-[#4b3d91] hover:bg-[#e8e3ff] disabled:opacity-40">Apply</button>
+          </div>
+          {senderFilter && <button type="button" onClick={() => { setSenderFilter(""); setSenderDraft("") }} className="mt-2 text-[10px] font-semibold text-[#5e51a8] hover:text-[#3d3279]">Clear sender: {senderFilter}</button>}
+        </div>
+
+        <div className="border-t border-[#f0f2f6] pt-4">
+          <h3 className="mb-2.5 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Conversation filters</h3>
+          <div className="grid grid-cols-2 gap-2">
+            {([
+              { k: "unread", label: "Unread only" },
+              { k: "has_attachments", label: "Has attachments" },
+              { k: "followup", label: "Follow-up" },
+              { k: "cold", label: "No activity · 14d+" },
+            ] as Array<{ k: QuickFilter; label: string }>).map(({ k, label }) => {
+              const on = quickFilters.has(k)
+              return <button key={k} type="button" aria-pressed={on} disabled={tab !== "open"} onClick={() => toggleQuickFilter(k)} className={`min-h-10 rounded-xl border px-3 text-left text-[11px] font-semibold transition disabled:opacity-40 ${on ? "border-[#5e51a8]/30 bg-[#f0edff] text-[#4b3d91]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#c9c3e8] hover:bg-[#faf9ff]"}`}>{label}</button>
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 border-t border-[#f0f2f6] pt-4 sm:grid-cols-2">
+          <label className="block min-w-0"><span className="mb-2 block text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Sort by</span><select value={filter === "all" ? "newest" : sortBy} onChange={event => setSortBy(event.target.value as SortBy)} disabled={tab !== "open" || filter === "all"} className="h-10 w-full rounded-lg border border-[#e6e8ec] bg-[#f8f9fb] px-3 text-xs font-medium text-[#2f2b54] focus:border-[#5e51a8]/50 focus:outline-none disabled:opacity-40"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="unread">Unread first</option><option value="most_replies">Most replies</option></select></label>
+          <div><span className="mb-2 block text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">List density</span><div className="flex h-10 rounded-lg bg-[#f8f9fb] p-1"><button type="button" onClick={() => setDensity("cozy")} aria-pressed={density === "cozy"} className={`flex-1 rounded-md text-[10px] font-semibold ${density === "cozy" ? "bg-white text-[#4b3d91] shadow-sm" : "text-[#64748b]"}`}><Rows4 size={13} className="mr-1 inline" />Comfortable</button><button type="button" onClick={() => setDensity("compact")} aria-pressed={density === "compact"} className={`flex-1 rounded-md text-[10px] font-semibold ${density === "compact" ? "bg-white text-[#4b3d91] shadow-sm" : "text-[#64748b]"}`}><Rows3 size={13} className="mr-1 inline" />Compact</button></div></div>
+        </div>
+      </div>
+      <footer className="flex shrink-0 items-center justify-between border-t border-[#f0f2f6] bg-[#fcfcfd] px-5 py-3.5">
+        <button type="button" disabled={activeFilterCount === 0} onClick={() => { setDateRange("all"); setDateFrom(""); setDateTo(""); setSenderFilter(""); setSenderDraft(""); setSortBy("newest"); setFilter("all"); setQuickFilters(new Set()) }} className="h-9 rounded-lg px-3 text-[11px] font-semibold text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54] disabled:opacity-40">Clear all</button>
+        <button type="button" onClick={() => setFilterMenuOpen(false)} className="h-9 rounded-lg bg-[#5e51a8] px-5 text-[11px] font-bold text-white shadow-sm transition hover:bg-[#4b3d91]">Done</button>
+      </footer>
+    </section>
+  }
+
   return (
     <main className="flex flex-col w-full h-full overflow-hidden">
-      {/* ===== HEADER full-width — escondido quando lendo um email pra dar
-            a tela inteira ao conteúdo (sem distração de busca/filtros). ===== */}
-      {!activeId && (
-      <div className="px-4 lg:px-10 pt-6 lg:pt-10 pb-3 border-b border-[#e6e8ec]">
-        {/* Row 1: título+stats (esquerda) + tabs (centro) + date+sort+match (direita) */}
+      {/* Header e busca permanecem visíveis no desktop enquanto a thread está aberta. */}
+      <div className={`${activeId ? "hidden lg:block" : "block"} px-4 lg:px-8 pt-6 lg:pt-7 pb-3 border-b border-[#e6e8ec]`}>
+        {/* Row 1: título+stats (esquerda) + tabs (centro) */}
         <div className="flex items-center gap-3 flex-wrap">
           <div className="shrink-0 flex-1 sm:flex-initial">
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMobileMailboxOpen(true)}
+                aria-label="Open mailboxes"
+                aria-expanded={mobileMailboxOpen}
+                data-tour="inbox-tabs"
+                className="lg:hidden w-8 h-8 -ml-1 rounded-full text-[#64748b] hover:bg-[#f0f2f6] flex items-center justify-center shrink-0"
+              >
+                <Menu size={17} />
+              </button>
               <InboxIcon size={18} className="text-[#5e51a8]" />
-              <span className="text-sm font-bold text-[#2f2b54]">Inbox</span>
-              {summary && totalUnread > 0 && (
+              <span className="text-sm font-bold text-[#2f2b54]">{draftsView ? "Drafts" : "Inbox"}</span>
+              {!draftsView && summary && totalUnread > 0 && (
                 <span className="text-[10px] font-bold gradient-brand text-white rounded-full px-1.5 py-0.5 tabular-nums">
                   {totalUnread}
                 </span>
               )}
-              {/* Compose button — mobile only, à direita da linha do título.
-                 No desktop fica na linha dos quick filters (ver abaixo). */}
+              {/* New email fica no cabeçalho mobile; no desktop fica na sidebar. */}
               <button
                 type="button"
-                onClick={() => setComposeOpen(true)}
-                className="ml-auto sm:hidden inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-[11px] font-bold hover:opacity-90 transition"
+                onClick={() => openCompose()}
+                className="ml-auto lg:hidden inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-[11px] font-bold hover:opacity-90 transition"
               >
-                <PenSquare size={11} /> New
+                <PenSquare size={11} /> New email
               </button>
             </div>
-            <p className="hidden sm:block text-[10px] text-[#64748b] mt-0.5">
-              <span className={summary && totalUnread > 0 ? "font-bold text-[#bf2d99]" : ""}>
+            {!draftsView && <p className="hidden sm:block text-[10px] text-[#64748b] mt-0.5">
+              <span className={!draftsView && summary && totalUnread > 0 ? "font-bold text-[#bf2d99]" : ""}>
                 {summary ? totalUnread : "—"} unread
               </span>
               <span className="text-[#cbd5e1]"> · </span>
               <span><strong className="text-[#2f2b54]">{summary?.total ?? "—"}</strong> total</span>
               <span className="text-[#cbd5e1]"> · </span>
               <span><strong className="text-[#2f2b54]">{summary ? weekCount : "—"}</strong> this week</span>
-            </p>
+            </p>}
           </div>
 
-          {/* Tabs centralizadas — toggle de filtros (mobile-only) fica colado nelas */}
-          <div className="flex-1 flex justify-center items-center gap-2" data-tour="inbox-tabs">
-            <div className="flex items-center gap-1 rounded-full bg-[#f0f2f6] p-1">
-              {(["open", "archived", "trash"] as const).map(t => (
-                <button
-                  key={t}
-                  onClick={() => { setTab(t); setActiveId(null) }}
-                  className={`px-3 h-7 rounded-full text-[11px] font-bold transition ${
-                    tab === t
-                      ? "bg-white text-[#2f2b54] shadow-sm"
-                      : "text-[#64748b] hover:text-[#2f2b54]"
-                  }`}
-                >
-                  {t === "open" ? "Active" : t === "archived" ? "Archived" : "Trash"}
-                </button>
-              ))}
-            </div>
-            {/* Toggle de filtros — mobile only. Esconde search/date-sort/pílulas
-                pra ganhar tela. Quick filters ativos viram badge pra dar feedback. */}
-            <button
-              type="button"
-              onClick={() => setShowFilters(v => !v)}
-              aria-expanded={showFilters}
-              aria-label={showFilters ? "Hide filters" : "Show filters"}
-              className="sm:hidden inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-[#f0f2f6] text-[#64748b] hover:bg-[#e6e8ec] text-[10px] font-bold transition"
-            >
-              <FilterIcon size={11} />
-              {showFilters ? "Hide" : "Filters"}
-              {!showFilters && quickFilters.size > 0 && (
-                <span className="text-[9px] tabular-nums bg-[#5e51a8] text-white rounded-full px-1.5 py-0.5">
-                  {quickFilters.size}
-                </span>
-              )}
-              <ChevronDown size={10} className={`transition-transform ${showFilters ? "rotate-180" : ""}`} />
-            </button>
-          </div>
-
-          {/* Date + Sort + match counter (direita). Em tabs Archived/Trash
-              os controles ficam INVISÍVEIS mas reservam o espaço — assim o
-              layout do header não pula quando troca de tab.
-              Mobile: escondido por default, toggle pra mostrar. */}
-          <div
-            className={`${showFilters ? "flex" : "hidden sm:flex"} items-center gap-2 shrink-0 ${tab !== "open" ? "sm:invisible" : ""}`}
-            aria-hidden={tab !== "open"}
-          >
-            <select
-              value={dateRange}
-              onChange={(e) => setDateRange(e.target.value as DateRange)}
-              disabled={tab !== "open"}
-              className="h-8 pl-2.5 pr-7 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] text-[10px] font-bold text-[#64748b] focus:outline-none cursor-pointer appearance-none bg-no-repeat"
-              style={{ backgroundImage: "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='3'><path d='m6 9 6 6 6-6'/></svg>\")", backgroundPosition: "right 8px center" }}
-            >
-              <option value="all">All time</option>
-              <option value="7d">Last 7d</option>
-              <option value="30d">Last 30d</option>
-              <option value="90d">Last 90d</option>
-            </select>
-            <select
-              value={filter === "all" ? "newest" : sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortBy)}
-              disabled={tab !== "open" || filter === "all"}
-              className="h-8 pl-2.5 pr-7 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] text-[10px] font-bold text-[#64748b] focus:outline-none cursor-pointer appearance-none bg-no-repeat"
-              style={{ backgroundImage: "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='3'><path d='m6 9 6 6 6-6'/></svg>\")", backgroundPosition: "right 8px center" }}
-            >
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-              <option value="unread">Unread first</option>
-              <option value="most_replies">Most replies</option>
-            </select>
-            <span className="text-[10px] text-[#98a2b3] tabular-nums">
-              {filtered.length} match{filtered.length === 1 ? "" : "es"}
-            </span>
-          </div>
         </div>
+      </div>
 
-        {/* Row 2: search (cresce até a direita) + density/refresh no canto direito.
-            Mobile: escondido por default, abre pelo toggle de filtros. */}
-        <div data-tour="inbox-filters" className={`mt-3 ${showFilters ? "flex" : "hidden sm:flex"} items-center gap-2`}>
-          <div className="relative flex-1">
-            <SearchIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
-            <input
-              ref={searchInputRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder='Search… (e.g. "nike" or "from:brand.com")'
-              className="w-full h-9 pl-8 pr-16 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] text-xs text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:bg-white focus:border-[#2f2b54]/40"
-            />
-            <span className="absolute right-9 top-1/2 -translate-y-1/2 text-[9px] font-mono text-[#cbd5e1] pointer-events-none">
-              ⌘K
-            </span>
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#98a2b3] hover:text-[#2f2b54]"
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => setDensity(d => d === "cozy" ? "compact" : "cozy")}
-              title={`Switch to ${density === "cozy" ? "compact" : "cozy"} view`}
-              aria-label="Toggle density"
-              className="w-9 h-9 rounded-full text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54] flex items-center justify-center transition"
-            >
-              {density === "cozy" ? <Rows4 size={15} /> : <Rows3 size={15} />}
-            </button>
-            <button
-              type="button"
-              onClick={refreshList}
-              disabled={refreshing}
-              title="Refresh inbox"
-              aria-label="Refresh"
-              className="w-9 h-9 rounded-full text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54] flex items-center justify-center transition disabled:opacity-50"
-            >
-              <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
-            </button>
-          </div>
-        </div>
-
-        {/* Row 3: contextual por tab.
-            Active   = filter pills primários + quick filters
-            Archived = count + nota explicativa
-            Trash    = count + nota auto-purge + botão Empty trash
-            Mobile: pills do Active escondem por default (Archived/Trash messages
-            ficam sempre pra dar contexto). */}
-        <div data-tour="inbox-quickfilters" className={`mt-3 ${tab === "open" && !showFilters ? "hidden sm:flex" : "flex"} flex-wrap items-center gap-1.5 min-h-[28px]`}>
-          {tab === "open" && (
-            <>
+      {/* ===== Body: list full-width OR email view full-width ===== */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <aside className="hidden lg:flex lg:w-[160px] xl:w-[180px] shrink-0 min-h-0 flex-col border-r border-[#e6e8ec] px-2 pt-3 pb-7 overflow-hidden">
+          <div className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-4 pb-3">
+          <div>
+            <p className="px-2 mb-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Mailboxes</p>
+            <div className="flex flex-col gap-1">
               {([
-                { k: "all",            label: "All" },
-                { k: "awaiting_you",   label: "Received" },
-                { k: "awaiting_brand", label: "Sent" },
-                { k: "followup",       label: "Follow-up" },
-                { k: "campaign",       label: "Campaign" },
-              ] as Array<{ k: FilterKey; label: string }>).map(({ k, label }) => (
-                <button
-                  key={k}
-                  onClick={() => setFilter(k)}
-                  className={`text-[11px] font-bold px-2.5 h-7 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 transition ${
-                    filter === k
-                      ? "bg-[#2f2b54] text-white"
-                      : "text-[#64748b] hover:bg-[#f0f2f6]"
-                  }`}
-                >
-                  {label}
-                  <span className={`text-[10px] tabular-nums ${filter === k ? "text-white/70" : "text-[#98a2b3]"}`}>
-                    {summary ? filterCounts[k] : "—"}
-                  </span>
-                </button>
-              ))}
-              <span className="w-px h-5 bg-[#e6e8ec] mx-2" aria-hidden />
-              <FilterIcon size={11} className="text-[#cbd5e1] shrink-0" />
-              {([
-                { k: "unread",          label: "Unread" },
-                { k: "has_attachments", label: "Attachments" },
-                { k: "cold",            label: "Cold (14d+)" },
-              ] as Array<{ k: QuickFilter; label: string }>).map(({ k, label }) => {
-                const on = quickFilters.has(k)
+                { k: "all", label: "All", icon: <InboxIcon size={15} /> },
+                { k: "awaiting_you", label: "Received", icon: <Eye size={15} /> },
+                { k: "awaiting_brand", label: "Sent", icon: <Send size={15} /> },
+                { k: "followup", label: "Follow-up", icon: <Repeat size={15} /> },
+                { k: "campaign", label: "Campaign", icon: <Megaphone size={15} /> },
+              ] as Array<{ k: MailboxFilterKey; label: string; icon: React.ReactNode }>).map(({ k, label, icon }) => {
+                const selected = tab === "open" && filter === k
                 return (
                   <button
                     key={k}
-                    onClick={() => toggleQuickFilter(k)}
-                    className={`text-[10px] font-bold px-2 h-6 rounded-full whitespace-nowrap inline-flex items-center gap-1 transition border ${
-                      on
-                        ? "bg-[#f7f3ff] border-[#5e51a8] text-[#5e51a8]"
-                        : "bg-white border-[#e6e8ec] text-[#98a2b3] hover:border-[#5e51a8]/40 hover:text-[#64748b]"
-                    }`}
+                    type="button"
+                    onClick={() => { setDraftsView(false); setTab("open"); setFilter(k); setActiveId(null) }}
+                    className={`w-full h-8 px-2 rounded-lg flex items-center gap-2 text-left text-[11px] font-semibold transition ${selected ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}
                   >
-                    {on && <span className="text-[8px]">●</span>}
-                    {label}
+                    <span className="shrink-0">{icon}</span>
+                    <span className="flex-1">{label}</span>
+                    <span className="text-[9px] tabular-nums text-[#98a2b3]">{summary ? filterCounts[k] : "—"}</span>
                   </button>
                 )
               })}
-              {quickFilters.size > 0 && (
-                <button
-                  onClick={() => setQuickFilters(new Set())}
-                  className="text-[10px] text-[#98a2b3] hover:text-[#bf2d99] ml-auto"
-                >
-                  Clear
-                </button>
-              )}
-              {/* Compose button — desktop only, à direita da linha de quick
-                 filters. No mobile fica na linha do título (sm:hidden lá).
-                 ml-auto empurra pra direita; quando o Clear acima existe ele
-                 já consumiu o ml-auto, então este fica colado à direita do Clear. */}
-              <button
-                type="button"
-                onClick={() => setComposeOpen(true)}
-                className={`hidden sm:inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-[11px] font-bold hover:opacity-90 transition ${
-                  quickFilters.size > 0 ? "" : "ml-auto"
-                }`}
-              >
-                <PenSquare size={11} /> New email
-              </button>
-            </>
-          )}
-
-          {tab === "archived" && (
-            <div className="w-full flex items-center gap-2 text-[11px] text-[#64748b]">
-              <Archive size={12} className="text-[#98a2b3] shrink-0" />
-              <span>
-                <strong className="text-[#2f2b54] tabular-nums">{summary?.total ?? "—"}</strong> archived
-                <span className="text-[#cbd5e1]"> · </span>
-                These don't count toward your active inbox. Open one to <strong className="text-[#5e51a8]">Unarchive</strong>.
-              </span>
             </div>
-          )}
+            <button type="button" onClick={() => { setDraftsView(true); setTab("open"); setFilter("all"); setActiveId(null); setSelectedIds(new Set()) }} className={`mt-1 w-full h-8 px-2 rounded-lg flex items-center gap-2 text-left text-[11px] font-semibold transition ${draftsView ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
+              <FileText size={15} className="shrink-0" /><span className="flex-1">Drafts</span><span className="text-[9px] tabular-nums text-[#98a2b3]">{drafts.length}</span>
+            </button>
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between px-2">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Categories</p>
+              <button type="button" onClick={() => createCategoryForConversation()} aria-label="Create category" title="Create category" className="flex h-5 w-5 items-center justify-center rounded text-[#98a2b3] hover:bg-[#f0edff] hover:text-[#5e51a8]"><Plus size={13} /></button>
+            </div>
+            <div className="flex flex-col gap-1">
+              {categories.map(category => <div key={category.id} className="group flex items-center gap-0.5">
+                <button type="button" onClick={() => { setDraftsView(false); setTab("open"); setFilter(`category:${category.id}`); setActiveId(null) }} className={`flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-[11px] font-semibold transition ${tab === "open" && categoryFilterId === category.id ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
+                  <CategoryGlyph icon={category.icon} color={category.color} size={14} className="shrink-0" /><span className="truncate">{category.name}</span>
+                </button>
+                <button type="button" onClick={() => editCategory(category)} aria-label={`Edit ${category.name}`} title="Edit category" className="flex h-7 w-5 shrink-0 items-center justify-center rounded text-[#b7bec9] opacity-0 transition hover:bg-[#f0edff] hover:text-[#5e51a8] group-hover:opacity-100 focus:opacity-100"><Pencil size={11} /></button>
+                <button type="button" onClick={() => void removeCategory(category)} aria-label={`Delete ${category.name}`} title="Delete category" className="flex h-7 w-5 shrink-0 items-center justify-center rounded text-[#b7bec9] opacity-0 transition hover:bg-red-50 hover:text-red-500 group-hover:opacity-100 focus:opacity-100"><X size={12} /></button>
+              </div>)}
+              {categories.length === 0 && <p className="px-2 py-1 text-[10px] text-[#98a2b3]">No categories yet</p>}
+            </div>
+          </div>
+
+          <div>
+            <p className="px-2 mb-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Other</p>
+            <div className="flex flex-col gap-1">
+              {([
+                { k: "archived", label: "Archived", icon: <Archive size={15} /> },
+                { k: "trash", label: "Trash", icon: <Trash2 size={15} /> },
+              ] as const).map(({ k, label, icon }) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => { setDraftsView(false); setTab(k); setActiveId(null) }}
+                  className={`w-full h-8 px-2 rounded-lg flex items-center gap-2 text-left text-[11px] font-semibold transition ${tab === k ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}
+                >
+                  <span className="shrink-0">{icon}</span>
+                  <span className="flex-1">{label}</span>
+                  <span className="text-[10px] tabular-nums text-[#98a2b3]">{tab === k && summary ? summary.total : ""}</span>
+                </button>
+              ))}
+            </div>
+          </div>
 
           {tab === "trash" && (
-            <div className="w-full flex items-center justify-between gap-3 text-[11px] text-[#64748b]">
-              <div className="inline-flex items-center gap-2 min-w-0">
-                <Trash2 size={12} className="text-[#98a2b3] shrink-0" />
-                <span className="truncate">
-                  <strong className="text-[#2f2b54] tabular-nums">{summary?.total ?? "—"}</strong> in trash
-                  <span className="text-[#cbd5e1]"> · </span>
-                  Auto-deleted after <strong className="text-[#2f2b54]">15 days</strong>. Open one to restore or delete now.
-                </span>
-              </div>
-              {items.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setEmptyTrashOpen(true)}
-                  className="text-[10px] font-bold text-red-600 hover:text-red-700 inline-flex items-center gap-1 shrink-0"
-                >
-                  <Trash2 size={11} /> Empty trash
-                </button>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() => setEmptyTrashOpen(true)}
+              disabled={!items.length || emptyingTrash}
+              className="w-full h-8 px-3 rounded-lg flex items-center gap-2.5 text-left text-[11px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Trash2 size={13} /> Empty trash
+            </button>
           )}
-        </div>
-      </div>
-      )}
+          </div>
 
-      {/* ===== Body: list full-width OR email view full-width ===== */}
-      <div className="flex flex-col flex-1 overflow-hidden">
-      {!activeId ? (
-      /* ========== LIST VIEW (full-width) ========== */
-      <section className="flex flex-col flex-1 overflow-hidden">
-        <div ref={listScrollRef} className="flex-1 overflow-y-auto px-2 sm:px-4 lg:px-10">
+          <button
+            type="button"
+            onClick={() => openCompose()}
+            className="mt-3 w-full h-8 min-h-8 shrink-0 px-2 rounded-lg flex items-center justify-center gap-1.5 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-[11px] font-bold hover:opacity-90 transition"
+          >
+            <PenSquare size={14} /> New email
+          </button>
+        </aside>
+
+        <div className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
+          <div className="flex flex-col lg:flex-row flex-1 min-h-0 overflow-hidden">
+      <section className={`${activeId ? "hidden lg:flex lg:flex-none lg:w-[400px] xl:w-[460px]" : "flex lg:flex-1"} flex-col flex-1 min-w-0 overflow-hidden lg:border-r lg:border-[#e6e8ec]`}>
+        <div
+          data-tour="inbox-filters"
+          className={`${activeId ? "hidden lg:flex" : "flex"} items-center gap-2 px-3 sm:px-4 lg:px-3 py-2 border-b border-[#e6e8ec] shrink-0`}
+        >
+          <div className="relative flex-1 min-w-0">
+            <SearchIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
+            <input ref={searchInputRef} value={query} onChange={e => setQuery(e.target.value)} placeholder='Search… (e.g. "nike" or "from:brand.com")' className="w-full h-9 pl-8 pr-16 rounded-full bg-[#f8f9fb] border border-[#e6e8ec] text-xs text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:bg-white focus:border-[#2f2b54]/40" />
+            <span className="absolute right-9 top-1/2 -translate-y-1/2 text-[9px] font-mono text-[#cbd5e1] pointer-events-none">⌘K</span>
+            {query && <button type="button" onClick={() => setQuery("")} aria-label="Clear search" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#98a2b3] hover:text-[#2f2b54]"><X size={13} /></button>}
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {!draftsView && <div className="relative" data-tour="inbox-quickfilters">
+              <button
+                type="button"
+                onClick={() => setFilterMenuOpen(open => !open)}
+                aria-label="Open inbox filters"
+                aria-expanded={filterMenuOpen}
+                title="Filters and display options"
+                className={`relative w-9 h-9 rounded-full flex items-center justify-center transition ${filterMenuOpen || activeFilterCount > 0 ? "text-[#5e51a8] bg-[#f0edff]" : "text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54]"}`}
+              >
+                <FilterIcon size={15} />
+                {activeFilterCount > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-[#5e51a8] text-white text-[9px] font-bold leading-4">{activeFilterCount}</span>}
+              </button>
+              {filterMenuOpen && <>
+                <div className="absolute right-0 top-full z-[100] mt-2 hidden lg:block">{renderFilterPanel("desktop")}</div>
+                <Portal>
+                  <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-[#2f2b54]/45 p-3 backdrop-blur-[2px] lg:hidden" onMouseDown={event => { if (event.target === event.currentTarget) setFilterMenuOpen(false) }}>
+                    {renderFilterPanel("mobile")}
+                  </div>
+                </Portal>
+              </>}
+            </div>}
+            <button type="button" onClick={refreshList} disabled={refreshing || draftsLoading} title={draftsView ? "Refresh drafts" : "Refresh inbox"} aria-label={draftsView ? "Refresh drafts" : "Refresh inbox"} className="w-9 h-9 rounded-full text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54] flex items-center justify-center transition disabled:opacity-50"><RefreshCw size={14} className={refreshing || (draftsView && draftsLoading) ? "animate-spin" : ""} /></button>
+          </div>
+        </div>
+        {!draftsView && tab === "open" && selectedIds.size > 0 && (
+          <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-[#e6e8ec] bg-[#f8f9fb]">
+            <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-[#64748b]">{selectedIds.size} selected</span>
+            <BulkCategoryPicker categories={categories} disabled={bulkBusy} onSelect={categoryId => void runBulkCategory(categoryId)} />
+            <button type="button" disabled={bulkBusy} onClick={() => runBulkAction("archive")} className="inline-flex items-center gap-1.5 rounded-full px-2.5 h-7 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f0edff] disabled:opacity-50"><Archive size={12} /> Archive</button>
+            <button type="button" disabled={bulkBusy} onClick={() => runBulkAction("trash")} className="inline-flex items-center gap-1.5 rounded-full px-2.5 h-7 text-[10px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50"><Trash2 size={12} /> Delete</button>
+          </div>
+        )}
+        <div ref={listScrollRef} className="flex-1 overflow-y-auto px-2 sm:px-4 lg:px-3">
+          {draftsView ? <>
+            {draftsLoading && <p className="text-sm text-[#64748b] p-4">Loading drafts…</p>}
+            {draftsError && <p role="alert" className="text-sm text-red-600 p-4">{draftsError}</p>}
+            {!draftsLoading && !draftsError && filteredDrafts.length === 0 && (
+              <div className="flex flex-col items-center gap-2 p-8 text-center">
+                <FileText size={28} className="text-[#98a2b3]" />
+                <p className="text-sm text-[#64748b]">{query.trim() ? "No drafts match your search." : "No drafts yet."}</p>
+              </div>
+            )}
+            {filteredDrafts.map(draft => {
+              const bodyPreview = (draft.html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim()
+              const preview = bodyPreview || draft.recipientText || "No message content"
+              return <div key={draft.id} className="group flex items-center gap-2 border-b border-[#f0f2f6] px-3 py-3 hover:bg-[#fafbfc]">
+                <button type="button" onClick={() => draft.kind === "brand" ? navigate(`/brands?draftId=${encodeURIComponent(draft.id)}`) : openCompose(draft)} className="min-w-0 flex-1 text-left">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-xs font-semibold text-[#2f2b54]">{draft.kind === "brand" ? draft.brandName || "Brand outreach" : draft.recipients.join(", ") || draft.recipientText || "No recipient"}</span>
+                    <span className="ml-auto shrink-0 text-[10px] text-[#98a2b3]">{formatRelative(draft.updatedAt)}</span>
+                  </div>
+                  <p className="truncate text-[11px] font-medium text-[#475467]">{draft.subject || "No subject"}</p>
+                  <p className="truncate text-[10px] text-[#98a2b3]">{draft.kind === "brand" ? `Marketing draft${draft.recipients.length ? ` · ${draft.recipients.join(", ")}` : " · No recipients selected"}` : preview}</p>
+                </button>
+                <button type="button" onClick={() => void removeDraft(draft)} aria-label="Delete draft" title="Delete draft" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#98a2b3] hover:bg-red-50 hover:text-red-600"><Trash2 size={14} /></button>
+              </div>
+            })}
+          </> : <>
           {loadingList && <p className="text-sm text-[#64748b] p-4">Loading…</p>}
           {listErr && <p className="text-sm text-red-600 p-4">{listErr}</p>}
           {!loadingList && !listErr && filtered.length === 0 && (
             <div className="flex flex-col items-center gap-2 p-8 text-center">
-              <InboxIcon size={28} className="text-[#98a2b3]" />
-              <p className="text-sm text-[#64748b]">
-                {tab === "archived" ? "No archived conversations."
-                  : tab === "trash"  ? "Trash is empty."
-                  : query || filter !== "all" ? "No matches for the current filter."
-                  : "No conversations yet."}
-              </p>
+              {query.trim() && hasMore ? <>
+                <RefreshCw size={22} className="animate-spin text-[#5e51a8]" />
+                <p className="text-sm font-semibold text-[#2f2b54]">{loadingMore ? "Searching more conversations…" : "Checking more conversations…"}</p>
+                <p className="max-w-xs text-xs text-[#98a2b3]">No matches in the loaded messages yet. The search is continuing through the rest of your inbox.</p>
+              </> : <>
+                <InboxIcon size={28} className="text-[#98a2b3]" />
+                <p className="text-sm text-[#64748b]">
+                  {tab === "archived" ? "No archived conversations."
+                    : tab === "trash"  ? "Trash is empty."
+                    : query || filter !== "all" ? "No matches for the current filter."
+                    : "No conversations yet."}
+                </p>
+              </>}
             </div>
           )}
 
-          {tab === "open" && filter === "all" ? (
+          {tab === "open" && (filter === "all" || !!categoryFilterId) ? (
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} />
-              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} />)
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
           ) : tab === "open" ? (
             // Agrupado em buckets (ordem importa — replied primeiro pra puxar atenção)
             (["replied", "opened", "awaiting", "followup", "cold"] as Bucket[]).map(b => {
@@ -1408,8 +1900,8 @@ export default function Inbox() {
                     )}
                   </div>
                   {!collapsed && list.map(it => density === "compact"
-                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} />
-                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} />,
+                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
+                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />,
                   )}
                 </div>
               )
@@ -1417,27 +1909,26 @@ export default function Inbox() {
           ) : (
             // Archived: lista simples sem buckets
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} />
-              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} />)
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
           )}
           {hasMore && (
             <div ref={listEndRef} className="flex justify-center p-4 text-xs text-[#64748b]">
-              {loadingMore ? "Loading more conversations…" : "Scroll to load more"}
+              {loadingMore ? <span className="inline-flex items-center gap-2"><RefreshCw size={13} className="animate-spin text-[#5e51a8]" />{query.trim() ? "Searching more conversations…" : "Loading more conversations…"}</span> : query.trim() ? "Scroll to search more conversations" : "Scroll to load more"}
             </div>
           )}
+          </>}
         </div>
       </section>
-      ) : (
-      /* ========== EMAIL VIEW (full-width, centered) ========== */
-      <section className="flex flex-col flex-1 overflow-hidden bg-[#f8f9fb]">
+      <section className={`${activeId ? "flex" : "hidden"} flex-col flex-1 min-w-0 overflow-hidden bg-[#f8f9fb]`}>
         {/* Top action bar: back + brand + actions */}
-        <div className="px-6 lg:px-16 py-3 border-b border-[#e6e8ec] shrink-0">
+        <div className="px-4 lg:px-6 py-2.5 border-b border-[#e6e8ec] shrink-0">
           <div className=" flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <button
                 onClick={() => setActiveId(null)}
                 aria-label="Back to inbox"
-                className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] shrink-0"
+                className="w-8 h-8 rounded-lg hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] shrink-0"
                 title="Back to inbox"
               >
                 <ArrowLeft size={18} />
@@ -1452,11 +1943,11 @@ export default function Inbox() {
                 {detail?.brandImageUrl ? (
                   <img src={toPublicUrl(detail.brandImageUrl)} alt={detail.brandName} className="w-full h-full object-cover" />
                 ) : (
-                  <span className="text-white text-sm font-bold">{initialOf(detail?.brandName || "")}</span>
+                  <span className="text-white text-xs font-bold">{initialOf(detail?.brandName || "")}</span>
                 )}
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-bold text-[#2f2b54] truncate leading-tight">
+                <div className="text-[13px] font-bold text-[#2f2b54] truncate leading-tight">
                   {detail?.brandName || "…"}
                 </div>
                 {detail?.brandEmail && (
@@ -1526,19 +2017,19 @@ export default function Inbox() {
                 <>
                   <button
                     onClick={() => handleArchive(detail?.status !== "archived")}
-                    className="text-xs text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full hover:bg-[#f0f2f6] transition justify-center font-semibold"
+                    aria-label={detail?.status === "archived" ? "Unarchive" : "Archive"}
+                    className="w-8 h-8 rounded-lg text-[#64748b] hover:text-[#2f2b54] hover:bg-[#f0f2f6] flex items-center justify-center transition"
                     title={detail?.status === "archived" ? "Unarchive" : "Archive"}
                   >
                     {detail?.status === "archived" ? <RotateCcw size={15} /> : <Archive size={15} />}
-                    <span className="hidden md:inline">{detail?.status === "archived" ? "Unarchive" : "Archive"}</span>
                   </button>
                   <button
                     onClick={handleTrash}
-                    className="text-xs text-[#64748b] hover:text-red-500 flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full hover:bg-red-50 transition justify-center font-semibold"
+                    aria-label="Move to trash"
+                    className="w-8 h-8 rounded-lg text-[#64748b] hover:text-red-500 hover:bg-red-50 flex items-center justify-center transition"
                     title="Move to trash (auto-delete in 15 days)"
                   >
                     <Trash2 size={15} />
-                    <span className="hidden md:inline">Trash</span>
                   </button>
                 </>
               )}
@@ -1548,14 +2039,14 @@ export default function Inbox() {
 
         {/* Scrollable: subject + main email + reply (inline, não sticky) */}
         <div className="flex-1 overflow-y-auto">
-          <div className=" px-6 lg:px-16 py-6 flex flex-col gap-5">
+          <div className="px-4 lg:px-6 py-4 flex flex-col gap-4">
             {loadingDetail && <p className="text-sm text-[#64748b]">Loading…</p>}
             {detailErr && <p className="text-sm text-red-600">{detailErr}</p>}
 
             {/* Subject (h1) — título da thread no topo, padrão email client */}
             {detail && !loadingDetail && (
               <header className="px-1">
-                <h1 className="text-xl md:text-2xl font-bold text-[#2f2b54] leading-tight">
+                <h1 className="text-lg md:text-xl font-bold text-[#2f2b54] leading-tight">
                   {detail.subject || "(no subject)"}
                 </h1>
               </header>
@@ -1573,7 +2064,7 @@ export default function Inbox() {
                   className={`rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden ${isFirst ? "" : "mt-1"}`}
                 >
                   {/* Meta strip — direção + data + chips. Sem avatar/nome. */}
-                  <div className="flex items-center gap-3 px-6 py-3 border-b border-[#f0f2f6] text-[11px] flex-wrap">
+                  <div className="flex items-center gap-2.5 px-4 py-2.5 border-b border-[#f0f2f6] text-[10px] flex-wrap">
                     <span className={`font-bold uppercase tracking-wider ${isOut ? "text-[#5e51a8]" : "text-[#bf2d99]"}`}>
                       {isOut ? "Sent" : "Received"}
                     </span>
@@ -1595,17 +2086,26 @@ export default function Inbox() {
                         Opened
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => openForward(m)}
+                      title="Forward this email"
+                      aria-label="Forward this email"
+                      className="ml-auto w-7 h-7 rounded-full text-[#64748b] hover:text-[#5e51a8] hover:bg-[#f0edff] flex items-center justify-center transition shrink-0"
+                    >
+                      <ForwardIcon size={14} />
+                    </button>
                   </div>
 
                   {/* HTML body em largura cheia (respeita margem lateral do container) */}
-                  <div className="px-6 py-6">
+                  <div className="px-4 py-4">
                     {m.html ? (
                       <div
-                        className="prose prose-base max-w-none text-[#2f2b54]"
+                        className="prose prose-sm max-w-none text-[#2f2b54]"
                         dangerouslySetInnerHTML={{ __html: m.html }}
                       />
                     ) : (
-                      <div className="text-sm text-[#2f2b54] whitespace-pre-wrap leading-relaxed">{m.text}</div>
+                      <div className="text-[13px] text-[#2f2b54] whitespace-pre-wrap leading-relaxed">{m.text}</div>
                     )}
                   </div>
 
@@ -1778,8 +2278,152 @@ export default function Inbox() {
           </div>
         </div>
       </section>
-      )}
       </div>
+      </div>
+      </div>
+
+      {categoryCreateOpen && <Portal>
+        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget && !categoryBusy) { setCategoryCreateOpen(false); setCategoryCreateTargetId(null); setCategoryEditTargetId(null) } }}>
+          <form onSubmit={event => { event.preventDefault(); void saveNewCategory() }} role="dialog" aria-modal="true" aria-labelledby="create-category-title" className="w-full max-w-sm rounded-2xl border border-[#e6e8ec] bg-white p-5 shadow-2xl">
+            <div className="mb-4 flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f0edff] text-[#5e51a8]"><CategoryGlyph icon={categoryIconDraft} color={categoryColorDraft} size={18} /></div>
+              <div className="min-w-0 flex-1"><h2 id="create-category-title" className="text-sm font-bold text-[#2f2b54]">{categoryEditTargetId ? "Edit category" : "Create a category"}</h2><p className="mt-1 text-xs text-[#64748b]">{categoryEditTargetId ? "Change the name, color, or icon for this category." : categoryCreateTargetId ? "This conversation will be added to it." : "Use categories to organize conversations your way."}</p></div>
+              <button type="button" onClick={() => { setCategoryCreateOpen(false); setCategoryCreateTargetId(null); setCategoryEditTargetId(null) }} disabled={categoryBusy} aria-label="Close" className="flex h-8 w-8 items-center justify-center rounded-full text-[#98a2b3] hover:bg-[#f0f2f6] disabled:opacity-40"><X size={16} /></button>
+            </div>
+            <label className="block text-xs font-semibold text-[#475467]">Category name<input autoFocus maxLength={40} value={categoryNameDraft} onChange={event => setCategoryNameDraft(event.target.value)} placeholder="e.g. Events, Gifted partnerships" className="mt-1.5 h-11 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50 focus:outline-none" /></label>
+            <fieldset className="mt-4"><legend className="text-xs font-semibold text-[#475467]">Category icon</legend><div className="mt-2 grid grid-cols-6 gap-2">{CATEGORY_ICONS.map(option => { const Icon = option.component; return <button key={option.id} type="button" onClick={() => setCategoryIconDraft(option.id)} aria-label={`Choose ${option.label} icon`} aria-pressed={categoryIconDraft === option.id} title={option.label} className={`flex h-9 items-center justify-center rounded-lg border transition ${categoryIconDraft === option.id ? "border-[#5e51a8] bg-[#f0edff]" : "border-[#e6e8ec] text-[#64748b] hover:bg-[#f8f9fb]"}`}><Icon size={16} style={categoryIconDraft === option.id ? { color: categoryColorDraft } : undefined} /></button> })}</div></fieldset>
+            <fieldset className="mt-4"><legend className="text-xs font-semibold text-[#475467]">Category color</legend><div className="mt-2 flex flex-wrap gap-2.5">{CATEGORY_COLORS.map(color => <button key={color} type="button" onClick={() => setCategoryColorDraft(color)} aria-label={`Choose ${color} category color`} aria-pressed={categoryColorDraft === color} className={`flex h-8 w-8 items-center justify-center rounded-full transition ${categoryColorDraft === color ? "ring-2 ring-offset-2 ring-[#2f2b54]" : "hover:scale-110"}`} style={{ backgroundColor: color }}>{categoryColorDraft === color && <span className="text-sm font-bold text-white">✓</span>}</button>)}</div></fieldset>
+            {categoryError && <p role="alert" className="mt-2 text-xs font-medium text-red-600">{categoryError}</p>}
+            <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => { setCategoryCreateOpen(false); setCategoryCreateTargetId(null); setCategoryEditTargetId(null) }} disabled={categoryBusy} className="h-9 rounded-lg px-3 text-xs font-semibold text-[#64748b] hover:bg-[#f8f9fb] disabled:opacity-40">Cancel</button><button type="submit" disabled={!categoryNameDraft.trim() || categoryBusy} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#5e51a8] px-4 text-xs font-bold text-white hover:bg-[#4b3d91] disabled:opacity-40">{categoryBusy ? "Saving…" : categoryEditTargetId ? "Save changes" : <><Plus size={13} />Create category</>}</button></div>
+          </form>
+        </div>
+      </Portal>}
+
+      {categoryPendingDelete && <Portal>
+        <div className="fixed inset-0 z-[1301] flex items-center justify-center bg-[#2f2b54]/45 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget && !categoryDeleteBusy) setCategoryPendingDelete(null) }}>
+          <section role="alertdialog" aria-modal="true" aria-labelledby="delete-category-title" aria-describedby="delete-category-description" className="w-full max-w-md overflow-hidden rounded-3xl border border-[#e6e8ec] bg-white shadow-2xl shadow-[#2f2b54]/25">
+            <div className="p-6">
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-red-50 text-red-600"><AlertCircle size={21} /></div>
+                <div className="min-w-0 flex-1">
+                  <h2 id="delete-category-title" className="text-base font-bold text-[#2f2b54]">Delete this category?</h2>
+                  <p className="mt-1 text-sm text-[#64748b]">You’re deleting <span className="inline-flex max-w-[180px] translate-y-0.5 items-center gap-1 truncate rounded-md bg-[#f8f9fb] px-1.5 py-0.5 font-semibold text-[#2f2b54]"><CategoryGlyph icon={categoryPendingDelete.icon} color={categoryPendingDelete.color} size={12} />{categoryPendingDelete.name}</span>.</p>
+                </div>
+                <button type="button" onClick={() => setCategoryPendingDelete(null)} disabled={categoryDeleteBusy} aria-label="Close confirmation" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#98a2b3] hover:bg-[#f0f2f6] disabled:opacity-40"><X size={16} /></button>
+              </div>
+              <div id="delete-category-description" className="mt-5 rounded-2xl border border-[#f0f2f6] bg-[#f8f9fb] p-4">
+                <p className="text-sm leading-6 text-[#475467]">Conversations in this category will stay in your inbox and become uncategorized. <strong className="font-semibold text-[#2f2b54]">No emails or messages will be deleted.</strong></p>
+              </div>
+              {categoryDeleteError && <p role="alert" className="mt-3 text-xs font-medium text-red-600">{categoryDeleteError}</p>}
+            </div>
+            <footer className="flex items-center justify-end gap-2 border-t border-[#f0f2f6] bg-[#fcfcfd] px-6 py-4">
+              <button type="button" onClick={() => setCategoryPendingDelete(null)} disabled={categoryDeleteBusy} className="h-10 rounded-xl px-4 text-xs font-semibold text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54] disabled:opacity-40">Keep category</button>
+              <button type="button" onClick={() => void confirmDeleteCategory()} disabled={categoryDeleteBusy} className="inline-flex h-10 items-center gap-2 rounded-xl bg-red-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-50"><Trash2 size={14} />{categoryDeleteBusy ? "Deleting…" : "Delete category"}</button>
+            </footer>
+          </section>
+        </div>
+      </Portal>}
+
+      {mobileMailboxOpen && (
+        <Portal>
+          <div
+            className="fixed inset-0 z-[900] lg:hidden bg-black/35"
+            onClick={() => setMobileMailboxOpen(false)}
+          >
+            <aside
+              role="dialog"
+              aria-modal="true"
+              aria-label="Inbox mailboxes"
+              onClick={event => event.stopPropagation()}
+              className="absolute inset-y-0 left-0 flex w-[min(270px,84vw)] flex-col gap-5 overflow-y-auto border-r border-[#e6e8ec] bg-white px-3 pt-[max(16px,env(safe-area-inset-top))] pb-[max(16px,env(safe-area-inset-bottom))] shadow-2xl"
+            >
+              <div className="flex items-center justify-between px-2">
+                <h2 className="text-sm font-bold text-[#2f2b54]">Mailboxes</h2>
+                <button type="button" onClick={() => setMobileMailboxOpen(false)} aria-label="Close mailboxes" className="w-8 h-8 rounded-full text-[#64748b] hover:bg-[#f0f2f6] flex items-center justify-center">
+                  <X size={17} />
+                </button>
+              </div>
+
+              <div>
+                <div className="flex flex-col gap-1">
+                  {([
+                    { k: "all", label: "All", icon: <InboxIcon size={16} /> },
+                    { k: "awaiting_you", label: "Received", icon: <Eye size={16} /> },
+                    { k: "awaiting_brand", label: "Sent", icon: <Send size={16} /> },
+                    { k: "followup", label: "Follow-up", icon: <Repeat size={16} /> },
+                    { k: "campaign", label: "Campaign", icon: <Megaphone size={16} /> },
+                  ] as Array<{ k: MailboxFilterKey; label: string; icon: React.ReactNode }>).map(({ k, label, icon }) => {
+                    const selected = tab === "open" && filter === k
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => { setDraftsView(false); setTab("open"); setFilter(k); setActiveId(null); setMobileMailboxOpen(false) }}
+                        className={`w-full h-10 px-2.5 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold transition ${selected ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}
+                      >
+                        <span className="shrink-0">{icon}</span>
+                        <span className="flex-1">{label}</span>
+                        <span className="text-[10px] tabular-nums text-[#98a2b3]">{summary ? filterCounts[k] : "—"}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <button type="button" onClick={() => { setDraftsView(true); setTab("open"); setFilter("all"); setActiveId(null); setSelectedIds(new Set()); setMobileMailboxOpen(false) }} className={`mt-1 w-full h-10 px-2.5 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold transition ${draftsView ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
+                  <FileText size={16} className="shrink-0" /><span className="flex-1">Drafts</span><span className="text-[10px] tabular-nums text-[#98a2b3]">{drafts.length}</span>
+                </button>
+              </div>
+
+              <div className="border-t border-[#f0f2f6] pt-4">
+                <div className="mb-1.5 flex items-center justify-between px-2">
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Categories</p>
+                <button type="button" onClick={() => createCategoryForConversation()} aria-label="Create category" className="flex h-7 w-7 items-center justify-center rounded-lg text-[#64748b] hover:bg-[#f0edff] hover:text-[#5e51a8]"><Plus size={15} /></button>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {categories.map(category => <div key={category.id} className="flex items-center gap-1">
+                    <button type="button" onClick={() => { setDraftsView(false); setTab("open"); setFilter(`category:${category.id}`); setActiveId(null); setMobileMailboxOpen(false) }} className={`flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 text-left text-xs font-semibold transition ${tab === "open" && categoryFilterId === category.id ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}><CategoryGlyph icon={category.icon} color={category.color} size={15} className="shrink-0" /><span className="truncate">{category.name}</span></button>
+                    <button type="button" onClick={() => editCategory(category)} aria-label={`Edit ${category.name}`} className="flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-[#98a2b3] hover:bg-[#f0edff] hover:text-[#5e51a8]"><Pencil size={13} /></button>
+                    <button type="button" onClick={() => void removeCategory(category)} aria-label={`Delete ${category.name}`} className="flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-[#98a2b3] hover:bg-red-50 hover:text-red-500"><X size={13} /></button>
+                  </div>)}
+                  {categories.length === 0 && <p className="px-2 py-1 text-[10px] text-[#98a2b3]">No categories yet</p>}
+                </div>
+              </div>
+
+              <div className="border-t border-[#f0f2f6] pt-4">
+                <p className="px-2 mb-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Other</p>
+                <div className="flex flex-col gap-1">
+                  {([
+                    { k: "archived", label: "Archived", icon: <Archive size={16} /> },
+                    { k: "trash", label: "Trash", icon: <Trash2 size={16} /> },
+                  ] as const).map(({ k, label, icon }) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => { setDraftsView(false); setTab(k); setActiveId(null); setMobileMailboxOpen(false) }}
+                      className={`w-full h-10 px-2.5 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold transition ${tab === k ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}
+                    >
+                      <span className="shrink-0">{icon}</span>
+                      <span className="flex-1">{label}</span>
+                      <span className="text-[10px] tabular-nums text-[#98a2b3]">{tab === k && summary ? summary.total : ""}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {tab === "trash" && (
+                <button
+                  type="button"
+                  onClick={() => { setMobileMailboxOpen(false); setEmptyTrashOpen(true) }}
+                  disabled={!items.length || emptyingTrash}
+                  className="w-full h-9 px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Trash2 size={15} /> Empty trash
+                </button>
+              )}
+
+            </aside>
+          </div>
+        </Portal>
+      )}
 
       {/* ===== Empty Trash confirm modal ===== */}
       {emptyTrashOpen && (
@@ -1844,13 +2488,95 @@ export default function Inbox() {
         </Portal>
       )}
 
+      {forwardMessage && (
+        <Portal>
+          <div
+            className="fixed inset-0 z-[1000] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={event => { if (event.target === event.currentTarget && !forwarding) setForwardMessage(null) }}
+          >
+            <div className="w-full max-w-lg rounded-3xl bg-white shadow-2xl overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="forward-dialog-title">
+              <div className="px-5 py-4 border-b border-[#e6e8ec] flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#f0edff] text-[#5e51a8] flex items-center justify-center"><ForwardIcon size={17} /></div>
+                  <h2 id="forward-dialog-title" className="text-base font-bold text-[#2f2b54]">Forward email</h2>
+                </div>
+                <button type="button" onClick={() => setForwardMessage(null)} disabled={forwarding} aria-label="Close" className="w-8 h-8 rounded-full text-[#98a2b3] hover:bg-[#f0f2f6] hover:text-[#2f2b54] flex items-center justify-center disabled:opacity-50"><X size={17} /></button>
+              </div>
+
+              <div className="p-5 flex flex-col gap-4">
+                {forwardSent ? (
+                  <div className="py-3 text-center">
+                    <p className="text-sm font-semibold text-emerald-700">Email forwarded successfully.</p>
+                    <p className="mt-1 text-xs text-[#64748b]">A new conversation was added to your inbox.</p>
+                  </div>
+                ) : (
+                  <>
+                    <label className="block">
+                      <span className="mb-1.5 block text-xs font-bold text-[#2f2b54]">To</span>
+                      <input
+                        type="email"
+                        autoFocus
+                        value={forwardTo}
+                        onChange={event => setForwardTo(event.target.value)}
+                        onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void handleForward() } }}
+                        placeholder="name@example.com"
+                        className="w-full h-10 rounded-xl border border-[#e6e8ec] px-3 text-sm text-[#2f2b54] focus:outline-none focus:border-[#5e51a8]/50"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1.5 block text-xs font-bold text-[#2f2b54]">Add a note <span className="font-normal text-[#98a2b3]">(optional)</span></span>
+                      <textarea
+                        value={forwardNote}
+                        onChange={event => setForwardNote(event.target.value)}
+                        rows={3}
+                        placeholder="Write a message above the forwarded email…"
+                        className="w-full resize-y rounded-xl border border-[#e6e8ec] px-3 py-2.5 text-sm text-[#2f2b54] focus:outline-none focus:border-[#5e51a8]/50"
+                      />
+                    </label>
+                    <div className="rounded-xl border border-[#e6e8ec] bg-[#f8f9fb] px-3 py-2.5">
+                      <p className="text-xs font-semibold text-[#2f2b54] truncate">Fwd: {forwardMessage.subject || "(no subject)"}</p>
+                      <p className="mt-1 text-[10px] text-[#64748b]">
+                        {forwardMessage.attachments.filter(attachment => attachment.downloadable).length > 0 ? `${forwardMessage.attachments.filter(attachment => attachment.downloadable).length} attachment${forwardMessage.attachments.filter(attachment => attachment.downloadable).length === 1 ? "" : "s"} included · ` : ""}Uses 1 email from your monthly quota.
+                      </p>
+                    </div>
+                  </>
+                )}
+                {forwardError && <p className="text-xs text-red-600">{forwardError}</p>}
+              </div>
+
+              <div className="px-5 py-3.5 bg-[#fafbfc] border-t border-[#f0f2f6] flex items-center justify-end gap-2">
+                {forwardSent ? (
+                  <>
+                    <button type="button" onClick={() => setForwardMessage(null)} className="h-9 px-4 rounded-full text-xs font-bold text-[#64748b] hover:bg-[#f0f2f6]">Done</button>
+                    <button type="button" onClick={() => { if (forwardedConversationId) setActiveId(forwardedConversationId); setForwardMessage(null) }} className="h-9 px-4 rounded-full bg-[#5e51a8] text-white text-xs font-bold hover:bg-[#4b3d91]">Open forwarded email</button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" onClick={() => setForwardMessage(null)} disabled={forwarding} className="h-9 px-4 rounded-full text-xs font-bold text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50">Cancel</button>
+                    <button type="button" onClick={() => void handleForward()} disabled={forwarding || !forwardTo.trim()} className="h-9 px-4 rounded-full gradient-brand text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50">
+                      <ForwardIcon size={13} />{forwarding ? "Forwarding…" : "Forward"}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </Portal>
+      )}
+
       {/* Compose new email — destinatário manual, sem brand. Após enviar,
          seleciona a nova conv pra que o user veja o envio (e qualquer reply
          futura cai na mesma thread). */}
       <ComposeEmailModal
         open={composeOpen}
-        onClose={() => setComposeOpen(false)}
-        onSent={(convIds) => {
+        draft={draftToEdit}
+        onClose={() => { setComposeOpen(false); setDraftToEdit(null) }}
+        onDraftSaved={handleDraftSaved}
+        onSent={(convIds, draftId) => {
+          if (draftId) setDrafts(current => current.filter(draft => draft.id !== draftId))
+          setDraftsView(false)
+          setTab("open")
+          setFilter("all")
           // Seleciona a primeira conv enviada — se for múltiplos destinatários,
           // todos viram threads separadas e aparecem na lista após refetch.
           if (convIds.length > 0) setActiveId(convIds[0])

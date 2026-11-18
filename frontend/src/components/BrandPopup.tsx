@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, CornerDownRight, Users, Crown, Inbox, Loader2, Globe } from "lucide-react"
+import { X, ArrowLeft, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, CornerDownRight, Users, Crown, Inbox, Loader2, Globe, Save } from "lucide-react"
 import PopularBadge from "./PopularBadge"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 import AiSelect from "./AiSelect"
@@ -7,7 +7,7 @@ import {
   AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
   AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
 } from "../lib/aiGeneratorOptions"
-import { sendBrandEmails, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, aiGenerateTemplate, type ManualCooldownStatus, type PlanName, type AiCreditsStatus, type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji } from "../lib/api"
+import { sendBrandEmails, saveEmailDraft, deleteEmailDraft, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, aiGenerateTemplate, type EmailDraft, type ManualCooldownStatus, type PlanName, type AiCreditsStatus, type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Portal from "./Portal"
 import Toast from "./Toast"
@@ -58,6 +58,8 @@ type Props = {
   // Threshold dinâmico de "Popular" — vem do listBrands. Brand com
   // stats.score >= esse valor ganha o badge.
   popularThreshold?: number
+  outreachDraft?: EmailDraft | null
+  onOutreachDraftConsumed?: () => void
 }
 
 export default function BrandPopup({
@@ -69,6 +71,8 @@ export default function BrandPopup({
   onOpenContact,
   onDismissAll,
   popularThreshold,
+  outreachDraft = null,
+  onOutreachDraftConsumed,
 }: Props) {
   // se não há brand ou nenhum painel aberto, não renderiza
   if (!brand || (!detailsOpen && !contactOpen)) return null
@@ -88,6 +92,9 @@ export default function BrandPopup({
   const [sending, setSending] = useState(false)
   const [draftTitle, setDraftTitle] = useState("")
   const [draftBody, setDraftBody] = useState("")
+  const [draftSaved, setDraftSaved] = useState(false)
+  const [savingDraft, setSavingDraft] = useState(false)
+  const [savedBrandDraftId, setSavedBrandDraftId] = useState<string | null>(null)
 
   // ===== Auto follow-up (config por envio) =====
   // Persiste defaults no localStorage entre envios — user configura uma vez
@@ -229,6 +236,7 @@ export default function BrandPopup({
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   function pickFiles() { fileInputRef.current?.click() }
   function removeAttachment(idx: number) {
+    setDraftSaved(false)
     setExtraAttachments(prev => prev.filter((_, i) => i !== idx))
   }
   async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
@@ -249,7 +257,7 @@ export default function BrandPopup({
       const content = await fileToBase64(f)
       toAdd.push({ filename: f.name, contentType: f.type || "application/octet-stream", content, size: f.size })
     }
-    if (toAdd.length > 0) setExtraAttachments(prev => [...prev, ...toAdd])
+    if (toAdd.length > 0) { setDraftSaved(false); setExtraAttachments(prev => [...prev, ...toAdd]) }
   }
 
   // Anti-spam: cooldown por email (map para lookup rápido)
@@ -320,22 +328,47 @@ export default function BrandPopup({
     if (!brand?._id) {
       setDraftTitle("")
       setDraftBody("")
+      setDraftSaved(false)
+      return
+    }
+    if (outreachDraft?.kind === "brand" && outreachDraft.brandId === brand._id) {
+      setSavedBrandDraftId(outreachDraft.id)
+      setDraftTitle(outreachDraft.subject || "")
+      setDraftBody(outreachDraft.html || "")
+      const validEmails = new Set(options.map(option => option.email.toLowerCase()))
+      setSelectedEmails(outreachDraft.recipients.filter(email => validEmails.has(email.toLowerCase())))
+      setDraftSaved(true)
+      try {
+        localStorage.setItem(draftKey(brand._id), JSON.stringify({
+          id: outreachDraft.id,
+          title: outreachDraft.subject || "",
+          body: outreachDraft.html || "",
+          recipientEmails: outreachDraft.recipients,
+          savedAt: Date.now(),
+        }))
+      } catch {}
       return
     }
     try {
       const raw = localStorage.getItem(draftKey(brand._id))
       if (raw) {
-        const stored = JSON.parse(raw) as { title?: string; body?: string }
-        if (stored && (stored.title?.trim() || (stored.body && isBodyFilled(stored.body)))) {
+        const stored = JSON.parse(raw) as { id?: string; title?: string; body?: string; recipientEmails?: string[] }
+        if (stored && (stored.title?.trim() || (stored.body && isBodyFilled(stored.body)) || stored.recipientEmails?.length)) {
+          setSavedBrandDraftId(stored.id || null)
           setDraftTitle(stored.title || "")
           setDraftBody(stored.body || "")
+          const validEmails = new Set(options.map(option => option.email.toLowerCase()))
+          setSelectedEmails((stored.recipientEmails || []).filter(email => validEmails.has(email.toLowerCase())))
+          setDraftSaved(!!stored.id)
           return
         }
       }
     } catch {}
     setDraftTitle("")
     setDraftBody("")
-  }, [brand?._id])
+    setDraftSaved(false)
+    setSavedBrandDraftId(null)
+  }, [brand?._id, outreachDraft?.id])
 
   // Salva o draft no localStorage enquanto o user digita (debounce). Se tem
   // template selecionado, persiste o ESTADO EDITADO (selectedTemplate.title/body)
@@ -346,19 +379,55 @@ export default function BrandPopup({
     const t = setTimeout(() => {
       const title = (selectedTemplate?.title ?? draftTitle) || ""
       const body  = (selectedTemplate?.body  ?? draftBody)  || ""
-      const isEmpty = !title.trim() && !isBodyFilled(body)
+      const isEmpty = !title.trim() && !isBodyFilled(body) && selectedEmails.length === 0
       if (isEmpty) {
         localStorage.removeItem(draftKey(id))
       } else {
         try {
           localStorage.setItem(draftKey(id), JSON.stringify({
-            title, body, savedAt: Date.now(),
+            id: savedBrandDraftId || undefined, title, body, recipientEmails: selectedEmails, savedAt: Date.now(),
           }))
         } catch {}
       }
     }, 400)
     return () => clearTimeout(t)
-  }, [brand?._id, selectedTemplate, draftTitle, draftBody])
+  }, [brand?._id, selectedTemplate, draftTitle, draftBody, selectedEmails, savedBrandDraftId])
+
+  async function saveBrandDraftNow() {
+    if (!brand?._id || savingDraft) return
+    const title = (selectedTemplate?.title ?? draftTitle) || ""
+    const body = (selectedTemplate?.body ?? draftBody) || ""
+    if (!title.trim() && !isBodyFilled(body) && selectedEmails.length === 0) return
+    setSavingDraft(true)
+    try {
+      const result = await saveEmailDraft({
+        ...(savedBrandDraftId ? { id: savedBrandDraftId } : {}),
+        kind: "brand",
+        brandId: brand._id,
+        brandName: brand.name,
+        recipients: selectedEmails,
+        recipientText: "",
+        subject: title,
+        html: body,
+        attachments: [],
+      })
+      setSavedBrandDraftId(result.draft.id)
+      localStorage.setItem(draftKey(brand._id), JSON.stringify({
+        id: result.draft.id, title, body, recipientEmails: selectedEmails, savedAt: Date.now(),
+      }))
+      setDraftSaved(true)
+      setToast({
+        type: "success",
+        message: combinedAttachments.length > 0
+          ? "Draft saved for this brand. Reattach files when you return."
+          : "Draft saved for this brand. You can continue it later.",
+      })
+    } catch {
+      setToast({ type: "error", message: "Could not save this draft. Try again." })
+    } finally {
+      setSavingDraft(false)
+    }
+  }
 
   function toggleSelectionGuarded(email: string, isPro?: boolean) {
     if (isPro && !hasProContacts(user?.plan)) {
@@ -366,12 +435,14 @@ export default function BrandPopup({
       return
     }
   
+    setDraftSaved(false)
     setSelectedEmails(prev =>
       prev.includes(email) ? prev.filter(x => x !== email) : [...prev, email]
     )
   }
 
   function pickTemplate(id: string) {
+    setDraftSaved(false)
     setSelectedId(id)
     const found = id ? allTemplates.find(t => t.id === id) || null : null
     setSelectedTemplate(found)
@@ -433,6 +504,7 @@ export default function BrandPopup({
       setSelectedTemplate(null)
       setDraftTitle(out.subject || "")
       setDraftBody(out.body || "")
+      setDraftSaved(false)
       setAiOpen(false)
       setAiPrompt("")
       setToast({
@@ -565,10 +637,15 @@ export default function BrandPopup({
         })
         // Draft enviado com sucesso — descarta do localStorage e reseta editor
         if (brand?._id) localStorage.removeItem(draftKey(brand._id))
+        if (savedBrandDraftId) await deleteEmailDraft(savedBrandDraftId).catch(() => {})
+        setSavedBrandDraftId(null)
+        onOutreachDraftConsumed?.()
         setSelectedTemplate(null)
         setSelectedId("")
         setDraftTitle("")
         setDraftBody("")
+        setSelectedEmails([])
+        setDraftSaved(false)
         // Refresh cooldown pra refletir os recém-enviados
         const sentEmails = unique.filter(e => !cooldownFails.some(f => f.email.toLowerCase() === e.toLowerCase()))
         if (sentEmails.length > 0) {
@@ -1014,6 +1091,7 @@ export default function BrandPopup({
                     placeholder="Email subject"
                     value={selectedTemplate?.title ?? draftTitle}
                     onChange={(e) => {
+                      setDraftSaved(false)
                       if (selectedTemplate) {
                         setSelectedTemplate((prev) => (prev ? { ...prev, title: e.target.value } : prev))
                       } else {
@@ -1028,6 +1106,7 @@ export default function BrandPopup({
                   <SimpleEmailEditor
                     value={selectedTemplate?.body ?? draftBody}
                     onChange={(newBody) => {
+                      setDraftSaved(false)
                       if (selectedTemplate) {
                         setSelectedTemplate((prev) => (prev ? { ...prev, body: newBody } : prev))
                       } else {
@@ -1115,6 +1194,21 @@ export default function BrandPopup({
                   className="hidden"
                   onChange={handleFilesSelected}
                 />
+                {(() => {
+                  const title = (selectedTemplate?.title ?? draftTitle).trim()
+                  const body = selectedTemplate?.body ?? draftBody
+                  const canSave = !!title || isBodyFilled(body) || selectedEmails.length > 0
+                  return <button
+                    type="button"
+                    onClick={saveBrandDraftNow}
+                    disabled={!canSave || sending || savingDraft}
+                    title={draftSaved ? "Draft saved for this brand" : "Save draft for this brand"}
+                    className={`inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${draftSaved ? "border-[#d8d2f1] bg-[#f0edff] text-[#5e51a8]" : "border-[#e6e8ec] text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54]"}`}
+                  >
+                    {savingDraft ? <Loader2 size={14} className="animate-spin" /> : draftSaved ? <Check size={14} /> : <Save size={14} />}
+                    <span className="hidden sm:inline">{savingDraft ? "Saving…" : draftSaved ? "Draft saved" : "Save draft"}</span>
+                  </button>
+                })()}
                 {(() => {
                   const currentTitle = (selectedTemplate?.title ?? draftTitle).trim()
                   const currentBody  = (selectedTemplate?.body  ?? draftBody)

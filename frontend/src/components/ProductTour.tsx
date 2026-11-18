@@ -238,9 +238,7 @@ const TOURS: TourSpec[] = [
     key: "inbox",
     path: "/inbox",
     buildSteps: (): Step[] => {
-      // No mobile, o row de search e o de quick filters ficam `hidden` até o
-      // toggle de filtros ser aberto. Disparamos o event que força showFilters
-      // antes do step 2 e esperamos o elemento ficar visível (width > 0).
+      // Aguarda o cabeçalho da busca estar visível antes de apontar o tour.
       const waitForVisible = (selector: string, timeoutMs = 3000): Promise<void> =>
         new Promise((resolve) => {
           const t0 = Date.now()
@@ -256,22 +254,19 @@ const TOURS: TourSpec[] = [
       return [
         {
           target: '[data-tour="inbox-tabs"]',
-          title: "Status tabs",
-          content: "Active, Archived, Trash.",
+          title: "Mailboxes",
+          content: "Open the mailbox menu to switch between All, Favorites, Received, Sent, Archived, and Trash.",
         },
         {
           target: '[data-tour="inbox-filters"]',
           title: "Search",
           content: "Free text or from:domain.com to filter by sender.",
-          before: async () => {
-            fireTour("inbox:show-filters")
-            await waitForVisible('[data-tour="inbox-filters"]')
-          },
+          before: async () => { await waitForVisible('[data-tour="inbox-filters"]') },
         },
         {
           target: '[data-tour="inbox-quickfilters"]',
           title: "Quick filters",
-          content: "Direction + tags (Unread, Attachments, Cold).",
+          content: "Set the date range and sort order, or combine quick filters like Unread, Attachments, and Cold.",
         },
         {
           target: '[data-tour="inbox-bucket"]',
