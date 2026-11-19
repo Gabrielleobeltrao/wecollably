@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import Portal from "../components/Portal"
+import BrandLoadingLogo from "../components/BrandLoadingLogo"
 import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon, PenSquare, Forward as ForwardIcon, Menu, Tag, Plus, Folder, CalendarDays, Gift, Briefcase, Star, Heart, Pencil } from "lucide-react"
 import ComposeEmailModal from "../components/ComposeEmailModal"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
@@ -80,6 +81,24 @@ function CategoryGlyph({ icon, color, size = 14, className = "" }: { icon?: stri
   const Glyph = CATEGORY_ICON_COMPONENTS[(icon || "tag") as CategoryIconKey] || Tag
   return <Glyph size={size} className={className} style={color ? { color } : undefined} />
 }
+
+function getCategoryMenuPosition(rect: DOMRect): React.CSSProperties {
+  const viewportWidth = window.innerWidth
+  const viewportHeight = window.visualViewport?.height || window.innerHeight
+  const margin = 8
+  const gap = 6
+  const width = Math.min(248, viewportWidth - margin * 2)
+  const left = Math.max(margin, Math.min(rect.right - width, viewportWidth - width - margin))
+  const spaceBelow = Math.max(0, viewportHeight - rect.bottom - margin - gap)
+  const spaceAbove = Math.max(0, rect.top - margin - gap)
+  const openBelow = spaceBelow >= spaceAbove
+  const availableHeight = openBelow ? spaceBelow : spaceAbove
+  const maxHeight = Math.min(320, viewportHeight - margin * 2, availableHeight)
+  const desiredTop = openBelow ? rect.bottom + gap : rect.top - maxHeight - gap
+  const top = Math.max(margin, Math.min(desiredTop, viewportHeight - maxHeight - margin))
+  return { left, top, width, maxHeight }
+}
+
 function bucketFor(it: ConversationListItem): Bucket {
   if (it.lastDirection === "inbound") return "replied"
   if (it.nextFollowupAt) return "followup"
@@ -284,30 +303,28 @@ function CategoryPicker({
   const [open, setOpen] = useState(false)
   const [menuPosition, setMenuPosition] = useState<React.CSSProperties>({})
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   const current = categories.find(category => category.id === currentCategoryId)
   function toggleMenu() {
     if (open) { setOpen(false); return }
     const rect = triggerRef.current?.getBoundingClientRect()
     if (!rect) return
-    const width = Math.min(248, window.innerWidth - 16)
-    const height = Math.min(320, window.innerHeight - 24)
-    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
-    const belowSpace = window.innerHeight - rect.bottom - 12
-    const top = belowSpace >= Math.min(height, 190)
-      ? rect.bottom + 6
-      : Math.max(12, Math.min(rect.top - height - 6, window.innerHeight - height - 12))
-    setMenuPosition({ left, top, width, maxHeight: height })
+    setMenuPosition(getCategoryMenuPosition(rect))
     setOpen(true)
   }
   useEffect(() => {
     if (!open) return
     const close = () => setOpen(false)
+    const onScroll = (event: Event) => {
+      if (menuRef.current?.contains(event.target as Node)) return
+      close()
+    }
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") close() }
-    document.addEventListener("scroll", close, true)
+    document.addEventListener("scroll", onScroll, true)
     window.addEventListener("resize", close)
     document.addEventListener("keydown", onKeyDown)
     return () => {
-      document.removeEventListener("scroll", close, true)
+      document.removeEventListener("scroll", onScroll, true)
       window.removeEventListener("resize", close)
       document.removeEventListener("keydown", onKeyDown)
     }
@@ -319,14 +336,14 @@ function CategoryPicker({
       </button>
       {open && <Portal>
         <button type="button" aria-label="Close category picker" className="fixed inset-0 z-[1400] cursor-default bg-transparent" onClick={() => setOpen(false)} />
-        <div className="fixed z-[1401] overflow-hidden rounded-xl border border-[#e6e8ec] bg-white py-1 shadow-2xl shadow-[#2f2b54]/20" style={menuPosition} onClick={event => event.stopPropagation()}>
-          <p className="px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Move to category</p>
-          <div className="max-h-[calc(100%-72px)] overflow-y-auto">
+        <div ref={menuRef} className="fixed z-[1401] flex flex-col overflow-hidden rounded-xl border border-[#e6e8ec] bg-white shadow-2xl shadow-[#2f2b54]/20" style={menuPosition} onClick={event => event.stopPropagation()}>
+          <p className="shrink-0 px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Move to category</p>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {currentCategoryId && <button type="button" onClick={() => { onSelect(null); setOpen(false) }} className="flex min-h-9 w-full items-center gap-2 px-3 text-left text-xs text-[#64748b] hover:bg-[#f8f9fb]"><Folder size={13} /> Remove category</button>}
             {categories.map(category => <button key={category.id} type="button" onClick={() => { onSelect(category.id); setOpen(false) }} className={`flex min-h-9 w-full items-center gap-2 px-3 text-left text-xs hover:bg-[#f8f9fb] ${currentCategoryId === category.id ? "font-semibold text-[#2f2b54]" : "text-[#475467]"}`}><CategoryGlyph icon={category.icon} color={category.color} size={13} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{category.name}</span>{currentCategoryId === category.id && <span className="text-[#5e51a8]">✓</span>}</button>)}
             {categories.length === 0 && <p className="px-3 py-3 text-xs text-[#98a2b3]">No categories created yet.</p>}
           </div>
-          <div className="mt-1 border-t border-[#f0f2f6] pt-1">
+          <div className="mt-1 shrink-0 border-t border-[#f0f2f6] pt-1">
             <button type="button" onClick={() => { setOpen(false); onCreate() }} className="flex min-h-9 w-full items-center gap-2 px-3 text-left text-xs font-semibold text-[#5e51a8] hover:bg-[#f8f9fb]"><Plus size={13} /> Create category</button>
           </div>
         </div>
@@ -345,30 +362,28 @@ function BulkCategoryPicker({
   const [open, setOpen] = useState(false)
   const [menuPosition, setMenuPosition] = useState<React.CSSProperties>({})
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   function toggleMenu() {
     if (disabled) return
     if (open) { setOpen(false); return }
     const rect = triggerRef.current?.getBoundingClientRect()
     if (!rect) return
-    const width = Math.min(248, window.innerWidth - 16)
-    const height = Math.min(320, window.innerHeight - 24)
-    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
-    const belowSpace = window.innerHeight - rect.bottom - 12
-    const top = belowSpace >= Math.min(height, 190)
-      ? rect.bottom + 6
-      : Math.max(12, Math.min(rect.top - height - 6, window.innerHeight - height - 12))
-    setMenuPosition({ left, top, width, maxHeight: height })
+    setMenuPosition(getCategoryMenuPosition(rect))
     setOpen(true)
   }
   useEffect(() => {
     if (!open) return
     const close = () => setOpen(false)
+    const onScroll = (event: Event) => {
+      if (menuRef.current?.contains(event.target as Node)) return
+      close()
+    }
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") close() }
-    document.addEventListener("scroll", close, true)
+    document.addEventListener("scroll", onScroll, true)
     window.addEventListener("resize", close)
     document.addEventListener("keydown", onKeyDown)
     return () => {
-      document.removeEventListener("scroll", close, true)
+      document.removeEventListener("scroll", onScroll, true)
       window.removeEventListener("resize", close)
       document.removeEventListener("keydown", onKeyDown)
     }
@@ -379,9 +394,9 @@ function BulkCategoryPicker({
     </button>
     {open && <Portal>
       <button type="button" aria-label="Close category picker" className="fixed inset-0 z-[1400] cursor-default bg-transparent" onClick={() => setOpen(false)} />
-      <div className="fixed z-[1401] overflow-hidden rounded-xl border border-[#e6e8ec] bg-white py-1 shadow-2xl shadow-[#2f2b54]/20" style={menuPosition}>
-        <p className="px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Apply to selected</p>
-        <div className="max-h-[calc(100%-72px)] overflow-y-auto">
+      <div ref={menuRef} className="fixed z-[1401] flex flex-col overflow-hidden rounded-xl border border-[#e6e8ec] bg-white shadow-2xl shadow-[#2f2b54]/20" style={menuPosition}>
+        <p className="shrink-0 px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Apply to selected</p>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <button type="button" onClick={() => { onSelect(null); setOpen(false) }} className="flex min-h-9 w-full items-center gap-2 px-3 text-left text-xs text-[#64748b] hover:bg-[#f8f9fb]"><Folder size={13} /> Remove category</button>
           {categories.map(category => <button key={category.id} type="button" onClick={() => { onSelect(category.id); setOpen(false) }} className="flex min-h-9 w-full items-center gap-2 px-3 text-left text-xs text-[#475467] hover:bg-[#f8f9fb]"><CategoryGlyph icon={category.icon} color={category.color} size={13} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{category.name}</span></button>)}
           {categories.length === 0 && <p className="px-3 py-3 text-xs text-[#98a2b3]">No categories created yet.</p>}
@@ -603,16 +618,43 @@ function formatStopReason(reason: string): string {
     case "monthly_followup_limit_reached": return "Follow-ups stopped — monthly limit reached"
     case "monthly_email_limit_reached":    return "Follow-ups stopped — email quota reached"
     case "paused_by_user":        return "Follow-ups paused by you"
+    case "campaign_contact_paused": return "Campaign sequence paused"
     case "disabled_by_user":      return "Follow-ups disabled in settings"
     case "no_previous_outbound":  return "Follow-ups stopped — no prior message"
     default:                      return `Follow-ups stopped (${reason})`
   }
 }
 
+const INBOX_CACHE_PREFIX = "wecollably.inbox.cache.v1"
+const INBOX_PAGE_SIZE = 100
+
+function inboxCacheOwner(): string {
+  try {
+    const user = JSON.parse(localStorage.getItem("user") || "null") || {}
+    return String(user._id || user.id || user.email || "signed-in")
+  } catch {
+    return "signed-in"
+  }
+}
+
+function readInboxCache<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? JSON.parse(raw) as T : null
+  } catch {
+    return null
+  }
+}
+
+function writeInboxCache(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* cache is best effort */ }
+}
+
 export default function Inbox() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialConv = searchParams.get("conv")
+  const campaignScopeId = searchParams.get("campaign")
 
   const [tab, setTab] = useState<Tab>("open")
   const [draftsView, setDraftsView] = useState(false)
@@ -634,15 +676,15 @@ export default function Inbox() {
   const [categoryError, setCategoryError] = useState<string | null>(null)
   const [categoryBusy, setCategoryBusy] = useState(false)
   const [loadingList, setLoadingList] = useState(false)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [hasMore, setHasMore] = useState(false)
-  const [nextCursor, setNextCursor] = useState<{ before: string; beforeId: string } | null>(null)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [totalConversations, setTotalConversations] = useState(0)
+  const [loadedPageKey, setLoadedPageKey] = useState("")
   const [summary, setSummary] = useState<InboxSummary | null>(null)
   const [listErr, setListErr] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
   const [query, setQuery] = useState("")
-  const [filter, setFilter] = useState<FilterKey>("all")
+  const [filter, setFilter] = useState<FilterKey>(() => campaignScopeId ? "campaign" : "all")
   const categoryFilterId = filter.startsWith("category:") ? filter.slice("category:".length) : null
   useEffect(() => { setSelectedIds(new Set()) }, [tab, filter])
   const [dateRange, setDateRange] = useState<DateRange>("all")
@@ -665,6 +707,8 @@ export default function Inbox() {
   const [composeOpen, setComposeOpen] = useState(false)
   // Bump pra forçar refetch da lista (usado após compose enviar)
   const [refreshKey, setRefreshKey] = useState(0)
+  const lastListRefreshKey = useRef(refreshKey)
+  const lastSummaryRefreshKey = useRef(refreshKey)
 
   async function reloadDrafts() {
     setDraftsLoading(true)
@@ -780,6 +824,9 @@ export default function Inbox() {
       categoryId: categoryFilterId || undefined,
     }
   }, [dateRange, dateFrom, dateTo, senderFilter, quickFilters, filter, categoryFilterId])
+  const pageCacheKey = `${INBOX_CACHE_PREFIX}.page:${encodeURIComponent(inboxCacheOwner())}:${tab}:${currentPage}:${encodeURIComponent(JSON.stringify(conversationFilterParams))}`
+  const summaryCacheKey = `${INBOX_CACHE_PREFIX}.summary:${encodeURIComponent(inboxCacheOwner())}:${tab === "open" ? "active" : tab}`
+  useEffect(() => { setCurrentPage(1) }, [tab, conversationFilterParams, query])
   function toggleQuickFilter(q: QuickFilter) {
     setQuickFilters((prev) => {
       const next = new Set(prev)
@@ -813,6 +860,7 @@ export default function Inbox() {
   const [messages, setMessages] = useState<ThreadMessage[]>([])
   const [cooldown, setCooldown] = useState<ManualCooldownStatus | null>(null)
   const [loadingDetail, setLoadingDetail] = useState(false)
+  const [showInitialConversationLoader, setShowInitialConversationLoader] = useState(false)
   const [detailErr, setDetailErr] = useState<string | null>(null)
 
   const [replyText, setReplyText] = useState("")
@@ -831,8 +879,16 @@ export default function Inbox() {
   const [forwardedConversationId, setForwardedConversationId] = useState<string | null>(null)
   const threadEndRef = useRef<HTMLDivElement | null>(null)
   const listScrollRef = useRef<HTMLDivElement | null>(null)
-  const listEndRef = useRef<HTMLDivElement | null>(null)
-  const loadMoreLock = useRef(false)
+  const detailRequestLock = useRef(false)
+
+  function selectConversation(id: string) {
+    if (detailRequestLock.current || id === activeId) return
+    detailRequestLock.current = true
+    setLoadingDetail(true)
+    setDetailErr(null)
+    setCooldown(null)
+    setActiveId(id)
+  }
 
   function pickFiles() { fileInputRef.current?.click() }
   function removeAttachment(idx: number) {
@@ -847,6 +903,18 @@ export default function Inbox() {
     const id = setTimeout(() => setVideoTip(null), 10_000)
     return () => clearTimeout(id)
   }, [videoTip])
+
+  // O overlay de entrada só aparece quando ainda não há conversa na sessão e
+  // a resposta demora. Ao trocar de e-mail, mantemos o conteúdo atual até a
+  // próxima conversa estar pronta, sem piscar a tela.
+  useEffect(() => {
+    if (!loadingDetail || detail) {
+      setShowInitialConversationLoader(false)
+      return
+    }
+    const timer = window.setTimeout(() => setShowInitialConversationLoader(true), 320)
+    return () => window.clearTimeout(timer)
+  }, [loadingDetail, detail, activeId])
 
   async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || [])
@@ -902,16 +970,21 @@ export default function Inbox() {
         }
         const sorted = [...items].sort((a, b) => (order[a.status] ?? 99) - (order[b.status] ?? 99))
         const top = sorted[0]
-        if (!top) return
+        const scope = campaignScopeId
+          ? items.filter((item) => item._id === campaignScopeId)
+          : (top ? [top] : [])
+        if (!scope.length) return
         try {
-          const detail = await getCampaign(top._id)
-          if (!alive) return
           const ids = new Set<string>()
           const targets = new Set<string>()
-          for (const q of detail.queue || []) {
-            if (q.conversationId) ids.add(String(q.conversationId))
-            for (const em of q.emails || []) {
-              targets.add(makeTargetKey(String(q.brandId), em))
+          const details = await Promise.all(scope.map((item) => getCampaign(item._id)))
+          if (!alive) return
+          for (const detail of details) {
+            for (const q of detail.queue || []) {
+              if (q.conversationId) ids.add(String(q.conversationId))
+              for (const em of q.emails || []) {
+                targets.add(makeTargetKey(String(q.brandId), em))
+              }
             }
           }
           setCampaignConvIds(ids)
@@ -920,7 +993,7 @@ export default function Inbox() {
       })
       .catch(() => { /* idem */ })
     return () => { alive = false }
-  }, [])
+  }, [campaignScopeId])
 
   // Helper: decide se uma conversa pertence à campanha (id direto OU
   // target match por brandId + email).
@@ -929,42 +1002,21 @@ export default function Inbox() {
     return campaignTargets.has(makeTargetKey(it.brandId, it.brandEmail))
   }
 
-  async function loadMoreConversations() {
-    if (loadMoreLock.current || !hasMore || !nextCursor) return
-    loadMoreLock.current = true
-    setLoadingMore(true)
-    try {
-      const data = await listConversations({
-        status: tab === "archived" ? "archived" : undefined,
-        trash: tab === "trash",
-        ...(tab === "open" ? conversationFilterParams : {}),
-        limit: 100,
-        includeTotalUnread: false,
-        before: nextCursor.before,
-        beforeId: nextCursor.beforeId,
-      })
-      const nextItems = tab === "open" ? data.items.filter(c => c.status !== "archived") : data.items
-      setItems(prev => {
-        const seen = new Set(prev.map(item => item.id))
-        return [...prev, ...nextItems.filter(item => !seen.has(item.id))]
-      })
-      setHasMore(data.hasMore)
-      setNextCursor(data.nextCursor)
-    } catch (e: any) {
-      setListErr(e?.message || "Failed to load more conversations")
-    } finally {
-      loadMoreLock.current = false
-      setLoadingMore(false)
-    }
-  }
-
-  // Fetch list
+  // Carrega a página do cache local quando disponível; atualizar ignora o cache
+  // e substitui esta página com os dados mais recentes do servidor.
   useEffect(() => {
     let alive = true
-    loadMoreLock.current = false
-    setItems([])
-    setHasMore(false)
-    setNextCursor(null)
+    const forceRefresh = lastListRefreshKey.current !== refreshKey
+    lastListRefreshKey.current = refreshKey
+    const cached = forceRefresh ? null : readInboxCache<{ items: ConversationListItem[]; total: number }>(pageCacheKey)
+    if (cached && Array.isArray(cached.items)) {
+      setItems(cached.items)
+      setTotalConversations(cached.total || 0)
+      setLoadedPageKey(pageCacheKey)
+      setLoadingList(false)
+      setListErr(null)
+      return () => { alive = false }
+    }
     ;(async () => {
       setLoadingList(true)
       setListErr(null)
@@ -973,7 +1025,8 @@ export default function Inbox() {
           status: tab === "archived" ? "archived" : undefined,
           trash:  tab === "trash",
           ...(tab === "open" ? conversationFilterParams : {}),
-          limit: 100,
+          limit: INBOX_PAGE_SIZE,
+          page: currentPage,
           includeTotalUnread: false,
         })
         if (!alive) return
@@ -981,8 +1034,9 @@ export default function Inbox() {
           ? data.items.filter(c => c.status !== "archived")
           : data.items
         setItems(filtered)
-        setHasMore(data.hasMore)
-        setNextCursor(data.nextCursor)
+        setTotalConversations(data.total || 0)
+        writeInboxCache(pageCacheKey, { items: filtered, total: data.total || 0 })
+        setLoadedPageKey(pageCacheKey)
       } catch (e: any) {
         if (alive) setListErr(e?.message || "Failed to load")
       } finally {
@@ -990,46 +1044,44 @@ export default function Inbox() {
       }
     })()
     return () => { alive = false }
-  }, [tab, refreshKey, conversationFilterParams])
+  }, [tab, refreshKey, conversationFilterParams, currentPage, pageCacheKey])
+
+  // Persiste também mudanças feitas localmente (ler, arquivar, categorizar etc.).
+  useEffect(() => {
+    if (loadedPageKey === pageCacheKey) writeInboxCache(pageCacheKey, { items, total: totalConversations })
+  }, [items, totalConversations, loadedPageKey, pageCacheKey])
 
   // O resumo tem ciclo próprio, independente do filtro da lista. Mantemos os
   // valores atuais em tela até o escopo mudar ou chegar uma atualização pedida.
   useEffect(() => {
     let alive = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let attempts = 0
     const scope = tab === "open" ? "active" : tab
-    async function loadInitialSummary() {
+    const forceRefresh = lastSummaryRefreshKey.current !== refreshKey
+    lastSummaryRefreshKey.current = refreshKey
+    const cached = readInboxCache<InboxSummary>(summaryCacheKey)
+    if (cached) setSummary(cached)
+    if (cached && !forceRefresh) return () => { alive = false }
+    async function loadSummary() {
       try {
         const result = await getInboxSummary(scope)
         if (!alive) return
-        if (result.summary) setSummary(result.summary)
-        else if (++attempts < 12) timer = setTimeout(loadInitialSummary, 700)
-      } catch {
-        if (alive && ++attempts < 12) timer = setTimeout(loadInitialSummary, 1_500)
-      }
+        if (result.summary) {
+          setSummary(result.summary)
+          writeInboxCache(summaryCacheKey, result.summary)
+        }
+      } catch { /* keep cached summary available */ }
     }
-    void loadInitialSummary()
-    return () => { alive = false; if (timer) clearTimeout(timer) }
-  }, [tab, refreshKey])
-
-  // Carrega o próximo lote quando o marcador no fim da lista entra na área visível.
-  useEffect(() => {
-    const root = listScrollRef.current
-    const target = listEndRef.current
-    if (!root || !target || !hasMore || loadingList || loadingMore) return
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) void loadMoreConversations()
-    }, { root, rootMargin: "500px" })
-    observer.observe(target)
-    return () => observer.disconnect()
-  }, [hasMore, loadingList, loadingMore, tab, refreshKey, items])
+    void loadSummary()
+    return () => { alive = false }
+  }, [tab, refreshKey, summaryCacheKey])
 
   // Quando activeId muda, sincroniza com a URL (?conv=...) pra refresh manter o estado
   useEffect(() => {
     const current = searchParams.get("conv")
     if (activeId && activeId !== current) {
-      setSearchParams({ conv: activeId }, { replace: true })
+      const next = new URLSearchParams(searchParams)
+      next.set("conv", activeId)
+      setSearchParams(next, { replace: true })
     } else if (!activeId && current) {
       const next = new URLSearchParams(searchParams)
       next.delete("conv")
@@ -1041,12 +1093,16 @@ export default function Inbox() {
   // Fetch detail when activeId changes
   useEffect(() => {
     if (!activeId) {
+      detailRequestLock.current = false
       setDetail(null)
       setMessages([])
       setCooldown(null)
+      setLoadingDetail(false)
+      setDetailErr(null)
       return
     }
     let alive = true
+    detailRequestLock.current = true
     ;(async () => {
       setLoadingDetail(true)
       setDetailErr(null)
@@ -1074,7 +1130,10 @@ export default function Inbox() {
       } catch (e: any) {
         if (alive) setDetailErr(e?.message || "Failed to load")
       } finally {
-        if (alive) setLoadingDetail(false)
+        if (alive) {
+          detailRequestLock.current = false
+          setLoadingDetail(false)
+        }
       }
     })()
     return () => { alive = false }
@@ -1178,6 +1237,20 @@ export default function Inbox() {
     + (filter !== "all" && sortBy !== "newest" ? 1 : 0)
   const totalUnread = summary?.unread ?? 0
   const weekCount = summary?.thisWeek ?? 0
+  const pageCount = Math.max(1, Math.ceil(totalConversations / INBOX_PAGE_SIZE))
+  const pageNumbers = pageCount <= 7
+    ? Array.from({ length: pageCount }, (_, index) => index + 1)
+    : Array.from(new Set([1, ...Array.from({ length: 5 }, (_, index) => currentPage - 2 + index).filter(page => page > 1 && page < pageCount), pageCount])).sort((a, b) => a - b)
+  useEffect(() => {
+    if (currentPage > pageCount) setCurrentPage(pageCount)
+  }, [currentPage, pageCount])
+
+  function goToPage(page: number) {
+    const next = Math.max(1, Math.min(pageCount, page))
+    if (next === currentPage) return
+    setCurrentPage(next)
+    listScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })
+  }
 
   // ===== Refresh manual (puxa nova lista do backend) =====
   const [refreshing, setRefreshing] = useState(false)
@@ -1210,19 +1283,28 @@ export default function Inbox() {
         status: tab === "archived" ? "archived" : undefined,
         trash:  tab === "trash",
         ...(tab === "open" ? conversationFilterParams : {}),
-        limit: 100,
+        limit: INBOX_PAGE_SIZE,
+        page: currentPage,
         includeTotalUnread: false,
       })
-      setItems(tab === "open" ? data.items.filter(c => c.status !== "archived") : data.items)
-      setHasMore(data.hasMore)
-      setNextCursor(data.nextCursor)
+      const nextItems = tab === "open" ? data.items.filter(c => c.status !== "archived") : data.items
+      setItems(nextItems)
+      setTotalConversations(data.total || 0)
+      writeInboxCache(pageCacheKey, { items: nextItems, total: data.total || 0 })
+      setLoadedPageKey(pageCacheKey)
       const summaryScope = tab === "open" ? "active" : tab
       let summaryResult = await getInboxSummary(summaryScope, true)
-      if (summaryResult.summary) setSummary(summaryResult.summary)
+      if (summaryResult.summary) {
+        setSummary(summaryResult.summary)
+        writeInboxCache(summaryCacheKey, summaryResult.summary)
+      }
       for (let attempt = 0; summaryResult.stale && attempt < 12; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 500))
         summaryResult = await getInboxSummary(summaryScope)
-        if (summaryResult.summary) setSummary(summaryResult.summary)
+        if (summaryResult.summary) {
+          setSummary(summaryResult.summary)
+          writeInboxCache(summaryCacheKey, summaryResult.summary)
+        }
       }
     } catch { /* silencioso — UI já mostra erro no fetch principal */ }
     finally { setRefreshing(false) }
@@ -1653,7 +1735,7 @@ export default function Inbox() {
               <button
                 type="button"
                 onClick={() => openCompose()}
-                className="ml-auto lg:hidden inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-[11px] font-bold hover:opacity-90 transition"
+                className="ml-auto lg:hidden inline-flex items-center gap-1 h-7 px-2.5 rounded-full gradient-brand text-white text-[11px] font-bold hover:opacity-90 transition"
               >
                 <PenSquare size={11} /> New email
               </button>
@@ -1759,7 +1841,7 @@ export default function Inbox() {
           <button
             type="button"
             onClick={() => openCompose()}
-            className="mt-3 w-full h-8 min-h-8 shrink-0 px-2 rounded-lg flex items-center justify-center gap-1.5 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-[11px] font-bold hover:opacity-90 transition"
+            className="mt-3 w-full h-8 min-h-8 shrink-0 px-2 rounded-lg flex items-center justify-center gap-1.5 gradient-brand text-white text-[11px] font-bold hover:opacity-90 transition"
           >
             <PenSquare size={14} /> New email
           </button>
@@ -1841,26 +1923,22 @@ export default function Inbox() {
           {listErr && <p className="text-sm text-red-600 p-4">{listErr}</p>}
           {!loadingList && !listErr && filtered.length === 0 && (
             <div className="flex flex-col items-center gap-2 p-8 text-center">
-              {query.trim() && hasMore ? <>
-                <RefreshCw size={22} className="animate-spin text-[#5e51a8]" />
-                <p className="text-sm font-semibold text-[#2f2b54]">{loadingMore ? "Searching more conversations…" : "Checking more conversations…"}</p>
-                <p className="max-w-xs text-xs text-[#98a2b3]">No matches in the loaded messages yet. The search is continuing through the rest of your inbox.</p>
-              </> : <>
+              <>
                 <InboxIcon size={28} className="text-[#98a2b3]" />
                 <p className="text-sm text-[#64748b]">
                   {tab === "archived" ? "No archived conversations."
                     : tab === "trash"  ? "Trash is empty."
-                    : query || filter !== "all" ? "No matches for the current filter."
+                    : query || filter !== "all" ? "No matches on this page. Try another page or adjust the filters."
                     : "No conversations yet."}
                 </p>
-              </>}
+              </>
             </div>
           )}
 
           {tab === "open" && (filter === "all" || !!categoryFilterId) ? (
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
-              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
           ) : tab === "open" ? (
             // Agrupado em buckets (ordem importa — replied primeiro pra puxar atenção)
             (["replied", "opened", "awaiting", "followup", "cold"] as Bucket[]).map(b => {
@@ -1900,8 +1978,8 @@ export default function Inbox() {
                     )}
                   </div>
                   {!collapsed && list.map(it => density === "compact"
-                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
-                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />,
+                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
+                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />,
                   )}
                 </div>
               )
@@ -1909,18 +1987,24 @@ export default function Inbox() {
           ) : (
             // Archived: lista simples sem buckets
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
-              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => setActiveId(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
           )}
-          {hasMore && (
-            <div ref={listEndRef} className="flex justify-center p-4 text-xs text-[#64748b]">
-              {loadingMore ? <span className="inline-flex items-center gap-2"><RefreshCw size={13} className="animate-spin text-[#5e51a8]" />{query.trim() ? "Searching more conversations…" : "Loading more conversations…"}</span> : query.trim() ? "Scroll to search more conversations" : "Scroll to load more"}
-            </div>
-          )}
+          {!draftsView && totalConversations > INBOX_PAGE_SIZE && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e6e8ec] px-2 py-3 sm:px-3">
+            <span className="text-[11px] text-[#64748b]">Page {currentPage} of {pageCount} · {totalConversations.toLocaleString()} conversations</span>
+            <nav aria-label="Inbox pages" className="flex items-center gap-1">
+              <button type="button" onClick={() => goToPage(currentPage - 1)} disabled={currentPage === 1 || loadingList} className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#5e51a8] hover:bg-[#f0edff] disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
+              {pageNumbers.map((page, index) => <span key={page} className="contents">
+                {index > 0 && page - pageNumbers[index - 1] > 1 && <span className="px-1 text-xs text-[#98a2b3]">…</span>}
+                <button type="button" onClick={() => goToPage(page)} aria-current={page === currentPage ? "page" : undefined} disabled={loadingList} className={`min-w-8 rounded-lg px-2 py-1.5 text-[11px] font-semibold disabled:opacity-50 ${page === currentPage ? "bg-[#5e51a8] text-white" : "text-[#5e51a8] hover:bg-[#f0edff]"}`}>{page}</button>
+              </span>)}
+              <button type="button" onClick={() => goToPage(currentPage + 1)} disabled={currentPage === pageCount || loadingList} className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#5e51a8] hover:bg-[#f0edff] disabled:cursor-not-allowed disabled:opacity-40">Next</button>
+            </nav>
+          </div>}
           </>}
         </div>
       </section>
-      <section className={`${activeId ? "flex" : "hidden"} flex-col flex-1 min-w-0 overflow-hidden bg-[#f8f9fb]`}>
+      <section className={`${activeId ? "flex" : "hidden"} relative flex-col flex-1 min-w-0 overflow-hidden bg-[#f8f9fb]`}>
         {/* Top action bar: back + brand + actions */}
         <div className="px-4 lg:px-6 py-2.5 border-b border-[#e6e8ec] shrink-0">
           <div className=" flex items-center justify-between gap-3">
@@ -1955,7 +2039,11 @@ export default function Inbox() {
                     {maskEmail(detail.brandEmail)}
                   </div>
                 )}
-                {detail && detail.followupMax > 0 && (
+                {loadingDetail && detail ? (
+                  <div className="mt-1 flex h-3.5 items-center" role="status" aria-label="Loading conversation" aria-live="polite">
+                    <BrandLoadingLogo className="h-3.5 w-3.5" />
+                  </div>
+                ) : detail && detail.followupMax > 0 && (
                   <div className="text-[11px] text-[#64748b] flex items-center gap-1.5 truncate">
                     <Clock size={10} className="shrink-0" />
                     <span className="truncate">
@@ -1977,6 +2065,7 @@ export default function Inbox() {
                 detail.nextFollowupAt && detail.followupIndex < detail.followupMax ? (
                   <button
                     onClick={handlePauseFollowup}
+                    disabled={loadingDetail}
                     className="text-xs text-[#64748b] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full md:rounded-full hover:bg-[#f0f2f6] transition justify-center font-semibold"
                     title="Pause follow-up sequence"
                   >
@@ -1986,6 +2075,7 @@ export default function Inbox() {
                 ) : detail.stopReason === "paused_by_user" && detail.status === "open" && detail.followupIndex < detail.followupMax ? (
                   <button
                     onClick={handleResumeFollowup}
+                    disabled={loadingDetail}
                     className="text-xs text-[#6f6aa1] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full hover:bg-[#f0f2f6] transition justify-center font-semibold"
                     title="Resume follow-up sequence"
                   >
@@ -1998,6 +2088,7 @@ export default function Inbox() {
                 <>
                   <button
                     onClick={handleRestore}
+                    disabled={loadingDetail}
                     className="text-xs text-[#6f6aa1] hover:text-[#2f2b54] flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full hover:bg-[#f0f2f6] transition justify-center font-semibold"
                     title="Restore conversation"
                   >
@@ -2006,6 +2097,7 @@ export default function Inbox() {
                   </button>
                   <button
                     onClick={handleDeleteForever}
+                    disabled={loadingDetail}
                     className="text-xs text-red-500 hover:text-red-700 flex items-center gap-1.5 w-9 h-9 md:w-auto md:h-auto md:px-3 md:py-2 rounded-full hover:bg-red-50 transition justify-center font-semibold"
                     title="Delete forever"
                   >
@@ -2017,6 +2109,7 @@ export default function Inbox() {
                 <>
                   <button
                     onClick={() => handleArchive(detail?.status !== "archived")}
+                    disabled={loadingDetail}
                     aria-label={detail?.status === "archived" ? "Unarchive" : "Archive"}
                     className="w-8 h-8 rounded-lg text-[#64748b] hover:text-[#2f2b54] hover:bg-[#f0f2f6] flex items-center justify-center transition"
                     title={detail?.status === "archived" ? "Unarchive" : "Archive"}
@@ -2025,6 +2118,7 @@ export default function Inbox() {
                   </button>
                   <button
                     onClick={handleTrash}
+                    disabled={loadingDetail}
                     aria-label="Move to trash"
                     className="w-8 h-8 rounded-lg text-[#64748b] hover:text-red-500 hover:bg-red-50 flex items-center justify-center transition"
                     title="Move to trash (auto-delete in 15 days)"
@@ -2040,11 +2134,10 @@ export default function Inbox() {
         {/* Scrollable: subject + main email + reply (inline, não sticky) */}
         <div className="flex-1 overflow-y-auto">
           <div className="px-4 lg:px-6 py-4 flex flex-col gap-4">
-            {loadingDetail && <p className="text-sm text-[#64748b]">Loading…</p>}
             {detailErr && <p className="text-sm text-red-600">{detailErr}</p>}
 
             {/* Subject (h1) — título da thread no topo, padrão email client */}
-            {detail && !loadingDetail && (
+            {detail && (
               <header className="px-1">
                 <h1 className="text-lg md:text-xl font-bold text-[#2f2b54] leading-tight">
                   {detail.subject || "(no subject)"}
@@ -2055,7 +2148,7 @@ export default function Inbox() {
             {/* Mensagens em ordem cronológica (oldest first → latest at bottom).
                 Sem repetir avatar/nome do sender (já está no action bar topo) — só
                 meta minimalista (direção + data + chips) + HTML body em largura cheia. */}
-            {!loadingDetail && messages.map((m, i) => {
+            {messages.map((m, i) => {
               const isOut = m.direction === "outbound"
               const isFirst = i === 0
               return (
@@ -2146,7 +2239,7 @@ export default function Inbox() {
             })}
 
             {/* ===== REPLY — informações pra responder o email ===== */}
-            {detail && !loadingDetail && (
+            {detail && (
               <section className="mt-2">
                 <div className="flex items-center gap-2 mb-3 px-1">
                   <Send size={14} className="text-[#5e51a8]" />
@@ -2263,7 +2356,7 @@ export default function Inbox() {
 
                     <button
                       onClick={handleSend}
-                      disabled={sending || !!(cooldown && !cooldown.allowed)}
+                      disabled={sending || loadingDetail || !!(cooldown && !cooldown.allowed)}
                       className="gradient-brand text-white rounded-full h-9 px-5 text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
                     >
                       <Send size={14} />
@@ -2278,6 +2371,9 @@ export default function Inbox() {
           </div>
         </div>
       </section>
+      {showInitialConversationLoader && loadingDetail && activeId && !detail && <div role="status" aria-label="Loading conversation" aria-live="polite" className="absolute inset-0 z-40 flex items-center justify-center bg-white/65 px-5 backdrop-blur-[2px]">
+        <BrandLoadingLogo className="h-16 w-16" />
+      </div>}
       </div>
       </div>
       </div>

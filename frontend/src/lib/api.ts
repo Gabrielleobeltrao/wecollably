@@ -1965,6 +1965,7 @@ export async function listConversations(opts?: {
   status?: string
   trash?: boolean
   limit?: number
+  page?: number
   before?: string
   beforeId?: string
   includeTotalUnread?: boolean
@@ -1991,6 +1992,7 @@ export async function listConversations(opts?: {
   if (opts?.coldOnly) qs.set("coldOnly", "true")
   if (opts?.categoryId) qs.set("categoryId", opts.categoryId)
   if (opts?.limit)  qs.set("limit", String(opts.limit))
+  if (opts?.page) qs.set("page", String(opts.page))
   if (opts?.before) qs.set("before", opts.before)
   if (opts?.beforeId) qs.set("beforeId", opts.beforeId)
   if (opts?.includeTotalUnread === false) qs.set("includeTotalUnread", "false")
@@ -2001,6 +2003,7 @@ export async function listConversations(opts?: {
   if (!res.ok) throw new Error(data?.error || "Failed to load conversations")
   return data as {
     items: ConversationListItem[]
+    total: number
     hasMore: boolean
     nextCursor: { before: string; beforeId: string } | null
     totalUnread: number
