@@ -18,6 +18,7 @@ export default function ModalShell({
   subtitle,
   badges,
   size = "lg",
+  className = "",
   footer,
   onClose,
   children,
@@ -29,6 +30,8 @@ export default function ModalShell({
   /** Chips à direita do título (contadores, capacidade, avisos). */
   badges?: React.ReactNode
   size?: "md" | "lg"
+  /** Classes extras para controlar o tamanho deste modal específico. */
+  className?: string
   footer?: React.ReactNode
   onClose: () => void
   children: React.ReactNode
@@ -45,7 +48,7 @@ export default function ModalShell({
         role="dialog"
         aria-modal="true"
       >
-        <div className={`relative flex flex-col w-full ${maxW} max-h-[95dvh] sm:max-h-[90vh] bg-white rounded-[24px] overflow-hidden shadow-2xl`}>
+        <div className={`relative flex flex-col w-full ${maxW} max-h-[95dvh] sm:max-h-[90vh] ${className} bg-white rounded-[24px] overflow-hidden shadow-2xl`}>
           {/* Header */}
           <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-[#e6e8ec] shrink-0">
             <div className="min-w-0">

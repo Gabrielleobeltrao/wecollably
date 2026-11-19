@@ -4,7 +4,8 @@ import Menu from "./Menu"
 import EmailVerificationGate from "../EmailVerificationGate"
 import ProductTour from "../ProductTour"
 import PlanWelcomePopup from "../PlanWelcomePopup"
-import { fetchCurrentUser, updateUserTimezone, type PendingPlanWelcome } from "../../lib/api"
+import BrandLoadingLogo from "../BrandLoadingLogo"
+import { fetchCurrentUser, updateUserTimezone, getPendingGlobalRequests, subscribeGlobalRequests, type PendingPlanWelcome } from "../../lib/api"
 
 type LayoutProps = { children: ReactNode }
 
@@ -13,6 +14,47 @@ export default function Layout({ children }: LayoutProps) {
   // user no mount; se vier com pendingPlanWelcome, mostra popup. Dismiss
   // limpa no backend.
   const [planNotice, setPlanNotice] = useState<PendingPlanWelcome | null>(null)
+  const [globalLoading, setGlobalLoading] = useState(false)
+
+  useEffect(() => {
+    let showTimer: ReturnType<typeof setTimeout> | undefined
+    let hideTimer: ReturnType<typeof setTimeout> | undefined
+    let visible = false
+
+    const syncLoading = (pending: number) => {
+      if (pending > 0) {
+        if (hideTimer) clearTimeout(hideTimer)
+        if (!visible && !showTimer) {
+          showTimer = setTimeout(() => {
+            showTimer = undefined
+            visible = true
+            setGlobalLoading(true)
+          }, 420)
+        }
+        return
+      }
+
+      if (showTimer) {
+        clearTimeout(showTimer)
+        showTimer = undefined
+      }
+      if (visible && !hideTimer) {
+        hideTimer = setTimeout(() => {
+          hideTimer = undefined
+          visible = false
+          setGlobalLoading(false)
+        }, 160)
+      }
+    }
+
+    const unsubscribe = subscribeGlobalRequests(syncLoading)
+    syncLoading(getPendingGlobalRequests())
+    return () => {
+      unsubscribe()
+      if (showTimer) clearTimeout(showTimer)
+      if (hideTimer) clearTimeout(hideTimer)
+    }
+  }, [])
 
   // Auto-detect timezone + load planNotice — 1 request unificada no boot.
   useEffect(() => {
@@ -40,6 +82,9 @@ export default function Layout({ children }: LayoutProps) {
       <div className="flex-1 overflow-auto relative z-10 pb-[60px] lg:pb-0">
         {children}
       </div>
+      {globalLoading && <div role="status" aria-label="Loading" aria-live="polite" className="fixed inset-0 z-[900] flex items-center justify-center bg-white/65 px-5 backdrop-blur-[2px]">
+        <BrandLoadingLogo className="h-16 w-16" />
+      </div>}
       {/* Bloqueia interação até verificar email (popup sem botão de fechar) */}
       <EmailVerificationGate />
       {/* Onboarding tour — auto-dispara 1x por user no /HomeCreator após verify */}

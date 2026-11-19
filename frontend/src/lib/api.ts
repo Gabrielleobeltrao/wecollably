@@ -42,9 +42,32 @@ export function planLabel(plan: string | null | undefined): string {
 const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8181"
 export const API_ORIGIN = BASE_URL.replace(/\/+$/, "")
 
-/** Wrapper padrão p/ garantir envio de cookies/sessão em TODAS as chamadas */
-async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
-  return fetch(input, { credentials: "include", ...init })
+let pendingGlobalRequests = 0
+const globalRequestListeners = new Set<(pending: number) => void>()
+
+export function getPendingGlobalRequests() {
+  return pendingGlobalRequests
+}
+
+export function subscribeGlobalRequests(listener: (pending: number) => void) {
+  globalRequestListeners.add(listener)
+  return () => { globalRequestListeners.delete(listener) }
+}
+
+function updatePendingGlobalRequests(delta: number) {
+  pendingGlobalRequests = Math.max(0, pendingGlobalRequests + delta)
+  globalRequestListeners.forEach((listener) => listener(pendingGlobalRequests))
+}
+
+/** Wrapper padrão de API; por default informa o indicador global de loading. */
+export async function apiFetch(input: RequestInfo | URL, init: RequestInit & { globalLoading?: boolean } = {}) {
+  const { globalLoading = true, ...requestInit } = init
+  if (globalLoading) updatePendingGlobalRequests(1)
+  try {
+    return await fetch(input, { credentials: "include", ...requestInit })
+  } finally {
+    if (globalLoading) updatePendingGlobalRequests(-1)
+  }
 }
 
 /** Converte caminhos relativos do back (ex: /uploads/...) para URL absoluta */
@@ -1766,7 +1789,7 @@ export async function fetchManualCooldown(emails: string[]): Promise<ManualCoold
   const clean = [...new Set(emails.map(e => String(e || "").trim().toLowerCase()).filter(Boolean))]
   if (clean.length === 0) return []
   const qs = new URLSearchParams({ emails: clean.join(",") }).toString()
-  const res = await apiFetch(`${BASE_URL}/outreach/cooldown?${qs}`, { method: "GET" })
+  const res = await apiFetch(`${BASE_URL}/outreach/cooldown?${qs}`, { method: "GET", globalLoading: false })
   if (!res.ok) throw new Error("Failed to fetch cooldown")
   const data = await res.json().catch(() => ({ data: [] }))
   return Array.isArray(data?.data) ? data.data : []
@@ -2057,6 +2080,7 @@ export async function downloadAttachment(messageId: string, idx: number, filenam
 export async function getConversation(id: string) {
   const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}`, {
     headers: { ...authHeaders() },
+    globalLoading: false,
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to load conversation")
@@ -2067,6 +2091,7 @@ export async function markConversationRead(id: string) {
   const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/read`, {
     method: "POST",
     headers: { ...authHeaders() },
+    globalLoading: false,
   })
   if (!res.ok) throw new Error("Failed to mark read")
   return true
