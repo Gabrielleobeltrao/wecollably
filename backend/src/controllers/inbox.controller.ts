@@ -43,6 +43,8 @@ export async function listConversationsHandler(req: Request, res: Response) {
   const trash  = String(req.query.trash || "") === "true"
   const starred = String(req.query.starred || "") === "true"
   const limit  = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200)
+  const page = Math.max(1, Math.floor(Number(req.query.page) || 1))
+  const skip = (page - 1) * limit
   const before = typeof req.query.before === "string" ? new Date(req.query.before) : null
   const beforeId = typeof req.query.beforeId === "string" && mongoose.isValidObjectId(req.query.beforeId)
     ? new mongoose.Types.ObjectId(req.query.beforeId)
@@ -95,12 +97,15 @@ export async function listConversationsHandler(req: Request, res: Response) {
       : [{ lastMessageAt: { $lt: before } }]
   }
 
-  const convs = await Conversation.find(q)
-    .sort({ lastMessageAt: -1, _id: -1 })
-    .limit(limit + 1)
-    .lean()
-  const hasMore = convs.length > limit
-  if (hasMore) convs.pop()
+  const [convs, total] = await Promise.all([
+    Conversation.find(q)
+      .sort({ lastMessageAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Conversation.countDocuments(q),
+  ])
+  const hasMore = skip + convs.length < total
 
   // Fetch brands em batch — pula convs sem brandId (inbound de sender desconhecido)
   const brandIds = Array.from(new Set(convs.map(c => c.brandId ? String(c.brandId) : null).filter(Boolean)))
@@ -168,6 +173,7 @@ export async function listConversationsHandler(req: Request, res: Response) {
 
   return res.json({
     items,
+    total,
     hasMore,
     nextCursor: hasMore && convs.length > 0
       ? { before: convs[convs.length - 1].lastMessageAt, beforeId: String(convs[convs.length - 1]._id) }

@@ -42,6 +42,8 @@ const ConversationSchema = new Schema(
     followupDelayDays:   { type: Number, default: 15 },  // delay entre FUs
     nextFollowupAt:      { type: Date,   default: null, index: true },
     stopReason:          { type: String, default: null },
+    // Preserve campaign follow-up timing while a single queue contact is paused.
+    pausedCampaignFollowupAt: { type: Date, default: null },
     // IDs dos templates de follow-up na ordem de envio (FU#1 = [0], FU#2 = [1], ...).
     // Cada outreach captura os templates escolhidos no popup de contato — substituiu
     // o uso de user.followupTemplates (global).
@@ -58,6 +60,7 @@ const ConversationSchema = new Schema(
     // ONR, cancela qualquer nextFollowupAt regular (regra: open detectado → cancela
     // outros follow-ups).
     nextOnrFollowupAt:  { type: Date, default: null, index: true },
+    pausedCampaignOnrAt: { type: Date, default: null },
     // Garante que ONR só dispara 1x por conv (evita re-fire em opens posteriores).
     onrSent:            { type: Boolean, default: false },
 

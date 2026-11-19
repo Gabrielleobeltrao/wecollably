@@ -9,6 +9,7 @@ import { getMailer } from "../services/mailer/index.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { generateCampaignFollowup } from "../services/campaignAiEmail.js"
+import { isCampaignEmailSendingEnabled } from "../services/campaignEmailGate.js"
 import {
   fillPlaceholders,
   inferFirstNameFromEmail,
@@ -79,11 +80,33 @@ async function processOneConversation(conv: any) {
   let campaign: any = null
   if (conv.campaignId) {
     campaign = await Campaign.findById(conv.campaignId)
-      .select("status aiGeneration").lean() as any
+      .select("status aiGeneration queue").lean() as any
     if (!campaign || campaign.status !== "active") {
       await Conversation.updateOne(
         { _id: conv._id },
         { $set: { nextFollowupAt: null, stopReason: "campaign_not_active" } },
+      )
+      return
+    }
+    const enrolledItem = (campaign.queue || []).find((item: any) =>
+      String(item.brandId) === String(conv.brandId)
+      && (item.emails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase()),
+    )
+    if (!enrolledItem) {
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "removed_from_campaign" } },
+      )
+      return
+    }
+    if ((enrolledItem.pausedEmails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase())) {
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $set: {
+          nextFollowupAt: null,
+          pausedCampaignFollowupAt: conv.nextFollowupAt || null,
+          stopReason: "campaign_contact_paused",
+        } },
       )
       return
     }
@@ -389,6 +412,28 @@ async function processOneOnr(conv: any) {
     )
     return
   }
+  const enrolledItem = (campaign.queue || []).find((item: any) =>
+    String(item.brandId) === String(conv.brandId)
+    && (item.emails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase()),
+  )
+  if (!enrolledItem) {
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: { nextOnrFollowupAt: null, stopReason: "removed_from_campaign" } },
+    )
+    return
+  }
+  if ((enrolledItem.pausedEmails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase())) {
+    await Conversation.updateOne(
+      { _id: conv._id },
+      { $set: {
+        nextOnrFollowupAt: null,
+        pausedCampaignOnrAt: conv.nextOnrFollowupAt || null,
+        stopReason: "campaign_contact_paused",
+      } },
+    )
+    return
+  }
   // Conv já respondida? skip
   if (conv.status === "replied" || conv.status === "archived" || conv.status === "closed") {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null, onrSent: true } })
@@ -570,6 +615,9 @@ async function processOneOnr(conv: any) {
 
 export async function runFollowupSender() {
   let processed = 0
+  // Keep regular inbox follow-ups running locally, but leave campaign-owned
+  // follow-ups queued until campaign sending is enabled in production.
+  const campaignFilter = isCampaignEmailSendingEnabled() ? {} : { campaignId: null }
 
   // ===== ONR queue first =====
   // Mesma estratégia de claim atômico (TTL via deslocamento do nextOnrFollowupAt).
@@ -581,6 +629,7 @@ export async function runFollowupSender() {
         deletedAt: null,
         onrSent: { $ne: true },
         nextOnrFollowupAt: { $ne: null, $lte: new Date() },
+        ...campaignFilter,
       },
       { $set: { nextOnrFollowupAt: claimUntil } },
       { sort: { nextOnrFollowupAt: 1 }, new: false },
@@ -608,6 +657,7 @@ export async function runFollowupSender() {
         status: "open",
         deletedAt: null,                        // pula convs na trash
         nextFollowupAt: { $ne: null, $lte: new Date() },
+        ...campaignFilter,
       },
       { $set: { nextFollowupAt: claimUntil } },
       { sort: { nextFollowupAt: 1 }, new: false },

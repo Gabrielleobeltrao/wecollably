@@ -1,9 +1,7 @@
 import { Schema, model, InferSchemaType, Types } from "mongoose"
 
 // Campanha = outreach automatizado configurado uma vez e executado em pacing
-// controlado. Atualmente NÃO há scheduler de execução — só persistência do
-// draft + transições de status. Quando o scheduler for adicionado, ele lê
-// campaigns com status="active" e dispara baseado em schedule + queue.
+// controlado.
 
 const CampaignQueueItemSchema = new Schema(
   {
@@ -11,6 +9,8 @@ const CampaignQueueItemSchema = new Schema(
     // Subset de emails escolhido pelo creator pra essa brand. Quando vazio,
     // scheduler usa todos os emails da brand como fallback.
     emails:  { type: [String], default: [] },
+    // Contatos pausados individualmente sem interromper o restante da campanha.
+    pausedEmails: { type: [String], default: [] },
     // Status do brand dentro da campanha
     status: {
       type: String,
@@ -185,7 +185,7 @@ const CampaignSchema = new Schema(
       _id: false,
       kind: {
         type: String,
-        enum: ["created", "launched", "paused", "resumed", "completed", "sent", "reply", "skipped", "swapped"],
+        enum: ["created", "launched", "paused", "resumed", "completed", "sent", "reply", "skipped", "swapped", "contact_paused", "contact_resumed", "contact_removed", "contact_added", "contacts_paused", "contacts_resumed"],
         required: true,
       },
       at:     { type: Date,   required: true, default: () => new Date() },

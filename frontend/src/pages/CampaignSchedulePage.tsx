@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import {
   Megaphone, Calendar,
@@ -8,11 +8,11 @@ import {
   type CampaignDetail, type Brand,
 } from "../lib/api"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
-import { dateKey, effectiveStartDate } from "../lib/campaignSchedule"
+import { dateKey } from "../lib/campaignSchedule"
 import { toPublicUrl } from "../lib/api"
 import {
   buildContactSchedule,
-  type ContactScheduleResult, type ContactAssignmentKind,
+  type ContactScheduleResult, type ContactAssignmentKind, type ContactAssignment, type ContactInput,
 } from "../lib/contactSchedule"
 
 const HARD_DAILY_CAP = 15
@@ -36,14 +36,100 @@ const KIND_CONFIG: Record<ContactAssignmentKind, { color: string; bg: string; bo
   "re-initial": { color: "text-emerald-700", bg: "bg-emerald-50",  border: "border-emerald-200", label: "Re-initial", short: "RE" },
 }
 
+export function buildCampaignScheduleProjection(
+  campaign: CampaignDetail,
+  accountMonthlyEmailLimit: number | null,
+  referenceDate = new Date(),
+): ContactScheduleResult {
+  const todayStart = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate())
+  const configuredStart = campaign.schedule?.startDate ? new Date(campaign.schedule.startDate) : todayStart
+  const firstStart = configuredStart > todayStart ? configuredStart : todayStart
+  const pendingContacts: ContactInput[] = []
+  const knownFollowups: ContactAssignment[] = []
+  const schedulable = campaign.status === "active" || campaign.status === "paused" || campaign.status === "draft"
+  const followupSteps = campaign.followup?.enabled
+    ? (campaign.aiGeneration?.enabled
+        ? Number(campaign.followup.steps) || 0
+        : (campaign.followup.templateIds || []).filter(Boolean).length)
+    : 0
+  const followupDelayDays = campaign.followup?.delayDays ?? 7
+  const sendDays = campaign.schedule?.sendDays || [1, 2, 3, 4, 5]
+
+  function nextSendWindow(from: Date) {
+    const date = new Date(Math.max(from.getTime(), firstStart.getTime()))
+    date.setHours(campaign.schedule?.sendHourStart ?? 9, 0, 0, 0)
+    while (!sendDays.includes(date.getDay())) date.setDate(date.getDate() + 1)
+    return date
+  }
+
+  function addKnown(contact: ContactInput, datetime: Date, kind: ContactAssignmentKind, cycle: number, step?: number) {
+    knownFollowups.push({ ...contact, datetime: nextSendWindow(datetime), kind, cycle, step })
+  }
+
+  for (const item of campaign.queue || []) {
+    for (const email of item.emails || []) {
+      const contact = { brandId: String(item.brandId), email }
+      const state = campaign.contactState?.[contact.brandId]?.[email.toLowerCase()]
+      if (state?.state === "replied" || state?.paused || !schedulable) continue
+      if (state?.state === "sent") {
+        if (state.nextFollowupAt) {
+          const due = new Date(state.nextFollowupAt)
+          addKnown(contact, due < todayStart ? todayStart : due, "followup", state.cycle || 1, (state.followupIndex || 0) + 1)
+        } else if (campaign.status === "paused" && state.stopReason === "campaign_paused" && (state.followupIndex || 0) < (state.followupMax || 0)) {
+          const remaining = (state.followupMax || 0) - (state.followupIndex || 0)
+          for (let i = 1; i <= remaining; i++) {
+            const due = new Date(todayStart)
+            due.setDate(due.getDate() + followupDelayDays * i)
+            addKnown(contact, due, "followup", state.cycle || 1, (state.followupIndex || 0) + i)
+          }
+        } else if (state.blockReason === "cycle" && state.blockedUntil) {
+          const due = new Date(state.blockedUntil)
+          if (due >= todayStart) addKnown(contact, due, "re-initial", (state.cycle || 1) + 1)
+        }
+        continue
+      }
+      pendingContacts.push(contact)
+    }
+  }
+
+  const campaignBudget = accountMonthlyEmailLimit !== null
+    ? Math.floor(accountMonthlyEmailLimit * (campaign.campaignQuotaPct ?? 0.8))
+    : null
+  const combined = buildContactSchedule({
+    contacts: pendingContacts,
+    followupEnabled: !!campaign.followup?.enabled,
+    followupSteps,
+    followupDelayDays,
+    loopCooldownDays: campaign.schedule?.loopCooldownDays ?? 30,
+    sendDays,
+    sendHourStart: campaign.schedule?.sendHourStart ?? 9,
+    sendHourEnd: campaign.schedule?.sendHourEnd ?? 18,
+    maxPerDay: HARD_DAILY_CAP,
+    contactsPerWeek: campaign.schedule?.contactsPerWeek ?? 5,
+    monthlyEmailBudget: campaignBudget,
+    startDate: firstStart,
+  })
+  for (const assignment of knownFollowups) {
+    const key = dateKey(assignment.datetime)
+    combined.byDay.set(key, [...(combined.byDay.get(key) || []), assignment])
+    combined.flat.push(assignment)
+    combined.totalScheduled++
+  }
+  combined.flat.sort((a, b) => a.datetime.getTime() - b.datetime.getTime())
+  for (const assignments of combined.byDay.values()) assignments.sort((a, b) => a.datetime.getTime() - b.datetime.getTime())
+  return combined
+}
+
 // ============================================================
 // CampaignScheduleView — o conteúdo do schedule (calendário + detalhe do
 // dia). Recebe a campanha já carregada pra poder viver tanto na página
 // quanto num modal, sem refazer o fetch nem duplicar o layout.
 // ============================================================
-export function CampaignScheduleView({ campaign, brands }: {
+export function CampaignScheduleView({ campaign, brands, compact = false, leadingContent }: {
   campaign: CampaignDetail
   brands: Record<string, Brand | null>
+  compact?: boolean
+  leadingContent?: ReactNode
 }) {
   const [viewDate, setViewDate] = useState(() => {
     const d = new Date()
@@ -69,37 +155,7 @@ export function CampaignScheduleView({ campaign, brands }: {
   // Roda o engine de contact-level scheduling
   const schedule: ContactScheduleResult | null = useMemo(() => {
     if (!campaign) return null
-    // Monta lista de (brandId, email) pra cada contato
-    const contacts = (campaign.queue || []).flatMap((q) =>
-      (q.emails || []).map((email) => ({ brandId: String(q.brandId), email })),
-    )
-    const followupSteps = campaign.followup?.enabled
-      ? (campaign.followup.templateIds || []).filter(Boolean).length
-      : 0
-    const simStart = campaign.launchedAt || campaign.createdAt
-    const rawStart = simStart
-      ? new Date(new Date(simStart).getFullYear(), new Date(simStart).getMonth(), new Date(simStart).getDate())
-      : today
-    // Pula hoje quando não daria tempo de enviar — começa amanhã ou depois
-    const startDate = effectiveStartDate(rawStart, today)
-    const campaignBudget = accountMonthlyEmailLimit !== null
-      ? Math.floor(accountMonthlyEmailLimit * 0.8)
-      : null
-
-    return buildContactSchedule({
-      contacts,
-      followupEnabled: !!campaign.followup?.enabled,
-      followupSteps,
-      followupDelayDays: campaign.followup?.delayDays ?? 7,
-      loopCooldownDays: campaign.schedule?.loopCooldownDays ?? 30,
-      sendDays: campaign.schedule?.sendDays || [1, 2, 3, 4, 5],
-      sendHourStart: campaign.schedule?.sendHourStart ?? 9,
-      sendHourEnd: campaign.schedule?.sendHourEnd ?? 18,
-      maxPerDay: HARD_DAILY_CAP,
-      contactsPerWeek: campaign.schedule?.contactsPerWeek ?? 5,
-      monthlyEmailBudget: campaignBudget,
-      startDate,
-    })
+    return buildCampaignScheduleProjection(campaign, accountMonthlyEmailLimit, today)
   }, [campaign, today, accountMonthlyEmailLimit])
 
   // Grid 6×7 do mês visível
@@ -118,7 +174,13 @@ export function CampaignScheduleView({ campaign, brands }: {
   const DAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"]
 
   // Assignments do dia selecionado (default = hoje)
-  const selectedKey = selectedDay || dateKey(today)
+  const firstUpcomingDay = schedule?.flat.find((assignment) => assignment.datetime >= today)?.datetime || schedule?.flat[0]?.datetime
+  const selectedKey = selectedDay || (firstUpcomingDay ? dateKey(firstUpcomingDay) : dateKey(today))
+
+  useEffect(() => {
+    if (selectedDay || !firstUpcomingDay) return
+    setViewDate(new Date(firstUpcomingDay.getFullYear(), firstUpcomingDay.getMonth(), 1))
+  }, [selectedDay, firstUpcomingDay?.getFullYear(), firstUpcomingDay?.getMonth()])
   const selectedAssignments = schedule?.byDay.get(selectedKey) || []
   const selectedDate = (() => {
     const [y, m, d] = selectedKey.split("-").map(Number)
@@ -139,9 +201,25 @@ export function CampaignScheduleView({ campaign, brands }: {
   }
 
   return (
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3 items-start">
-        {/* ===== Coluna esquerda: calendar grande ===== */}
-        <section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 flex flex-col gap-3">
+    <>
+      {campaign.status !== "active" && campaign.status !== "completed" && campaign.status !== "archived" && (
+        <div className="mb-3 rounded-xl border border-[#e9e3ff] bg-[#faf7ff] px-3 py-2 text-[11px] text-[#64748b]">
+          <strong className="text-[#5e51a8]">Schedule preview.</strong> {campaign.status === "draft" ? "These are projected send dates; nothing goes out until you launch the campaign." : "The campaign is paused. Dates show the projected sequence if you resume it now."}
+        </div>
+      )}
+      {schedule.totalScheduled === 0 && (
+        <div className="mb-3 rounded-xl border border-dashed border-[#e6e8ec] bg-[#fafbfc] px-3 py-2 text-[11px] text-[#64748b]">
+          {campaign.status === "completed"
+            ? "This campaign is complete, so it has no upcoming sends."
+            : campaign.status === "archived"
+              ? "Archived campaigns do not have upcoming sends."
+              : "No upcoming sends are in this schedule. Add contacts or resume paused contacts, or check their status in the campaign sequence."}
+        </div>
+      )}
+      <div className={`grid min-h-0 grid-cols-1 items-stretch gap-2.5 ${compact && leadingContent ? "lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.3fr)_minmax(0,1.3fr)]" : compact ? "grid-cols-1" : "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]"}`}>
+        {leadingContent}
+        {/* ===== Coluna do meio: calendário mensal ===== */}
+        <section className={`order-1 h-full min-w-0 rounded-2xl border border-[#e6e8ec] bg-white flex flex-col ${compact ? "gap-2 p-3" : "gap-3 p-4"} lg:order-none`}>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[#5e51a8]">
               <Calendar size={14} />
@@ -254,8 +332,8 @@ export function CampaignScheduleView({ campaign, brands }: {
         </section>
 
         {/* ===== Coluna direita: detalhe do dia selecionado ===== */}
-        <section className="rounded-2xl border border-[#e6e8ec] bg-white flex flex-col lg:min-h-[500px]">
-          <div className="px-4 pt-4 pb-3 border-b border-[#f0f2f6]">
+        <section className="order-2 flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white lg:order-none">
+          <div className={`${compact ? "px-3 pt-3 pb-2" : "px-4 pt-4 pb-3"} shrink-0 border-b border-[#f0f2f6]`}>
             <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider">
               {selectedDate.toLocaleDateString(undefined, { weekday: "long" })}
             </div>
@@ -278,12 +356,12 @@ export function CampaignScheduleView({ campaign, brands }: {
           </div>
 
           {selectedAssignments.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center py-12 text-center px-4">
+            <div className={`flex flex-col items-center justify-center text-center px-4 ${compact ? "py-6" : "py-12"}`}>
               <Calendar size={28} className="text-[#cbd5e1]" />
               <p className="mt-3 text-sm text-[#64748b]">No sends this day.</p>
             </div>
           ) : (
-            <ul className="flex-1 overflow-y-auto divide-y divide-[#f0f2f6]">
+            <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain divide-y divide-[#f0f2f6]">
               {selectedAssignments.map((a, i) => {
                 const brand = brands[a.brandId]
                 const name = brand?.name || `Brand ${a.brandId.slice(-6)}`
@@ -297,7 +375,7 @@ export function CampaignScheduleView({ campaign, brands }: {
                   ? next.datetime
                   : new Date(a.datetime.getTime() + 30 * 60 * 1000)
                 return (
-                  <li key={i} className="px-4 py-3 hover:bg-[#fafbfc] transition flex items-center gap-3">
+                  <li key={i} className={`${compact ? "px-2.5 py-2 gap-2" : "px-4 py-3 gap-3"} hover:bg-[#fafbfc] transition flex items-center`}>
                     {/* Range de horas */}
                     <div className="shrink-0 w-20 text-right">
                       <div className="text-[11px] font-bold text-[#2f2b54] tabular-nums leading-tight">
@@ -336,6 +414,7 @@ export function CampaignScheduleView({ campaign, brands }: {
           )}
         </section>
       </div>
+    </>
   )
 }
 

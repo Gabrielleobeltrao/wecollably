@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign } from "lucide-react"
+import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Star, Heart } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { authClient } from "../lib/authClient"
-import { fetchCurrentUser, listConversations, toPublicUrl, hasFollowups, type ConversationListItem, type PlanName } from "../lib/api"
+import { apiFetch, fetchCurrentUser, listConversations, listInboxCategories, toPublicUrl, hasFollowups, type ConversationListItem, type InboxCategory, type PlanName } from "../lib/api"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import SuggestBrandModal from "../components/SuggestBrandModal"
@@ -11,6 +11,21 @@ import SuggestBrandModal from "../components/SuggestBrandModal"
 import type { Brand as ApiBrand } from "../lib/api"
 import { recommendFeaturedBrand } from "../lib/brand-reco"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
+
+const CATEGORY_ICON_COMPONENTS: Record<InboxCategory["icon"], typeof Tag> = {
+  tag: Tag,
+  calendar: CalendarDays,
+  gift: Gift,
+  briefcase: Briefcase,
+  star: Star,
+  heart: Heart,
+}
+
+function CategoryMarker({ category }: { category?: InboxCategory }) {
+  if (!category) return null
+  const Icon = CATEGORY_ICON_COMPONENTS[category.icon] || Tag
+  return <span title={category.name} aria-label={category.name} className="shrink-0"><Icon size={14} style={{ color: category.color }} /></span>
+}
 
 // ---------------- helpers: fixa a brand por DIA (America/New_York) ----------------
 function todayInTZ(tz: string) {
@@ -70,7 +85,7 @@ type UserInfo = {
 }
 
 async function refreshMeToLocal() {
-  const res = await fetch(`${import.meta.env.VITE_API_URL}/user/me`, {
+  const res = await apiFetch(`${import.meta.env.VITE_API_URL}/user/me`, {
     credentials: "include",
     headers: { "Content-Type": "application/json" },
   })
@@ -84,8 +99,10 @@ export default function Home() {
   const [user, setUser] = useState<UserInfo | null>(null)
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [conversations, setConversations] = useState<ConversationListItem[]>([])
+  const [inboxCategories, setInboxCategories] = useState<InboxCategory[]>([])
   const [totalUnread, setTotalUnread] = useState(0)
   const [convLoading, setConvLoading] = useState(true)
+  const categoriesById = useMemo(() => new Map(inboxCategories.map(category => [category.id, category])), [inboxCategories])
 
   // destaque de brand
   const [featuredBrand, setFeaturedBrand] = useState<ApiBrand | null>(null)
@@ -217,6 +234,14 @@ export default function Home() {
         if (alive) setConvLoading(false)
       }
     })()
+    return () => { alive = false }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    listInboxCategories()
+      .then(result => { if (alive) setInboxCategories(result.categories) })
+      .catch(() => { if (alive) setInboxCategories([]) })
     return () => { alive = false }
   }, [])
 
@@ -418,7 +443,7 @@ export default function Home() {
         </div>
       )}
 
-      {/* ===== Header — greeting + unread + upgrade CTA ===== */}
+      {/* ===== Header — greeting + unread ===== */}
       <div className="flex items-start sm:items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-bold text-[#2f2b54]">
@@ -426,16 +451,6 @@ export default function Home() {
           </h1>
           <p className="text-sm text-[#64748b] mt-1">{subtitle}</p>
         </div>
-        {user && !hasFollowups(user.plan) && (
-          <button
-            onClick={() => setShowUpgrade(true)}
-            className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 sm:gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-3 sm:px-5 h-9 sm:h-[40px] text-white text-xs sm:text-sm font-bold hover:opacity-90 transition shadow-sm"
-          >
-            <Crown size={13} />
-            <span className="hidden sm:inline">Upgrade to Plus</span>
-            <span className="sm:hidden">Upgrade</span>
-          </button>
-        )}
       </div>
 
       {/* ===== Quotas — logo abaixo da saudação: é o "como estou hoje"
@@ -464,13 +479,37 @@ export default function Home() {
             pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
             warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
           />
-          <StatTile
-            icon={<Repeat size={14} />}
-            label="Follow-ups this month"
-            value={fuLimit !== null ? `${fuUsed} / ${fuLimit}` : String(fuUsed)}
-            pct={fuLimit !== null ? fuPct : null}
-            hint={fuLimit === null ? "No separate cap" : `${fuRemaining} remaining`}
-          />
+          {hasFollowups(user.plan) ? (
+            <StatTile
+              icon={<Repeat size={14} />}
+              label="Follow-ups this month"
+              value={fuLimit !== null ? `${fuUsed} / ${fuLimit}` : String(fuUsed)}
+              pct={fuLimit !== null ? fuPct : null}
+              hint={fuLimit === null ? "No separate cap" : `${fuRemaining} remaining`}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowUpgrade(true)}
+              className="group relative isolate min-h-[132px] overflow-hidden rounded-2xl border border-white/15 bg-gradient-to-br from-[#2f2b54] via-[#704ca5] to-[#e97832] p-4 text-left text-white shadow-lg shadow-[#2f2b54]/15 transition-transform hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#ffb84d]/50"
+              aria-label="Upgrade to Plus to unlock automated follow-ups"
+            >
+              <span aria-hidden="true" className="pointer-events-none absolute -right-8 -top-10 h-36 w-36 rounded-full bg-[#ffd166]/20 blur-[1px]" />
+              <div className="relative z-10 flex h-full flex-col justify-between gap-3">
+                <div>
+                  <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-2 py-1 text-white/90 backdrop-blur-sm">
+                    <Crown size={12} />
+                    <span className="text-[9px] font-bold uppercase tracking-wider">Included with Plus</span>
+                  </div>
+                  <div className="text-sm font-bold leading-tight text-white">Automate your follow-ups</div>
+                  <p className="mt-1 text-[11px] leading-snug text-white/75">Stay on brands’ radar with scheduled follow-up emails.</p>
+                </div>
+                <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-3 py-1.5 text-[10px] font-extrabold text-white shadow-sm transition group-hover:gap-2">
+                  Upgrade to Plus <ArrowRight size={12} />
+                </span>
+              </div>
+            </button>
+          )}
         </div>
       )}
 
@@ -523,35 +562,38 @@ export default function Home() {
                 <Link
                   key={c.id}
                   to={`/inbox?conv=${c.id}`}
-                  className="py-3 lg:py-0 lg:flex-1 lg:min-h-0 flex items-center gap-3 px-5 hover:bg-[#f8f9fb] transition"
+                  className="py-2.5 lg:py-0 lg:flex-1 lg:min-h-0 flex items-center gap-2.5 px-4 sm:px-5 hover:bg-[#f8f9fb] transition"
                 >
-                  <div
-                    className={`w-9 h-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-                      c.brandImageUrl
-                        ? "bg-gray-200"
-                        : `bg-gradient-to-br ${gradientFromString(c.brandName)}`
-                    }`}
-                  >
-                    {c.brandImageUrl ? (
-                      <img src={toPublicUrl(c.brandImageUrl)} alt={c.brandName} loading="lazy" className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="text-white text-xs font-bold">{initialOf(c.brandName)}</span>
-                    )}
+                  <div className="relative h-7 w-7 shrink-0">
+                    <div
+                      className={`flex h-full w-full items-center justify-center overflow-hidden rounded-full ${
+                        c.brandImageUrl
+                          ? "bg-gray-200"
+                          : `bg-gradient-to-br ${gradientFromString(c.brandName)}`
+                      }`}
+                    >
+                      {c.brandImageUrl ? (
+                        <img src={toPublicUrl(c.brandImageUrl)} alt={c.brandName} loading="lazy" className="h-full w-full object-cover" />
+                      ) : (
+                        <span className="text-[10px] font-bold text-white">{initialOf(c.brandName)}</span>
+                      )}
+                    </div>
+                    {c.unreadCount > 0 && <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-gradient-to-r from-[#2f2b54] to-[#bf2d99] px-1 text-[9px] font-bold tabular-nums text-white shadow ring-2 ring-white">{c.unreadCount}</span>}
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-sm truncate ${c.unreadCount > 0 ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className={`min-w-0 flex-1 truncate text-[12px] ${c.unreadCount > 0 ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
                         {c.brandName}
                       </span>
-                      <span className="text-[11px] text-[#64748b] shrink-0">{formatRelative(c.lastMessageAt)}</span>
                     </div>
-                    <div className="text-xs text-[#64748b] truncate mt-0.5">
-                      {c.lastDirection === "outbound" ? "You: " : ""}{c.lastPreview || c.subject}
-                    </div>
+                    <p className={`mt-0.5 truncate text-[12px] leading-tight ${c.unreadCount > 0 ? "font-semibold text-[#2f2b54]" : "font-medium text-[#475467]"}`}>{c.subject || <span className="italic font-normal text-[#98a2b3]">(no subject)</span>}</p>
+                    <p className="mt-0.5 truncate text-[10px] leading-tight text-[#64748b]">{c.lastDirection === "outbound" ? "You: " : ""}{c.lastPreview || "No message preview"}</p>
                   </div>
-                  {c.unreadCount > 0 && (
-                    <span className="w-2 h-2 rounded-full bg-[#2f2b54] shrink-0" />
-                  )}
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="text-[10px] tabular-nums text-[#98a2b3]">{formatRelative(c.lastMessageAt)}</span>
+                    {c.lastDirection === "inbound" && <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-[#bf2d99]"><InboxIcon size={10} />Received</span>}
+                  </div>
+                  <CategoryMarker category={c.categoryId ? categoriesById.get(c.categoryId) : undefined} />
                 </Link>
               ))}
             </div>
@@ -587,6 +629,9 @@ export default function Home() {
         </section>
       </div>
 
+      {/* ===== Endereço da plataforma — referência, não ação ===== */}
+      {user && <PlatformEmailCard username={user.username} />}
+
       {/* ===== Suggest brand — fica junto do bloco de brands, que é o
             contexto em que a pessoa sente falta de uma marca ===== */}
       <button
@@ -604,9 +649,6 @@ export default function Home() {
           Suggest <ArrowRight size={12} className="transition-transform group-hover:translate-x-1" />
         </span>
       </button>
-
-      {/* ===== Endereço da plataforma — referência, não ação: fica no fim ===== */}
-      {user && <PlatformEmailCard username={user.username} />}
 
       <UpgradePlan
         open={showUpgrade}

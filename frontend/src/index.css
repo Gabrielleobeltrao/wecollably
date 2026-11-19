@@ -29,6 +29,48 @@
   100% { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes wecollably-brand-gradient-move {
+  from { transform: translateX(-50%); }
+  to { transform: translateX(0); }
+}
+
+.wecollably-loader-mark {
+  position: relative;
+  display: block;
+  overflow: hidden;
+}
+
+.wecollably-loader-gradient {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 200%;
+  background: linear-gradient(90deg,
+    #f3bf3f 0%,
+    #f3bf3f 3%,
+    #e87428 9%,
+    #e87428 13%,
+    #bf2d99 19%,
+    #bf2d99 23%,
+    #5e51a8 27%,
+    #bf2d99 31%,
+    #bf2d99 35%,
+    #e87428 41%,
+    #e87428 45%,
+    #f3bf3f 50%,
+    #f3bf3f 53%,
+    #e87428 59%,
+    #e87428 63%,
+    #bf2d99 69%,
+    #bf2d99 73%,
+    #5e51a8 77%,
+    #bf2d99 81%,
+    #bf2d99 85%,
+    #e87428 91%,
+    #e87428 95%,
+    #f3bf3f 100%);
+  animation: wecollably-brand-gradient-move 2.4s linear infinite;
+}
+
 @layer utilities {
   .gradient-brand {
       background: linear-gradient(45deg, #f3bf3f, #e87428, #bf2d99, #5e51a8);

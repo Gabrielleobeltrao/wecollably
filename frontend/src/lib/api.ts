@@ -42,9 +42,32 @@ export function planLabel(plan: string | null | undefined): string {
 const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8181"
 export const API_ORIGIN = BASE_URL.replace(/\/+$/, "")
 
-/** Wrapper padrão p/ garantir envio de cookies/sessão em TODAS as chamadas */
-async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
-  return fetch(input, { credentials: "include", ...init })
+let pendingGlobalRequests = 0
+const globalRequestListeners = new Set<(pending: number) => void>()
+
+export function getPendingGlobalRequests() {
+  return pendingGlobalRequests
+}
+
+export function subscribeGlobalRequests(listener: (pending: number) => void) {
+  globalRequestListeners.add(listener)
+  return () => { globalRequestListeners.delete(listener) }
+}
+
+function updatePendingGlobalRequests(delta: number) {
+  pendingGlobalRequests = Math.max(0, pendingGlobalRequests + delta)
+  globalRequestListeners.forEach((listener) => listener(pendingGlobalRequests))
+}
+
+/** Wrapper padrão de API; por default informa o indicador global de loading. */
+export async function apiFetch(input: RequestInfo | URL, init: RequestInit & { globalLoading?: boolean } = {}) {
+  const { globalLoading = true, ...requestInit } = init
+  if (globalLoading) updatePendingGlobalRequests(1)
+  try {
+    return await fetch(input, { credentials: "include", ...requestInit })
+  } finally {
+    if (globalLoading) updatePendingGlobalRequests(-1)
+  }
 }
 
 /** Converte caminhos relativos do back (ex: /uploads/...) para URL absoluta */
@@ -360,6 +383,7 @@ export type CampaignReEngagementRule = {
 export type CampaignQueueItem = {
   brandId: string
   emails?: string[]   // emails escolhidos pra essa brand (subset da emailList)
+  pausedEmails?: string[]
   status: "pending" | "sent" | "replied" | "skipped" | "failed" | "completed"
   sentAt?: string | null
   conversationId?: string | null
@@ -388,6 +412,8 @@ export type CampaignSummary = {
 export type CampaignEventKind =
   | "created" | "launched" | "paused" | "resumed" | "completed"
   | "sent" | "reply" | "skipped" | "swapped"
+  | "contact_paused" | "contact_resumed" | "contact_removed" | "contact_added"
+  | "contacts_paused" | "contacts_resumed"
 
 export type CampaignEvent = {
   kind: CampaignEventKind
@@ -397,6 +423,7 @@ export type CampaignEvent = {
 }
 
 export type CampaignDetail = CampaignSummary & {
+  campaignQuotaPct?: number
   initialTemplateId: string
   followup: CampaignFollowupConfig
   openedNoreply?: CampaignOpenedNoreplyConfig
@@ -413,11 +440,9 @@ export type CampaignDetail = CampaignSummary & {
   // - sentEmails: convs ativas no ciclo atual (não-respondidas, dentro do cooldown)
   // - repliedEmails: banidos enquanto cooldown anti-spam de 3 meses durar
   // - cycleByEmail: número de convs já existentes (= ciclos completados)
-  // - repliedMeta: lista flat dos replied com cooldown end (pro popup de swap)
   sentEmails?:    Record<string, string[]>
   repliedEmails?: Record<string, string[]>
   cycleByEmail?:  Record<string, Record<string, number>>
-  repliedMeta?:   Array<{ brandId: string; email: string; repliedAt: string; cooldownEndsAt: string }>
   // Estado detalhado por brandId → email. Alimenta os cards expansíveis de
   // brand no dashboard (próximo follow-up, bloqueios, ciclo). Emails que nunca
   // receberam envio NÃO aparecem aqui — a UI trata ausência como "pending".
@@ -460,6 +485,7 @@ export type CampaignAiCredits = {
 
 export type ContactState = {
   state: "pending" | "sent" | "replied"
+  paused?: boolean
   cycle: number
   conversationId: string | null
   lastMessageAt: string | null
@@ -477,23 +503,10 @@ export type ContactState = {
   blockReason: "replied" | "cycle" | null
 }
 
-export async function swapCampaignContact(
-  campaignId: string,
-  payload: { fromBrandId: string; fromEmail: string; toBrandId: string; toEmail: string },
-): Promise<CampaignDetail> {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${campaignId}/swap`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to swap contact")
-  return data.campaign as CampaignDetail
-}
-
 export type CreateCampaignPayload = {
   name: string
   brandIds: string[]
+  campaignQuotaPct?: number
   // Per-brand subset de emails escolhidos. Se omitido pra uma brand, backend
   // usa TODOS os emails dela como default.
   brandEmails?: Record<string, string[]>
@@ -523,6 +536,15 @@ export async function listCampaigns(): Promise<CampaignSummary[]> {
   if (!res.ok) throw new Error("Failed to list campaigns")
   const data = await res.json()
   return data.items as CampaignSummary[]
+}
+
+export async function getCampaignContactUsage(brandIds: string[], excludeCampaignId?: string) {
+  const qs = new URLSearchParams({ brandIds: brandIds.join(",") })
+  if (excludeCampaignId) qs.set("excludeCampaignId", excludeCampaignId)
+  const res = await apiFetch(`${BASE_URL}/campaigns/contact-usage?${qs.toString()}`, { method: "GET" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load campaign contact usage")
+  return data as { usage: Record<string, { contacts: number; campaigns: number }> }
 }
 
 export async function getCampaign(id: string): Promise<CampaignDetail> {
@@ -569,6 +591,42 @@ export async function resumeCampaignAction(id: string): Promise<CampaignDetail> 
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to resume campaign")
   return data.campaign as CampaignDetail
+}
+
+export async function pauseCampaignContact(id: string, brandId: string, email: string) {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/pause`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ brandId, email }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to pause campaign contacts")
+  return data as { ok: true; paused: true; contacts: number }
+}
+
+export async function resumeCampaignContact(id: string, brandId: string, email: string) {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/resume`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ brandId, email }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to resume campaign contacts")
+  return data as { ok: true; paused: false; contacts: number }
+}
+
+export async function pauseAllCampaignContacts(id: string) {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/pause-all`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to pause all campaign contacts")
+  return data as { ok: true; paused: true; contacts: number; changed: number }
+}
+
+export async function resumeAllCampaignContacts(id: string) {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/resume-all`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to resume all campaign contacts")
+  return data as { ok: true; paused: false; contacts: number; changed: number }
 }
 
 // ===== Admin check =====
@@ -866,7 +924,7 @@ export type AdminUserDetail = {
     pausedAt: string | null
     completedAt: string | null
     events: Array<{
-      kind: "created" | "launched" | "paused" | "resumed" | "completed" | "sent" | "reply" | "skipped" | "swapped"
+      kind: "created" | "launched" | "paused" | "resumed" | "completed" | "sent" | "reply" | "skipped" | "swapped" | "contact_paused" | "contact_resumed" | "contact_removed" | "contact_added" | "contacts_paused" | "contacts_resumed"
       text: string
       detail: string | null
       at: string
@@ -1731,7 +1789,7 @@ export async function fetchManualCooldown(emails: string[]): Promise<ManualCoold
   const clean = [...new Set(emails.map(e => String(e || "").trim().toLowerCase()).filter(Boolean))]
   if (clean.length === 0) return []
   const qs = new URLSearchParams({ emails: clean.join(",") }).toString()
-  const res = await apiFetch(`${BASE_URL}/outreach/cooldown?${qs}`, { method: "GET" })
+  const res = await apiFetch(`${BASE_URL}/outreach/cooldown?${qs}`, { method: "GET", globalLoading: false })
   if (!res.ok) throw new Error("Failed to fetch cooldown")
   const data = await res.json().catch(() => ({ data: [] }))
   return Array.isArray(data?.data) ? data.data : []
@@ -1907,6 +1965,7 @@ export async function listConversations(opts?: {
   status?: string
   trash?: boolean
   limit?: number
+  page?: number
   before?: string
   beforeId?: string
   includeTotalUnread?: boolean
@@ -1933,6 +1992,7 @@ export async function listConversations(opts?: {
   if (opts?.coldOnly) qs.set("coldOnly", "true")
   if (opts?.categoryId) qs.set("categoryId", opts.categoryId)
   if (opts?.limit)  qs.set("limit", String(opts.limit))
+  if (opts?.page) qs.set("page", String(opts.page))
   if (opts?.before) qs.set("before", opts.before)
   if (opts?.beforeId) qs.set("beforeId", opts.beforeId)
   if (opts?.includeTotalUnread === false) qs.set("includeTotalUnread", "false")
@@ -1943,6 +2003,7 @@ export async function listConversations(opts?: {
   if (!res.ok) throw new Error(data?.error || "Failed to load conversations")
   return data as {
     items: ConversationListItem[]
+    total: number
     hasMore: boolean
     nextCursor: { before: string; beforeId: string } | null
     totalUnread: number
@@ -2022,6 +2083,7 @@ export async function downloadAttachment(messageId: string, idx: number, filenam
 export async function getConversation(id: string) {
   const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}`, {
     headers: { ...authHeaders() },
+    globalLoading: false,
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to load conversation")
@@ -2032,6 +2094,7 @@ export async function markConversationRead(id: string) {
   const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/read`, {
     method: "POST",
     headers: { ...authHeaders() },
+    globalLoading: false,
   })
   if (!res.ok) throw new Error("Failed to mark read")
   return true

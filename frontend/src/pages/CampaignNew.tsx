@@ -1,28 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, Link } from "react-router-dom"
 import {
-  Megaphone, Mail, FileText, Repeat, Calendar, Sparkles, Settings, Play, Trash2,
-  Search as SearchIcon, X, Check, AlertCircle, Filter as FilterIcon,
-  Building2, Info, Shield, Clock, ChevronDown, CornerDownRight, Globe,
+  Megaphone, Mail, FileText, Repeat, Calendar, Sparkles, Settings,
+  Check, AlertCircle, Info, Shield, Clock, ChevronDown, CornerDownRight, Globe, X,
 } from "lucide-react"
 import Toast from "../components/Toast"
-import ConfirmDialog from "../components/ConfirmDialog"
 import AiSelect from "../components/AiSelect"
 import {
   AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
   AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
 } from "../lib/aiGeneratorOptions"
 import {
-  listBrands, listBrandTags, createCampaign, launchCampaign, toPublicUrl, getBrand,
-  listCampaigns, deleteCampaign, getCampaign, updateCampaign, fetchCurrentUser,
-  type Brand, type BrandEmail, type BrandTagCount,
+  createCampaign, getCampaign, updateCampaign, fetchCurrentUser,
+  listCampaigns,
   type CampaignFollowupConfig, type CampaignTemplateRule,
   type CampaignSummary, type CampaignAiConfig,
   type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
 } from "../lib/api"
 import ModalShell from "../components/ModalShell"
-import FilterPopover from "../components/FilterPopover"
-import { gradientFromString, initialOf } from "../lib/brandAvatar"
 import {
   buildCampaignSchedule, effectiveStartDate,
 } from "../lib/campaignSchedule"
@@ -54,6 +49,49 @@ const HARD_DAILY_CAP = 15
 // Cap absoluto do campo "emails por semana" — proteção mesmo com janelas
 // e dias maximizados.
 const ABSOLUTE_WEEKLY_CAP = 100
+
+const CAMPAIGN_PRESETS = [
+  {
+    id: "gentle",
+    name: "Gentle introduction",
+    description: "A slower, relationship-first pace for careful outreach.",
+    contactsPerWeek: 3,
+    sendDays: [2, 3, 4],
+    sendHourStart: 10,
+    sendHourEnd: 16,
+    followupSteps: 1,
+    followupDelayDays: 10,
+    loopCooldownDays: 60,
+    cadence: "3 new contacts / week · Tue–Thu · 1 follow-up after 10 days",
+  },
+  {
+    id: "balanced",
+    name: "Balanced outreach",
+    description: "A steady weekday schedule with room for two polite follow-ups.",
+    contactsPerWeek: 5,
+    sendDays: [1, 2, 3, 4, 5],
+    sendHourStart: 9,
+    sendHourEnd: 17,
+    followupSteps: 2,
+    followupDelayDays: 7,
+    loopCooldownDays: 45,
+    cadence: "5 new contacts / week · Mon–Fri · 2 follow-ups, 7 days apart",
+    recommended: true,
+  },
+  {
+    id: "steady",
+    name: "Steady outreach",
+    description: "A little more weekly activity while keeping business-hour limits.",
+    contactsPerWeek: 8,
+    sendDays: [1, 2, 3, 4, 5],
+    sendHourStart: 9,
+    sendHourEnd: 17,
+    followupSteps: 2,
+    followupDelayDays: 5,
+    loopCooldownDays: 30,
+    cadence: "8 new contacts / week · Mon–Fri · 2 follow-ups, 5 days apart",
+  },
+] as const
 
 // ===== Padrão comercial =====
 // Seg–Sex, 9h–18h. É o default de campanha nova (e o alvo do "Reset to
@@ -90,21 +128,20 @@ function formatHour12(h: number): string {
 // Schedule engine + helpers vivem em lib/campaignSchedule (compartilhado com
 // o dashboard de Campaigns que mostra o mesmo calendar).
 
-function useDebounced<T>(value: T, delay = 300): T {
-  const [v, setV] = useState(value)
-  useEffect(() => {
-    const id = setTimeout(() => setV(value), delay)
-    return () => clearTimeout(id)
-  }, [value, delay])
-  return v
-}
-
 function templateId(t: Template): string {
   return String(t._id || t.id || "")
 }
 
 
-export default function CampaignNew() {
+export type CampaignNewProps = {
+  modal?: boolean
+  campaignId?: string | null
+  createNew?: boolean
+  onClose?: () => void
+  onSaved?: (campaign: CampaignSummary) => void
+}
+
+export default function CampaignNew({ modal = false, campaignId = null, createNew = false, onClose, onSaved }: CampaignNewProps = {}) {
   const navigate = useNavigate()
 
   // ===== Templates (do user.templates no localStorage) =====
@@ -119,9 +156,7 @@ export default function CampaignNew() {
   const openedNoreplyTemplates = useMemo(() => allTemplates.filter((t) => t.type === "opened_noreply"), [allTemplates])
 
   // ===== Form state =====
-  // Nome não é mais editável (uma campanha por conta). Fica no state só pra
-  // preservar o nome de campanhas já existentes ao salvar edições — criações
-  // novas mandam vazio e o backend gera um por data.
+  // Nome identifica cada bloco da lista de campanhas.
   const [name, setName] = useState("")
   // Quota desta campanha sobre o limite mensal da conta (em %). Max 80% —
   // sempre reservamos pelo menos 20% pra outras campanhas + envios manuais.
@@ -132,41 +167,8 @@ export default function CampaignNew() {
     return initialTemplates[0] ? templateId(initialTemplates[0]) : ""
   })
 
-  // Brand picker — state granular: brandId → array de emails escolhidos.
-  // Brand "selected" = está nas keys deste objeto (default = todos os emails marcados).
-  // Brand sem emails (Set vazio) é tratado como desselecionado.
-  const [brands, setBrands] = useState<Brand[]>([])
-  const [brandsLoading, setBrandsLoading] = useState(true)
-  const [brandsLoadingMore, setBrandsLoadingMore] = useState(false)
-  const [brandsPage, setBrandsPage] = useState(1)
-  const [brandsHasMore, setBrandsHasMore] = useState(true)
-  // Total absoluto de brands disponíveis pro user (vem do API). brands.length
-  // só reflete a página carregada — esse aqui é o número correto pra UI.
-  const [brandsTotal, setBrandsTotal] = useState(0)
-  const [brandSearch, setBrandSearch] = useState("")
-  const debouncedBrandSearch = useDebounced(brandSearch, 300)
-  // Filtros (modal/popover dentro do brand picker)
-  const [filterTags, setFilterTags] = useState<Set<string>>(new Set())
-  // Debounced + estável por conteúdo (não por referência) — evita refetch piscando
-  // quando user clica vários tags rapidamente no popover de filtros.
-  const filterTagsKey = useMemo(() => [...filterTags].sort().join("|"), [filterTags])
-  const debouncedFilterTagsKey = useDebounced(filterTagsKey, 300)
-  const debouncedFilterTags = useMemo(
-    () => debouncedFilterTagsKey ? new Set(debouncedFilterTagsKey.split("|")) : new Set<string>(),
-    [debouncedFilterTagsKey],
-  )
-  const [availableTags, setAvailableTags] = useState<BrandTagCount[]>([])
+  // Contact count from the campaign being edited feeds the schedule preview.
   const [brandEmailSelections, setBrandEmailSelections] = useState<Record<string, string[]>>({})
-  // Cache de Brand info de brands que já foram selecionadas, populado em toggleBrand.
-  // Necessário pra mostrar selected brands que não estão na página atual (ex: scrolou
-  // fora e clicou "Selected only").
-  const [pickedBrandsCache, setPickedBrandsCache] = useState<Record<string, Brand>>({})
-  // Toggle "show only selected" — filtra grid pra mostrar só brands marcadas
-  const [viewSelectedOnly, setViewSelectedOnly] = useState(false)
-  // Qual card tem o popover de email aberto (1 por vez)
-  // Modal de seleção de brands aberto/fechado
-  const [brandModalOpen, setBrandModalOpen] = useState(false)
-  const BRANDS_PER_PAGE = 30
 
   // Follow-up config
   const [followup, setFollowup] = useState<CampaignFollowupConfig>({
@@ -222,14 +224,30 @@ export default function CampaignNew() {
   // UI state
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
   const [saving, setSaving] = useState(false)
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
 
   // Campanha existente — quando carregada, página vira modo EDIÇÃO:
   // pre-fill do form + botão "Save changes" + delete da current.
   const [existingCampaign, setExistingCampaign] = useState<CampaignSummary | null>(null)
   const [editLoading, setEditLoading] = useState(false)
-  const [deletingExisting, setDeletingExisting] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
   const isEditMode = !!existingCampaign
+
+  function applyPreset(preset: typeof CAMPAIGN_PRESETS[number]) {
+    setSelectedPresetId(preset.id)
+    setContactsPerWeek(preset.contactsPerWeek)
+    setWeeklyTouched(true)
+    setSendDays([...preset.sendDays])
+    setSendHourStart(preset.sendHourStart)
+    setSendHourEnd(preset.sendHourEnd)
+    setLoopCooldownDays(preset.loopCooldownDays)
+    setFollowup((current) => ({
+      ...current,
+      enabled: preset.followupSteps > 0,
+      delayDays: preset.followupDelayDays,
+      steps: preset.followupSteps,
+      templateIds: followupTemplates.slice(0, preset.followupSteps).map(templateId),
+    }))
+  }
 
   useEffect(() => {
     let alive = true
@@ -237,6 +255,10 @@ export default function CampaignNew() {
     listCampaigns()
       .then(async (items) => {
         if (!alive) return
+        if (createNew) {
+          setExistingCampaign(null)
+          return
+        }
         // Prioridade: active > paused > draft > completed > archived (mesma do
         // dashboard de Campaigns — pega a "primária").
         const order: Record<string, number> = {
@@ -245,7 +267,7 @@ export default function CampaignNew() {
         const sorted = [...items].sort((a, b) =>
           (order[a.status] ?? 99) - (order[b.status] ?? 99),
         )
-        const top = sorted[0] || null
+        const top = (campaignId ? items.find((item) => item._id === campaignId) : sorted[0]) || null
         setExistingCampaign(top)
         if (!top) return
         // Pre-fill: busca o detail completo e popula o form
@@ -253,6 +275,7 @@ export default function CampaignNew() {
           const c = await getCampaign(top._id)
           if (!alive) return
           setName(c.name)
+          setCampaignQuotaPct(c.campaignQuotaPct ?? 0.8)
           setInitialTemplateId(c.initialTemplateId)
           // Reconstrói brandEmailSelections a partir do queue persistido
           const sel: Record<string, string[]> = {}
@@ -260,24 +283,6 @@ export default function CampaignNew() {
             sel[String(q.brandId)] = Array.isArray(q.emails) ? q.emails : []
           }
           setBrandEmailSelections(sel)
-          // CRÍTICO: brands selecionadas que NÃO estão na 1ª página do listBrands
-          // (ex: brand adicionada via swap depois) precisam estar no
-          // pickedBrandsCache — senão BrandsSummary não acha o nome/imagem.
-          // O cache sobrevive a re-fetches do listBrands (search/page changes).
-          const selectedIds = Object.keys(sel)
-          if (selectedIds.length > 0) {
-            const fetched = await Promise.all(
-              selectedIds.map((id) => getBrand(id).catch(() => null)),
-            )
-            if (!alive) return
-            setPickedBrandsCache((prev) => {
-              const next = { ...prev }
-              for (const b of fetched) {
-                if (b) next[b._id] = b
-              }
-              return next
-            })
-          }
           setFollowup({
             enabled: !!c.followup?.enabled,
             delayDays: c.followup?.delayDays ?? 7,
@@ -319,7 +324,7 @@ export default function CampaignNew() {
       .catch(() => { /* silencioso */ })
       .finally(() => alive && setEditLoading(false))
     return () => { alive = false }
-  }, [])
+  }, [campaignId, createNew])
 
   async function handleSaveChanges() {
     if (!existingCampaign) return
@@ -335,10 +340,9 @@ export default function CampaignNew() {
       const onr = openedNoreply.enabled && openedNoreply.templateId
         ? { enabled: true, templateId: openedNoreply.templateId, delayDays: openedNoreply.delayDays }
         : { enabled: false, templateId: "", delayDays: 2 }
-      await updateCampaign(existingCampaign._id, {
+      const updated = await updateCampaign(existingCampaign._id, {
         name: name.trim(),
-        brandIds: Object.keys(brandEmailSelections),
-        brandEmails: brandEmailSelections,
+        campaignQuotaPct,
         initialTemplateId,
         followup: fu,
         openedNoreply: onr,
@@ -347,128 +351,13 @@ export default function CampaignNew() {
         schedule: { contactsPerWeek, startDate, sendDays, sendHourStart, sendHourEnd, loopCooldownDays },
       })
       setToast({ type: "success", message: "Changes saved" })
-      setTimeout(() => navigate(`/campaigns`), 600)
+      if (onSaved) onSaved(updated)
+      else setTimeout(() => navigate(`/campaigns`), 600)
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Failed to save changes" })
     } finally {
       setSaving(false)
     }
-  }
-
-  async function handleDeleteExisting() {
-    if (!existingCampaign) return
-    // Confirmação passa pelo ConfirmDialog (disparo real vem do onConfirm)
-    if (!confirmDelete) { setConfirmDelete(true); return }
-    setDeletingExisting(true)
-    try {
-      await deleteCampaign(existingCampaign._id)
-      setExistingCampaign(null)
-      setToast({ type: "success", message: "Campaign deleted" })
-    } catch (e: any) {
-      setToast({ type: "error", message: e?.message || "Failed to delete" })
-    } finally {
-      setDeletingExisting(false)
-    }
-  }
-
-  // Load brands — page 1 (refetcha quando search ou tags mudam).
-  // NÃO esvaziamos `brands` antes do fetch — substituímos só quando a resposta
-  // chega. Isso evita o piscar que acontece quando o user clica vários filtros
-  // rápido (cada click esvaziava a grid).
-  useEffect(() => {
-    let alive = true
-    setBrandsLoading(true)
-    listBrands({
-      q: debouncedBrandSearch || undefined,
-      tags: debouncedFilterTags.size > 0 ? [...debouncedFilterTags] : undefined,
-      tagsMode: "any",
-      page: 1,
-      limit: BRANDS_PER_PAGE,
-    })
-      .then((r) => {
-        if (!alive) return
-        setBrands(r.data)        // substituição atômica (não esvazia antes)
-        setBrandsPage(1)
-        setBrandsHasMore(r.page < r.totalPages)
-        setBrandsTotal(r.total)  // total absoluto pro contador da UI
-      })
-      .catch(() => alive && setToast({ type: "error", message: "Failed to load brands" }))
-      .finally(() => alive && setBrandsLoading(false))
-    return () => { alive = false }
-  }, [debouncedBrandSearch, debouncedFilterTags])
-
-  // Load tags (1x) pro filtro. Drop entries vazias/null que vêm de brands com
-  // tag em branco no DB (aggregation backend não filtra atualmente).
-  useEffect(() => {
-    listBrandTags({ top: 100 })
-      .then((tags) => setAvailableTags(tags.filter((t) => t.id && t.id.trim())))
-      .catch(() => { /* ignore — filtro fica sem opções */ })
-  }, [])
-
-  // Fetch next page
-  async function loadMoreBrands() {
-    if (brandsLoadingMore || !brandsHasMore) return
-    setBrandsLoadingMore(true)
-    try {
-      const nextPage = brandsPage + 1
-      const r = await listBrands({
-        q: debouncedBrandSearch || undefined,
-        tags: debouncedFilterTags.size > 0 ? [...debouncedFilterTags] : undefined,
-        tagsMode: "any",
-        page: nextPage,
-        limit: BRANDS_PER_PAGE,
-      })
-      setBrands((prev) => [...prev, ...r.data])
-      setBrandsPage(nextPage)
-      setBrandsHasMore(r.page < r.totalPages)
-    } catch {
-      /* silencioso — user tenta scrollar de novo */
-    } finally {
-      setBrandsLoadingMore(false)
-    }
-  }
-
-  // Backend já filtra por search + tags — frontend só renderiza
-  const filteredBrands = brands
-
-
-  // Helper: bloqueia adição que ultrapassa o cap sustentável. Remoção sempre
-  // é permitida. Retorna true se a operação está OK, false se foi bloqueada
-  // (e dispara toast explicativo nesse caso).
-  function canAdd(deltaEmails: number): boolean {
-    if (maxSustainableEmails === null || deltaEmails <= 0) return true
-    if (totalInitials + deltaEmails <= maxSustainableEmails) return true
-    const room = Math.max(0, maxSustainableEmails - totalInitials)
-    setToast({
-      type: "error",
-      message: room > 0
-        ? `Only ${room} more email${room === 1 ? "" : "s"} fit the sustainable cap of ${maxSustainableEmails}. Raise weekly cap, cooldown, or sending window to pick more.`
-        : `You're at the sustainable cap of ${maxSustainableEmails}. Raise weekly cap, cooldown, or sending window to pick more.`,
-    })
-    return false
-  }
-
-
-  function setBrandEmails(brandId: string, emails: string[], brand?: Brand) {
-    const currentCount = (brandEmailSelections[brandId] || []).length
-    const delta = emails.length - currentCount
-    // Crescendo? Checa cap antes
-    if (delta > 0 && !canAdd(delta)) return
-    if (brand) setPickedBrandsCache((c) => ({ ...c, [brandId]: brand }))
-    setBrandEmailSelections((prev) => {
-      const next = { ...prev }
-      if (emails.length === 0) {
-        delete next[brandId]
-      } else {
-        next[brandId] = emails
-      }
-      return next
-    })
-  }
-
-  function clearSelection() {
-    setBrandEmailSelections({})
-    setViewSelectedOnly(false)
   }
 
   function toggleSendDay(d: number) {
@@ -596,13 +485,6 @@ export default function CampaignNew() {
   )
   const maxSustainableEmails = capCandidates.length > 0 ? Math.min(...capCandidates) : null
   const overCapacity = maxSustainableEmails !== null && totalInitials > maxSustainableEmails
-  // Helper pra UI saber qual restrição mordeu primeiro (mostra label diferente)
-  const capLimitedBy: "account" | "weekly" | "daily" | null = maxSustainableEmails === null
-    ? null
-    : maxByAccount === maxSustainableEmails ? "account"
-    : maxByDaily === maxSustainableEmails ? "daily"
-    : "weekly"
-
   // Roda o engine de scheduling: gera mapa real de envios por dia, dado as
   // restrições (sendDays, maxPerDay, weekly budget, follow-up delays, loops,
   // hard cap mensal — opção B do anti-drift).
@@ -641,7 +523,6 @@ export default function CampaignNew() {
   if (aiGeneration.enabled && !aiGeneration.goal && aiGeneration.prompt.trim().length < 5) {
     errors.push("Describe your pitch, or pick a Goal for the AI")
   }
-  if (totalBrands === 0) errors.push("Select at least one brand")
   if (!aiGeneration.enabled && followup.enabled && followup.templateIds.filter(Boolean).length === 0) {
     errors.push("Add at least one follow-up template (or turn off follow-ups)")
   }
@@ -670,8 +551,8 @@ export default function CampaignNew() {
         : { enabled: false, templateId: "", delayDays: 2 }
       const c = await createCampaign({
         name: name.trim(),
-        brandIds: Object.keys(brandEmailSelections),
-        brandEmails: brandEmailSelections,
+        brandIds: [],
+        campaignQuotaPct,
         initialTemplateId,
         followup: fu,
         openedNoreply: onr,
@@ -679,17 +560,9 @@ export default function CampaignNew() {
         aiGeneration,
         schedule: { contactsPerWeek, startDate, sendDays, sendHourStart, sendHourEnd, loopCooldownDays },
       })
-      // Quando NÃO é draft, já ativa direto (draft → active) pra evitar passo
-      // intermediário. Falha de launch não deve perder a campanha — toast com
-      // erro mas user ainda navega pra detalhe (status fica draft).
-      if (!asDraft) {
-        try { await launchCampaign(c._id) }
-        catch (le: any) {
-          console.warn("Auto-launch failed:", le)
-        }
-      }
-      setToast({ type: "success", message: asDraft ? "Saved as draft" : "Campaign launched" })
-      setTimeout(() => navigate(`/campaigns`), 600)
+      setToast({ type: "success", message: "Campaign settings saved" })
+      if (onSaved) onSaved(c)
+      else setTimeout(() => navigate(`/campaigns`), 600)
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Failed to create campaign" })
     } finally {
@@ -697,10 +570,10 @@ export default function CampaignNew() {
     }
   }
 
-  return (
+  const formContent = (
     <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
       {/* Header */}
-      <div className="mt-10 flex items-center gap-3 flex-wrap">
+      <div className={`${modal ? "hidden" : "mt-10"} flex items-center gap-3 flex-wrap`}>
         <div className="w-9 h-9 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
           <Settings size={16} />
         </div>
@@ -718,61 +591,59 @@ export default function CampaignNew() {
       <div className="mt-1 lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-6">
         <div className="min-w-0">
 
-      {/* Sem campo de nome: só existe uma campanha por conta, então nomeá-la
-          não ajuda a distinguir nada. O backend gera um nome por data, que só
-          aparece quando a campanha vira histórico. */}
-
-      {/* ============== 1. BRANDS — quem receber ==============
-          Vem primeiro pra bater com a ordem prometida no empty state
-          ("Pick brands → Write templates → Set a pace → Launch"). */}
       <Section
         n={1}
-        icon={<Building2 size={14} />}
-        title="Brands"
-        subtitle="Who you want to reach."
+        icon={<Megaphone size={14} />}
+        title="Campaign name"
+        subtitle="A short name to recognize this campaign in your dashboard."
       >
-        {/* Capacity hint — derivado das settings de schedule + loop. Mostra
-            o teto sustentável e avisa se passou. */}
-        {maxSustainableEmails !== null && (
-          <div className={`mb-3 rounded-xl border p-3 flex items-start gap-2.5 text-xs ${
-            overCapacity
-              ? "border-amber-300 bg-amber-50"
-              : "border-[#e9e3ff] bg-[#faf7ff]"
-          }`}>
-            <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
-              overCapacity ? "bg-amber-100 text-amber-700" : "bg-[#f0eaff] text-[#5e51a8]"
-            }`}>
-              <Sparkles size={14} />
-            </div>
-            <div className="flex-1">
-              <div className="font-bold text-[#2f2b54]">
-                {overCapacity ? (
-                  <><span className="text-amber-700">{totalInitials}</span> picked · cap <span className="text-amber-700">{maxSustainableEmails}</span></>
-                ) : (
-                  <>Cap: <span className="text-[#5e51a8]">~{maxSustainableEmails}</span> contacts on rotation</>
-                )}
-              </div>
-              {overCapacity && (
-                <div className="text-[#64748b] mt-0.5">
-                  Excess queues past 24mo — {
-                    capLimitedBy === "account"
-                      ? "upgrade your plan or pick fewer."
-                      : "raise the cap in Schedule, cut the cooldown, or pick fewer."
-                  }
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        <BrandsSummary
-          brands={brands}
-          brandEmailSelections={brandEmailSelections}
-          pickedBrandsCache={pickedBrandsCache}
-          onOpenPicker={() => setBrandModalOpen(true)}
-          loading={brandsLoading}
-          brandsTotal={brandsTotal}
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={120}
+          placeholder="For example: Summer skincare outreach"
+          className="w-full h-11 rounded-xl border border-[#e6e8ec] px-3 text-sm text-[#2f2b54] outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#e9e3ff]"
         />
+        <div className="mt-5 border-t border-[#f0f2f6] pt-4">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-bold text-[#2f2b54]">Start with a WeCollably preset</div>
+              <p className="mt-0.5 text-[10px] text-[#98a2b3]">Sets pace and follow-up timing. You can edit every setting below.</p>
+            </div>
+            {selectedPresetId && <span className="rounded-full bg-[#f0eaff] px-2 py-1 text-[9px] font-bold text-[#5e51a8]">Preset applied · editable</span>}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {CAMPAIGN_PRESETS.map((preset) => {
+              const selected = selectedPresetId === preset.id
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  aria-pressed={selected}
+                  className={`rounded-xl border p-3 text-left transition-colors ${selected ? "border-[#8d7cda] bg-[#f7f3ff] ring-2 ring-[#5e51a8]/10" : "border-[#e6e8ec] bg-white hover:border-[#c9bdf5] hover:bg-[#fcfbff]"}`}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[#2f2b54]">{preset.name}</span>
+                    {preset.id === "balanced" && <span className="rounded-full bg-gradient-to-r from-[#f0eaff] to-[#fff1f8] px-2 py-0.5 text-[8px] font-bold text-[#7b4db3]">Recommended</span>}
+                  </span>
+                  <span className="mt-1 block text-[9px] leading-relaxed text-[#64748b]">{preset.description}</span>
+                  <span className="mt-2 block border-t border-[#f0f2f6] pt-2 text-[9px] font-semibold leading-relaxed text-[#5e51a8]">{preset.cadence}</span>
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              onClick={() => setSelectedPresetId(null)}
+              aria-pressed={selectedPresetId === null}
+              className={`flex min-h-[112px] flex-col justify-center rounded-xl border p-3 text-left transition-colors ${selectedPresetId === null ? "border-[#8d7cda] bg-[#f7f3ff] ring-2 ring-[#5e51a8]/10" : "border-dashed border-[#d9dce4] bg-[#fafbfc] hover:border-[#c9bdf5] hover:bg-[#fcfbff]"}`}
+            >
+              <span className="flex items-center gap-2 text-[11px] font-bold text-[#2f2b54]"><Settings size={13} className="text-[#5e51a8]" />Custom setup</span>
+              <span className="mt-1 text-[9px] leading-relaxed text-[#64748b]">Keep the current values and build your own schedule and sequence below.</span>
+            </button>
+          </div>
+          {selectedPresetId && <p className="mt-2 text-[9px] text-[#98a2b3]">Preset applied as a starting point. Campaign name, templates, AI writing and other options stay yours to configure.</p>}
+        </div>
       </Section>
 
       {/* ============== 2. FOLLOW-UPS — o que acontece depois ==============
@@ -819,7 +690,7 @@ export default function CampaignNew() {
             atual visível no rótulo. */}
         <Advanced
           label="Loop sequence if no reply"
-          hint={`${loopCooldownDays}d cooldown`}
+          hint={String(loopCooldownDays) + "d cooldown"}
         >
           <LoopSequenceBlock
             cooldownDays={loopCooldownDays}
@@ -863,7 +734,7 @@ export default function CampaignNew() {
         <Advanced
           bare
           label="Schedule and limits"
-          hint={`${formatSendDaysShort(sendDays)} · ${formatHour12(sendHourStart)}–${formatHour12(sendHourEnd)} · ${contactsPerWeek}/wk`}
+          hint={formatSendDaysShort(sendDays) + " · " + formatHour12(sendHourStart) + "–" + formatHour12(sendHourEnd) + " · " + contactsPerWeek + "/wk"}
         >
         <div>
           <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
@@ -1052,57 +923,9 @@ export default function CampaignNew() {
             </ul>
           </div>
 
-          {/* Encerrar a campanha mora aqui, não no rodapé: é ajuste de
-              configuração, não parte do fluxo de salvar. Fica atrás do
-              Advanced, que é o nível certo de fricção pra algo irreversível. */}
-          {isEditMode && (
-            <div className="pt-4 border-t border-dashed border-[#e6e8ec]">
-              <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-2">
-                End this campaign
-              </div>
-              <p className="text-[11px] text-[#64748b] mb-3 leading-relaxed">
-                Stops sending and frees the slot for a new campaign. Threads already started stay
-                in your inbox.
-              </p>
-              <button
-                type="button"
-                onClick={handleDeleteExisting}
-                disabled={deletingExisting || saving}
-                className="h-10 px-4 rounded-full border border-red-200 text-xs font-bold text-red-600 hover:bg-red-50 hover:border-red-300 inline-flex items-center justify-center gap-2 disabled:opacity-50 w-full sm:w-auto"
-              >
-                <Trash2 size={13} /> {deletingExisting ? "Deleting…" : "Delete current campaign"}
-              </button>
-            </div>
-          )}
         </Advanced>
       </section>
 
-
-      {/* Modal de seleção de brands — vive no parent (state lá), só renderiza quando aberto */}
-      {brandModalOpen && (
-        <BrandPickerModal
-          brands={brands}
-          loading={brandsLoading}
-          loadingMore={brandsLoadingMore}
-          hasMore={brandsHasMore}
-          onLoadMore={loadMoreBrands}
-          brandSearch={brandSearch}
-          onSearchChange={setBrandSearch}
-          filteredBrands={filteredBrands}
-          availableTags={availableTags}
-          filterTags={filterTags}
-          onFilterTagsChange={setFilterTags}
-          brandEmailSelections={brandEmailSelections}
-          pickedBrandsCache={pickedBrandsCache}
-          viewSelectedOnly={viewSelectedOnly}
-          onToggleViewSelected={() => setViewSelectedOnly((v) => !v)}
-          onChangeBrandEmails={(id, emails, brand) => setBrandEmails(id, emails, brand)}
-          onClearAll={clearSelection}
-          onClose={() => setBrandModalOpen(false)}
-          totalInitials={totalInitials}
-          maxSustainableEmails={maxSustainableEmails}
-        />
-      )}
 
       {/* ============== Errors ============== */}
       {errors.length > 0 && (
@@ -1121,12 +944,11 @@ export default function CampaignNew() {
       {/* Só Cancel + Save. O delete saiu daqui pro fim do bloco de Schedule:
           ação destrutiva não pertence ao fluxo de salvar. */}
       <div className="mt-8 flex items-center gap-2 sm:gap-3 sm:justify-end">
-          <Link
-            to="/campaigns"
+          <button
+            type="button"
+            onClick={onClose || (() => navigate("/campaigns"))}
             className="h-11 px-5 rounded-full text-sm font-bold text-[#64748b] hover:bg-[#f0f2f6] inline-flex items-center justify-center shrink-0"
-          >
-            Cancel
-          </Link>
+          >Cancel</button>
           {isEditMode ? (
             /* MODO EDIÇÃO — só "Save changes". Launch/pause é feito do dashboard. */
             <button
@@ -1138,25 +960,14 @@ export default function CampaignNew() {
               <Check size={14} /> {saving ? "Saving…" : "Save changes"}
             </button>
           ) : (
-            /* MODO CRIAÇÃO — Save draft + Launch */
-            <>
-              <button
-                type="button"
-                onClick={() => handleLaunch(true)}
-                disabled={saving || (!aiGeneration.enabled && !initialTemplateId) || totalBrands === 0 || overCapacity}
-                className="h-11 px-5 rounded-full border border-[#e6e8ec] text-sm font-bold text-[#2f2b54] hover:bg-[#f0f2f6] disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
-              >
-                Save as draft
-              </button>
-              <button
-                type="button"
-                onClick={() => handleLaunch(false)}
-                disabled={!canSubmit}
-                className="h-11 px-6 sm:px-8 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-fuchsia-500/20 flex-1 sm:flex-none"
-              >
-                <Play size={14} /> {saving ? "Launching…" : "Launch campaign"}
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => handleLaunch(true)}
+              disabled={saving || (!aiGeneration.enabled && !initialTemplateId)}
+              className="h-11 px-6 sm:px-8 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-fuchsia-500/20 flex-1 sm:flex-none"
+            >
+              <Check size={14} /> {saving ? "Saving…" : "Save configuration"}
+            </button>
           )}
       </div>
 
@@ -1181,37 +992,24 @@ export default function CampaignNew() {
         </aside>
       </div>
 
-      {existingCampaign && (
-        <ConfirmDialog
-          open={confirmDelete}
-          title={existingCampaign.status === "draft"
-            ? "Delete this draft?"
-            : "Stop and archive this campaign?"}
-          description={existingCampaign.status === "draft" ? (
-            <>
-              This draft was never launched, so it will be removed permanently.
-            </>
-          ) : (
-            <>
-              The campaign will stop sending and move to your archive. Threads already started
-              stay in your inbox, and replies keep arriving normally.
-            </>
-          )}
-          note="This frees the slot so you can set up a new campaign."
-          confirmLabel={existingCampaign.status === "draft" ? "Delete draft" : "Stop and archive"}
-          cancelLabel="Keep it"
-          busy={deletingExisting}
-          onCancel={() => setConfirmDelete(false)}
-          onConfirm={async () => {
-            await handleDeleteExisting()
-            setConfirmDelete(false)
-          }}
-        />
-      )}
+
 
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
     </main>
   )
+  if (modal) {
+    return (
+      <ModalShell
+        icon={<Settings size={16} className="text-[#5e51a8] shrink-0" />}
+        title={isEditMode ? "Edit campaign settings" : "Configure campaign"}
+        subtitle="Set the sending sequence and limits. Add brands from the campaign dashboard."
+        onClose={onClose || (() => navigate("/campaigns"))}
+      >
+        <div className="flex-1 min-h-0 overflow-y-auto">{formContent}</div>
+      </ModalShell>
+    )
+  }
+  return formContent
 }
 
 // ===== Helpers =====
@@ -2010,501 +1808,6 @@ function PlusIcon() {
   return <span className="text-base leading-none -mt-0.5">+</span>
 }
 
-// ============================================================
-// BrandsSummary — render no fechamento da Section quando o modal está fechado.
-// Mostra empty state com CTA, ou avatares stacked + contador com botão Manage.
-// ============================================================
-function BrandsSummary({
-  brands, brandEmailSelections, pickedBrandsCache, onOpenPicker, loading, brandsTotal,
-}: {
-  brands: Brand[]
-  brandEmailSelections: Record<string, string[]>
-  pickedBrandsCache: Record<string, Brand>
-  onOpenPicker: () => void
-  loading: boolean
-  brandsTotal: number   // total absoluto de brands disponíveis (não só a página atual)
-}) {
-  const selectedIds = Object.keys(brandEmailSelections)
-  // Resolve cada selectedId: cache primeiro (sobrevive a re-fetches), fallback
-  // pra brands (1ª página). Evita perder brands adicionadas via swap.
-  const selectedBrands = selectedIds
-    .map((id) => pickedBrandsCache[id] || brands.find((b) => b._id === id))
-    .filter(Boolean) as Brand[]
-  const totalEmails = selectedIds.reduce(
-    (sum, id) => sum + (brandEmailSelections[id]?.length || 0),
-    0,
-  )
-
-  if (loading) {
-    return <p className="text-sm text-[#64748b] text-center py-6">Loading brands…</p>
-  }
-
-  if (brands.length === 0) {
-    return (
-      <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] px-5 py-8 text-center">
-        <p className="text-xs text-[#64748b]">No brands in your list yet.</p>
-        <Link to="/brands" className="mt-3 inline-block text-xs font-bold text-[#5e51a8] hover:underline">
-          → Add brands in /brands
-        </Link>
-      </div>
-    )
-  }
-
-  if (selectedBrands.length === 0) {
-    return (
-      <button
-        type="button"
-        onClick={onOpenPicker}
-        className="w-full rounded-2xl border-2 border-dashed border-[#cbd5e1] bg-[#fafbfc] px-5 py-8 text-center hover:border-[#2f2b54] hover:bg-white transition flex flex-col items-center gap-2"
-      >
-        <div className="w-10 h-10 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center">
-          <Building2 size={18} />
-        </div>
-        <span className="text-sm font-bold text-[#2f2b54]">Pick brands →</span>
-        <span className="text-xs text-[#64748b]">{brandsTotal} brands available in your list</span>
-      </button>
-    )
-  }
-
-  // Selected → mostra avatares stacked + contador + info
-  const avatarStack = selectedBrands.slice(0, 6)
-  const remaining = selectedBrands.length - avatarStack.length
-
-  return (
-    <button
-      type="button"
-      onClick={onOpenPicker}
-      className="w-full text-left flex items-center gap-4 p-4 rounded-2xl border border-[#e6e8ec] bg-gradient-to-br from-[#f7f3ff] to-[#fff1f8] hover:border-[#5e51a8]/40 hover:shadow-sm transition"
-    >
-      {/* Avatares stacked */}
-      <div className="flex -space-x-2 shrink-0">
-        {avatarStack.map((b) => {
-          const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
-          return (
-            <div
-              key={b._id}
-              title={b.name}
-              className={`w-9 h-9 rounded-full border-2 border-white overflow-hidden flex items-center justify-center ${
-                imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
-              }`}
-            >
-              {imgUrl ? (
-                <img src={imgUrl} alt={b.name} className="w-full h-full object-cover" loading="lazy" />
-              ) : (
-                <span className="text-white text-xs font-bold">{initialOf(b.name)}</span>
-              )}
-            </div>
-          )
-        })}
-        {remaining > 0 && (
-          <div className="w-9 h-9 rounded-full border-2 border-white bg-[#e6e8ec] text-[#5e51a8] text-[10px] font-bold flex items-center justify-center">
-            +{remaining}
-          </div>
-        )}
-      </div>
-
-      <div className="flex-1 min-w-0">
-        <div className="text-sm font-bold text-[#2f2b54]">
-          {selectedBrands.length} brand{selectedBrands.length === 1 ? "" : "s"} selected
-        </div>
-        <div className="text-xs text-[#64748b]">
-          Reaching {totalEmails} contact{totalEmails === 1 ? "" : "s"} total
-        </div>
-      </div>
-
-      <span className="text-xs font-bold text-[#5e51a8] inline-flex items-center gap-1 shrink-0">
-        Manage <ChevronDown size={12} className="-rotate-90" />
-      </span>
-    </button>
-  )
-}
-
-// ============================================================
-// BrandPickerModal — full modal envolvendo a UX antiga (search + grid).
-// State vive no parent (props in/out).
-// ============================================================
-function BrandPickerModal({
-  brands, loading, loadingMore, hasMore, onLoadMore,
-  brandSearch, onSearchChange, filteredBrands,
-  availableTags, filterTags, onFilterTagsChange,
-  brandEmailSelections, pickedBrandsCache,
-  viewSelectedOnly, onToggleViewSelected,
-  onChangeBrandEmails,
-  onClearAll, onClose,
-  totalInitials, maxSustainableEmails,
-}: {
-  brands: Brand[]
-  loading: boolean
-  loadingMore: boolean
-  hasMore: boolean
-  onLoadMore: () => void
-  brandSearch: string
-  onSearchChange: (v: string) => void
-  filteredBrands: Brand[]
-  availableTags: BrandTagCount[]
-  filterTags: Set<string>
-  onFilterTagsChange: (tags: Set<string>) => void
-  brandEmailSelections: Record<string, string[]>
-  pickedBrandsCache: Record<string, Brand>
-  viewSelectedOnly: boolean
-  onToggleViewSelected: () => void
-  onChangeBrandEmails: (id: string, emails: string[], brand?: Brand) => void
-  onClearAll: () => void
-  onClose: () => void
-  totalInitials: number
-  maxSustainableEmails: number | null
-}) {
-  const totalSelected = Object.keys(brandEmailSelections).length
-  // Cap state pra UI: quantos emails ainda cabem antes de bater no cap
-  const roomLeft = maxSustainableEmails !== null
-    ? Math.max(0, maxSustainableEmails - totalInitials)
-    : Infinity
-  const atCap = maxSustainableEmails !== null && totalInitials >= maxSustainableEmails
-  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false)
-  const filterBtnRef = useRef<HTMLButtonElement>(null)
-  const sentinelRef = useRef<HTMLDivElement>(null)
-  const scrollContainerRef = useRef<HTMLDivElement>(null)
-
-  // Quando "Selected only" está ativo, monta a lista a partir do cache (todas as
-  // brands selecionadas, mesmo as que não estão na página atual). Infinite scroll
-  // desliga nesse modo.
-  const displayedBrands: Brand[] = useMemo(() => {
-    if (!viewSelectedOnly) return filteredBrands
-    const ids = Object.keys(brandEmailSelections)
-    return ids
-      .map((id) => pickedBrandsCache[id] || filteredBrands.find((b) => b._id === id))
-      .filter(Boolean) as Brand[]
-  }, [viewSelectedOnly, filteredBrands, brandEmailSelections, pickedBrandsCache])
-
-  const showInfiniteScroll = !viewSelectedOnly && hasMore
-
-  // Infinite scroll: dispara onLoadMore quando o sentinel entra na viewport do scroll container
-  useEffect(() => {
-    const sentinel = sentinelRef.current
-    const root = scrollContainerRef.current
-    if (!sentinel || !root || !showInfiniteScroll) return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting && !loadingMore && !loading) {
-          onLoadMore()
-        }
-      },
-      { root, rootMargin: "200px" },
-    )
-    observer.observe(sentinel)
-    return () => observer.disconnect()
-  }, [showInfiniteScroll, loadingMore, loading, onLoadMore])
-
-  return (
-    <ModalShell
-      icon={<Building2 size={16} className="text-[#5e51a8] shrink-0" />}
-      title="Pick contacts"
-      badges={atCap ? (
-        <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-700 border border-amber-200 shrink-0">
-          Cap reached
-        </span>
-      ) : undefined}
-      onClose={onClose}
-      footer={(
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <span className="text-[11px] text-[#64748b] tabular-nums">
-            <strong className="text-[#2f2b54]">{totalInitials}</strong> contact{totalInitials === 1 ? "" : "s"} selected
-            {maxSustainableEmails !== null && !atCap && (
-              <span className="text-[#98a2b3]"> · room for {roomLeft} more</span>
-            )}
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-2 hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
-          >
-            Done
-          </button>
-        </div>
-      )}
-    >
-
-          {/* Toolbar */}
-          <div className="px-5 py-3 border-b border-[#e6e8ec] flex items-center gap-2 flex-wrap shrink-0">
-            <div className="flex-1 min-w-[200px] relative">
-              <SearchIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
-              <input
-                value={brandSearch}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Search by brand…"
-                className="w-full h-10 pl-9 pr-9 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] focus:outline-none focus:border-[#2f2b54]/40"
-              />
-              {brandSearch && (
-                <button onClick={() => onSearchChange("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#98a2b3] hover:text-[#2f2b54]">
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-            <button
-              ref={filterBtnRef}
-              type="button"
-              onClick={() => setFilterPopoverOpen((o) => !o)}
-              className={`h-10 px-3 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 transition ${
-                filterTags.size > 0
-                  ? "border-[#5e51a8] bg-[#f7f3ff] text-[#5e51a8]"
-                  : "border-[#e6e8ec] text-[#64748b] hover:bg-[#f0f2f6]"
-              }`}
-            >
-              <FilterIcon size={12} /> Filter
-              {filterTags.size > 0 && (
-                <span className="ml-0.5 text-[9px] font-bold rounded-full px-1.5 py-0.5 bg-[#5e51a8] text-white tabular-nums">
-                  {filterTags.size}
-                </span>
-              )}
-            </button>
-            {totalSelected > 0 && (
-              <button
-                type="button"
-                onClick={onToggleViewSelected}
-                aria-pressed={viewSelectedOnly}
-                className={`h-10 px-3 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 transition ${
-                  viewSelectedOnly
-                    ? "border-[#5e51a8] bg-[#5e51a8] text-white"
-                    : "border-[#e6e8ec] text-[#5e51a8] hover:bg-[#f7f3ff]"
-                }`}
-                title={viewSelectedOnly ? "Show all brands" : "Show only selected"}
-              >
-                <Check size={12} strokeWidth={3} />
-                Selected
-                <span className={`ml-0.5 text-[9px] font-bold rounded-full px-1.5 py-0.5 tabular-nums ${
-                  viewSelectedOnly ? "bg-white text-[#5e51a8]" : "bg-[#5e51a8] text-white"
-                }`}>
-                  {totalSelected}
-                </span>
-              </button>
-            )}
-          </div>
-
-          {/* Active filter chips (abaixo da toolbar quando há filtros) */}
-          {filterTags.size > 0 && (
-            <div className="px-5 py-2 border-b border-[#e6e8ec] flex items-center gap-2 flex-wrap shrink-0">
-              {[...filterTags].map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => {
-                    const next = new Set(filterTags)
-                    next.delete(tag)
-                    onFilterTagsChange(next)
-                  }}
-                  className="inline-flex items-center gap-1.5 text-[11px] font-bold rounded-full px-3 py-1 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff] hover:bg-[#e6dcff] transition"
-                >
-                  {tag} <X size={11} />
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => onFilterTagsChange(new Set())}
-                className="text-[11px] font-bold text-[#98a2b3] hover:text-[#bf2d99] ml-1"
-              >
-                Clear filters
-              </button>
-            </div>
-          )}
-
-          {/* Body — scrollable container com sentinel pra infinite scroll.
-              Mostra "Loading" só na primeira carga (brands === 0). Refetch
-              subsequente usa overlay sutil pra não piscar a tela. */}
-          <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto p-5 relative">
-            {loading && brands.length === 0 ? (
-              <p className="text-sm text-[#64748b] text-center py-8">Loading brands…</p>
-            ) : brands.length === 0 ? (
-              <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] px-5 py-8 text-center">
-                <p className="text-xs text-[#64748b]">
-                  {brandSearch || filterTags.size > 0
-                    ? "No contacts match your search/filters."
-                    : "No brands in your list yet."}
-                </p>
-                {!brandSearch && filterTags.size === 0 && (
-                  <Link to="/brands" className="mt-3 inline-block text-xs font-bold text-[#5e51a8] hover:underline">
-                    → Add brands in /brands
-                  </Link>
-                )}
-              </div>
-            ) : (
-              <>
-                {/* Overlay sutil enquanto refetcha em cima de dados stale */}
-                {loading && !viewSelectedOnly && (
-                  <div className="absolute top-3 right-3 z-10 text-[10px] font-bold text-[#5e51a8] bg-white/90 border border-[#e9e3ff] rounded-full px-2.5 py-1 shadow-sm">
-                    Updating…
-                  </div>
-                )}
-
-                {/* Banner sutil quando Selected only está ativo, com "Clear all" pra fácil acesso */}
-                {viewSelectedOnly && (
-                  <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#e9e3ff] bg-[#f7f3ff] px-3 py-2">
-                    <span className="text-xs text-[#5e51a8] font-bold">
-                      Showing only your {totalInitials} selected contact{totalInitials === 1 ? "" : "s"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onClearAll}
-                      className="text-[10px] font-bold text-[#bf2d99] hover:underline"
-                    >
-                      Clear all
-                    </button>
-                  </div>
-                )}
-
-                {/* Um card por CONTATO. Os endereços de uma mesma brand saem
-                    em sequência (a iteração é por brand), então a leitura
-                    continua agrupada sem precisar de cabeçalho de grupo. */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {displayedBrands.flatMap((b) => {
-                    const picked = brandEmailSelections[b._id] || []
-                    const emails: BrandEmail[] = Array.isArray(b.emailList)
-                      ? b.emailList
-                          .map((e) => (typeof e === "string" ? { email: e } : e))
-                          .filter((e) => typeof e?.email === "string" && e.email.trim())
-                      : []
-                    // Uma vaga a mais cabe? (só bloqueia adicionar)
-                    const atCapNow = maxSustainableEmails !== null
-                      && totalInitials >= maxSustainableEmails
-                    return emails.map((e) => {
-                      const isOn = picked.includes(e.email)
-                      return (
-                        <ContactPickCard
-                          key={`${b._id}|${e.email}`}
-                          brand={b}
-                          email={e}
-                          selected={isOn}
-                          disabled={atCapNow}
-                          onToggle={() => {
-                            const next = isOn
-                              ? picked.filter((x) => x !== e.email)
-                              : [...picked, e.email]
-                            onChangeBrandEmails(b._id, next, b)
-                          }}
-                        />
-                      )
-                    })
-                  })}
-                </div>
-
-                {/* Sentinel + loading indicator no fim da lista (só na view paginada) */}
-                {showInfiniteScroll && (
-                  <div ref={sentinelRef} className="py-6 flex items-center justify-center">
-                    {loadingMore ? (
-                      <span className="text-xs text-[#98a2b3]">Loading more…</span>
-                    ) : (
-                      <span className="text-[10px] text-[#cbd5e1] uppercase tracking-wider font-bold">
-                        Scroll for more
-                      </span>
-                    )}
-                  </div>
-                )}
-                {!viewSelectedOnly && !hasMore && displayedBrands.length > BRANDS_PER_PAGE_LABEL && (
-                  <p className="text-[10px] text-[#cbd5e1] text-center py-4 uppercase tracking-wider font-bold">
-                    End of list
-                  </p>
-                )}
-              </>
-            )}
-          </div>
-
-      {/* Filter popover — ancorado ao botão Filter, com lista de tags */}
-      {filterPopoverOpen && (
-        <FilterPopover
-          anchorRef={filterBtnRef}
-          availableTags={availableTags}
-          selectedTags={filterTags}
-          onChange={onFilterTagsChange}
-          onClose={() => setFilterPopoverOpen(false)}
-        />
-      )}
-    </ModalShell>
-  )
-}
-
-const BRANDS_PER_PAGE_LABEL = 30  // só pra checar se vale a pena dizer "End of list"
-
-
-// ============================================================
-// ContactPickCard — um card por CONTATO.
-//
-// A campanha envia pra endereços: é o endereço que ocupa vaga no cap, entra
-// no ciclo e leva o hold anti-spam. Por isso o e-mail é a identidade do card
-// e a brand é o contexto — mesma anatomia do card de contato no dashboard.
-// ============================================================
-function ContactPickCard({
-  brand: b, email, selected, disabled, onToggle,
-}: {
-  brand: Brand
-  email: { email: string; pro?: boolean }
-  selected: boolean
-  /** Cap estourado — só bloqueia ADICIONAR; remover é sempre possível. */
-  disabled?: boolean
-  onToggle: () => void
-}) {
-  const imgUrl = b.imageUrl ? toPublicUrl(b.imageUrl) : null
-  const blocked = disabled && !selected
-
-  return (
-    <button
-      type="button"
-      onClick={() => { if (!blocked) onToggle() }}
-      aria-pressed={selected}
-      title={blocked ? "Adding this contact would go past your sustainable cap" : undefined}
-      className={`relative w-full text-left p-3 rounded-2xl border-2 transition ${
-        selected
-          ? "border-[#5e51a8] bg-[#faf7ff] shadow-sm"
-          : blocked
-            ? "border-[#e6e8ec] bg-[#fafbfc] opacity-50 cursor-not-allowed"
-            : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/40 hover:shadow-sm"
-      }`}
-    >
-      {selected && (
-        <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#5e51a8] text-white flex items-center justify-center shadow-sm">
-          <Check size={11} strokeWidth={3} />
-        </span>
-      )}
-
-      {/* Brand como contexto — pequena, no topo */}
-      <div className="flex items-center gap-2 min-w-0 pr-6">
-        <span className={`w-6 h-6 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-          imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(b.name)}`
-        }`}>
-          {imgUrl ? (
-            <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
-          ) : (
-            <span className="text-white text-[9px] font-bold">{initialOf(b.name)}</span>
-          )}
-        </span>
-        <span className="text-[11px] text-[#98a2b3] truncate">{b.name}</span>
-      </div>
-
-      {/* Contato — a identidade do card */}
-      <div className="mt-2 flex items-center gap-1.5 min-w-0">
-        <span className={`text-sm font-semibold truncate ${
-          selected ? "text-[#5e51a8]" : "text-[#2f2b54]"
-        }`}>
-          {email.email}
-        </span>
-        {email.pro && (
-          <span className="shrink-0 text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white">
-            PRO
-          </span>
-        )}
-      </div>
-    </button>
-  )
-}
-
-
-// ============================================================
-// LoopSequenceBlock — toggle pra ativar re-attempt infinito quando a brand
-// não responde. Só cooldown é configurável (mín 60d hard limit anti-spam).
-// ============================================================
-// ============================================================
-// OpenedNoreplyBlock — toggle + template picker pra follow-up condicional
-// que dispara só pra quem ABRIU mas não respondeu. Single template, sem
-// sequência. Delay opcional após o open detectado.
-// ============================================================
 function OpenedNoreplyBlock({
   enabled, onEnabledChange,
   templateId, onTemplateIdChange,

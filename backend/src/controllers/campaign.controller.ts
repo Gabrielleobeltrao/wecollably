@@ -204,9 +204,7 @@ export async function createCampaign(req: Request, res: Response) {
 
   const body = req.body || {}
   const name = String(body.name || "").trim().slice(0, 120)
-  // Nome é opcional: como só existe uma campanha por conta, pedir um nome era
-  // burocracia. Ele continua existindo pra identificar campanhas ARQUIVADAS no
-  // histórico, então geramos um a partir da data quando não vem do cliente.
+  // Nome é opcional; quando não vem do cliente, usa uma identificação por data.
   const finalName = name || defaultCampaignName()
 
   // No modo IA não há template: o dispatcher escreve cada email na hora.
@@ -251,6 +249,9 @@ export async function createCampaign(req: Request, res: Response) {
   const reEngagementRules = sanitizeReEngagementRules(body.reEngagementRules, validTemplateIdSet)
 
   const schedule = sanitizeSchedule(body.schedule)
+  const campaignQuotaPct = Number.isFinite(Number(body.campaignQuotaPct))
+    ? Math.max(0.1, Math.min(1, Number(body.campaignQuotaPct)))
+    : 0.8
 
   // brandIds — Brand é catálogo global (sem userId), só valida que os IDs
   // existem no DB e são ObjectIds válidos.
@@ -259,12 +260,9 @@ export async function createCampaign(req: Request, res: Response) {
   for (const id of rawBrandIds.slice(0, 500)) {
     try { brandObjIds.push(new mongoose.Types.ObjectId(String(id))) } catch { /* skip invalid */ }
   }
-  if (brandObjIds.length === 0) return res.status(400).json({ error: "missing_brands" })
-
   const ownedBrands = await Brand.find({ _id: { $in: brandObjIds } })
     .select({ _id: 1, emailList: 1 }).lean() as any[]
   const ownedIds = ownedBrands.map((b) => String(b._id))
-  if (ownedIds.length === 0) return res.status(400).json({ error: "no_valid_brands" })
 
   // Per-brand email selection. Default = todos os emails da brand quando
   // o creator não especifica explicitamente. Filtra emails inválidos
@@ -314,6 +312,7 @@ export async function createCampaign(req: Request, res: Response) {
     reEngagementRules,
     aiGeneration,
     schedule,
+    campaignQuotaPct,
     stops,
     events: [{ kind: "created", at: new Date(), text: "Campaign created" }],
   })
@@ -338,9 +337,51 @@ export async function listCampaigns(req: Request, res: Response) {
 }
 
 /**
+ * GET /campaigns/contact-usage
+ * Counts distinct brand emails selected in the user's other campaigns.
+ * Only aggregate counts are returned; contact addresses are never exposed.
+ */
+export async function getCampaignContactUsage(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  const rawIds = typeof req.query.brandIds === "string" ? req.query.brandIds.split(",") : []
+  const brandIds = rawIds.slice(0, 100).flatMap((id) => {
+    if (!mongoose.isValidObjectId(id)) return []
+    return [new mongoose.Types.ObjectId(id)]
+  })
+  if (!brandIds.length) return res.json({ usage: {} })
+
+  const excludeCampaignId = typeof req.query.excludeCampaignId === "string" && mongoose.isValidObjectId(req.query.excludeCampaignId)
+    ? new mongoose.Types.ObjectId(req.query.excludeCampaignId)
+    : null
+  const match: Record<string, unknown> = { userId: new mongoose.Types.ObjectId(userId) }
+  if (excludeCampaignId) match._id = { $ne: excludeCampaignId }
+
+  const rows = await Campaign.aggregate([
+    { $match: match },
+    { $unwind: "$queue" },
+    { $match: { "queue.brandId": { $in: brandIds } } },
+    { $unwind: "$queue.emails" },
+    { $match: { "queue.emails": { $type: "string", $ne: "" } } },
+    { $set: { normalizedEmail: { $toLower: { $trim: { input: "$queue.emails" } } } } },
+    { $match: { normalizedEmail: { $ne: "" } } },
+    { $group: { _id: { brandId: "$queue.brandId", campaignId: "$_id", email: "$normalizedEmail" } } },
+    { $group: { _id: { brandId: "$_id.brandId", email: "$_id.email" }, campaignIds: { $addToSet: "$_id.campaignId" } } },
+    { $group: { _id: "$_id.brandId", contacts: { $sum: 1 }, campaignSets: { $addToSet: "$campaignIds" } } },
+    { $set: { campaignIds: { $reduce: { input: "$campaignSets", initialValue: [], in: { $setUnion: ["$$value", "$$this"] } } } } },
+    { $project: { contacts: 1, campaigns: { $size: "$campaignIds" } } },
+  ])
+
+  const usage: Record<string, { contacts: number; campaigns: number }> = {}
+  for (const row of rows) usage[String(row._id)] = { contacts: row.contacts || 0, campaigns: row.campaigns || 0 }
+  return res.json({ usage })
+}
+
+/**
  * Helper: anexa estado live (cycle/sent/replied) a um campaign doc, derivado
  * das Conversations associadas. Usado por getCampaign e qualquer endpoint que
- * retorna o campaign completo (swap, pause, resume, etc) pra que o frontend
+ * retorna a campanha completa (pause, resume, etc) pra que o frontend
  * receba sempre os mesmos campos enriquecidos.
  */
 async function attachLiveState(campaign: any) {
@@ -402,22 +443,6 @@ async function attachLiveState(campaign: any) {
     }
   }
 
-  // Index de (brandId, email) que ainda estão no QUEUE atual da campanha.
-  // Usado pra filtrar repliedMeta: queremos mostrar no popup só replied que
-  // o user pode swappar AGORA. Replied de pares já removidos do queue (= já
-  // swappados antes) ficam só como history no inbox — não como "tarefa pendente".
-  const queueSet = new Set<string>()
-  for (const q of (campaign as any).queue || []) {
-    for (const em of (q.emails || [])) {
-      queueSet.add(`${String(q.brandId)}|${String(em).toLowerCase()}`)
-    }
-  }
-
-  // Metadata pro popup de swap: lista flat dos replied com cooldown end calculado
-  // (3 meses após repliedAt). Frontend usa pra mostrar countdown.
-  // FILTRO: só inclui replied que AINDA estão no queue (= swappáveis).
-  const repliedMeta: Array<{ brandId: string; email: string; repliedAt: string; cooldownEndsAt: string }> = []
-
   // Estado detalhado por (brandId, email) — alimenta os cards expansíveis de
   // brand no dashboard. Consolida numa struct só tudo que a UI precisa mostrar:
   // em que ponto do ciclo está, quando sai o próximo follow-up, e se há
@@ -442,20 +467,10 @@ async function attachLiveState(campaign: any) {
     }
 
     if (info.replied) {
-      // repliedEmails (pra pílulas) inclui TUDO (mostra histórico mesmo se
-      // swappado). Mas repliedMeta (pro popup) inclui só quem ainda está no queue.
       if (!repliedEmails[bid]) repliedEmails[bid] = []
       repliedEmails[bid].push(em)
       const repliedAt = info.repliedAt || info.createdAt
       const cooldownEndsAt = new Date(+new Date(repliedAt) + REPLY_COOLDOWN_MS).toISOString()
-      if (queueSet.has(key)) {
-        repliedMeta.push({
-          brandId: bid,
-          email: em,
-          repliedAt: new Date(repliedAt).toISOString(),
-          cooldownEndsAt,
-        })
-      }
       putState(bid, em, {
         ...base,
         state: "replied",
@@ -508,8 +523,23 @@ async function attachLiveState(campaign: any) {
       repliedAt: null,
     })
   }
-  // Sort por repliedAt asc (mais antigo primeiro)
-  repliedMeta.sort((a, b) => +new Date(a.repliedAt) - +new Date(b.repliedAt))
+
+  // Pausa individual persistida na queue. Aplicar depois da consolidação das
+  // conversas também cobre contatos ainda sem thread (envio inicial pendente).
+  for (const item of campaign.queue || []) {
+    const bid = String(item.brandId)
+    for (const rawEmail of item.emails || []) {
+      const em = String(rawEmail).toLowerCase()
+      if (!(item.pausedEmails || []).some((value: string) => String(value).toLowerCase() === em)) continue
+      const prior = contactState[bid]?.[em] || {
+        state: "pending", cycle: cycleByEmail[bid]?.[em] || 0,
+        conversationId: null, lastMessageAt: null, unreadCount: 0,
+        repliedAt: null, nextFollowupAt: null, followupIndex: 0,
+        followupMax: 0, blockedUntil: null, blockReason: null,
+      }
+      putState(bid, em, { ...prior, paused: true, nextFollowupAt: null, stopReason: "campaign_contact_paused" })
+    }
+  }
   // Status de créditos de IA — só quando a campanha usa geração automática.
   // Alimenta o aviso no dashboard: com a IA ligada, ficar sem crédito PAUSA a
   // campanha, então o usuário precisa ver isso chegando.
@@ -529,7 +559,7 @@ async function attachLiveState(campaign: any) {
 
   return {
     ...campaign,
-    sentEmails, repliedEmails, cycleByEmail, repliedMeta, contactState,
+    sentEmails, repliedEmails, cycleByEmail, contactState,
     initialTemplateName,
     aiCredits,
   }
@@ -577,10 +607,13 @@ export async function updateCampaign(req: Request, res: Response) {
     if (n) $set.name = n
   }
 
-  // Edição permitida em qualquer status (1 campanha por conta). Pra preservar
+  // Edição permitida em qualquer status. Pra preservar
   // estado de envio: brands JÁ existentes mantêm sentAt/status; brands novas
   // entram como pending; brands removidas saem do queue.
   if (body.schedule !== undefined) $set.schedule = sanitizeSchedule(body.schedule)
+  if (Number.isFinite(Number(body.campaignQuotaPct))) {
+    $set.campaignQuotaPct = Math.max(0.1, Math.min(1, Number(body.campaignQuotaPct)))
+  }
   if (body.stops !== undefined && typeof body.stops === "object") {
     $set.stops = {
       onReplyCount: body.stops.onReplyCount != null && Number.isFinite(Number(body.stops.onReplyCount))
@@ -614,67 +647,240 @@ export async function updateCampaign(req: Request, res: Response) {
     $set.templateRules = sanitizeTemplateRules(body.templateRules, validTemplateIdSet)
   }
 
-  // BrandIds + per-brand emails (preserva estado de envio das brands existentes)
+  // BrandIds + per-brand emails. A lista também pode ficar vazia, mantendo
+  // a configuração salva enquanto o creator gerencia os contatos no dashboard.
+  const removedContacts: Array<{ brandId: mongoose.Types.ObjectId; email: string; brandName?: string }> = []
+  const addedContacts: Array<{ brandId: mongoose.Types.ObjectId; email: string; brandName?: string }> = []
   if (Array.isArray(body.brandIds)) {
     const ids: mongoose.Types.ObjectId[] = []
     for (const id of body.brandIds.slice(0, 500)) {
       try { ids.push(new mongoose.Types.ObjectId(String(id))) } catch {}
     }
-    if (ids.length > 0) {
-      // Brand é catálogo global — sem filtro userId
-      const ownedBrands = await Brand.find({ _id: { $in: ids } })
-        .select({ _id: 1, emailList: 1 }).lean() as any[]
-      const ownedIds = ownedBrands.map((b) => String(b._id))
-      if (ownedIds.length > 0) {
-        $set.brandIds = ownedIds
+    const ownedBrands = ids.length
+      ? await Brand.find({ _id: { $in: ids } }).select({ _id: 1, name: 1, emailList: 1 }).lean() as any[]
+      : []
+    const ownedIds = ownedBrands.map((b) => String(b._id))
+    $set.brandIds = ownedIds
 
-        const brandEmailsInput = (body.brandEmails && typeof body.brandEmails === "object")
-          ? body.brandEmails as Record<string, unknown>
-          : {}
-        const brandById = new Map(ownedBrands.map((b) => [String(b._id), b]))
-        // Index do queue atual pra preservar status/sentAt das brands já existentes
-        const existingQueueByBrand = new Map<string, any>(
-          (existing.queue || []).map((q: any) => [String(q.brandId), q]),
-        )
-
-        $set.queue = ownedIds.map((id) => {
-          const brand = brandById.get(id)
-          const brandValidEmails = Array.isArray(brand?.emailList)
-            ? brand.emailList
-                .map((e: any) => typeof e === "string" ? e : (e?.email || ""))
-                .map((s: string) => s.trim().toLowerCase())
-                .filter(Boolean)
-            : []
-          const requested = Array.isArray(brandEmailsInput[id])
-            ? (brandEmailsInput[id] as any[]).map((s) => String(s || "").trim().toLowerCase()).filter(Boolean)
-            : null
-          const emails = requested
-            ? requested.filter((e) => brandValidEmails.includes(e))
-            : brandValidEmails
-
-          // Preserva estado de envio se a brand já estava na campanha
-          const prev = existingQueueByBrand.get(id)
-          return {
-            brandId:        new mongoose.Types.ObjectId(id),
-            emails,
-            status:         prev?.status || "pending",
-            sentAt:         prev?.sentAt || null,
-            conversationId: prev?.conversationId || null,
-            skipReason:     prev?.skipReason || null,
-          }
-        })
+    const brandEmailsInput = (body.brandEmails && typeof body.brandEmails === "object")
+      ? body.brandEmails as Record<string, unknown>
+      : {}
+    const brandById = new Map(ownedBrands.map((b) => [String(b._id), b]))
+    const brandNameById = new Map(ownedBrands.map((b) => [String(b._id), String(b.name || "")]))
+    const existingQueueByBrand = new Map<string, any>(
+      (existing.queue || []).map((q: any) => [String(q.brandId), q]),
+    )
+    $set.queue = ownedIds.map((id) => {
+      const brand = brandById.get(id)
+      const validEmails = Array.isArray(brand?.emailList)
+        ? brand.emailList.map((e: any) => typeof e === "string" ? e : (e?.email || ""))
+            .map((email: string) => email.trim().toLowerCase()).filter(Boolean)
+        : []
+      const requested = Array.isArray(brandEmailsInput[id])
+        ? (brandEmailsInput[id] as any[]).map((email) => String(email || "").trim().toLowerCase()).filter(Boolean)
+        : null
+      const emails = requested ? requested.filter((email) => validEmails.includes(email)) : validEmails
+      const prev = existingQueueByBrand.get(id)
+      const pausedEmails = (prev?.pausedEmails || []).filter((email: string) => emails.includes(String(email).toLowerCase()))
+      return {
+        brandId: new mongoose.Types.ObjectId(id), emails,
+        pausedEmails,
+        status: prev?.status || "pending", sentAt: prev?.sentAt || null,
+        conversationId: prev?.conversationId || null, skipReason: prev?.skipReason || null,
       }
+    })
+
+    const retained = new Set<string>()
+    for (const item of $set.queue) {
+      for (const email of item.emails || []) retained.add(`${String(item.brandId)}|${String(email).toLowerCase()}`)
+    }
+    for (const item of existing.queue || []) {
+      for (const email of item.emails || []) {
+        const key = `${String(item.brandId)}|${String(email).toLowerCase()}`
+        if (!retained.has(key)) removedContacts.push({ brandId: item.brandId, email: String(email).toLowerCase() })
+      }
+    }
+    const previous = new Set<string>()
+    for (const item of existing.queue || []) {
+      for (const email of item.emails || []) previous.add(`${String(item.brandId)}|${String(email).toLowerCase()}`)
+    }
+    for (const item of $set.queue) {
+      const brandId = String(item.brandId)
+      for (const email of item.emails || []) {
+        if (!previous.has(`${brandId}|${String(email).toLowerCase()}`)) {
+          addedContacts.push({ brandId: item.brandId, email: String(email).toLowerCase(), brandName: brandNameById.get(brandId) })
+        }
+      }
+    }
+    for (const contact of removedContacts) contact.brandName = brandNameById.get(String(contact.brandId))
+    const missingRemovedBrandIds = [...new Set(removedContacts.filter((contact) => !contact.brandName).map((contact) => contact.brandId))]
+    if (missingRemovedBrandIds.length) {
+      const removedBrands = await Brand.find({ _id: { $in: missingRemovedBrandIds } }).select({ _id: 1, name: 1 }).lean() as any[]
+      const removedBrandNames = new Map(removedBrands.map((brand) => [String(brand._id), String(brand.name || "")]))
+      for (const contact of removedContacts) contact.brandName = removedBrandNames.get(String(contact.brandId))
     }
   }
 
   if (Object.keys($set).length === 0) return res.json({ campaign: existing.toJSON() })
 
+  const contactEvents = [
+    ...addedContacts.map((contact) => ({
+      kind: "contact_added" as const,
+      at: new Date(),
+      text: "Contact added to campaign",
+      detail: `${contact.brandName || `Brand ${String(contact.brandId).slice(-6)}`} · ${contact.email}`,
+    })),
+    ...removedContacts.map((contact) => ({
+      kind: "contact_removed" as const,
+      at: new Date(),
+      text: "Contact removed from campaign",
+      detail: `${contact.brandName || `Brand ${String(contact.brandId).slice(-6)}`} · ${contact.email}`,
+    })),
+  ]
+  const update: Record<string, any> = { $set }
+  if (contactEvents.length) update.$push = { events: { $each: contactEvents } }
+
   const updated = await Campaign.findOneAndUpdate(
     { _id: oid, userId },
-    { $set },
+    update,
     { new: true, runValidators: true },
   )
+  if (updated && removedContacts.length > 0) {
+    await Conversation.updateMany(
+      {
+        campaignId: oid,
+        status: "open",
+        $or: removedContacts.map(({ brandId, email }) => ({ brandId, brandEmail: email })),
+      },
+      { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "removed_from_campaign" } },
+    )
+  }
   return res.json({ campaign: updated })
+}
+
+async function setCampaignContactsPaused(req: Request, res: Response, paused: boolean, allContacts = false) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  let oid: mongoose.Types.ObjectId
+  try { oid = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const campaign = await Campaign.findOne({ _id: oid, userId })
+  if (!campaign) return res.status(404).json({ error: "not_found" })
+  const body = req.body || {}
+  const brandId = String(body.brandId || "")
+  const email = String(body.email || "").trim().toLowerCase()
+  if (!allContacts && (!brandId || !mongoose.isValidObjectId(brandId) || !email || !email.includes("@"))) {
+    return res.status(400).json({ error: "invalid_contact" })
+  }
+
+  const queue = campaign.queue as any[]
+  const targets: Array<{ brandId: mongoose.Types.ObjectId; email: string }> = []
+  const changedTargets: Array<{ brandId: mongoose.Types.ObjectId; email: string }> = []
+  for (const item of queue) {
+    const bid = String(item.brandId)
+    if (!allContacts && bid !== brandId) continue
+    for (const rawEmail of item.emails || []) {
+      const normalized = String(rawEmail).trim().toLowerCase()
+      if (!normalized.includes("@") || (!allContacts && normalized !== email)) continue
+      const pausedEmails: string[] = item.pausedEmails || []
+      const alreadyPaused = pausedEmails.some((value) => String(value).toLowerCase() === normalized)
+      if (paused ? !alreadyPaused : alreadyPaused) {
+        item.pausedEmails = paused
+          ? [...pausedEmails, normalized]
+          : pausedEmails.filter((value) => String(value).toLowerCase() !== normalized)
+        changedTargets.push({ brandId: item.brandId, email: normalized })
+      }
+      targets.push({ brandId: item.brandId, email: normalized })
+    }
+  }
+  if (!targets.length && !allContacts) return res.status(404).json({ error: "contact_not_found" })
+  if (changedTargets.length) {
+    if (allContacts) {
+      campaign.events.push({
+        kind: paused ? "contacts_paused" : "contacts_resumed",
+        at: new Date(),
+        text: paused ? "All campaign contacts paused" : "All campaign contacts resumed",
+        detail: `${changedTargets.length} contact${changedTargets.length === 1 ? "" : "s"}`,
+      } as any)
+    } else {
+      const brand = await Brand.findById(brandId).select({ name: 1 }).lean() as any
+      campaign.events.push(...changedTargets.map((target) => ({
+        kind: paused ? "contact_paused" as const : "contact_resumed" as const,
+        at: new Date(),
+        text: paused ? "Contact paused in campaign" : "Contact resumed in campaign",
+        detail: `${brand?.name || `Brand ${brandId.slice(-6)}`} · ${target.email}`,
+      })) as any)
+    }
+  }
+  campaign.markModified("queue")
+  await campaign.save()
+
+  const emailsByBrand = new Map<string, { brandId: mongoose.Types.ObjectId; emails: Set<string> }>()
+  for (const target of targets) {
+    const key = String(target.brandId)
+    const group = emailsByBrand.get(key) || { brandId: target.brandId, emails: new Set<string>() }
+    group.emails.add(target.email)
+    emailsByBrand.set(key, group)
+  }
+  const conversationFilter = {
+    campaignId: oid,
+    status: "open",
+    $or: Array.from(emailsByBrand.values()).map((group) => ({ brandId: group.brandId, brandEmail: { $in: [...group.emails] } })),
+  }
+  if (targets.length && paused) {
+    // Move due times aside so an already-claimed sender cannot fire this
+    // contact, while resume can restore its place in the sequence.
+    await Conversation.updateMany(conversationFilter, [
+      { $set: {
+        pausedCampaignFollowupAt: { $ifNull: ["$nextFollowupAt", "$pausedCampaignFollowupAt"] },
+        pausedCampaignOnrAt: { $ifNull: ["$nextOnrFollowupAt", "$pausedCampaignOnrAt"] },
+        nextFollowupAt: null,
+        nextOnrFollowupAt: null,
+        stopReason: "campaign_contact_paused",
+      } },
+    ])
+  } else if (targets.length) {
+    const conversations = await Conversation.find(conversationFilter)
+      .select("_id pausedCampaignFollowupAt pausedCampaignOnrAt followupDelayDays")
+      .lean() as any[]
+    const now = Date.now()
+    await Promise.all(conversations.map((conv) => {
+      const later = (value: Date | null | undefined) => {
+        if (!value) return null
+        const time = new Date(value).getTime()
+        return new Date(time > now ? time : now + Math.max(3, Number(conv.followupDelayDays) || 7) * 86_400_000)
+      }
+      return Conversation.updateOne(
+        { _id: conv._id, stopReason: "campaign_contact_paused" },
+        { $set: {
+          nextFollowupAt: later(conv.pausedCampaignFollowupAt),
+          nextOnrFollowupAt: later(conv.pausedCampaignOnrAt),
+          pausedCampaignFollowupAt: null,
+          pausedCampaignOnrAt: null,
+          stopReason: null,
+        } },
+      )
+    }))
+  }
+
+  return res.json({ ok: true, paused, contacts: targets.length, changed: changedTargets.length })
+}
+
+export async function pauseCampaignContacts(req: Request, res: Response) {
+  return setCampaignContactsPaused(req, res, true)
+}
+
+export async function resumeCampaignContacts(req: Request, res: Response) {
+  return setCampaignContactsPaused(req, res, false)
+}
+
+export async function pauseAllCampaignContacts(req: Request, res: Response) {
+  return setCampaignContactsPaused(req, res, true, true)
+}
+
+export async function resumeAllCampaignContacts(req: Request, res: Response) {
+  return setCampaignContactsPaused(req, res, false, true)
 }
 
 /**
@@ -718,6 +924,13 @@ export async function launchCampaign(req: Request, res: Response) {
   if (!user) return res.status(404).json({ error: "user_not_found" })
   if (!hasCampaigns(user.plan)) {
     return res.status(403).json({ error: "plan_locked", feature: "campaigns", requiredPlan: "max" })
+  }
+
+  const draft = await Campaign.findOne({ _id: oid, userId, status: "draft" }).select({ queue: 1 }).lean() as any
+  if (!draft) return res.status(400).json({ error: "cant_launch", message: "Only drafts can be launched." })
+  const contactCount = (draft.queue || []).reduce((sum: number, item: any) => sum + (item.emails || []).length, 0)
+  if (contactCount === 0) {
+    return res.status(400).json({ error: "campaign_has_no_contacts", message: "Add at least one contact before launching." })
   }
 
   const now = new Date()
@@ -821,132 +1034,4 @@ export async function resumeCampaign(req: Request, res: Response) {
   )
 
   return res.json({ campaign: updated })
-}
-
-/**
- * POST /campaigns/:id/swap
- * Body: { fromBrandId, fromEmail, toBrandId, toEmail }
- *
- * Substitui um email que recebeu reply por outro email/brand:
- *   - Remove fromEmail do queue.emails da fromBrand
- *   - Adiciona toEmail no queue da toBrand (cria queue item se brand nova)
- *   - Sincroniza brandIds com mudanças no queue
- *
- * Validações:
- *   - fromEmail tem que estar em status "replied" nessa campanha
- *   - toBrand tem que existir e pertencer ao user
- *   - toEmail tem que estar na emailList da toBrand
- *   - toEmail não pode já estar no queue (evita duplicatas)
- *   - toEmail não pode ter recebido reply nos últimos 3 meses (cooldown anti-spam)
- *   - Cap respeitado: 1-pra-1 swap mantém total constante por design
- */
-export async function swapContact(req: Request, res: Response) {
-  const userId = getUserId(req)
-  if (!userId) return res.status(401).json({ error: "unauthorized" })
-
-  let oid: mongoose.Types.ObjectId
-  try { oid = new mongoose.Types.ObjectId(req.params.id) }
-  catch { return res.status(400).json({ error: "invalid_id" }) }
-
-  const body = req.body || {}
-  const fromBrandId = String(body.fromBrandId || "").trim()
-  const fromEmail   = String(body.fromEmail || "").trim().toLowerCase()
-  const toBrandId   = String(body.toBrandId || "").trim()
-  const toEmail     = String(body.toEmail || "").trim().toLowerCase()
-  if (!fromBrandId || !fromEmail || !toBrandId || !toEmail) {
-    return res.status(400).json({ error: "missing_fields" })
-  }
-
-  const campaign = await Campaign.findOne({ _id: oid, userId }) as any
-  if (!campaign) return res.status(404).json({ error: "not_found" })
-
-  // ===== Valida fromEmail é replied nessa campanha =====
-  const repliedConv = await Conversation.findOne({
-    campaignId: oid, brandId: fromBrandId, brandEmail: fromEmail, status: "replied",
-  }).select("_id").lean()
-  if (!repliedConv) return res.status(400).json({ error: "from_not_replied" })
-
-  // ===== Valida toBrand e toEmail =====
-  const toBrand = await Brand.findById(toBrandId).lean() as any
-  if (!toBrand) return res.status(400).json({ error: "to_brand_not_found" })
-  // Brand.userId pode não existir (brands são globais nesse app); só checa que email pertence
-  const toBrandEmails = Array.isArray(toBrand.emailList)
-    ? toBrand.emailList.map((e: any) => (typeof e === "string" ? e : e?.email || "")).map((s: string) => s.toLowerCase().trim())
-    : []
-  if (!toBrandEmails.includes(toEmail)) return res.status(400).json({ error: "to_email_not_in_brand" })
-
-  // ===== Cooldown anti-spam: toEmail não pode ter reply nos últimos 3 meses
-  //       em QUALQUER campanha do mesmo user. =====
-  const REPLY_COOLDOWN_MS = 90 * 86_400_000
-  const cooldownFloor = new Date(Date.now() - REPLY_COOLDOWN_MS)
-  const recentReply = await Conversation.findOne({
-    userId, brandId: toBrandId, brandEmail: toEmail, status: "replied",
-    repliedAt: { $gte: cooldownFloor },
-  }).select("_id repliedAt").lean() as any
-  if (recentReply) {
-    return res.status(400).json({
-      error: "to_in_reply_cooldown",
-      repliedAt: recentReply.repliedAt,
-    })
-  }
-
-  // ===== Valida toEmail não duplicado no queue dessa campanha =====
-  const queue: any[] = Array.isArray(campaign.queue) ? campaign.queue : []
-  for (const q of queue) {
-    const ems: string[] = Array.isArray(q.emails) ? q.emails : []
-    if (String(q.brandId) === toBrandId && ems.includes(toEmail)) {
-      return res.status(400).json({ error: "to_already_in_queue" })
-    }
-  }
-
-  // ===== Muta queue =====
-  // 1. Remove fromEmail do queue item da fromBrand
-  let fromQueueIdx = queue.findIndex((q) => String(q.brandId) === fromBrandId)
-  if (fromQueueIdx === -1) return res.status(400).json({ error: "from_brand_not_in_queue" })
-  queue[fromQueueIdx].emails = (queue[fromQueueIdx].emails || [])
-    .filter((e: string) => String(e).toLowerCase() !== fromEmail)
-
-  // Se a brand original ficou sem emails, remove o queue item E tira do brandIds
-  let brandIds = (campaign.brandIds || []).map((id: any) => String(id))
-  if (queue[fromQueueIdx].emails.length === 0) {
-    queue.splice(fromQueueIdx, 1)
-    brandIds = brandIds.filter((id: string) => id !== fromBrandId)
-  }
-
-  // 2. Adiciona toEmail no queue item da toBrand (cria se brand nova)
-  let toQueueIdx = queue.findIndex((q) => String(q.brandId) === toBrandId)
-  if (toQueueIdx === -1) {
-    queue.push({
-      brandId: new mongoose.Types.ObjectId(toBrandId),
-      emails: [toEmail],
-      status: "pending",
-      sentAt: null,
-      conversationId: null,
-      skipReason: null,
-    })
-    if (!brandIds.includes(toBrandId)) brandIds.push(toBrandId)
-  } else {
-    queue[toQueueIdx].emails = [...(queue[toQueueIdx].emails || []), toEmail]
-  }
-
-  await Campaign.updateOne(
-    { _id: oid, userId },
-    {
-      $set: { queue, brandIds: brandIds.map((id: string) => new mongoose.Types.ObjectId(id)) },
-      $push: {
-        events: {
-          kind: "swapped",
-          at: new Date(),
-          text: `Swapped ${fromEmail} → ${toEmail}`,
-          detail: `${toBrand.name || "unknown brand"} (${toEmail}) replaces ${fromEmail}`,
-        },
-      },
-    },
-  )
-
-  const updated = await Campaign.findById(oid).lean()
-  if (!updated) return res.status(404).json({ error: "not_found" })
-  // Retorna enriched (com repliedMeta etc) pro frontend não ter que recarregar
-  const enriched = await attachLiveState(updated)
-  return res.json({ campaign: enriched })
 }

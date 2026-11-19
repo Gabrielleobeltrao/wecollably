@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { Search as SearchIcon, X, Tag } from "lucide-react"
+import { apiFetch } from "../lib/api"
 
 export type BrandsFilterProps = {
   selectedTags: string[]
@@ -26,7 +27,7 @@ export default function BrandsFilter({ selectedTags, onToggleTag, q }: BrandsFil
         setErr(null)
         const qs = new URLSearchParams()
         if (q && q.trim()) qs.set("q", q.trim())
-        const res = await fetch(`${BASE_URL}/brands/tags?${qs.toString()}`)
+        const res = await apiFetch(`${BASE_URL}/brands/tags?${qs.toString()}`)
         const data = await res.json()
         if (!res.ok) throw new Error(data?.error || "Failed to load tags")
         if (!alive) return
