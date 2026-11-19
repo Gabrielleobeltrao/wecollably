@@ -360,6 +360,7 @@ export type CampaignReEngagementRule = {
 export type CampaignQueueItem = {
   brandId: string
   emails?: string[]   // emails escolhidos pra essa brand (subset da emailList)
+  pausedEmails?: string[]
   status: "pending" | "sent" | "replied" | "skipped" | "failed" | "completed"
   sentAt?: string | null
   conversationId?: string | null
@@ -388,6 +389,8 @@ export type CampaignSummary = {
 export type CampaignEventKind =
   | "created" | "launched" | "paused" | "resumed" | "completed"
   | "sent" | "reply" | "skipped" | "swapped"
+  | "contact_paused" | "contact_resumed" | "contact_removed" | "contact_added"
+  | "contacts_paused" | "contacts_resumed"
 
 export type CampaignEvent = {
   kind: CampaignEventKind
@@ -397,6 +400,7 @@ export type CampaignEvent = {
 }
 
 export type CampaignDetail = CampaignSummary & {
+  campaignQuotaPct?: number
   initialTemplateId: string
   followup: CampaignFollowupConfig
   openedNoreply?: CampaignOpenedNoreplyConfig
@@ -413,11 +417,9 @@ export type CampaignDetail = CampaignSummary & {
   // - sentEmails: convs ativas no ciclo atual (não-respondidas, dentro do cooldown)
   // - repliedEmails: banidos enquanto cooldown anti-spam de 3 meses durar
   // - cycleByEmail: número de convs já existentes (= ciclos completados)
-  // - repliedMeta: lista flat dos replied com cooldown end (pro popup de swap)
   sentEmails?:    Record<string, string[]>
   repliedEmails?: Record<string, string[]>
   cycleByEmail?:  Record<string, Record<string, number>>
-  repliedMeta?:   Array<{ brandId: string; email: string; repliedAt: string; cooldownEndsAt: string }>
   // Estado detalhado por brandId → email. Alimenta os cards expansíveis de
   // brand no dashboard (próximo follow-up, bloqueios, ciclo). Emails que nunca
   // receberam envio NÃO aparecem aqui — a UI trata ausência como "pending".
@@ -460,6 +462,7 @@ export type CampaignAiCredits = {
 
 export type ContactState = {
   state: "pending" | "sent" | "replied"
+  paused?: boolean
   cycle: number
   conversationId: string | null
   lastMessageAt: string | null
@@ -477,23 +480,10 @@ export type ContactState = {
   blockReason: "replied" | "cycle" | null
 }
 
-export async function swapCampaignContact(
-  campaignId: string,
-  payload: { fromBrandId: string; fromEmail: string; toBrandId: string; toEmail: string },
-): Promise<CampaignDetail> {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${campaignId}/swap`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to swap contact")
-  return data.campaign as CampaignDetail
-}
-
 export type CreateCampaignPayload = {
   name: string
   brandIds: string[]
+  campaignQuotaPct?: number
   // Per-brand subset de emails escolhidos. Se omitido pra uma brand, backend
   // usa TODOS os emails dela como default.
   brandEmails?: Record<string, string[]>
@@ -523,6 +513,15 @@ export async function listCampaigns(): Promise<CampaignSummary[]> {
   if (!res.ok) throw new Error("Failed to list campaigns")
   const data = await res.json()
   return data.items as CampaignSummary[]
+}
+
+export async function getCampaignContactUsage(brandIds: string[], excludeCampaignId?: string) {
+  const qs = new URLSearchParams({ brandIds: brandIds.join(",") })
+  if (excludeCampaignId) qs.set("excludeCampaignId", excludeCampaignId)
+  const res = await apiFetch(`${BASE_URL}/campaigns/contact-usage?${qs.toString()}`, { method: "GET" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load campaign contact usage")
+  return data as { usage: Record<string, { contacts: number; campaigns: number }> }
 }
 
 export async function getCampaign(id: string): Promise<CampaignDetail> {
@@ -569,6 +568,42 @@ export async function resumeCampaignAction(id: string): Promise<CampaignDetail> 
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to resume campaign")
   return data.campaign as CampaignDetail
+}
+
+export async function pauseCampaignContact(id: string, brandId: string, email: string) {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/pause`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ brandId, email }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to pause campaign contacts")
+  return data as { ok: true; paused: true; contacts: number }
+}
+
+export async function resumeCampaignContact(id: string, brandId: string, email: string) {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/resume`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ brandId, email }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to resume campaign contacts")
+  return data as { ok: true; paused: false; contacts: number }
+}
+
+export async function pauseAllCampaignContacts(id: string) {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/pause-all`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to pause all campaign contacts")
+  return data as { ok: true; paused: true; contacts: number; changed: number }
+}
+
+export async function resumeAllCampaignContacts(id: string) {
+  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/resume-all`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to resume all campaign contacts")
+  return data as { ok: true; paused: false; contacts: number; changed: number }
 }
 
 // ===== Admin check =====
@@ -866,7 +901,7 @@ export type AdminUserDetail = {
     pausedAt: string | null
     completedAt: string | null
     events: Array<{
-      kind: "created" | "launched" | "paused" | "resumed" | "completed" | "sent" | "reply" | "skipped" | "swapped"
+      kind: "created" | "launched" | "paused" | "resumed" | "completed" | "sent" | "reply" | "skipped" | "swapped" | "contact_paused" | "contact_resumed" | "contact_removed" | "contact_added" | "contacts_paused" | "contacts_resumed"
       text: string
       detail: string | null
       at: string

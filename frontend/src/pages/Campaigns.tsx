@@ -1,29 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from "react"
-import { Link } from "react-router-dom"
+import { useEffect, useMemo, useState } from "react"
+import { Link, useNavigate } from "react-router-dom"
 import {
   Megaphone, Play, Pause, CheckCircle2, Archive, FileText, Mail,
   Repeat, Calendar, AlertCircle, Settings, Building2, Inbox, Clock, Sparkles,
-  ArrowRightLeft, Search, Check, Ban, Filter, ChevronLeft,
+  Search, Ban, Trash2, Plus, ArrowDownAZ, ChevronDown, ChevronLeft,
   Crown, Eye, ShieldCheck, ArrowRight,
 } from "lucide-react"
 import Toast from "../components/Toast"
 import { FloatingSparkles } from "../components/PlanAnimations"
 import ModalShell from "../components/ModalShell"
-import FilterPopover from "../components/FilterPopover"
-import { CampaignScheduleView } from "./CampaignSchedulePage"
+import { buildCampaignScheduleProjection, CampaignScheduleView } from "./CampaignSchedulePage"
 import ConfirmDialog from "../components/ConfirmDialog"
 import UpgradePlan from "../components/UpgradePlan"
+import CampaignNew from "./CampaignNew"
 import {
-  listCampaigns, getCampaign, launchCampaign, pauseCampaign, resumeCampaignAction,
-  deleteCampaign, getBrand, toPublicUrl, listBrands, listBrandTags, swapCampaignContact, fetchCurrentUser,
+  listCampaigns, getCampaign, getCampaignContactUsage,
+  deleteCampaign, getBrand, toPublicUrl, listBrands, updateCampaign, fetchCurrentUser,
+  pauseCampaignContact, resumeCampaignContact, pauseAllCampaignContacts, resumeAllCampaignContacts,
   hasCampaigns, planLabel,
   type CampaignSummary, type CampaignDetail, type Brand, type PlanName,
-  type ContactState, type BrandEmail, type BrandTagCount,
+  type ContactState,
 } from "../lib/api"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
-
-// Status considerados "ativos" — não permitem criar nova campanha.
-const RUNNING_STATUSES = ["active", "paused", "draft"] as const
+import { buildContactSchedule, type ContactAssignment } from "../lib/contactSchedule"
 
 function fmtDate(iso?: string | null): string {
   if (!iso) return "—"
@@ -62,25 +61,6 @@ function maskEmailsInText(s: string | null | undefined): string {
   return s.replace(EMAIL_RE, (m) => maskEmail(m))
 }
 
-// Status como título do hero — em vez do nome, que é gerado por data e não
-// diz nada quando existe uma campanha só. Frase, não rótulo: o badge já
-// cobre o rótulo curto nos outros lugares.
-const STATUS_HEADING: Record<CampaignSummary["status"], string> = {
-  draft:     "Ready to launch",
-  active:    "Running",
-  paused:    "Paused",
-  completed: "Completed",
-  archived:  "Archived",
-}
-
-const STATUS_DOT: Record<CampaignSummary["status"], string> = {
-  draft:     "bg-[#cbd5e1]",
-  active:    "bg-emerald-500",
-  paused:    "bg-amber-500",
-  completed: "bg-[#5e51a8]",
-  archived:  "bg-[#cbd5e1]",
-}
-
 function StatusBadge({ status }: { status: CampaignSummary["status"] }) {
   const cfg = {
     draft:     { label: "Draft",     cls: "bg-[#f0f2f6] text-[#64748b] border border-[#e6e8ec]", icon: <FileText size={10} /> },
@@ -97,17 +77,16 @@ function StatusBadge({ status }: { status: CampaignSummary["status"] }) {
 }
 
 export default function Campaigns() {
+  const navigate = useNavigate()
   const [items, setItems] = useState<CampaignSummary[]>([])
-  const [primary, setPrimary] = useState<CampaignDetail | null>(null)
+  const [configOpen, setConfigOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [listActionBusyId, setListActionBusyId] = useState<string | null>(null)
+  const [listDeleteTarget, setListDeleteTarget] = useState<CampaignSummary | null>(null)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
   const [userPlan, setUserPlan] = useState<PlanName>("free")
 
-  // Carrega plano do user (gate da feature). Vem do localStorage cache primeiro
-  // pra UX rápida, depois confirma do /user/me.
   useEffect(() => {
     try {
       const cached = JSON.parse(localStorage.getItem("user") || "null")
@@ -115,195 +94,164 @@ export default function Campaigns() {
     } catch {}
     fetchCurrentUser().then((u) => {
       if (u?.plan) setUserPlan(u.plan as PlanName)
-    }).catch(() => { /* mantém cache */ })
+    }).catch(() => {})
   }, [])
+
+  async function refreshCampaigns() {
+    const fresh = await listCampaigns()
+    setItems(fresh)
+  }
 
   useEffect(() => {
     let alive = true
-    setLoading(true)
     listCampaigns()
-      .then(async (r) => {
-        if (!alive) return
-        setItems(r)
-        // Prioridade: active > paused > draft > completed > archived
-        const priority: Record<string, number> = {
-          active: 0, paused: 1, draft: 2, completed: 3, archived: 4,
-        }
-        const sorted = [...r].sort((a, b) =>
-          (priority[a.status] ?? 99) - (priority[b.status] ?? 99),
-        )
-        const top = sorted[0]
-        if (top) {
-          try {
-            const detail = await getCampaign(top._id)
-            if (alive) setPrimary(detail)
-          } catch (e: any) {
-            if (alive) setErr(e?.message || "Failed to load campaign")
-          }
-        } else {
-          setPrimary(null)
-        }
-      })
-      .catch((e) => alive && setErr(e?.message || "Failed to load"))
+      .then((result) => { if (alive) setItems(result) })
+      .catch((e) => alive && setErr(e?.message || "Failed to load campaigns"))
       .finally(() => alive && setLoading(false))
     return () => { alive = false }
   }, [])
 
-  async function handleAction(action: "launch" | "pause" | "resume" | "delete") {
-    if (!primary) return
-    // Delete passa pelo modal de confirmação (o disparo real vem do onConfirm)
-    if (action === "delete" && !confirmDelete) { setConfirmDelete(true); return }
-    setBusy(true)
+  async function handleCampaignListAction(campaign: CampaignSummary) {
+    setListActionBusyId(campaign._id)
     try {
-      if (action === "launch") {
-        const u = await launchCampaign(primary._id); setPrimary(u)
-        setToast({ type: "success", message: "Campaign launched" })
-      } else if (action === "pause") {
-        const u = await pauseCampaign(primary._id); setPrimary(u)
-        setToast({ type: "success", message: "Campaign paused" })
-      } else if (action === "resume") {
-        const u = await resumeCampaignAction(primary._id); setPrimary(u)
-        setToast({ type: "success", message: "Campaign resumed" })
-      } else if (action === "delete") {
-        await deleteCampaign(primary._id)
-        setToast({ type: "success", message: "Done" })
-        // Recarrega a lista
-        const fresh = await listCampaigns()
-        setItems(fresh)
-        const priority: Record<string, number> = {
-          active: 0, paused: 1, draft: 2, completed: 3, archived: 4,
-        }
-        const sorted = [...fresh].sort((a, b) =>
-          (priority[a.status] ?? 99) - (priority[b.status] ?? 99),
-        )
-        const next = sorted[0]
-        setPrimary(next ? await getCampaign(next._id) : null)
-      }
+      await deleteCampaign(campaign._id)
+      await refreshCampaigns()
+      setToast({ type: "success", message: "Campaign updated" })
     } catch (e: any) {
-      setToast({ type: "error", message: e?.message || "Action failed" })
+      setToast({ type: "error", message: e?.message || "Could not update campaign" })
     } finally {
-      setBusy(false)
+      setListActionBusyId(null)
+      setListDeleteTarget(null)
     }
   }
 
-  // Past campaigns (completed/archived) — mostrado como histórico discreto abaixo
-  const pastCampaigns = items.filter((c) =>
-    !RUNNING_STATUSES.includes(c.status as any) &&
-    (!primary || c._id !== primary._id),
-  )
+  const sortedItems = useMemo(() => {
+    const priority: Record<string, number> = { active: 0, paused: 1, draft: 2, completed: 3, archived: 4 }
+    return [...items].sort((a, b) => (priority[a.status] ?? 99) - (priority[b.status] ?? 99)
+      || new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+  }, [items])
 
-  // Gate da feature: plano free, pro e plus não têm campanhas — só Max.
-  // Renderiza uma página de marketing completa pra explicar o que campanhas
-  // fazem e converter pro Max.
-  if (!hasCampaigns(userPlan)) {
-    return <CampaignsLockedPage currentPlan={userPlan} />
-  }
+  if (!hasCampaigns(userPlan)) return <CampaignsLockedPage currentPlan={userPlan} />
 
   return (
     <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
-      {/* Header — sempre visível. CTA "Start campaign" só quando vazio. */}
-      {!loading && (
-        <div className="mt-10 flex items-start justify-between flex-wrap gap-3">
-          <div>
-            <h1 className="text-lg font-bold text-[#2f2b54] flex items-center gap-2">
-              <Megaphone size={18} className="text-[#5e51a8]" /> Your campaign
-            </h1>
-            <p className="text-xs text-[#64748b] mt-1">
-              {primary
-                ? "One campaign at a time — stop or delete this one to start a new."
-                : "Set up your single campaign once and let the engine run it."}
-            </p>
-          </div>
-          {!primary && (
-            <Link
-              to="/campaigns/config"
-              className="h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-1.5 hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
-            >
-              <Sparkles size={14} /> Start campaign
-            </Link>
-          )}
+      <div className="mt-10 flex items-start justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-lg font-bold text-[#2f2b54] flex items-center gap-2">
+            <Megaphone size={18} className="text-[#5e51a8]" /> Campaigns
+          </h1>
+          <p className="text-xs text-[#64748b] mt-1">Configure sending rules, then manage each contact through its sequence.</p>
         </div>
-      )}
+        <button type="button" onClick={() => setConfigOpen(true)} className="h-10 px-5 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center gap-1.5 hover:opacity-90 shadow-sm shadow-fuchsia-500/20">
+          <Sparkles size={14} /> Create campaign
+        </button>
+      </div>
 
-      {err && (
-        <div className="mt-6 rounded-2xl border border-red-100 bg-red-50 p-4 text-sm text-red-700">
-          {err}
-        </div>
-      )}
+      {err && <div className="mt-6 rounded-2xl border border-red-100 bg-red-50 p-4 text-sm text-red-700">{err}</div>}
+      {loading ? <DashboardSkeleton /> : sortedItems.length ? (
+        <section className="mt-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {sortedItems.map((campaign) => (
+            <CampaignTile
+              key={campaign._id}
+              campaign={campaign}
+              busy={listActionBusyId === campaign._id}
+              onClick={() => navigate(`/campaigns/${campaign._id}`)}
+              onRemove={() => setListDeleteTarget(campaign)}
+            />
+          ))}
+        </section>
+      ) : <EmptyState />}
 
-      {loading ? (
-        <DashboardSkeleton />
-      ) : !primary ? (
-        <EmptyState />
-      ) : (
-        <RunningCampaignDashboard
-          campaign={primary}
-          busy={busy}
-          onAction={handleAction}
-          onCampaignChange={setPrimary}
+      {listDeleteTarget && (
+        <ConfirmDialog
+          open
+          title={listDeleteTarget.status === "draft" || listDeleteTarget.status === "archived" ? "Delete this campaign?" : "Stop and archive this campaign?"}
+          description={listDeleteTarget.status === "draft" || listDeleteTarget.status === "archived" ? "This campaign will be removed permanently." : "This campaign will stop sending and move to your archive. Existing conversations remain in your inbox."}
+          note={listDeleteTarget.status === "draft" || listDeleteTarget.status === "archived" ? "This cannot be undone." : "Replies will continue arriving in your inbox."}
+          confirmLabel={listActionBusyId === listDeleteTarget._id ? "Updating…" : listDeleteTarget.status === "draft" || listDeleteTarget.status === "archived" ? "Delete campaign" : "Stop and archive"}
+          cancelLabel="Cancel"
+          busy={listActionBusyId === listDeleteTarget._id}
+          onCancel={() => { if (!listActionBusyId) setListDeleteTarget(null) }}
+          onConfirm={() => handleCampaignListAction(listDeleteTarget)}
         />
       )}
 
-      {/* Histórico de campanhas passadas */}
-      {!loading && pastCampaigns.length > 0 && (
-        <section className="mt-8">
-          <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-3">
-            Past campaigns
-          </div>
-          <ul className="flex flex-col gap-2">
-            {pastCampaigns.map((c) => (
-              <li key={c._id}>
-                <Link
-                  to={`/campaigns/${c._id}`}
-                  className="group flex items-center gap-3 p-3 rounded-xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 transition"
-                >
-                  <div className="w-8 h-8 rounded-full bg-[#f8f9fb] text-[#98a2b3] flex items-center justify-center shrink-0">
-                    <Archive size={14} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-[#2f2b54] truncate">{c.name}</span>
-                      <StatusBadge status={c.status} />
-                    </div>
-                    <div className="text-[11px] text-[#98a2b3] mt-0.5">
-                      Launched {fmtDate(c.launchedAt)} · {c.stats.totalSent} sent
-                    </div>
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {primary && (
-        <ConfirmDialog
-          open={confirmDelete}
-          title={primary.status === "draft" ? "Delete this draft?" : "Stop and archive this campaign?"}
-          description={primary.status === "draft" ? (
-            <>
-              This draft was never launched, so it will be removed permanently.
-            </>
-          ) : (
-            <>
-              The campaign will stop sending and move to your archive. Threads already started
-              stay in your inbox, and replies keep arriving normally.
-            </>
-          )}
-          note="This frees the slot so you can start a new campaign."
-          confirmLabel={primary.status === "draft" ? "Delete draft" : "Stop and archive"}
-          cancelLabel="Keep it"
-          busy={busy}
-          onCancel={() => setConfirmDelete(false)}
-          onConfirm={async () => {
-            await handleAction("delete")
-            setConfirmDelete(false)
+      {configOpen && (
+        <CampaignConfigModal
+          campaignId={null}
+          onClose={() => setConfigOpen(false)}
+          onSaved={async (campaign) => {
+            setConfigOpen(false)
+            await refreshCampaigns()
+            setToast({ type: "success", message: "Campaign settings saved" })
+            navigate(`/campaigns/${campaign._id}`)
           }}
         />
       )}
-
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
     </main>
+  )
+}
+
+function CampaignTile({ campaign, busy, onClick, onRemove }: {
+  campaign: CampaignSummary
+  busy: boolean
+  onClick: () => void
+  onRemove: () => void
+}) {
+  const total = campaign.brandIds?.length || 0
+  const sent = campaign.stats?.totalSent || 0
+  const replies = campaign.stats?.totalReplied || 0
+  const replyRate = sent > 0 ? Math.round((replies / sent) * 100) : 0
+  return (
+    <article className="group rounded-2xl border border-[#e6e8ec] bg-white p-4 transition-all hover:border-[#5e51a8]/40 hover:shadow-lg hover:shadow-[#5e51a8]/5">
+      <button type="button" onClick={onClick} className="w-full text-left">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0"><Megaphone size={17} /></div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap"><h2 className="text-sm font-bold text-[#2f2b54] truncate">{campaign.name}</h2>{campaign.status !== "paused" && <StatusBadge status={campaign.status} />}</div>
+            <p className="text-[11px] text-[#98a2b3] mt-1">Updated {fmtDate(campaign.updatedAt)}</p>
+          </div>
+          <ArrowRight size={15} className="text-[#cbd5e1] group-hover:text-[#5e51a8] transition-colors" />
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <TileMetric label="Brands" value={String(total)} />
+          <TileMetric label="Sent" value={String(sent)} />
+          <TileMetric label="Replies" value={String(replies)} />
+          <TileMetric label="Reply rate" value={`${replyRate}%`} />
+        </div>
+        <div className="mt-3 flex items-center gap-1.5 text-[10px] text-[#64748b]">
+          <Calendar size={11} className="text-[#5e51a8]" /> {campaign.schedule.contactsPerWeek}/week · {formatSendDays(campaign.schedule.sendDays)}
+        </div>
+      </button>
+      <div className="mt-3 flex items-center justify-between border-t border-[#f0f2f6] pt-3">
+        <button type="button" onClick={onClick} className="text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99]">Manage campaign</button>
+        <div className="flex items-center gap-1.5">
+          <button type="button" onClick={onRemove} disabled={busy} title={campaign.status === "draft" || campaign.status === "archived" ? "Delete campaign" : "Stop and archive campaign"} aria-label={campaign.status === "draft" || campaign.status === "archived" ? "Delete campaign" : "Stop and archive campaign"} className="h-8 w-8 rounded-full border border-[#e6e8ec] text-[#98a2b3] inline-flex items-center justify-center hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"><Trash2 size={13} /></button>
+        </div>
+      </div>
+    </article>
+  )
+}
+
+function TileMetric({ label, value }: { label: string; value: string }) {
+  return <div className="rounded-xl bg-[#fafbfc] px-3 py-2"><div className="text-[9px] uppercase tracking-wider font-bold text-[#98a2b3]">{label}</div><div className="text-sm font-bold text-[#2f2b54] mt-0.5">{value}</div></div>
+}
+
+function CampaignConfigModal({ campaignId, onClose, onSaved }: {
+  campaignId: string | null
+  onClose: () => void
+  onSaved: (campaign: CampaignSummary) => void
+}) {
+  return (
+    <CampaignNew
+      key={campaignId || "new-campaign"}
+      modal
+      campaignId={campaignId}
+      createNew={!campaignId}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
   )
 }
 
@@ -350,22 +298,20 @@ function DashboardSkeleton() {
 // ============================================================
 function EmptyState() {
   const steps = [
-    // Estes passos espelham, na ordem, as seções numeradas do formulário de
-    // configuração. Se mudar uma, mude a outra.
+    {
+      icon: <Settings size={16} />,
+      title: "Set campaign rules",
+      desc: "Choose the sending pace, schedule, follow-ups, and email style once.",
+    },
     {
       icon: <Building2 size={16} />,
-      title: "Pick contacts",
-      desc: "Browse the verified directory and choose which addresses enter the rotation.",
+      title: "Add brands and contacts",
+      desc: "Pick the addresses for this campaign and watch each one move through its sequence.",
     },
     {
       icon: <Repeat size={16} />,
-      title: "Set follow-ups",
-      desc: "How many nudges a brand gets before the campaign moves on. Optional.",
-    },
-    {
-      icon: <Sparkles size={16} />,
-      title: "Choose how it's written",
-      desc: "Let AI write a unique email per brand, or send your own template to everyone.",
+      title: "Monitor each sequence",
+      desc: "See what was sent, which brands replied, and when the next step is scheduled.",
     },
   ]
   return (
@@ -376,11 +322,9 @@ function EmptyState() {
           <Sparkles size={14} />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="text-sm font-bold text-[#2f2b54]">One campaign per account</div>
+          <div className="text-sm font-bold text-[#2f2b54]">Create your first campaign</div>
           <p className="text-xs text-[#64748b] mt-0.5">
-            Focus matters. Set up your single campaign, fine-tune the pace, and let the
-            engine handle initials, follow-ups, and re-attempts. You can pause or replace
-            it anytime.
+            Set the sending rules once, then add brands and follow each contact through its sequence.
           </p>
         </div>
       </div>
@@ -388,7 +332,7 @@ function EmptyState() {
       {/* Seção: "What you'll set up" */}
       <section>
         <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-3">
-          What you'll set up
+          How it works
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {steps.map((s, i) => (
@@ -415,7 +359,7 @@ function EmptyState() {
 
       {/* Microcopy — sem CTA duplicado, o botão no header é o único entry */}
       <p className="text-[11px] text-[#98a2b3] text-center">
-        Then hit Launch. Takes ~2 minutes — you can save as draft and finish later.
+        Save the settings first. Add contacts from the campaign panel, then launch when the sequence is ready.
       </p>
     </div>
   )
@@ -424,59 +368,68 @@ function EmptyState() {
 // ============================================================
 // Dashboard — campanha rodando (active/paused/draft)
 // ============================================================
-function RunningCampaignDashboard({
-  campaign: c, busy, onAction, onCampaignChange,
+export function RunningCampaignDashboard({
+  campaign: c, busy, onAction, onCampaignChange, onConfigure,
 }: {
   campaign: CampaignDetail
   busy: boolean
   onAction: (action: "launch" | "pause" | "resume" | "delete") => void
   onCampaignChange?: (next: CampaignDetail) => void
+  onConfigure: () => void
 }) {
-  // Nome do template vem resolvido do backend. Fallback pro localStorage só
-  // cobre payloads antigos (campanha carregada antes do deploy do campo).
-  const templateName = c.initialTemplateName ?? (() => {
-    try {
-      const u = JSON.parse(localStorage.getItem("user") || "null") || {}
-      const tpls: any[] = Array.isArray(u.templates) ? u.templates : []
-      const found = tpls.find((t) => String(t._id || t.id || "") === String(c.initialTemplateId))
-      return found?.name || found?.title || null
-    } catch { return null }
-  })()
   const totalBrands = c.brandIds.length
-  const sentCount = c.queue.filter(
-    (q) => q.status === "sent" || q.status === "replied" || q.status === "completed",
-  ).length
+  const sentCount = c.stats.totalSent || 0
   const repliedCount = c.stats.totalReplied
   const replyRate = sentCount > 0 ? Math.round((repliedCount / sentCount) * 100) : 0
+  const openCount = c.stats.totalOpened || 0
+  const openRate = sentCount > 0 ? Math.round((openCount / sentCount) * 100) : 0
+  const campaignMetrics = useMemo(() => {
+    let emailLimit: number | null = null
+    try {
+      const user = JSON.parse(localStorage.getItem("user") || "null") || {}
+      if (typeof user.emailsPerMonthLimit === "number" && user.emailsPerMonthLimit > 0) {
+        emailLimit = user.emailsPerMonthLimit
+      }
+    } catch {}
+    const now = new Date()
+    const projection = buildCampaignScheduleProjection(c, emailLimit, now)
+    const monthAssignments = projection.flat.filter((assignment) =>
+      assignment.datetime.getFullYear() === now.getFullYear()
+      && assignment.datetime.getMonth() === now.getMonth(),
+    )
+    const newContacts = new Set(
+      monthAssignments.filter((assignment) => assignment.kind === "initial")
+        .map((assignment) => `${assignment.brandId}|${assignment.email.toLowerCase()}`),
+    ).size
+    const followups = monthAssignments.filter((assignment) => assignment.kind === "followup").length
+    const reEngagements = monthAssignments.filter((assignment) => assignment.kind === "re-initial").length
+    const pausedContacts = new Set(
+      (c.queue || []).flatMap((item) => (item.pausedEmails || []).map((email) => `${item.brandId}|${email.toLowerCase()}`)),
+    ).size
+    return { monthlyEmails: monthAssignments.length, newContacts, followups, reEngagements, pausedContacts }
+  }, [c])
 
-  // Linha de estado do hero. Cada status responde a uma pergunta diferente:
-  // draft = "por que nada saiu?", paused = "está parado mesmo?",
-  // active = "está andando?".
+  // Texto curto de estado. Datas e histórico ficam na sequência/Activity log.
   const statusLine = (() => {
     switch (c.status) {
       case "draft":
-        return "Nothing is sending yet — launch when you're ready."
+        return "Add contacts, review the sequence, then launch when you're ready."
       case "paused":
-        return c.pausedAt
-          ? `No emails go out until you resume · paused ${fmtDate(c.pausedAt)}`
-          : "No emails go out until you resume."
+        return "Campaign paused. Resume it from the campaign list when you're ready."
       case "completed":
         return "Every contact in the rotation has been reached."
       case "archived":
         return "Archived — kept for reference only."
       default:
-        return c.stats.lastSentAt
-          ? `Sending on schedule · last email ${fmtDateTime(c.stats.lastSentAt)}`
-          : c.launchedAt
-            ? `Launched ${fmtDate(c.launchedAt)} · first emails go out on the next slot`
-            : "Sending on schedule."
+        return "The campaign is following its sending schedule."
     }
   })()
   const [upgradeOpen, setUpgradeOpen] = useState(false)
-  const [scheduleOpen, setScheduleOpen] = useState(false)
-  // Brands da campanha carregadas AQUI (não dentro da lista de contatos):
-  // o modal de schedule precisa do mesmo mapa, e buscar duas vezes seria
-  // desperdício.
+  const [activeCampaignPanel, setActiveCampaignPanel] = useState<"overview" | "schedule" | null>(null)
+  const [contactsBulkBusy, setContactsBulkBusy] = useState(false)
+  const [contactsBulkError, setContactsBulkError] = useState<string | null>(null)
+  // Brands da campanha carregadas aqui e compartilhadas pelo calendário e
+  // pela lista de contatos.
   const [brands, setBrands] = useState<Record<string, Brand | null>>({})
   const [brandsLoading, setBrandsLoading] = useState(true)
 
@@ -499,107 +452,164 @@ function RunningCampaignDashboard({
     try { return JSON.parse(localStorage.getItem("user") || "null") || {} }
     catch { return {} }
   })()
+  const totalContacts = new Set((c.queue || []).flatMap((item) =>
+    (item.emails || []).map((email) => `${item.brandId}|${email.toLowerCase()}`),
+  )).size
+  const allContactsPaused = totalContacts > 0 && campaignMetrics.pausedContacts >= totalContacts
+  const hasPausedContacts = campaignMetrics.pausedContacts > 0
+
+  async function handleAllContactsPause(paused: boolean) {
+    if (contactsBulkBusy) return
+    setContactsBulkBusy(true)
+    setContactsBulkError(null)
+    try {
+      if (paused) await pauseAllCampaignContacts(c._id)
+      else await resumeAllCampaignContacts(c._id)
+      const fresh = await getCampaign(c._id)
+      onCampaignChange?.(fresh)
+    } catch (error: any) {
+      setContactsBulkError(error?.message || "Could not update campaign contacts")
+    } finally {
+      setContactsBulkBusy(false)
+    }
+  }
 
   return (
     <div className="mt-6 flex flex-col gap-4">
-      {/* Hero card — status + ações. Sem nome: só existe uma campanha por
-          conta e o nome é gerado por data, então o estado é a informação
-          que importa aqui. O nome segue identificando campanhas arquivadas
-          na lista de "Past campaigns". */}
-      <section className="rounded-3xl border border-[#e6e8ec] bg-gradient-to-br from-white to-[#faf7ff] p-5 lg:p-6">
-        {/* Em vez das três datas soltas (que vivem no Activity log), uma
-            frase que diz o que o estado SIGNIFICA — sobretudo em paused,
-            onde o usuário precisa saber que nada está saindo. */}
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h2 className="text-xl font-bold text-[#2f2b54] flex items-center gap-2 min-w-0">
-              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS_DOT[c.status]}`} />
-              <span className="truncate">{STATUS_HEADING[c.status]}</span>
-            </h2>
-            <p className="text-xs text-[#64748b] mt-1">{statusLine}</p>
-          </div>
+      {/* Aviso de créditos de IA — aparece antes do painel da campanha porque
+          ficar sem crédito pode pausar os envios automaticamente. */}
+      <AiCreditsNotice campaign={c} onUpgrade={() => setUpgradeOpen(true)} onConfigure={onConfigure} />
 
-          <div className="flex items-center gap-2 shrink-0">
-            {c.status === "draft" && (
+      <section aria-label="Campaign overview and schedule" className="min-w-0 overflow-hidden rounded-3xl border border-[#e6e8ec] bg-gradient-to-br from-white to-[#faf7ff]">
+        <div className="p-4 sm:p-5 lg:p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <h2 className="flex min-w-0 flex-wrap items-center gap-2 text-xl font-bold text-[#2f2b54]">
+                <Megaphone size={17} className="shrink-0 text-[#5e51a8]" />
+                <span className="truncate">{c.name}</span>
+                {c.status !== "paused" && <StatusBadge status={c.status} />}
+              </h2>
+              <p className="mt-1 text-xs text-[#64748b]">{statusLine}</p>
+              {contactsBulkError && <p role="alert" className="mt-1 text-[11px] text-red-600">{contactsBulkError}</p>}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {c.status === "draft" && (
+                <button
+                  onClick={() => onAction("launch")}
+                  disabled={busy || c.queue.reduce((sum, item) => sum + (item.emails || []).length, 0) === 0}
+                  title={c.queue.reduce((sum, item) => sum + (item.emails || []).length, 0) === 0 ? "Add at least one contact before launching" : undefined}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-full gradient-brand px-4 text-sm font-bold text-white hover:opacity-90 disabled:opacity-50"
+                ><Play size={14} /> Launch</button>
+              )}
               <button
-                onClick={() => onAction("launch")}
-                disabled={busy}
-                className="h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50"
-              >
-                <Play size={14} /> Launch
-              </button>
-            )}
-            {c.status === "active" && (
+                type="button"
+                onClick={onConfigure}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#e6e8ec] text-[#64748b] hover:border-[#5e51a8]/40 hover:bg-[#f0eaff] hover:text-[#5e51a8]"
+                aria-label="Configure campaign"
+                title="Configure campaign"
+              ><Settings size={14} /></button>
+              {totalContacts > 0 && <>
+                <button
+                  type="button"
+                  onClick={() => void handleAllContactsPause(true)}
+                  disabled={busy || contactsBulkBusy || allContactsPaused}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-amber-200 bg-white text-amber-700 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  aria-label="Pause all contacts"
+                  title={allContactsPaused ? "All contacts are paused" : "Pause all contacts in this campaign"}
+                ><Pause size={14} /></button>
+                <button
+                  type="button"
+                  onClick={() => void handleAllContactsPause(false)}
+                  disabled={busy || contactsBulkBusy || !hasPausedContacts}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  aria-label="Resume all contacts"
+                  title={hasPausedContacts ? "Resume all paused contacts in this campaign" : "No paused contacts to resume"}
+                ><Play size={14} /></button>
+              </>}
               <button
-                onClick={() => onAction("pause")}
+                type="button"
+                onClick={() => onAction("delete")}
                 disabled={busy}
-                className="h-10 px-4 rounded-full border border-amber-200 bg-amber-50 text-sm font-bold text-amber-700 hover:bg-amber-100 inline-flex items-center justify-center gap-2 disabled:opacity-50"
-              >
-                <Pause size={14} /> Pause
-              </button>
-            )}
-            {c.status === "paused" && (
-              <button
-                onClick={() => onAction("resume")}
-                disabled={busy}
-                className="h-10 px-4 rounded-full gradient-brand text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50"
-              >
-                <Play size={14} /> Resume
-              </button>
-            )}
-            {/* Gear → vai pra página de configuração (CampaignNew). Delete
-                ficou movido pra lá, junto com as outras edições. */}
-            <Link
-              to="/campaigns/config"
-              className="h-10 w-10 rounded-full border border-[#e6e8ec] text-[#64748b] hover:text-[#5e51a8] hover:border-[#5e51a8]/40 hover:bg-[#f0eaff] inline-flex items-center justify-center"
-              aria-label="Configure campaign"
-              title="Configure campaign"
-            >
-              <Settings size={14} />
-            </Link>
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#e6e8ec] text-[#98a2b3] hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                aria-label={c.status === "draft" || c.status === "archived" ? "Delete campaign" : "Stop and archive campaign"}
+                title={c.status === "draft" || c.status === "archived" ? "Delete campaign" : "Stop and archive campaign"}
+              ><Trash2 size={14} /></button>
+            </div>
           </div>
         </div>
 
-      </section>
+        <div className="border-t border-[#e6e8ec]/80 p-3 sm:p-4">
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveCampaignPanel((current) => current === "overview" ? null : "overview")}
+            aria-expanded={activeCampaignPanel === "overview"}
+            aria-controls="campaign-overview-content"
+            className={`flex min-h-[58px] min-w-0 items-center gap-2 rounded-2xl border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5e51a8]/40 ${activeCampaignPanel === "overview" ? "border-[#c9bdf5] bg-[#f6f2ff]" : "border-[#e6e8ec] bg-white hover:border-[#c9bdf5] hover:bg-[#fcfbff]"}`}
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f0eaff] text-[#5e51a8]"><Megaphone size={15} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-bold text-[#2f2b54]">Overview</span>
+              <span className="block truncate text-[9px] text-[#98a2b3]">Performance and activity</span>
+            </span>
+            <ChevronDown size={15} className={`shrink-0 text-[#64748b] transition-transform ${activeCampaignPanel === "overview" ? "rotate-180" : ""}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveCampaignPanel((current) => current === "schedule" ? null : "schedule")}
+            aria-expanded={activeCampaignPanel === "schedule"}
+            aria-controls="campaign-schedule-content"
+            className={`flex min-h-[58px] min-w-0 items-center gap-2 rounded-2xl border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5e51a8]/40 ${activeCampaignPanel === "schedule" ? "border-[#c9bdf5] bg-[#f6f2ff]" : "border-[#e6e8ec] bg-white hover:border-[#c9bdf5] hover:bg-[#fcfbff]"}`}
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f0eaff] text-[#5e51a8]"><Calendar size={15} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-bold text-[#2f2b54]">Schedule</span>
+              <span className="block truncate text-[9px] text-[#98a2b3]">Monthly plan and daily sends</span>
+            </span>
+            <ChevronDown size={15} className={`shrink-0 text-[#64748b] transition-transform ${activeCampaignPanel === "schedule" ? "rotate-180" : ""}`} />
+          </button>
+        </div>
 
-      {/* Aviso de créditos de IA — com geração automática ligada, ficar sem
-          crédito PAUSA a campanha. Fica logo abaixo do hero por ser a única
-          coisa que pode parar os envios sem o usuário ter pedido. */}
-      <AiCreditsNotice campaign={c} onUpgrade={() => setUpgradeOpen(true)} />
-
-      {/* Stats — só os 3 números que geram decisão. Detalhes por contato
-          vivem nos cards de brand abaixo. */}
-      <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-        <StatTile
-          icon={<Mail size={14} />}
-          label="Sent"
-          value={String(c.stats.totalSent)}
-          accent="lavender"
-        />
-        <StatTile
-          icon={<Inbox size={14} />}
-          label="Replies"
-          value={String(repliedCount)}
-          hint={sentCount > 0 ? `${replyRate}% rate` : undefined}
-          accent="pink"
-        />
-        <div className="col-span-2 sm:col-span-1">
-          <StatTile
-            icon={<Building2 size={14} />}
-            label="Brands"
-            value={String(totalBrands)}
-            accent="lavender"
-          />
+        <div id="campaign-overview-content" className={`mt-3 overflow-hidden rounded-2xl border border-[#e6e8ec] ${activeCampaignPanel ? "" : "hidden"}`}>
+          <div className={activeCampaignPanel === "overview" ? "" : "hidden"}>
+            <CampaignOverview
+              campaign={c}
+              totalBrands={totalBrands}
+              sentCount={sentCount}
+              openCount={openCount}
+              openRate={openRate}
+              repliedCount={repliedCount}
+              replyRate={replyRate}
+              monthlyEmails={campaignMetrics.monthlyEmails}
+              pausedContacts={campaignMetrics.pausedContacts}
+            />
+          </div>
+          <div id="campaign-schedule-content" className={activeCampaignPanel === "schedule" ? "bg-[#fafbfc] p-2.5 sm:p-3" : "hidden"}>
+            <CampaignScheduleView campaign={c} brands={brands} compact leadingContent={
+              <div className="order-3 flex h-full min-w-0 flex-col divide-y divide-[#f0f2f6] overflow-hidden rounded-xl border border-[#e6e8ec] bg-white lg:order-none">
+                <div className="flex shrink-0 items-center gap-2 px-3 py-2.5">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#f0eaff] text-[#5e51a8]"><Settings size={12} /></span>
+                  <span className="text-[11px] font-bold text-[#2f2b54]">Schedule settings</span>
+                </div>
+                <StatTile icon={<Pause size={13} />} label="Contacts paused" value={String(campaignMetrics.pausedContacts)} accent="pink" layout="row" />
+                <StatTile
+                  icon={<Calendar size={13} />}
+                  label="Emails this month"
+                  value={String(campaignMetrics.monthlyEmails)}
+                  hint={`${campaignMetrics.newContacts} new · ${campaignMetrics.followups} follow-ups${campaignMetrics.reEngagements ? ` · ${campaignMetrics.reEngagements} re-engage` : ""}`}
+                  accent="lavender"
+                  layout="row"
+                />
+                <StatTile icon={<Calendar size={13} />} label="Contacts per week" value={String(c.schedule.contactsPerWeek)} accent="lavender" layout="row" />
+                <StatTile icon={<Calendar size={13} />} label="Send days" value={formatSendDays(c.schedule.sendDays)} accent="lavender" layout="row" />
+                <StatTile icon={<Clock size={13} />} label="Sending window" value={`${formatHour12(c.schedule.sendHourStart)}–${formatHour12(c.schedule.sendHourEnd)}`} accent="lavender" layout="row" />
+              </div>
+            } />
+          </div>
+        </div>
         </div>
       </section>
-
-      {/* Resumo da config em uma linha. O detalhe completo mora no Configure
-          (⚙) e no /campaigns/schedule — aqui é só orientação rápida. */}
-      <ConfigSummaryBar
-        campaign={c}
-        templateName={templateName}
-        onOpenSchedule={() => setScheduleOpen(true)}
-      />
 
       {/* Contatos — o conteúdo principal do hub. Cada card é um contato
           (o que o anti-spam de fato governa), com a brand como contexto. */}
@@ -612,21 +622,6 @@ function RunningCampaignDashboard({
 
       {/* Activity logs — últimos 3 eventos; histórico completo em /campaigns/logs */}
       <ActivityLogs campaign={c} />
-
-      {/* Schedule em modal: ver o plano do mês não deveria custar sair da
-          campanha e perder o contexto (e o scroll) do dashboard. */}
-      {scheduleOpen && (
-        <ModalShell
-          icon={<Calendar size={16} className="text-[#5e51a8] shrink-0" />}
-          title="Campaign schedule"
-          subtitle="Day-by-day plan. Multi-contact brands spread out."
-          onClose={() => setScheduleOpen(false)}
-        >
-          <div className="flex-1 min-h-0 overflow-y-auto p-4">
-            <CampaignScheduleView campaign={c} brands={brands} />
-          </div>
-        </ModalShell>
-      )}
 
       <UpgradePlan
         open={upgradeOpen}
@@ -653,9 +648,10 @@ function RunningCampaignDashboard({
 //
 // Não renderiza quando a IA está desligada — sem geração, sem consumo.
 // ============================================================
-function AiCreditsNotice({ campaign: c, onUpgrade }: {
+function AiCreditsNotice({ campaign: c, onUpgrade, onConfigure }: {
   campaign: CampaignDetail
   onUpgrade: () => void
+  onConfigure: () => void
 }) {
   if (!c.aiGeneration?.enabled) return null
 
@@ -693,12 +689,13 @@ function AiCreditsNotice({ campaign: c, onUpgrade }: {
               {resetLabel && <> Credits renew on <strong>{resetLabel}</strong>.</>}
             </p>
             <div className="mt-2.5 flex items-center gap-2 flex-wrap">
-              <Link
-                to="/campaigns/config"
+              <button
+                type="button"
+                onClick={onConfigure}
                 className="h-8 px-3 rounded-full bg-white border border-red-200 text-[11px] font-bold text-red-700 hover:bg-red-100 inline-flex items-center gap-1.5"
               >
                 <Sparkles size={11} /> Turn off AI and resume with my template
-              </Link>
+              </button>
               <button
                 type="button"
                 onClick={onUpgrade}
@@ -726,9 +723,7 @@ function AiCreditsNotice({ campaign: c, onUpgrade }: {
 }
 
 // ============================================================
-// ConfigSummaryBar — toda a configuração da campanha resumida numa linha.
-// Substituiu os 4 cards de config: o detalhe completo já vive no Configure
-// (⚙) e em /campaigns/schedule, então repetir aqui era ruído.
+// Compacta dias consecutivos para uso nos cards da lista.
 // ============================================================
 const DAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
@@ -742,55 +737,6 @@ function formatSendDays(days: number[]): string {
     return `${DAY_ABBR[sorted[0]]}–${DAY_ABBR[sorted[sorted.length - 1]]}`
   }
   return sorted.map((d) => DAY_ABBR[d]).join(", ")
-}
-
-function ConfigSummaryBar({ campaign: c, templateName, onOpenSchedule }: {
-  campaign: CampaignDetail
-  templateName: string | null
-  onOpenSchedule: () => void
-}) {
-  const fuCount = c.followup?.enabled
-    ? (c.followup.templateIds || []).filter(Boolean).length
-    : 0
-  const aiOn = !!c.aiGeneration?.enabled
-  const bits: string[] = [
-    `${c.schedule.contactsPerWeek}/week`,
-    formatSendDays(c.schedule.sendDays),
-    `${formatHour12(c.schedule.sendHourStart)}–${formatHour12(c.schedule.sendHourEnd)}`,
-    fuCount > 0 ? `${fuCount} follow-up${fuCount === 1 ? "" : "s"}` : "No follow-ups",
-  ]
-  // Com IA ligada o template não é o que sai — é só fallback dos follow-ups.
-  if (!aiOn && templateName) bits.push(templateName)
-
-  return (
-    <section className="rounded-2xl border border-[#e6e8ec] bg-white px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-      <div className="flex items-start sm:items-center gap-2 min-w-0 text-xs text-[#64748b] flex-wrap">
-        <Settings size={13} className="text-[#98a2b3] shrink-0 mt-0.5 sm:mt-0" />
-        {aiOn && (
-          <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]">
-            <Sparkles size={9} /> AI writes each email
-          </span>
-        )}
-        {/* Quebra em vez de truncar: em telas estreitas o truncate deixava
-            só "5/week · Mon…", que não informa nada. */}
-        <span className="min-w-0">
-          {bits.map((b, i) => (
-            <span key={b + i}>
-              {i > 0 && <span className="text-[#cbd5e1] mx-1.5">·</span>}
-              <span className={i === 0 ? "font-bold text-[#2f2b54]" : ""}>{b}</span>
-            </span>
-          ))}
-        </span>
-      </div>
-      <button
-        type="button"
-        onClick={onOpenSchedule}
-        className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#5e51a8] hover:text-[#bf2d99] transition-colors"
-      >
-        <Calendar size={12} /> Full schedule
-      </button>
-    </section>
-  )
 }
 
 // ============================================================
@@ -847,14 +793,17 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
   onCampaignChange?: (next: CampaignDetail) => void
 }) {
   const loading = brandsLoading
-  const [swapOpen, setSwapOpen] = useState(false)
-  // Swap disparado de um card específico — abre o modal já naquele contato.
-  const [swapTarget, setSwapTarget] = useState<string | null>(null)
+  const [addContactsOpen, setAddContactsOpen] = useState(false)
+  const [removeTarget, setRemoveTarget] = useState<ContactEntry | null>(null)
+  const [contactActionBusy, setContactActionBusy] = useState(false)
+  const [contactActionError, setContactActionError] = useState<string | null>(null)
   const [query, setQuery] = useState("")
+  const [sortBy, setSortBy] = useState<"next" | "brand" | "email">("next")
   // Filtro por estado: é o eixo que importa aqui (quem respondeu, quem
   // está em sequência, quem ainda não saiu). Tags de brand são coisa do
   // diretório, não desta lista.
-  const [stateFilter, setStateFilter] = useState<"all" | ContactState["state"]>("all")
+  const [stateFilter, setStateFilter] = useState<"all" | "paused" | ContactState["state"]>("all")
+  const [expandedContactKey, setExpandedContactKey] = useState<string | null>(null)
 
   // Index dos emails escolhidos por brand (vem do queue persistido)
   const emailsByBrand = useMemo(() => {
@@ -872,15 +821,20 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
   const contacts = useMemo<ContactEntry[]>(() => {
     const list: ContactEntry[] = []
     for (const brandId of c.brandIds) {
+      const queueItem = (c.queue || []).find((item) => String(item.brandId) === brandId)
+      const pausedEmails = new Set((queueItem?.pausedEmails || []).map((email) => email.toLowerCase()))
       for (const email of emailsByBrand.get(brandId) || []) {
         const lower = email.toLowerCase()
         const cycle = c.cycleByEmail?.[brandId]?.[lower] || 0
+        const state = c.contactState?.[brandId]?.[lower] || pendingState(cycle)
         list.push({
           key: `${brandId}|${lower}`,
           brandId,
           email,
           brand: brands[brandId],
-          state: c.contactState?.[brandId]?.[lower] || pendingState(cycle),
+          // O marcador persistido no queue vale também para contatos que já
+          // responderam: ao pausar, o controle precisa trocar para Resume/Play.
+          state: { ...state, paused: !!state.paused || pausedEmails.has(lower) },
           cycle,
         })
       }
@@ -897,63 +851,131 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
     })
   }, [c.brandIds, c.contactState, c.cycleByEmail, emailsByBrand, brands])
 
-  // Nome por brandId — o modal de swap usa pra dizer de qual brand é cada
-  // contato em hold (o repliedMeta só traz o id).
-  // Passa os objetos inteiros (não só o nome): o modal usa o avatar pra
-  // desenhar os contatos em hold com a mesma anatomia dos candidatos.
+
 
   const counts = useMemo(() => {
-    const acc = { all: contacts.length, pending: 0, sent: 0, replied: 0 }
-    for (const e of contacts) acc[e.state.state]++
+    const acc = { all: contacts.length, pending: 0, sent: 0, replied: 0, paused: 0 }
+    for (const e of contacts) {
+      if (e.state.paused) acc.paused++
+      else acc[e.state.state]++
+    }
     return acc
   }, [contacts])
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return contacts.filter((e) => {
-      if (stateFilter !== "all" && e.state.state !== stateFilter) return false
+    const result = contacts.filter((e) => {
+      if (stateFilter === "paused" ? !e.state.paused : stateFilter !== "all" && (e.state.paused || e.state.state !== stateFilter)) return false
       if (!q) return true
       const brandName = e.brand?.name?.toLowerCase() || ""
       return e.email.toLowerCase().includes(q) || brandName.includes(q)
     })
-  }, [contacts, query, stateFilter])
+    return result.sort((a, b) => {
+      if (sortBy === "brand") {
+        return (a.brand?.name || "").localeCompare(b.brand?.name || "") || a.email.localeCompare(b.email)
+      }
+      if (sortBy === "email") return a.email.localeCompare(b.email)
+      const rank = (entry: ContactEntry) => entry.state.state === "replied" ? 0 : entry.state.nextFollowupAt ? 1 : 2
+      const rankDiff = rank(a) - rank(b)
+      if (rankDiff) return rankDiff
+      const aTime = a.state.nextFollowupAt || a.state.blockedUntil
+      const bTime = b.state.nextFollowupAt || b.state.blockedUntil
+      return (aTime ? new Date(aTime).getTime() : Infinity) - (bTime ? new Date(bTime).getTime() : Infinity)
+    })
+  }, [contacts, query, stateFilter, sortBy])
+
+  const plannedByContact = useMemo(() => {
+    const planned = new Map<string, ContactAssignment[]>()
+    if (["completed", "archived"].includes(c.status)) return planned
+    const pending = contacts.filter((entry) => entry.state.state === "pending" && !entry.state.paused)
+      .map((entry) => ({ brandId: entry.brandId, email: entry.email }))
+    if (!pending.length) return planned
+
+    let monthlyBudget: number | null = null
+    try {
+      const user = JSON.parse(localStorage.getItem("user") || "null") || {}
+      if (typeof user.emailsPerMonthLimit === "number" && user.emailsPerMonthLimit > 0) {
+        monthlyBudget = Math.floor(user.emailsPerMonthLimit * (c.campaignQuotaPct ?? 0.8))
+      }
+    } catch {}
+    const today = new Date()
+    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+    const configuredStart = c.schedule?.startDate ? new Date(c.schedule.startDate) : todayStart
+    const startDate = configuredStart > todayStart ? configuredStart : todayStart
+    const followupSteps = c.followup?.enabled
+      ? (c.aiGeneration?.enabled ? Number(c.followup.steps) || 0 : (c.followup.templateIds || []).filter(Boolean).length)
+      : 0
+    const result = buildContactSchedule({
+      contacts: pending,
+      followupEnabled: !!c.followup?.enabled,
+      followupSteps,
+      followupDelayDays: c.followup?.delayDays ?? 7,
+      loopCooldownDays: c.schedule?.loopCooldownDays ?? 30,
+      sendDays: c.schedule?.sendDays || [1, 2, 3, 4, 5],
+      sendHourStart: c.schedule?.sendHourStart ?? 9,
+      sendHourEnd: c.schedule?.sendHourEnd ?? 18,
+      maxPerDay: 15,
+      contactsPerWeek: c.schedule?.contactsPerWeek ?? 5,
+      monthlyEmailBudget: monthlyBudget,
+      startDate,
+      maxDays: 366,
+    })
+    for (const assignment of result.flat) {
+      const key = `${assignment.brandId}|${assignment.email.toLowerCase()}`
+      planned.set(key, [...(planned.get(key) || []), assignment])
+    }
+    return planned
+  }, [contacts, c])
 
   const hasHold = visible.some(
     (e) => !!e.state.blockedUntil && new Date(e.state.blockedUntil).getTime() > Date.now(),
   )
+
+  async function handleContactPause(entry: ContactEntry) {
+    setContactActionBusy(true)
+    setContactActionError(null)
+    try {
+      if (entry.state.paused) await resumeCampaignContact(c._id, entry.brandId, entry.email)
+      else await pauseCampaignContact(c._id, entry.brandId, entry.email)
+      const fresh = await getCampaign(c._id)
+      onCampaignChange?.(fresh)
+    } catch (e: any) {
+      setContactActionError(e?.message || "Could not update contact")
+    } finally {
+      setContactActionBusy(false)
+    }
+  }
 
   return (
     // mt-4 extra: os blocos acima (stats, resumo) são linhas compactas; aqui
     // começa o conteúdo principal e ele precisa de respiro pra se separar.
     <section className="mt-4 flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5">
-          <Mail size={14} className="text-[#5e51a8]" />
-          <span className="text-xs font-bold text-[#2f2b54]">Campaign contacts</span>
-          <span className="text-[10px] font-bold text-[#cbd5e1] tabular-nums">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <Mail size={14} className="text-[#5e51a8]" />
+            <span className="text-xs font-bold text-[#2f2b54]">Contacts in this campaign</span>
+          </div>
+          <span className="mt-0.5 block text-[10px] text-[#98a2b3] tabular-nums">
             {visible.length < contacts.length
               ? `${visible.length} of ${contacts.length}`
               : `${contacts.length} across ${c.brandIds.length} brand${c.brandIds.length === 1 ? "" : "s"}`}
           </span>
         </div>
-        {(c.repliedMeta?.length || 0) > 0 && (
-          <button
-            type="button"
-            onClick={() => setSwapOpen(true)}
-            className="inline-flex items-center gap-1 text-[10px] font-bold text-[#bf2d99] hover:text-[#5e51a8] bg-[#fdf2fa] hover:bg-[#f7f3ff] border border-[#fbd0e8] hover:border-[#e9e3ff] rounded-full px-2 py-0.5 transition-colors"
-            title="Swap replied contacts out of the rotation"
-          >
-            <ArrowRightLeft size={10} />
-            Swap replied ({c.repliedMeta?.length})
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => setAddContactsOpen(true)}
+          disabled={c.status === "archived" || c.status === "completed"}
+          title={c.status === "archived" || c.status === "completed" ? "Create or resume a campaign to add contacts" : undefined}
+          className="h-9 shrink-0 px-4 rounded-full gradient-brand text-white text-[11px] font-bold inline-flex items-center gap-1.5 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+        ><Plus size={13} /> Add brands</button>
       </div>
 
       {/* Busca + filtro por estado. Com dezenas de contatos, achar "aquele
           que respondeu" ou "os da marca X" a olho não escala. */}
       {!loading && contacts.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <div className="relative sm:flex-1 sm:min-w-[180px]">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-row sm:items-center">
+          <div className="relative min-w-0 sm:flex-1 sm:min-w-[180px]">
             <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
             <input
               type="text"
@@ -965,12 +987,13 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
           </div>
           {/* Rolagem horizontal em vez de quebrar em fileiras: 4 chips com
               contagem viravam 2-3 linhas num telefone. */}
-          <div className="flex items-center gap-1 overflow-x-auto sm:overflow-visible sm:flex-wrap -mx-1 px-1 pb-0.5 sm:mx-0 sm:px-0 sm:pb-0">
+          <div className="col-span-2 row-start-2 flex items-center gap-1 overflow-x-auto -mx-1 px-1 pb-0.5 sm:col-auto sm:row-auto sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
             {([
               ["all",     "All"],
               ["pending", "Queued"],
               ["sent",    "In progress"],
               ["replied", "Replied"],
+              ["paused",  "Paused"],
             ] as const).map(([key, label]) => {
               const n = counts[key]
               const active = stateFilter === key
@@ -993,13 +1016,27 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
               )
             })}
           </div>
+          <label className="relative col-start-2 row-start-1 flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#e6e8ec] bg-white pl-2.5 pr-2 text-[10px] font-semibold text-[#64748b] sm:col-auto sm:row-auto sm:ml-auto">
+            <ArrowDownAZ size={13} className="text-[#5e51a8]" />
+            <span>Sort</span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as "next" | "brand" | "email")}
+              className="max-w-[125px] cursor-pointer bg-transparent pr-0.5 text-[10px] font-bold text-[#2f2b54] outline-none"
+              aria-label="Sort campaign contacts"
+            >
+              <option value="next">Next action</option>
+              <option value="brand">Brand A–Z</option>
+              <option value="email">Email A–Z</option>
+            </select>
+          </label>
         </div>
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white divide-y divide-[#f0f2f6]">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="rounded-2xl border border-[#e6e8ec] bg-white p-4 animate-pulse">
+            <div key={i} className="p-4 animate-pulse">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-full bg-[#f0f2f6] shrink-0" />
                 <div className="flex-1 space-y-2">
@@ -1026,15 +1063,26 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white divide-y divide-[#f0f2f6]">
+          <div className="hidden grid-cols-[minmax(240px,0.95fr)_minmax(0,1.55fr)_32px] gap-4 bg-[#fafbfc] px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3] lg:grid xl:px-4">
+            <span>Contact</span><span>Contact actions & next step</span><span />
+          </div>
           {visible.map((entry) => (
-            <ContactCard
-              key={entry.key}
-              entry={entry}
-              onSwap={entry.state.state === "replied"
-                ? () => setSwapTarget(entry.key)
-                : undefined}
-            />
+            <div key={entry.key}>
+              <ContactCard
+                entry={entry}
+                campaignId={c._id}
+                onRemove={() => setRemoveTarget(entry)}
+                onTogglePause={() => handleContactPause(entry)}
+                expanded={expandedContactKey === entry.key}
+                onToggleExpanded={() => setExpandedContactKey((current) => current === entry.key ? null : entry.key)}
+                busy={contactActionBusy}
+                plannedAssignments={plannedByContact.get(entry.key) || []}
+              />
+              {expandedContactKey === entry.key && (
+                <ContactPlanPanel campaign={c} entry={entry} assignments={plannedByContact.get(entry.key) || []} />
+              )}
+            </div>
           ))}
         </div>
       )}
@@ -1049,26 +1097,255 @@ function CampaignContactsList({ campaign: c, brands, brandsLoading, onCampaignCh
         </p>
       )}
 
-      {(swapOpen || swapTarget) && (
-        <SwapRepliedModal
+      {addContactsOpen && (
+        <CampaignAddContactsModal
           campaign={c}
-          focusKey={swapTarget}
-          brandsById={brands}
-          onClose={() => { setSwapOpen(false); setSwapTarget(null) }}
-          onSwapped={(next) => {
-            onCampaignChange?.(next)
+          onClose={() => setAddContactsOpen(false)}
+          onSave={async (selection) => {
+            setContactActionBusy(true)
+            setContactActionError(null)
+            try {
+              const updated = await updateCampaign(c._id, {
+                brandIds: Object.keys(selection),
+                brandEmails: selection,
+              })
+              const fresh = await getCampaign(updated._id)
+              onCampaignChange?.(fresh)
+              setAddContactsOpen(false)
+            } catch (e: any) {
+              setContactActionError(e?.message || "Could not add contacts")
+            } finally {
+              setContactActionBusy(false)
+            }
+          }}
+          busy={contactActionBusy}
+        />
+      )}
+      {removeTarget && (
+        <ConfirmDialog
+          open
+          title="Remove this contact?"
+          description={<>{removeTarget.brand?.name || "This brand"} ({maskEmail(removeTarget.email)}) will be removed from this campaign. Existing email history stays in your inbox.</>}
+          note="Pending campaign follow-ups for this address will stop."
+          confirmLabel={contactActionBusy ? "Removing…" : "Remove contact"}
+          cancelLabel="Keep contact"
+          busy={contactActionBusy}
+          onCancel={() => { if (!contactActionBusy) setRemoveTarget(null) }}
+          onConfirm={async () => {
+            setContactActionBusy(true)
+            setContactActionError(null)
+            try {
+              const selection: Record<string, string[]> = {}
+              for (const item of c.queue || []) selection[String(item.brandId)] = [...(item.emails || [])]
+              selection[removeTarget.brandId] = (selection[removeTarget.brandId] || []).filter((email) => email.toLowerCase() !== removeTarget.email.toLowerCase())
+              if (selection[removeTarget.brandId].length === 0) delete selection[removeTarget.brandId]
+              const updated = await updateCampaign(c._id, { brandIds: Object.keys(selection), brandEmails: selection })
+              const fresh = await getCampaign(updated._id)
+              onCampaignChange?.(fresh)
+              setRemoveTarget(null)
+            } catch (e: any) {
+              setContactActionError(e?.message || "Could not remove contact")
+            } finally {
+              setContactActionBusy(false)
+            }
           }}
         />
       )}
+      {contactActionError && <div role="alert" className="text-xs text-red-600">{contactActionError}</div>}
     </section>
   )
 }
 
+function CampaignAddContactsModal({ campaign, onClose, onSave, busy }: {
+  campaign: CampaignDetail
+  onClose: () => void
+  onSave: (selection: Record<string, string[]>) => Promise<void>
+  busy: boolean
+}) {
+  const [query, setQuery] = useState("")
+  const [page, setPage] = useState(1)
+  const [brands, setBrands] = useState<Brand[]>([])
+  const [totalPages, setTotalPages] = useState(1)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [picked, setPicked] = useState<Record<string, string[]>>({})
+  const [selectedBrandId, setSelectedBrandId] = useState<string | null>(null)
+  const [otherUsage, setOtherUsage] = useState<Record<string, { contacts: number; campaigns: number }>>({})
+  const [usageLoaded, setUsageLoaded] = useState(false)
+  const [usageFailed, setUsageFailed] = useState(false)
+  const existing = useMemo(() => {
+    const pairs = new Set<string>()
+    for (const item of campaign.queue || []) {
+      for (const email of item.emails || []) pairs.add(`${String(item.brandId)}|${email.toLowerCase()}`)
+    }
+    return pairs
+  }, [campaign.queue])
+
+  useEffect(() => {
+    let alive = true
+    setUsageLoaded(false)
+    setUsageFailed(false)
+    setOtherUsage({})
+    const timer = window.setTimeout(() => {
+      setLoading(true)
+      setError(null)
+      listBrands({ q: query, page, limit: 24 })
+        .then((result) => {
+          if (!alive) return
+          const pageBrands = result.data || []
+          setBrands(pageBrands)
+          setTotalPages(result.totalPages || 1)
+          return getCampaignContactUsage(pageBrands.map((brand) => brand._id), campaign._id)
+            .then((response) => { if (alive) setOtherUsage(response.usage || {}) })
+            .catch(() => { if (alive) setUsageFailed(true) })
+            .finally(() => { if (alive) setUsageLoaded(true) })
+        })
+        .catch((e: any) => alive && setError(e?.message || "Could not load brands"))
+        .finally(() => alive && setLoading(false))
+    }, 220)
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [query, page, campaign._id])
+
+  function toggle(brandId: string, email: string) {
+    setPicked((prev) => {
+      const next = { ...prev }
+      const values = [...(next[brandId] || [])]
+      const found = values.findIndex((value) => value.toLowerCase() === email.toLowerCase())
+      if (found >= 0) values.splice(found, 1)
+      else values.push(email.toLowerCase())
+      if (values.length) next[brandId] = values
+      else delete next[brandId]
+      return next
+    })
+  }
+
+  const pickedCount = Object.values(picked).reduce((sum, list) => sum + list.length, 0)
+  const selectedBrand = brands.find((brand) => brand._id === selectedBrandId) || null
+  const mergedSelection = () => {
+    const merged: Record<string, string[]> = {}
+    for (const item of campaign.queue || []) merged[String(item.brandId)] = [...(item.emails || [])]
+    for (const [brandId, emails] of Object.entries(picked)) {
+      merged[brandId] = [...new Set([...(merged[brandId] || []), ...emails])]
+    }
+    return merged
+  }
+
+  return (
+    <ModalShell
+      icon={<Building2 size={16} className="text-[#5e51a8] shrink-0" />}
+      title={selectedBrand?.name || "Add brands to campaign"}
+      subtitle={selectedBrand ? "Select the email contacts to add to this campaign." : "Choose the contact addresses that should enter this campaign's sending sequence."}
+      className="h-[90dvh]"
+      badges={<span className="text-[10px] font-bold rounded-full px-2 py-1 bg-[#f0eaff] text-[#5e51a8]">{pickedCount} selected</span>}
+      onClose={onClose}
+      footer={(
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[11px] text-[#64748b]">{pickedCount} new contact{pickedCount === 1 ? "" : "s"}</span>
+          <button type="button" disabled={!pickedCount || busy} onClick={() => onSave(mergedSelection())} className="h-10 px-5 rounded-full gradient-brand text-white text-xs font-bold disabled:opacity-50">
+            {busy ? "Adding…" : "Add to campaign"}
+          </button>
+        </div>
+      )}
+    >
+      {!selectedBrand && <div className="px-5 py-3 border-b border-[#e6e8ec] bg-[#fafbfc]">
+        <div className="relative">
+          <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
+          <input value={query} onChange={(e) => { setQuery(e.target.value); setPage(1) }} placeholder="Search brands…" className="w-full h-10 pl-9 pr-3 rounded-xl border border-[#e6e8ec] bg-white text-sm outline-none focus:border-[#5e51a8]" />
+        </div>
+      </div>}
+      <div className="flex-1 min-h-0 overflow-y-auto p-4">
+        {error && <p role="alert" className="text-xs text-red-600 mb-3">{error}</p>}
+        {selectedBrand ? <div>
+          <button type="button" onClick={() => setSelectedBrandId(null)} className="mb-4 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-[#5e51a8] hover:bg-[#f0edff]"><ChevronLeft size={15} /> Back to brands</button>
+          <div className="mb-4 flex items-center gap-3 rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-3">
+            <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
+              {selectedBrand.imageUrl ? <img src={toPublicUrl(selectedBrand.imageUrl)} alt={selectedBrand.name} className="h-full w-full object-cover" /> : <span className="flex h-full items-center justify-center text-xl font-bold text-white/60">{initialOf(selectedBrand.name)}</span>}
+            </div>
+            <div className="min-w-0"><h3 className="truncate text-sm font-bold text-[#2f2b54]">{selectedBrand.name}</h3><p className="mt-1 line-clamp-2 text-xs text-[#64748b]">{selectedBrand.description || "Choose the email contacts to add to this campaign."}</p></div>
+          </div>
+          <div className="mb-2 flex items-center justify-between gap-2"><h4 className="text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Choose contact emails</h4><span className="text-[10px] text-[#98a2b3]">{(selectedBrand.emailList || []).length} available</span></div>
+          <div className="flex flex-col gap-2">
+            {(selectedBrand.emailList || []).map((entry) => {
+              const item = typeof entry === "string" ? { email: entry } : entry
+              if (!item.email) return null
+              const key = `${selectedBrand._id}|${item.email.toLowerCase()}`
+              const alreadyAdded = existing.has(key)
+              const checked = alreadyAdded || (picked[selectedBrand._id] || []).some((email) => email.toLowerCase() === item.email.toLowerCase())
+              return <label key={key} className={`flex min-w-0 items-center gap-3 rounded-xl border px-3 py-3 text-xs ${alreadyAdded ? "border-[#e6e8ec] bg-[#fafbfc] text-[#98a2b3]" : checked ? "cursor-pointer border-[#c9bdf5] bg-[#f7f3ff] text-[#2f2b54]" : "cursor-pointer border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40"}`}>
+                <input type="checkbox" checked={checked} disabled={alreadyAdded} onChange={() => toggle(selectedBrand._id, item.email)} className="h-4 w-4 accent-[#5e51a8]" />
+                <Mail size={14} className="shrink-0 text-[#98a2b3]" />
+                <span className="min-w-0 flex-1 break-all">{item.email}</span>
+                {alreadyAdded && <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide">Added</span>}
+              </label>
+            })}
+            {!(selectedBrand.emailList || []).length && <p className="rounded-xl border border-dashed border-[#e6e8ec] px-3 py-6 text-center text-xs text-[#98a2b3]">No email contacts available for this brand.</p>}
+          </div>
+        </div> : loading && brands.length === 0 ? <p className="py-8 text-center text-xs text-[#98a2b3]">Loading brands…</p> : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {brands.map((brand) => {
+              const emails = (brand.emailList || []).map((item) => typeof item === "string" ? { email: item } : item).filter((item) => item.email)
+              const imageUrl = brand.imageUrl ? toPublicUrl(brand.imageUrl) : null
+              const selectedCount = picked[brand._id]?.length || 0
+              const inCampaignCount = emails.filter((item) => existing.has(`${brand._id}|${item.email.toLowerCase()}`) || (picked[brand._id] || []).some((email) => email.toLowerCase() === item.email.toLowerCase())).length
+              const other = otherUsage[brand._id]
+              return (
+                <section key={brand._id} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white transition-colors hover:border-[#c9bdf5]">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBrandId(brand._id)}
+                    className="block w-full text-left"
+                  >
+                    <div className="relative aspect-[4/3] overflow-hidden bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
+                      {imageUrl ? (
+                        <img src={imageUrl} alt={brand.name} loading="lazy" className="absolute inset-0 h-full w-full object-cover object-center" />
+                      ) : (
+                        <span className="absolute inset-0 flex items-center justify-center text-4xl font-bold tracking-tight text-white/45">{initialOf(brand.name)}</span>
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/10 to-transparent" />
+                      {selectedCount > 0 && (
+                        <span className="absolute right-2.5 top-2.5 rounded-full border border-white/30 bg-white/90 px-2 py-1 text-[9px] font-bold text-[#5e51a8] shadow-sm">
+                          {selectedCount} selected
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-start gap-2.5 p-3">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-bold text-[#2f2b54]">{brand.name}</span>
+                        <span className="mt-1 block text-[10px] leading-snug text-[#64748b]" style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                          {brand.description || "Choose the email contacts to add to this campaign."}
+                        </span>
+                        <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-semibold text-[#64748b]">
+                          <span className="inline-flex items-center gap-1"><Mail size={11} className="text-[#5e51a8]" /> {emails.length} available</span>
+                          <span className="text-[#cbd5e1]">·</span>
+                          <span>{inCampaignCount} in this campaign</span>
+                          <span className="text-[#cbd5e1]">·</span>
+                          <span className="text-[#98a2b3]">{!usageLoaded ? "Checking other campaigns…" : usageFailed ? "Other campaign usage unavailable" : other?.contacts ? `${other.contacts} contacts · ${other.campaigns} other campaign${other.campaigns === 1 ? "" : "s"}` : "No other campaigns"}</span>
+                        </span>
+                      </span>
+                      <ChevronDown size={15} className="mt-0.5 shrink-0 -rotate-90 text-[#64748b]" />
+                    </div>
+                  </button>
+                </section>
+              )
+            })}
+            {!brands.length && !loading && <p className="py-8 text-center text-xs text-[#98a2b3]">No brands found.</p>}
+          </div>
+        )}
+        {!selectedBrand && loading && brands.length > 0 && <p className="py-2 text-center text-[10px] text-[#98a2b3]">Updating…</p>}
+      </div>
+      {!selectedBrand && <div className="px-5 py-3 border-t border-[#e6e8ec] flex items-center justify-between text-[10px] text-[#98a2b3]">
+        <span>Page {page} of {totalPages}</span>
+        <div className="flex gap-2">
+          <button type="button" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))} className="h-8 px-3 rounded-lg border border-[#e6e8ec] disabled:opacity-40">Previous</button>
+          <button type="button" disabled={page >= totalPages || loading} onClick={() => setPage((p) => p + 1)} className="h-8 px-3 rounded-lg border border-[#e6e8ec] disabled:opacity-40">Next</button>
+        </div>
+      </div>}
+    </ModalShell>
+  )
+}
+
 // ============================================================
-// ContactCard — um contato (email) e o que está acontecendo com ele:
-// próxima ação, resposta, progresso dos follow-ups, última atividade,
-// ciclo e bloqueio. Tudo visível — com um contato por card, esconder
-// atrás de um clique não se paga.
+// ContactCard — linha compacta que abre o plano individual da sequência.
 // ============================================================
 const TONE: Record<ContactState["state"], { pill: string; dot: string; label: string }> = {
   replied: { pill: "bg-[#fdf2fa] text-[#bf2d99] border-[#fbd0e8]", dot: "bg-[#bf2d99]", label: "Replied" },
@@ -1076,26 +1353,69 @@ const TONE: Record<ContactState["state"], { pill: string; dot: string; label: st
   pending: { pill: "bg-[#f7f3ff] text-[#5e51a8] border-[#e9e3ff]", dot: "bg-[#a99fe0]", label: "Queued" },
 }
 
-function ContactCard({ entry, onSwap }: {
+function ContactCard({ entry, campaignId, busy, expanded, onRemove, onTogglePause, onToggleExpanded, plannedAssignments }: {
   entry: ContactEntry
-  /** Só vem preenchido pra contatos que responderam (os swappáveis). */
-  onSwap?: () => void
+  campaignId: string
+  busy: boolean
+  expanded: boolean
+  onRemove: () => void
+  onTogglePause: () => void
+  onToggleExpanded: () => void
+  plannedAssignments: ContactAssignment[]
 }) {
   const { brand, brandId, email, state: s } = entry
   const brandName = brand?.name || `Brand ${brandId.slice(-6)}`
   const imgUrl = brand?.imageUrl ? toPublicUrl(brand.imageUrl) : null
-  const tone = TONE[s.state]
+  const tone = s.paused
+    ? { pill: "bg-amber-50 text-amber-700 border-amber-200", dot: "bg-amber-500", label: "Paused" }
+    : TONE[s.state]
 
   const blockActive = !!s.blockedUntil && new Date(s.blockedUntil).getTime() > Date.now()
   // Ciclo a exibir: replied/sent mostram o ciclo corrente; pending mostra o
   // PRÓXIMO, que é o que vai rodar.
   const cycleNumber = s.state === "pending" ? (s.cycle || 0) + 1 : (s.cycle || 1)
 
+  const plannedInitial = plannedAssignments.find((assignment) => assignment.kind === "initial")
+  const nextAction = s.paused
+    ? {
+        icon: <Pause size={12} className="text-amber-600" />,
+        label: "Sequence paused",
+        value: "Waiting to resume",
+      }
+    : s.nextFollowupAt
+    ? {
+        icon: <Clock size={12} className="text-[#5e51a8]" />,
+        label: s.nextFollowupKind === "opened-no-reply" ? "Open follow-up" : "Next follow-up",
+        value: relFuture(s.nextFollowupAt) || fmtDateTime(s.nextFollowupAt),
+      }
+    : blockActive
+      ? {
+          icon: <Ban size={12} className={s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"} />,
+          label: s.blockReason === "replied" ? "Reply hold until" : "Next cycle",
+          value: fmtDate(s.blockedUntil),
+        }
+      : s.state === "replied"
+        ? {
+            icon: <Inbox size={12} className="text-[#bf2d99]" />,
+            label: "Reply received",
+            value: s.repliedAt ? fmtDate(s.repliedAt) : "Conversation replied",
+          }
+        : plannedInitial
+          ? {
+              icon: <Calendar size={12} className="text-[#5e51a8]" />,
+              label: "Initial email",
+              value: fmtDateTime(plannedInitial.datetime.toISOString()),
+            }
+        : {
+            icon: <Clock size={12} className="text-[#98a2b3]" />,
+            label: "Next send",
+            value: "Waiting for its turn",
+          }
+
   return (
-    <div className="h-full flex flex-col rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#5e51a8]/25 transition-colors px-4 py-3.5">
-      {/* ===== Identidade: o contato, com a brand como contexto ===== */}
-      <div className="flex items-start gap-3">
-        <div className={`w-9 h-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
+    <div className="group grid grid-cols-[minmax(0,1fr)_32px] items-center gap-x-2 gap-y-2.5 px-3 py-3 transition-colors hover:bg-[#faf9ff] sm:px-4 lg:grid-cols-[minmax(240px,0.95fr)_minmax(0,1.55fr)_32px] lg:gap-x-4 lg:gap-y-0 xl:px-5">
+      <button type="button" onClick={onToggleExpanded} aria-expanded={expanded} className="flex min-w-0 items-center gap-3 text-left">
+        <div className={`h-10 w-10 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
           imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(brandName)}`
         }`}>
           {imgUrl ? (
@@ -1105,505 +1425,187 @@ function ContactCard({ entry, onSwap }: {
           )}
         </div>
 
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-bold text-[#2f2b54] truncate">{maskEmail(email)}</span>
-            {s.unreadCount > 0 && (
-              <span className="shrink-0 text-[9px] font-bold text-white bg-[#bf2d99] rounded-full px-1.5 py-0.5">
-                {s.unreadCount} new
+        <div className="flex min-w-0 flex-1 items-start justify-between gap-2 sm:items-center">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="truncate text-xs sm:text-sm font-bold text-[#2f2b54] group-hover:text-[#5e51a8]">{maskEmail(email)}</span>
+              {s.unreadCount > 0 && (
+                <span className="shrink-0 rounded-full bg-[#bf2d99] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                  {s.unreadCount} new
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-[#98a2b3]">
+              <Building2 size={10} className="shrink-0" />
+              <span className="truncate">{brandName}</span>
+              <span className="text-[#cbd5e1]">·</span>
+              <span className="shrink-0 tabular-nums">Cycle {cycleNumber}</span>
+            </div>
+          </div>
+        </div>
+      </button>
+
+      <div className="col-span-2 row-start-2 flex min-w-0 flex-col gap-2.5 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:flex-row lg:items-center lg:justify-between lg:gap-3">
+        <div className="flex w-fit max-w-full items-center gap-1.5 rounded-xl border border-[#eeeaf8] bg-white p-1.5 shadow-sm">
+          {s.conversationId ? (
+            <Link
+              to={`/inbox?campaign=${campaignId}&conv=${s.conversationId}`}
+              className="inline-flex h-8 w-[68px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-[10px] font-bold text-[#5e51a8] transition-colors hover:bg-[#f4f0ff] hover:text-[#bf2d99]"
+            ><Inbox size={12} /><span>Thread</span></Link>
+          ) : <span className="inline-flex h-8 w-[68px] shrink-0 items-center justify-center rounded-lg text-[10px] font-medium text-[#aeb6c2]">No thread</span>}
+          <button
+            type="button"
+            onClick={onTogglePause}
+            disabled={busy}
+            className={`h-8 shrink-0 rounded-lg px-2 inline-flex items-center gap-1.5 text-[10px] font-bold transition-colors disabled:opacity-50 ${s.paused ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "bg-amber-50 text-amber-800 hover:bg-amber-100"}`}
+            title={s.paused ? "Resume this contact" : "Pause this contact"}
+            aria-label={s.paused ? `Resume ${maskEmail(email)}` : `Pause ${maskEmail(email)}`}
+          >{s.paused ? <Play size={11} /> : <Pause size={11} />}<span>{s.paused ? "Resume" : "Pause"}</span></button>
+          <button
+            type="button"
+            onClick={onRemove}
+            disabled={busy}
+            className="h-8 shrink-0 rounded-lg px-2 inline-flex items-center gap-1.5 text-[10px] font-bold text-[#98a2b3] transition-colors hover:bg-red-50 hover:text-red-600"
+            title="Remove contact from this campaign"
+          ><Trash2 size={12} /><span>Remove</span></button>
+        </div>
+
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 rounded-xl bg-[#f7f6fa] px-2.5 py-2 text-[10px]">
+            {nextAction.icon}
+            <span className="shrink-0 text-[#64748b]">{nextAction.label}</span>
+            <span className="truncate font-semibold text-[#2f2b54]">{nextAction.value}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {s.state === "sent" && s.followupMax > 0 && (
+              <span className="hidden items-center gap-1 text-[9px] text-[#64748b] 2xl:inline-flex">
+                <Repeat size={10} className="text-[#98a2b3]" /> {s.followupIndex}/{s.followupMax}
               </span>
             )}
-          </div>
-          <div className="text-[11px] text-[#98a2b3] truncate inline-flex items-center gap-1">
-            <Building2 size={9} className="shrink-0" /> {brandName}
-            <span className="text-[#cbd5e1]">·</span>
-            <span className="tabular-nums">Cycle {cycleNumber}</span>
+            <span className={`shrink-0 rounded-full border px-2 py-1 text-[9px] font-bold inline-flex items-center gap-1 ${tone.pill}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} /> {tone.label}
+            </span>
           </div>
         </div>
-
-        <span className={`shrink-0 text-[10px] font-bold rounded-full px-2 py-0.5 border inline-flex items-center gap-1 ${tone.pill}`}>
-          <span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />
-          {tone.label}
-        </span>
       </div>
 
-      {/* ===== Estado =====
-          UMA linha só. Antes eram até 5 fatos, e como metade deles é
-          condicional (last activity, follow-ups, hold), cards vizinhos
-          ficavam com alturas diferentes — o vão que sobrava lia como buraco.
-          O que importa aqui é o mesmo pra todo contato: o que acontece a
-          seguir. O resto está na thread. */}
-      <div className="mt-3 pt-3 border-t border-[#f0f2f6] text-[11px]">
-        {s.nextFollowupAt ? (
-          <div className="flex items-center gap-1.5">
-            <Clock size={11} className="text-[#5e51a8] shrink-0" />
-            <span className="text-[#64748b]">
-              {s.nextFollowupKind === "opened-no-reply" ? "Opened · no reply ping" : "Next follow-up"}
-            </span>
-            <span className="ml-auto font-bold text-[#2f2b54] text-right">
-              {relFuture(s.nextFollowupAt)}
-            </span>
-          </div>
-        ) : blockActive ? (
-          <div className="flex items-center gap-1.5">
-            <Ban size={11} className={`shrink-0 ${
-              s.blockReason === "replied" ? "text-[#bf2d99]" : "text-[#98a2b3]"
-            }`} />
-            <span className="text-[#64748b]">
-              {s.blockReason === "replied" ? "On hold until" : "Next cycle opens"}
-            </span>
-            <span className="ml-auto font-bold text-[#2f2b54] text-right">
-              {fmtDate(s.blockedUntil)}
-            </span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-1.5">
-            <Clock size={11} className="text-[#98a2b3] shrink-0" />
-            <span className="text-[#64748b]">Next send</span>
-            <span className="ml-auto text-[#98a2b3] text-right">Waiting for its turn</span>
-          </div>
-        )}
-
-        {/* Progresso da sequência — só quando há sequência em curso */}
-        {s.state === "sent" && s.followupMax > 0 && (
-          <div className="mt-1 flex items-center gap-1.5">
-            <Repeat size={11} className="text-[#98a2b3] shrink-0" />
-            <span className="text-[#64748b]">Follow-ups</span>
-            <span className="ml-auto text-[#64748b] tabular-nums">
-              {s.followupIndex} of {s.followupMax}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Ações — thread e, pra quem respondeu, o swap direto. O contato está
-          em hold por 3 meses, então trocá-lo é a ação natural aqui: sem isso
-          o usuário teria que caçá-lo no modal geral. */}
-      {(s.conversationId || onSwap) && (
-        <div className="mt-auto pt-2.5 flex items-center gap-3 flex-wrap">
-          {s.conversationId && (
-            <Link
-              to={`/inbox?conv=${s.conversationId}`}
-              className="text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1 transition-colors"
-            >
-              <Inbox size={10} /> Open thread
-            </Link>
-          )}
-          {onSwap && (
-            <button
-              type="button"
-              onClick={onSwap}
-              className="text-[10px] font-bold text-[#bf2d99] hover:text-[#5e51a8] inline-flex items-center gap-1 transition-colors"
-              title="Replace this contact with another one to keep the rotation full"
-            >
-              <ArrowRightLeft size={10} /> Swap contact
-            </button>
-          )}
-        </div>
-      )}
+      <button
+        type="button"
+        onClick={onToggleExpanded}
+        aria-expanded={expanded}
+        aria-label={expanded ? "Collapse contact details" : "Expand contact details"}
+        className="col-start-2 row-start-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#8a84a7] transition hover:bg-[#f0eaff] hover:text-[#5e51a8] lg:col-start-3"
+      >
+        <ChevronDown size={16} className={`transition-transform ${expanded ? "rotate-180" : ""}`} />
+      </button>
     </div>
   )
 }
 
-
-// ============================================================
-// SwapRepliedModal — popup pra substituir emails que responderam por
-// outros emails/brands. Lista replied à esquerda, picker à direita.
-// Cap preservado naturalmente (1-pra-1 swap).
-// ============================================================
-function SwapRepliedModal({
-  campaign, onClose, onSwapped, focusKey, brandsById = {},
-}: {
+function ContactPlanPanel({ campaign: c, entry, assignments }: {
   campaign: CampaignDetail
-  onClose: () => void
-  onSwapped: (next: CampaignDetail) => void
-  /** "brandId|email" — abre já nesse contato (vem do botão Swap do card). */
-  focusKey?: string | null
-  /** brandId → brand. O repliedMeta só traz o id; sem isso o usuário não vê
-   *  de qual brand é o contato que está trocando (nem o avatar dela). */
-  brandsById?: Record<string, Brand | null>
+  entry: ContactEntry
+  assignments: ContactAssignment[]
 }) {
-  const [selectedRepliedIdx, setSelectedRepliedIdx] = useState(() => {
-    if (!focusKey) return 0
-    const i = (campaign.repliedMeta || []).findIndex(
-      (r) => `${r.brandId}|${r.email.toLowerCase()}` === focusKey,
-    )
-    return i >= 0 ? i : 0
-  })
-  const [brandQuery, setBrandQuery] = useState("")
-  const [brandOptions, setBrandOptions] = useState<Brand[]>([])
-  const [pickedBrandId, setPickedBrandId] = useState<string | null>(null)
-  const [pickedEmail, setPickedEmail] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [page, setPage] = useState(1)
-  const [hasMore, setHasMore] = useState(false)
-  const [swapping, setSwapping] = useState(false)
-  // Filtro por tags — mesmo mecanismo do "Pick contacts", pra que os dois
-  // modais busquem no diretório do mesmo jeito.
-  const [filterTags, setFilterTags] = useState<Set<string>>(new Set())
-  const [availableTags, setAvailableTags] = useState<BrandTagCount[]>([])
-  const [filterOpen, setFilterOpen] = useState(false)
-  // Mobile mostra UM painel por vez: empilhados, cada um com scroll próprio
-  // dentro de um modal limitado a 95dvh, viravam duas janelinhas espremidas.
-  // Aberto pelo botão Swap de um card, o contato já vem escolhido — então
-  // começa direto no passo 2, senão o usuário escolheria a mesma coisa 2x.
-  const [mobileStep, setMobileStep] = useState<1 | 2>(focusKey ? 2 : 1)
-  const filterBtnRef = useRef<HTMLButtonElement>(null)
-  const [err, setErr] = useState<string | null>(null)
-
-  const BRANDS_PER_PAGE = 20
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const sentinelRef = useRef<HTMLDivElement>(null)
-
-  const replied = campaign.repliedMeta || []
-  // Emails já no queue de qualquer brand (pra excluir do picker)
-  const emailsInQueue = useMemo(() => {
-    const s = new Set<string>()
-    for (const q of campaign.queue || []) {
-      for (const em of (q.emails || [])) s.add(`${String(q.brandId)}|${String(em).toLowerCase()}`)
-    }
-    return s
-  }, [campaign.queue])
-
-  const selected = replied[selectedRepliedIdx]
-
-  // Tags disponíveis pro filtro — carregadas uma vez ao abrir o modal.
+  const [templates, setTemplates] = useState<any[]>([])
   useEffect(() => {
-    listBrandTags({ top: 40 })
-      .then(setAvailableTags)
-      .catch(() => setAvailableTags([]))
+    try {
+      const user = JSON.parse(localStorage.getItem("user") || "null") || {}
+      setTemplates(Array.isArray(user.templates) ? user.templates : [])
+    } catch { setTemplates([]) }
   }, [])
 
-  // Busca brands quando query muda (debounced via setTimeout simples) — page 1
-  useEffect(() => {
-    let alive = true
-    const id = setTimeout(async () => {
-      setLoading(true)
-      try {
-        const r = await listBrands({ q: brandQuery, tags: [...filterTags], page: 1, limit: BRANDS_PER_PAGE })
-        if (!alive) return
-        setBrandOptions(r.data)
-        setPage(1)
-        setHasMore(r.page < r.totalPages)
-        // Reseta scroll pro topo quando muda query
-        if (scrollRef.current) scrollRef.current.scrollTop = 0
-      } catch {
-        if (alive) { setBrandOptions([]); setHasMore(false) }
-      } finally {
-        if (alive) setLoading(false)
-      }
-    }, 200)
-    return () => { alive = false; clearTimeout(id) }
-  }, [brandQuery, filterTags])
-
-  async function loadMoreBrands() {
-    if (loadingMore || !hasMore) return
-    setLoadingMore(true)
-    try {
-      const next = page + 1
-      const r = await listBrands({ q: brandQuery, tags: [...filterTags], page: next, limit: BRANDS_PER_PAGE })
-      setBrandOptions((prev) => [...prev, ...r.data])
-      setPage(next)
-      setHasMore(r.page < r.totalPages)
-    } catch { /* silencioso — IO tenta de novo no próximo scroll */ }
-    finally { setLoadingMore(false) }
+  const template = (id?: string) => templates.find((item) => String(item._id || item.id || "") === String(id || ""))
+  const summary = (item: any) => {
+    const raw = String(item?.text || item?.body || item?.html || item?.content || "")
+    return raw.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ").trim().slice(0, 220)
   }
-
-  // Infinite scroll via IntersectionObserver
-  useEffect(() => {
-    const sentinel = sentinelRef.current
-    const root = scrollRef.current
-    if (!sentinel || !root || !hasMore) return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting && !loadingMore && !loading) loadMoreBrands()
-      },
-      { root, rootMargin: "200px" },
-    )
-    observer.observe(sentinel)
-    return () => observer.disconnect()
-  }, [hasMore, loadingMore, loading, brandQuery, page])
-
-  // Quando muda brand selecionada, reseta o email
-  useEffect(() => { setPickedEmail(null) }, [pickedBrandId])
-
-  async function doSwap() {
-    if (!selected || !pickedBrandId || !pickedEmail) return
-    setSwapping(true)
-    setErr(null)
-    try {
-      const next = await swapCampaignContact(campaign._id, {
-        fromBrandId: selected.brandId,
-        fromEmail:   selected.email,
-        toBrandId:   pickedBrandId,
-        toEmail:     pickedEmail,
-      })
-      onSwapped(next)
-      // Avança pro próximo replied se houver, senão fecha
-      const nextRepliedCount = (next.repliedMeta?.length || 0)
-      if (nextRepliedCount === 0) onClose()
-      else {
-        setSelectedRepliedIdx(Math.min(selectedRepliedIdx, nextRepliedCount - 1))
-        setPickedBrandId(null)
-        setPickedEmail(null)
-      }
-    } catch (e: any) {
-      const msg = String(e?.message || "")
-      if (msg === "to_already_in_queue") setErr("Este email já está na campanha")
-      else if (msg === "to_in_reply_cooldown") setErr("Este email respondeu nos últimos 3 meses (cooldown anti-spam)")
-      else if (msg === "to_email_not_in_brand") setErr("Email não pertence à brand selecionada")
-      else if (msg === "to_brand_not_found") setErr("Brand não encontrada")
-      else if (msg === "from_not_replied") setErr("O email original não está marcado como Replied")
-      else setErr(msg || "Falha no swap")
-    } finally {
-      setSwapping(false)
-    }
-  }
-
-  function fmtCooldown(end: string): string {
-    const days = Math.ceil((+new Date(end) - Date.now()) / 86_400_000)
-    if (days <= 0) return "cooldown expired"
-    if (days < 30) return `${days}d left`
-    return `${Math.round(days / 30)}mo left`
-  }
+  const days = (c.schedule?.sendDays || []).map((day) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day]).filter(Boolean)
+  const hourWindow = `${formatHour12(c.schedule?.sendHourStart ?? 9)}–${formatHour12(c.schedule?.sendHourEnd ?? 18)}`
+  const ai = !!c.aiGeneration?.enabled
+  const initialTemplate = template(c.initialTemplateId)
+  const followupIds = c.followup?.enabled ? (c.followup.templateIds || []).filter(Boolean) : []
+  const steps = ai ? Math.max(0, Number(c.followup?.steps) || 0) : followupIds.length
+  const sequence = [
+    { title: "Initial email", timing: "On the contact's assigned send date", id: c.initialTemplateId, ai: ai || !c.initialTemplateId, name: c.initialTemplateName || initialTemplate?.name || initialTemplate?.title },
+    ...Array.from({ length: steps }, (_, index) => ({
+      title: `Follow-up ${index + 1}`,
+      timing: `If there is no reply · ${c.followup.delayDays} days after the previous email`,
+      id: followupIds[index], ai, name: undefined,
+    })),
+  ]
+  if (c.openedNoreply?.enabled) sequence.push({
+    title: "Opened, no reply",
+    timing: `Only after an open without a reply · ${c.openedNoreply.delayDays || 2} day delay`,
+    id: c.openedNoreply.templateId, ai, name: undefined,
+  })
+  const assignmentsForThisContact = assignments.filter((item) => item.kind !== "re-initial")
+  const state = entry.state
 
   return (
-    <ModalShell
-      icon={<ArrowRightLeft size={16} className="text-[#bf2d99] shrink-0" />}
-      title="Swap replied contacts"
-      subtitle="A contact that replied is on a 3-month anti-spam hold. Swap in another address to keep the rotation full."
-      badges={replied.length > 0 ? (
-        <span className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#fdf2fa] text-[#bf2d99] border border-[#fbd0e8] tabular-nums shrink-0">
-          {replied.length} on hold
-        </span>
-      ) : undefined}
-      onClose={onClose}
-      footer={(
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-          {/* A troca desenhada: sai → entra. Cada lado é um slot com moldura
-              própria, então dá pra ver de relance o que já foi escolhido e o
-              que falta — em vez de uma frase pedindo as duas coisas. */}
-          <div className="flex items-center gap-2 min-w-0 sm:flex-1">
-            <SwapSlot
-              tone="out"
-              email={selected ? maskEmail(selected.email) : null}
-              brand={selected ? brandsById[selected.brandId] : null}
-              fallbackId={selected?.brandId}
-              placeholder="Pick a contact on hold"
-            />
-            <ArrowRight size={16} className="text-[#cbd5e1] shrink-0" />
-            <SwapSlot
-              tone="in"
-              email={pickedEmail}
-              brand={pickedBrandId ? brandOptions.find((b) => b._id === pickedBrandId) : null}
-              fallbackId={pickedBrandId || undefined}
-              placeholder="Pick a replacement"
-            />
+    <div className="border-t border-[#eeeaf8] bg-[#fbfaff] px-4 py-4 sm:px-6 lg:pl-[4.5rem]">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+        <section className="rounded-xl border border-[#eeeaf8] bg-white p-3.5">
+          <h4 className="flex items-center gap-2 text-[11px] font-bold text-[#2f2b54]"><Calendar size={13} className="text-[#5e51a8]" /> Contact schedule</h4>
+          <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-[10px]">
+            <div><div className="text-[#98a2b3]">Send days</div><div className="mt-0.5 font-semibold text-[#2f2b54]">{days.join(", ") || "Not configured"}</div></div>
+            <div><div className="text-[#98a2b3]">Sending window</div><div className="mt-0.5 font-semibold text-[#2f2b54]">{hourWindow}</div></div>
+            <div><div className="text-[#98a2b3]">Initial emails</div><div className="mt-0.5 font-semibold text-[#2f2b54]">Up to {c.schedule?.contactsPerWeek || 0} contacts / week</div></div>
+            <div><div className="text-[#98a2b3]">Loop cooldown</div><div className="mt-0.5 font-semibold text-[#2f2b54]">{c.schedule?.loopCooldownDays ?? 30} days</div></div>
           </div>
+          {state.paused ? (
+            <p className="mt-3 rounded-lg bg-amber-50 px-2.5 py-2 text-[10px] leading-relaxed text-amber-800">This contact is paused. Its next sends will be scheduled again when you resume it.</p>
+          ) : state.state === "replied" ? (
+            <p className="mt-3 rounded-lg bg-[#fdf2fa] px-2.5 py-2 text-[10px] leading-relaxed text-[#9d246c]">This contact replied. The anti-spam hold prevents new campaign emails until {fmtDate(state.blockedUntil)}.</p>
+          ) : assignmentsForThisContact.length ? (
+            <div className="mt-3 border-t border-[#f0f2f6] pt-2.5">
+              <div className="mb-1 text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Projected sends</div>
+              <ul className="space-y-1">
+                {assignmentsForThisContact.slice(0, 6).map((assignment, index) => (
+                  <li key={`${assignment.kind}-${assignment.step || index}-${index}`} className="flex items-center justify-between gap-3 text-[10px]">
+                    <span className="text-[#64748b]">{assignment.kind === "initial" ? "Initial email" : `Follow-up ${assignment.step || index}`}</span>
+                    <span className="font-semibold tabular-nums text-[#2f2b54]">{fmtDateTime(assignment.datetime.toISOString())}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1.5 text-[9px] text-[#98a2b3]">Estimated from the current schedule and available sending capacity.</p>
+            </div>
+          ) : state.nextFollowupAt ? (
+            <p className="mt-3 rounded-lg bg-[#f7f3ff] px-2.5 py-2 text-[10px] leading-relaxed text-[#5e51a8]">Next follow-up: {fmtDateTime(state.nextFollowupAt)}{state.nextFollowupKind === "opened-no-reply" ? " · open detected, no reply" : ""}.</p>
+          ) : state.blockedUntil ? (
+            <p className="mt-3 rounded-lg bg-[#f7f3ff] px-2.5 py-2 text-[10px] leading-relaxed text-[#5e51a8]">Next cycle can start after {fmtDate(state.blockedUntil)} if no reply is received.</p>
+          ) : null}
+        </section>
 
-          <div className="flex items-center justify-end gap-2 shrink-0">
-            {err && (
-              <span className="text-[11px] font-medium text-red-600 mr-1">{err}</span>
+        <section className="rounded-xl border border-[#eeeaf8] bg-white p-3.5">
+          <h4 className="flex items-center gap-2 text-[11px] font-bold text-[#2f2b54]"><Mail size={13} className="text-[#5e51a8]" /> Message sequence</h4>
+          <div className="mt-2.5 space-y-2">
+            {sequence.map((step, index) => {
+              const selected = template(step.id)
+              const label = step.ai ? "Generated with AI" : step.name || selected?.name || selected?.title || "Saved template"
+              const preview = step.ai ? c.aiGeneration?.prompt : summary(selected)
+              return (
+                <div key={`${step.title}-${index}`} className="rounded-lg bg-[#faf9ff] px-3 py-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-bold text-[#2f2b54]">{step.title}</div>
+                      <div className="mt-0.5 text-[9px] text-[#98a2b3]">{step.timing}</div>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-[#e9e3ff] bg-white px-2 py-0.5 text-[9px] font-semibold text-[#5e51a8]">{label}</span>
+                  </div>
+                  {preview && <p className="mt-1.5 line-clamp-2 text-[9px] leading-relaxed text-[#64748b]">{preview}</p>}
+                </div>
+              )
+            })}
+            {!c.followup?.enabled && !c.openedNoreply?.enabled && (
+              <p className="text-[10px] text-[#98a2b3]">Only the initial email is configured for this campaign.</p>
             )}
-            <button
-              onClick={onClose}
-              className="text-xs font-bold text-[#64748b] hover:text-[#2f2b54] px-3 py-1.5"
-            >
-              Cancel
-            </button>
-            <button
-              disabled={!selected || !pickedEmail || swapping}
-              onClick={doSwap}
-              className="h-9 text-xs font-bold text-white bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] rounded-full px-5 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition inline-flex items-center gap-1.5"
-            >
-              <ArrowRightLeft size={12} />
-              {swapping ? "Swapping…" : "Swap"}
-            </button>
           </div>
-        </div>
-      )}
-    >
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[280px,1fr] divide-y md:divide-y-0 md:divide-x divide-[#f0f2f6]">
-          {/* LEFT: contatos em hold. No mobile só aparece no passo 1. */}
-          <div className={`flex-col min-h-0 overflow-hidden ${
-            mobileStep === 1 ? "flex" : "hidden"
-          } md:flex`}>
-            <div className="px-4 py-2 bg-[#fdf2fa] border-b border-[#fbd0e8]">
-              <div className="text-[10px] font-bold text-[#bf2d99] uppercase tracking-wider">
-                Contacts on hold ({replied.length})
-              </div>
-              <div className="text-[10px] text-[#b07ba0] mt-0.5">
-                Replied · locked for 3 months
-              </div>
-            </div>
-            <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-2">
-              {replied.map((r, i) => {
-                const isActive = i === selectedRepliedIdx
-                return (
-                  <button
-                    key={`${r.brandId}|${r.email}`}
-                    type="button"
-                    onClick={() => { setSelectedRepliedIdx(i); setMobileStep(2) }}
-                    aria-pressed={isActive}
-                    className={`relative w-full text-left p-3 rounded-2xl border-2 transition ${
-                      isActive
-                        ? "border-[#bf2d99] bg-[#fdf2fa] shadow-sm"
-                        : "border-[#e6e8ec] bg-white hover:border-[#bf2d99]/40 hover:shadow-sm"
-                    }`}
-                  >
-                    {isActive && (
-                      <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#bf2d99] text-white flex items-center justify-center shadow-sm">
-                        <Check size={11} strokeWidth={3} />
-                      </span>
-                    )}
-                    <BrandLine brand={brandsById[r.brandId]} fallbackId={r.brandId} />
-                    <div className={`mt-2 text-sm font-semibold truncate ${
-                      isActive ? "text-[#bf2d99]" : "text-[#2f2b54]"
-                    }`}>
-                      {maskEmail(r.email)}
-                    </div>
-                    <div className="mt-1.5 text-[10px] text-[#98a2b3] flex items-center gap-1.5">
-                      <Clock size={10} />
-                      {fmtCooldown(r.cooldownEndsAt)}
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* RIGHT: candidatos. No mobile só aparece no passo 2. */}
-          <div className={`flex-col min-h-0 overflow-hidden bg-[#fafbfc] ${
-            mobileStep === 2 ? "flex" : "hidden"
-          } md:flex`}>
-            <div className="shrink-0 px-5 pt-4 pb-3 bg-white border-b border-[#f0f2f6]">
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <div className="min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setMobileStep(1)}
-                    className="md:hidden mb-1.5 text-[10px] font-bold text-[#64748b] hover:text-[#5e51a8] inline-flex items-center gap-1"
-                  >
-                    <ChevronLeft size={12} /> Back to contacts on hold
-                  </button>
-                  <div className="text-[10px] font-bold text-[#5e51a8] uppercase tracking-wider">
-                    Pick a replacement contact
-                  </div>
-                  {selected && (
-                    <div className="text-[11px] text-[#64748b] mt-0.5 truncate">
-                      Taking over from{" "}
-                      <span className="font-bold text-[#bf2d99]">{maskEmail(selected.email)}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1 min-w-0">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
-                  <input
-                    type="text"
-                    value={brandQuery}
-                    onChange={(e) => setBrandQuery(e.target.value)}
-                    placeholder="Search by brand…"
-                    className="w-full pl-9 pr-3 py-2 text-sm border border-[#e6e8ec] rounded-xl focus:outline-none focus:border-[#5e51a8] focus:ring-2 focus:ring-[#e9e3ff] bg-white transition"
-                  />
-                </div>
-                <button
-                  ref={filterBtnRef}
-                  type="button"
-                  onClick={() => setFilterOpen((o) => !o)}
-                  className={`shrink-0 h-9 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition ${
-                    filterTags.size > 0
-                      ? "border-[#5e51a8] bg-[#f0eaff] text-[#5e51a8]"
-                      : "border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40"
-                  }`}
-                >
-                  <Filter size={12} /> Filter
-                  {filterTags.size > 0 && (
-                    <span className="tabular-nums">({filterTags.size})</span>
-                  )}
-                </button>
-              </div>
-
-              {/* Tags ativas — removíveis sem reabrir o popover */}
-              {filterTags.size > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {[...filterTags].map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => setFilterTags((prev) => {
-                        const next = new Set(prev)
-                        next.delete(tag)
-                        return next
-                      })}
-                      className="text-[10px] font-bold rounded-full px-2 py-0.5 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff] inline-flex items-center gap-1 hover:bg-[#e6dcff]"
-                    >
-                      {tag} <span aria-hidden>×</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto p-3">
-              {loading ? (
-                <p className="text-xs text-[#98a2b3] text-center py-8">Loading brands…</p>
-              ) : brandOptions.length === 0 ? (
-                <p className="text-xs text-[#98a2b3] italic text-center py-8">No available contacts match your search.</p>
-              ) : (
-                <>
-                  {/* Mesma unidade do "Pick contacts": um card por endereço.
-                      Endereços já na campanha não entram — não dá pra trocar
-                      um contato por outro que já está lá. */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {brandOptions.flatMap((b) => {
-                      const emails: BrandEmail[] = Array.isArray(b.emailList)
-                        ? b.emailList
-                            .map((e) => (typeof e === "string" ? { email: e } : e))
-                            .filter((e) => typeof e?.email === "string" && e.email.trim())
-                        : []
-                      return emails
-                        .filter((e) => !emailsInQueue.has(`${b._id}|${e.email.toLowerCase()}`))
-                        .map((e) => (
-                          <SwapContactCard
-                            key={`${b._id}|${e.email}`}
-                            brand={b}
-                            email={e}
-                            picked={pickedBrandId === b._id && pickedEmail === e.email.toLowerCase()}
-                            onPick={() => {
-                              setPickedBrandId(b._id)
-                              setPickedEmail(e.email.toLowerCase())
-                            }}
-                          />
-                        ))
-                    })}
-                  </div>
-                  {hasMore && (
-                    <div ref={sentinelRef} className="py-4 text-center text-[11px] text-[#98a2b3]">
-                      {loadingMore ? "Loading more…" : "Scroll for more"}
-                    </div>
-                  )}
-                  {!hasMore && brandOptions.length > BRANDS_PER_PAGE && (
-                    <p className="py-3 text-center text-[10px] text-[#cbd5e1] italic">End of list</p>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-      {filterOpen && (
-        <FilterPopover
-          anchorRef={filterBtnRef}
-          availableTags={availableTags}
-          selectedTags={filterTags}
-          onChange={setFilterTags}
-          onClose={() => setFilterOpen(false)}
-        />
-      )}
-    </ModalShell>
+          <p className="mt-2 text-[9px] text-[#98a2b3]">If a reply arrives, the remaining follow-ups for this contact stop.</p>
+        </section>
+      </div>
+    </div>
   )
 }
 
@@ -1614,7 +1616,7 @@ function SwapRepliedModal({
 // Quando o scheduler de campanhas for ligado e começar a logar eventos reais,
 // esses dados virão direto do backend num formato mais rico.
 // ============================================================
-type LogKind = "created" | "launched" | "paused" | "resumed" | "completed" | "sent" | "reply" | "skipped" | "swapped"
+type LogKind = "created" | "launched" | "paused" | "resumed" | "completed" | "sent" | "reply" | "skipped" | "swapped" | "contact_paused" | "contact_resumed" | "contact_removed" | "contact_added" | "contacts_paused" | "contacts_resumed"
 
 type LogEntry = {
   kind: LogKind
@@ -1674,7 +1676,13 @@ function ActivityLogs({ campaign: c }: { campaign: CampaignDetail }) {
     sent:      { icon: <Mail size={12} />,        color: "text-[#5e51a8]", bg: "bg-[#f0eaff]" },
     reply:     { icon: <Inbox size={12} />,       color: "text-[#bf2d99]", bg: "bg-[#fff1f8]" },
     skipped:   { icon: <AlertCircle size={12} />, color: "text-[#98a2b3]", bg: "bg-[#f0f2f6]" },
-    swapped:   { icon: <ArrowRightLeft size={12} />, color: "text-[#bf2d99]", bg: "bg-[#fdf2fa]" },
+    swapped:   { icon: <Repeat size={12} />, color: "text-[#bf2d99]", bg: "bg-[#fdf2fa]" },
+    contact_paused:  { icon: <Pause size={12} />, color: "text-amber-700", bg: "bg-amber-50" },
+    contact_resumed: { icon: <Play size={12} />, color: "text-emerald-700", bg: "bg-emerald-50" },
+    contacts_paused:  { icon: <Pause size={12} />, color: "text-amber-700", bg: "bg-amber-50" },
+    contacts_resumed: { icon: <Play size={12} />, color: "text-emerald-700", bg: "bg-emerald-50" },
+    contact_removed: { icon: <Trash2 size={12} />, color: "text-red-600", bg: "bg-red-50" },
+    contact_added:   { icon: <Plus size={12} />, color: "text-[#5e51a8]", bg: "bg-[#f0eaff]" },
   }
 
   return (
@@ -1688,7 +1696,7 @@ function ActivityLogs({ campaign: c }: { campaign: CampaignDetail }) {
             last {entries.length} {entries.length === 1 ? "event" : "events"}
           </span>
           <Link
-            to="/campaigns/logs"
+    to={`/campaigns/logs?campaign=${c._id}`}
             className="text-[11px] font-bold text-[#5e51a8] hover:underline"
           >
             View all →
@@ -1730,143 +1738,239 @@ function ActivityLogs({ campaign: c }: { campaign: CampaignDetail }) {
 }
 
 
+type CampaignOverviewPoint = { key: string; label: string; sent: number; opened: number; replied: number }
+
+function CampaignOverview({
+  campaign, totalBrands, sentCount, openCount, openRate,
+  repliedCount, replyRate, monthlyEmails, pausedContacts,
+}: {
+  campaign: CampaignDetail
+  totalBrands: number
+  sentCount: number
+  openCount: number
+  openRate: number
+  repliedCount: number
+  replyRate: number
+  monthlyEmails: number
+  pausedContacts: number
+}) {
+  const activity = useMemo<CampaignOverviewPoint[]>(() => {
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    const points: CampaignOverviewPoint[] = []
+    const byDate = new Map<string, CampaignOverviewPoint>()
+    for (let offset = 13; offset >= 0; offset--) {
+      const day = new Date(today)
+      day.setDate(today.getDate() - offset)
+      const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`
+      const point = { key, label: day.toLocaleDateString(undefined, { month: "short", day: "numeric" }), sent: 0, opened: 0, replied: 0 }
+      points.push(point)
+      byDate.set(key, point)
+    }
+    for (const event of campaign.events || []) {
+      const date = new Date(event.at)
+      if (!Number.isFinite(date.getTime())) continue
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+      const point = byDate.get(key)
+      if (!point) continue
+      if (event.kind === "reply") point.replied++
+      else if (event.kind === "sent" && /open detected/i.test(event.text)) point.opened++
+      else if (event.kind === "sent") point.sent++
+    }
+    return points
+  }, [campaign.events])
+
+  const queueContacts = campaign.queue.reduce((sum, item) => sum + (item.emails?.length || 0), 0)
+  const followupSteps = campaign.followup?.enabled
+    ? campaign.followup.steps || campaign.followup.templateIds?.length || 0
+    : 0
+  const activityMax = Math.max(1, ...activity.flatMap((point) => [point.sent, point.opened, point.replied]))
+  const activeContacts = Math.max(0, queueContacts - pausedContacts)
+  const sequenceSummary = [
+    followupSteps ? `${followupSteps} follow-up${followupSteps === 1 ? "" : "s"}` : "No follow-ups",
+    campaign.openedNoreply?.enabled ? "open follow-up on" : "open follow-up off",
+    campaign.reEngagementRules?.length ? `${campaign.reEngagementRules.length} re-engagement rule${campaign.reEngagementRules.length === 1 ? "" : "s"}` : "no re-engagement",
+  ].join(" · ")
+
+  return (
+        <div className="bg-gradient-to-br from-white via-white to-[#faf7ff] p-3 sm:p-4">
+          <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <OverviewMetric icon={<Mail size={15} />} label="Emails sent" value={sentCount} detail="Total campaign sends" tone="lavender" />
+            <OverviewMetric icon={<Eye size={15} />} label="Tracked opens" value={openCount} detail={`${openRate}% of sends`} tone="lavender" />
+            <OverviewMetric icon={<Inbox size={15} />} label="Replies" value={repliedCount} detail={`${replyRate}% of sends`} tone="pink" />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.85fr)]">
+            <div className="min-w-0 rounded-2xl border border-[#e6e8ec] bg-white p-3 sm:p-4">
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold text-[#2f2b54]">Campaign activity</h4>
+                  <p className="mt-0.5 text-[10px] text-[#98a2b3]">A daily view of sends and engagement · last 14 days</p>
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[9px] font-medium text-[#64748b]">
+                  <span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-sm bg-[#6e5bc6]" />Sent</span>
+                  <span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-sm bg-[#ec86c7]" />Opened</span>
+                  <span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-sm bg-[#f4ad4e]" />Replies</span>
+                </div>
+              </div>
+              <div className="relative">
+                <div className="pointer-events-none absolute inset-x-0 top-0 flex h-28 flex-col justify-between">
+                  <div className="border-t border-dashed border-[#edf0f4]" />
+                  <div className="border-t border-dashed border-[#edf0f4]" />
+                  <div className="border-t border-[#e6e8ec]" />
+                </div>
+                <div className="relative grid h-28 grid-cols-[repeat(14,minmax(0,1fr))] items-end gap-1 px-1">
+                  {activity.map((point) => (
+                    <div key={point.key} className="flex h-full min-w-0 items-end justify-center gap-0.5" title={`${point.label}: ${point.sent} sent, ${point.opened} opened, ${point.replied} replies`}>
+                      {[{ value: point.sent, color: "bg-[#6e5bc6]" }, { value: point.opened, color: "bg-[#ec86c7]" }, { value: point.replied, color: "bg-[#f4ad4e]" }].map((bar, index) => (
+                        <span key={index} className={`w-1/4 min-w-[2px] rounded-t-sm transition-all ${bar.color}`} style={{ height: `${bar.value ? Math.max(5, (bar.value / activityMax) * 100) : 0}%` }} />
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-1 grid grid-cols-[repeat(14,minmax(0,1fr))] text-center text-[8px] text-[#98a2b3]">
+                {activity.map((point, index) => <span key={point.key}>{index % 2 === 0 ? point.label.split(" ")[1] : ""}</span>)}
+              </div>
+              {sentCount === 0 && <p className="mt-2 text-center text-[10px] text-[#98a2b3]">Activity will appear here after the first campaign send.</p>}
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-3">
+              <div className="rounded-2xl border border-[#e6e8ec] bg-white p-3 sm:p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-[#2f2b54]">Engagement snapshot</h4>
+                    <p className="mt-0.5 text-[10px] text-[#98a2b3]">How recipients are responding</p>
+                  </div>
+                  <span className="rounded-full bg-[#f0eaff] px-2 py-1 text-[9px] font-bold text-[#5e51a8]">{totalBrands} brands</span>
+                </div>
+                <div className="mt-4 space-y-3">
+                  <OverviewRate label="Open rate" value={openRate} count={openCount} total={sentCount} color="bg-[#bf91f3]" />
+                  <OverviewRate label="Reply rate" value={replyRate} count={repliedCount} total={sentCount} color="bg-[#e77abc]" />
+                </div>
+                <p className="mt-3 text-[9px] leading-relaxed text-[#98a2b3]">Rates use sends as the base. Open tracking may be affected by email privacy settings.</p>
+              </div>
+
+              <div className="rounded-2xl border border-[#e6e8ec] bg-white p-3 sm:p-4">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-[#2f2b54]">Campaign pacing</h4>
+                    <p className="mt-0.5 text-[10px] text-[#98a2b3]">Current workload and sequence</p>
+                  </div>
+                  <Calendar size={14} className="text-[#5e51a8]" />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <OverviewDetail label="Active contacts" value={String(activeContacts)} />
+                  <OverviewDetail label="Paused contacts" value={String(pausedContacts)} />
+                  <OverviewDetail label="Projected this month" value={`${monthlyEmails} emails`} />
+                  <OverviewDetail label="Initial pace" value={`${campaign.schedule.contactsPerWeek} / week`} />
+                </div>
+                <p className="mt-2 truncate text-[9px] text-[#98a2b3]" title={sequenceSummary}>{sequenceSummary}</p>
+              </div>
+            </div>
+          </div>
+          <p className="mt-2 text-[9px] text-[#a4adba]">Charts reflect recorded campaign events from the last 14 days.</p>
+        </div>
+  )
+}
+
+function OverviewMetric({ icon, label, value, detail, tone }: {
+  icon: React.ReactNode
+  label: string
+  value: string | number
+  detail: string
+  tone: "lavender" | "pink"
+}) {
+  const tint = tone === "pink" ? "text-[#bf2d99] bg-[#fff1f8]" : "text-[#5e51a8] bg-[#f0eaff]"
+  return (
+    <div className="relative flex min-w-0 items-center gap-3 overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white px-3.5 py-3 shadow-[0_2px_8px_rgba(47,43,84,0.03)]">
+      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tint}`}>{icon}</span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[10px] font-semibold text-[#98a2b3]">{label}</div>
+        <div className="mt-0.5 text-xl font-bold leading-none tabular-nums text-[#2f2b54]">{value}</div>
+        <div className={`mt-1 text-[9px] font-semibold ${tone === "pink" ? "text-[#bf2d99]" : "text-[#5e51a8]"}`}>{detail}</div>
+      </div>
+    </div>
+  )
+}
+
+function OverviewRate({ label, value, count, total, color }: {
+  label: string
+  value: number
+  count: number
+  total: number
+  color: string
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold text-[#64748b]">{label}</span>
+        <span className="text-[10px] font-bold tabular-nums text-[#2f2b54]">{value}% <span className="font-medium text-[#98a2b3]">· {count}/{total}</span></span>
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-[#f0f2f6]">
+        <div className={`h-full rounded-full ${color} transition-all`} style={{ width: `${Math.min(100, value)}%` }} />
+      </div>
+    </div>
+  )
+}
+
+function OverviewDetail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-lg border border-[#e6e8ec] bg-white px-2.5 py-2">
+      <div className="truncate text-[9px] text-[#98a2b3]">{label}</div>
+      <div className="truncate text-[10px] font-semibold capitalize text-[#2f2b54]" title={value}>{value}</div>
+    </div>
+  )
+}
+
 function StatTile({
-  icon, label, value, hint, accent,
+  icon, label, value, hint, accent, layout = "card",
 }: {
   icon: React.ReactNode
   label: string
   value: string
   hint?: string
   accent: "lavender" | "pink"
+  layout?: "card" | "row" | "mini"
 }) {
   const valueColor = accent === "pink" ? "text-[#bf2d99]" : "text-[#5e51a8]"
-  return (
-    <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4">
-      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
-        {icon} {label}
-      </div>
-      <div className={`text-2xl font-bold tabular-nums mt-1 ${valueColor}`}>{value}</div>
-      {hint && <div className="text-[10px] text-[#98a2b3] mt-0.5">{hint}</div>}
-    </div>
-  )
-}
-
-
-// ============================================================
-// BrandLine — cabeçalho de brand dos cards do modal (avatar + nome). Um só
-// componente pros três lugares (contatos em hold, candidatos e o rodapé da
-// troca), senão um deles acaba com ícone genérico e os outros com avatar.
-// ============================================================
-function BrandLine({ brand: b, fallbackId, size = 24 }: {
-  brand?: Brand | null
-  fallbackId?: string
-  size?: number
-}) {
-  const name = b?.name || (fallbackId ? `Brand ${fallbackId.slice(-6)}` : "Brand")
-  const imgUrl = b?.imageUrl ? toPublicUrl(b.imageUrl) : null
-  return (
-    <div className="flex items-center gap-2 min-w-0 pr-6">
-      <span
-        className={`rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-          imgUrl ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(name)}`
-        }`}
-        style={{ width: size, height: size }}
-      >
-        {imgUrl ? (
-          <img src={imgUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
-        ) : (
-          <span className="text-white text-[9px] font-bold">{initialOf(name)}</span>
-        )}
-      </span>
-      <span className="text-[11px] text-[#98a2b3] truncate">{name}</span>
-    </div>
-  )
-}
-
-// ============================================================
-// SwapSlot — um lado da troca no rodapé. Vazio, mostra o que falta escolher;
-// preenchido, mostra contato + brand. As duas molduras lado a lado com a seta
-// no meio comunicam a operação sem precisar de frase explicativa.
-// ============================================================
-function SwapSlot({ tone, email, brand, fallbackId, placeholder }: {
-  tone: "out" | "in"
-  email: string | null
-  brand?: Brand | null
-  fallbackId?: string
-  placeholder: string
-}) {
-  const filled = !!email
-  // Mesma moldura dos cards das colunas (rounded-2xl + border-2), pra que o
-  // rodapé leia como "esses dois cards estão trocando de lugar".
-  const cls = !filled
-    ? "border-dashed border-[#e6e8ec] bg-white"
-    : tone === "out"
-      ? "border-[#fbd0e8] bg-[#fdf2fa]"
-      : "border-[#e9e3ff] bg-[#f7f3ff]"
-
-  if (!filled) {
+  if (layout === "row") {
     return (
-      <div className={`flex-1 min-w-0 rounded-2xl border-2 px-3 py-2.5 ${cls}`}>
-        <div className="text-[11px] italic text-[#98a2b3] truncate">{placeholder}</div>
+      <div className={`grid min-h-11 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-2.5 ${hint ? "gap-y-1" : ""}`}>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className={`shrink-0 ${valueColor}`}>{icon}</span>
+          <span className="min-w-0 text-[10px] font-semibold leading-tight text-[#64748b]">{label}</span>
+        </div>
+        <div className={`max-w-[100px] text-right text-sm font-bold leading-tight tabular-nums ${valueColor}`}>{value}</div>
+        {hint && <div className="col-span-2 text-[9px] leading-snug text-[#98a2b3]">{hint}</div>}
       </div>
     )
   }
-
-  return (
-    <div className={`flex-1 min-w-0 rounded-2xl border-2 px-3 py-2 ${cls}`}>
-      <BrandLine brand={brand} fallbackId={fallbackId} size={18} />
-      <div className={`mt-1 text-[12px] font-bold truncate ${
-        tone === "out" ? "text-[#bf2d99]" : "text-[#5e51a8]"
-      }`}>
-        {email}
+  if (layout === "mini") {
+    return (
+      <div className="flex min-h-[82px] min-w-0 flex-col justify-between rounded-lg border border-[#f0f2f6] bg-[#fcfbff] px-2 py-2">
+        <div className="flex min-w-0 items-start gap-1 text-[8px] font-bold uppercase leading-tight tracking-wide text-[#98a2b3]">
+          <span className={`mt-px shrink-0 ${valueColor}`}>{icon}</span>
+          <span className="line-clamp-2">{label}</span>
+        </div>
+        <div className="min-w-0">
+          <div className={`text-lg font-bold tabular-nums leading-none ${valueColor}`}>{value}</div>
+          {hint && <div className="mt-1 line-clamp-2 text-[7px] leading-tight text-[#98a2b3]">{hint}</div>}
+        </div>
       </div>
+    )
+  }
+  return (
+    <div className="min-w-0 rounded-xl border border-[#e6e8ec] bg-white px-3 py-2.5">
+      <div className="flex min-w-0 items-center gap-1.5 text-[9px] uppercase tracking-wide font-bold text-[#98a2b3]">
+        {icon} {label}
+      </div>
+      <div className={`text-xl font-bold tabular-nums mt-0.5 ${valueColor}`}>{value}</div>
+      {hint && <div className="text-[9px] leading-snug text-[#98a2b3] mt-0.5">{hint}</div>}
     </div>
   )
 }
 
-// ============================================================
-// SwapContactCard — o candidato a substituto, na mesma anatomia do card de
-// "Pick contacts": e-mail como identidade, brand como contexto. Radio em vez
-// de checkbox porque só um endereço assume a vaga.
-// ============================================================
-function SwapContactCard({ brand: b, email, picked, onPick }: {
-  brand: Brand
-  email: { email: string; pro?: boolean }
-  picked: boolean
-  onPick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onPick}
-      aria-pressed={picked}
-      className={`relative w-full text-left p-3 rounded-2xl border-2 transition ${
-        picked
-          ? "border-[#5e51a8] bg-[#faf7ff] shadow-sm"
-          : "border-[#e6e8ec] bg-white hover:border-[#5e51a8]/40 hover:shadow-sm"
-      }`}
-    >
-      {picked && (
-        <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-[#5e51a8] text-white flex items-center justify-center shadow-sm">
-          <Check size={11} strokeWidth={3} />
-        </span>
-      )}
-
-      <BrandLine brand={b} />
-
-      <div className="mt-2 flex items-center gap-1.5 min-w-0">
-        <span className={`text-sm font-semibold truncate ${picked ? "text-[#5e51a8]" : "text-[#2f2b54]"}`}>
-          {email.email}
-        </span>
-        {email.pro && (
-          <span className="shrink-0 text-[8px] font-bold rounded px-1 py-0.5 uppercase tracking-wider bg-gradient-to-r from-amber-400 to-pink-500 text-white">
-            PRO
-          </span>
-        )}
-      </div>
-    </button>
-  )
-}
 
 // ============================================================
 // CAMPAIGNS LOCKED PAGE — marketing page mostrada quando o user

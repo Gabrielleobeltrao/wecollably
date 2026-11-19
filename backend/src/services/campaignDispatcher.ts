@@ -24,6 +24,7 @@ import {
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { generateCampaignEmail } from "./campaignAiEmail.js"
 import { getCooldownFor } from "./manualCooldown.js"
+import { isCampaignEmailSendingEnabled } from "./campaignEmailGate.js"
 import dayjs from "dayjs"
 
 const HARD_DAILY_CAP = 15
@@ -100,8 +101,10 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   const allContacts: ContactInput[] = []
   for (const q of queue) {
     const emails: string[] = Array.isArray(q.emails) ? q.emails : []
+    const pausedEmails = new Set((q.pausedEmails || []).map((email: string) => String(email).toLowerCase()))
     for (const em of emails) {
-      if (em) allContacts.push({ brandId: String(q.brandId), email: String(em).toLowerCase() })
+      const normalized = String(em || "").toLowerCase()
+      if (normalized && !pausedEmails.has(normalized)) allContacts.push({ brandId: String(q.brandId), email: normalized })
     }
   }
   if (allContacts.length === 0) return result
@@ -159,6 +162,10 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   // cycleLockSet pra cobrir conv recém-criada DURANTE este tick.
   const sentSet = new Set<string>(cycleLockSet)
   if (pendingContacts.length === 0) {
+    // A paused contact is intentionally waiting; do not mark the campaign
+    // completed while any selected contact is paused.
+    const hasPausedContacts = queue.some((item) => (item.pausedEmails || []).length > 0)
+    if (hasPausedContacts) return result
     // Tudo já foi enviado — campaign provavelmente já deveria estar completed.
     // Verifica e marca se onSentAll está ligado.
     if (campaign.stops?.onSentAll) {
@@ -455,6 +462,7 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
  * Rodado pelo cron via scheduler/campaign.ts.
  */
 export async function runCampaignDispatcher() {
+  if (!isCampaignEmailSendingEnabled()) return
   const now = new Date()
   const active = await Campaign.find({ status: "active" }).lean() as any[]
   if (active.length === 0) return

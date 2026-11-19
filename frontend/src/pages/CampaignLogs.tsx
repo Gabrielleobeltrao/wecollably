@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import {
   Megaphone, Clock, Play, Pause, CheckCircle2, Mail, Inbox, AlertCircle, Sparkles,
-  Search as SearchIcon, X, ArrowRightLeft,
+  Search as SearchIcon, X, Repeat,
 } from "lucide-react"
 import {
   listCampaigns, getCampaign,
@@ -18,10 +18,16 @@ const KIND_CONFIG: Record<CampaignEventKind, { icon: React.ReactNode; color: str
   sent:      { icon: <Mail size={14} />,        color: "text-[#5e51a8]",   bg: "bg-[#f0eaff]",   label: "Sent" },
   reply:     { icon: <Inbox size={14} />,       color: "text-[#bf2d99]",   bg: "bg-[#fff1f8]",   label: "Reply" },
   skipped:   { icon: <AlertCircle size={14} />, color: "text-[#98a2b3]",   bg: "bg-[#f0f2f6]",   label: "Skipped" },
-  swapped:   { icon: <ArrowRightLeft size={14} />, color: "text-[#bf2d99]", bg: "bg-[#fdf2fa]", label: "Swapped" },
+  swapped:   { icon: <Repeat size={14} />, color: "text-[#bf2d99]", bg: "bg-[#fdf2fa]", label: "Contact updated" },
+  contact_paused:  { icon: <Pause size={14} />, color: "text-amber-700", bg: "bg-amber-50", label: "Contact paused" },
+  contact_resumed: { icon: <Play size={14} />, color: "text-emerald-700", bg: "bg-emerald-50", label: "Contact resumed" },
+  contacts_paused:  { icon: <Pause size={14} />, color: "text-amber-700", bg: "bg-amber-50", label: "All contacts paused" },
+  contacts_resumed: { icon: <Play size={14} />, color: "text-emerald-700", bg: "bg-emerald-50", label: "All contacts resumed" },
+  contact_removed: { icon: <X size={14} />, color: "text-red-600", bg: "bg-red-50", label: "Contact removed" },
+  contact_added:   { icon: <Sparkles size={14} />, color: "text-[#5e51a8]", bg: "bg-[#f0eaff]", label: "Contact added" },
 }
 
-const KIND_LIST: CampaignEventKind[] = ["created", "launched", "paused", "resumed", "completed", "sent", "reply", "skipped", "swapped"]
+const KIND_LIST: CampaignEventKind[] = ["created", "launched", "paused", "resumed", "completed", "sent", "reply", "skipped", "swapped", "contact_paused", "contact_resumed", "contact_removed", "contact_added", "contacts_paused", "contacts_resumed"]
 
 // Mascara qualquer email-like substring numa string. Eventos do backend trazem
 // emails completos embutidos no text/detail (ex: "Sent to BrandX"
@@ -51,6 +57,8 @@ function dayKey(d: Date): string {
 
 export default function CampaignLogs() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const campaignId = searchParams.get("campaign")
   const [campaign, setCampaign] = useState<CampaignDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -69,9 +77,15 @@ export default function CampaignLogs() {
         const sorted = [...items].sort((a, b) =>
           (order[a.status] ?? 99) - (order[b.status] ?? 99),
         )
-        const top = sorted[0]
+        const top = campaignId
+          ? items.find((item) => item._id === campaignId)
+          : sorted[0]
         if (!top) {
-          if (alive) { setCampaign(null); setLoading(false) }
+          if (alive) {
+            setCampaign(null)
+            setErr(campaignId ? "Campaign not found." : null)
+            setLoading(false)
+          }
           return
         }
         try {
@@ -84,7 +98,7 @@ export default function CampaignLogs() {
       .catch((e) => alive && setErr(e?.message || "Failed to load"))
       .finally(() => alive && setLoading(false))
     return () => { alive = false }
-  }, [])
+  }, [campaignId])
 
   // Filtra + agrupa por dia
   const events: CampaignEvent[] = campaign?.events || []
@@ -155,7 +169,7 @@ export default function CampaignLogs() {
         </div>
         <div className="flex-1 min-w-0">
           <h1 className="text-lg font-bold text-[#2f2b54] flex items-center gap-2 truncate">
-            <Megaphone size={18} className="text-[#5e51a8]" /> Campaign log
+            <Megaphone size={18} className="text-[#5e51a8]" /> {campaign?.name ? `${campaign.name} log` : "Campaign log"}
           </h1>
           <p className="text-xs text-[#64748b] mt-1">
             Full history of events: launches, pauses, sends, replies, skips. Append-only.

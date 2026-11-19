@@ -3087,6 +3087,12 @@ const EVENT_DOT_CLS: Record<string, string> = {
   reply:     "bg-pink-500",
   skipped:   "bg-[#cbd5e1]",
   swapped:   "bg-blue-500",
+  contact_paused:  "bg-amber-500",
+  contact_resumed: "bg-emerald-500",
+  contacts_paused:  "bg-amber-500",
+  contacts_resumed: "bg-emerald-500",
+  contact_removed: "bg-red-500",
+  contact_added:   "bg-[#5e51a8]",
 }
 function CampaignEventDot({ kind }: { kind: string }) {
   return <span className={`w-2 h-2 rounded-full shrink-0 ${EVENT_DOT_CLS[kind] || "bg-[#cbd5e1]"}`} />
