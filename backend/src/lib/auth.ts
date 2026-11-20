@@ -1,8 +1,20 @@
 import { betterAuth } from "better-auth"
+import { createAuthMiddleware } from "better-auth/api"
 import { mongodbAdapter } from "@better-auth/mongo-adapter"
 import { MongoClient } from "mongodb"
 import { sendSystemEmail } from "../services/mailer/system.js"
 import { renderSystemTriggerHtml } from "../services/systemEmailTriggers.js"
+import { User } from "../models/user.js"
+import { AffiliateAttribution } from "../models/affiliateAttribution.js"
+import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
+import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
+import {
+  AFFILIATE_COOKIE_NAME,
+  AFFILIATE_COOKIE_PATH,
+  AFFILIATE_LEGACY_COOKIE_PATH,
+  hashAffiliateToken,
+  verifyAffiliateToken,
+} from "../services/affiliateAttribution.js"
 
 // Reusa o mesmo cluster Mongo da app. Pega o nome do DB direto do path da URI.
 // Native driver auto-conecta na primeira operação; passamos o `client` pra que
@@ -138,6 +150,91 @@ export const auth = betterAuth({
         },
       },
     },
+  },
+
+  // The signed HttpOnly referral cookie is read by the server; browser-provided
+  // referrer IDs are never trusted. The signup consumes and clears the token.
+  hooks: {
+    after: createAuthMiddleware(async (ctx) => {
+      if (ctx.path !== "/sign-up/email") return
+
+      const newSession = ctx.context.newSession
+      if (!newSession?.user?.email) return
+
+      try {
+        const signedToken = ctx.getCookie(AFFILIATE_COOKIE_NAME)
+        const tokenId = verifyAffiliateToken(signedToken)
+        if (!tokenId) return
+        const email = String(newSession.user.email).trim().toLowerCase()
+        const newUser = await User.findOne({ email }).select({ _id: 1 }).lean() as any
+        if (!newUser) return
+
+        const now = new Date()
+        const click = await AffiliateAttribution.findOne({
+          tokenHash: hashAffiliateToken(tokenId),
+          referredUserId: { $exists: false },
+          expiresAt: { $gt: now },
+        }).lean() as any
+        if (!click || String(click.referrerUserId) === String(newUser._id)) return
+
+        const referrer = await User.findById(click.referrerUserId).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
+        if (!isAffiliateAccessEnabled(referrer)) return
+        if (click.source === "code") {
+          const codeStillActive = await AffiliateSupportCode.exists({
+            ownerUserId: String(click.referrerUserId),
+            code: String(click.referralCode),
+            active: true,
+          })
+          if (!codeStillActive) return
+        }
+
+        await AffiliateAttribution.findOneAndUpdate(
+          {
+            _id: click._id,
+            tokenHash: hashAffiliateToken(tokenId),
+            referrerUserId: { $ne: String(newUser._id) },
+            referredUserId: { $exists: false },
+            expiresAt: { $gt: now },
+          },
+          {
+            $set: { referredUserId: String(newUser._id), claimedAt: now, source: click.source === "code" ? "code" : "link", status: "active" },
+            $unset: { expiresAt: 1 },
+            $push: {
+              history: {
+                action: click.source === "code" ? "code_assigned" : "linked",
+                toReferrerUserId: String(click.referrerUserId),
+                toReferralCode: String(click.referralCode),
+                performedByUserId: "system",
+                at: now,
+              },
+            },
+          },
+          { new: true },
+        )
+      } catch {
+        // Referral attribution must never break account creation.
+        console.error("[affiliate] signup attribution failed")
+      } finally {
+        try {
+          ctx.setCookie(AFFILIATE_COOKIE_NAME, "", {
+            httpOnly: true,
+            secure: isProd,
+            sameSite: "lax",
+            path: AFFILIATE_COOKIE_PATH,
+            maxAge: 0,
+          })
+          ctx.setCookie(AFFILIATE_COOKIE_NAME, "", {
+            httpOnly: true,
+            secure: isProd,
+            sameSite: "lax",
+            path: AFFILIATE_LEGACY_COOKIE_PATH,
+            maxAge: 0,
+          })
+        } catch {
+          // Cookie cleanup is best-effort and must not affect account creation.
+        }
+      }
+    }),
   },
 })
 

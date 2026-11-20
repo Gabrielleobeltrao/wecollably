@@ -1,4 +1,5 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { useEffect } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import HomeCreator from './pages/HomeCreator'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
@@ -26,10 +27,36 @@ import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import PrivacyPolicy from './pages/PrivacyPolicy'
 import TermsOfService from './pages/TermsOfService'
+import { captureAffiliateCode } from './lib/affiliateAttribution'
+
+function AffiliateReferralCapture() {
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    const referralCode = params.get('ref')
+    if (!referralCode) return
+
+    // Keep an untrusted code only long enough to complete signup; the server
+    // validates it and issues the signed HttpOnly attribution cookie.
+    void captureAffiliateCode(referralCode).catch(() => {})
+    params.delete('ref')
+    const query = params.toString()
+    navigate({
+      pathname: location.pathname,
+      search: query ? `?${query}` : '',
+      hash: location.hash,
+    }, { replace: true })
+  }, [location.hash, location.pathname, location.search, navigate])
+
+  return null
+}
 
 function App() {
   return (
     <BrowserRouter>
+      <AffiliateReferralCapture />
       <Routes>
 
         <Route 

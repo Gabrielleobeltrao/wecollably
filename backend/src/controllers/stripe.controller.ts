@@ -2,7 +2,12 @@ import { Request, Response } from "express"
 import Stripe from "stripe"
 import { stripe } from "../lib/stripe.js"
 import { invalidateStripeRevenueCache } from "../services/stripeRevenue.js"
+import { invalidateStripeLifetimeRevenueCache } from "../services/stripeLifetimeRevenue.js"
 import { User, isPlanUpgrade } from "../models/user.js"
+import { AffiliateAttribution } from "../models/affiliateAttribution.js"
+import { AffiliatePayment } from "../models/affiliatePayment.js"
+import { AFFILIATE_COMMISSION_RATE_BPS, calculateAffiliateCommissionCents } from "../services/affiliateCommission.js"
+import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 
 function successUrl() {
   return `${process.env.FRONT_BASE_URL}/HomeCreator?fromCheckout=1`
@@ -25,6 +30,89 @@ function getCurrentPeriodEnd(sub: SubscriptionCompat): Date | null {
 function getCurrentPeriodStart(sub: SubscriptionCompat): Date | null {
   const ts = sub.current_period_start ?? sub.current_period?.start ?? null
   return ts ? new Date(ts * 1000) : null
+}
+
+function invoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
+  const raw = (invoice as any).subscription ?? (invoice as any).parent?.subscription_details?.subscription
+  if (typeof raw === "string") return raw
+  if (raw && typeof raw.id === "string") return raw.id
+  return null
+}
+
+async function recordAffiliateInvoicePayment(invoice: Stripe.Invoice) {
+  const subscriptionId = invoiceSubscriptionId(invoice)
+  if (!subscriptionId || (invoice as any).paid !== true || invoice.amount_paid <= 0) return
+
+  let user = await User.findOne({ "stripe.subscriptionId": subscriptionId })
+    .select({ _id: 1 }).lean() as any
+
+  // Handle webhook ordering without overwriting the user's current subscription
+  // state: resolve the owner from subscription metadata/customer if needed.
+  if (!user) {
+    const subscription = await stripe.subscriptions.retrieve(subscriptionId)
+    user = await findUserForSubscription(subscription)
+  }
+  if (!user) {
+    console.warn("[affiliate] paid invoice has no matching user:", invoice.id)
+    return
+  }
+
+  const paidAtSeconds = (invoice as any).status_transitions?.paid_at
+  const paidAt = paidAtSeconds ? new Date(paidAtSeconds * 1000) : new Date(invoice.created * 1000)
+  const attribution = await AffiliateAttribution.findOne({ referredUserId: String(user._id) })
+    .select({ _id: 1, referrerUserId: 1, referralCode: 1, status: 1, claimedAt: 1, history: 1 }).lean() as any
+  if (!attribution) return
+
+  // Resolve attribution as it existed at Stripe's paid timestamp. This keeps
+  // a later code change from taking credit for an invoice paid beforehand.
+  const timeline = Array.isArray(attribution.history)
+    ? [...attribution.history].filter((event: any) => new Date(event.at).getTime() <= paidAt.getTime())
+      .sort((a: any, b: any) => new Date(a.at).getTime() - new Date(b.at).getTime())
+    : []
+  let paymentAttribution: { referrerUserId: string; referralCode: string } | null = null
+  for (const event of timeline) {
+    if (event.action === "cancelled") {
+      paymentAttribution = null
+    } else if (event.toReferrerUserId && event.toReferralCode) {
+      paymentAttribution = {
+        referrerUserId: String(event.toReferrerUserId),
+        referralCode: String(event.toReferralCode),
+      }
+    }
+  }
+  // Compatibility for records created before attribution history was recorded.
+  if (!timeline.length && attribution.status === "active" && attribution.claimedAt && new Date(attribution.claimedAt) <= paidAt) {
+    paymentAttribution = { referrerUserId: String(attribution.referrerUserId), referralCode: String(attribution.referralCode) }
+  }
+  if (!paymentAttribution) return
+
+  const approvedReferrer = await User.findById(paymentAttribution.referrerUserId)
+    .select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
+  if (!isAffiliateAccessEnabled(approvedReferrer)) return
+
+  const customerId = typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id || null
+
+  try {
+    await AffiliatePayment.create({
+      referrerUserId: paymentAttribution.referrerUserId,
+      referredUserId: String(user._id),
+      attributionId: attribution._id,
+      referralCode: paymentAttribution.referralCode,
+      stripeInvoiceId: invoice.id,
+      stripeSubscriptionId: subscriptionId,
+      stripeCustomerId: customerId,
+      amountPaidCents: invoice.amount_paid,
+      currency: invoice.currency,
+      paidAt,
+      billingReason: invoice.billing_reason || null,
+      commissionRateBps: AFFILIATE_COMMISSION_RATE_BPS,
+      commissionAmountCents: calculateAffiliateCommissionCents(invoice.amount_paid),
+    })
+  } catch (error: any) {
+    // Stripe retries webhook delivery; the unique invoice id makes it safe.
+    if (error?.code === 11000) return
+    throw error
+  }
 }
 
 async function findUserForSubscription(sub: SubscriptionCompat) {
@@ -345,7 +433,12 @@ export async function stripeWebhook(req: Request, res: Response) {
         break
       }
 
-      case "invoice.paid":
+      case "invoice.paid": {
+        await recordAffiliateInvoicePayment(event.data.object as Stripe.Invoice)
+        invalidateStripeLifetimeRevenueCache()
+        break
+      }
+
       default:
         break
     }

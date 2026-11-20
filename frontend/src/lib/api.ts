@@ -755,6 +755,21 @@ export type AdminOverview = {
     newProInRange: number // legado
     newProRevenue: number // legado
     endingSoon: number
+    lifetimeCollectedByCurrency: Array<{ currency: string; amountCents: number; paidInvoices: number }> | null
+    lifetimeCollectedFetchedAt: string | null
+  }
+  affiliateFinance: {
+    commissionRateBps: number
+    payoutTrackingConfigured: boolean
+    byCurrency: Array<{
+      currency: string
+      referredRevenueCents: number
+      earnedCommissionCents: number
+      availableToWithdrawCents: number
+      paidOutCents: number
+      paidInvoiceCount: number
+      creatorCount: number
+    }>
   }
 }
 
@@ -892,6 +907,45 @@ export type AdminUserDetail = {
     }
     updatedAt: string
   }
+  affiliate: {
+    enabled: boolean
+    referralCode: string | null
+    referralLink: string | null
+    supportCodes: Array<{ id: string; code: string; label: string; active: boolean; createdAt: string }>
+    pendingVisits: number
+    totalReferrals: number
+    activeReferrals: number
+    cancelledReferrals: number
+    confirmedPayments: number
+    pendingCommissionPayments: number
+    paymentVolumeByCurrency: Array<{ currency: string; amountCents: number }>
+    commissionByCurrency: Array<{ currency: string; amountCents: number }>
+    referredBy: null | {
+      userId: string
+      name: string
+      email: string
+      referralCode: string | null
+      codeUsed: string
+      status: "active" | "cancelled"
+      source: "link" | "code" | "admin"
+      claimedAt: string | null
+      cancelledAt: string | null
+      history: AffiliateReferralHistory[]
+    }
+    referrals: Array<{
+      id: string
+      userId: string
+      name: string
+      email: string
+      referralCode: string | null
+      codeUsed: string
+      status: "active" | "cancelled"
+      source: "link" | "code" | "admin"
+      claimedAt: string | null
+      cancelledAt: string | null
+      history: AffiliateReferralHistory[]
+    }>
+  }
   stats: { conversations: number; outbound: number; inbound: number; templates: number }
   // Email validity stats — agregado dos Messages outbound do user.
   emailStats?: {
@@ -995,10 +1049,60 @@ export type AdminUserDetail = {
   }>
 }
 
+export type AffiliateReferralHistory = {
+  action: "linked" | "code_assigned" | "admin_assigned" | "reassigned" | "restored" | "cancelled"
+  fromReferrerUserId: string | null
+  fromReferralCode: string | null
+  toReferrerUserId: string | null
+  toReferralCode: string | null
+  performedByUserId: string
+  at: string
+}
+
 export async function getAdminUser(id: string): Promise<AdminUserDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load user")
   return await res.json() as AdminUserDetail
+}
+
+export async function adminUpdateAffiliateReferral(
+  referredUserId: string,
+  body: { action: "assign"; referrerUserId: string } | { action: "cancel" },
+): Promise<{ ok: true; changed: boolean }> {
+  const res = await apiFetch(`${BASE_URL}/admin/affiliate/referrals/${encodeURIComponent(referredUserId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update affiliate referral")
+  return data as { ok: true; changed: boolean }
+}
+
+export async function adminUpdateAffiliateAccess(userId: string, enabled: boolean): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/affiliate`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update affiliate access")
+}
+
+export async function adminCreateAffiliateSupportCode(userId: string, body: { code?: string; label?: string } = {}) {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/affiliate/codes`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to create supporter code")
+  return data as { code: { id: string; code: string; label: string; active: boolean; createdAt: string } }
+}
+
+export async function adminUpdateAffiliateSupportCode(userId: string, codeId: string, body: { active?: boolean; label?: string }) {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/affiliate/codes/${encodeURIComponent(codeId)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update supporter code")
+  return data as { code: { id: string; code: string; label: string; active: boolean; createdAt: string } }
 }
 
 export type AdminConversationView = {
@@ -1796,6 +1900,127 @@ export async function fetchManualCooldown(emails: string[]): Promise<ManualCoold
 }
 
 // ===== Billing (Stripe) =====
+
+export async function getAffiliateLink(): Promise<{ link: string }> {
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 15_000)
+  try {
+    const res = await apiFetch(`${API_ORIGIN}/affiliate/link`, { method: "GET", signal: controller.signal })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data?.error || "Failed to load affiliate link")
+    return data as { link: string }
+  } catch (error: any) {
+    if (controller.signal.aborted) throw new Error("Loading the affiliate link timed out. Please retry.")
+    throw error
+  } finally {
+    window.clearTimeout(timeout)
+  }
+}
+
+export type AffiliateCodesResponse = {
+  enabled: boolean
+  codes: Array<{ code: string; label: string; createdAt: string }>
+}
+
+export async function getAffiliateCodes(): Promise<AffiliateCodesResponse> {
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/codes`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load supporter codes")
+  return data as AffiliateCodesResponse
+}
+
+export type AffiliateTierStats = {
+  activePaidAffiliates: number
+  expiringInSevenDays: number
+  cycleDays: number
+}
+
+export async function getAffiliateTierStats(): Promise<AffiliateTierStats> {
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/tiers`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load affiliate milestones")
+  return data as AffiliateTierStats
+}
+
+export type AffiliateSupportState = {
+  canChange: boolean
+  pendingSince: string | null
+  lastPaymentAt: string | null
+  current: null | { referrerUserId: string; name: string; code: string; source: "link" | "code" | "admin"; status: "active" | "cancelled" }
+}
+
+export async function getAffiliateSupport(): Promise<AffiliateSupportState> {
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/support`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load supporter settings")
+  return data as AffiliateSupportState
+}
+
+export async function applyAffiliateSupportCode(code: string): Promise<{ ok: true; changed: boolean }> {
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/support`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }), globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    if (res.status === 404) throw new Error("That supporter code was not found or is no longer active.")
+    throw new Error(data?.error || "Could not apply supporter code")
+  }
+  return data as { ok: true; changed: boolean }
+}
+
+export async function trackAffiliateSupportCodeBeforeSignup(code: string): Promise<void> {
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/track-code`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }), globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    if (res.status === 404) throw new Error("That supporter code was not found or is no longer active.")
+    throw new Error(data?.error || "Could not apply supporter code")
+  }
+}
+
+export type AffiliatePaymentEntry = {
+  id: string
+  referredUserId: string
+  referredName: string
+  referredEmail: string
+  stripeInvoiceId: string
+  referralCode?: string | null
+  amountPaidCents: number
+  currency: string
+  paidAt: string
+  billingReason: string | null
+  commissionRateBps: number | null
+  commissionAmountCents: number | null
+}
+
+export type AffiliatePaymentsResponse = {
+  data: AffiliatePaymentEntry[]
+  commissionRateBps: number
+  commissionTotalsByCurrency: Array<{ currency: string; amountCents: number }>
+  page: number
+  limit: number
+  total: number
+  totalPages: number
+}
+
+export async function getAffiliatePayments(page = 1, limit = 10): Promise<AffiliatePaymentsResponse> {
+  const qs = new URLSearchParams({ page: String(page), limit: String(limit) })
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/payments?${qs.toString()}`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load payment history")
+  return data as AffiliatePaymentsResponse
+}
+
+export async function trackAffiliateClick(code: string): Promise<void> {
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/track`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+    globalLoading: false,
+  })
+  if (!res.ok) throw new Error("Failed to register affiliate visit")
+}
 
 /** Inicia checkout do Stripe pra qualquer tier pago. Redireciona pra Stripe. */
 export async function createCheckoutSession(plan: "pro" | "plus" | "max") {

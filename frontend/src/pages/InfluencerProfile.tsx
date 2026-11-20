@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom"
 import {
   User as UserIcon, CreditCard, RefreshCw, Crown,
   Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, AlertCircle, XCircle, LogOut,
-  Sparkles, Instagram, Youtube, Music2,
+  Sparkles, Instagram, Youtube, Music2, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag,
 } from "lucide-react"
 import {
   saveProfile,
@@ -12,12 +12,22 @@ import {
   createProCheckoutSession,
   cancelAtPeriodEnd,
   checkUsernameAvailable,
+  getAffiliateLink,
+  getAffiliateCodes,
+  getAffiliateTierStats,
+  getAffiliateSupport,
+  applyAffiliateSupportCode,
+  getAffiliatePayments,
+  type AffiliatePaymentEntry,
+  type AffiliateTierStats,
+  type AffiliateSupportState,
 } from "../lib/api"
 import type { BillingInfo } from "../lib/api"
 import { hasFollowups, planLabel } from "../lib/api"
 import { authClient } from "../lib/authClient"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
+import ModalShell from "../components/ModalShell"
 
 const MAIL_DOMAIN = "wecollably.com"
 
@@ -53,7 +63,91 @@ type User = {
   followupTemplates?: { body: string }[]
 }
 
-type Tab = "personal" | "social" | "billing"
+type Tab = "personal" | "social" | "affiliate" | "billing"
+type AffiliateReferralStatus = "Active" | "Pending" | "Cancelled"
+type AffiliateReferral = {
+  name: string
+  email: string
+  joined: string
+  status: AffiliateReferralStatus
+  amount: string
+  plan: string
+  monthlyPriceCents: number
+  monthlyCommissionCents: number
+}
+
+const AFFILIATE_REFERRALS: AffiliateReferral[] = [
+  { name: "Alex Morgan", email: "alex.m•••@mail.com", joined: "Nov 16, 2026", status: "Active", plan: "Plus", monthlyPriceCents: 2999, monthlyCommissionCents: 300, amount: "$3.00/mo" },
+  { name: "Jamie Rivera", email: "jamie.r•••@mail.com", joined: "Nov 12, 2026", status: "Pending", plan: "Pro · trial", monthlyPriceCents: 999, monthlyCommissionCents: 0, amount: "No paid invoice" },
+  { name: "Taylor Brooks", email: "taylor.b•••@mail.com", joined: "Nov 08, 2026", status: "Active", plan: "Max", monthlyPriceCents: 5999, monthlyCommissionCents: 600, amount: "$6.00/mo" },
+  { name: "Morgan Ellis", email: "morgan.e•••@mail.com", joined: "Nov 04, 2026", status: "Cancelled", plan: "Plus", monthlyPriceCents: 2999, monthlyCommissionCents: 300, amount: "$3.00 earned" },
+  { name: "Casey Jordan", email: "casey.j•••@mail.com", joined: "Oct 29, 2026", status: "Pending", plan: "Free", monthlyPriceCents: 0, monthlyCommissionCents: 0, amount: "No paid invoice" },
+  { name: "Riley Bennett", email: "riley.b•••@mail.com", joined: "Oct 24, 2026", status: "Active", plan: "Pro", monthlyPriceCents: 999, monthlyCommissionCents: 100, amount: "$1.00/mo" },
+  { name: "Avery Parker", email: "avery.p•••@mail.com", joined: "Oct 19, 2026", status: "Active", plan: "Plus", monthlyPriceCents: 2999, monthlyCommissionCents: 300, amount: "$3.00/mo" },
+  { name: "Jordan Hayes", email: "jordan.h•••@mail.com", joined: "Oct 14, 2026", status: "Cancelled", plan: "Max", monthlyPriceCents: 5999, monthlyCommissionCents: 600, amount: "$6.00 earned" },
+  { name: "Quinn Davis", email: "quinn.d•••@mail.com", joined: "Oct 09, 2026", status: "Pending", plan: "Pro · trial", monthlyPriceCents: 999, monthlyCommissionCents: 0, amount: "No paid invoice" },
+  { name: "Skyler Reed", email: "skyler.r•••@mail.com", joined: "Oct 03, 2026", status: "Active", plan: "Max", monthlyPriceCents: 5999, monthlyCommissionCents: 600, amount: "$6.00/mo" },
+  { name: "Reese Campbell", email: "reese.c•••@mail.com", joined: "Sep 27, 2026", status: "Active", plan: "Pro", monthlyPriceCents: 999, monthlyCommissionCents: 100, amount: "$1.00/mo" },
+  { name: "Drew Foster", email: "drew.f•••@mail.com", joined: "Sep 21, 2026", status: "Cancelled", plan: "Plus", monthlyPriceCents: 2999, monthlyCommissionCents: 300, amount: "$3.00 earned" },
+]
+
+const DEMO_AFFILIATE_PAYMENTS: AffiliatePaymentEntry[] = (() => {
+  const sampleInvoices = [
+    { referralIndex: 0, daysAgo: 2, reason: "subscription_cycle" },
+    { referralIndex: 2, daysAgo: 5, reason: "subscription_cycle" },
+    { referralIndex: 3, daysAgo: 7, reason: "subscription_create" },
+    { referralIndex: 5, daysAgo: 9, reason: "subscription_cycle" },
+    { referralIndex: 6, daysAgo: 11, reason: "subscription_cycle" },
+    { referralIndex: 7, daysAgo: 13, reason: "subscription_create" },
+    { referralIndex: 9, daysAgo: 18, reason: "subscription_cycle" },
+    { referralIndex: 10, daysAgo: 24, reason: "subscription_cycle" },
+    { referralIndex: 11, daysAgo: 28, reason: "subscription_create" },
+    { referralIndex: 2, daysAgo: 38, reason: "subscription_cycle" },
+    { referralIndex: 0, daysAgo: 42, reason: "subscription_cycle" },
+  ]
+  return sampleInvoices.map((invoice, index) => {
+    const referral = AFFILIATE_REFERRALS[invoice.referralIndex]
+    return {
+      id: `dev-preview-payment-${index + 1}`,
+      referredUserId: `dev-preview-referral-${invoice.referralIndex + 1}`,
+      referredName: referral.name,
+      referredEmail: referral.email,
+      stripeInvoiceId: `in_dev_preview_${String(index + 1).padStart(4, "0")}`,
+      referralCode: "DEMO10",
+      amountPaidCents: referral.monthlyPriceCents,
+      currency: "usd",
+      paidAt: new Date(Date.now() - invoice.daysAgo * 86_400_000).toISOString(),
+      billingReason: invoice.reason,
+      commissionRateBps: 1_000,
+      commissionAmountCents: Math.round(referral.monthlyPriceCents * 0.1),
+    }
+  })
+})()
+
+const DEMO_AFFILIATE_COMMISSION_TOTALS = [{
+  currency: "usd",
+  amountCents: DEMO_AFFILIATE_PAYMENTS.reduce((total, payment) => total + payment.commissionAmountCents!, 0),
+}]
+
+const AFFILIATE_TIERS = [
+  { name: "First Step", affiliates: 5, prize: "$25 creator credit", tone: "amber" },
+  { name: "Creator Wear", affiliates: 10, prize: "WeCollably T-shirt", tone: "orange" },
+  { name: "Collab Kit", affiliates: 25, prize: "Creator starter kit", tone: "pink" },
+  { name: "Cash Boost", affiliates: 50, prize: "$100 bonus", tone: "purple" },
+  { name: "Studio Upgrade", affiliates: 100, prize: "Premium gear kit", tone: "blue" },
+  { name: "Spotlight", affiliates: 250, prize: "Featured creator placement", tone: "indigo" },
+  { name: "All Star", affiliates: 500, prize: "$500 bonus + signature kit", tone: "gold" },
+] as const
+
+const AFFILIATE_TIER_TONES = {
+  amber: { badge: "bg-amber-100 text-amber-800", bar: "from-amber-400 to-yellow-300" },
+  orange: { badge: "bg-orange-100 text-orange-800", bar: "from-orange-400 to-amber-300" },
+  pink: { badge: "bg-pink-100 text-pink-800", bar: "from-pink-500 to-rose-300" },
+  purple: { badge: "bg-purple-100 text-purple-800", bar: "from-purple-500 to-violet-300" },
+  blue: { badge: "bg-sky-100 text-sky-800", bar: "from-sky-500 to-cyan-300" },
+  indigo: { badge: "bg-indigo-100 text-indigo-800", bar: "from-indigo-500 to-blue-300" },
+  gold: { badge: "bg-yellow-100 text-yellow-900", bar: "from-yellow-400 to-amber-300" },
+} as const
 
 // Auto-save: dispara `save(value)` 700ms (default) após qualquer mudança em `value`.
 // Estado idle → saving → saved (volta a idle em 1.5s) | error. Pula a 1ª render
@@ -106,11 +200,37 @@ function AutoSaveIndicator({ state }: { state: AutoSaveState }) {
 
 export default function InfluencerProfile() {
   const user: User = JSON.parse(localStorage.getItem("user") ?? "null") || {}
+  const isLocalAffiliateDemo = import.meta.env.DEV && /^demo@/i.test(user.email || "")
   const navigate = useNavigate()
 
   const [tab, setTab] = useState<Tab>("personal")
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
+  const [affiliateLinkCopied, setAffiliateLinkCopied] = useState(false)
+  const [affiliateLink, setAffiliateLink] = useState("")
+  const [affiliateLinkLoading, setAffiliateLinkLoading] = useState(false)
+  const [affiliateLinkError, setAffiliateLinkError] = useState<string | null>(null)
+  const affiliateLinkRequestRef = useRef(false)
+  const [affiliateAccessEnabled, setAffiliateAccessEnabled] = useState<boolean | null>(null)
+  const [affiliateCodes, setAffiliateCodes] = useState<Array<{ code: string; label: string; createdAt: string }>>([])
+  const [affiliateTierStats, setAffiliateTierStats] = useState<AffiliateTierStats | null>(null)
+  const [affiliateTierStatsError, setAffiliateTierStatsError] = useState<string | null>(null)
+  const [affiliateTierStatsLoading, setAffiliateTierStatsLoading] = useState(false)
+  const [affiliateSupport, setAffiliateSupport] = useState<AffiliateSupportState | null>(null)
+  const [affiliateSupportCodeInput, setAffiliateSupportCodeInput] = useState("")
+  const [affiliateSupportSaving, setAffiliateSupportSaving] = useState(false)
+  const [affiliateSupportError, setAffiliateSupportError] = useState<string | null>(null)
+  const [affiliateSupportChangeOpen, setAffiliateSupportChangeOpen] = useState(false)
+  const [affiliateListOpen, setAffiliateListOpen] = useState(false)
+  const [affiliateHelpOpen, setAffiliateHelpOpen] = useState(false)
+  const [affiliateStatusFilter, setAffiliateStatusFilter] = useState<"All" | AffiliateReferralStatus>("All")
+  const [affiliatePayments, setAffiliatePayments] = useState<AffiliatePaymentEntry[]>([])
+  const [affiliatePaymentsLoading, setAffiliatePaymentsLoading] = useState(false)
+  const [affiliatePaymentsError, setAffiliatePaymentsError] = useState<string | null>(null)
+  const [affiliatePaymentsPage, setAffiliatePaymentsPage] = useState(1)
+  const [affiliatePaymentsTotal, setAffiliatePaymentsTotal] = useState(0)
+  const [affiliatePaymentsTotalPages, setAffiliatePaymentsTotalPages] = useState(1)
+  const [affiliateCommissionTotals, setAffiliateCommissionTotals] = useState<Array<{ currency: string; amountCents: number }>>([])
 
   // ===== Social accounts (modo MANUAL) =====
   // Creator preenche os números — alimenta variáveis {{instagramFollowers}},
@@ -424,6 +544,8 @@ export default function InfluencerProfile() {
   const [billing, setBilling] = useState<BillingInfo | null>(null)
   const [billingLoading, setBillingLoading] = useState(false)
   const [billingErr, setBillingErr] = useState<string | null>(null)
+  const [supportSettingsLoading, setSupportSettingsLoading] = useState(false)
+  const [supportSettingsError, setSupportSettingsError] = useState<string | null>(null)
 
   async function loadBilling() {
     if (billingLoading) return
@@ -439,10 +561,163 @@ export default function InfluencerProfile() {
     }
   }
 
+  async function loadAffiliateSupport() {
+    setSupportSettingsLoading(true)
+    setSupportSettingsError(null)
+    try {
+      setAffiliateSupport(await getAffiliateSupport())
+    } catch (error: any) {
+      setSupportSettingsError(error?.message || "Could not load supporter settings.")
+    } finally {
+      setSupportSettingsLoading(false)
+    }
+  }
+
   useEffect(() => {
-    if (tab === "billing") loadBilling()
+    if (tab === "billing") {
+      loadBilling()
+    }
+    if (tab === "personal") {
+      loadAffiliateSupport()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab])
+
+  useEffect(() => {
+    if (tab !== "affiliate") return
+    let active = true
+    setAffiliateAccessEnabled(null)
+    getAffiliateCodes()
+      .then((result) => {
+        if (!active) return
+        setAffiliateAccessEnabled(result.enabled)
+        setAffiliateCodes(result.codes)
+      })
+      .catch((error: any) => {
+        if (!active) return
+        setAffiliateAccessEnabled(false)
+        setAffiliateLinkError(error?.message || "Could not check affiliate access.")
+      })
+    return () => { active = false }
+  }, [tab])
+
+  useEffect(() => {
+    if (tab !== "affiliate" || affiliateAccessEnabled !== true) return
+    let active = true
+    const refresh = () => {
+      setAffiliateTierStatsLoading(true)
+      setAffiliateTierStatsError(null)
+      getAffiliateTierStats()
+        .then((stats) => { if (active) setAffiliateTierStats(stats) })
+        .catch((error: any) => { if (active) setAffiliateTierStatsError(error?.message || "Could not load creator tier progress.") })
+        .finally(() => { if (active) setAffiliateTierStatsLoading(false) })
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 60_000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [tab, affiliateAccessEnabled])
+
+  useEffect(() => {
+    if (tab !== "affiliate" || affiliateAccessEnabled !== true || affiliateLink || affiliateLinkError || affiliateLinkRequestRef.current) return
+    affiliateLinkRequestRef.current = true
+    setAffiliateLinkLoading(true)
+    setAffiliateLinkError(null)
+    getAffiliateLink()
+      .then(({ link }) => {
+        if (!link) throw new Error("The server returned an empty affiliate link.")
+        setAffiliateLink(link)
+      })
+      .catch((error: any) => setAffiliateLinkError(error?.message || "Could not load your affiliate link."))
+      .finally(() => {
+        affiliateLinkRequestRef.current = false
+        setAffiliateLinkLoading(false)
+      })
+  }, [tab, affiliateAccessEnabled, affiliateLink, affiliateLinkError])
+
+  useEffect(() => {
+    if (tab !== "affiliate" || affiliateAccessEnabled !== true) return
+    let active = true
+    setAffiliatePaymentsLoading(true)
+    setAffiliatePaymentsError(null)
+    getAffiliatePayments(affiliatePaymentsPage, 10)
+      .then((response) => {
+        if (!active) return
+        setAffiliatePayments(response.data)
+        setAffiliatePaymentsTotal(response.total)
+        setAffiliatePaymentsTotalPages(response.totalPages)
+        setAffiliateCommissionTotals(response.commissionTotalsByCurrency || [])
+      })
+      .catch((error: any) => {
+        if (active) setAffiliatePaymentsError(error?.message || "Could not load confirmed payment history.")
+      })
+      .finally(() => { if (active) setAffiliatePaymentsLoading(false) })
+    return () => { active = false }
+  }, [tab, affiliateAccessEnabled, affiliatePaymentsPage])
+
+  const showLocalAffiliatePreview = isLocalAffiliateDemo
+    && affiliatePaymentsTotal === 0
+    && (affiliateTierStats?.activePaidAffiliates || 0) === 0
+  const visibleAffiliateReferrals = showLocalAffiliatePreview ? AFFILIATE_REFERRALS : []
+  const visibleAffiliatePayments = showLocalAffiliatePreview
+    ? DEMO_AFFILIATE_PAYMENTS.slice((affiliatePaymentsPage - 1) * 10, affiliatePaymentsPage * 10)
+    : affiliatePayments
+  const visibleAffiliatePaymentTotal = showLocalAffiliatePreview ? DEMO_AFFILIATE_PAYMENTS.length : affiliatePaymentsTotal
+  const visibleAffiliatePaymentsTotalPages = showLocalAffiliatePreview ? Math.max(1, Math.ceil(DEMO_AFFILIATE_PAYMENTS.length / 10)) : affiliatePaymentsTotalPages
+  const visibleAffiliateCommissionTotals = showLocalAffiliatePreview ? DEMO_AFFILIATE_COMMISSION_TOTALS : affiliateCommissionTotals
+  const visibleAffiliateTierStats = showLocalAffiliatePreview
+    ? { activePaidAffiliates: 6, expiringInSevenDays: 1, cycleDays: 30 }
+    : affiliateTierStats
+  const filteredAffiliateReferrals = affiliateStatusFilter === "All"
+    ? visibleAffiliateReferrals
+    : visibleAffiliateReferrals.filter((referral) => referral.status === affiliateStatusFilter)
+  const affiliateStatusCounts = {
+    All: visibleAffiliateReferrals.length,
+    Active: visibleAffiliateReferrals.filter((referral) => referral.status === "Active").length,
+    Pending: visibleAffiliateReferrals.filter((referral) => referral.status === "Pending").length,
+    Cancelled: visibleAffiliateReferrals.filter((referral) => referral.status === "Cancelled").length,
+  }
+
+  async function copyAffiliateLink() {
+    try {
+      await navigator.clipboard.writeText(affiliateLink)
+      setAffiliateLinkCopied(true)
+      setToast({ type: "success", message: "Affiliate link copied." })
+      window.setTimeout(() => setAffiliateLinkCopied(false), 1800)
+    } catch {
+      setToast({ type: "error", message: "Could not copy the link. Please copy it manually." })
+    }
+  }
+
+  async function reloadAffiliateTierProgress() {
+    setAffiliateTierStatsLoading(true)
+    setAffiliateTierStatsError(null)
+    try {
+      setAffiliateTierStats(await getAffiliateTierStats())
+    } catch (error: any) {
+      setAffiliateTierStatsError(error?.message || "Could not load creator tier progress.")
+    } finally {
+      setAffiliateTierStatsLoading(false)
+    }
+  }
+
+  async function submitAffiliateSupportCode(event: React.FormEvent) {
+    event.preventDefault()
+    const code = affiliateSupportCodeInput.trim()
+    if (!code || affiliateSupportSaving) return
+    setAffiliateSupportSaving(true)
+    setAffiliateSupportError(null)
+    try {
+      await applyAffiliateSupportCode(code)
+      setAffiliateSupportCodeInput("")
+      await loadAffiliateSupport()
+      setAffiliateSupportChangeOpen(false)
+      setToast({ type: "success", message: "You’re now supporting that creator." })
+    } catch (error: any) {
+      setAffiliateSupportError(error?.message || "Could not apply supporter code.")
+    } finally {
+      setAffiliateSupportSaving(false)
+    }
+  }
 
   // ===== Render =====
   const fullName = [form.firstName, form.lastName].filter(Boolean).join(" ").trim() || user?.email || "Profile"
@@ -452,9 +727,24 @@ export default function InfluencerProfile() {
   // Pra display de badge usamos o plano específico via planLabel.
   const isPro = hasFollowups(user?.plan)
   const isFree = (user?.plan || "free") === "free"
+  const activeAffiliateCount = visibleAffiliateTierStats?.activePaidAffiliates || 0
+  const pendingAffiliateCount = visibleAffiliateReferrals.filter((referral) => referral.status === "Pending").length
+  const commissionTotalLabels = visibleAffiliateCommissionTotals.map((item) => formatAffiliateCurrency(item.amountCents, item.currency))
+  const earnedTotalLabel = commissionTotalLabels.length ? commissionTotalLabels.join(" · ") : formatAffiliateCurrency(0, "usd")
+  const paidOutTotalLabel = commissionTotalLabels.length
+    ? visibleAffiliateCommissionTotals.map((item) => formatAffiliateCurrency(0, item.currency)).join(" · ")
+    : formatAffiliateCurrency(0, "usd")
+  const nextAffiliateTierIndex = AFFILIATE_TIERS.findIndex((tier) => activeAffiliateCount < tier.affiliates)
+  const allAffiliateTiersReached = nextAffiliateTierIndex < 0
+  const nextAffiliateTier = AFFILIATE_TIERS[allAffiliateTiersReached ? AFFILIATE_TIERS.length - 1 : nextAffiliateTierIndex]
+  const previousAffiliateTierCount = nextAffiliateTierIndex > 0 ? AFFILIATE_TIERS[nextAffiliateTierIndex - 1].affiliates : 0
+  const progressWithinAffiliateTier = allAffiliateTiersReached
+    ? 1
+    : Math.max(0, (activeAffiliateCount - previousAffiliateTierCount) / (nextAffiliateTier.affiliates - previousAffiliateTierCount))
+  const nextAffiliateTierProgress = Math.min(100, Math.round(((allAffiliateTiersReached ? AFFILIATE_TIERS.length : nextAffiliateTierIndex + progressWithinAffiliateTier) / AFFILIATE_TIERS.length) * 100))
 
   return (
-    <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
+    <main className="flex w-full min-w-0 max-w-full flex-col px-4 pb-10 lg:px-10">
       {/* ===== Header card ===== */}
       <section className="mt-10 rounded-3xl bg-white border-2 border-[#6f6aa1] p-4 lg:p-7 shadow-sm">
         <div className="flex items-start gap-3 lg:gap-5">
@@ -502,6 +792,7 @@ export default function InfluencerProfile() {
       <nav className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-1 flex items-center overflow-x-auto">
         <TabButton active={tab === "personal"}  onClick={() => setTab("personal")}  icon={<UserIcon size={14} />}>Personal info</TabButton>
         <TabButton active={tab === "social"}    onClick={() => setTab("social")}    icon={<Sparkles size={14} />}>Social accounts</TabButton>
+        <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<UsersRound size={14} />}>Affiliate</TabButton>
         <TabButton active={tab === "billing"}   onClick={() => setTab("billing")}   icon={<CreditCard size={14} />}>Billing & Payments</TabButton>
       </nav>
 
@@ -645,6 +936,65 @@ export default function InfluencerProfile() {
             )}
           </SectionCard>
 
+          <SectionCard
+            icon={<Heart size={14} />}
+            title="Creator support"
+            subtitle="See which creator you support and choose another one for future subscription payments."
+            actions={
+              <button
+                type="button"
+                onClick={loadAffiliateSupport}
+                disabled={supportSettingsLoading}
+                title="Refresh creator support status"
+                aria-label="Refresh creator support status"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#e6e8ec] text-[#64748b] transition hover:bg-[#f8f9fb] disabled:opacity-50"
+              ><RefreshCw size={13} className={supportSettingsLoading ? "animate-spin" : ""} /></button>
+            }
+          >
+            {supportSettingsError && <p className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{supportSettingsError}</p>}
+            {supportSettingsLoading && !affiliateSupport ? (
+              <p className="text-xs text-[#64748b]">Loading supporter settings…</p>
+            ) : affiliateSupport?.current ? (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <CheckCircle2 size={20} className="shrink-0 text-emerald-600" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-emerald-700">You’re supporting</div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-[#2f2b54]">{affiliateSupport.current.name}</span>
+                      <code className="rounded-md bg-white px-2 py-1 text-[10px] font-bold text-[#5e51a8]">{affiliateSupport.current.code}</code>
+                    </div>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setAffiliateSupportChangeOpen(open => !open)} className="h-8 shrink-0 rounded-full border border-emerald-300 bg-white px-3 text-[10px] font-bold text-emerald-800 transition hover:bg-emerald-100">
+                  {affiliateSupportChangeOpen ? "Keep this creator" : "Change creator"}
+                </button>
+              </div>
+            ) : (
+              <p className="mb-3 text-xs text-[#64748b]">You’re not supporting a creator yet. Enter their code to choose them.</p>
+            )}
+            {affiliateSupport?.pendingSince && (
+              <p className="mb-3 text-[10px] text-[#64748b]">
+                This creator is selected for your next confirmed payment. {affiliateSupport.lastPaymentAt ? `Your previous payment was recorded on ${fmtDate(affiliateSupport.lastPaymentAt)}.` : "No subscription payment has been attributed yet."}
+              </p>
+            )}
+            {affiliateSupport?.canChange !== false && (!affiliateSupport?.current || affiliateSupportChangeOpen) && (
+              <form onSubmit={submitAffiliateSupportCode} className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  value={affiliateSupportCodeInput}
+                  onChange={(event) => setAffiliateSupportCodeInput(event.target.value.toUpperCase())}
+                  placeholder="Enter a supporter code"
+                  maxLength={20}
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-[#e6e8ec] px-3 text-xs uppercase text-[#2f2b54] outline-none focus:border-[#8175c6]"
+                />
+                <button type="submit" disabled={!affiliateSupportCodeInput.trim() || affiliateSupportSaving} className="h-10 rounded-xl bg-gradient-to-r from-[#2f2b54] to-[#6f4b9d] px-4 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                  {affiliateSupportSaving ? "Saving…" : affiliateSupport?.current ? "Change creator" : "Apply code"}
+                </button>
+              </form>
+            )}
+            {affiliateSupportError && <p className="mt-2 text-xs text-red-600">{affiliateSupportError}</p>}
+          </SectionCard>
+
         </div>
       )}
 
@@ -699,6 +1049,390 @@ export default function InfluencerProfile() {
               </div>
             </div>
           </SectionCard>
+        </div>
+      )}
+
+      {/* ===== Affiliate dashboard; referral preview rows are sample data ===== */}
+      {tab === "affiliate" && affiliateAccessEnabled === null && (
+        <div className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-6 text-center text-sm text-[#64748b]">Loading affiliate access…</div>
+      )}
+      {tab === "affiliate" && affiliateAccessEnabled === false && (
+        <div className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-6 text-center">
+          <UsersRound size={22} className="mx-auto text-[#9a8bc7]" />
+          <p className="mt-2 text-sm font-semibold text-[#2f2b54]">Affiliate access isn’t enabled for this account</p>
+          <p className="mt-1 text-xs text-[#64748b]">If you believe this is a mistake, contact the WeCollably team.</p>
+          {affiliateLinkError && <p className="mt-2 text-[10px] text-red-600">{affiliateLinkError}</p>}
+        </div>
+      )}
+      {tab === "affiliate" && affiliateAccessEnabled === true && (
+        <div className="mt-4 flex w-full min-w-0 max-w-full flex-col gap-4 overflow-x-clip">
+          <section className="relative min-w-0 overflow-hidden rounded-2xl bg-gradient-to-br from-[#2f2b54] via-[#6f4b9d] to-[#bf2d99] p-4 text-white shadow-sm sm:p-5 lg:p-7">
+            <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-14 h-48 w-48 rounded-full bg-[#f3bf3f]/20 blur-2xl" />
+            <div className="relative z-10 grid min-w-0 gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.85fr)] lg:items-center">
+              <div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-white/85">
+                    <Link2 size={11} /> Your referral link &amp; codes
+                  </span>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {showLocalAffiliatePreview && <span className="rounded-full border border-white/20 bg-white/10 px-2 py-1 text-[8px] font-bold uppercase tracking-wide text-white/75">Dev sample</span>}
+                    <button
+                      type="button"
+                      onClick={() => setAffiliateHelpOpen(true)}
+                      aria-label="How affiliate tracking works"
+                      title="How affiliate tracking works"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/25 bg-white/10 text-white/90 transition hover:bg-white/20"
+                    ><CircleHelp size={15} /></button>
+                  </div>
+                </div>
+                <h2 className="mt-3 text-lg font-bold tracking-tight sm:text-xl lg:text-2xl">Share WeCollably. Earn together.</h2>
+                <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-white/75">Share your link or any code below. They all identify your account and support you when someone signs up.</p>
+              </div>
+              <div className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-white/15 bg-black/10 p-3 backdrop-blur-sm">
+                <div className="flex w-full min-w-0 flex-col gap-2 sm:flex-row">
+                  <div className="flex h-10 w-full min-w-0 max-w-full flex-1 items-center overflow-hidden rounded-lg border border-white/15 bg-white/10 px-3 sm:w-auto">
+                    <Link2 size={13} className="mr-2 shrink-0 text-white/65" />
+                    <span className="block min-w-0 flex-1 truncate font-mono text-[11px] text-white/90">{affiliateLinkLoading ? "Preparing your link…" : affiliateLink || "Affiliate link unavailable"}</span>
+                  </div>
+                  <button type="button" onClick={copyAffiliateLink} disabled={!affiliateLink || affiliateLinkLoading} className="inline-flex h-10 w-full shrink-0 items-center justify-center gap-2 rounded-lg bg-white px-4 text-xs font-bold text-[#4d3c7e] transition hover:bg-[#fff6e2] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto">
+                    {affiliateLinkCopied ? <Check size={14} /> : <Copy size={14} />}
+                    {affiliateLinkCopied ? "Copied" : "Copy link"}
+                  </button>
+                </div>
+                <p className="mt-2 text-[9px] leading-relaxed text-white/75">Earn 10% of each recurring subscription payment confirmed by Stripe, regardless of the plan. Referral clicks are tracked for up to 30 days.</p>
+                {affiliateLinkError && <button type="button" onClick={() => { setAffiliateLink(""); setAffiliateLinkError(null) }} className="mt-2 text-[10px] font-bold text-white underline underline-offset-2">Retry loading link</button>}
+              </div>
+            </div>
+            <div className="relative z-10 mt-5 border-t border-white/15 pt-4">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-white/85">
+                  <Tag size={12} /> Supporter codes
+                </div>
+                <span className="text-[9px] text-white/55">Link and codes work the same way</span>
+              </div>
+              {affiliateCodes.length ? (
+                <div className="flex min-w-0 max-w-full flex-wrap gap-2">
+                  {affiliateCodes.map((code) => (
+                    <div key={code.code} className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-3 py-2 backdrop-blur-sm">
+                      <div className="min-w-0 truncate">
+                        <code className="break-all text-xs font-extrabold tracking-wide text-white">{code.code}</code>
+                        {code.label && <span className="ml-2 break-words text-[10px] text-white/65">{code.label}</span>}
+                      </div>
+                      <button type="button" aria-label={`Copy ${code.code}`} onClick={() => navigator.clipboard.writeText(code.code).then(() => setToast({ type: "success", message: "Supporter code copied." })).catch(() => setToast({ type: "error", message: "Could not copy supporter code." }))} className="rounded-md p-1 text-white/75 transition hover:bg-white/15 hover:text-white"><Copy size={12} /></button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-white/65">No supporter codes are available yet. Contact the WeCollably team.</p>
+              )}
+              <p className="mt-2 text-[9px] text-white/55">Codes identify you; they don’t apply a discount.</p>
+            </div>
+          </section>
+
+          {showLocalAffiliatePreview && (
+            <div className="rounded-xl border border-[#f2dfac] bg-[#fffaf0] px-3 py-2 text-[10px] leading-relaxed text-[#806323]">
+              Local dev preview: 12 sample referrals across Free, Pro, Plus, and Max, with 11 example paid invoices. This data is simulated and is not saved to Stripe or the database.
+            </div>
+          )}
+
+          <div className="grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(260px,0.82fr)]">
+            <SectionCard
+              icon={<Crown size={14} />}
+              title="Creator tiers"
+              subtitle="30-day active referral cycle"
+              className="order-2 h-full min-w-0 flex flex-col lg:order-2"
+              bodyClassName="flex flex-1 flex-col"
+              actions={
+                <button type="button" onClick={reloadAffiliateTierProgress} disabled={affiliateTierStatsLoading} title="Refresh tier progress" aria-label="Refresh tier progress" className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#e6e8ec] text-[#64748b] transition hover:bg-[#f8f9fb] disabled:opacity-50">
+                  <RefreshCw size={13} className={affiliateTierStatsLoading ? "animate-spin" : ""} />
+                </button>
+              }
+            >
+              <div className="rounded-xl bg-[#f8f6ff] px-3 py-2.5">
+                <div className="flex items-end justify-between gap-2">
+                  <div>
+                    <div className="text-[9px] font-bold uppercase tracking-wider text-[#8175a8]">Active referrals</div>
+                    <div className="mt-0.5 text-2xl font-extrabold tabular-nums text-[#2f2b54]">{visibleAffiliateTierStats?.activePaidAffiliates ?? (affiliateTierStatsLoading ? "…" : "—")}</div>
+                  </div>
+                  <span className="text-right text-[9px] text-[#8175a8]">{visibleAffiliateTierStats ? `${visibleAffiliateTierStats.expiringInSevenDays} expiring soon` : "Rolling 30 days"}</span>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2 text-[9px] font-semibold text-[#64748b]">
+                  <span>{allAffiliateTiersReached ? "All preview tiers reached" : `Next: ${nextAffiliateTier.name}`}</span>
+                  <span>{allAffiliateTiersReached ? "Complete" : `${Math.max(0, nextAffiliateTier.affiliates - activeAffiliateCount)} to go`}</span>
+                </div>
+                <div className="mt-1 truncate text-[9px] text-[#8175a8]">{allAffiliateTiersReached ? "Top prize" : "Next prize"}: {nextAffiliateTier.prize}</div>
+              </div>
+              {affiliateTierStatsError && <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[10px] text-red-700">{affiliateTierStatsError}</p>}
+              <div className="relative mt-3 min-h-[340px] flex-1">
+                <div aria-hidden="true" className="absolute bottom-4 left-[10px] top-4 w-1 rounded-full bg-[#edf0f3]" />
+                <div aria-hidden="true" className="absolute bottom-4 left-[9px] w-[6px] rounded-full bg-gradient-to-t from-[#f3bf3f] via-[#bf2d99] to-[#6f4b9d] transition-[height] duration-500" style={{ height: `${nextAffiliateTierProgress}%` }} />
+                <div className="relative z-10 flex h-full flex-col justify-between gap-1.5">
+                {AFFILIATE_TIERS.slice().reverse().map((tier, index) => {
+                  const unlocked = activeAffiliateCount >= tier.affiliates
+                  const tone = AFFILIATE_TIER_TONES[tier.tone]
+                  return (
+                    <div key={tier.name} className="flex min-h-10 flex-1 items-center gap-2">
+                      <span className={`z-10 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border-2 border-white text-[8px] font-extrabold shadow-sm ${unlocked ? "bg-emerald-500 text-white" : tone.badge}`}>
+                        {unlocked ? <Check size={11} strokeWidth={3} /> : String(AFFILIATE_TIERS.length - index).padStart(2, "0")}
+                      </span>
+                      <div className={`min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 ${unlocked ? "border-[#ddd5ff] bg-[#fbfaff]" : "border-[#edf0f3] bg-white"}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[10px] font-bold text-[#2f2b54]">{tier.name}</span>
+                          <span className="shrink-0 text-[9px] font-semibold tabular-nums text-[#8175a8]">{tier.affiliates}</span>
+                        </div>
+                        <div className="truncate text-[9px] text-[#64748b]">{tier.prize}</div>
+                      </div>
+                    </div>
+                  )
+                })}
+                </div>
+              </div>
+              <p className="mt-2 text-[9px] leading-relaxed text-[#98a2b3]">The ladder fills upward as you reach each tier. Names and prizes are examples only; final rewards and claiming are not configured.</p>
+            </SectionCard>
+
+            <div className="order-1 flex min-w-0 flex-col gap-3 sm:gap-4 lg:order-1">
+              <div className="grid min-w-0 grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4 xl:gap-4">
+                <AffiliateMetric icon={<DollarSign size={15} />} label="Total earned" value={earnedTotalLabel} note="10% of confirmed subscription payments" tone="purple" />
+                <AffiliateMetric icon={<Clock3 size={15} />} label="Pending" value={earnedTotalLabel} note="Earned; awaiting payout setup" tone="amber" />
+                <AffiliateMetric icon={<Wallet size={15} />} label="Paid out" value={paidOutTotalLabel} note="Payouts are not configured yet" tone="green" />
+                <AffiliateMetric
+                  icon={<UsersRound size={15} />}
+                  label="Active this cycle"
+                  value={visibleAffiliateTierStats ? String(activeAffiliateCount) : "—"}
+                  note={showLocalAffiliatePreview
+                    ? `${pendingAffiliateCount} pending · ~${activeAffiliateCount + pendingAffiliateCount} if all pay · ${visibleAffiliateReferrals.length} total incl. cancelled`
+                    : "Paid in the current 30-day cycle"}
+                  tone="pink"
+                />
+              </div>
+
+              <SectionCard
+                icon={<UsersRound size={14} />}
+                title="Recent referrals"
+                subtitle="The latest people who joined through your link and their commission status."
+                actions={
+                  <button type="button" onClick={() => setAffiliateListOpen(true)} className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8] transition hover:text-[#bf2d99]">
+                    View all referrals <ArrowUpRight size={12} />
+                  </button>
+                }
+              >
+                {visibleAffiliateReferrals.length ? <>
+                <div className="space-y-2 md:hidden">
+                  {visibleAffiliateReferrals.slice(0, 3).map((referral) => (
+                    <div key={referral.email} className="rounded-xl border border-[#edf0f3] bg-[#fafbfc] p-3">
+                      <div className="flex min-w-0 items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-[#2f2b54]">{referral.name}</div>
+                          <div className="truncate text-[10px] text-[#98a2b3]">{referral.email}</div>
+                          <div className="mt-0.5 truncate text-[9px] font-medium text-[#8175a8]">{referral.plan} · {referral.monthlyPriceCents ? formatAffiliateCurrency(referral.monthlyPriceCents, "usd") + "/mo" : "no paid plan"}</div>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-[#f0f2f6] px-2 py-1 text-[9px] font-bold text-[#64748b]">{referral.status}</span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#edf0f3] pt-2 text-[10px]">
+                        <span className="text-[#98a2b3]">Joined {referral.joined}</span>
+                        <span className="font-bold tabular-nums text-[#2f2b54]">{referral.amount}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full min-w-[560px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-[#f0f2f6] text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
+                        <th className="px-2 py-2.5">Creator</th>
+                        <th className="px-2 py-2.5">Joined</th>
+                        <th className="px-2 py-2.5">Status</th>
+                        <th className="px-2 py-2.5 text-right">Commission</th>
+                      </tr>
+                    </thead>
+                    <tbody>{visibleAffiliateReferrals.slice(0, 3).map((referral) => <AffiliateReferralRow key={referral.email} {...referral} />)}</tbody>
+                  </table>
+                </div>
+                </> : (
+                  <div className="rounded-xl border border-dashed border-[#e6e8ec] bg-[#fafbfc] px-4 py-8 text-center text-xs text-[#98a2b3]">Referral details will appear here when available.</div>
+                )}
+              </SectionCard>
+            </div>
+          </div>
+
+          <section className="min-w-0 rounded-2xl border border-[#e6e8ec] bg-white p-3 shadow-sm sm:p-4 lg:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-bold text-[#2f2b54]"><Clock3 size={15} className="text-[#6f4b9d]" /> Confirmed payment history</div>
+                <p className="mt-1 text-[10px] leading-relaxed text-[#64748b]">Only subscription invoices confirmed as paid by Stripe appear here. Each successful renewal is listed separately.</p>
+              </div>
+              {visibleAffiliatePaymentTotal > 0 && <span className="rounded-full bg-[#f4f1ff] px-2.5 py-1 text-[10px] font-bold text-[#5e51a8]">{visibleAffiliatePaymentTotal} payments</span>}
+            </div>
+
+            {affiliatePaymentsError ? (
+              <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{affiliatePaymentsError}</div>
+            ) : affiliatePaymentsLoading && affiliatePayments.length === 0 ? (
+              <div className="mt-4 rounded-xl bg-[#f8f9fb] p-6 text-center text-xs text-[#64748b]">Loading payment history…</div>
+            ) : visibleAffiliatePayments.length === 0 ? (
+              <div className="mt-4 rounded-xl border border-dashed border-[#d9dce4] bg-[#fafbfc] p-6 text-center">
+                <DollarSign size={18} className="mx-auto text-[#9a8bc7]" />
+                <p className="mt-2 text-xs font-semibold text-[#475467]">No confirmed referral payments yet</p>
+                <p className="mt-1 text-[10px] text-[#98a2b3]">Failed payments, unpaid invoices, and free trials do not appear in this history.</p>
+              </div>
+            ) : (
+              <>
+                <div className="mt-4 space-y-2 md:hidden">
+                  {visibleAffiliatePayments.map((payment) => (
+                    <article key={payment.id} className="rounded-xl border border-[#edf0f3] bg-[#fafbfc] p-3">
+                      <div className="flex min-w-0 items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-[#2f2b54]">{payment.referredName}</div>
+                          <div className="truncate text-[10px] text-[#98a2b3]">{payment.referredEmail}</div>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-1 text-[9px] font-bold text-emerald-700">Paid</span>
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-2 border-t border-[#edf0f3] pt-2">
+                        <div className="min-w-0">
+                          <div className="text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Date</div>
+                          <div className="truncate text-[10px] text-[#64748b]">{new Date(payment.paidAt).toLocaleDateString(undefined, { dateStyle: "medium" })}</div>
+                        </div>
+                        <div className="min-w-0 text-right">
+                          <div className="text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Paid / commission</div>
+                          <div className="break-words text-[10px] font-semibold tabular-nums text-[#2f2b54]">{formatAffiliateCurrency(payment.amountPaidCents, payment.currency)} / {payment.commissionAmountCents == null ? "—" : formatAffiliateCurrency(payment.commissionAmountCents, payment.currency)}</div>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+                <div className="mt-4 hidden max-w-full overflow-x-auto md:block">
+                  <table className="w-full min-w-[650px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-[#f0f2f6] text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
+                        <th className="px-2 py-2.5">Referred creator</th>
+                        <th className="px-2 py-2.5">Payment date</th>
+                        <th className="px-2 py-2.5">Invoice</th>
+                        <th className="px-2 py-2.5 text-right">Paid</th>
+                        <th className="px-2 py-2.5 text-right">Commission</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleAffiliatePayments.map((payment) => (
+                        <tr key={payment.id} className="border-b border-[#f3f4f7] last:border-0">
+                          <td className="px-2 py-3">
+                            <div className="text-xs font-semibold text-[#2f2b54]">{payment.referredName}</div>
+                            <div className="mt-0.5 text-[10px] text-[#98a2b3]">{payment.referredEmail}</div>
+                          </td>
+                          <td className="px-2 py-3 text-[11px] text-[#64748b]">{new Date(payment.paidAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</td>
+                          <td className="px-2 py-3"><span className="rounded-full bg-emerald-50 px-2 py-1 text-[9px] font-bold text-emerald-700">Payment confirmed</span></td>
+                          <td className="px-2 py-3 text-right text-xs font-semibold tabular-nums text-[#2f2b54]">{formatAffiliateCurrency(payment.amountPaidCents, payment.currency)}</td>
+                          <td className="px-2 py-3 text-right text-[10px] font-semibold text-[#64748b]">{payment.commissionAmountCents == null ? "Rate not set" : formatAffiliateCurrency(payment.commissionAmountCents, payment.currency)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {visibleAffiliatePaymentsTotalPages > 1 && (
+                  <div className="mt-3 flex items-center justify-between border-t border-[#f0f2f6] pt-3">
+                    <span className="text-[10px] text-[#98a2b3]">Page {affiliatePaymentsPage} of {visibleAffiliatePaymentsTotalPages}</span>
+                    <div className="flex gap-2">
+                      <button type="button" disabled={affiliatePaymentsPage <= 1 || affiliatePaymentsLoading} onClick={() => setAffiliatePaymentsPage(page => Math.max(1, page - 1))} className="h-8 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#475569] disabled:opacity-40">Previous</button>
+                      <button type="button" disabled={affiliatePaymentsPage >= visibleAffiliatePaymentsTotalPages || affiliatePaymentsLoading} onClick={() => setAffiliatePaymentsPage(page => Math.min(visibleAffiliatePaymentsTotalPages, page + 1))} className="h-8 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#475569] disabled:opacity-40">Next</button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <SectionCard icon={<ArrowUpRight size={14} />} title="How it works" subtitle="A simple way to grow your creator community.">
+              <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
+                <AffiliateStep number="01" title="Share your link" description="Invite creators through your channels." />
+                <AffiliateStep number="02" title="They join" description="Their sign-up is attributed to you." />
+                <AffiliateStep number="03" title="Track earnings" description="See commissions and payout status here." />
+              </div>
+            </SectionCard>
+            <SectionCard icon={<Wallet size={14} />} title="Payout details" subtitle="Your payment method and payout settings will appear here.">
+              <div className="flex min-h-[116px] flex-col items-center justify-center rounded-xl border border-dashed border-[#d9dce4] bg-[#fafbfc] px-5 py-6 text-center">
+                <Wallet size={18} className="text-[#9a8bc7]" />
+                <p className="mt-2 text-xs font-semibold text-[#475467]">Payout setup coming soon</p>
+                <p className="mt-1 max-w-sm text-[10px] leading-relaxed text-[#98a2b3]">Once the affiliate program is connected, you’ll be able to add payment details and request payouts here.</p>
+              </div>
+            </SectionCard>
+          </div>
+
+          {affiliateListOpen && (
+            <ModalShell
+              icon={<UsersRound size={17} className="text-[#6f4b9d]" />}
+              title="All referrals"
+              subtitle="Review every creator attributed to your affiliate link and filter by their current status."
+              badges={<span className="rounded-full bg-[#f0eaff] px-2 py-1 text-[9px] font-bold text-[#6f4b9d]">{visibleAffiliateReferrals.length} total</span>}
+              onClose={() => setAffiliateListOpen(false)}
+            >
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="flex flex-wrap gap-2 border-b border-[#e6e8ec] px-5 py-3">
+                  {(["All", "Active", "Pending", "Cancelled"] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      onClick={() => setAffiliateStatusFilter(status)}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[10px] font-bold transition ${affiliateStatusFilter === status ? "bg-gradient-to-r from-[#2f2b54] to-[#6f4b9d] text-white shadow-sm" : "border border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#f8f9fb]"}`}
+                    >
+                      {status}<span className={affiliateStatusFilter === status ? "text-white/70" : "text-[#98a2b3]"}>{affiliateStatusCounts[status]}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 py-2">
+                  {filteredAffiliateReferrals.length > 0 ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[560px] border-collapse text-left">
+                        <thead className="sticky top-0 bg-white">
+                          <tr className="border-b border-[#f0f2f6] text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
+                            <th className="px-2 py-3">Creator</th>
+                            <th className="px-2 py-3">Joined</th>
+                            <th className="px-2 py-3">Status</th>
+                            <th className="px-2 py-3 text-right">Commission</th>
+                          </tr>
+                        </thead>
+                        <tbody>{filteredAffiliateReferrals.map((referral) => <AffiliateReferralRow key={referral.email} {...referral} />)}</tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="flex min-h-40 flex-col items-center justify-center text-center">
+                      <UsersRound size={20} className="text-[#c5c9d2]" />
+                      <p className="mt-2 text-xs font-semibold text-[#475467]">No {affiliateStatusFilter.toLowerCase()} referrals</p>
+                    </div>
+                  )}
+                </div>
+                <div className="shrink-0 border-t border-[#e6e8ec] bg-[#fafbfc] px-5 py-3 text-[10px] text-[#98a2b3]">
+                  {showLocalAffiliatePreview ? "Local development preview only. These sample referrals are not saved to the database." : "Referral details are not available for this account yet."}
+                </div>
+              </div>
+            </ModalShell>
+          )}
+
+          {affiliateHelpOpen && (
+            <ModalShell
+              icon={<CircleHelp size={17} className="text-[#6f4b9d]" />}
+              title="How affiliate tracking works"
+              subtitle="Here is how a referral is attributed and when a payment appears in your history."
+              onClose={() => setAffiliateHelpOpen(false)}
+            >
+              <div className="flex flex-col gap-3 p-5 text-xs leading-relaxed text-[#475569]">
+                <div className="rounded-xl border border-[#e9e3ff] bg-[#f8f6ff] p-3">
+                  <div className="font-bold text-[#2f2b54]">A link or supporter code sets the initial creator</div>
+                  <p className="mt-1">The first valid affiliate link clicked in a browser is stored in a secure, 30-day cookie. Another link won’t replace it during that window. If you enter a supporter code yourself during sign-up, that code takes precedence over the link.</p>
+                </div>
+                <div className="rounded-xl border border-[#e6e8ec] bg-[#fafbfc] p-3">
+                  <div className="font-bold text-[#2f2b54]">You can change who you support</div>
+                  <p className="mt-1">If you sign up within 30 days, the referral is attached to your account and the cookie is cleared. After that, you can enter another creator’s code in Profile → Personal Information whenever you want. The selected creator applies to your next confirmed subscription payment.</p>
+                </div>
+                <div className="rounded-xl border border-[#e6e8ec] bg-[#fafbfc] p-3">
+                  <div className="font-bold text-[#2f2b54]">Each payment keeps its own attribution</div>
+                  <p className="mt-1">When Stripe confirms a subscription payment, that payment is permanently recorded for the creator selected at the payment time. Changing your code later only affects future payments; it never moves a confirmed payment to another creator. Failed invoices and free trials do not count, and each paid renewal is recorded separately.</p>
+                </div>
+                <div className="rounded-xl border border-[#fff0c2] bg-[#fffaf0] p-3">
+                  <div className="font-bold text-[#7a5b13]">Your commission is 10%</div>
+                  <p className="mt-1 text-[#7a6840]">You receive 10% of each recurring subscription payment confirmed by Stripe, for any plan. Unpaid invoices and free trials do not generate commission. Cancelling a subscription stops future recurring payments.</p>
+                </div>
+              </div>
+            </ModalShell>
+          )}
         </div>
       )}
 
@@ -810,16 +1544,17 @@ export default function InfluencerProfile() {
         </div>
       )}
 
-      {/* ===== Sign out (sempre visível, abaixo das tabs) ===== */}
-      <div className="mt-8 flex justify-center">
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="inline-flex items-center gap-2 h-10 px-5 rounded-full border border-[#e6e8ec] bg-white text-[#64748b] text-sm font-bold hover:text-red-500 hover:border-red-200 hover:bg-red-50 transition"
-        >
-          <LogOut size={14} /> Sign out
-        </button>
-      </div>
+      {tab === "personal" && (
+        <div className="mt-8 flex justify-center">
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-2 h-10 px-5 rounded-full border border-[#e6e8ec] bg-white text-[#64748b] text-sm font-bold hover:text-red-500 hover:border-red-200 hover:bg-red-50 transition"
+          >
+            <LogOut size={14} /> Sign out
+          </button>
+        </div>
+      )}
 
       <UpgradePlan
         open={showUpgrade}
@@ -868,6 +1603,12 @@ function fmtDate(d?: string | null): string {
   const dt = new Date(d)
   if (isNaN(+dt)) return "—"
   return dt.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
+}
+
+function formatAffiliateCurrency(amountCents: number, currency: string): string {
+  const normalizedCurrency = /^[a-z]{3}$/i.test(currency) ? currency.toUpperCase() : "USD"
+  const fractionDigits = new Intl.NumberFormat(undefined, { style: "currency", currency: normalizedCurrency }).resolvedOptions().maximumFractionDigits ?? 2
+  return new Intl.NumberFormat(undefined, { style: "currency", currency: normalizedCurrency }).format(amountCents / (10 ** fractionDigits))
 }
 
 // fmtFollowers + Stat removidos junto com SocialCard.
@@ -1173,7 +1914,7 @@ function SocialField({
 }
 
 function SectionCard({
-  icon, title, subtitle, children, disabled, actions,
+  icon, title, subtitle, children, disabled, actions, className = "", bodyClassName = "",
 }: {
   icon: React.ReactNode
   title: string
@@ -1181,9 +1922,11 @@ function SectionCard({
   children: React.ReactNode
   disabled?: boolean
   actions?: React.ReactNode
+  className?: string
+  bodyClassName?: string
 }) {
   return (
-    <section className={`rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6 ${disabled ? "opacity-60" : ""}`}>
+    <section className={`rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6 ${disabled ? "opacity-60" : ""} ${className}`}>
       <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
         <div className="flex items-start gap-3 min-w-0 flex-1">
           <div className="w-9 h-9 rounded-full bg-[#f0f2f6] text-[#6f6aa1] flex items-center justify-center shrink-0">
@@ -1196,7 +1939,7 @@ function SectionCard({
         </div>
         {actions && <div className="shrink-0 self-stretch sm:self-start">{actions}</div>}
       </header>
-      <div className={disabled ? "pointer-events-none" : ""}>
+      <div className={`${disabled ? "pointer-events-none" : ""} ${bodyClassName}`}>
         {children}
       </div>
     </section>
@@ -1288,6 +2031,79 @@ function BillingTile({
       <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">{label}</div>
       <div className="mt-1 text-lg font-bold text-[#2f2b54] tabular-nums">{value}</div>
       {hint && <div className="text-[11px] text-[#64748b] mt-1">{hint}</div>}
+    </div>
+  )
+}
+
+function AffiliateMetric({
+  icon, label, value, note, tone,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  note: string
+  tone: "purple" | "amber" | "green" | "pink"
+}) {
+  const toneClasses = {
+    purple: "bg-[#f0eaff] text-[#6f4b9d]",
+    amber: "bg-[#fff5dc] text-[#c58919]",
+    green: "bg-emerald-50 text-emerald-700",
+    pink: "bg-[#fdf0f8] text-[#bf2d99]",
+  }[tone]
+  return (
+    <div className="min-w-0 rounded-2xl border border-[#e6e8ec] bg-white p-3 shadow-sm sm:p-4 lg:p-5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-[9px] font-bold uppercase tracking-wider text-[#98a2b3] sm:text-[10px]">{label}</span>
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${toneClasses}`}>{icon}</span>
+      </div>
+      <div className="mt-2 break-words text-lg font-bold tabular-nums text-[#2f2b54] sm:mt-3 sm:text-xl lg:text-2xl">{value}</div>
+      <div className="mt-1 text-[9px] leading-snug text-[#98a2b3] sm:text-[10px]">{note}</div>
+    </div>
+  )
+}
+
+function AffiliateReferralRow({
+  name, email, joined, status, amount, plan, monthlyPriceCents,
+}: {
+  name: string
+  email: string
+  joined: string
+  status: AffiliateReferralStatus
+  amount: string
+  plan: string
+  monthlyPriceCents: number
+}) {
+  const statusClasses = status === "Active"
+    ? "bg-emerald-50 text-emerald-700"
+    : status === "Pending"
+      ? "bg-amber-50 text-amber-700"
+      : "bg-[#f0f2f6] text-[#64748b]"
+  return (
+    <tr className="border-b border-[#f3f4f7] last:border-0">
+      <td className="px-2 py-3">
+        <div className="text-xs font-semibold text-[#2f2b54]">{name}</div>
+        <div className="mt-0.5 text-[10px] text-[#98a2b3]">{email}</div>
+        <div className="mt-0.5 text-[9px] font-medium text-[#8175a8]">{plan} · {monthlyPriceCents ? formatAffiliateCurrency(monthlyPriceCents, "usd") + "/mo" : "no paid plan"}</div>
+      </td>
+      <td className="px-2 py-3 text-[11px] text-[#64748b]">{joined}</td>
+      <td className="px-2 py-3">
+        <span className={`inline-flex rounded-full px-2 py-1 text-[9px] font-bold ${statusClasses}`}>
+          {status}
+        </span>
+      </td>
+      <td className="px-2 py-3 text-right text-xs font-bold tabular-nums text-[#2f2b54]">{amount}</td>
+    </tr>
+  )
+}
+
+function AffiliateStep({ number, title, description }: { number: string; title: string; description: string }) {
+  return (
+    <div className="flex items-start gap-2.5 rounded-xl border border-[#f0f2f6] bg-[#fafbfc] p-3 lg:flex-col">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#f0eaff] text-[9px] font-extrabold text-[#6f4b9d]">{number}</span>
+      <div>
+        <div className="text-[11px] font-bold text-[#2f2b54]">{title}</div>
+        <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">{description}</p>
+      </div>
     </div>
   )
 }

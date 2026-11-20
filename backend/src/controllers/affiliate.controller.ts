@@ -1,0 +1,429 @@
+import { randomBytes } from "node:crypto"
+import { Request, Response } from "express"
+import { User } from "../models/user.js"
+import { AffiliateAttribution } from "../models/affiliateAttribution.js"
+import { AffiliatePayment } from "../models/affiliatePayment.js"
+import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
+import { ensureAffiliateReferralCode } from "../services/affiliateCode.js"
+import { ensureAffiliateSupportCode, normalizeAffiliateSupportCode } from "../services/affiliateSupportCodes.js"
+import { affiliateAccessQuery, isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
+import { AFFILIATE_COMMISSION_RATE_BPS, backfillAffiliatePaymentCommissions, calculateAffiliateCommissionCents } from "../services/affiliateCommission.js"
+import {
+  AFFILIATE_ATTRIBUTION_TTL_MS,
+  AFFILIATE_COOKIE_NAME,
+  AFFILIATE_COOKIE_PATH,
+  AFFILIATE_LEGACY_COOKIE_PATH,
+  hashAffiliateToken,
+  signAffiliateToken,
+  verifyAffiliateToken,
+} from "../services/affiliateAttribution.js"
+
+function trustedFrontendOrigin(origin: string | undefined): boolean {
+  if (!origin) return false
+  let parsed: URL
+  try { parsed = new URL(origin) } catch { return false }
+
+  const configured = [
+    process.env.FRONT_BASE_URL,
+    ...(process.env.CORS_ORIGIN || "").split(","),
+  ].map((value) => {
+    try { return new URL(String(value || "").trim()).origin } catch { return null }
+  }).filter(Boolean)
+
+  if (configured.includes(parsed.origin)) return true
+  return process.env.NODE_ENV !== "production" && ["localhost", "127.0.0.1"].includes(parsed.hostname)
+}
+
+function readCookie(req: Request, name: string): string | undefined {
+  const prefix = `${name}=`
+  const entry = String(req.headers.cookie || "").split(";").map((part) => part.trim()).find((part) => part.startsWith(prefix))
+  if (!entry) return undefined
+  const value = entry.slice(prefix.length)
+  try { return decodeURIComponent(value) } catch { return value }
+}
+
+function maskEmail(email: string | undefined): string {
+  if (!email) return ""
+  const [local, domain] = email.split("@")
+  if (!domain) return ""
+  const visible = local.slice(0, 1)
+  return `${visible}${"•".repeat(Math.min(5, Math.max(2, local.length - 1)))}@${domain}`
+}
+
+export async function getAffiliateLink(req: Request, res: Response) {
+  const userId = (req as any).user?._id
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  try {
+    const user = await User.findById(userId).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
+    if (!isAffiliateAccessEnabled(user)) return res.status(403).json({ error: "affiliate_program_disabled" })
+    const code = await ensureAffiliateReferralCode(userId)
+    return res.json({ link: buildAffiliateLink(code) })
+  } catch (error) {
+    if (error instanceof Error && error.message === "user_not_found") return res.status(404).json({ error: "user_not_found" })
+    console.error("[affiliate] could not create referral link:", error)
+    return res.status(500).json({ error: "server_error" })
+  }
+}
+
+export async function getAffiliateCodes(req: Request, res: Response) {
+  const userId = String((req as any).user?._id || "")
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  const user = await User.findById(userId).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  if (!isAffiliateAccessEnabled(user)) return res.json({ enabled: false, codes: [] })
+
+  try {
+    await ensureAffiliateSupportCode(userId)
+    const codes = await AffiliateSupportCode.find({ ownerUserId: userId, active: true })
+      .sort({ createdAt: 1 }).select({ code: 1, label: 1, createdAt: 1 }).lean() as any[]
+    return res.json({ enabled: true, codes: codes.map(code => ({ code: code.code, label: code.label || "", createdAt: code.createdAt })) })
+  } catch (error) {
+    console.error("[affiliate] could not list supporter codes:", error)
+    return res.status(500).json({ error: "failed_to_load_affiliate_codes" })
+  }
+}
+
+/** Each referred account with a confirmed payment in the trailing 30-day cycle
+ * counts once. A renewal extends that account's cycle; cancellation does not
+ * erase a payment already made. */
+export async function getAffiliateTierStats(req: Request, res: Response) {
+  const userId = String((req as any).user?._id || "")
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  try {
+    const owner = await User.findById(userId).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
+    if (!owner) return res.status(404).json({ error: "user_not_found" })
+    if (!isAffiliateAccessEnabled(owner)) return res.status(403).json({ error: "affiliate_program_disabled" })
+
+    const now = Date.now()
+    const cycleDays = 30
+    const cycleStart = new Date(now - cycleDays * 24 * 60 * 60 * 1000)
+    const expiringBefore = new Date(now - (cycleDays - 7) * 24 * 60 * 60 * 1000)
+    const assignments = await AffiliateAttribution.find({
+      referrerUserId: userId,
+      referredUserId: { $exists: true },
+      status: "active",
+    }).select({ referredUserId: 1, claimedAt: 1, clickedAt: 1 }).lean() as any[]
+    const referredIds = [...new Set(assignments.map((assignment) => String(assignment.referredUserId)))]
+    const payments = referredIds.length
+      ? await AffiliatePayment.aggregate([
+        { $match: { referrerUserId: userId, referredUserId: { $in: referredIds }, amountPaidCents: { $gt: 0 }, paidAt: { $gte: cycleStart } } },
+        { $group: { _id: "$referredUserId", lastPaidAt: { $max: "$paidAt" } } },
+      ])
+      : []
+    const paymentByUser = new Map<string, number>(payments.map((payment: any) => [String(payment._id), new Date(payment.lastPaidAt).getTime()]))
+    const qualifyingCycles = assignments.filter((assignment) => {
+      const lastPaidAt = paymentByUser.get(String(assignment.referredUserId)) || 0
+      const attributedAt = new Date(assignment.claimedAt || assignment.clickedAt).getTime()
+      return lastPaidAt >= cycleStart.getTime() && lastPaidAt >= attributedAt
+    })
+    const expiringInSevenDays = qualifyingCycles.filter((assignment) =>
+      (paymentByUser.get(String(assignment.referredUserId)) || 0) <= expiringBefore.getTime(),
+    ).length
+
+    return res.json({
+      activePaidAffiliates: qualifyingCycles.length,
+      expiringInSevenDays,
+      cycleDays,
+    })
+  } catch (error) {
+    console.error("[affiliate] could not calculate tier progress:", error)
+    return res.status(500).json({ error: "failed_to_load_affiliate_tiers" })
+  }
+}
+
+async function findActiveSupportCode(rawCode: unknown) {
+  const code = normalizeAffiliateSupportCode(rawCode)
+  if (!code) return null
+  const codeDoc = await AffiliateSupportCode.findOne({ code, active: true }).lean() as any
+  if (!codeDoc) return null
+  const owner = await User.findOne({ _id: codeDoc.ownerUserId, ...affiliateAccessQuery })
+    .select({ _id: 1, name: 1, firstName: 1, lastName: 1, email: 1 }).lean() as any
+  return owner ? { codeDoc, owner } : null
+}
+
+async function storeSupportCodeAttribution(input: {
+  referredUserId: string
+  referrerUserId: string
+  code: string
+  actorUserId: string
+}) {
+  const now = new Date()
+  const current = await AffiliateAttribution.findOne({ referredUserId: input.referredUserId }).lean() as any
+  const keepsSameCreator = current?.status === "active" && String(current.referrerUserId) === input.referrerUserId
+  if (current?.status === "active" && String(current.referrerUserId) === input.referrerUserId && current.referralCode === input.code) {
+    return { changed: false }
+  }
+
+  const tokenId = randomBytes(32).toString("base64url")
+  const historyEvent = {
+    action: "code_assigned",
+    fromReferrerUserId: current ? String(current.referrerUserId) : null,
+    fromReferralCode: current ? String(current.referralCode) : null,
+    toReferrerUserId: input.referrerUserId,
+    toReferralCode: input.code,
+    performedByUserId: input.actorUserId,
+    at: now,
+  }
+
+  if (current) {
+    const result = await AffiliateAttribution.updateOne(
+      { _id: current._id },
+      {
+        $set: {
+          referrerUserId: input.referrerUserId,
+          referralCode: input.code,
+          tokenHash: hashAffiliateToken(tokenId),
+          clickedAt: now,
+          // Changing between aliases owned by the same creator must not restart
+          // the referral's qualification cycle.
+          claimedAt: keepsSameCreator ? current.claimedAt || current.clickedAt : now,
+          source: "code",
+          status: "active",
+        },
+        $unset: { expiresAt: 1, cancelledAt: 1, cancelledByUserId: 1 },
+        $push: { history: historyEvent },
+      },
+    )
+    if (result.modifiedCount === 0) throw new Error("referral_changed_concurrently")
+  } else {
+    await AffiliateAttribution.create({
+      referrerUserId: input.referrerUserId,
+      referralCode: input.code,
+      tokenHash: hashAffiliateToken(tokenId),
+      clickedAt: now,
+      referredUserId: input.referredUserId,
+      claimedAt: now,
+      source: "code",
+      status: "active",
+      history: [historyEvent],
+    })
+  }
+
+  return { changed: true }
+}
+
+export async function getAffiliateSupport(req: Request, res: Response) {
+  const userId = String((req as any).user?._id || "")
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  try {
+    const [attribution, lastPayment] = await Promise.all([
+      AffiliateAttribution.findOne({ referredUserId: userId }).lean() as any,
+      AffiliatePayment.findOne({ referredUserId: userId }).sort({ paidAt: -1 }).select({ paidAt: 1 }).lean() as any,
+    ])
+    const activeAttribution = attribution?.status === "active" ? attribution : null
+    const owner = activeAttribution
+      ? await User.findById(activeAttribution.referrerUserId).select({ name: 1, firstName: 1, lastName: 1, email: 1 }).lean() as any
+      : null
+    return res.json({
+      canChange: true,
+      pendingSince: activeAttribution?.claimedAt || activeAttribution?.clickedAt || null,
+      lastPaymentAt: lastPayment?.paidAt || null,
+      current: activeAttribution ? {
+        referrerUserId: String(activeAttribution.referrerUserId),
+        name: owner ? owner.name || [owner.firstName, owner.lastName].filter(Boolean).join(" ").trim() || owner.email : "Creator unavailable",
+        code: activeAttribution.referralCode,
+        source: activeAttribution.source || "link",
+        status: "active",
+      } : null,
+    })
+  } catch (error) {
+    console.error("[affiliate] could not load supported creator:", error)
+    return res.status(503).json({ error: "could_not_verify_payment_history" })
+  }
+}
+
+export async function applyAffiliateSupportCode(req: Request, res: Response) {
+  const userId = String((req as any).user?._id || "")
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  const normalizedCode = normalizeAffiliateSupportCode(req.body?.code)
+  if (!normalizedCode) return res.status(400).json({ error: "code_required" })
+
+  try {
+    const resolved = await findActiveSupportCode(normalizedCode)
+    if (!resolved) return res.status(404).json({ error: "support_code_not_found" })
+    const referrerUserId = String(resolved.owner._id)
+    if (referrerUserId === userId) return res.status(400).json({ error: "self_referral_not_allowed" })
+
+    const result = await storeSupportCodeAttribution({
+      referredUserId: userId,
+      referrerUserId,
+      code: resolved.codeDoc.code,
+      actorUserId: userId,
+    })
+    return res.json({ ok: true, changed: result.changed })
+  } catch (error: any) {
+    if (error?.code === 11000) return res.status(409).json({ error: "referral_attribution_conflict" })
+    if (error?.message === "referral_changed_concurrently") return res.status(409).json({ error: error.message })
+    console.error("[affiliate] could not apply support code:", error)
+    return res.status(500).json({ error: "failed_to_apply_support_code" })
+  }
+}
+
+export async function trackAffiliateSupportCode(req: Request, res: Response) {
+  if (!trustedFrontendOrigin(req.get("origin"))) return res.status(403).json({ error: "untrusted_origin" })
+  const normalizedCode = normalizeAffiliateSupportCode(req.body?.code)
+  if (!normalizedCode) return res.status(400).json({ error: "code_required" })
+
+  const resolved = await findActiveSupportCode(normalizedCode)
+  if (!resolved) return res.status(404).json({ error: "support_code_not_found" })
+  try {
+    const tokenId = randomBytes(32).toString("base64url")
+    const now = new Date()
+    await AffiliateAttribution.create({
+      referrerUserId: String(resolved.owner._id),
+      referralCode: resolved.codeDoc.code,
+      tokenHash: hashAffiliateToken(tokenId),
+      clickedAt: now,
+      expiresAt: new Date(now.getTime() + AFFILIATE_ATTRIBUTION_TTL_MS),
+      source: "code",
+    })
+    res.clearCookie(AFFILIATE_COOKIE_NAME, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: AFFILIATE_LEGACY_COOKIE_PATH,
+    })
+    res.cookie(AFFILIATE_COOKIE_NAME, signAffiliateToken(tokenId), {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: AFFILIATE_COOKIE_PATH,
+      maxAge: AFFILIATE_ATTRIBUTION_TTL_MS,
+    })
+    return res.status(204).end()
+  } catch (error) {
+    console.error("[affiliate] support code tracking failed:", error)
+    return res.status(500).json({ error: "affiliate_tracking_failed" })
+  }
+}
+
+export async function listAffiliatePayments(req: Request, res: Response) {
+  const userId = String((req as any).user?._id || "")
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  const page = Math.max(1, Number.parseInt(String(req.query.page || "1"), 10) || 1)
+  const limit = Math.min(50, Math.max(1, Number.parseInt(String(req.query.limit || "10"), 10) || 10))
+
+  try {
+    const filter = { referrerUserId: userId }
+    await backfillAffiliatePaymentCommissions(userId)
+    const [payments, total] = await Promise.all([
+      AffiliatePayment.find(filter).sort({ paidAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean() as any,
+      AffiliatePayment.countDocuments(filter),
+    ])
+    const commissionTotalsByCurrency = await AffiliatePayment.aggregate([
+      { $match: filter },
+      { $group: { _id: "$currency", amountCents: { $sum: { $ifNull: ["$commissionAmountCents", 0] } } } },
+      { $sort: { _id: 1 } },
+    ])
+    const referredIds = [...new Set(payments.map((payment: any) => String(payment.referredUserId)))]
+    const users = referredIds.length
+      ? await User.find({ _id: { $in: referredIds } }).select({ name: 1, firstName: 1, lastName: 1, email: 1 }).lean() as any[]
+      : []
+    const usersById = new Map(users.map((user: any) => [String(user._id), user]))
+
+    return res.json({
+      data: payments.map((payment: any) => {
+        const referred = usersById.get(String(payment.referredUserId)) as any
+        return {
+          id: String(payment._id),
+          referredUserId: String(payment.referredUserId),
+          referredName: referred
+            ? referred.name || [referred.firstName, referred.lastName].filter(Boolean).join(" ").trim() || referred.email
+            : "Account unavailable",
+          referredEmail: maskEmail(referred?.email),
+          stripeInvoiceId: payment.stripeInvoiceId,
+          referralCode: payment.referralCode || null,
+          amountPaidCents: payment.amountPaidCents,
+          currency: payment.currency,
+          paidAt: payment.paidAt,
+          billingReason: payment.billingReason || null,
+          commissionRateBps: payment.commissionRateBps ?? AFFILIATE_COMMISSION_RATE_BPS,
+          commissionAmountCents: payment.commissionAmountCents ?? calculateAffiliateCommissionCents(payment.amountPaidCents),
+        }
+      }),
+      commissionRateBps: AFFILIATE_COMMISSION_RATE_BPS,
+      commissionTotalsByCurrency: commissionTotalsByCurrency.map((item: any) => ({ currency: item._id, amountCents: item.amountCents })),
+      page,
+      limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    })
+  } catch (error) {
+    console.error("[affiliate] could not list confirmed payments:", error)
+    return res.status(500).json({ error: "failed_to_list_affiliate_payments" })
+  }
+}
+
+function buildAffiliateLink(code: string): string {
+  const frontendBase = String(process.env.FRONT_BASE_URL || "http://localhost:5180").trim().replace(/\/+$/, "")
+  const link = new URL(frontendBase)
+  link.searchParams.set("ref", code)
+  return link.toString()
+}
+
+export async function trackAffiliateClick(req: Request, res: Response) {
+  if (!trustedFrontendOrigin(req.get("origin"))) {
+    return res.status(403).json({ error: "untrusted_origin" })
+  }
+
+  const code = typeof req.body?.code === "string" ? req.body.code.trim() : ""
+  if (!/^[a-f0-9]{24}$/.test(code)) {
+    return res.status(204).end()
+  }
+
+  try {
+    // First-touch attribution: keep the first valid click until signup or expiry.
+    const existingTokenId = verifyAffiliateToken(readCookie(req, AFFILIATE_COOKIE_NAME))
+    if (existingTokenId) {
+      const existingClick = await AffiliateAttribution.findOne({
+        tokenHash: hashAffiliateToken(existingTokenId),
+        referredUserId: { $exists: false },
+        expiresAt: { $gt: new Date() },
+      }).select({ _id: 1 }).lean()
+      if (existingClick) {
+        res.clearCookie(AFFILIATE_COOKIE_NAME, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === "production",
+          sameSite: "lax",
+          path: AFFILIATE_LEGACY_COOKIE_PATH,
+        })
+        return res.status(204).end()
+      }
+    }
+
+    const referrer = await User.findOne({ affiliateReferralCode: code, ...affiliateAccessQuery }).select({ _id: 1 }).lean() as any
+    if (!referrer) return res.status(204).end()
+
+    const tokenId = randomBytes(32).toString("base64url")
+    const now = new Date()
+    await AffiliateAttribution.create({
+      referrerUserId: String(referrer._id),
+      referralCode: code,
+      tokenHash: hashAffiliateToken(tokenId),
+      clickedAt: now,
+      expiresAt: new Date(now.getTime() + AFFILIATE_ATTRIBUTION_TTL_MS),
+    })
+
+    // Remove cookies created by the previous signup-only path during rollout.
+    res.clearCookie(AFFILIATE_COOKIE_NAME, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: AFFILIATE_LEGACY_COOKIE_PATH,
+    })
+    res.cookie(AFFILIATE_COOKIE_NAME, signAffiliateToken(tokenId), {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: AFFILIATE_COOKIE_PATH,
+      maxAge: AFFILIATE_ATTRIBUTION_TTL_MS,
+    })
+    return res.status(204).end()
+  } catch (error) {
+    console.error("[affiliate] click tracking failed:", error)
+    return res.status(500).json({ error: "affiliate_tracking_failed" })
+  }
+}
