@@ -264,6 +264,11 @@ const userSchema = new Schema({
   // Opcional no schema pra permitir backfill incremental (legacy users ainda não têm).
   // Quando preenchido, deve ser único e seguir regex (validado em lib/username.ts).
   username:  { type: String, default: null, lowercase: true, trim: true, sparse: true, index: true, unique: true },
+  // Public non-guessable affiliate code. Generated lazily by the affiliate API.
+  affiliateReferralCode: { type: String, default: undefined, trim: true },
+  // Affiliate tools require explicit admin approval; new and legacy users default to locked.
+  affiliateEnabled: { type: Boolean, default: false },
+  affiliateAccessSetByAdmin: { type: Boolean, default: false },
   passwordHash: { type: String },
   birthday:  { type: String },
   phone:     { type: String },
@@ -485,6 +490,11 @@ userSchema.set("toJSON", {
     return ret
   }
 })
+
+userSchema.index(
+  { affiliateReferralCode: 1 },
+  { unique: true, partialFilterExpression: { affiliateReferralCode: { $type: "string" } } },
+)
 
 export type UserDoc = InferSchemaType<typeof userSchema> & {
   getTemplateLimit: () => number

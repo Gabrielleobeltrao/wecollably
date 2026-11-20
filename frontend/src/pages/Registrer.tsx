@@ -1,8 +1,10 @@
 import { useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
-import { Mail, Lock, User as UserIcon, Eye, EyeOff, AlertCircle, ArrowRight, Check } from "lucide-react"
+import { Mail, Lock, User as UserIcon, Eye, EyeOff, AlertCircle, ArrowRight, Check, Heart } from "lucide-react"
 import { authClient } from "../lib/authClient"
 import AuthLayout from "../components/AuthLayout"
+import { clearAffiliateAttribution, ensureAffiliateAttributionBeforeSignup } from "../lib/affiliateAttribution"
+import { trackAffiliateSupportCodeBeforeSignup } from "../lib/api"
 
 const ERR_MAP: Record<string, string> = {
   USER_ALREADY_EXISTS: "An account with this email already exists. Try logging in.",
@@ -17,6 +19,7 @@ export default function Register() {
   const [lastName,  setLastName]  = useState("")
   const [email,     setEmail]     = useState("")
   const [password,  setPassword]  = useState("")
+  const [supportCode, setSupportCode] = useState("")
   const [showPwd,   setShowPwd]   = useState(false)
 
   const [err, setErr] = useState<string | null>(null)
@@ -37,6 +40,10 @@ export default function Register() {
       setLoading(true)
       const normEmail = email.trim().toLowerCase()
       const fullName = `${firstName.trim()} ${lastName.trim()}`.trim()
+      // An explicitly entered supporter code takes precedence over a referral link.
+      if (supportCode.trim()) await trackAffiliateSupportCodeBeforeSignup(supportCode)
+      // Link attribution is optional, so a tracking outage must not block signup.
+      await ensureAffiliateAttributionBeforeSignup().catch(() => {})
       const { error } = await authClient.signUp.email({
         email:     normEmail,
         password,
@@ -55,6 +62,7 @@ export default function Register() {
       // pra cobrir o caso de BA não auto-logar.
       await authClient.signIn.email({ email: normEmail, password }).catch(() => null)
       await authClient.getSession()
+      clearAffiliateAttribution()
       navigate("/HomeCreator", { replace: true })
     } catch (e: any) {
       setErr(e?.message || "Sign up failed")
@@ -129,6 +137,23 @@ export default function Register() {
               className="w-full h-12 pl-11 pr-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
             />
           </div>
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Support a creator (optional)</span>
+          <div className="relative">
+            <Heart size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
+            <input
+              type="text"
+              autoComplete="off"
+              value={supportCode}
+              onChange={(e) => setSupportCode(e.target.value.toUpperCase())}
+              placeholder="Enter their supporter code"
+              maxLength={20}
+              className="w-full h-12 pl-11 pr-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
+            />
+          </div>
+          <span className="text-[10px] text-[#98a2b3]">This records who you support. It does not apply a discount.</span>
         </label>
 
         {/* Password */}

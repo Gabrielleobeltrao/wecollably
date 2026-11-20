@@ -29,46 +29,58 @@
   100% { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes wecollably-brand-gradient-move {
-  from { transform: translateX(-50%); }
-  to { transform: translateX(0); }
+@keyframes wecollably-logo-shine-sweep {
+  0%, 12% { transform: translateX(-180%) skewX(-20deg); opacity: 0; }
+  18% { opacity: 1; }
+  68% { transform: translateX(340%) skewX(-20deg); opacity: 1; }
+  76%, 100% { transform: translateX(340%) skewX(-20deg); opacity: 0; }
 }
 
 .wecollably-loader-mark {
   position: relative;
-  display: block;
+  display: inline-block;
   overflow: hidden;
+  flex: none;
 }
 
-.wecollably-loader-gradient {
+.wecollably-loader-logo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
+.wecollably-loader-shine {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: 200%;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wecollably-loader-shine-band {
+  position: absolute;
+  inset: -35% auto -35% 0;
+  width: 40%;
   background: linear-gradient(90deg,
-    #f3bf3f 0%,
-    #f3bf3f 3%,
-    #e87428 9%,
-    #e87428 13%,
-    #bf2d99 19%,
-    #bf2d99 23%,
-    #5e51a8 27%,
-    #bf2d99 31%,
-    #bf2d99 35%,
-    #e87428 41%,
-    #e87428 45%,
-    #f3bf3f 50%,
-    #f3bf3f 53%,
-    #e87428 59%,
-    #e87428 63%,
-    #bf2d99 69%,
-    #bf2d99 73%,
-    #5e51a8 77%,
-    #bf2d99 81%,
-    #bf2d99 85%,
-    #e87428 91%,
-    #e87428 95%,
-    #f3bf3f 100%);
-  animation: wecollably-brand-gradient-move 2.4s linear infinite;
+    transparent 0%,
+    rgba(255, 255, 255, 0.3) 24%,
+    rgba(255, 255, 255, 0.95) 43%,
+    #fff 52%,
+    rgba(255, 255, 255, 0.85) 60%,
+    rgba(255, 255, 255, 0.28) 78%,
+    transparent 100%);
+  filter: blur(0.25px) drop-shadow(0 0 7px rgba(255, 255, 255, 1));
+  mix-blend-mode: screen;
+  animation: wecollably-logo-shine-sweep 3.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wecollably-loader-shine-band {
+    animation: none;
+    transform: translateX(26%) skewX(-20deg);
+    opacity: 0.82;
+  }
 }
 
 @layer utilities {

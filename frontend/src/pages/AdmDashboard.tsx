@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom"
 import {
   Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck,
   Mail, AlertCircle, Repeat, Tag as TagIcon, Inbox as InboxIcon, UserPlus, Calendar,
-  DollarSign, TrendingDown, Clock, Sparkles, MailCheck, AlertTriangle, Eye,
+  DollarSign, TrendingDown, Clock, Sparkles, MailCheck, AlertTriangle, Eye, Wallet,
   LogIn, Activity, Timer, Gift, RefreshCw,
 } from "lucide-react"
 import { fetchAdminOverview, isAdmin, toPublicUrl, type AdminOverview } from "../lib/api"
@@ -555,6 +555,13 @@ function fmtMoney(value: number, currency = "USD") {
 
 function RevenueSection({ data }: { data: AdminOverview }) {
   const r = data.revenue
+  const lifetimeCurrencies = r.lifetimeCollectedByCurrency || []
+  const affiliateCurrencies = data.affiliateFinance?.byCurrency || []
+  const affiliateRows = affiliateCurrencies.length
+    ? affiliateCurrencies
+    : [{ currency: r.currency || "USD", referredRevenueCents: 0, earnedCommissionCents: 0, availableToWithdrawCents: 0, paidOutCents: 0, paidInvoiceCount: 0, creatorCount: 0 }]
+  const paidAffiliateInvoices = affiliateCurrencies.reduce((total, row) => total + row.paidInvoiceCount, 0)
+  const affiliateCreatorCount = affiliateCurrencies.reduce((total, row) => total + row.creatorCount, 0)
   const churnRate = (r.activeSubscriptions + r.canceled) > 0
     ? Math.round((r.canceled / (r.activeSubscriptions + r.canceled)) * 100)
     : 0
@@ -601,6 +608,22 @@ function RevenueSection({ data }: { data: AdminOverview }) {
           </div>
           <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold rounded-full px-2.5 py-1 bg-emerald-100 text-emerald-700">
             <TrendingUp size={11} /> ARR {fmtMoney(r.arr, r.currency)}
+          </div>
+          <div className="mt-3 rounded-xl border border-emerald-100 bg-white/85 px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
+              <span className="inline-flex items-center gap-1.5"><Wallet size={11} /> Total collected · all time</span>
+              {r.lifetimeCollectedFetchedAt && <span title={`Updated ${new Date(r.lifetimeCollectedFetchedAt).toLocaleString()}`} className="text-[8px] font-semibold text-emerald-700">Stripe</span>}
+            </div>
+            {lifetimeCurrencies.length ? (
+              <>
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-lg font-extrabold leading-tight tabular-nums text-[#2f2b54]">
+                  {lifetimeCurrencies.map((item) => <span key={item.currency}>{fmtMoney(item.amountCents / 100, item.currency)}</span>)}
+                </div>
+                <div className="mt-1 text-[9px] leading-relaxed text-[#98a2b3]">{lifetimeCurrencies.reduce((total, item) => total + item.paidInvoices, 0)} paid subscription invoices · gross, before refunds and Stripe fees</div>
+              </>
+            ) : (
+              <div className="mt-1 text-xs font-bold text-[#64748b]">{r.lifetimeCollectedByCurrency ? fmtMoney(0, r.currency) : "Unavailable"}</div>
+            )}
           </div>
         </div>
 
@@ -658,6 +681,29 @@ function RevenueSection({ data }: { data: AdminOverview }) {
         </div>
       </div>
 
+      {/* Affiliate liabilities are shown separately from company revenue. */}
+      <div className="border-t border-[#e6e8ec] bg-gradient-to-br from-violet-50 via-white to-amber-50/60 p-5 lg:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#6f4b9d]"><Users size={13} /> Affiliate commissions</h3>
+            <p className="mt-1 text-[10px] text-[#64748b]">Confirmed creator balances, calculated at {data.affiliateFinance?.commissionRateBps ? `${data.affiliateFinance.commissionRateBps / 100}%` : "10%"} of paid subscription invoices.</p>
+          </div>
+          <span className="rounded-full border border-violet-100 bg-white/80 px-2.5 py-1 text-[9px] font-bold text-[#7c65a8]">{affiliateCreatorCount} creators · {paidAffiliateInvoices} paid invoices</span>
+        </div>
+        <div className="mt-3 grid gap-3">
+          {affiliateRows.map((item) => (
+            <div key={item.currency} className="grid grid-cols-1 gap-2 rounded-xl border border-violet-100/80 bg-white/80 p-3 sm:grid-cols-3 sm:gap-3">
+              <AffiliateFinanceTile label="Attributed subscription volume" value={fmtMoney(item.referredRevenueCents / 100, item.currency)} tone="slate" />
+              <AffiliateFinanceTile label="Creator commissions · 10%" value={fmtMoney(item.earnedCommissionCents / 100, item.currency)} tone="purple" />
+              <AffiliateFinanceTile label="Available to withdraw" value={fmtMoney(item.availableToWithdrawCents / 100, item.currency)} tone="amber" />
+            </div>
+          ))}
+        </div>
+        {!data.affiliateFinance?.payoutTrackingConfigured && (
+          <p className="mt-2 text-[9px] leading-relaxed text-[#8b7b9d]">Payouts are not recorded in the system yet, so the available balance equals all confirmed commissions. This is creator money owed, separate from WeCollably revenue.</p>
+        )}
+      </div>
+
       {/* Status breakdown bar — sempre visível (StatusBar tem seu próprio zero state) */}
       <div className="border-t border-[#e6e8ec] p-5">
         <div className="flex items-center justify-between mb-2">
@@ -674,6 +720,20 @@ function RevenueSection({ data }: { data: AdminOverview }) {
         />
       </div>
     </section>
+  )
+}
+
+function AffiliateFinanceTile({ label, value, tone }: { label: string; value: string; tone: "slate" | "purple" | "amber" }) {
+  const tones = {
+    slate: "text-[#475569]",
+    purple: "text-[#6f4b9d]",
+    amber: "text-[#b7791f]",
+  }
+  return (
+    <div className="min-w-0 rounded-lg border border-[#f0f2f6] bg-white px-3 py-2">
+      <div className="truncate text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">{label}</div>
+      <div className={`mt-1 text-lg font-extrabold tabular-nums ${tones[tone]}`}>{value}</div>
+    </div>
   )
 }
 
