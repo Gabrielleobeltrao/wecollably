@@ -3,8 +3,8 @@ import { useNavigate } from "react-router-dom"
 import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, AlertCircle,
   Mail, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
-  User as UserIcon, Plus, Trash2, Clock, Gift, Settings,
-  Megaphone, AlertTriangle, Instagram, Youtube,
+  User as UserIcon, Plus, Trash2, Clock, Gift, Settings, Copy, Link2, Ban, RotateCcw,
+  Megaphone, AlertTriangle, Instagram, Youtube, DollarSign, Wallet, UsersRound,
   Calendar, Repeat, Eye, Sparkles, Loader2,
   Play, Pause,
 } from "lucide-react"
@@ -18,7 +18,8 @@ import {
 } from "../lib/aiGeneratorOptions"
 import {
   isAdmin,
-  listAdminUsers, getAdminUser, updateAdminUser, getAdminConversation,
+  listAdminUsers, getAdminUser, updateAdminUser, getAdminConversation, adminUpdateAffiliateReferral,
+  adminUpdateAffiliateAccess, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode,
   toPublicUrl, planLabel, aiGenerateTemplate,
   checkUsernameAvailable, getAdminCampaignSchedule, adminCampaignAction, adminUpdateCampaign,
   listBrands, getBrand,
@@ -30,7 +31,7 @@ import {
 import { buildContactSchedule } from "../lib/contactSchedule"
 import { effectiveStartDate } from "../lib/campaignSchedule"
 
-type Tab = "account" | "templates" | "inbox" | "campaigns"
+type Tab = "account" | "affiliate" | "templates" | "inbox" | "campaigns"
 
 function useDebounced<T>(value: T, delay = 300): T {
   const [v, setV] = useState(value)
@@ -461,7 +462,10 @@ export default function AdmUsers() {
 
               {/* Tabs */}
               <div className="flex border-b border-[#e6e8ec] px-2 shrink-0 overflow-x-auto">
-                <TabButton active={tab === "account"} onClick={() => setTab("account")} icon={<UserIcon size={14} />}>Account</TabButton>
+                <TabButton active={tab === "account"} onClick={() => setTab("account")} icon={<UserIcon size={14} />}>Accounts</TabButton>
+                <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<Gift size={14} />}>
+                  Affiliates{detail?.affiliate?.referrals ? ` (${detail.affiliate.referrals.length})` : ""}
+                </TabButton>
                 <TabButton active={tab === "templates"} onClick={() => setTab("templates")} icon={<FileText size={14} />}>
                   Templates{detail ? ` (${detail.user.templates?.length || 0})` : ""}
                 </TabButton>
@@ -944,6 +948,15 @@ export default function AdmUsers() {
                       </>
                     )}
 
+                    {tab === "affiliate" && (
+                      <AdminAffiliatePanel
+                        userId={detail.user.id}
+                        affiliate={getAffiliatePreview(detail.user.id, detail.affiliate, rows)}
+                        preview={import.meta.env.DEV && !detail.affiliate.referrals.length && !detail.affiliate.referredBy}
+                        onUpdated={setDetail}
+                      />
+                    )}
+
                   </div>
                 )}
               </div>
@@ -1340,6 +1353,468 @@ export default function AdmUsers() {
 
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
     </main>
+  )
+}
+
+function getAffiliatePreview(
+  userId: string,
+  affiliate: AdminUserDetail["affiliate"],
+  accounts: AdminUserRow[],
+): AdminUserDetail["affiliate"] {
+  if (!import.meta.env.DEV || affiliate.referrals.length || affiliate.referredBy) return affiliate
+
+  const code = affiliate.referralCode || "d3a91f6c82b74e0a59c1f8b2"
+  const now = Date.now()
+  const event = (action: "linked" | "admin_assigned", daysAgo: number) => ({
+    action,
+    fromReferrerUserId: null,
+    fromReferralCode: null,
+    toReferrerUserId: userId,
+    toReferralCode: code,
+    performedByUserId: action === "linked" ? "system" : "dev-preview",
+    at: new Date(now - daysAgo * 86400000).toISOString(),
+  })
+  const samplePeople = [
+    { name: "Tiago Nascimento", email: "tiago.nascimento@example.test", status: "active" as const, daysAgo: 3 },
+    { name: "Bruno Ribeiro", email: "bruno.ribeiro@example.test", status: "active" as const, daysAgo: 9 },
+    { name: "Marília Santos", email: "marilia.santos@example.test", status: "cancelled" as const, daysAgo: 18 },
+  ].map((person, index) => ({
+    id: `dev-sample-${index}`,
+    userId: `dev-sample-${index}`,
+    name: person.name,
+    email: person.email,
+    referralCode: null,
+    codeUsed: code,
+    status: person.status,
+    source: "link" as const,
+    claimedAt: new Date(now - person.daysAgo * 86400000).toISOString(),
+    cancelledAt: person.status === "cancelled" ? new Date(now - (person.daysAgo - 2) * 86400000).toISOString() : null,
+    history: [event("linked", person.daysAgo)],
+  }))
+
+  const existingPeople = accounts
+    .filter(account => account.id !== userId && !samplePeople.some(person => person.email.toLowerCase() === account.email.toLowerCase()))
+    .slice(0, 3)
+    .map((account, index) => ({
+      id: `dev-existing-${account.id}`,
+      userId: account.id,
+      name: account.name || `${account.firstName} ${account.lastName}`.trim() || account.email,
+      email: account.email,
+      referralCode: null,
+      codeUsed: code,
+      status: "active" as const,
+      source: "admin" as const,
+      claimedAt: new Date(now - (5 + index * 7) * 86400000).toISOString(),
+      cancelledAt: null,
+      history: [event("admin_assigned", 5 + index * 7)],
+    }))
+
+  const url = new URL(window.location.href)
+  url.pathname = "/"
+  url.search = ""
+  url.searchParams.set("ref", code)
+  return {
+    enabled: affiliate.enabled,
+    referralCode: code,
+    referralLink: url.toString(),
+    supportCodes: affiliate.supportCodes,
+    pendingVisits: affiliate.referralCode ? affiliate.pendingVisits : 2,
+    totalReferrals: samplePeople.length + existingPeople.length,
+    activeReferrals: samplePeople.filter(person => person.status === "active").length + existingPeople.length,
+    cancelledReferrals: samplePeople.filter(person => person.status === "cancelled").length,
+    confirmedPayments: affiliate.confirmedPayments,
+    pendingCommissionPayments: affiliate.pendingCommissionPayments,
+    paymentVolumeByCurrency: affiliate.paymentVolumeByCurrency,
+    commissionByCurrency: affiliate.commissionByCurrency,
+    referredBy: null,
+    referrals: [...samplePeople, ...existingPeople],
+  }
+}
+
+function AdminAffiliatePanel({ userId, affiliate, preview = false, onUpdated }: {
+  userId: string
+  affiliate: AdminUserDetail["affiliate"]
+  preview?: boolean
+  onUpdated: (detail: AdminUserDetail) => void
+}) {
+  const [editingReferredId, setEditingReferredId] = useState<string | null>(null)
+  const [query, setQuery] = useState("")
+  const debouncedQuery = useDebounced(query, 250)
+  const [matches, setMatches] = useState<AdminUserRow[]>([])
+  const [searching, setSearching] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
+  const [newSupportCode, setNewSupportCode] = useState("")
+  const [newSupportCodeLabel, setNewSupportCodeLabel] = useState("")
+
+  useEffect(() => {
+    let alive = true
+    if (debouncedQuery.trim().length < 2 || !editingReferredId) {
+      setMatches([])
+      return () => { alive = false }
+    }
+    setSearching(true)
+    listAdminUsers({ q: debouncedQuery.trim(), page: 1, limit: 8 })
+      .then((response) => { if (alive) setMatches(response.data.filter(account => account.id !== editingReferredId)) })
+      .catch(() => { if (alive) setMatches([]) })
+      .finally(() => { if (alive) setSearching(false) })
+    return () => { alive = false }
+  }, [debouncedQuery, editingReferredId])
+
+  async function refreshAfterChange(text: string) {
+    setMessage(null)
+    setSaving(true)
+    try {
+      const updated = await getAdminUser(userId)
+      onUpdated(updated)
+      setEditingReferredId(null)
+      setQuery("")
+      setMessage({ text })
+    } catch (error: any) {
+      setMessage({ text: error?.message || "Could not refresh affiliate data.", error: true })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function assign(referredId: string, referrer: AdminUserRow) {
+    setSaving(true)
+    setMessage(null)
+    try {
+      await adminUpdateAffiliateReferral(referredId, { action: "assign", referrerUserId: referrer.id })
+      await refreshAfterChange(`Referral assigned to ${referrer.name || referrer.email}.`)
+    } catch (error: any) {
+      setSaving(false)
+      setMessage({ text: error?.message || "Could not assign referral.", error: true })
+    }
+  }
+
+  async function cancel(referredId: string, label: string) {
+    if (!window.confirm(`Cancel the affiliate attribution for ${label}? The signup record will remain in the audit history.`)) return
+    setSaving(true)
+    setMessage(null)
+    try {
+      await adminUpdateAffiliateReferral(referredId, { action: "cancel" })
+      await refreshAfterChange("Referral attribution cancelled.")
+    } catch (error: any) {
+      setSaving(false)
+      setMessage({ text: error?.message || "Could not cancel referral.", error: true })
+    }
+  }
+
+  async function updateAffiliateAccess(enabled: boolean) {
+    setSaving(true)
+    setMessage(null)
+    try {
+      await adminUpdateAffiliateAccess(userId, enabled)
+      await refreshAfterChange(enabled ? "Affiliate access enabled; a supporter code was generated if needed." : "Affiliate access disabled. Existing referrals remain recorded.")
+    } catch (error: any) {
+      setSaving(false)
+      setMessage({ text: error?.message || "Could not update affiliate access.", error: true })
+    }
+  }
+
+  async function addSupportCode(code?: string) {
+    setSaving(true)
+    setMessage(null)
+    try {
+      await adminCreateAffiliateSupportCode(userId, { code, label: newSupportCodeLabel })
+      setNewSupportCode("")
+      setNewSupportCodeLabel("")
+      await refreshAfterChange(code ? "Supporter code added." : "A unique supporter code was generated.")
+    } catch (error: any) {
+      setSaving(false)
+      setMessage({ text: error?.message === "affiliate_code_taken" ? "That code is already assigned to another creator." : error?.message || "Could not add supporter code.", error: true })
+    }
+  }
+
+  async function toggleSupportCode(codeId: string, active: boolean) {
+    setSaving(true)
+    setMessage(null)
+    try {
+      await adminUpdateAffiliateSupportCode(userId, codeId, { active })
+      await refreshAfterChange(active ? "Supporter code reactivated." : "Supporter code deactivated. Existing referrals stay linked.")
+    } catch (error: any) {
+      setSaving(false)
+      setMessage({ text: error?.message || "Could not update supporter code.", error: true })
+    }
+  }
+
+  function startAssign(referredId: string) {
+    setEditingReferredId(referredId)
+    setQuery("")
+    setMatches([])
+    setMessage(null)
+  }
+
+  const referredBy = affiliate.referredBy
+  const referredByIsSelf = referredBy?.userId === userId
+
+  return (
+    <div className="flex flex-col gap-5">
+      <section className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+        <AdminAffiliateMetric icon={<UsersRound size={13} />} label="Referrals" value={affiliate.referrals.length} note={`${affiliate.referrals.filter(referral => referral.status === "active").length} active`} />
+        <AdminAffiliateMetric icon={<Link2 size={13} />} label="Pending visits" value={affiliate.pendingVisits} note="Referral links clicked" />
+        <AdminAffiliateMetric icon={<CheckCircle2 size={13} />} label="Paid invoices" value={affiliate.confirmedPayments} note="Stripe confirmed" />
+        <AdminAffiliateMetric icon={<DollarSign size={13} />} label="Referred spend" value={formatAdminCurrencyGroups(affiliate.paymentVolumeByCurrency)} note="Confirmed subscription payments" />
+        <AdminAffiliateMetric
+          icon={<Wallet size={13} />}
+          label="Commission"
+          value={affiliate.commissionByCurrency.length ? formatAdminCurrencyGroups(affiliate.commissionByCurrency) : "Rate not set"}
+          note={affiliate.pendingCommissionPayments ? `${affiliate.pendingCommissionPayments} paid invoices await a rate` : "Commission rate not configured"}
+        />
+        <AdminAffiliateMetric icon={<Wallet size={13} />} label="Paid out" value="Not configured" note="Payout tracking isn’t set up" />
+      </section>
+
+      {preview && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          Development preview: Tiago, Bruno, Marília and the extra referral rows are sample data. Referral actions are disabled; affiliate access and supporter-code settings are real.
+        </div>
+      )}
+      {message && (
+        <div className={`rounded-xl border px-3 py-2 text-xs ${message.error ? "border-red-200 bg-red-50 text-red-700" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>
+          {message.text}
+        </div>
+      )}
+
+      <section className="rounded-2xl border border-[#e6e8ec] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <Label>Affiliate access</Label>
+            <p className="mt-1 text-xs text-[#64748b]">Controls whether this creator can use the Affiliate page and share links or supporter codes.</p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={affiliate.enabled}
+            disabled={saving}
+            onClick={() => updateAffiliateAccess(!affiliate.enabled)}
+            className={`relative h-7 w-12 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${affiliate.enabled ? "bg-emerald-500" : "bg-[#cbd0d8]"}`}
+          >
+            <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${affiliate.enabled ? "left-6" : "left-1"}`} />
+          </button>
+        </div>
+        <div className="mt-2 text-[10px] font-semibold text-[#64748b]">{affiliate.enabled ? "Enabled" : "Disabled"}</div>
+      </section>
+
+      <section className="rounded-2xl border border-[#e6e8ec] p-4">
+        <div>
+          <Label>Supporter codes</Label>
+          <p className="mt-1 text-xs text-[#64748b]">Each code is globally unique. Add another code for a campaign; existing codes and past referrals stay attached to this creator.</p>
+        </div>
+        {affiliate.enabled && (
+          <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(150px,1fr)_minmax(130px,0.8fr)_auto_auto]">
+            <input value={newSupportCode} onChange={event => setNewSupportCode(event.target.value.toUpperCase())} placeholder="Custom code (e.g. TIAGO-BLACK)" className="h-9 min-w-0 rounded-xl border border-[#e6e8ec] px-3 text-xs uppercase outline-none focus:border-[#8175c6]" />
+            <input value={newSupportCodeLabel} onChange={event => setNewSupportCodeLabel(event.target.value)} placeholder="Campaign label (optional)" maxLength={50} className="h-9 min-w-0 rounded-xl border border-[#e6e8ec] px-3 text-xs outline-none focus:border-[#8175c6]" />
+            <button disabled={saving} onClick={() => addSupportCode(newSupportCode || undefined)} className="h-9 rounded-xl bg-[#2f2b54] px-3 text-xs font-semibold text-white hover:bg-[#403a70] disabled:opacity-50">{newSupportCode ? "Add custom" : "Generate"}</button>
+          </div>
+        )}
+        {affiliate.supportCodes.length ? (
+          <div className="mt-3 divide-y divide-[#edf0f3] rounded-xl border border-[#edf0f3]">
+            {affiliate.supportCodes.map(code => (
+              <div key={code.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="text-sm font-bold tracking-wide text-[#2f2b54]">{code.code}</code>
+                    <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${code.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{code.active ? "Active" : "Inactive"}</span>
+                    {code.label && <span className="text-[10px] text-[#64748b]">{code.label}</span>}
+                  </div>
+                  <div className="mt-0.5 text-[9px] text-[#98a2b3]">Created {fmt(code.createdAt)}</div>
+                </div>
+                <button disabled={saving} onClick={() => toggleSupportCode(code.id, !code.active)} className="h-8 rounded-full border border-[#d9dce3] px-3 text-[10px] font-semibold text-[#475569] hover:bg-[#f8f9fb] disabled:opacity-50">{code.active ? "Deactivate" : "Reactivate"}</button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 rounded-xl border border-dashed border-[#e6e8ec] p-3 text-center text-xs text-[#98a2b3]">{affiliate.enabled ? "No supporter code yet." : "Enable affiliate access to generate and manage supporter codes."}</p>
+        )}
+        <p className="mt-2 text-[10px] text-[#98a2b3]">Codes only identify the creator being supported; they do not apply a discount.</p>
+      </section>
+
+      <section className="rounded-2xl border border-[#e6e8ec] p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <Label>Referral link</Label>
+            <p className="mt-1 text-xs text-[#64748b]">Code and link belonging to this account.</p>
+          </div>
+          <span className="rounded-full bg-[#f4f1ff] px-2.5 py-1 text-[10px] font-bold text-[#5e51a8]">
+            {affiliate.pendingVisits} pending {affiliate.pendingVisits === 1 ? "visit" : "visits"}
+          </span>
+        </div>
+        {affiliate.referralCode ? (
+          <div className="mt-3 grid gap-2 sm:grid-cols-[150px_1fr_auto]">
+            <div className="rounded-xl bg-[#f8f9fb] px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-[#98a2b3]">Referral code</div>
+              <div className="mt-0.5 break-all text-sm font-bold text-[#2f2b54]">{affiliate.referralCode}</div>
+            </div>
+            <div className="min-w-0 rounded-xl bg-[#f8f9fb] px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-[#98a2b3]">Share link</div>
+              <div className="mt-0.5 truncate text-xs text-[#475569]">{affiliate.referralLink || "Link not configured"}</div>
+            </div>
+            {affiliate.referralLink && (
+              <button
+                onClick={() => navigator.clipboard?.writeText(affiliate.referralLink!).then(() => setMessage({ text: "Referral link copied." })).catch(() => setMessage({ text: "Could not copy referral link.", error: true }))}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#e6e8ec] px-3 text-xs font-semibold text-[#475569] hover:bg-[#f8f9fb]"
+              ><Copy size={13} /> Copy</button>
+            )}
+          </div>
+        ) : (
+          <p className="mt-3 rounded-xl bg-[#f8f9fb] p-3 text-xs text-[#64748b]">This account has not generated a referral code yet.</p>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-[#e6e8ec] p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <Label>Referred by</Label>
+            <p className="mt-1 text-xs text-[#64748b]">The account that referred this user, including admin corrections.</p>
+          </div>
+          {!referredBy && <button disabled={preview} title={preview ? "Disabled in development preview" : undefined} onClick={() => startAssign(userId)} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#2f2b54] px-3 text-xs font-semibold text-white hover:bg-[#403a70] disabled:cursor-not-allowed disabled:opacity-40"><Plus size={13} /> Assign referrer</button>}
+        </div>
+        {referredBy ? (
+          <div className="mt-3 rounded-xl bg-[#f8f9fb] p-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="truncate text-sm font-semibold text-[#2f2b54]">{referredBy.name}</div>
+                <div className="truncate text-xs text-[#64748b]">{referredBy.email}</div>
+                <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
+                  <span className={`rounded-full px-2 py-0.5 font-bold ${referredBy.status === "active" ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{referredBy.status}</span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[#64748b]">{referredBy.source === "admin" ? "Admin assigned" : referredBy.source === "code" ? "Supporter code" : "Link signup"}</span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[#64748b]">Code used: {referredBy.codeUsed}</span>
+                  {referredBy.claimedAt && <span className="rounded-full bg-white px-2 py-0.5 text-[#64748b]">Joined {fmt(referredBy.claimedAt)}</span>}
+                </div>
+              </div>
+              <div className="flex shrink-0 gap-1.5">
+                <button disabled={saving || preview || referredByIsSelf} title={preview ? "Disabled in development preview" : undefined} onClick={() => startAssign(userId)} className="h-8 rounded-full border border-[#d9dce3] px-3 text-xs font-semibold text-[#475569] hover:bg-white disabled:cursor-not-allowed disabled:opacity-40">Change</button>
+                {referredBy.status === "active" ? (
+                  <button disabled={saving || preview} title={preview ? "Disabled in development preview" : undefined} onClick={() => cancel(userId, "this account")} className="inline-flex h-8 items-center gap-1 rounded-full border border-red-200 px-3 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"><Ban size={12} /> Cancel</button>
+                ) : (
+                  <button disabled={saving || preview} title={preview ? "Disabled in development preview" : undefined} onClick={() => startAssign(userId)} className="inline-flex h-8 items-center gap-1 rounded-full border border-emerald-200 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-40"><RotateCcw size={12} /> Restore</button>
+                )}
+              </div>
+            </div>
+            <AffiliateHistory history={referredBy.history} />
+          </div>
+        ) : (
+          <p className="mt-3 rounded-xl border border-dashed border-[#e6e8ec] p-4 text-center text-xs text-[#98a2b3]">No referral attribution recorded.</p>
+        )}
+        {editingReferredId === userId && <AffiliateAssigneeSearch query={query} setQuery={setQuery} matches={matches} searching={searching} saving={saving} onSelect={(account) => assign(userId, account)} onClose={() => setEditingReferredId(null)} />}
+      </section>
+
+      <section className="rounded-2xl border border-[#e6e8ec] p-4">
+        <div className="flex items-end justify-between gap-3">
+          <div><Label>Accounts referred by this user</Label><p className="mt-1 text-xs text-[#64748b]">{affiliate.referrals.length} referred {affiliate.referrals.length === 1 ? "account" : "accounts"}; cancelled records remain in the audit trail.</p></div>
+        </div>
+        {affiliate.referrals.length ? (
+          <div className="mt-3 flex flex-col gap-2">
+            {affiliate.referrals.map((referral) => (
+              <div key={referral.id} className="rounded-xl border border-[#edf0f3] p-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-[#2f2b54]">{referral.name}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${referral.status === "active" ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{referral.status}</span>
+                      <span className="rounded-full bg-[#f5f6f8] px-2 py-0.5 text-[10px] text-[#64748b]">{referral.source === "admin" ? "Admin assigned" : referral.source === "code" ? "Supporter code" : "Link signup"}</span>
+                    </div>
+                    <div className="mt-0.5 truncate text-xs text-[#64748b]">{referral.email}</div>
+                    <div className="mt-1 text-[10px] text-[#98a2b3]">Used code {referral.codeUsed}{referral.claimedAt ? ` · Joined ${fmt(referral.claimedAt)}` : ""}</div>
+                  </div>
+                  <div className="flex shrink-0 gap-1.5">
+                    <button disabled={saving || preview} title={preview ? "Disabled in development preview" : undefined} onClick={() => startAssign(referral.userId)} className="h-8 rounded-full border border-[#d9dce3] px-3 text-xs font-semibold text-[#475569] hover:bg-[#f8f9fb] disabled:cursor-not-allowed disabled:opacity-40">Change</button>
+                    {referral.status === "active" ? (
+                      <button disabled={saving || preview} title={preview ? "Disabled in development preview" : undefined} onClick={() => cancel(referral.userId, referral.email)} className="inline-flex h-8 items-center gap-1 rounded-full border border-red-200 px-3 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"><Ban size={12} /> Cancel</button>
+                    ) : (
+                      <button disabled={saving || preview} title={preview ? "Disabled in development preview" : undefined} onClick={() => startAssign(referral.userId)} className="inline-flex h-8 items-center gap-1 rounded-full border border-emerald-200 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-40"><RotateCcw size={12} /> Restore</button>
+                    )}
+                  </div>
+                </div>
+                <AffiliateHistory history={referral.history} />
+                {!preview && editingReferredId === referral.userId && <AffiliateAssigneeSearch query={query} setQuery={setQuery} matches={matches} searching={searching} saving={saving} onSelect={(account) => assign(referral.userId, account)} onClose={() => setEditingReferredId(null)} />}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 rounded-xl border border-dashed border-[#e6e8ec] p-4 text-center text-xs text-[#98a2b3]">No users have signed up with this referral code.</p>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function formatAdminCurrencyGroups(groups: Array<{ currency: string; amountCents: number }>): string {
+  if (!groups.length) return "—"
+  return groups.map(({ currency, amountCents }) => {
+    try {
+      return new Intl.NumberFormat(undefined, { style: "currency", currency: currency.toUpperCase(), maximumFractionDigits: 2 }).format(amountCents / 100)
+    } catch {
+      return `${(amountCents / 100).toFixed(2)} ${currency.toUpperCase()}`
+    }
+  }).join(" · ")
+}
+
+function AdminAffiliateMetric({ icon, label, value, note }: {
+  icon: React.ReactNode
+  label: string
+  value: number | string
+  note: string
+}) {
+  return (
+    <div className="min-w-0 rounded-xl border border-[#e6e8ec] bg-white p-3 shadow-sm">
+      <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">{icon}{label}</div>
+      <div className="mt-2 truncate text-sm font-bold tabular-nums text-[#2f2b54]" title={String(value)}>{value}</div>
+      <div className="mt-1 truncate text-[9px] text-[#98a2b3]" title={note}>{note}</div>
+    </div>
+  )
+}
+
+function AffiliateAssigneeSearch({ query, setQuery, matches, searching, saving, onSelect, onClose }: {
+  query: string
+  setQuery: (query: string) => void
+  matches: AdminUserRow[]
+  searching: boolean
+  saving: boolean
+  onSelect: (account: AdminUserRow) => void
+  onClose: () => void
+}) {
+  return (
+    <div className="mt-3 rounded-xl border border-[#ddd8f4] bg-white p-3 shadow-sm">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-bold text-[#2f2b54]">Assign referral to another account</div>
+        <button onClick={onClose} aria-label="Close referrer search" className="rounded-full p-1 text-[#98a2b3] hover:bg-[#f4f5f7]"><X size={14} /></button>
+      </div>
+      <div className="relative mt-2">
+        <SearchIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
+        <input autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by name or email" className="h-10 w-full rounded-xl border border-[#e6e8ec] bg-[#fafbfc] pl-9 pr-3 text-sm outline-none focus:border-[#8175c6]" />
+      </div>
+      <div className="mt-2 max-h-52 overflow-y-auto">
+        {searching ? <div className="py-4 text-center text-xs text-[#98a2b3]">Searching accounts…</div> : query.trim().length < 2 ? <div className="py-3 text-xs text-[#98a2b3]">Type at least 2 characters.</div> : matches.length === 0 ? <div className="py-3 text-xs text-[#98a2b3]">No matching accounts.</div> : matches.map(account => (
+          <button key={account.id} disabled={saving} onClick={() => onSelect(account)} className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-[#f8f7fd] disabled:opacity-50">
+            <span className="min-w-0"><span className="block truncate text-xs font-semibold text-[#2f2b54]">{account.name || `${account.firstName} ${account.lastName}`.trim() || account.email}</span><span className="block truncate text-[10px] text-[#64748b]">{account.email}</span></span>
+            <Link2 size={14} className="shrink-0 text-[#8175c6]" />
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function AffiliateHistory({ history }: { history: AdminUserDetail["affiliate"]["referrals"][number]["history"] }) {
+  if (!history?.length) return null
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer select-none text-[10px] font-semibold text-[#8175c6]">Audit history ({history.length})</summary>
+      <div className="mt-2 flex flex-col gap-1.5 border-l-2 border-[#e6e2f7] pl-3">
+        {[...history].reverse().map((event, index) => (
+          <div key={`${event.at}-${index}`} className="text-[10px] leading-relaxed text-[#64748b]">
+            <span className="font-semibold text-[#475569]">{event.action.replaceAll("_", " ")}</span>
+            {event.fromReferralCode && <> · from <code>{event.fromReferralCode}</code></>}
+            {event.toReferralCode && <> · to <code>{event.toReferralCode}</code></>}
+            {event.performedByUserId && <> · by <code>{event.performedByUserId}</code></>}
+            {event.at && <> · {fmt(event.at)}</>}
+          </div>
+        ))}
+      </div>
+    </details>
   )
 }
 

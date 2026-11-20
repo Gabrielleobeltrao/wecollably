@@ -1,18 +1,36 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
 import dayjs from "dayjs"
+import { randomBytes } from "node:crypto"
 import { User, isPlanUpgrade, PLAN_LIMITS } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { AiUsageLog } from "../models/aiUsageLog.js"
 import { Campaign } from "../models/campaign.js"
+import { AffiliateAttribution } from "../models/affiliateAttribution.js"
+import { AffiliatePayment } from "../models/affiliatePayment.js"
+import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
 import { getStripeRevenue } from "../services/stripeRevenue.js"
+import { getStripeLifetimeRevenue } from "../services/stripeLifetimeRevenue.js"
+import { ensureAffiliateReferralCode } from "../services/affiliateCode.js"
+import { hashAffiliateToken } from "../services/affiliateAttribution.js"
+import { createAffiliateSupportCode, ensureAffiliateSupportCode } from "../services/affiliateSupportCodes.js"
+import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
+import { backfillAffiliatePaymentCommissions } from "../services/affiliateCommission.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
 
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+function affiliateLinkForCode(code: string | null | undefined): string | null {
+  if (!code) return null
+  const base = String(process.env.FRONT_BASE_URL || "http://localhost:5180").trim().replace(/\/+$/, "")
+  const url = new URL(base)
+  url.searchParams.set("ref", code)
+  return url.toString()
 }
 
 /**
@@ -565,8 +583,30 @@ export async function getOverview(req: Request, res: Response) {
     const localTrialing   = subStatusMap.trialing || 0
 
     // Stripe real (cacheado 5min)
-    const stripeRev = await getStripeRevenue().catch(() => null)
+    const [stripeRev, stripeLifetimeRev] = await Promise.all([
+      getStripeRevenue().catch(() => null),
+      getStripeLifetimeRevenue().catch(() => null),
+    ])
     const usingStripe = !!stripeRev
+
+    // Affiliate payouts are not integrated yet. Until a payout ledger exists,
+    // confirmed commission is the outstanding creator balance shown in Admin.
+    let affiliateFinanceGroups: any[] = []
+    try {
+      await backfillAffiliatePaymentCommissions()
+      affiliateFinanceGroups = await AffiliatePayment.aggregate([
+        { $group: {
+          _id: "$currency",
+          referredRevenueCents: { $sum: "$amountPaidCents" },
+          commissionDueCents: { $sum: { $ifNull: ["$commissionAmountCents", 0] } },
+          paidInvoiceCount: { $sum: 1 },
+          creatorIds: { $addToSet: "$referrerUserId" },
+        } },
+        { $sort: { _id: 1 } },
+      ])
+    } catch (error) {
+      console.error("[admin] failed to load affiliate finance summary:", error)
+    }
 
     // MRR estimado a partir do mix local — usa preços do env.
     const mrrByPlan = {
@@ -739,6 +779,21 @@ export async function getOverview(req: Request, res: Response) {
         newProInRange,     // legado
         newProRevenue,     // legado
         endingSoon:          endingSoonCount,
+        lifetimeCollectedByCurrency: stripeLifetimeRev?.byCurrency ?? null,
+        lifetimeCollectedFetchedAt: stripeLifetimeRev?.fetchedAt ?? null,
+      },
+      affiliateFinance: {
+        commissionRateBps: 1_000,
+        payoutTrackingConfigured: false,
+        byCurrency: affiliateFinanceGroups.map((group: any) => ({
+          currency: String(group._id || "USD").toUpperCase(),
+          referredRevenueCents: group.referredRevenueCents || 0,
+          earnedCommissionCents: group.commissionDueCents || 0,
+          availableToWithdrawCents: group.commissionDueCents || 0,
+          paidOutCents: 0,
+          paidInvoiceCount: group.paidInvoiceCount || 0,
+          creatorCount: Array.isArray(group.creatorIds) ? group.creatorIds.length : 0,
+        })),
       },
       // ===== Access log =====
       // Lifetime: total logins desde sempre + tempo total + avg duration.
@@ -1121,6 +1176,103 @@ export async function getUserDetail(req: Request, res: Response) {
       }
     }))
 
+    // ===== Affiliate attribution =====
+    const accountId = String(oid)
+    await backfillAffiliatePaymentCommissions(accountId)
+    const [affiliateReferrals, referredByRecord, pendingAffiliateVisits, affiliateSupportCodes, affiliatePaymentGroups] = await Promise.all([
+      AffiliateAttribution.find({ referredUserId: { $exists: true }, referrerUserId: accountId })
+        .sort({ claimedAt: -1 }).lean() as any,
+      AffiliateAttribution.findOne({ referredUserId: accountId }).lean() as any,
+      AffiliateAttribution.countDocuments({
+        referrerUserId: accountId,
+        referredUserId: { $exists: false },
+        expiresAt: { $gt: new Date() },
+      }),
+      AffiliateSupportCode.find({ ownerUserId: accountId }).sort({ createdAt: 1 }).lean() as any,
+      AffiliatePayment.aggregate([
+        { $match: { referrerUserId: accountId } },
+        { $group: {
+          _id: "$currency",
+          paymentCount: { $sum: 1 },
+          paymentVolumeCents: { $sum: "$amountPaidCents" },
+          commissionAmountCents: { $sum: { $ifNull: ["$commissionAmountCents", 0] } },
+          commissionPaymentCount: { $sum: { $cond: [{ $ne: ["$commissionAmountCents", null] }, 1, 0] } },
+          pendingCommissionPayments: { $sum: { $cond: [{ $eq: ["$commissionAmountCents", null] }, 1, 0] } },
+        } },
+        { $sort: { _id: 1 } },
+      ]),
+    ])
+    const relatedAffiliateUserIds = [...new Set([
+      ...affiliateReferrals.map((record: any) => String(record.referredUserId)),
+      ...(referredByRecord ? [String(referredByRecord.referrerUserId)] : []),
+    ])].filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id))
+    const relatedAffiliateUsers = relatedAffiliateUserIds.length
+      ? await User.find({ _id: { $in: relatedAffiliateUserIds } })
+          .select({ name: 1, firstName: 1, lastName: 1, email: 1, affiliateReferralCode: 1 }).lean() as any[]
+      : []
+    const affiliateUsersById = new Map(relatedAffiliateUsers.map((related: any) => [String(related._id), related]))
+    const affiliateUserSummary = (id: string) => {
+      const related: any = affiliateUsersById.get(id)
+      return {
+        userId: id,
+        name: related
+          ? related.name || [related.firstName, related.lastName].filter(Boolean).join(" ").trim() || related.email
+          : "Account unavailable",
+        email: related?.email || "",
+        referralCode: related?.affiliateReferralCode || null,
+      }
+    }
+    const mapAffiliateHistory = (record: any) => (record.history || []).map((event: any) => ({
+      action: event.action,
+      fromReferrerUserId: event.fromReferrerUserId || null,
+      fromReferralCode: event.fromReferralCode || null,
+      toReferrerUserId: event.toReferrerUserId || null,
+      toReferralCode: event.toReferralCode || null,
+      performedByUserId: event.performedByUserId,
+      at: event.at,
+    }))
+    const affiliateSummary = {
+      enabled: isAffiliateAccessEnabled(user),
+      referralCode: user.affiliateReferralCode || null,
+      referralLink: affiliateLinkForCode(user.affiliateReferralCode),
+      supportCodes: affiliateSupportCodes.map((code: any) => ({
+        id: String(code._id),
+        code: code.code,
+        label: code.label || "",
+        active: code.active !== false,
+        createdAt: code.createdAt,
+      })),
+      pendingVisits: pendingAffiliateVisits,
+      totalReferrals: affiliateReferrals.length,
+      activeReferrals: affiliateReferrals.filter((record: any) => record.status !== "cancelled").length,
+      cancelledReferrals: affiliateReferrals.filter((record: any) => record.status === "cancelled").length,
+      confirmedPayments: affiliatePaymentGroups.reduce((sum: number, group: any) => sum + group.paymentCount, 0),
+      pendingCommissionPayments: affiliatePaymentGroups.reduce((sum: number, group: any) => sum + group.pendingCommissionPayments, 0),
+      paymentVolumeByCurrency: affiliatePaymentGroups.map((group: any) => ({ currency: group._id, amountCents: group.paymentVolumeCents })),
+      commissionByCurrency: affiliatePaymentGroups
+        .filter((group: any) => group.commissionPaymentCount > 0)
+        .map((group: any) => ({ currency: group._id, amountCents: group.commissionAmountCents })),
+      referredBy: referredByRecord ? {
+        ...affiliateUserSummary(String(referredByRecord.referrerUserId)),
+        codeUsed: referredByRecord.referralCode,
+        status: referredByRecord.status || "active",
+        source: referredByRecord.source || "link",
+        claimedAt: referredByRecord.claimedAt || null,
+        cancelledAt: referredByRecord.cancelledAt || null,
+        history: mapAffiliateHistory(referredByRecord),
+      } : null,
+      referrals: affiliateReferrals.map((record: any) => ({
+        id: String(record._id),
+        ...affiliateUserSummary(String(record.referredUserId)),
+        codeUsed: record.referralCode,
+        status: record.status || "active",
+        source: record.source || "link",
+        claimedAt: record.claimedAt || null,
+        cancelledAt: record.cancelledAt || null,
+        history: mapAffiliateHistory(record),
+      })),
+    }
+
     return res.json({
       user: {
         id:            String(user._id),
@@ -1187,6 +1339,7 @@ export async function getUserDetail(req: Request, res: Response) {
         createdAt:               user.createdAt,
         updatedAt:               user.updatedAt,
       },
+      affiliate: affiliateSummary,
       stats: {
         conversations: conversationCount,
         outbound:      outboundCount,
@@ -1280,6 +1433,190 @@ export async function getUserDetail(req: Request, res: Response) {
   } catch (err) {
     console.error("[admin/users:detail] error:", err)
     return res.status(500).json({ error: "failed_to_load_user" })
+  }
+}
+
+/** PATCH /admin/affiliate/referrals/:referredUserId
+ * Admin can reassign or cancel a referral attribution. Changes are audited and
+ * the original record is retained instead of deleting the signup trail.
+ */
+export async function adminUpdateAffiliateAccess(req: Request, res: Response) {
+  let userObjectId: mongoose.Types.ObjectId
+  try { userObjectId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+  if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "enabled_must_be_boolean" })
+
+  const user = await User.findById(userObjectId).select({ _id: 1 }).lean()
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  const adminUserId = String((req as any).user?._id || "admin")
+
+  try {
+    await User.updateOne({ _id: userObjectId }, { $set: { affiliateEnabled: req.body.enabled, affiliateAccessSetByAdmin: true } })
+    if (req.body.enabled) await ensureAffiliateSupportCode(String(userObjectId), adminUserId)
+    return res.json({ ok: true, enabled: req.body.enabled })
+  } catch (error: any) {
+    console.error("[admin/affiliate] could not update access:", error)
+    return res.status(500).json({ error: "failed_to_update_affiliate_access" })
+  }
+}
+
+export async function adminCreateAffiliateSupportCode(req: Request, res: Response) {
+  let userObjectId: mongoose.Types.ObjectId
+  try { userObjectId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+  const user = await User.findById(userObjectId).select({ _id: 1 }).lean()
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+
+  try {
+    const code = await createAffiliateSupportCode({
+      ownerUserId: String(userObjectId),
+      createdByUserId: String((req as any).user?._id || "admin"),
+      code: typeof req.body?.code === "string" ? req.body.code : undefined,
+      label: typeof req.body?.label === "string" ? req.body.label : undefined,
+    })
+    return res.status(201).json({
+      code: { id: String(code._id), code: code.code, label: code.label || "", active: code.active, createdAt: code.createdAt },
+    })
+  } catch (error: any) {
+    if (error?.message === "invalid_affiliate_code") return res.status(400).json({ error: "invalid_affiliate_code" })
+    if (error?.message === "affiliate_code_taken" || error?.code === 11000) return res.status(409).json({ error: "affiliate_code_taken" })
+    console.error("[admin/affiliate] could not create support code:", error)
+    return res.status(500).json({ error: "failed_to_create_affiliate_code" })
+  }
+}
+
+export async function adminUpdateAffiliateSupportCode(req: Request, res: Response) {
+  let userObjectId: mongoose.Types.ObjectId
+  let codeObjectId: mongoose.Types.ObjectId
+  try {
+    userObjectId = new mongoose.Types.ObjectId(req.params.id)
+    codeObjectId = new mongoose.Types.ObjectId(req.params.codeId)
+  } catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const $set: Record<string, unknown> = {}
+  if (typeof req.body?.active === "boolean") {
+    $set.active = req.body.active
+    $set.deactivatedAt = req.body.active ? null : new Date()
+    $set.deactivatedByUserId = req.body.active ? null : String((req as any).user?._id || "admin")
+  }
+  if (typeof req.body?.label === "string") $set.label = req.body.label.trim().slice(0, 50)
+  if (!Object.keys($set).length) return res.status(400).json({ error: "no_valid_changes" })
+
+  const code = await AffiliateSupportCode.findOneAndUpdate(
+    { _id: codeObjectId, ownerUserId: String(userObjectId) },
+    { $set },
+    { new: true },
+  ).lean() as any
+  if (!code) return res.status(404).json({ error: "affiliate_code_not_found" })
+  return res.json({ code: { id: String(code._id), code: code.code, label: code.label || "", active: code.active, createdAt: code.createdAt } })
+}
+
+export async function adminUpdateAffiliateReferral(req: Request, res: Response) {
+  let referredObjectId: mongoose.Types.ObjectId
+  try { referredObjectId = new mongoose.Types.ObjectId(req.params.referredUserId) }
+  catch { return res.status(400).json({ error: "invalid_referred_user_id" }) }
+
+  const action = String(req.body?.action || "")
+  if (action !== "assign" && action !== "cancel") {
+    return res.status(400).json({ error: "invalid_action" })
+  }
+
+  const referredUser = await User.findById(referredObjectId).select({ _id: 1 }).lean() as any
+  if (!referredUser) return res.status(404).json({ error: "referred_user_not_found" })
+
+  const referredUserId = String(referredObjectId)
+  const adminUserId = String((req as any).user?._id || "admin")
+  const current = await AffiliateAttribution.findOne({ referredUserId }).lean() as any
+  const now = new Date()
+
+  try {
+    if (action === "cancel") {
+      if (!current) return res.status(404).json({ error: "referral_attribution_not_found" })
+      if (current.status === "cancelled") return res.json({ ok: true, changed: false })
+
+      const result = await AffiliateAttribution.updateOne(
+        { _id: current._id, status: { $ne: "cancelled" } },
+        {
+          $set: { status: "cancelled", cancelledAt: now, cancelledByUserId: adminUserId },
+          $push: { history: {
+            action: "cancelled",
+            fromReferrerUserId: String(current.referrerUserId),
+            fromReferralCode: String(current.referralCode),
+            performedByUserId: adminUserId,
+            at: now,
+          } },
+        },
+      )
+      if (result.modifiedCount === 0) return res.status(409).json({ error: "referral_changed_concurrently" })
+      return res.json({ ok: true, changed: true })
+    }
+
+    let referrerObjectId: mongoose.Types.ObjectId
+    try { referrerObjectId = new mongoose.Types.ObjectId(String(req.body?.referrerUserId || "")) }
+    catch { return res.status(400).json({ error: "invalid_referrer_user_id" }) }
+    const referrerUserId = String(referrerObjectId)
+    if (referrerUserId === referredUserId) return res.status(400).json({ error: "self_referral_not_allowed" })
+
+    const referrer = await User.findById(referrerObjectId).select({ _id: 1 }).lean()
+    if (!referrer) return res.status(404).json({ error: "referrer_user_not_found" })
+    const referralCode = await ensureAffiliateReferralCode(referrerObjectId)
+
+    if (current?.status === "active" && String(current.referrerUserId) === referrerUserId) {
+      return res.json({ ok: true, changed: false })
+    }
+
+    if (current) {
+      const historyAction = current.status === "cancelled"
+        ? "restored"
+        : current.source === "admin" ? "reassigned" : "reassigned"
+      const result = await AffiliateAttribution.updateOne(
+        { _id: current._id },
+        {
+          $set: {
+            referrerUserId,
+            referralCode,
+            status: "active",
+            source: "admin",
+          },
+          $unset: { cancelledAt: 1, cancelledByUserId: 1, expiresAt: 1 },
+          $push: { history: {
+            action: historyAction,
+            fromReferrerUserId: String(current.referrerUserId),
+            fromReferralCode: String(current.referralCode),
+            toReferrerUserId: referrerUserId,
+            toReferralCode: referralCode,
+            performedByUserId: adminUserId,
+            at: now,
+          } },
+        },
+      )
+      if (result.modifiedCount === 0) return res.status(409).json({ error: "referral_changed_concurrently" })
+      return res.json({ ok: true, changed: true })
+    }
+
+    const tokenId = randomBytes(32).toString("base64url")
+    await AffiliateAttribution.create({
+      referrerUserId,
+      referralCode,
+      tokenHash: hashAffiliateToken(tokenId),
+      clickedAt: now,
+      referredUserId,
+      claimedAt: now,
+      source: "admin",
+      status: "active",
+      history: [{
+        action: "admin_assigned",
+        toReferrerUserId: referrerUserId,
+        toReferralCode: referralCode,
+        performedByUserId: adminUserId,
+        at: now,
+      }],
+    })
+    return res.json({ ok: true, changed: true })
+  } catch (error: any) {
+    if (error?.code === 11000) return res.status(409).json({ error: "referral_attribution_conflict" })
+    console.error("[admin/affiliate] update failed:", error)
+    return res.status(500).json({ error: "failed_to_update_referral" })
   }
 }
 
