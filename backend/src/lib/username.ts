@@ -41,17 +41,23 @@ export function validateUsername(raw: string): ValidationResult {
 
 /** Slugifica nome → username candidato (sem garantir unicidade). */
 export function slugifyToUsername(first?: string, last?: string, emailLocal?: string): string {
-  const base = `${first || ""}-${last || ""}`
+  const slug = (raw: string) => raw
     .toLowerCase()
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .replace(/-{2,}/g, "-")
-  if (base && base.length >= USERNAME_MIN) return base.slice(0, USERNAME_MAX)
-  // Fallback: usa local-part do email
-  const fromEmail = (emailLocal || "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "")
-  return (fromEmail || "user").slice(0, USERNAME_MAX) || "user"
+    .slice(0, USERNAME_MAX)
+    .replace(/-+$/g, "")
+
+  const nameCandidate = slug(`${first || ""}-${last || ""}`)
+  if (validateUsername(nameCandidate).ok) return nameCandidate
+
+  // Fallback: usa local-part do email se nome curto/reservado/inválido.
+  const fromEmail = slug(emailLocal || "")
+  if (validateUsername(fromEmail).ok) return fromEmail
+  return "creator"
 }
 
 /** Checa colisão no DB. Retorna true se username está livre. */
@@ -65,13 +71,63 @@ export async function isUsernameAvailable(username: string, excludeUserId?: stri
 
 /** Garante username único acrescentando -2, -3, ... se necessário. */
 export async function makeUniqueUsername(base: string, excludeUserId?: string): Promise<string> {
-  const cleaned = normalizeUsername(base).slice(0, USERNAME_MAX - 4) // reserva 4 chars pra "-99"
-  if (!cleaned) return makeUniqueUsername("user", excludeUserId)
+  const normalized = normalizeUsername(base)
+  const cleaned = validateUsername(normalized).ok ? normalized : "creator"
   if (await isUsernameAvailable(cleaned, excludeUserId)) return cleaned
-  for (let i = 2; i <= 99; i++) {
-    const candidate = `${cleaned}-${i}`
-    if (await isUsernameAvailable(candidate, excludeUserId)) return candidate
+  for (let i = 2; i <= 9999; i++) {
+    const suffix = `-${i}`
+    const prefix = cleaned.slice(0, USERNAME_MAX - suffix.length).replace(/-+$/g, "")
+    const candidate = `${prefix}${suffix}`
+    if (validateUsername(candidate).ok && await isUsernameAvailable(candidate, excludeUserId)) return candidate
   }
-  // Improvável — fallback aleatório
-  return `${cleaned}-${Date.now().toString(36).slice(-4)}`
+  // Improvável — fallback aleatório, ainda respeitando formato e unicidade.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const suffix = Math.random().toString(36).slice(2, 8)
+    const prefix = cleaned.slice(0, USERNAME_MAX - suffix.length - 1).replace(/-+$/g, "")
+    const candidate = `${prefix}-${suffix}`
+    if (validateUsername(candidate).ok && await isUsernameAvailable(candidate, excludeUserId)) return candidate
+  }
+  throw new Error("Could not allocate a unique platform email username")
+}
+
+/** Cria e persiste o endereço da plataforma para um Creator que ainda não tem username. */
+export async function ensurePlatformEmailUsername(user: {
+  _id: unknown
+  username?: string | null
+  firstName?: string | null
+  lastName?: string | null
+  name?: string | null
+  email?: string | null
+}): Promise<string> {
+  const current = normalizeUsername(user.username || "")
+  if (current) return current
+  if (!user._id) throw new Error("Cannot provision platform email without a user id")
+
+  const nameParts = String(user.name || "").trim().split(/\s+/).filter(Boolean)
+  const firstName = String(user.firstName || nameParts[0] || "")
+  const lastName = String(user.lastName || nameParts.slice(1).join(" "))
+  const emailLocal = String(user.email || "").split("@")[0] || ""
+  const base = slugifyToUsername(firstName, lastName, emailLocal)
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = await makeUniqueUsername(base, String(user._id))
+    try {
+      const updated = await User.findOneAndUpdate(
+        { _id: user._id, username: { $in: [null, ""] } },
+        { $set: { username: candidate } },
+        { new: true },
+      ).select({ username: 1 }).lean() as any
+      if (updated?.username) return String(updated.username)
+
+      // Outra requisição pode ter atribuído um username ao mesmo tempo.
+      const latest = await User.findById(user._id).select({ username: 1 }).lean() as any
+      if (latest?.username) return String(latest.username)
+    } catch (error: any) {
+      // A unique index decide colisões simultâneas entre contas diferentes;
+      // tenta novamente e escolhe o próximo sufixo disponível.
+      if (error?.code !== 11000) throw error
+    }
+  }
+
+  throw new Error("Could not persist platform email username")
 }
