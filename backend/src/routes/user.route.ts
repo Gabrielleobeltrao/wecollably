@@ -1,10 +1,11 @@
 import { Router } from "express"
 import { requireAdm, requireAuth } from "../middleware/requireAuth.js"
-import { getMe, listUsers, updateMe, checkUsernameAvailability, markTourComplete, resetTour, updateTimezone, dismissPlanWelcome } from "../controllers/user.controller.js"
+import { getMe, listUsers, updateMe, checkUsernameAvailability, markTourComplete, resetTour, updateTimezone, dismissPlanWelcome, updateFirstPitchTutorial } from "../controllers/user.controller.js"
 
 const router = Router()
 
 router.get("/me", requireAuth, getMe)
+router.patch("/first-pitch-tutorial", requireAuth, updateFirstPitchTutorial)
 router.get("/users-list", requireAuth, requireAdm, listUsers)
 router.get("/username-available", requireAuth, checkUsernameAvailability)
 router.put("/me", requireAuth, updateMe)

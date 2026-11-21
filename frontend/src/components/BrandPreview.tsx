@@ -8,6 +8,7 @@ type Props = {
   brand: ApiBrand
   onReadMore: () => void
   onContact: () => void
+  firstPitchTarget?: boolean
   // Threshold de score pra mostrar o badge "Popular" — vem do response do listBrands.
   popularThreshold?: number
 }
@@ -21,7 +22,7 @@ function getContactCounts(brand: ApiBrand): { total: number; pro: number } {
   return { total: list.length, pro: proCount }
 }
 
-export default function BrandPreview({ brand, onReadMore, onContact, popularThreshold }: Props) {
+export default function BrandPreview({ brand, onReadMore, onContact, popularThreshold, firstPitchTarget }: Props) {
   const [imgError, setImgError] = useState(false)
   const hasImage = !!brand.imageUrl && !imgError
   const tags = Array.isArray(brand.tags) ? brand.tags.filter(t => t && t.trim() !== "") : []
@@ -29,6 +30,7 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
   return (
     <div
       onClick={onReadMore}
+      data-first-pitch-brand-card={firstPitchTarget ? "true" : undefined}
       className="group relative flex flex-col overflow-hidden rounded-[24px] border border-[#e6e8ec] bg-white cursor-pointer h-[420px]"
     >
       {/* HERO ~70% — imagem com gradient overlay */}
@@ -103,6 +105,7 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
         <button
           onClick={(e) => { e.stopPropagation(); onContact() }}
           data-tour="brand-contact-btn"
+          data-first-pitch-contact={firstPitchTarget ? "true" : undefined}
           className="group/cta flex items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[40px] text-sm font-bold hover:opacity-90 transition-opacity"
         >
           <Mail size={16} />

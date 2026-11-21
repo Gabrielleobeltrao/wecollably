@@ -63,7 +63,12 @@ type Props = {
   onOutreachDraftConsumed?: () => void
 }
 
-export default function BrandPopup({
+export default function BrandPopup(props: Props) {
+  if (!props.brand || (!props.detailsOpen && !props.contactOpen)) return null
+  return <BrandPopupContent {...props} brand={props.brand} />
+}
+
+function BrandPopupContent({
   brand,
   detailsOpen,
   contactOpen,
@@ -74,10 +79,7 @@ export default function BrandPopup({
   popularThreshold,
   outreachDraft = null,
   onOutreachDraftConsumed,
-}: Props) {
-  // se não há brand ou nenhum painel aberto, não renderiza
-  if (!brand || (!detailsOpen && !contactOpen)) return null
-
+}: Omit<Props, "brand"> & { brand: Brand }) {
   // normalize emailList para BrandEmail[] e mostrar apenas o email
   const options = useMemo<BrandEmail[]>(() => {
     const raw = Array.isArray(brand.emailList) ? brand.emailList : []
@@ -191,7 +193,11 @@ export default function BrandPopup({
   // ===== AI generator inline (compact mode) =====
   // Gera um email só pra essa brand sem precisar salvar como template.
   // Resultado preenche subject/body direto no draft (não toca em template).
-  const [aiOpen, setAiOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(() => {
+    try {
+      return ["aiPanel", "aiGoal", "aiGenerate"].includes(sessionStorage.getItem("wecollably.firstPitchStep") || "")
+    } catch { return false }
+  })
   const [aiPrompt, setAiPrompt] = useState("")
   const [aiGenerating, setAiGenerating] = useState(false)
   const [aiCredits, setAiCredits] = useState<AiCreditsStatus | null>(null)
@@ -440,6 +446,9 @@ export default function BrandPopup({
     setSelectedEmails(prev =>
       prev.includes(email) ? prev.filter(x => x !== email) : [...prev, email]
     )
+    if (!selectedEmails.includes(email)) {
+      window.dispatchEvent(new Event("first-pitch:recipient-selected"))
+    }
   }
 
   function pickTemplate(id: string) {
@@ -477,6 +486,7 @@ export default function BrandPopup({
     const brandName = brand.name
     const brandId = brand._id
     setAiGenerating(true)
+    window.dispatchEvent(new Event("first-pitch:ai-started"))
     try {
       // Manda só o prompt do usuário — backend usa brandId pra puxar contexto
       // web-cached da marca (Responses API + web_search com TTL).
@@ -508,6 +518,7 @@ export default function BrandPopup({
       setDraftSaved(false)
       setAiOpen(false)
       setAiPrompt("")
+      window.dispatchEvent(new Event("first-pitch:ai-finished"))
       setToast({
         type: "success",
         message: credits?.cost
@@ -515,6 +526,7 @@ export default function BrandPopup({
           : `Generated for ${brandName}.`,
       })
     } catch (err: any) {
+      window.dispatchEvent(new Event("first-pitch:ai-failed"))
       if (err?.code === "ai_credits_exhausted") {
         setShowUpgrade(true)
       } else {
@@ -603,6 +615,8 @@ export default function BrandPopup({
         ...(onrPayload ? { openedNoreply: onrPayload } : {}),
       } as any)
 
+      if (resp.sent > 0) window.dispatchEvent(new Event("first-pitch:sent"))
+
       // Atualiza o cache do user no localStorage com user fresco (inclui o
       // novo followupDefaults persistido pelo backend) pra próxima abertura
       // do popup já hidratar com a config correta cross-device.
@@ -689,6 +703,7 @@ export default function BrandPopup({
   }  
 
   const tags = (brand.tags ?? []).filter(t => t && t.trim() !== "")
+  const firstPitchRecipientEmail = options.find(opt => !opt.pro && !isBlocked(opt.email))?.email
   // contactOpen tem precedência (substitui details mesmo se detailsOpen=true)
   const view: "contact" | "details" | null = contactOpen ? "contact" : detailsOpen ? "details" : null
 
@@ -759,7 +774,10 @@ export default function BrandPopup({
             {/* CTA sticky bottom */}
             <div className="shrink-0 border-t border-[#e6e8ec] px-6 py-4">
               <button
-                onClick={onOpenContact}
+                onClick={() => {
+                  onOpenContact()
+                  window.dispatchEvent(new CustomEvent("first-pitch:contact-opened", { detail: { brandId: brand._id } }))
+                }}
                 data-tour="brand-details-contact-btn"
                 className="flex w-full items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition"
               >
@@ -823,6 +841,7 @@ export default function BrandPopup({
                         <button
                           key={opt.email}
                           onClick={() => !blocked && toggleSelectionGuarded(opt.email, opt.pro)}
+                          data-first-pitch-recipient={opt.email === firstPitchRecipientEmail ? "true" : undefined}
                           disabled={blocked}
                           title={blocked && cool?.nextAllowedAt
                             ? `Last sent ${new Date(cool.lastSentAt!).toLocaleString()} — wait ${cool.cooldownHours}h between manual sends`
@@ -971,7 +990,16 @@ export default function BrandPopup({
                   {/* AI button — mesma linha do select, altura igual ao trigger (44px) */}
                   <button
                     type="button"
-                    onClick={() => setAiOpen(o => !o)}
+                    onClick={() => {
+                      const opening = !aiOpen
+                      setAiOpen(opening)
+                      if (opening) {
+                        window.dispatchEvent(new CustomEvent("first-pitch:ai-opened", {
+                          detail: { ready: !!aiGoal || aiPrompt.trim().length >= 5 },
+                        }))
+                      }
+                    }}
+                    data-first-pitch-ai-toggle="true"
                     aria-expanded={aiOpen}
                     title="Generate an email for this brand"
                     className={`shrink-0 inline-flex items-center gap-1.5 h-[44px] px-3 sm:px-5 rounded-2xl text-xs font-bold transition shadow-sm ${
@@ -987,7 +1015,7 @@ export default function BrandPopup({
 
                 {/* AI generator inline — preenche subject/body sem salvar template */}
                 {aiOpen && (
-                  <div className="mt-3 rounded-2xl border border-[#e9e3ff] bg-[#faf7ff] p-3">
+                  <div className="mt-3 rounded-2xl border border-[#e9e3ff] bg-[#faf7ff] p-3" data-first-pitch-ai-panel>
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#5e51a8] uppercase tracking-wider">
                         <Sparkles size={12} /> Generate for {brand.name}
@@ -1020,7 +1048,18 @@ export default function BrandPopup({
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
                       <AiSelect label="Tone"     value={aiTone}     disabled={aiGenerating} options={AI_TONE_OPTIONS}     onChange={(v) => setAiTone(v as AiTone | "")} />
                       <AiSelect label="Length"   value={aiLength}   disabled={aiGenerating} options={AI_LENGTH_OPTIONS}   onChange={(v) => setAiLength(v as AiLength | "")} />
-                      <AiSelect label="Goal"     value={aiGoal}     disabled={aiGenerating} options={AI_GOAL_OPTIONS}     onChange={(v) => setAiGoal(v as AiGoal | "")} />
+                      <div data-first-pitch-ai-goal>
+                        <AiSelect
+                          label="Goal"
+                          value={aiGoal}
+                          disabled={aiGenerating}
+                          options={AI_GOAL_OPTIONS}
+                          onChange={(v) => {
+                            setAiGoal(v as AiGoal | "")
+                            if (v) window.dispatchEvent(new Event("first-pitch:ai-input-ready"))
+                          }}
+                        />
+                      </div>
                       <AiSelect label="Language" value={aiLanguage} disabled={aiGenerating} options={AI_LANGUAGE_OPTIONS} onChange={(v) => setAiLanguage(v as AiLanguage | "")} />
                       <AiSelect label="Format"   value={aiFormat}   disabled={aiGenerating} options={AI_FORMAT_OPTIONS}   onChange={(v) => setAiFormat(v as AiFormat | "")} />
                       <AiSelect label="Emoji"    value={aiEmoji}    disabled={aiGenerating} options={AI_EMOJI_OPTIONS}    onChange={(v) => setAiEmoji(v as AiEmoji | "")} />
@@ -1048,7 +1087,13 @@ export default function BrandPopup({
                           </p>
                           <textarea
                             value={aiPrompt}
-                            onChange={(e) => setAiPrompt(e.target.value.slice(0, 800))}
+                            onChange={(e) => {
+                              const value = e.target.value.slice(0, 800)
+                              setAiPrompt(value)
+                              if (!aiGoal && value.trim().length >= 5) {
+                                window.dispatchEvent(new Event("first-pitch:ai-input-ready"))
+                              }
+                            }}
                             disabled={aiGenerating}
                             placeholder={placeholder}
                             rows={3}
@@ -1059,7 +1104,11 @@ export default function BrandPopup({
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => { setAiOpen(false); setAiPrompt("") }}
+                                onClick={() => {
+                                  setAiOpen(false)
+                                  setAiPrompt("")
+                                  window.dispatchEvent(new Event("first-pitch:ai-closed"))
+                                }}
                                 disabled={aiGenerating}
                                 className="h-8 px-3 rounded-full text-xs font-bold text-[#64748b] hover:bg-white disabled:opacity-50"
                               >
@@ -1068,6 +1117,7 @@ export default function BrandPopup({
                               <button
                                 type="button"
                                 onClick={runAiGenerate}
+                                data-first-pitch-ai-generate="true"
                                 disabled={aiGenerating || !canGenerate}
                                 className="h-8 px-4 rounded-full gradient-brand text-white text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed"
                               >

@@ -44,6 +44,18 @@ export async function getMe(req: Request, res: Response) {
   }
 }
 
+/** PATCH /user/first-pitch-tutorial — atualiza ou reinicia o guia do primeiro envio. */
+export async function updateFirstPitchTutorial(req: Request, res: Response) {
+  const authUser = (req as any).user
+  if (!authUser?._id) return res.status(401).json({ error: "unauthorized" })
+  const status = String(req.body?.status || "")
+  if (status !== "pending" && status !== "completed" && status !== "skipped") {
+    return res.status(400).json({ error: "invalid_tutorial_status" })
+  }
+  await User.updateOne({ _id: authUser._id }, { $set: { firstPitchTutorial: status } })
+  return res.json({ ok: true, status })
+}
+
 type FollowupTemplateInput = { body: string }
 
 export async function updateMe(req: Request, res: Response) {

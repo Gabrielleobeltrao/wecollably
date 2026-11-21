@@ -162,12 +162,20 @@ export const auth = betterAuth({
       if (!newSession?.user?.email) return
 
       try {
+        const email = String(newSession.user.email).trim().toLowerCase()
+        const newUser = await User.findOne({ email }).select({ _id: 1, role: 1 }).lean() as any
+        if (!newUser || newUser.role !== "Creator") return
+
+        // Só novas contas recebem o guia do primeiro pitch. A flag fica no
+        // backend para sobreviver a logout, troca de dispositivo e reload.
+        await User.updateOne(
+          { _id: newUser._id, firstPitchTutorial: null },
+          { $set: { firstPitchTutorial: "pending" } },
+        )
+
         const signedToken = ctx.getCookie(AFFILIATE_COOKIE_NAME)
         const tokenId = verifyAffiliateToken(signedToken)
         if (!tokenId) return
-        const email = String(newSession.user.email).trim().toLowerCase()
-        const newUser = await User.findOne({ email }).select({ _id: 1 }).lean() as any
-        if (!newUser) return
 
         const now = new Date()
         const click = await AffiliateAttribution.findOne({

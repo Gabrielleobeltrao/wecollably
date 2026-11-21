@@ -109,6 +109,7 @@ export type FullUser = User & {
 
   // Onboarding tours — mapa por chave (home/brands/templates/inbox). Date ISO = feito.
   toursCompleted?: Partial<Record<TourKey, string>>
+  firstPitchTutorial?: "pending" | "completed" | "skipped" | null
   // Email verification (vem do toJSON do BA/Mongoose)
   emailVerified?: boolean
 }
@@ -122,6 +123,14 @@ export async function markTourComplete(key: TourKey): Promise<void> {
 export async function resetTour(key?: TourKey): Promise<void> {
   const qs = key ? `?key=${key}` : ""
   await apiFetch(`${BASE_URL}/user/tour-complete${qs}`, { method: "DELETE" })
+}
+
+export async function updateFirstPitchTutorial(status: "pending" | "completed" | "skipped"): Promise<void> {
+  await apiFetch(`${BASE_URL}/user/first-pitch-tutorial`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  })
 }
 
 /** Auto-detect chama esse no Layout. Idempotente — se TZ já é a mesma,

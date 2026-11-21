@@ -75,7 +75,16 @@ export default function Brands() {
     setSelectedBrand(brand)
     setDetailsOpen(false)
     setContactOpen(true)
+    window.dispatchEvent(new CustomEvent("first-pitch:contact-opened", { detail: { brandId: brand._id } }))
   }
+
+  const firstPitchBrandId = rows.find(brand => {
+    const emails = Array.isArray(brand.emailList) ? brand.emailList : []
+    return emails.some((item: any) => {
+      const email = typeof item === "string" ? item : item?.email
+      return typeof email === "string" && email.includes("@") && (typeof item === "string" || !item.pro)
+    })
+  })?._id
 
   function closeDetails() {
     setDetailsOpen(false)
@@ -84,8 +93,10 @@ export default function Brands() {
   function closeContact() {
     setContactOpen(false)
     if (!detailsOpen) setSelectedBrand(null)
+    window.dispatchEvent(new Event("first-pitch:contact-closed"))
   }
   function closeAll() {
+    if (contactOpen) window.dispatchEvent(new Event("first-pitch:contact-closed"))
     setDetailsOpen(false)
     setContactOpen(false)
     setSelectedBrand(null)
@@ -94,6 +105,28 @@ export default function Brands() {
   // When filters (except page/limit) change, reset to page 1
   useEffect(() => { setPage(1) }, [debouncedQ, selectedTags, sortBy])
   useEffect(() => { setPageInput(String(page)) }, [page])
+
+  // Se a pessoa recarregar a página durante o tutorial, reabre a brand que
+  // estava sendo preparada para não deixá-la presa em uma etapa sem modal.
+  useEffect(() => {
+    const brandId = sessionStorage.getItem("wecollably.firstPitchBrand")
+    if (!brandId || rows.length === 0) return
+    const matchingBrand = rows.find(brand => brand._id === brandId)
+    if (matchingBrand) {
+      setSelectedBrand(matchingBrand)
+      setDetailsOpen(false)
+      setContactOpen(true)
+      return
+    }
+    let alive = true
+    getBrand(brandId).then(brand => {
+      if (!alive) return
+      setSelectedBrand(brand)
+      setDetailsOpen(false)
+      setContactOpen(true)
+    }).catch(() => sessionStorage.removeItem("wecollably.firstPitchBrand"))
+    return () => { alive = false }
+  }, [rows])
 
   useEffect(() => {
     if (!draftIdFromUrl) return
@@ -382,6 +415,7 @@ export default function Brands() {
                 onReadMore={() => handleReadMore(b)}
                 onContact={() => handleContact(b)}
                 popularThreshold={popularThreshold}
+                firstPitchTarget={b._id === firstPitchBrandId}
               />
             ))}
           </div>
@@ -394,6 +428,7 @@ export default function Brands() {
                 <div
                   key={b._id}
                   onClick={() => handleReadMore(b)}
+                  data-first-pitch-brand-card={b._id === firstPitchBrandId ? "true" : undefined}
                   className="group flex items-center gap-4 px-4 py-3 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:bg-[#f8f9fb] transition cursor-pointer"
                 >
                   {/* Avatar */}
@@ -419,6 +454,7 @@ export default function Brands() {
                   {/* Contact CTA */}
                   <button
                     onClick={(e) => { e.stopPropagation(); handleContact(b) }}
+                    data-first-pitch-contact={b._id === firstPitchBrandId ? "true" : undefined}
                     className="shrink-0 flex items-center gap-1.5 px-3 h-[32px] rounded-full text-xs font-bold text-white bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] hover:opacity-90 transition-opacity"
                   >
                     <Mail size={12} />

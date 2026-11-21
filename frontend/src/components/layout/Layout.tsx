@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import Menu from "./Menu"
 import EmailVerificationGate from "../EmailVerificationGate"
 import ProductTour from "../ProductTour"
+import FirstPitchGuide from "../FirstPitchGuide"
 import PlanWelcomePopup from "../PlanWelcomePopup"
 import BrandLoadingLogo from "../BrandLoadingLogo"
 import { fetchCurrentUser, updateUserTimezone, getPendingGlobalRequests, subscribeGlobalRequests, type PendingPlanWelcome } from "../../lib/api"
@@ -89,6 +90,7 @@ export default function Layout({ children }: LayoutProps) {
       <EmailVerificationGate />
       {/* Onboarding tour — auto-dispara 1x por user no /HomeCreator após verify */}
       <ProductTour />
+      <FirstPitchGuide />
       {/* Welcome popup pós-upgrade — auto-dispara se backend marcou
           pendingPlanWelcome (admin grant ou Stripe webhook). */}
       {planNotice && (

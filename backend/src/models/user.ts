@@ -233,6 +233,9 @@ const userSchema = new Schema({
   // ou pula). Strict:false porque queremos permitir novas keys no futuro sem
   // migração de schema.
   toursCompleted: { type: Schema.Types.Mixed, default: () => ({}) },
+  // Guia de primeiro pitch: criado como pending somente para contas novas.
+  // Os usuários antigos sem esse campo não recebem o onboarding retroativo.
+  firstPitchTutorial: { type: String, enum: ["pending", "completed", "skipped", null], default: null },
   // Marketing emails — opt-out por user. Quando true, broadcasts/triggers
   // skipam esse user (transacionais como verify/reset continuam funcionando).
   // unsubscribeToken é random 32-char usado na URL /unsub?token=... pra
