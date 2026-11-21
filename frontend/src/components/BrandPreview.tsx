@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Mail, ArrowUpRight, Users, Crown, Inbox } from "lucide-react"
 import { toPublicUrl, type Brand as ApiBrand } from "../lib/api"
+import { getBrandReplyRate } from "../lib/brandStats"
 import PopularBadge from "./PopularBadge"
 
 type Props = {
@@ -9,18 +10,6 @@ type Props = {
   onContact: () => void
   // Threshold de score pra mostrar o badge "Popular" — vem do response do listBrands.
   popularThreshold?: number
-}
-
-/**
- * Reply rate calculado a partir de stats: replies / conversations × 100.
- * Retorna null se não tem dados suficientes pra ser confiável (< 3 envios).
- * 3 é arbitrário — abaixo disso uma reply única daria 100% e seria ruído.
- */
-function getReplyRate(brand: ApiBrand): number | null {
-  const c = brand.stats?.conversationCount || 0
-  const r = brand.stats?.replyCount || 0
-  if (c < 3) return null
-  return Math.round((r / c) * 100)
 }
 
 function getContactCounts(brand: ApiBrand): { total: number; pro: number } {
@@ -139,7 +128,7 @@ function isPopular(brand: ApiBrand, threshold?: number): boolean {
  * Se nada de útil pra mostrar, retorna null pra não comer espaço.
  */
 function BrandStatsRow({ brand }: { brand: ApiBrand }) {
-  const replyRate = getReplyRate(brand)
+  const replyRate = getBrandReplyRate(brand.stats)
   const { total: contactCount, pro: proCount } = getContactCounts(brand)
 
   if (replyRate === null && contactCount === 0) return null

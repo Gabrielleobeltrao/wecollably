@@ -13,6 +13,7 @@ import Portal from "./Portal"
 import Toast from "./Toast"
 import CountdownPill from "./CountdownPill"
 import EmailVerifiedBadge from "./EmailVerifiedBadge"
+import { getBrandReplyRate } from "../lib/brandStats"
 
 type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
 type Template = {
@@ -1297,9 +1298,7 @@ function BrandDetailsStats({
   brand: Brand
   popularThreshold?: number
 }) {
-  const convs = brand.stats?.conversationCount || 0
-  const replies = brand.stats?.replyCount || 0
-  const replyRate = convs >= 3 ? Math.round((replies / convs) * 100) : null
+  const replyRate = getBrandReplyRate(brand.stats)
 
   const emails = Array.isArray(brand.emailList) ? brand.emailList : []
   const contactCount = emails.length
