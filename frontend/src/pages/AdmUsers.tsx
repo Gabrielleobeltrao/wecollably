@@ -1909,6 +1909,26 @@ type PlanModalState = {
   plan: "free" | "pro" | "plus" | "max"
   expiresAt: string | null
 }
+type PlanDurationMode = "permanent" | "7d" | "30d" | "90d" | "custom"
+
+function planDurationMode(expiresAt: string | null): PlanDurationMode {
+  if (!expiresAt) return "permanent"
+  const days = Math.round((new Date(expiresAt).getTime() - Date.now()) / 86400000)
+  if (days === 7) return "7d"
+  if (days === 30) return "30d"
+  if (days === 90) return "90d"
+  return "custom"
+}
+
+function localDateInputValue(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return ""
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
+}
+
 function PlanChangeModal({
   open, initialPlan, initialExpiresAt, onCancel, onSave,
 }: {
@@ -1920,46 +1940,51 @@ function PlanChangeModal({
 }) {
   const [plan, setPlan] = useState<PlanModalState["plan"]>(initialPlan)
   const [expiresAt, setExpiresAt] = useState<string | null>(initialExpiresAt)
+  const [durationMode, setDurationMode] = useState<PlanDurationMode>(() => planDurationMode(initialExpiresAt))
 
   useEffect(() => {
-    if (open) { setPlan(initialPlan); setExpiresAt(initialExpiresAt) }
+    if (open) {
+      setPlan(initialPlan)
+      setExpiresAt(initialExpiresAt)
+      setDurationMode(planDurationMode(initialExpiresAt))
+    }
   }, [open, initialPlan, initialExpiresAt])
 
   if (!open) return null
 
-  type Mode = "permanent" | "7d" | "30d" | "90d" | "custom"
-  const currentMode: Mode = (() => {
-    if (!expiresAt) return "permanent"
-    const days = Math.round((new Date(expiresAt).getTime() - Date.now()) / 86400000)
-    if (days === 7)  return "7d"
-    if (days === 30) return "30d"
-    if (days === 90) return "90d"
-    return "custom"
-  })()
-
-  function setMode(m: Mode) {
+  function setMode(m: PlanDurationMode) {
+    setDurationMode(m)
     if (m === "permanent") return setExpiresAt(null)
     const presets = { "7d": 7, "30d": 30, "90d": 90 } as const
     if (m in presets) {
       const d = new Date(Date.now() + presets[m as keyof typeof presets] * 86400000)
       return setExpiresAt(d.toISOString())
     }
-    // custom — se já tem valor mantém, senão chuta +30d
+    // Mantém a validade atual como ponto de partida, mas o modo continua
+    // explicitamente custom mesmo se a data cair exatamente em 30 dias.
     if (m === "custom" && !expiresAt) {
-      const d = new Date(Date.now() + 30 * 86400000)
+      const d = new Date()
+      d.setDate(d.getDate() + 30)
+      d.setHours(23, 59, 59, 999)
       setExpiresAt(d.toISOString())
     }
   }
 
-  const customDate = expiresAt ? new Date(expiresAt).toISOString().slice(0, 10) : ""
+  const customDate = expiresAt ? localDateInputValue(expiresAt) : ""
+  const tomorrow = new Date()
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  const minCustomDate = localDateInputValue(tomorrow)
   function onCustomChange(yyyymmdd: string) {
+    setDurationMode("custom")
     if (!yyyymmdd) return setExpiresAt(null)
-    setExpiresAt(new Date(`${yyyymmdd}T23:59:59`).toISOString())
+    const [year, month, day] = yyyymmdd.split("-").map(Number)
+    const expires = new Date(year, month - 1, day, 23, 59, 59, 999)
+    setExpiresAt(expires.toISOString())
   }
 
   // Preview do próximo reset — mostra como subscription real
   const isPaid = plan !== "free"
-  const hasGrant = isPaid && !!expiresAt
+  const hasGrant = isPaid && durationMode !== "permanent" && !!expiresAt
   const grantedAt = new Date() // assume agora pra preview
   const grantDay = grantedAt.getDate()
   const nextResetPreview = hasGrant
@@ -2036,13 +2061,13 @@ function PlanChangeModal({
                     { k: "30d", label: "30 days" },
                     { k: "90d", label: "90 days" },
                     { k: "custom", label: "Custom" },
-                  ] as Array<{ k: Mode; label: string }>).map(({ k, label }) => (
+                  ] as Array<{ k: PlanDurationMode; label: string }>).map(({ k, label }) => (
                     <button
                       key={k}
                       type="button"
                       onClick={() => setMode(k)}
                       className={`text-xs font-bold px-3 h-9 rounded-full transition ${
-                        currentMode === k
+                        durationMode === k
                           ? "bg-[#2f2b54] text-white"
                           : "bg-white border border-[#e6e8ec] text-[#64748b] hover:border-[#2f2b54]/40"
                       }`}
@@ -2052,12 +2077,12 @@ function PlanChangeModal({
                   ))}
                 </div>
 
-                {currentMode === "custom" && (
+                {durationMode === "custom" && (
                   <div className="mt-3 flex items-center gap-2">
                     <input
                       type="date"
                       value={customDate}
-                      min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
+                      min={minCustomDate}
                       onChange={(e) => onCustomChange(e.target.value)}
                       className="h-9 px-3 rounded-full border border-[#e6e8ec] text-sm text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
                     />
@@ -2086,6 +2111,10 @@ function PlanChangeModal({
                     ({new Date(expiresAt!).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}).
                   </p>
                 </>
+              ) : durationMode === "custom" ? (
+                <p className="text-sm text-[#2f2b54] leading-snug">
+                  Choose an expiry date to apply this temporary plan.
+                </p>
               ) : (
                 <p className="text-sm text-[#2f2b54] leading-snug">
                   Granted <strong className="capitalize">{plan}</strong> permanently (no expiry).
@@ -2107,7 +2136,8 @@ function PlanChangeModal({
             <button
               type="button"
               onClick={() => onSave({ plan, expiresAt })}
-              className="h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90"
+              disabled={durationMode === "custom" && !expiresAt}
+              className="h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Apply changes
             </button>
