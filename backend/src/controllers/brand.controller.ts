@@ -104,6 +104,7 @@ export async function listBrands(req: Request, res: Response) {
       email: emailFilter,
       page = "1",
       limit = "10",
+      sortBy: sortByParam,
       tagsMode,
     } = req.query as Record<string, string>
 
@@ -143,19 +144,61 @@ export async function listBrands(req: Request, res: Response) {
       }
     }
 
-    // Default sort: popularidade (stats.score desc). Score é pré-computado a
-    // partir de conversationCount, replyCount, openCount (ver computeBrandScore
-    // em models/brand.ts). Tie-breaker por createdAt desc pra brands sem
-    // engajamento ainda ficarem em ordem de "recém-adicionadas".
+    const allowedSorts = ["popular", "replyRate", "contacts", "newest", "name"]
+    const sortBy = allowedSorts.includes(sortByParam) ? sortByParam : "popular"
+    const skip = (pageNum - 1) * limitNum
+
+    // Reply rate e quantidade de contatos precisam ser ordenados no banco
+    // para manter a classificação correta entre todas as páginas.
+    const rawDataQuery = sortBy === "replyRate" || sortBy === "contacts"
+      ? Brand.aggregate([
+          { $match: filter },
+          {
+            $addFields: {
+              _replyRateSort: {
+                $cond: [
+                  { $gte: [{ $ifNull: ["$stats.conversationCount", 0] }, 3] },
+                  {
+                    $min: [
+                      1,
+                      {
+                        $divide: [
+                          { $ifNull: ["$stats.replyCount", 0] },
+                          { $ifNull: ["$stats.conversationCount", 1] },
+                        ],
+                      },
+                    ],
+                  },
+                  -1,
+                ],
+              },
+              _contactCountSort: { $size: { $ifNull: ["$emailList", []] } },
+            },
+          },
+          {
+            $sort: sortBy === "replyRate"
+              ? { _replyRateSort: -1, "stats.conversationCount": -1, createdAt: -1 }
+              : { _contactCountSort: -1, createdAt: -1 },
+          },
+          { $skip: skip },
+          { $limit: limitNum },
+          { $project: { imageData: 0, _replyRateSort: 0, _contactCountSort: 0 } },
+        ])
+      : Brand.find(filter)
+          // imageData é um Buffer pesado (centenas de KB a MB) — exclui da listagem;
+          // o frontend baixa via /brands/:id/image/file. imageMime fica como flag de presença.
+          .select({ imageData: 0 })
+          .sort(
+            sortBy === "newest" ? { createdAt: -1 }
+              : sortBy === "name" ? { nameLower: 1, name: 1 }
+                : { "stats.score": -1, createdAt: -1 },
+          )
+          .skip(skip)
+          .limit(limitNum)
+          .lean()
+
     const [rawData, total] = await Promise.all([
-      Brand.find(filter)
-        // imageData é um Buffer pesado (centenas de KB a MB) — exclui da listagem;
-        // o frontend baixa via /brands/:id/image/file. imageMime fica como flag de presença.
-        .select({ imageData: 0 })
-        .sort({ "stats.score": -1, createdAt: -1 })
-        .skip((pageNum - 1) * limitNum)
-        .limit(limitNum)
-        .lean(),
+      rawDataQuery,
       Brand.countDocuments(filter),
     ])
 

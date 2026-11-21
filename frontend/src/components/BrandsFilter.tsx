@@ -1,19 +1,23 @@
 import { useEffect, useState } from "react"
 import { Search as SearchIcon, X, Tag } from "lucide-react"
-import { apiFetch } from "../lib/api"
+import { apiFetch, type ListBrandsParams } from "../lib/api"
+
+type BrandSortBy = NonNullable<ListBrandsParams["sortBy"]>
 
 export type BrandsFilterProps = {
   selectedTags: string[]
   onToggleTag: (id: string) => void
   onClear?: () => void
   q?: string
+  sortBy?: BrandSortBy
+  onSortByChange?: (sortBy: BrandSortBy) => void
 }
 
 type FilterType = { id: string; amount: number }
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8080"
 
-export default function BrandsFilter({ selectedTags, onToggleTag, q }: BrandsFilterProps) {
+export default function BrandsFilter({ selectedTags, onToggleTag, q, sortBy, onSortByChange }: BrandsFilterProps) {
   const [items, setItems] = useState<FilterType[]>([])
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -53,6 +57,26 @@ export default function BrandsFilter({ selectedTags, onToggleTag, q }: BrandsFil
 
   return (
     <div className="flex flex-col gap-4">
+      {sortBy && onSortByChange && (
+        <label className="flex flex-col gap-2">
+          <span className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3]">Sort brands</span>
+          <select
+            value={sortBy}
+            onChange={(event) => onSortByChange(event.target.value as BrandSortBy)}
+            className="w-full h-11 px-3 rounded-xl border border-[#e6e8ec] bg-white text-sm font-semibold text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/15"
+          >
+            <option value="popular">Recommended</option>
+            <option value="replyRate">Highest reply rate (3+ sends)</option>
+            <option value="contacts">Most contacts</option>
+            <option value="newest">Recently added</option>
+            <option value="name">Name (A–Z)</option>
+          </select>
+          {sortBy === "replyRate" && (
+            <span className="text-[11px] text-[#98a2b3]">Brands with fewer than 3 conversations appear after rated brands.</span>
+          )}
+        </label>
+      )}
+
       {/* Search dentro dos filtros */}
       <div className="relative">
         <input

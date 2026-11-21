@@ -1453,6 +1453,7 @@ export type ListBrandsParams = {
   email?: string
   page?: number
   limit?: number
+  sortBy?: "popular" | "replyRate" | "contacts" | "newest" | "name"
   tagsMode?: "any" | "all"
   // Admin-only: inclui emails com bouncedAt no payload pra UI poder mostrar
   // ícone de "email inválido" em vez de filtrar (comportamento normal).
@@ -1504,6 +1505,7 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
     email: params.email,
     page: params.page ?? 1,
     limit: params.limit,
+    sortBy: params.sortBy,
     tagsMode: params.tagsMode,
     includeBounced: params.includeBounced ? "true" : undefined,
   })
