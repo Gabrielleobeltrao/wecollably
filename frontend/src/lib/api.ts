@@ -109,6 +109,7 @@ export type FullUser = User & {
 
   // Onboarding tours — mapa por chave (home/brands/templates/inbox). Date ISO = feito.
   toursCompleted?: Partial<Record<TourKey, string>>
+  firstPitchTutorial?: "pending" | "completed" | "skipped" | null
   // Email verification (vem do toJSON do BA/Mongoose)
   emailVerified?: boolean
 }
@@ -122,6 +123,14 @@ export async function markTourComplete(key: TourKey): Promise<void> {
 export async function resetTour(key?: TourKey): Promise<void> {
   const qs = key ? `?key=${key}` : ""
   await apiFetch(`${BASE_URL}/user/tour-complete${qs}`, { method: "DELETE" })
+}
+
+export async function updateFirstPitchTutorial(status: "pending" | "completed" | "skipped"): Promise<void> {
+  await apiFetch(`${BASE_URL}/user/first-pitch-tutorial`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  })
 }
 
 /** Auto-detect chama esse no Layout. Idempotente — se TZ já é a mesma,
@@ -1453,6 +1462,7 @@ export type ListBrandsParams = {
   email?: string
   page?: number
   limit?: number
+  sortBy?: "popular" | "replyRate" | "contacts" | "newest" | "name"
   tagsMode?: "any" | "all"
   // Admin-only: inclui emails com bouncedAt no payload pra UI poder mostrar
   // ícone de "email inválido" em vez de filtrar (comportamento normal).
@@ -1504,6 +1514,7 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
     email: params.email,
     page: params.page ?? 1,
     limit: params.limit,
+    sortBy: params.sortBy,
     tagsMode: params.tagsMode,
     includeBounced: params.includeBounced ? "true" : undefined,
   })

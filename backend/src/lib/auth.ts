@@ -5,6 +5,7 @@ import { MongoClient } from "mongodb"
 import { sendSystemEmail } from "../services/mailer/system.js"
 import { renderSystemTriggerHtml } from "../services/systemEmailTriggers.js"
 import { User } from "../models/user.js"
+import { makeUniqueUsername, slugifyToUsername } from "./username.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
@@ -115,6 +116,7 @@ export const auth = betterAuth({
       firstName: { type: "string", required: false, input: true },
       lastName:  { type: "string", required: false, input: true },
       role:      { type: "string", required: false, defaultValue: "Creator" },
+      username:  { type: "string", required: false, input: false },
       phone:     { type: "string", required: false, input: true },
       country:   { type: "string", required: false, input: true },
       city:      { type: "string", required: false, input: true },
@@ -146,7 +148,16 @@ export const auth = betterAuth({
           if (/@(?:.*\.)?wecollably\.com$/i.test(email)) {
             throw new Error("Signup with @wecollably.com addresses is not allowed.")
           }
-          return { data: user }
+          const data = { ...user } as typeof user & { username?: string }
+          if ((data as any).role === "Creator" || !(data as any).role) {
+            const fullNameParts = String((data as any).name || "").trim().split(/\s+/).filter(Boolean)
+            const firstName = String((data as any).firstName || fullNameParts[0] || "")
+            const lastName = String((data as any).lastName || fullNameParts.slice(1).join(" "))
+            const emailLocal = email.split("@")[0] || ""
+            const base = slugifyToUsername(firstName, lastName, emailLocal)
+            data.username = await makeUniqueUsername(base)
+          }
+          return { data }
         },
       },
     },
@@ -162,12 +173,20 @@ export const auth = betterAuth({
       if (!newSession?.user?.email) return
 
       try {
+        const email = String(newSession.user.email).trim().toLowerCase()
+        const newUser = await User.findOne({ email }).select({ _id: 1, role: 1 }).lean() as any
+        if (!newUser || newUser.role !== "Creator") return
+
+        // Só novas contas recebem o guia do primeiro pitch. A flag fica no
+        // backend para sobreviver a logout, troca de dispositivo e reload.
+        await User.updateOne(
+          { _id: newUser._id, firstPitchTutorial: null },
+          { $set: { firstPitchTutorial: "pending" } },
+        )
+
         const signedToken = ctx.getCookie(AFFILIATE_COOKIE_NAME)
         const tokenId = verifyAffiliateToken(signedToken)
         if (!tokenId) return
-        const email = String(newSession.user.email).trim().toLowerCase()
-        const newUser = await User.findOne({ email }).select({ _id: 1 }).lean() as any
-        if (!newUser) return
 
         const now = new Date()
         const click = await AffiliateAttribution.findOne({

@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express"
 import { fromNodeHeaders } from "better-auth/node"
 import { User } from "../models/user.js"
 import { auth } from "../lib/auth.js"
+import { ensurePlatformEmailUsername } from "../lib/username.js"
 
 declare global {
   namespace Express {
@@ -35,6 +36,18 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     if (!user) {
       // Sessão válida mas usuário sumiu do Mongo — desfaz a sessão e retorna 401
       return res.status(401).json({ error: "user_not_found" })
+    }
+
+    // Corrige creators antigos que foram criados antes da geração automática
+    // do username. Sem o valor persistido, o remetente existe mas as respostas
+    // não podem ser roteadas de volta para a inbox correta.
+    if (user.role === "Creator" && !user.username) {
+      try {
+        user.username = await ensurePlatformEmailUsername(user)
+      } catch (err: any) {
+        console.error("[requireAuth] could not provision creator platform email:", err?.message || err)
+        return res.status(503).json({ error: "platform_email_setup_failed" })
+      }
     }
 
     req.user = user

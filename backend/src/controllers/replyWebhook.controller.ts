@@ -490,10 +490,17 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       await Message.updateOne({ _id: newMsg._id }, { $set: { attachments: inboundAttachments } })
     }
 
-    // `wasAlreadyReplied` decide se incrementamos brand.stats.replyCount
-    // (só conta a PRIMEIRA reply de cada conv pra evitar inflar score quando
-    // a brand manda várias mensagens no mesmo thread).
-    const wasAlreadyReplied = !!conv.repliedAt
+    // Marque a primeira reply com uma atualização condicional atômica. A
+    // consulta inicial `conv` pode estar desatualizada se duas mensagens
+    // chegarem quase ao mesmo tempo.
+    const firstReplyUpdate = await Conversation.updateOne(
+      { _id: conv._id, repliedAt: null },
+      { $set: { repliedAt: new Date() } },
+    )
+    const isFirstReply = firstReplyUpdate.modifiedCount === 1
+    // E-mails recebidos que abriram um chat novo (Tier 4) não são respostas
+    // a outreach e não entram no reply rate da marca.
+    const isReplyToOutreach = Boolean(lastOutbound)
 
     await Conversation.updateOne(
       { _id: conv._id },
@@ -501,8 +508,6 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         $set: {
           status: "replied",
           lastMessageAt: new Date(),
-          // repliedAt só seta na primeira vez (preserva timestamp original)
-          ...(conv.repliedAt ? {} : { repliedAt: new Date() }),
           // Regra: brand respondeu → cancela todos os follow-ups (regular + ONR)
           nextFollowupAt:    null,
           nextOnrFollowupAt: null,
@@ -517,7 +522,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     // User.firstReplyAt: seta no PRIMEIRO reply que o criador recebe na vida.
     // Idempotente — filter { firstReplyAt: null } garante que o update só vinga
     // se ainda não tiver sido setado. Trigger `first_reply_received` depende disso.
-    if (!wasAlreadyReplied) {
+    if (isFirstReply && isReplyToOutreach) {
       User.updateOne(
         { _id: conv.userId, firstReplyAt: null },
         { $set: { firstReplyAt: new Date() } },
@@ -525,7 +530,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     }
 
     // Stats: incrementa replyCount na brand SÓ na primeira reply dessa conv.
-    if (!wasAlreadyReplied && conv.brandId) {
+    if (isFirstReply && isReplyToOutreach && conv.brandId) {
       Brand.findByIdAndUpdate(conv.brandId, {
         $inc: { "stats.replyCount": 1 },
         $set: { "stats.updatedAt": new Date() },

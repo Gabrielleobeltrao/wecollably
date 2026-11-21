@@ -20,9 +20,34 @@ async function main() {
   console.log(`Connected to DB: ${mongoose.connection.name}`)
   if (dryRun) console.log("DRY RUN — no writes")
 
-  // 1. conversationCount + replyCount: agregado direto de conversations
+  // 1. Counts só incluem conversas com pelo menos um envio outbound.
+  // Conversas criadas por um e-mail recebido espontaneamente não são
+  // outreach e não devem inflar o reply rate da brand.
   console.log("Aggregating conversation/reply counts...")
   const convAgg = await Conversation.aggregate([
+    { $match: { brandId: { $ne: null } } },
+    {
+      $lookup: {
+        from: "messages",
+        let: { conversationId: "$_id" },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ["$conversationId", "$$conversationId"] },
+                  { $eq: ["$direction", "outbound"] },
+                ],
+              },
+            },
+          },
+          { $limit: 1 },
+          { $project: { _id: 1 } },
+        ],
+        as: "outboundMessages",
+      },
+    },
+    { $match: { "outboundMessages.0": { $exists: true } } },
     {
       $group: {
         _id: "$brandId",

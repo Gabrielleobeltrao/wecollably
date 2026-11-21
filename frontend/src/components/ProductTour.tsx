@@ -302,6 +302,12 @@ export default function ProductTour() {
         if (canceled) return
         if (!user) return
         if (!user.emailVerified) return
+        // O guia de primeiro pitch assume a experiência inicial inteira e
+        // evita que outro tour apareça por cima dele.
+        if (user.firstPitchTutorial === "pending") return
+        // Para contas novas, o primeiro pitch substitui os tours gerais de
+        // Home e Brands, mesmo depois de concluído ou pulado.
+        if (user.firstPitchTutorial && (spec.key === "home" || spec.key === "brands")) return
         if (user.toursCompleted?.[spec.key]) return
         // canStart gate — evita disparar tour cujo target não vai existir
         // (ex: Templates quando o user já maxou o limite do plano).

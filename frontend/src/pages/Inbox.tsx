@@ -655,6 +655,7 @@ export default function Inbox() {
   const [searchParams, setSearchParams] = useSearchParams()
   const initialConv = searchParams.get("conv")
   const campaignScopeId = searchParams.get("campaign")
+  const firstPitchSent = searchParams.get("firstPitch") === "sent"
 
   const [tab, setTab] = useState<Tab>("open")
   const [draftsView, setDraftsView] = useState(false)
@@ -684,7 +685,7 @@ export default function Inbox() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
   const [query, setQuery] = useState("")
-  const [filter, setFilter] = useState<FilterKey>(() => campaignScopeId ? "campaign" : "all")
+  const [filter, setFilter] = useState<FilterKey>(() => firstPitchSent ? "awaiting_brand" : campaignScopeId ? "campaign" : "all")
   const categoryFilterId = filter.startsWith("category:") ? filter.slice("category:".length) : null
   useEffect(() => { setSelectedIds(new Set()) }, [tab, filter])
   const [dateRange, setDateRange] = useState<DateRange>("all")
@@ -838,6 +839,32 @@ export default function Inbox() {
 
   // Pré-seleciona a conversa via ?conv=... (vindo da home)
   const [activeId, setActiveId] = useState<string | null>(initialConv)
+  useEffect(() => {
+    if (!firstPitchSent) return
+    setDraftsView(false)
+    setTab("open")
+    setFilter("awaiting_brand")
+    setActiveId(null)
+    if (window.matchMedia("(max-width: 1023px)").matches) setMobileMailboxOpen(true)
+    setSearchParams(current => {
+      const next = new URLSearchParams(current)
+      next.delete("firstPitch")
+      return next
+    }, { replace: true })
+  }, [firstPitchSent, setSearchParams])
+
+  useEffect(() => {
+    const finishTutorial = () => {
+      setMobileMailboxOpen(false)
+      setSearchParams(current => {
+        const next = new URLSearchParams(current)
+        next.delete("firstPitch")
+        return next
+      }, { replace: true })
+    }
+    window.addEventListener("first-pitch:finish", finishTutorial)
+    return () => window.removeEventListener("first-pitch:finish", finishTutorial)
+  }, [setSearchParams])
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   // Buckets colapsados — persiste em localStorage entre sessões
   const [collapsedBuckets, setCollapsedBuckets] = useState<Set<Bucket>>(() => {
@@ -1774,6 +1801,7 @@ export default function Inbox() {
                     key={k}
                     type="button"
                     onClick={() => { setDraftsView(false); setTab("open"); setFilter(k); setActiveId(null) }}
+                    data-first-pitch-sent-desktop={k === "awaiting_brand" ? "true" : undefined}
                     className={`w-full h-8 px-2 rounded-lg flex items-center gap-2 text-left text-[11px] font-semibold transition ${selected ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}
                   >
                     <span className="shrink-0">{icon}</span>
@@ -2455,6 +2483,7 @@ export default function Inbox() {
                         key={k}
                         type="button"
                         onClick={() => { setDraftsView(false); setTab("open"); setFilter(k); setActiveId(null); setMobileMailboxOpen(false) }}
+                        data-first-pitch-sent-mobile={k === "awaiting_brand" ? "true" : undefined}
                         className={`w-full h-10 px-2.5 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold transition ${selected ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}
                       >
                         <span className="shrink-0">{icon}</span>

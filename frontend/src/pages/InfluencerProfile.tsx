@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom"
 import {
   User as UserIcon, CreditCard, RefreshCw, Crown,
   Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, AlertCircle, XCircle, LogOut,
-  Sparkles, Instagram, Youtube, Music2, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag,
+  Sparkles, Instagram, Youtube, Music2, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag, Settings as SettingsIcon, Play,
 } from "lucide-react"
 import {
   saveProfile,
@@ -18,6 +18,8 @@ import {
   getAffiliateSupport,
   applyAffiliateSupportCode,
   getAffiliatePayments,
+  fetchCurrentUser,
+  updateFirstPitchTutorial,
   type AffiliatePaymentEntry,
   type AffiliateTierStats,
   type AffiliateSupportState,
@@ -63,7 +65,7 @@ type User = {
   followupTemplates?: { body: string }[]
 }
 
-type Tab = "personal" | "social" | "affiliate" | "billing"
+type Tab = "personal" | "social" | "affiliate" | "billing" | "settings"
 type AffiliateReferralStatus = "Active" | "Pending" | "Cancelled"
 type AffiliateReferral = {
   name: string
@@ -204,6 +206,7 @@ export default function InfluencerProfile() {
   const navigate = useNavigate()
 
   const [tab, setTab] = useState<Tab>("personal")
+  const [tutorialRestarting, setTutorialRestarting] = useState(false)
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
   const [affiliateLinkCopied, setAffiliateLinkCopied] = useState(false)
@@ -231,6 +234,26 @@ export default function InfluencerProfile() {
   const [affiliatePaymentsTotal, setAffiliatePaymentsTotal] = useState(0)
   const [affiliatePaymentsTotalPages, setAffiliatePaymentsTotalPages] = useState(1)
   const [affiliateCommissionTotals, setAffiliateCommissionTotals] = useState<Array<{ currency: string; amountCents: number }>>([])
+
+  async function restartFirstPitchTutorial() {
+    if (tutorialRestarting) return
+    setTutorialRestarting(true)
+    try {
+      const currentUser: any = await fetchCurrentUser()
+      if (!currentUser) throw new Error("Could not load your account. Please try again.")
+      await updateFirstPitchTutorial("pending")
+      const userId = String(currentUser.id || currentUser._id || "")
+      if (userId) localStorage.removeItem(`wecollably.firstPitchGuide:${userId}`)
+      sessionStorage.removeItem("wecollably.firstPitchStep")
+      sessionStorage.removeItem("wecollably.firstPitchBrand")
+      sessionStorage.removeItem("wecollably.firstPitchAiReady")
+      setTutorialRestarting(false)
+      navigate("/HomeCreator", { replace: true })
+    } catch (error: any) {
+      setToast({ type: "error", message: error?.message || "Could not restart the tutorial." })
+      setTutorialRestarting(false)
+    }
+  }
 
   // ===== Social accounts (modo MANUAL) =====
   // Creator preenche os números — alimenta variáveis {{instagramFollowers}},
@@ -794,6 +817,7 @@ export default function InfluencerProfile() {
         <TabButton active={tab === "social"}    onClick={() => setTab("social")}    icon={<Sparkles size={14} />}>Social accounts</TabButton>
         <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<UsersRound size={14} />}>Affiliate</TabButton>
         <TabButton active={tab === "billing"}   onClick={() => setTab("billing")}   icon={<CreditCard size={14} />}>Billing & Payments</TabButton>
+        <TabButton active={tab === "settings"}  onClick={() => setTab("settings")}  icon={<SettingsIcon size={14} />}>Settings</TabButton>
       </nav>
 
       {/* ===== Personal info ===== */}
@@ -1540,6 +1564,34 @@ export default function InfluencerProfile() {
             ) : (
               <p className="text-sm text-[#64748b]">No billing info available.</p>
             )}
+          </SectionCard>
+        </div>
+      )}
+
+      {tab === "settings" && (
+        <div className="mt-4 flex flex-col gap-4">
+          <SectionCard
+            icon={<Sparkles size={14} />}
+            title="Tutorials"
+            subtitle="Replay a guided walkthrough whenever you need a refresher."
+          >
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-[#2f2b54]">First pitch</div>
+                <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#64748b]">
+                  Start from Home and follow the steps to choose a brand, create a pitch with AI, and send it.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void restartFirstPitchTutorial()}
+                disabled={tutorialRestarting}
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] px-5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:cursor-wait disabled:opacity-60"
+              >
+                <Play size={13} />
+                {tutorialRestarting ? "Restarting…" : "Restart tutorial"}
+              </button>
+            </div>
           </SectionCard>
         </div>
       )}

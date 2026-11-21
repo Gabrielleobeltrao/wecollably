@@ -6,9 +6,10 @@ import Search from "../components/Search"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import Portal from "../components/Portal"
-import { getBrand, listBrands, listEmailDrafts, toPublicUrl, type Brand, type EmailDraft, type ListBrandsResponse } from "../lib/api"
+import { getBrand, listBrands, listEmailDrafts, toPublicUrl, type Brand, type EmailDraft, type ListBrandsParams, type ListBrandsResponse } from "../lib/api"
 
 type ViewMode = "grid" | "list"
+type BrandSortBy = NonNullable<ListBrandsParams["sortBy"]>
 const PER_PAGE_OPTIONS = [12, 24, 48]
 const LS_VIEW = "brandsView"
 const LS_PER_PAGE = "brandsPerPage"
@@ -30,6 +31,7 @@ export default function Brands() {
   const [q, setQ] = useState("")                         // search text
   const debouncedQ = useDebounced(q, 300)                // debounce to reduce API calls
   const [selectedTags, setSelectedTags] = useState<string[]>([]) // selected tags
+  const [sortBy, setSortBy] = useState<BrandSortBy>("popular")
   const [page, setPage] = useState(1)
   const [pageInput, setPageInput] = useState("1")
 
@@ -73,7 +75,16 @@ export default function Brands() {
     setSelectedBrand(brand)
     setDetailsOpen(false)
     setContactOpen(true)
+    window.dispatchEvent(new CustomEvent("first-pitch:contact-opened", { detail: { brandId: brand._id } }))
   }
+
+  const firstPitchBrandId = rows.find(brand => {
+    const emails = Array.isArray(brand.emailList) ? brand.emailList : []
+    return emails.some((item: any) => {
+      const email = typeof item === "string" ? item : item?.email
+      return typeof email === "string" && email.includes("@") && (typeof item === "string" || !item.pro)
+    })
+  })?._id
 
   function closeDetails() {
     setDetailsOpen(false)
@@ -82,16 +93,40 @@ export default function Brands() {
   function closeContact() {
     setContactOpen(false)
     if (!detailsOpen) setSelectedBrand(null)
+    window.dispatchEvent(new Event("first-pitch:contact-closed"))
   }
   function closeAll() {
+    if (contactOpen) window.dispatchEvent(new Event("first-pitch:contact-closed"))
     setDetailsOpen(false)
     setContactOpen(false)
     setSelectedBrand(null)
   }
 
   // When filters (except page/limit) change, reset to page 1
-  useEffect(() => { setPage(1) }, [debouncedQ, selectedTags])
+  useEffect(() => { setPage(1) }, [debouncedQ, selectedTags, sortBy])
   useEffect(() => { setPageInput(String(page)) }, [page])
+
+  // Se a pessoa recarregar a página durante o tutorial, reabre a brand que
+  // estava sendo preparada para não deixá-la presa em uma etapa sem modal.
+  useEffect(() => {
+    const brandId = sessionStorage.getItem("wecollably.firstPitchBrand")
+    if (!brandId || rows.length === 0) return
+    const matchingBrand = rows.find(brand => brand._id === brandId)
+    if (matchingBrand) {
+      setSelectedBrand(matchingBrand)
+      setDetailsOpen(false)
+      setContactOpen(true)
+      return
+    }
+    let alive = true
+    getBrand(brandId).then(brand => {
+      if (!alive) return
+      setSelectedBrand(brand)
+      setDetailsOpen(false)
+      setContactOpen(true)
+    }).catch(() => sessionStorage.removeItem("wecollably.firstPitchBrand"))
+    return () => { alive = false }
+  }, [rows])
 
   useEffect(() => {
     if (!draftIdFromUrl) return
@@ -129,6 +164,7 @@ export default function Brands() {
           tags: selectedTags,
           page,
           limit: perPage,
+          sortBy,
         })
         if (!alive) return
         setRows(resp.data)
@@ -139,7 +175,7 @@ export default function Brands() {
       }
     })()
     return () => { alive = false }
-  }, [debouncedQ, selectedTags, page, perPage])
+  }, [debouncedQ, selectedTags, page, perPage, sortBy])
 
   // scroll reference
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -208,6 +244,8 @@ export default function Brands() {
     setPage(num)
   }
 
+  const activeFilterCount = selectedTags.length + (sortBy !== "popular" ? 1 : 0)
+
   if (err) return <p className="p-6 text-red-500">{err}</p>
 
   return (
@@ -241,9 +279,9 @@ export default function Brands() {
                 <div className="flex items-center gap-2">
                   <SlidersHorizontal size={18} className="text-[#2f2b54]" />
                   <h2 className="text-base font-bold text-[#2f2b54]">Filters</h2>
-                  {selectedTags.length > 0 && (
+                  {activeFilterCount > 0 && (
                     <span className="text-xs px-2 py-0.5 rounded-full bg-[#2f2b54] text-white font-bold">
-                      {selectedTags.length}
+                      {activeFilterCount}
                     </span>
                   )}
                 </div>
@@ -259,6 +297,8 @@ export default function Brands() {
                 <BrandsFilter
                   q={debouncedQ}
                   selectedTags={selectedTags}
+                  sortBy={sortBy}
+                  onSortByChange={setSortBy}
                   onToggleTag={(tag) =>
                     setSelectedTags(prev =>
                       prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]
@@ -268,9 +308,9 @@ export default function Brands() {
                 />
               </div>
               <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3 flex justify-end gap-2">
-                {selectedTags.length > 0 && (
+                {activeFilterCount > 0 && (
                   <button
-                    onClick={() => setSelectedTags([])}
+                    onClick={() => { setSelectedTags([]); setSortBy("popular") }}
                     className="px-4 py-2 text-sm font-semibold text-[#64748b] hover:text-[#2f2b54] transition"
                   >
                     Clear all
@@ -355,9 +395,9 @@ export default function Brands() {
               >
                 <SlidersHorizontal size={16} />
                 <span className="hidden sm:inline">Filters</span>
-                {selectedTags.length > 0 && (
+                {activeFilterCount > 0 && (
                   <span className="absolute -top-1 -right-1 sm:static text-[10px] sm:text-xs min-w-[18px] h-[18px] sm:h-auto px-1 sm:px-2 sm:py-0.5 rounded-full bg-[#2f2b54] text-white font-bold flex items-center justify-center">
-                    {selectedTags.length}
+                    {activeFilterCount}
                   </span>
                 )}
               </button>
@@ -375,6 +415,7 @@ export default function Brands() {
                 onReadMore={() => handleReadMore(b)}
                 onContact={() => handleContact(b)}
                 popularThreshold={popularThreshold}
+                firstPitchTarget={b._id === firstPitchBrandId}
               />
             ))}
           </div>
@@ -387,6 +428,7 @@ export default function Brands() {
                 <div
                   key={b._id}
                   onClick={() => handleReadMore(b)}
+                  data-first-pitch-brand-card={b._id === firstPitchBrandId ? "true" : undefined}
                   className="group flex items-center gap-4 px-4 py-3 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:bg-[#f8f9fb] transition cursor-pointer"
                 >
                   {/* Avatar */}
@@ -412,6 +454,7 @@ export default function Brands() {
                   {/* Contact CTA */}
                   <button
                     onClick={(e) => { e.stopPropagation(); handleContact(b) }}
+                    data-first-pitch-contact={b._id === firstPitchBrandId ? "true" : undefined}
                     className="shrink-0 flex items-center gap-1.5 px-3 h-[32px] rounded-full text-xs font-bold text-white bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] hover:opacity-90 transition-opacity"
                   >
                     <Mail size={12} />

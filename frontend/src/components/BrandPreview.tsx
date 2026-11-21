@@ -1,26 +1,16 @@
 import { useState } from "react"
 import { Mail, ArrowUpRight, Users, Crown, Inbox } from "lucide-react"
 import { toPublicUrl, type Brand as ApiBrand } from "../lib/api"
+import { getBrandReplyRate } from "../lib/brandStats"
 import PopularBadge from "./PopularBadge"
 
 type Props = {
   brand: ApiBrand
   onReadMore: () => void
   onContact: () => void
+  firstPitchTarget?: boolean
   // Threshold de score pra mostrar o badge "Popular" — vem do response do listBrands.
   popularThreshold?: number
-}
-
-/**
- * Reply rate calculado a partir de stats: replies / conversations × 100.
- * Retorna null se não tem dados suficientes pra ser confiável (< 3 envios).
- * 3 é arbitrário — abaixo disso uma reply única daria 100% e seria ruído.
- */
-function getReplyRate(brand: ApiBrand): number | null {
-  const c = brand.stats?.conversationCount || 0
-  const r = brand.stats?.replyCount || 0
-  if (c < 3) return null
-  return Math.round((r / c) * 100)
 }
 
 function getContactCounts(brand: ApiBrand): { total: number; pro: number } {
@@ -32,7 +22,7 @@ function getContactCounts(brand: ApiBrand): { total: number; pro: number } {
   return { total: list.length, pro: proCount }
 }
 
-export default function BrandPreview({ brand, onReadMore, onContact, popularThreshold }: Props) {
+export default function BrandPreview({ brand, onReadMore, onContact, popularThreshold, firstPitchTarget }: Props) {
   const [imgError, setImgError] = useState(false)
   const hasImage = !!brand.imageUrl && !imgError
   const tags = Array.isArray(brand.tags) ? brand.tags.filter(t => t && t.trim() !== "") : []
@@ -40,6 +30,7 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
   return (
     <div
       onClick={onReadMore}
+      data-first-pitch-brand-card={firstPitchTarget ? "true" : undefined}
       className="group relative flex flex-col overflow-hidden rounded-[24px] border border-[#e6e8ec] bg-white cursor-pointer h-[420px]"
     >
       {/* HERO ~70% — imagem com gradient overlay */}
@@ -114,6 +105,7 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
         <button
           onClick={(e) => { e.stopPropagation(); onContact() }}
           data-tour="brand-contact-btn"
+          data-first-pitch-contact={firstPitchTarget ? "true" : undefined}
           className="group/cta flex items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[40px] text-sm font-bold hover:opacity-90 transition-opacity"
         >
           <Mail size={16} />
@@ -139,7 +131,7 @@ function isPopular(brand: ApiBrand, threshold?: number): boolean {
  * Se nada de útil pra mostrar, retorna null pra não comer espaço.
  */
 function BrandStatsRow({ brand }: { brand: ApiBrand }) {
-  const replyRate = getReplyRate(brand)
+  const replyRate = getBrandReplyRate(brand.stats)
   const { total: contactCount, pro: proCount } = getContactCounts(brand)
 
   if (replyRate === null && contactCount === 0) return null
