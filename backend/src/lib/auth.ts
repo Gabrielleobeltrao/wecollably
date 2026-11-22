@@ -30,7 +30,12 @@ const FRONT_BASE = (process.env.FRONT_BASE_URL || "http://localhost:5180").repla
 const APP_BASE   = (process.env.APP_BASE_URL   || "http://localhost:8181").replace(/\/+$/, "")
 const isProd = process.env.NODE_ENV === "production"
 const appHostname = new URL(APP_BASE).hostname.toLowerCase()
-const shareProductionAuthCookies = isProd && (appHostname === "wecollably.com" || appHostname.endsWith(".wecollably.com"))
+const frontHostname = new URL(FRONT_BASE).hostname.toLowerCase()
+const isWeCollablyHostname = (hostname: string) => hostname === "wecollably.com" || hostname.endsWith(".wecollably.com")
+// APP_BASE_URL may point to the container provider's hostname even though
+// browsers access it through api.wecollably.com. Check the public frontend too
+// so production sessions still use the shared cookie domain in that setup.
+const shareProductionAuthCookies = isProd && (isWeCollablyHostname(appHostname) || isWeCollablyHostname(frontHostname))
 
 /**
  * Reescreve a query `callbackURL` no link gerado pelo Better Auth pra apontar
