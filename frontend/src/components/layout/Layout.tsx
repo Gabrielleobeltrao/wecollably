@@ -77,7 +77,7 @@ export default function Layout({ children }: LayoutProps) {
     ;(async () => {
       try {
         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
-        const user: any = await fetchCurrentUser()
+        const user: any = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
         if (canceled || !user) return
         // Auto-detect TZ: PATCH se diferente do salvo
         if (tz && user.timezone !== tz) {
