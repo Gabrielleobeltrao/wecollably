@@ -11,6 +11,7 @@ import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { generateCampaignFollowup } from "../services/campaignAiEmail.js"
 import { isCampaignEmailSendingEnabled } from "../services/campaignEmailGate.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
+import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import {
   fillPlaceholders,
   inferFirstNameFromEmail,
@@ -278,7 +279,7 @@ async function processOneConversation(conv: any) {
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
   const renderedHtml = fillPlaceholders(rawHtml, vars)
 
-  const BASE = process.env.PUBLIC_API_BASE_URL || "http://localhost:3000"
+  const BASE = getPublicApiBaseUrl()
   const trackingId = newTrackingId()
   const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)
 
@@ -532,7 +533,7 @@ async function processOneOnr(conv: any) {
 
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
   const renderedHtml = fillPlaceholders(onrHtml || tpl?.body || "", vars)
-  const BASE = process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181"
+  const BASE = getPublicApiBaseUrl()
   const trackingId = newTrackingId()
   const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)
 

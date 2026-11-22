@@ -17,6 +17,7 @@ import { Brand } from "../models/brand.js"
 import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
+import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 
 const MAX_ATTACHMENTS = 5
 const MAX_ATTACH_BYTES = 10 * 1024 * 1024 // 10MB binário
@@ -214,7 +215,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
     })
   }
 
-  const BASE = process.env.PUBLIC_API_BASE_URL || "http://localhost:3000"
+  const BASE = getPublicApiBaseUrl()
 
   // Anti-spam: lookup cooldown pra todos os targets antes do loop
   const cooldowns = await getCooldownFor(userId, targets)
@@ -379,7 +380,7 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
     })
   }
 
-  const BASE = process.env.PUBLIC_API_BASE_URL || "http://localhost:3000"
+  const BASE = getPublicApiBaseUrl()
 
   // Loop por destinatário — tracking ID único por send pra que opens
   // sejam contabilizados separadamente por message.

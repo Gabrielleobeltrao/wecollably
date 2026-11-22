@@ -26,6 +26,7 @@ import { notifyUsageThresholdAlerts } from "./webPush.js"
 import { generateCampaignEmail } from "./campaignAiEmail.js"
 import { getCooldownFor } from "./manualCooldown.js"
 import { isCampaignEmailSendingEnabled } from "./campaignEmailGate.js"
+import { getPublicApiBaseUrl } from "./publicApiUrl.js"
 import dayjs from "dayjs"
 
 const HARD_DAILY_CAP = 15
@@ -385,7 +386,7 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
       renderedHtml = fillPlaceholders(tpl.body || "", vars)
     }
 
-    const BASE = process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181"
+    const BASE = getPublicApiBaseUrl()
     const trackingId = newTrackingId()
     const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)
 
