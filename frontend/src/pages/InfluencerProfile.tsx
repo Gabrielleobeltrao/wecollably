@@ -826,7 +826,19 @@ export default function InfluencerProfile() {
             <p className="text-xs lg:text-sm text-[#64748b] truncate">{user?.email}</p>
             <div className="mt-2 flex items-center gap-1.5 flex-wrap">
               {user?.role && (
-                <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#2f2b54] uppercase tracking-wider">{user.role}</span>
+                user.role === "Adm" ? (
+                  <button
+                    type="button"
+                    onClick={() => navigate("/adm")}
+                    title="Open Admin Overview"
+                    aria-label="Open Admin Overview"
+                    className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#2f2b54] uppercase tracking-wider hover:bg-[#e7e8ef] transition-colors"
+                  >
+                    {user.role}
+                  </button>
+                ) : (
+                  <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#2f2b54] uppercase tracking-wider">{user.role}</span>
+                )
               )}
               {isFree ? (
                 <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#64748b] uppercase tracking-wider">Free plan</span>
