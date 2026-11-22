@@ -376,7 +376,7 @@ export async function sendAdminMailboxMessage(req: Request, res: Response) {
       storedAttachments.push({ filename: attachment.filename, size: attachment.buffer.length, contentType: attachment.contentType, gridfsId })
     }
     if (storedAttachments.length) {
-      message.attachments = storedAttachments
+      message.set("attachments", storedAttachments)
       await message.save()
     }
     try {

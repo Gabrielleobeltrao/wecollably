@@ -373,7 +373,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
           if (!buffer.length && provider === "resend" && attachment.Id && emailId) {
             const downloaded = await fetchResendAttachment(String(emailId), attachment.Id)
             if (downloaded) {
-              buffer = downloaded.buffer
+              buffer = Buffer.from(downloaded.buffer)
               contentType = downloaded.contentType || contentType
             }
           }
