@@ -123,16 +123,70 @@ const MarketingSendSchema = new Schema(
     trackingId:      { type: String, default: null, index: true },
     error:           { type: String, default: null },
   },
-  { timestamps: true, collection: "marketingSends" },
+  // The compound indexes are migrated explicitly at boot. This prevents
+  // Mongoose from trying to recreate the old sparse indexes before the
+  // cross-source index migration has removed them.
+  { timestamps: true, collection: "marketingSends", autoIndex: false },
 )
 
-// Dedup: exatamente 1 send por (campaign|trigger, user). Sparse pra que
-// docs de campaign (sem trigger) e docs de trigger (sem campaign) coexistam.
-MarketingSendSchema.index({ campaignId: 1, userId: 1 }, { unique: true, sparse: true })
-MarketingSendSchema.index({ triggerId: 1,  userId: 1 }, { unique: true, sparse: true })
+// Dedup: exatamente 1 send por (campaign|trigger, user). Sparse compound não
+// funciona aqui: como userId existe em todos os documentos, campanhas
+// diferentes acabavam colidindo na chave (triggerId=null, userId), e vice-versa.
+// Índices parciais isolam cada origem e só incluem documentos daquele tipo.
+MarketingSendSchema.index(
+  { campaignId: 1, userId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { campaignId: { $type: "objectId" } },
+    name: "marketing_campaign_user_once",
+  },
+)
+MarketingSendSchema.index(
+  { triggerId: 1, userId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { triggerId: { $type: "objectId" } },
+    name: "marketing_trigger_user_once",
+  },
+)
 
 export type MarketingSendDoc = InferSchemaType<typeof MarketingSendSchema>
 export const MarketingSend = model("MarketingSend", MarketingSendSchema)
+
+/**
+ * Migrate the old sparse compound indexes before any marketing sends run.
+ * Those indexes treated every send without a triggerId/campaignId as the same
+ * null key per user, so a send in one campaign could block a new campaign.
+ */
+export async function ensureMarketingSendIndexes(): Promise<void> {
+  const collection = MarketingSend.collection
+  let indexes: any[] = []
+
+  try {
+    indexes = await collection.indexes()
+  } catch (error: any) {
+    // A fresh database does not have this collection until the first index is
+    // created. Other Mongo errors should still fail startup visibly.
+    if (error?.code !== 26 && error?.codeName !== "NamespaceNotFound") throw error
+  }
+
+  const legacyPairs: Array<[string, string]> = [
+    ["campaignId", "userId"],
+    ["triggerId", "userId"],
+  ]
+  for (const index of indexes) {
+    if (!index.unique || !index.sparse || index.partialFilterExpression || !index.name) continue
+    const keys = Object.keys(index.key || {})
+    const isLegacyPair = legacyPairs.some(([source, recipient]) =>
+      keys.length === 2 && index.key[source] === 1 && index.key[recipient] === 1,
+    )
+    if (isLegacyPair) await collection.dropIndex(index.name)
+  }
+
+  // Builds the two partial unique indexes above plus the ordinary query
+  // indexes declared on MarketingSendSchema.
+  await MarketingSend.createIndexes()
+}
 
 // ============================================================
 // Phase 2 — EmailTrigger
