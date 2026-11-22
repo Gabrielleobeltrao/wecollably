@@ -287,7 +287,9 @@ export default function AdmMarketing() {
       icon: "send",
       title: "Send now?",
       message: c
-        ? <>Dispatch <strong className="text-[#2f2b54]">{c.name}</strong> right now to all matching recipients. Opt-outs and previously-sent users are automatically skipped.</>
+        ? c.status === "sent"
+          ? <>Retry failed deliveries for <strong className="text-[#2f2b54]">{c.name}</strong>. Recipients already accepted by the provider will be skipped.</>
+          : <>Dispatch <strong className="text-[#2f2b54]">{c.name}</strong> right now to all matching recipients. Opt-outs and previously-sent users are automatically skipped.</>
         : "Dispatch this broadcast immediately to all matching recipients.",
       confirmLabel: "Send now",
     })
@@ -1770,6 +1772,7 @@ function CampaignsTab({ campaigns, loading, onNew, onEdit, onDelete, onCancel, o
           {campaigns.map(c => {
             const editable    = c.status === "draft" || c.status === "scheduled"
             const cancelable  = c.status === "draft" || c.status === "scheduled"
+            const retryable   = c.status === "sent" && (c.stats?.failed || 0) > 0
             const deletable   = c.status !== "sending"
             return (
               <li key={c.id} className="px-4 py-3">
@@ -1814,6 +1817,7 @@ function CampaignsTab({ campaigns, loading, onNew, onEdit, onDelete, onCancel, o
                         <CardActionBtn onClick={() => onEdit(c)} icon={<Edit3 size={12} />} label="Edit" tone="muted" />
                       </>
                     )}
+                    {retryable && <CardActionBtn onClick={() => onSendNow(c.id)} icon={<RotateCcw size={12} />} label="Retry failed" tone="emerald" />}
                     {deletable && (
                       <CardActionBtn onClick={() => onDelete(c)} icon={<Trash2 size={12} />} label="Delete" tone="red" />
                     )}
@@ -1839,7 +1843,9 @@ function CampaignsTab({ campaigns, loading, onNew, onEdit, onDelete, onCancel, o
                         : <Slot />}
                     {editable
                       ? <RowActionBtn onClick={() => onSendNow(c.id)} icon={<Send size={11} />} label="Send now" tone="emerald" />
-                      : <Slot />}
+                      : retryable
+                        ? <RowActionBtn onClick={() => onSendNow(c.id)} icon={<RotateCcw size={11} />} label="Retry failed" tone="emerald" />
+                        : <Slot />}
                     {editable
                       ? <RowActionBtn onClick={() => onEdit(c)} icon={<Edit3 size={11} />} label="Edit" tone="muted" />
                       : <Slot />}

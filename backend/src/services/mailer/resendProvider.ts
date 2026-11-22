@@ -16,8 +16,14 @@ export class ResendProvider implements EmailProvider {
     //   FROM = onboarding@resend.dev
     //   TO   = email da conta Resend
     // Setar esses env vars permite testar o circuito antes de comprar domínio.
-    const fromOverride = (process.env.MAIL_FROM_ADDRESS_OVERRIDE || "").trim()
-    const toOverride   = (process.env.MAIL_TO_OVERRIDE || "").trim()
+    // Never let test overrides redirect production mail. This guard matters
+    // especially for campaigns with an explicitly selected recipient.
+    const production = process.env.NODE_ENV === "production"
+    const fromOverride = production ? "" : (process.env.MAIL_FROM_ADDRESS_OVERRIDE || "").trim()
+    const toOverride   = production ? "" : (process.env.MAIL_TO_OVERRIDE || "").trim()
+    if (production && (process.env.MAIL_FROM_ADDRESS_OVERRIDE || process.env.MAIL_TO_OVERRIDE)) {
+      console.warn("[mailer] Sandbox address overrides ignored in production.")
+    }
 
     const effectiveFromAddress = fromOverride || input.from.address
     const effectiveTo          = toOverride   || input.to
@@ -48,7 +54,7 @@ export class ResendProvider implements EmailProvider {
         ? Object.entries(input.tags).map(([name, value]) => ({ name, value }))
         : undefined,
       ...(attachments.length > 0 ? { attachments } : {}),
-    } as any)
+    } as any, input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : undefined)
 
     if ((res as any)?.error) {
       const err = (res as any).error
