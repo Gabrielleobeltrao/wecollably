@@ -21,6 +21,22 @@ WeCollably gives every creator their own pitch email address (`<username>@wecoll
 - **OpenAI** (gpt-4o-mini) — AI template generator, credit-metered per plan
 - **AES-256-GCM** — encryption of OAuth tokens at rest
 
+## Installable app and push notifications
+
+The frontend is an installable web app (PWA), not a separate App Store/Play Store binary. The manifest and service worker provide the app identity and handle push notifications. The service worker intentionally does not cache authenticated pages or API responses.
+
+1. Deploy the frontend over HTTPS with `manifest.webmanifest`, the root `service-worker.js`, and the app icons.
+2. Users can install from the app prompt beneath **Your Platform Email** on Home or from Profile → Settings → App & notifications. On iPhone/iPad, open the site in Safari, choose Share → Add to Home Screen, then open the installed icon.
+3. From the installed app, users press **Enable notifications**. The browser permission is requested only after that tap, and the authenticated backend stores the device subscription.
+4. Settings stores separate choices for brand inbox messages, email/AI usage thresholds (70%, 90%, and limit reached), billing/payment and plan end reminders, and optional WeCollably announcements. Billing alerts include confirmed/failed subscription payments, scheduled cancellation, and a reminder up to seven days before a plan end. Admin broadcasts target only active devices whose owners opted into WeCollably announcements. Push is independent from email.
+5. Configure `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` in the backend environment. Generate a key pair once with `cd backend && npx web-push generate-vapid-keys`; keep the same pair so existing device subscriptions continue working. The private key must never be placed in frontend environment variables.
+
+The Home reminder is intentionally occasional: it becomes eligible after three separate visit days, appears on at most 40% of eligible visits, and is capped at once every 14 days. “Not now” snoozes it for 14 days; after three dismissals it waits 90 days. **Admin → Email Center → Notifications** contains App push and In-app pop-ups. The popup panel records impressions, main-button clicks, closes, and “Not now” actions by account, and provides a global pause switch for future appearances. Admins can inspect install signals and registered push devices in **Admin → Users → App & push**. Install reporting is best-effort; a missing install signal does not prove a user has not installed the app.
+
+The billing reminder scheduler runs daily at 10:00 in `SCHEDULER_TZ` (defaults to `America/New_York`). Override its schedule with `BILLING_PUSH_ALERTS_CRON` if needed.
+
+Push history reports acceptance by the browser push provider, not proof that the device displayed or the user read the notification. iOS/iPadOS web push requires the web app to be added to the Home Screen and iOS/iPadOS 16.4 or newer.
+
 ### Frontend (`/frontend`)
 - **React 19 + TypeScript**
 - **Vite 7** dev server / build
@@ -351,6 +367,13 @@ CORS_ORIGIN=http://localhost:5180
 RESEND_API_KEY=
 RESEND_WEBHOOK_SECRET=               # signs the bounce/delivered/complained webhook
 MAIL_FROM_DOMAIN=wecollably.com      # subdomain verified in Resend
+
+# --- Browser / PWA push (separate from email) ---
+# Generate once with: cd backend && npx web-push generate-vapid-keys
+# Keep the same pair for the lifetime of subscriptions; private key is server-only.
+WEB_PUSH_PUBLIC_KEY=
+WEB_PUSH_PRIVATE_KEY=
+WEB_PUSH_SUBJECT=mailto:support@wecollably.com
 
 # --- Email inbound (Resend Inbound or Postmark — autodetected) ---
 # Shared bearer token configured on the provider's webhook URL.

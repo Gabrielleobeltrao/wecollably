@@ -4,6 +4,7 @@ import { User } from "../models/user.js"
 import { MarketingCampaign, MarketingSend, EmailTrigger } from "../models/marketing.js"
 import { getMailer } from "./mailer/index.js"
 import { injectOpenPixel, newTrackingId } from "./outreach.js"
+import { getAdminSenderName, resolveAdminSenderAddress } from "./adminEmail.js"
 
 /**
  * Mailer pra marketing (broadcasts + triggers). Diferenças vs system mailer:
@@ -13,20 +14,14 @@ import { injectOpenPixel, newTrackingId } from "./outreach.js"
  *   - Injeta tracking pixel pra firstOpenAt
  */
 
-const MARKETING_FROM_LOCAL = "noreply"
-
 function frontBase(): string {
   return (process.env.FRONT_BASE_URL || "http://localhost:5180").replace(/\/+$/, "")
 }
 function apiBase(): string {
-  return process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181"
+  return (process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181")
+    .trim()
+    .replace(/\/+$/, "")
 }
-function fromAddress(): string {
-  const domain = (process.env.MAIL_FROM_DOMAIN || "").trim()
-  if (!domain) throw new Error("MAIL_FROM_DOMAIN not configured")
-  return `${MARKETING_FROM_LOCAL}@${domain}`
-}
-
 /** Gera unsubscribeToken (32 chars hex) — chamado lazily na 1ª vez que o user
  *  recebe um marketing email. Mantém URL `/unsub?token=...` válida pra sempre. */
 async function ensureUnsubToken(userId: Types.ObjectId | string): Promise<string> {
@@ -120,25 +115,84 @@ function injectMarketingFooter(html: string, unsubToken: string, trackingId: str
  * Avalia o RecipientFilter contra a coleção User e retorna uma query Mongoose
  * ready-to-find. Não inclui opt-out — esse check é feito por send.
  */
+const RECIPIENT_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i
+
+function parseSignupDate(value: unknown, endOfDay = false): Date | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const date = new Date(`${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`)
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date
+}
+
+/** Reject malformed targeting rules before they can be saved or dispatched. */
+export function validateRecipientFilter(input: unknown): string | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return "invalid_recipient_filter"
+  const filter = input as Record<string, any>
+  if (filter.plans != null && (!Array.isArray(filter.plans) || filter.plans.some((plan: unknown) => typeof plan !== "string"))) {
+    return "invalid_recipient_plans"
+  }
+  for (const field of ["minDaysSinceSignup", "maxDaysSinceSignup"] as const) {
+    const value = filter[field]
+    if (value != null && value !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0)) return "invalid_signup_age"
+  }
+  if (filter.minDaysSinceSignup != null && filter.maxDaysSinceSignup != null
+    && Number(filter.minDaysSinceSignup) > Number(filter.maxDaysSinceSignup)) return "invalid_signup_age_range"
+  for (const field of ["signupAfter", "signupBefore"] as const) {
+    const value = filter[field]
+    if (value != null && value !== "" && !parseSignupDate(value, field === "signupBefore")) return `invalid_${field}`
+  }
+  if (filter.signupAfter && filter.signupBefore && filter.signupAfter > filter.signupBefore) return "invalid_signup_date_range"
+  if (filter.emails != null) {
+    if (!Array.isArray(filter.emails)) return "invalid_recipient_emails"
+    if (filter.emails.length > 100) return "too_many_recipient_emails"
+    if (filter.emails.some((email: unknown) => typeof email !== "string" || !RECIPIENT_EMAIL_RE.test(email.trim()))) {
+      return "invalid_recipient_email"
+    }
+  }
+  return null
+}
+
 export function buildRecipientQuery(filter: {
   plans?: string[]
   verifiedOnly?: boolean
   minDaysSinceSignup?: number | null
   maxDaysSinceSignup?: number | null
+  signupAfter?: string | null
+  signupBefore?: string | null
+  emails?: string[]
 }): Record<string, any> {
   const q: Record<string, any> = {}
   if (Array.isArray(filter.plans) && filter.plans.length > 0) q.plan = { $in: filter.plans }
   if (filter.verifiedOnly) q.emailVerified = true
+  if (Array.isArray(filter.emails) && filter.emails.length > 0) {
+    const emails = [...new Set(filter.emails.map(email => String(email).trim().toLowerCase()).filter(email => RECIPIENT_EMAIL_RE.test(email)))].slice(0, 100)
+    // Invalid persisted data must fail closed instead of widening to all users.
+    q.email = { $in: emails }
+  }
+
   const now = Date.now()
   const dayMs = 86_400_000
-  // signup_at = createdAt
+  let createdAtAfter: Date | null = null
+  let createdAtBefore: Date | null = null
+  // Relative age limits are retained for old saved campaigns/triggers.
   if (Number.isFinite(filter.minDaysSinceSignup) && filter.minDaysSinceSignup! >= 0) {
-    q.createdAt = q.createdAt || {}
-    q.createdAt.$lte = new Date(now - filter.minDaysSinceSignup! * dayMs)
+    createdAtBefore = new Date(now - filter.minDaysSinceSignup! * dayMs)
   }
   if (Number.isFinite(filter.maxDaysSinceSignup) && filter.maxDaysSinceSignup! >= 0) {
-    q.createdAt = q.createdAt || {}
-    q.createdAt.$gte = new Date(now - filter.maxDaysSinceSignup! * dayMs)
+    createdAtAfter = new Date(now - filter.maxDaysSinceSignup! * dayMs)
+  }
+
+  const signupAfter = filter.signupAfter ? parseSignupDate(filter.signupAfter) : null
+  const signupBefore = filter.signupBefore ? parseSignupDate(filter.signupBefore, true) : null
+  if ((filter.signupAfter && !signupAfter) || (filter.signupBefore && !signupBefore)) {
+    q._id = { $exists: false }
+    return q
+  }
+  if (signupAfter && (!createdAtAfter || signupAfter > createdAtAfter)) createdAtAfter = signupAfter
+  if (signupBefore && (!createdAtBefore || signupBefore < createdAtBefore)) createdAtBefore = signupBefore
+  if (createdAtAfter || createdAtBefore) {
+    q.createdAt = {}
+    if (createdAtAfter) q.createdAt.$gte = createdAtAfter
+    if (createdAtBefore) q.createdAt.$lte = createdAtBefore
   }
   return q
 }
@@ -148,11 +202,25 @@ export async function countRecipients(filter: Parameters<typeof buildRecipientQu
   total: number
   optOut: number
   effective: number
+  sample: Array<{ email: string; name: string; plan: string; createdAt: string | null }>
 }> {
   const q = buildRecipientQuery(filter)
-  const total = await User.countDocuments(q)
-  const optOut = await User.countDocuments({ ...q, marketingEmailsOptOut: true })
-  return { total, optOut, effective: total - optOut }
+  const [total, optOut, sampleRows] = await Promise.all([
+    User.countDocuments(q),
+    User.countDocuments({ ...q, marketingEmailsOptOut: true }),
+    User.find({ ...q, marketingEmailsOptOut: { $ne: true } })
+      .select("email firstName lastName plan createdAt")
+      .sort({ createdAt: -1 })
+      .limit(10)
+      .lean(),
+  ])
+  const sample = (sampleRows as any[]).map(user => ({
+    email: user.email,
+    name: [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email,
+    plan: user.plan || "free",
+    createdAt: user.createdAt ? new Date(user.createdAt).toISOString() : null,
+  }))
+  return { total, optOut, effective: total - optOut, sample }
 }
 
 /**
@@ -184,7 +252,8 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
 
   const result = { sent: 0, failed: 0, skippedOptOut: 0, skippedAlreadySent: 0, skippedNotYet: 0 }
   const mailer = getMailer()
-  const from = fromAddress()
+  const from = await resolveAdminSenderAddress(campaign.senderAddress)
+  const fromName = await getAdminSenderName(from)
   const now = new Date()
   const isUserLocal = campaign.deliveryMode === "user_local"
 
@@ -209,6 +278,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
         campaignId: campaign._id,
         userId,
         email: (u as any).email,
+        senderAddress: from,
         sentAt: new Date(),
         trackingId,
       })
@@ -225,7 +295,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
       const filledSubject = fillUserPlaceholders(campaign.subject, u as any)
       const finalHtml = injectMarketingFooter(filledHtml, unsubToken, trackingId)
       const r = await mailer.send({
-        from: { address: from, name: "WeCollably" },
+        from: { address: from, name: fromName },
         to: (u as any).email,
         subject: filledSubject,
         html: finalHtml,
@@ -423,7 +493,8 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
   }
   const result = { sent: 0, failed: 0, skipped: 0 }
   const mailer = getMailer()
-  const from = fromAddress()
+  const from = await resolveAdminSenderAddress(trigger.senderAddress)
+  const fromName = await getAdminSenderName(from)
 
   for (const u of users) {
     const userId = (u as any)._id as Types.ObjectId
@@ -436,6 +507,7 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
         triggerId: trigger._id,
         userId,
         email: (u as any).email,
+        senderAddress: from,
         trackingId,
       })
     } catch (e: any) {
@@ -450,7 +522,7 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
       const filledSubject = fillUserPlaceholders(trigger.subject, u as any)
       const finalHtml = injectMarketingFooter(filledHtml, unsubToken, trackingId)
       const r = await mailer.send({
-        from: { address: from, name: "WeCollably" },
+        from: { address: from, name: fromName },
         to: (u as any).email,
         subject: filledSubject,
         html: finalHtml,

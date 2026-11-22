@@ -1,7 +1,9 @@
 import { Request, Response } from "express"
+import { Types } from "mongoose"
+import { Resend } from "resend"
 import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
-import { MarketingSend, MarketingCampaign } from "../models/marketing.js"
+import { MarketingSend, MarketingCampaign, EmailTrigger } from "../models/marketing.js"
 
 // Resend webhook payload (event types: email.sent, email.delivered,
 // email.delivery_delayed, email.bounced, email.complained, email.opened,
@@ -18,6 +20,13 @@ type ResendEvent = {
       message?: string
       subType?: string       // "General" | "MailboxFull" | "Suppressed" | ...
     }
+    tags?: Record<string, string>
+    click?: {
+      ipAddress?: string
+      link?: string
+      timestamp?: string
+      userAgent?: string
+    }
   }
 }
 
@@ -28,8 +37,8 @@ type ResendEvent = {
  * Atualiza o Message correspondente E marca o email na BrandEmail como
  * bounced quando aplicável — aí o serializeBrand esconde da UI.
  *
- * Auth: Bearer token (RESEND_WEBHOOK_SECRET). Pra usar svix-style signature
- * é só trocar a verificação pra svix.verify().
+ * Auth: assinatura Svix enviada pelo Resend, validada com
+ * RESEND_WEBHOOK_SECRET (webhook signing secret do painel do Resend).
  */
 export async function resendEventsWebhook(req: Request, res: Response) {
   const expected = process.env.RESEND_WEBHOOK_SECRET
@@ -37,13 +46,26 @@ export async function resendEventsWebhook(req: Request, res: Response) {
     console.error("[resendEvents] RESEND_WEBHOOK_SECRET not configured")
     return res.status(503).json({ ok: false, error: "webhook_not_configured" })
   }
-  const bearer = (req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim()
-  const tokenQuery = typeof req.query.token === "string" ? req.query.token : ""
-  if (bearer !== expected && tokenQuery !== expected) {
+  const rawBody = (req as Request & { rawBody?: string }).rawBody
+  const svixId = req.header("svix-id") || ""
+  const svixTimestamp = req.header("svix-timestamp") || ""
+  const svixSignature = req.header("svix-signature") || ""
+  if (!rawBody || !svixId || !svixTimestamp || !svixSignature) {
     return res.status(401).json({ ok: false, error: "unauthorized" })
   }
 
-  const evt = (req.body || {}) as ResendEvent
+  let evt: ResendEvent
+  try {
+    evt = new Resend().webhooks.verify({
+      payload: rawBody,
+      headers: { id: svixId, timestamp: svixTimestamp, signature: svixSignature },
+      webhookSecret: expected,
+    }) as ResendEvent
+  } catch (error) {
+    console.warn("[resendEvents] invalid webhook signature", error)
+    return res.status(401).json({ ok: false, error: "invalid_signature" })
+  }
+
   const type = String(evt.type || "")
   const emailId = evt.data?.email_id || null
   const recipients = Array.isArray(evt.data?.to) ? evt.data.to : []
@@ -57,12 +79,69 @@ export async function resendEventsWebhook(req: Request, res: Response) {
   // ===== Lookup Message + MarketingSend =====
   // providerMsgId é o ID que o Resend retornou no send (mailer.send) e que
   // a gente salvou na Message (outreach) ou MarketingSend (broadcasts/triggers).
-  const [msg, mktSend] = await Promise.all([
+  const [msg, mktSendByProviderId] = await Promise.all([
     Message.findOne({ providerMsgId: emailId })
       .select("_id status userId conversationId toAddress").lean(),
     MarketingSend.findOne({ providerMsgId: emailId })
-      .select("_id bouncedAt campaignId").lean(),
+      .select("_id bouncedAt firstOpenAt firstClickAt campaignId triggerId").lean(),
   ]) as any
+  // Tags também identificam o envio e cobrem eventos que chegam antes de
+  // salvarmos o providerMsgId retornado pelo Resend.
+  const taggedSendId = evt.data?.tags?.marketingSendId
+  const mktSend = mktSendByProviderId || (
+    taggedSendId && Types.ObjectId.isValid(taggedSendId)
+      ? await MarketingSend.findById(taggedSendId)
+          .select("_id bouncedAt firstOpenAt firstClickAt campaignId triggerId").lean()
+      : null
+  ) as any
+
+  // Abertura/clique são únicos por destinatário no resumo da campanha.
+  // O endpoint de pixel/clique continua registrando eventos detalhados; o
+  // webhook do Resend cobre casos em que proxies de imagem/link não chamam
+  // nossos endpoints diretamente.
+  if (mktSend && type === "email.opened") {
+    const marked = await MarketingSend.updateOne(
+      { _id: mktSend._id, firstOpenAt: null },
+      { $set: { firstOpenAt: evt.created_at ? new Date(evt.created_at) : new Date() } },
+    )
+    if (marked.modifiedCount === 1) {
+      if (mktSend.campaignId) {
+        await MarketingCampaign.updateOne(
+          { _id: mktSend.campaignId },
+          { $inc: { "stats.opened": 1 } },
+        ).catch(() => {})
+      } else if (mktSend.triggerId) {
+        await EmailTrigger.updateOne(
+          { _id: mktSend.triggerId },
+          { $inc: { "stats.totalOpened": 1 } },
+        ).catch(() => {})
+      }
+    }
+  }
+
+  if (mktSend && type === "email.clicked") {
+    const marked = await MarketingSend.updateOne(
+      { _id: mktSend._id, firstClickAt: null },
+      { $set: { firstClickAt: evt.data?.click?.timestamp ? new Date(evt.data.click.timestamp) : new Date() } },
+    )
+    if (marked.modifiedCount === 1) {
+      if (mktSend.campaignId) {
+        await MarketingCampaign.updateOne(
+          { _id: mktSend.campaignId },
+          { $inc: { "stats.clicked": 1 } },
+        ).catch(() => {})
+      } else if (mktSend.triggerId) {
+        await EmailTrigger.updateOne(
+          { _id: mktSend.triggerId },
+          { $inc: { "stats.totalClicked": 1 } },
+        ).catch(() => {})
+      }
+    }
+  }
+
+  if ((type === "email.opened" || type === "email.clicked") && !mktSend && evt.data?.tags?.marketingSendId) {
+    console.warn(`[resendEvents] ${type} could not match marketingSendId=${evt.data.tags.marketingSendId} email_id=${emailId}`)
+  }
 
   // Atualiza status da Message se aplicável (mesmo se não temos brand match)
   const STATUS_FROM_TYPE: Record<string, string> = {
@@ -123,12 +202,11 @@ export async function resendEventsWebhook(req: Request, res: Response) {
   // Marca o send como bounced (apenas 1ª vez) e incrementa campaign.stats.bounced.
   // Não toca Brand stats — esses sends não são pra brand catálogo.
   if (mktSend && (type === "email.bounced" || type === "email.complained")) {
-    const isFirstBounce = !mktSend.bouncedAt
-    if (isFirstBounce) {
-      await MarketingSend.updateOne(
-        { _id: mktSend._id },
-        { $set: { bouncedAt: new Date(), error: evt.data?.bounce?.message || type } },
-      )
+    const marked = await MarketingSend.updateOne(
+      { _id: mktSend._id, bouncedAt: null },
+      { $set: { bouncedAt: new Date(), error: evt.data?.bounce?.message || type } },
+    )
+    if (marked.modifiedCount === 1) {
       if (mktSend.campaignId) {
         await MarketingCampaign.updateOne(
           { _id: mktSend.campaignId },

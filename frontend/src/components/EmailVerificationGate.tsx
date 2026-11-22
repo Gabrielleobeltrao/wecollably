@@ -9,7 +9,7 @@ import { fetchCurrentUser } from "../lib/api"
  * o user logado tem `emailVerified === false`. Não bloqueia a navegação no
  * router — só impede interação com a UI até verificar.
  *
- * Faz polling a cada 10s pra detectar verificação automática (user clicou no
+ * Faz polling em segundo plano pra detectar verificação automática (user clicou no
  * link em outra aba). Botões pra reenviar email e trocar endereço.
  */
 export default function EmailVerificationGate() {
@@ -23,29 +23,43 @@ export default function EmailVerificationGate() {
   const [changeBusy, setChangeBusy] = useState(false)
   const [changeMsg, setChangeMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null)
   const pollRef = useRef<number | null>(null)
+  const refreshInFlightRef = useRef(false)
+  const verifiedRef = useRef(false)
 
   // Função única que checa o status atual e decide se abre/fecha o modal.
   async function refresh() {
+    if (refreshInFlightRef.current) return
+    refreshInFlightRef.current = true
     try {
-      const user = await fetchCurrentUser()
+      // É uma checagem de fundo. Não deve cobrir a tela inteira a cada poll.
+      const user = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
       if (!user) {
         // Não logado → não mostra modal (login page tem sua tela própria)
         setOpen(false)
         return
       }
       const verified = !!user.emailVerified
+      verifiedRef.current = verified
       setEmail(user.email || "")
       setOpen(!verified)
+      if (verified && pollRef.current) {
+        window.clearInterval(pollRef.current)
+        pollRef.current = null
+      }
     } catch {
       // Sem session ou erro de rede — não força modal
       setOpen(false)
+    } finally {
+      refreshInFlightRef.current = false
     }
   }
 
   // Carrega + polling
   useEffect(() => {
-    refresh()
-    pollRef.current = window.setInterval(refresh, 10_000)
+    pollRef.current = window.setInterval(() => {
+      if (!verifiedRef.current) void refresh()
+    }, 30_000)
+    void refresh()
     return () => {
       if (pollRef.current) window.clearInterval(pollRef.current)
     }
@@ -53,7 +67,7 @@ export default function EmailVerificationGate() {
 
   // Re-checa quando a aba volta a ter foco (user clicou no link em outra aba)
   useEffect(() => {
-    function onFocus() { refresh() }
+    function onFocus() { if (!verifiedRef.current) void refresh() }
     window.addEventListener("focus", onFocus)
     return () => window.removeEventListener("focus", onFocus)
   }, [])

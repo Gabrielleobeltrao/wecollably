@@ -27,6 +27,8 @@ import {
   runAdminGrantExpiryOnBoot
 } from "./scheduler/adminGrantExpiry.js"
 import { scheduleMarketing } from "./scheduler/marketing.js"
+import { runBillingPushAlertsOnBoot, scheduleBillingPushAlerts } from "./scheduler/billingPushAlerts.js"
+import { runScheduledPushAlertsOnBoot, scheduleScheduledPushAlerts } from "./scheduler/scheduledPushAlerts.js"
 import { ensureSystemTriggers } from "./services/systemEmailTriggers.js"
 // import {
 //   scheduleReplyPoller,
@@ -56,6 +58,14 @@ import { ensureSystemTriggers } from "./services/systemEmailTriggers.js"
     // ===== Admin grant expiry (reverte planos temporários) =====
     await runAdminGrantExpiryOnBoot()
     scheduleAdminGrantExpiry()
+
+    // ===== Push reminders for paid plans/grants nearing their end =====
+    await runBillingPushAlertsOnBoot()
+    scheduleBillingPushAlerts()
+
+    // ===== Admin-created date/time app notifications =====
+    await runScheduledPushAlertsOnBoot()
+    scheduleScheduledPushAlerts()
 
     // ===== System email triggers (verify, reset) — cria docs idempotente =====
     await ensureSystemTriggers()

@@ -4,6 +4,7 @@
 
 import { User, PLAN_LIMITS, AI_CREDITS_TOKENS_PER_UNIT, type PlanName } from "../models/user.js"
 import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
+import { notifyUsageThresholdAlerts } from "./webPush.js"
 
 export type AiCreditsStatus = {
   limit:     number
@@ -65,7 +66,12 @@ export async function chargeAiCredits(
   if (cost <= 0) cost = 1 // mínimo 1 crédito pra qualquer call que retornou
 
   // Lê o user inteiro (precisa de plan + stripe.* pra derivar o período).
-  const u = await User.findById(userId).select({ plan: 1, stripe: 1, aiCreditsUsage: 1 }).lean() as any
+  // Grants manuais usam `planGrantedAt` + `planExpiresAt` como ciclo de quota.
+  // Sem esses campos, o débito cai no mês calendário mesmo que a UI mostre o
+  // período ancorado no dia em que o admin concedeu o plano.
+  const u = await User.findById(userId)
+    .select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, aiCreditsUsage: 1 })
+    .lean() as any
   if (!u) throw new Error("user_not_found")
   const mk = getQuotaPeriodKey(u)
 
@@ -81,6 +87,7 @@ export async function chargeAiCredits(
       },
     },
   )
+  void notifyUsageThresholdAlerts(userId)
 
   const limit = planLimit(u.plan || "free")
   return {

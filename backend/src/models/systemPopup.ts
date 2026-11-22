@@ -1,0 +1,89 @@
+import { Schema, model } from "mongoose"
+
+export const SYSTEM_POPUP_CATALOG = [
+  {
+    key: "push_activation_nudge",
+    name: "App install & notification opt-in",
+    description: "Occasional Home reminder for creators without an active push subscription. On iOS before installation it guides app setup; after installation or on other supported browsers it invites them to enable app alerts.",
+    enabledByDefault: true,
+  },
+] as const
+
+/** Seven existing automated app alerts, each with its own pause switch and metrics. */
+export const SYSTEM_PUSH_ALERT_CATALOG = [
+  {
+    key: "email_usage_70", name: "Email allowance · 70%",
+    description: "Sent when a creator reaches 70% of their monthly email allowance.",
+    previewTitle: "You've used 70% of your plan",
+    previewBody: "You have used {used} of {limit} monthly email allowance.", enabledByDefault: true,
+  },
+  {
+    key: "email_usage_90", name: "Email allowance · 90%",
+    description: "Sent when a creator reaches 90% of their monthly email allowance.",
+    previewTitle: "You've used 90% of your plan",
+    previewBody: "You have used {used} of {limit} monthly email allowance.", enabledByDefault: true,
+  },
+  {
+    key: "email_usage_100", name: "Email allowance · reached",
+    description: "Sent when a creator reaches their monthly email limit.",
+    previewTitle: "Plan limit reached",
+    previewBody: "You've reached your monthly email allowance. Check your plan and next reset date.", enabledByDefault: true,
+  },
+  {
+    key: "ai_credits_70", name: "AI credits · 70%",
+    description: "Sent when a creator uses 70% of their monthly AI credits.",
+    previewTitle: "You've used 70% of your plan",
+    previewBody: "You have used {used} of {limit} AI credit allowance.", enabledByDefault: true,
+  },
+  {
+    key: "ai_credits_90", name: "AI credits · 90%",
+    description: "Sent when a creator uses 90% of their monthly AI credits.",
+    previewTitle: "You've used 90% of your plan",
+    previewBody: "You have used {used} of {limit} AI credit allowance.", enabledByDefault: true,
+  },
+  {
+    key: "ai_credits_100", name: "AI credits · reached",
+    description: "Sent when a creator runs out of monthly AI credits.",
+    previewTitle: "Plan limit reached",
+    previewBody: "You've reached your AI credit allowance. Check your plan and next reset date.", enabledByDefault: true,
+  },
+  {
+    key: "plan_ending_soon", name: "Plan ending · 7 days",
+    description: "Sent seven days before a paid subscription or gifted plan is due to end.",
+    previewTitle: "Your plan is ending soon",
+    previewBody: "Your paid or gifted plan ends in 7 days. Review your plan if you want to keep access.", enabledByDefault: true,
+  },
+] as const
+
+export type SystemPushAlertKey = typeof SYSTEM_PUSH_ALERT_CATALOG[number]["key"]
+
+export type SystemPopupKey = typeof SYSTEM_POPUP_CATALOG[number]["key"]
+export type SystemPopupEventAction = "shown" | "cta_click" | "close" | "not_now"
+
+const SystemPopupConfigSchema = new Schema(
+  {
+    popupKey: { type: String, required: true, unique: true, index: true },
+    enabled: { type: Boolean, default: true, index: true },
+    updatedBy: { type: String, default: null },
+  },
+  { timestamps: true, collection: "systemPopupConfigs" },
+)
+
+export const SystemPopupConfig = model("SystemPopupConfig", SystemPopupConfigSchema)
+
+const SystemPopupEventSchema = new Schema(
+  {
+    popupKey: { type: String, required: true, index: true },
+    userId: { type: String, required: true, index: true },
+    displayId: { type: String, required: true },
+    action: { type: String, enum: ["shown", "cta_click", "close", "not_now"], required: true },
+  },
+  { timestamps: { createdAt: true, updatedAt: false }, collection: "systemPopupEvents" },
+)
+
+// Makes event recording idempotent if a frontend retry or React dev remount
+// submits the same action for the same popup display more than once.
+SystemPopupEventSchema.index({ userId: 1, popupKey: 1, displayId: 1, action: 1 }, { unique: true })
+SystemPopupEventSchema.index({ popupKey: 1, createdAt: -1 })
+
+export const SystemPopupEvent = model("SystemPopupEvent", SystemPopupEventSchema)

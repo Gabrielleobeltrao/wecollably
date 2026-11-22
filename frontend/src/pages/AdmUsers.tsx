@@ -6,7 +6,7 @@ import {
   User as UserIcon, Plus, Trash2, Clock, Gift, Settings, Copy, Link2, Ban, RotateCcw,
   Megaphone, AlertTriangle, Instagram, Youtube, DollarSign, Wallet, UsersRound,
   Calendar, Repeat, Eye, Sparkles, Loader2,
-  Play, Pause,
+  Play, Pause, Smartphone,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
@@ -18,7 +18,7 @@ import {
 } from "../lib/aiGeneratorOptions"
 import {
   isAdmin,
-  listAdminUsers, getAdminUser, updateAdminUser, getAdminConversation, adminUpdateAffiliateReferral,
+  listAdminUsers, getAdminUser, updateAdminUser, adminUpdateUserPushPreferences, getAdminConversation, adminUpdateAffiliateReferral,
   adminUpdateAffiliateAccess, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode,
   toPublicUrl, planLabel, aiGenerateTemplate,
   checkUsernameAvailable, getAdminCampaignSchedule, adminCampaignAction, adminUpdateCampaign,
@@ -27,11 +27,12 @@ import {
   type AdminCampaignSchedule, type AdminAddressEntry, type AdminCampaignActionKind,
   type AdminCampaignSettingsPatch, type Brand,
   type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
+  type UserPushPreferences,
 } from "../lib/api"
 import { buildContactSchedule } from "../lib/contactSchedule"
 import { effectiveStartDate } from "../lib/campaignSchedule"
 
-type Tab = "account" | "affiliate" | "templates" | "inbox" | "campaigns"
+type Tab = "account" | "settings" | "affiliate" | "templates" | "inbox" | "campaigns"
 
 function useDebounced<T>(value: T, delay = 300): T {
   const [v, setV] = useState(value)
@@ -45,6 +46,20 @@ function useDebounced<T>(value: T, delay = 300): T {
 function fmt(iso?: string) {
   if (!iso) return "—"
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
+}
+
+function quotaResetLabel(user: AdminUserDetail["user"]) {
+  if (user.plan === "free") return "Quotas reset (1st of month)"
+
+  const hasActiveGrant = !!user.planGrantedAt
+    && !!user.planExpiresAt
+    && new Date(user.planExpiresAt).getTime() > Date.now()
+  if (hasActiveGrant) return "Quotas reset (grant cycle)"
+
+  if (["active", "trialing"].includes(user.stripe?.status || "")) {
+    return "Quotas reset (billing date)"
+  }
+  return "Quotas reset (1st of month)"
 }
 
 export default function AdmUsers() {
@@ -86,6 +101,7 @@ export default function AdmUsers() {
   const [editCampaign, setEditCampaign] = useState<Campaign | null>(null)
   const [planModalOpen, setPlanModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [savingPushPreference, setSavingPushPreference] = useState<keyof UserPushPreferences | null>(null)
   const [tab, setTab] = useState<Tab>("account")
   // Campanha selecionada no painel de campanhas (topo do popup). Default: a 1ª
   // do array (mais relevante via ordem do backend: active > paused > ...).
@@ -199,6 +215,28 @@ export default function AdmUsers() {
     })()
     return () => { alive = false }
   }, [openId])
+
+  async function handlePushPreferenceChange(key: keyof UserPushPreferences) {
+    if (!detail || !openId || savingPushPreference) return
+    const current = detail.appExperience?.pushPreferences || { inbox: true, usage: true, billing: true, productUpdates: false }
+    const next = { ...current, [key]: !current[key] }
+    setSavingPushPreference(key)
+    try {
+      const saved = await adminUpdateUserPushPreferences(openId, next)
+      setDetail(previous => previous?.user.id === openId ? {
+        ...previous,
+        appExperience: {
+          ...previous.appExperience,
+          pushPreferences: saved,
+        },
+      } : previous)
+      setToast({ type: "success", message: "Notification preference updated." })
+    } catch (e: any) {
+      setToast({ type: "error", message: e?.message || "Could not update notification preference." })
+    } finally {
+      setSavingPushPreference(null)
+    }
+  }
 
   async function handleSave() {
     if (!openId || !detail) return
@@ -475,6 +513,7 @@ export default function AdmUsers() {
                 <TabButton active={tab === "campaigns"} onClick={() => setTab("campaigns")} icon={<Megaphone size={14} />}>
                   Campaigns{detail?.campaigns ? ` (${detail.campaigns.length})` : ""}
                 </TabButton>
+                <TabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Settings size={14} />}>Settings</TabButton>
               </div>
 
               {/* Body */}
@@ -646,7 +685,7 @@ export default function AdmUsers() {
                             )}
                             {detail.user.aiCredits?.resetAt && (
                               <UsageRow
-                                label={detail.user.plan !== "free" ? "Quotas reset (billing date)" : "Quotas reset (1st of month)"}
+                                label={quotaResetLabel(detail.user)}
                                 value={fmt(detail.user.aiCredits.resetAt)}
                               />
                             )}
@@ -883,6 +922,71 @@ export default function AdmUsers() {
                           </p>
                         </section>
                       )
+                    })()}
+
+                    {tab === "settings" && (() => {
+                      const app = detail.appExperience
+                      const installations = app?.installations || []
+                      const pushDevices = app?.pushDevices || []
+                      const platformNames = { ios: "iOS", android: "Android", desktop: "Desktop", other: "Other" }
+                      const preferenceLabels: Array<[keyof NonNullable<AdminUserDetail["appExperience"]>["pushPreferences"], string]> = [
+                        ["inbox", "Brand inbox messages"],
+                        ["usage", "Usage limits"],
+                        ["billing", "Plan and billing"],
+                        ["productUpdates", "WeCollably updates"],
+                      ]
+                      return <section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
+                        <div className="flex items-center justify-between gap-3 border-b border-[#f0f2f6] pb-3">
+                          <div className="flex items-center gap-2 text-xs font-bold text-[#2f2b54]"><Smartphone size={14} className="text-[#6f6aa1]" /> App & notifications</div>
+                          <span className="text-[10px] text-[#98a2b3]">Install and push status</span>
+                        </div>
+
+                        <div className="divide-y divide-[#f0f2f6]">
+                          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3">
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold text-[#475569]">App installation</div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                {installations.length ? installations.map((installation, index) => <span key={`${installation.platform}-${installation.firstInstalledAt}-${index}`} className="inline-flex items-center gap-1 rounded-full bg-[#f7f3ff] px-2 py-1 text-[9px] font-semibold text-[#5e51a8]">
+                                  {platformNames[installation.platform]} · {installation.source === "appinstalled" ? "installed" : "opened as app"} · {fmt(installation.lastSeenAt)}
+                                </span>) : <span className="text-[10px] text-[#98a2b3]">No install signal recorded</span>}
+                              </div>
+                            </div>
+                            <span className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${installations.length ? "bg-emerald-50 text-emerald-700" : "bg-[#f0f2f6] text-[#64748b]"}`}>{installations.length ? "Detected" : "Unknown"}</span>
+                          </div>
+
+                          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3">
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold text-[#475569]">Push notifications</div>
+                              {pushDevices.length ? <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                {pushDevices.map((device, index) => <span key={`${device.createdAt}-${index}`} className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[9px] font-semibold text-emerald-700">
+                                  {device.platform} · registered {fmt(device.createdAt)}{device.lastUsedAt ? ` · last push ${fmt(device.lastUsedAt)}` : ""}
+                                </span>)}
+                              </div> : <div className="mt-1 text-[10px] text-[#98a2b3]">No push subscription registered</div>}
+                            </div>
+                            <span className="shrink-0 rounded-full bg-[#f0f2f6] px-2 py-1 text-[9px] font-bold text-[#64748b]">{app?.activePushDevices ?? 0} devices</span>
+                          </div>
+
+                          <div className="py-3">
+                            <div className="mb-2 text-[11px] font-semibold text-[#475569]">Notification categories</div>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {preferenceLabels.map(([key, label]) => {
+                                const enabled = app?.pushPreferences[key] ?? (key !== "productUpdates")
+                                const savingPreference = savingPushPreference === key
+                                return <div key={key} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-[#e6e8ec] bg-[#fafbfc] px-3 py-2">
+                                  <span className="min-w-0 truncate text-[10px] font-semibold text-[#475569]">{label}</span>
+                                  <div className="flex shrink-0 items-center gap-2">
+                                    <span className={`text-[9px] font-bold ${enabled ? "text-[#5e51a8]" : "text-[#98a2b3]"}`}>{savingPreference ? "Saving" : enabled ? "On" : "Off"}</span>
+                                    <button type="button" role="switch" aria-checked={enabled} aria-label={`${enabled ? "Disable" : "Enable"} ${label}`} disabled={!!savingPushPreference} onClick={() => void handlePushPreferenceChange(key)} className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:cursor-wait disabled:opacity-60 ${enabled ? "bg-[#6f5bc4]" : "bg-[#cbd5e1]"}`}>
+                                      <span className={`absolute top-0.5 grid h-4 w-4 place-items-center rounded-full bg-white shadow-sm transition-transform ${enabled ? "translate-x-[18px]" : "translate-x-0.5"}`}>{savingPreference && <Loader2 size={9} className="animate-spin text-[#6f5bc1]" />}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                        <p className="mt-1 text-[9px] leading-relaxed text-[#98a2b3]">You can change account-wide notification categories here. Browser permission and app installation still require action on the user’s device. Install status is best-effort; push subscriptions can become stale if browser permission changes.</p>
+                      </section>
                     })()}
 
                     {tab === "inbox" && (

@@ -10,6 +10,7 @@ import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { generateCampaignFollowup } from "../services/campaignAiEmail.js"
 import { isCampaignEmailSendingEnabled } from "../services/campaignEmailGate.js"
+import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import {
   fillPlaceholders,
   inferFirstNameFromEmail,
@@ -368,6 +369,7 @@ async function processOneConversation(conv: any) {
         $set: { "emailUsage.monthKey": mk, "followupUsage.monthKey": mk },
       },
     )
+    void notifyUsageThresholdAlerts(String(user._id))
   } catch (e: any) {
     await Message.updateOne(
       { _id: msg._id },
@@ -591,6 +593,7 @@ async function processOneOnr(conv: any) {
         $set: { "emailUsage.monthKey": mk },
       },
     )
+    void notifyUsageThresholdAlerts(String(user._id))
     // Campaign log
     await Campaign.updateOne(
       { _id: campaign._id },

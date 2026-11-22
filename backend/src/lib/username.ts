@@ -6,6 +6,7 @@
  *   sem hífens consecutivos. Reservadas algumas palavras pra evitar abuso.
  */
 import { User } from "../models/user.js"
+import { AdminEmailMailbox } from "../models/adminEmail.js"
 
 export const USERNAME_MIN = 3
 export const USERNAME_MAX = 30
@@ -65,8 +66,11 @@ export async function isUsernameAvailable(username: string, excludeUserId?: stri
   const u = normalizeUsername(username)
   const filter: any = { username: u }
   if (excludeUserId) filter._id = { $ne: excludeUserId }
-  const found = await User.findOne(filter).select({ _id: 1 }).lean()
-  return !found
+  const [found, reservedMailbox] = await Promise.all([
+    User.findOne(filter).select({ _id: 1 }).lean(),
+    AdminEmailMailbox.findOne({ localPart: u }).select({ _id: 1 }).lean(),
+  ])
+  return !found && !reservedMailbox
 }
 
 /** Garante username único acrescentando -2, -3, ... se necessário. */

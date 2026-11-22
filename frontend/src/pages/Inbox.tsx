@@ -677,6 +677,7 @@ export default function Inbox() {
   const [categoryError, setCategoryError] = useState<string | null>(null)
   const [categoryBusy, setCategoryBusy] = useState(false)
   const [loadingList, setLoadingList] = useState(false)
+  const [inboxBootstrapped, setInboxBootstrapped] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
   const [totalConversations, setTotalConversations] = useState(0)
   const [loadedPageKey, setLoadedPageKey] = useState("")
@@ -1042,6 +1043,7 @@ export default function Inbox() {
       setLoadedPageKey(pageCacheKey)
       setLoadingList(false)
       setListErr(null)
+      setInboxBootstrapped(true)
       return () => { alive = false }
     }
     ;(async () => {
@@ -1067,7 +1069,10 @@ export default function Inbox() {
       } catch (e: any) {
         if (alive) setListErr(e?.message || "Failed to load")
       } finally {
-        if (alive) setLoadingList(false)
+        if (alive) {
+          setLoadingList(false)
+          setInboxBootstrapped(true)
+        }
       }
     })()
     return () => { alive = false }
@@ -1734,7 +1739,7 @@ export default function Inbox() {
   }
 
   return (
-    <main className="flex flex-col w-full h-full overflow-hidden">
+    <main className="flex flex-col w-full h-full overflow-hidden" data-inbox-ready={inboxBootstrapped ? "true" : undefined}>
       {/* Header e busca permanecem visíveis no desktop enquanto a thread está aberta. */}
       <div className={`${activeId ? "hidden lg:block" : "block"} px-4 lg:px-8 pt-6 lg:pt-7 pb-3 border-b border-[#e6e8ec]`}>
         {/* Row 1: título+stats (esquerda) + tabs (centro) */}
@@ -1746,7 +1751,7 @@ export default function Inbox() {
                 onClick={() => setMobileMailboxOpen(true)}
                 aria-label="Open mailboxes"
                 aria-expanded={mobileMailboxOpen}
-                data-tour="inbox-tabs"
+                data-tour-mobile="inbox-tabs"
                 className="lg:hidden w-8 h-8 -ml-1 rounded-full text-[#64748b] hover:bg-[#f0f2f6] flex items-center justify-center shrink-0"
               >
                 <Menu size={17} />
@@ -1785,7 +1790,7 @@ export default function Inbox() {
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <aside className="hidden lg:flex lg:w-[160px] xl:w-[180px] shrink-0 min-h-0 flex-col border-r border-[#e6e8ec] px-2 pt-3 pb-7 overflow-hidden">
           <div className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-4 pb-3">
-          <div>
+          <div data-tour-desktop="inbox-tabs">
             <p className="px-2 mb-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Mailboxes</p>
             <div className="flex flex-col gap-1">
               {([
@@ -1921,7 +1926,7 @@ export default function Inbox() {
             <button type="button" disabled={bulkBusy} onClick={() => runBulkAction("trash")} className="inline-flex items-center gap-1.5 rounded-full px-2.5 h-7 text-[10px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50"><Trash2 size={12} /> Delete</button>
           </div>
         )}
-        <div ref={listScrollRef} className="flex-1 overflow-y-auto px-2 sm:px-4 lg:px-3">
+        <div ref={listScrollRef} data-tour="inbox-list" className="flex-1 overflow-y-auto px-2 sm:px-4 lg:px-3">
           {draftsView ? <>
             {draftsLoading && <p className="text-sm text-[#64748b] p-4">Loading drafts…</p>}
             {draftsError && <p role="alert" className="text-sm text-red-600 p-4">{draftsError}</p>}

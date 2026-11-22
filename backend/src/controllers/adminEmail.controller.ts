@@ -1,0 +1,430 @@
+import { Request, Response } from "express"
+import mongoose from "mongoose"
+import { AdminEmailMailbox, AdminEmailMessage } from "../models/adminEmail.js"
+import { MarketingCampaign, MarketingSend, EmailTrigger } from "../models/marketing.js"
+import { User } from "../models/user.js"
+import { getMailer } from "../services/mailer/index.js"
+import { getMailDomain, getNoReplyAddress, serializeAdminMailbox } from "../services/adminEmail.js"
+import { getAttachmentInfo, openDownloadStream, uploadAttachment } from "../services/attachmentStorage.js"
+import { injectOpenPixel, newTrackingId } from "../services/outreach.js"
+
+const MAX_ADMIN_ATTACHMENTS = 5
+const MAX_ADMIN_ATTACHMENT_BYTES = 5 * 1024 * 1024
+const MAX_ADMIN_TOTAL_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+function escapeHtml(value: string) {
+  const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;" }
+  return value.replace(/[&<>]/g, (character) => entities[character] || character)
+}
+
+function apiBase() {
+  return (process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181").trim().replace(/\/+$/, "")
+}
+
+function adminEmailTrackingUrl(rawUrl: string, trackingId: string): string | null {
+  const url = rawUrl.replace(/&amp;/gi, "&").trim()
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null
+  } catch { return null }
+  const encoded = Buffer.from(url, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  return `${apiBase()}/t/click?tid=${encodeURIComponent(trackingId)}&u=${encoded}`
+}
+
+function trackAdminEmailLinks(html: string, trackingId: string) {
+  const trackBase = `${apiBase()}/t/click`
+  return (html || "").replace(/href\s*=\s*(\"([^\"]+)\"|'([^']+)')/gi, (match, _full, doubleQuoted, singleQuoted) => {
+    const url = String(doubleQuoted || singleQuoted || "").trim()
+    const lower = url.toLowerCase()
+    if (!url || lower.startsWith("mailto:") || lower.startsWith("tel:") || lower.startsWith("#") || lower.startsWith(trackBase.toLowerCase())) return match
+    const tracked = adminEmailTrackingUrl(url, trackingId)
+    return tracked ? `href="${tracked.replace(/&/g, "&amp;")}"` : match
+  })
+}
+
+function textToHtml(text: string, trackingId: string) {
+  const linked = escapeHtml(text).replace(/https?:\/\/[^\s<>"']+/gi, (escapedUrl) => {
+    const tracked = adminEmailTrackingUrl(escapedUrl, trackingId)
+    return tracked ? `<a href="${tracked.replace(/&/g, "&amp;")}">${escapedUrl}</a>` : escapedUrl
+  })
+  return `<pre>${linked.replace(/\r?\n/g, "<br>")}</pre>`
+}
+
+function trackAdminEmailText(text: string, trackingId: string) {
+  return text.replace(/https?:\/\/[^\s<>"']+/gi, (urlWithPunctuation) => {
+    const suffix = urlWithPunctuation.match(/[.,!?;:)]+$/)?.[0] || ""
+    const url = suffix ? urlWithPunctuation.slice(0, -suffix.length) : urlWithPunctuation
+    const tracked = adminEmailTrackingUrl(url, trackingId)
+    return tracked ? `${tracked}${suffix}` : urlWithPunctuation
+  })
+}
+
+function serializeMessage(m: any) {
+  return {
+    id: String(m._id || m.id),
+    direction: m.direction,
+    fromAddress: m.fromAddress,
+    fromName: m.fromName || "",
+    toAddress: m.toAddress,
+    subject: m.subject || "",
+    html: m.html || "",
+    text: m.text || "",
+    date: m.sentAt || m.receivedAt || m.createdAt || m.sentAt,
+    status: m.status || "sent",
+    source: m.source || "inbox",
+    error: m.error || null,
+    trackingEnabled: !!m.trackingId,
+    firstOpenAt: m.firstOpenAt || null,
+    firstClickAt: m.firstClickAt || null,
+    clickCount: Number(m.clickCount || 0),
+    clicks: Array.isArray(m.clicks) ? m.clicks.map((click: any) => ({ at: click.at, url: click.url })) : [],
+    attachments: Array.isArray(m.attachments) ? m.attachments.map((a: any, index: number) => ({
+      filename: a.filename,
+      size: a.size || 0,
+      contentType: a.contentType || "application/octet-stream",
+      downloadable: !!a.gridfsId,
+      downloadIndex: index,
+    })) : [],
+  }
+}
+
+function adminId(req: Request): string | null {
+  const user = (req as any).user
+  return user?._id ? String(user._id) : null
+}
+
+export async function listAdminMailboxes(_req: Request, res: Response) {
+  try {
+    const domain = getMailDomain()
+    if (!domain) return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
+    const rows = await AdminEmailMailbox.find().sort({ isActive: -1, localPart: 1 }).lean()
+    return res.json({
+      domain,
+      data: [
+        { id: "system-noreply", localPart: "noreply", address: getNoReplyAddress(), displayName: "WeCollably", isActive: true, protected: true, inboxEnabled: false },
+        ...rows.map((row: any) => ({ ...serializeAdminMailbox(row), protected: false, inboxEnabled: true })),
+      ],
+    })
+  } catch (e) {
+    console.error("[adminEmail] list mailboxes failed:", e)
+    return res.status(500).json({ error: "failed_to_list_mailboxes" })
+  }
+}
+
+export async function createAdminMailbox(req: Request, res: Response) {
+  try {
+    const userId = adminId(req)
+    if (!userId) return res.status(401).json({ error: "unauthorized" })
+    const domain = getMailDomain()
+    if (!domain) return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
+    const localPart = String(req.body?.localPart || "").trim().toLowerCase()
+    const displayName = String(req.body?.displayName || "WeCollably").trim().slice(0, 80) || "WeCollably"
+    if (!/^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/.test(localPart) || localPart.includes("..")) {
+      return res.status(400).json({ error: "invalid_email_alias" })
+    }
+    if (localPart === "noreply") return res.status(400).json({ error: "noreply_is_protected" })
+    if (await User.exists({ username: localPart })) return res.status(409).json({ error: "email_alias_conflicts_with_creator" })
+    const existing = await AdminEmailMailbox.findOne({ localPart }).select("_id").lean()
+    if (existing) return res.status(409).json({ error: "email_alias_already_exists" })
+    const mailbox = await AdminEmailMailbox.create({ localPart, displayName, createdBy: new mongoose.Types.ObjectId(userId) })
+    return res.status(201).json({ data: { ...serializeAdminMailbox(mailbox.toObject()), protected: false, inboxEnabled: true } })
+  } catch (e: any) {
+    if (e?.code === 11000) return res.status(409).json({ error: "email_alias_already_exists" })
+    console.error("[adminEmail] create mailbox failed:", e)
+    return res.status(500).json({ error: "failed_to_create_mailbox" })
+  }
+}
+
+export async function archiveAdminMailbox(req: Request, res: Response) {
+  try {
+    const mailbox: any = await AdminEmailMailbox.findById(req.params.id)
+    if (!mailbox) return res.status(404).json({ error: "mailbox_not_found" })
+    if (mailbox.localPart === "noreply") return res.status(400).json({ error: "noreply_is_protected" })
+    const address = `${mailbox.localPart}@${getMailDomain()}`
+    const [campaign, trigger] = await Promise.all([
+      MarketingCampaign.exists({ senderAddress: address, status: { $in: ["draft", "scheduled", "sending"] } }),
+      EmailTrigger.exists({ senderAddress: address }),
+    ])
+    if (campaign || trigger) return res.status(409).json({ error: "sender_in_use_by_active_marketing" })
+    mailbox.isActive = false
+    await mailbox.save()
+    return res.json({ data: { ...serializeAdminMailbox(mailbox.toObject()), protected: false, inboxEnabled: true } })
+  } catch (e) {
+    console.error("[adminEmail] archive mailbox failed:", e)
+    return res.status(500).json({ error: "failed_to_archive_mailbox" })
+  }
+}
+
+export async function restoreAdminMailbox(req: Request, res: Response) {
+  try {
+    const mailbox: any = await AdminEmailMailbox.findById(req.params.id)
+    if (!mailbox) return res.status(404).json({ error: "mailbox_not_found" })
+    mailbox.isActive = true
+    await mailbox.save()
+    return res.json({ data: { ...serializeAdminMailbox(mailbox.toObject()), protected: false, inboxEnabled: true } })
+  } catch (e) {
+    console.error("[adminEmail] restore mailbox failed:", e)
+    return res.status(500).json({ error: "failed_to_restore_mailbox" })
+  }
+}
+
+export async function deleteAdminMailbox(req: Request, res: Response) {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: "invalid_mailbox_id" })
+    const mailbox: any = await AdminEmailMailbox.findById(req.params.id)
+    if (!mailbox) return res.status(404).json({ error: "mailbox_not_found" })
+    if (mailbox.localPart === "noreply") return res.status(400).json({ error: "noreply_is_protected" })
+    if (mailbox.isActive) return res.status(409).json({ error: "sender_must_be_archived_first" })
+
+    const domain = getMailDomain()
+    if (!domain) return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
+    const address = `${mailbox.localPart}@${domain}`
+    const [hasMessages, campaign, trigger, send] = await Promise.all([
+      AdminEmailMessage.exists({ mailboxId: mailbox._id }),
+      MarketingCampaign.exists({ senderAddress: address }),
+      EmailTrigger.exists({ senderAddress: address }),
+      MarketingSend.exists({ senderAddress: address }),
+    ])
+    if (hasMessages) return res.status(409).json({ error: "sender_has_email_history_archive_to_keep_it" })
+    if (campaign || trigger || send) return res.status(409).json({ error: "sender_still_used_by_marketing" })
+
+    await AdminEmailMailbox.deleteOne({ _id: mailbox._id, isActive: false })
+    return res.json({ ok: true })
+  } catch (e) {
+    console.error("[adminEmail] delete mailbox failed:", e)
+    return res.status(500).json({ error: "failed_to_delete_mailbox" })
+  }
+}
+
+export async function listAdminMailboxMessages(req: Request, res: Response) {
+  try {
+    const domain = getMailDomain()
+    if (!domain) return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
+    const localPart = String(req.params.localPart || "").trim().toLowerCase()
+    const folder = String(req.query.folder || "inbox")
+    if (!(["inbox", "sent", "all"] as string[]).includes(folder)) return res.status(400).json({ error: "invalid_folder" })
+    const address = `${localPart}@${domain}`
+    const isNoReply = localPart === "noreply"
+    if (isNoReply && folder !== "sent") return res.status(400).json({ error: "noreply_has_no_inbox" })
+    const mailbox: any = isNoReply
+      ? null
+      : await AdminEmailMailbox.findOne({ localPart }).lean()
+    if (!isNoReply && !mailbox) return res.status(404).json({ error: "mailbox_not_found" })
+
+    const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 100)
+    const skip = Math.max(Number(req.query.skip) || 0, 0)
+    const search = String(req.query.search || "").trim().slice(0, 120)
+    const engagement = String(req.query.engagement || "")
+    const sortOrder = req.query.sort === "oldest" ? 1 : -1
+    const dateFrom = req.query.dateFrom ? new Date(String(req.query.dateFrom)) : null
+    const dateTo = req.query.dateTo ? new Date(String(req.query.dateTo)) : null
+    if (dateFrom && !Number.isFinite(+dateFrom)) return res.status(400).json({ error: "invalid_date_from" })
+    if (dateTo && !Number.isFinite(+dateTo)) return res.status(400).json({ error: "invalid_date_to" })
+    if (dateFrom && dateTo && dateFrom > dateTo) return res.status(400).json({ error: "invalid_date_range" })
+    if (!["", "opened", "clicked", "not-opened", "not-clicked"].includes(engagement)) {
+      return res.status(400).json({ error: "invalid_engagement_filter" })
+    }
+    const searchRegex = search ? new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : null
+    const dateRange: any = {}
+    if (dateFrom) dateRange.$gte = dateFrom
+    if (dateTo) dateRange.$lte = dateTo
+    const engagementQuery = engagement === "opened" ? { trackingId: { $exists: true, $ne: null }, firstOpenAt: { $ne: null } }
+      : engagement === "clicked" ? { trackingId: { $exists: true, $ne: null }, clickCount: { $gt: 0 } }
+      : engagement === "not-opened" ? { trackingId: { $exists: true, $ne: null }, firstOpenAt: null }
+      : engagement === "not-clicked" ? { trackingId: { $exists: true, $ne: null }, clickCount: { $in: [0, null] } }
+      : null
+
+    const messageQuery: any = {}
+    if (!isNoReply) messageQuery.mailboxId = mailbox._id
+    if (folder === "inbox") messageQuery.direction = "inbound"
+    if (folder === "sent") messageQuery.direction = "outbound"
+    if (dateFrom || dateTo) messageQuery.createdAt = dateRange
+    const directAnd: any[] = []
+    if (searchRegex) directAnd.push({ $or: [
+      { fromAddress: searchRegex }, { fromName: searchRegex }, { toAddress: searchRegex },
+      { subject: searchRegex }, { text: searchRegex },
+    ] })
+    if (engagementQuery) directAnd.push({ direction: "outbound", status: "sent" }, engagementQuery)
+    if (directAnd.length) messageQuery.$and = directAnd
+
+    const marketingQuery: any = {
+      $or: isNoReply ? [{ senderAddress: address }, { senderAddress: null }] : [{ senderAddress: address }],
+    }
+    if (dateFrom || dateTo) marketingQuery.sentAt = dateRange
+    if (engagementQuery) {
+      Object.assign(marketingQuery, engagementQuery)
+      marketingQuery.error = { $in: [null, ""] }
+    }
+    if (searchRegex) {
+      const [campaignIds, triggerIds] = await Promise.all([
+        MarketingCampaign.find({ $or: [{ name: searchRegex }, { subject: searchRegex }] }).distinct("_id"),
+        EmailTrigger.find({ $or: [{ name: searchRegex }, { subject: searchRegex }] }).distinct("_id"),
+      ])
+      marketingQuery.$and = [{ $or: [
+        { email: searchRegex },
+        ...(campaignIds.length ? [{ campaignId: { $in: campaignIds } }] : []),
+        ...(triggerIds.length ? [{ triggerId: { $in: triggerIds } }] : []),
+      ] }]
+    }
+
+    const [directRows, directTotal, marketingRows, marketingTotal] = await Promise.all([
+      isNoReply ? Promise.resolve([]) : AdminEmailMessage.find(messageQuery).sort({ createdAt: sortOrder }).limit(skip + limit).lean(),
+      isNoReply ? Promise.resolve(0) : AdminEmailMessage.countDocuments(messageQuery),
+      folder === "inbox" ? Promise.resolve([]) : MarketingSend.find(marketingQuery)
+        .sort({ sentAt: sortOrder }).limit(skip + limit)
+        .populate({ path: "campaignId", select: "name subject html" })
+        .populate({ path: "triggerId", select: "name subject html" })
+        .lean(),
+      folder === "inbox" ? Promise.resolve(0) : MarketingSend.countDocuments(marketingQuery),
+    ])
+
+    const direct = (directRows as any[]).map(serializeMessage)
+    const marketing = (marketingRows as any[]).map((s) => {
+      const owner = s.campaignId || s.triggerId
+      return serializeMessage({
+        id: s._id,
+        direction: "outbound",
+        fromAddress: s.senderAddress || getNoReplyAddress(),
+        toAddress: s.email,
+        subject: owner?.subject || (s.campaignId ? "Campaign email" : "Trigger email"),
+        html: owner?.html || "",
+        text: "",
+        sentAt: s.sentAt,
+        status: s.error ? "failed" : "sent",
+        source: owner?.name || "Marketing",
+        trackingId: s.trackingId || null,
+        firstOpenAt: s.firstOpenAt || null,
+        firstClickAt: s.firstClickAt || null,
+        clickCount: s.clickCount || 0,
+        clicks: Array.isArray(s.clicks) ? s.clicks.map((click: any) => ({ at: click.at, url: click.url })) : [],
+      })
+    })
+    const merged = [...direct, ...marketing].sort((a, b) => (new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime()) * sortOrder)
+    return res.json({ data: merged.slice(skip, skip + limit), total: directTotal + marketingTotal, skip, limit })
+  } catch (e) {
+    console.error("[adminEmail] list messages failed:", e)
+    return res.status(500).json({ error: "failed_to_list_messages" })
+  }
+}
+
+export async function sendAdminMailboxMessage(req: Request, res: Response) {
+  try {
+    const localPart = String(req.params.localPart || "").trim().toLowerCase()
+    if (localPart === "noreply") return res.status(400).json({ error: "noreply_is_send_only_for_marketing" })
+    const mailbox: any = await AdminEmailMailbox.findOne({ localPart, isActive: true })
+    if (!mailbox) return res.status(404).json({ error: "mailbox_not_found" })
+    const domain = getMailDomain()
+    if (!domain) return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
+    const to = String(req.body?.to || "").trim().toLowerCase()
+    const subject = String(req.body?.subject || "").trim().slice(0, 300)
+    const html = String(req.body?.html || "")
+    const text = String(req.body?.text || "")
+    const replyToId = String(req.body?.replyToId || "")
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || !subject || (!html.trim() && !text.trim())) {
+      return res.status(400).json({ error: "invalid_email_fields" })
+    }
+    let parent: any = null
+    if (replyToId) {
+      parent = await AdminEmailMessage.findOne({ _id: replyToId, mailboxId: mailbox._id, direction: "inbound" }).lean()
+      if (!parent) return res.status(404).json({ error: "reply_message_not_found" })
+    }
+    const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments : []
+    if (rawAttachments.length > MAX_ADMIN_ATTACHMENTS) return res.status(400).json({ error: "too_many_attachments", max: MAX_ADMIN_ATTACHMENTS })
+    let attachments: Array<{ filename: string; content: string; buffer: Buffer; contentType: string }>
+    try {
+      attachments = rawAttachments.map((raw: any) => {
+        const filename = String(raw?.filename || "attachment").trim().slice(0, 200)
+        const content = String(raw?.content || "").replace(/^data:[^;]+;base64,/, "")
+        if (!filename || !content || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) throw new Error("invalid_attachment")
+        const buffer = Buffer.from(content, "base64")
+        if (!buffer.length || buffer.length > MAX_ADMIN_ATTACHMENT_BYTES) throw new Error("attachment_too_large")
+        return { filename, content, buffer, contentType: String(raw?.contentType || "application/octet-stream").slice(0, 120) }
+      })
+    } catch (e: any) {
+      return res.status(400).json({ error: e?.message === "attachment_too_large" ? e.message : "invalid_attachment" })
+    }
+    const attachmentBytes = attachments.reduce((sum: number, a: any) => sum + a.buffer.length, 0)
+    if (attachmentBytes > MAX_ADMIN_TOTAL_ATTACHMENT_BYTES) return res.status(413).json({ error: "attachments_too_large", maxBytes: MAX_ADMIN_TOTAL_ATTACHMENT_BYTES })
+    const finalSubject = parent && !/^re:/i.test(subject) ? `Re: ${parent.subject || subject}` : subject
+    const fromAddress = `${localPart}@${domain}`
+    const sentAt = new Date()
+    const trackingId = newTrackingId()
+    const message = await AdminEmailMessage.create({
+      mailboxId: mailbox._id,
+      direction: "outbound",
+      fromAddress,
+      fromName: mailbox.displayName || "WeCollably",
+      toAddress: to,
+      subject: finalSubject,
+      html,
+      text,
+      trackingId,
+      inReplyTo: parent?.messageId || null,
+      references: parent?.messageId || null,
+      status: "failed",
+      sentAt,
+    })
+    const storedAttachments: any[] = []
+    for (const attachment of attachments) {
+      const gridfsId = await uploadAttachment({
+        buffer: attachment.buffer,
+        filename: attachment.filename,
+        contentType: attachment.contentType,
+        userId: String(mailbox._id),
+        messageId: String(message._id),
+      })
+      storedAttachments.push({ filename: attachment.filename, size: attachment.buffer.length, contentType: attachment.contentType, gridfsId })
+    }
+    if (storedAttachments.length) {
+      message.attachments = storedAttachments
+      await message.save()
+    }
+    try {
+      const sent = await getMailer().send({
+        from: { address: fromAddress, name: mailbox.displayName || "WeCollably" },
+        to,
+        replyTo: fromAddress,
+        subject: finalSubject,
+        html: injectOpenPixel(trackAdminEmailLinks(html || textToHtml(text, trackingId), trackingId), apiBase(), trackingId),
+        text: text ? trackAdminEmailText(text, trackingId) : undefined,
+        inReplyTo: parent?.messageId || undefined,
+        references: parent?.messageId || undefined,
+        attachments: attachments.map((a: any) => ({ filename: a.filename, content: a.content, contentType: a.contentType })),
+      })
+      message.status = "sent"
+      message.provider = "resend"
+      message.providerMsgId = sent.providerMsgId
+      await message.save()
+      return res.status(201).json({ data: serializeMessage(message.toObject()) })
+    } catch (e: any) {
+      message.status = "failed"
+      message.error = e?.message || String(e)
+      await message.save()
+      return res.status(502).json({ error: "email_send_failed", message: message.error })
+    }
+  } catch (e) {
+    console.error("[adminEmail] send failed:", e)
+    return res.status(500).json({ error: "failed_to_send_email" })
+  }
+}
+
+export async function downloadAdminMailboxAttachment(req: Request, res: Response) {
+  try {
+    const idx = Number(req.params.idx)
+    if (!Number.isInteger(idx) || idx < 0) return res.status(400).json({ error: "invalid_attachment_index" })
+    const message: any = await AdminEmailMessage.findById(req.params.id).select("attachments").lean()
+    const attachment = message?.attachments?.[idx]
+    if (!attachment?.gridfsId) return res.status(404).json({ error: "attachment_not_found" })
+    const info = await getAttachmentInfo(attachment.gridfsId)
+    if (!info) return res.status(404).json({ error: "attachment_not_found" })
+    const previewable = /^(image\/|application\/pdf)/i.test(attachment.contentType || info.contentType)
+    res.setHeader("Content-Type", attachment.contentType || info.contentType)
+    res.setHeader("Content-Disposition", `${previewable ? "inline" : "attachment"}; filename="${encodeURIComponent(attachment.filename || info.filename)}"`)
+    const stream = openDownloadStream(attachment.gridfsId)
+    stream.on("error", () => { if (!res.headersSent) res.status(404).end() })
+    stream.pipe(res)
+  } catch (e) {
+    console.error("[adminEmail] attachment download failed:", e)
+    return res.status(500).json({ error: "attachment_download_failed" })
+  }
+}

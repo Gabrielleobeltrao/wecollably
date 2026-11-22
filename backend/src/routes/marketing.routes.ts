@@ -7,6 +7,10 @@ import {
   listAllMarketingSends, getMarketingStats,
   unsubscribe,
 } from "../controllers/marketing.controller.js"
+import {
+  listAdminMailboxes, createAdminMailbox, archiveAdminMailbox,
+  restoreAdminMailbox, deleteAdminMailbox, listAdminMailboxMessages, sendAdminMailboxMessage, downloadAdminMailboxAttachment,
+} from "../controllers/adminEmail.controller.js"
 
 const router = Router()
 
@@ -16,6 +20,17 @@ router.get("/unsub", unsubscribe)
 // Admin only — log agregado (broadcasts + triggers) pro dashboard
 router.get   ("/admin/marketing/sends",            requireAuth, requireAdm, listAllMarketingSends)
 router.get   ("/admin/marketing/stats",            requireAuth, requireAdm, getMarketingStats)
+
+// Shared company addresses on the existing MAIL_FROM_DOMAIN. noreply is a
+// protected send-only identity; custom aliases use the existing inbound hook.
+router.get   ("/admin/marketing/mailboxes",                                      requireAuth, requireAdm, listAdminMailboxes)
+router.post  ("/admin/marketing/mailboxes",                                      requireAuth, requireAdm, createAdminMailbox)
+router.delete("/admin/marketing/mailboxes/:id",                                  requireAuth, requireAdm, archiveAdminMailbox)
+router.post  ("/admin/marketing/mailboxes/:id/restore",                           requireAuth, requireAdm, restoreAdminMailbox)
+router.delete("/admin/marketing/mailboxes/:id/permanent",                         requireAuth, requireAdm, deleteAdminMailbox)
+router.get   ("/admin/marketing/mailboxes/:localPart/messages",                  requireAuth, requireAdm, listAdminMailboxMessages)
+router.post  ("/admin/marketing/mailboxes/:localPart/messages",                 requireAuth, requireAdm, sendAdminMailboxMessage)
+router.get   ("/admin/marketing/mailboxes/messages/:id/attachments/:idx",       requireAuth, requireAdm, downloadAdminMailboxAttachment)
 
 // Admin only — broadcasts
 router.get   ("/admin/marketing/campaigns",         requireAuth, requireAdm, listCampaigns)

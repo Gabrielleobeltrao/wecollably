@@ -1,31 +1,45 @@
 import type { ReactNode } from "react"
 import { useEffect, useState } from "react"
+import { useLocation } from "react-router-dom"
 import Menu from "./Menu"
 import EmailVerificationGate from "../EmailVerificationGate"
 import ProductTour from "../ProductTour"
 import FirstPitchGuide from "../FirstPitchGuide"
 import PlanWelcomePopup from "../PlanWelcomePopup"
 import BrandLoadingLogo from "../BrandLoadingLogo"
-import { fetchCurrentUser, updateUserTimezone, getPendingGlobalRequests, subscribeGlobalRequests, type PendingPlanWelcome } from "../../lib/api"
+import { PwaInstallProvider } from "../PwaInstallProvider"
+import { fetchCurrentUser, updateUserTimezone, getPendingGlobalRequests, isGlobalLoadingForced, releaseGlobalRequestsForOtherRoutes, subscribeGlobalRequests, type PendingPlanWelcome } from "../../lib/api"
 
 type LayoutProps = { children: ReactNode }
 
 export default function Layout({ children }: LayoutProps) {
+  const location = useLocation()
   // Popup de welcome quando user sobe de tier (admin ou Stripe). Carrega o
   // user no mount; se vier com pendingPlanWelcome, mostra popup. Dismiss
   // limpa no backend.
   const [planNotice, setPlanNotice] = useState<PendingPlanWelcome | null>(null)
   const [globalLoading, setGlobalLoading] = useState(false)
 
+  // A request started by a page that has already been left should never keep
+  // the full-screen loader over the destination page.
+  useEffect(() => {
+    releaseGlobalRequestsForOtherRoutes(`${location.pathname}${location.search}${location.hash}`)
+  }, [location.pathname, location.search, location.hash])
+
   useEffect(() => {
     let showTimer: ReturnType<typeof setTimeout> | undefined
     let hideTimer: ReturnType<typeof setTimeout> | undefined
     let visible = false
 
-    const syncLoading = (pending: number) => {
+    const syncLoading = (pending: number, forceShow = false) => {
       if (pending > 0) {
         if (hideTimer) clearTimeout(hideTimer)
-        if (!visible && !showTimer) {
+        if (forceShow) {
+          if (showTimer) clearTimeout(showTimer)
+          showTimer = undefined
+          visible = true
+          setGlobalLoading(true)
+        } else if (!visible && !showTimer) {
           showTimer = setTimeout(() => {
             showTimer = undefined
             visible = true
@@ -49,7 +63,7 @@ export default function Layout({ children }: LayoutProps) {
     }
 
     const unsubscribe = subscribeGlobalRequests(syncLoading)
-    syncLoading(getPendingGlobalRequests())
+    syncLoading(getPendingGlobalRequests(), isGlobalLoadingForced())
     return () => {
       unsubscribe()
       if (showTimer) clearTimeout(showTimer)
@@ -81,7 +95,7 @@ export default function Layout({ children }: LayoutProps) {
     <main className="relative flex h-dvh bg-[#f6f7f9] text-[#0f172a] overflow-hidden">
       <Menu />
       <div className="flex-1 overflow-auto relative z-10 pb-[60px] lg:pb-0">
-        {children}
+        <PwaInstallProvider>{children}</PwaInstallProvider>
       </div>
       {globalLoading && <div role="status" aria-label="Loading" aria-live="polite" className="fixed inset-0 z-[900] flex items-center justify-center bg-white/65 px-5 backdrop-blur-[2px]">
         <BrandLoadingLogo className="h-16 w-16" />

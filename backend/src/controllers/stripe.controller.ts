@@ -8,6 +8,7 @@ import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliatePayment } from "../models/affiliatePayment.js"
 import { AFFILIATE_COMMISSION_RATE_BPS, calculateAffiliateCommissionCents } from "../services/affiliateCommission.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
+import { sendPushOnce } from "../services/webPush.js"
 
 function successUrl() {
   return `${process.env.FRONT_BASE_URL}/HomeCreator?fromCheckout=1`
@@ -20,6 +21,19 @@ type SubscriptionCompat = Stripe.Subscription & {
   current_period_end?: number
   current_period_start?: number
   current_period?: { start?: number; end?: number }
+}
+
+const PAID_PLAN_NAMES = new Set(["pro", "plus", "max"])
+const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing"])
+
+/** Matches Admin Overview's definition: an admin grant is a paid plan without
+ * an active Stripe subscription. It must never open the Stripe billing flow. */
+function isAdminGiftedPlan(user: any): boolean {
+  const hasLiveSubscription = LIVE_SUBSCRIPTION_STATUSES.has(String(user?.stripe?.status || ""))
+    && Boolean(user?.stripe?.subscriptionId)
+  return !hasLiveSubscription
+    && Boolean(user?.planGrantedAt)
+    && PAID_PLAN_NAMES.has(String(user?.plan || ""))
 }
 
 function getCurrentPeriodEnd(sub: SubscriptionCompat): Date | null {
@@ -115,6 +129,48 @@ async function recordAffiliateInvoicePayment(invoice: Stripe.Invoice) {
   }
 }
 
+async function notifyPaidSubscriptionInvoice(invoice: Stripe.Invoice) {
+  try {
+    const subscriptionId = invoiceSubscriptionId(invoice)
+    if (!subscriptionId || (invoice as any).paid !== true) return
+    let user = await User.findOne({ "stripe.subscriptionId": subscriptionId })
+      .select({ _id: 1, plan: 1 }).lean() as any
+    if (!user) {
+      const subscription = await stripe.subscriptions.retrieve(subscriptionId)
+      user = await findUserForSubscription(subscription) as any
+    }
+    if (!user) return
+    await sendPushOnce(String(user._id), `billing:invoice-paid:${invoice.id}`, "billing", {
+      title: "Plan payment confirmed",
+      body: `Your ${user.plan || "WeCollably"} plan payment was received successfully.`,
+      url: "/profile-influencer?section=settings",
+    })
+  } catch (error: any) {
+    console.warn("[stripe] plan payment push failed:", error?.message || error)
+  }
+}
+
+async function notifyFailedSubscriptionInvoice(invoice: Stripe.Invoice) {
+  try {
+    const subscriptionId = invoiceSubscriptionId(invoice)
+    if (!subscriptionId) return
+    let user = await User.findOne({ "stripe.subscriptionId": subscriptionId })
+      .select({ _id: 1 }).lean() as any
+    if (!user) {
+      const subscription = await stripe.subscriptions.retrieve(subscriptionId)
+      user = await findUserForSubscription(subscription) as any
+    }
+    if (!user) return
+    await sendPushOnce(String(user._id), `billing:invoice-failed:${invoice.id}`, "billing", {
+      title: "Payment needs attention",
+      body: "We couldn't confirm your plan payment. Review your billing details to keep your plan active.",
+      url: "/profile-influencer?section=settings",
+    })
+  } catch (error: any) {
+    console.warn("[stripe] failed payment push failed:", error?.message || error)
+  }
+}
+
 async function findUserForSubscription(sub: SubscriptionCompat) {
   const metaUserId =
     (sub.metadata?.userId as string | undefined) ||
@@ -205,6 +261,7 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
   // effectivePlan que vai persistir. Só dispara em upgrade (free→pro/plus/max
   // ou pro→plus, etc) — não em downgrade ou ativações pra mesmo tier.
   const prevPlan = (user as any).plan as string
+  const previouslySetToCancel = Boolean((user as any)?.stripe?.cancelAtPeriodEnd)
   const planWelcomeSet: Record<string, unknown> = {}
   if (isPlanUpgrade(prevPlan, effectivePlan)) {
     planWelcomeSet["pendingPlanWelcome.fromPlan"]    = prevPlan
@@ -231,6 +288,20 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
       },
     }
   )
+  if (cancelAtPeriodEnd && !previouslySetToCancel && currentPeriodEnd) {
+    void sendPushOnce(String(user._id), `billing:cancel-scheduled:${sub.id}:${currentPeriodEnd.toISOString()}`, "billing", {
+      title: "Plan cancellation scheduled",
+      body: `Your ${effectivePlan} plan stays active until ${currentPeriodEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}.`,
+      url: "/profile-influencer?section=settings",
+    }).catch(error => console.warn("[stripe] cancellation push failed:", error?.message || error))
+  }
+  if (prevPlan && prevPlan !== "free" && effectivePlan === "free" && ["canceled", "unpaid", "incomplete_expired"].includes(status)) {
+    void sendPushOnce(String(user._id), `billing:plan-ended:${sub.id}:${currentPeriodEnd?.toISOString() || status}`, "billing", {
+      title: "Your paid plan has ended",
+      body: "Review your plan options to restore paid features and higher limits.",
+      url: "/profile-influencer?section=settings",
+    }).catch(error => console.warn("[stripe] plan-ended push failed:", error?.message || error))
+  }
   // Invalida o cache de revenue pra próximo /admin/overview puxar fresco
   invalidateStripeRevenueCache()
 }
@@ -284,6 +355,9 @@ export async function createPortalSession(req: Request, res: Response) {
   if (!authUser?._id) return res.status(401).send("unauthorized")
 
   const user = await User.findById(authUser._id).lean()
+  if (isAdminGiftedPlan(user)) {
+    return res.status(409).json({ error: "gifted_plan_has_no_billing_portal" })
+  }
   const customerId = user?.stripe?.customerId
   if (!customerId) return res.status(400).send("no customer")
 
@@ -300,6 +374,9 @@ export async function cancelAtPeriodEnd(req: Request, res: Response) {
   if (!authUser?._id) return res.status(401).send("unauthorized")
 
   const user = await User.findById(authUser._id).lean()
+  if (isAdminGiftedPlan(user)) {
+    return res.status(409).json({ error: "gifted_plan_has_no_subscription" })
+  }
   const subscriptionId = user?.stripe?.subscriptionId
   if (!subscriptionId) return res.status(400).send("no subscription")
 
@@ -317,6 +394,15 @@ export async function cancelAtPeriodEnd(req: Request, res: Response) {
     }
   )
 
+  const periodEnd = getCurrentPeriodEnd(sub)
+  if (periodEnd) {
+    void sendPushOnce(String(authUser._id), `billing:cancel-scheduled:${subscriptionId}:${periodEnd.toISOString()}`, "billing", {
+      title: "Plan cancellation scheduled",
+      body: `Your ${user?.plan || "paid"} plan stays active until ${periodEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}.`,
+      url: "/profile-influencer?section=settings",
+    }).catch(error => console.warn("[billing] cancellation push failed:", error?.message || error))
+  }
+
   return res.json({ ok: true })
 }
 
@@ -329,9 +415,10 @@ export async function getBillingInfo(req: Request, res: Response) {
 
   const customerId = user?.stripe?.customerId
   const subscriptionId = user?.stripe?.subscriptionId
+  const isGifted = isAdminGiftedPlan(user)
 
   let upcoming: Stripe.UpcomingInvoice | null = null
-  if (customerId) {
+  if (customerId && !isGifted) {
     try {
       // se essa chamada der erro, só não mostra upcoming invoice
       // @ts-ignore - dependendo da versão do Stripe pode ser retrieveUpcoming
@@ -341,15 +428,19 @@ export async function getBillingInfo(req: Request, res: Response) {
     }
   }
 
-  const status = user?.stripe?.status as Stripe.Subscription.Status | undefined
+  const status = isGifted ? "gifted" : user?.stripe?.status as Stripe.Subscription.Status | undefined
   const currentPeriodEnd =
-    (user as any)?.stripe?.currentPeriodEnd instanceof Date
+    isGifted
+      ? ((user as any)?.planExpiresAt instanceof Date
+          ? (user as any).planExpiresAt
+          : (user as any)?.planExpiresAt ? new Date((user as any).planExpiresAt) : null)
+      : (user as any)?.stripe?.currentPeriodEnd instanceof Date
       ? (user as any).stripe.currentPeriodEnd
       : (user as any)?.stripe?.currentPeriodEnd
       ? new Date((user as any).stripe.currentPeriodEnd)
       : null
 
-  const cancelAtPeriodEnd = Boolean((user as any)?.stripe?.cancelAtPeriodEnd)
+  const cancelAtPeriodEnd = isGifted ? false : Boolean((user as any)?.stripe?.cancelAtPeriodEnd)
 
   const nextPaymentAttempt = upcoming?.next_payment_attempt
     ? new Date(upcoming.next_payment_attempt * 1000)
@@ -359,9 +450,11 @@ export async function getBillingInfo(req: Request, res: Response) {
     plan: (user as any).plan as "pro" | "free",
     status,
     paidThrough: currentPeriodEnd,
-    nextChargeAt: nextPaymentAttempt,
+    nextChargeAt: isGifted ? null : nextPaymentAttempt,
     cancelAtPeriodEnd,
-    subscriptionId: subscriptionId || null,
+    subscriptionId: isGifted ? null : subscriptionId || null,
+    isGifted,
+    grantExpiresAt: isGifted ? currentPeriodEnd : null,
   })
 }
 
@@ -395,10 +488,9 @@ export async function stripeWebhook(req: Request, res: Response) {
 
       case "invoice.payment_failed": {
         const inv = event.data.object as Stripe.Invoice
-        const subId = (
-          inv as Stripe.Invoice & { subscription?: string | Stripe.Subscription }
-        ).subscription
-        if (typeof subId === "string") {
+        await notifyFailedSubscriptionInvoice(inv)
+        const subId = invoiceSubscriptionId(inv)
+        if (subId) {
           try {
             const sub = await stripe.subscriptions.retrieve(subId)
             await upsertUserFromSubscription(sub)
@@ -434,7 +526,9 @@ export async function stripeWebhook(req: Request, res: Response) {
       }
 
       case "invoice.paid": {
-        await recordAffiliateInvoicePayment(event.data.object as Stripe.Invoice)
+        const invoice = event.data.object as Stripe.Invoice
+        await notifyPaidSubscriptionInvoice(invoice)
+        await recordAffiliateInvoicePayment(invoice)
         invalidateStripeLifetimeRevenueCache()
         break
       }

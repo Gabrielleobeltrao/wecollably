@@ -11,6 +11,7 @@ import { checkCooldown } from "../services/manualCooldown.js"
 import { injectOpenPixel, newTrackingId, startCustomEmail } from "../services/outreach.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import { uploadAttachment, openDownloadStream, getAttachmentInfo } from "../services/attachmentStorage.js"
+import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -918,6 +919,7 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
     const trackingId = newTrackingId()
     const trackedHtml = injectOpenPixel(html, process.env.PUBLIC_API_BASE_URL || "http://localhost:3000", trackingId)
     const result = await startCustomEmail({ userId, toEmail: to, subject, html: trackedHtml, text, trackingId, attachments })
+    void notifyUsageThresholdAlerts(userId)
     return res.json({ ok: true, ...result })
   } catch (error: any) {
     await User.updateOne(

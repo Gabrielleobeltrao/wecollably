@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Star, Heart } from "lucide-react"
+import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Star, Heart, Smartphone, Download, BellRing, X } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { authClient } from "../lib/authClient"
-import { apiFetch, fetchCurrentUser, listConversations, listInboxCategories, toPublicUrl, hasFollowups, type ConversationListItem, type InboxCategory, type PlanName } from "../lib/api"
+import { apiFetch, fetchCurrentUser, getUserPushSettings, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, toPublicUrl, hasFollowups, type ConversationListItem, type InboxCategory, type PlanName, type SystemPopupAction } from "../lib/api"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import SuggestBrandModal from "../components/SuggestBrandModal"
+import { usePwaInstall } from "../components/PwaInstallProvider"
 
 import type { Brand as ApiBrand } from "../lib/api"
 import { recommendFeaturedBrand } from "../lib/brand-reco"
@@ -82,6 +83,35 @@ type UserInfo = {
   followupSettings?: { monthlyLimit: number | null }
   aiCredits?: { limit: number; used: number; remaining: number; monthKey: string; resetAt?: string }
   quotaResetAt?: string
+}
+
+function mapHomeUser(u: any): UserInfo {
+  return {
+    id: u.id,
+    email: u.email,
+    firstName: u.firstName,
+    username: u.username,
+    emailVerified: !!u.emailVerified,
+    plan: ((u.plan as PlanName) || "free"),
+    totalEmailsSent: u.totalEmailsSent ?? 0,
+    monthEmailsSent: u.monthEmailsSent ?? 0,
+    emailsPerMonthLimit: u.emailsPerMonthLimit ?? 0,
+    totalFollowupEmailsSent: u.totalFollowupEmailsSent ?? 0,
+    monthFollowupsSent: u.monthFollowupsSent ?? 0,
+    followupSettings: {
+      monthlyLimit: typeof u?.followupSettings?.monthlyLimit === "number"
+        ? u.followupSettings.monthlyLimit
+        : null,
+    },
+    aiCredits: u?.aiCredits ? {
+      limit: Number(u.aiCredits.limit ?? 0),
+      used: Number(u.aiCredits.used ?? 0),
+      remaining: Number(u.aiCredits.remaining ?? 0),
+      monthKey: String(u.aiCredits.monthKey ?? ""),
+      resetAt: u.aiCredits.resetAt ? String(u.aiCredits.resetAt) : undefined,
+    } : undefined,
+    quotaResetAt: u?.quotaResetAt ? String(u.quotaResetAt) : undefined,
+  }
 }
 
 async function refreshMeToLocal() {
@@ -177,36 +207,37 @@ export default function Home() {
       }
       if (!u) return
 
-      const normalized: UserInfo = {
-        id: u.id,
-        email: u.email,
-        firstName: u.firstName,
-        username: u.username,
-        emailVerified: !!u.emailVerified,
-        plan: ((u.plan as PlanName) || "free"),
-        totalEmailsSent: u.totalEmailsSent ?? 0,
-        monthEmailsSent: u.monthEmailsSent ?? 0,
-        emailsPerMonthLimit: u.emailsPerMonthLimit ?? 0,
-        totalFollowupEmailsSent: u.totalFollowupEmailsSent ?? 0,
-        monthFollowupsSent: u.monthFollowupsSent ?? 0,
-        followupSettings: {
-          monthlyLimit:
-            typeof u?.followupSettings?.monthlyLimit === "number"
-              ? u.followupSettings.monthlyLimit
-              : null,
-        },
-        aiCredits: u?.aiCredits ? {
-          limit:     Number(u.aiCredits.limit     ?? 0),
-          used:      Number(u.aiCredits.used      ?? 0),
-          remaining: Number(u.aiCredits.remaining ?? 0),
-          monthKey:  String(u.aiCredits.monthKey  ?? ""),
-          resetAt:   u.aiCredits.resetAt ? String(u.aiCredits.resetAt) : undefined,
-        } : undefined,
-        quotaResetAt: u?.quotaResetAt ? String(u.quotaResetAt) : undefined,
-      }
-      setUser(normalized)
+      setUser(mapHomeUser(u))
     }
     load()
+  }, [])
+
+  // Um grant manual pode ser alterado enquanto a Home está aberta em outra aba.
+  // Atualiza as quotas quando a pessoa retorna à janela, sem exigir reload.
+  useEffect(() => {
+    let alive = true
+    let inFlight = false
+    const syncUser = async () => {
+      if (!alive || inFlight || document.visibilityState === "hidden") return
+      inFlight = true
+      try {
+        const fresh = await fetchCurrentUser()
+        if (!alive || !fresh) return
+        localStorage.setItem("user", JSON.stringify(fresh))
+        setUser(mapHomeUser(fresh))
+      } catch {
+        // Mantém os dados atuais se a atualização ao voltar à aba falhar.
+      } finally {
+        inFlight = false
+      }
+    }
+    window.addEventListener("focus", syncUser)
+    document.addEventListener("visibilitychange", syncUser)
+    return () => {
+      alive = false
+      window.removeEventListener("focus", syncUser)
+      document.removeEventListener("visibilitychange", syncUser)
+    }
   }, [])
 
   // Fetch conversations recentes pra Recent Replies
@@ -413,6 +444,7 @@ export default function Home() {
         onDismissAll={closeAll}
       />
       <SuggestBrandModal open={suggestOpen} onClose={() => setSuggestOpen(false)} />
+      {user && <NotificationNudge userId={user.id} />}
 
       {/* ===== Verify email banner ===== */}
       {user && !user.emailVerified && (
@@ -631,6 +663,7 @@ export default function Home() {
 
       {/* ===== Endereço da plataforma — referência, não ação ===== */}
       {user && <PlatformEmailCard username={user.username} />}
+      {user && <AppInstallCard />}
 
       {/* ===== Suggest brand — fica junto do bloco de brands, que é o
             contexto em que a pessoa sente falta de uma marca ===== */}
@@ -696,9 +729,144 @@ function StatTile({
   )
 }
 
-// ===== Platform email card =====
+// ===== App installation card =====
+function AppInstallCard() {
+  const { isInstalled, installAvailable, install } = usePwaInstall()
+
+  return (
+    <section className="rounded-2xl border border-[#e6e8ec] bg-white px-5 py-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#fff1c2] via-[#ffe0c9] to-[#f5d9ef] text-[#7252a2]"><Smartphone size={16} /></span>
+          <div className="min-w-0">
+            <h2 className="text-xs font-bold text-[#2f2b54]">WeCollably on your Home Screen</h2>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-[#64748b]">Get brand replies and important account alerts on your device. Choose which alerts you want in Settings.</p>
+          </div>
+        </div>
+        {isInstalled ? <Link to="/profile-influencer?section=settings" className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#e6e8ec] bg-white px-3 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f7f3ff]">Manage app alerts <ArrowRight size={12} /></Link>
+          : installAvailable ? <button type="button" onClick={() => void install()} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90"><Download size={12} /> Add app</button>
+          : <Link to="/profile-influencer?section=settings" className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#e6e8ec] bg-white px-3 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f7f3ff]">App setup <ArrowRight size={12} /></Link>}
+      </div>
+    </section>
+  )
+}
+
+type NotificationNudgeRecord = {
+  visitDays: number
+  lastVisitDay?: string
+  lastAttemptDay?: string
+  lastPromptAt?: number
+  snoozedUntil?: number
+  dismissCount: number
+}
+
+const PUSH_ACTIVATION_POPUP_KEY = "push_activation_nudge"
+
+function newNotificationPopupDisplayId() {
+  try {
+    if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID()
+  } catch { /* use a local fallback */ }
+  return `display-${Date.now()}-${Math.random().toString(36).slice(2, 14)}`
+}
+
+function NotificationNudge({ userId }: { userId: string }) {
+  const { isInstalled } = usePwaInstall()
+  const [open, setOpen] = useState(false)
+  const [displayId, setDisplayId] = useState("")
+  const saveRecord = (key: string, record: NotificationNudgeRecord) => {
+    try { localStorage.setItem(key, JSON.stringify(record)) } catch { /* storage may be unavailable in private browsing */ }
+  }
+
+  useEffect(() => {
+    let canceled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+    const canEnablePushHere = typeof Notification !== "undefined" && "serviceWorker" in navigator && "PushManager" in window
+    const canShowIosInstallHelp = ios && !isInstalled
+    if ((!canEnablePushHere && !canShowIosInstallHelp) || (typeof Notification !== "undefined" && Notification.permission === "denied")) return
+
+    const storageKey = `wecollably.push-nudge.${userId}`
+    const today = new Date().toISOString().slice(0, 10)
+    let record: NotificationNudgeRecord
+    try {
+      record = JSON.parse(localStorage.getItem(storageKey) || "{}") as NotificationNudgeRecord
+    } catch {
+      record = { visitDays: 0, dismissCount: 0 }
+    }
+    record.visitDays = Number(record.visitDays || 0) + (record.lastVisitDay === today ? 0 : 1)
+    record.lastVisitDay = today
+    if (record.lastAttemptDay === today) {
+      saveRecord(storageKey, record)
+      return
+    }
+    record.lastAttemptDay = today
+    saveRecord(storageKey, record)
+
+    const now = Date.now()
+    if (record.visitDays < 3 || (record.snoozedUntil || 0) > now || (record.lastPromptAt && now - record.lastPromptAt < 14 * 24 * 60 * 60 * 1000)) return
+    // Check only on some eligible visits, and at most once per day.
+    if (Math.random() > 0.4) return
+
+    timer = setTimeout(() => {
+      void Promise.all([getUserPushSettings(), getUserNotificationPopupStatus()]).then(([settings, popupStatus]) => {
+        if (canceled || !settings.configured || settings.subscribed || !popupStatus[PUSH_ACTIVATION_POPUP_KEY]) return
+        record.lastPromptAt = Date.now()
+        saveRecord(storageKey, record)
+        const nextDisplayId = newNotificationPopupDisplayId()
+        setDisplayId(nextDisplayId)
+        void recordSystemPopupEvent({ popupKey: PUSH_ACTIVATION_POPUP_KEY, displayId: nextDisplayId, action: "shown" }).catch(() => undefined)
+        setOpen(true)
+      }).catch(() => undefined)
+    }, 5500)
+
+    return () => {
+      canceled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [userId])
+
+  function snooze(days: number, dismissed: boolean) {
+    const storageKey = `wecollably.push-nudge.${userId}`
+    let record: NotificationNudgeRecord
+    try { record = JSON.parse(localStorage.getItem(storageKey) || "{}") as NotificationNudgeRecord }
+    catch { record = { visitDays: 0, dismissCount: 0 } }
+    record.dismissCount = Number(record.dismissCount || 0) + (dismissed ? 1 : 0)
+    const snoozeDays = dismissed && record.dismissCount >= 3 ? 90 : days
+    record.snoozedUntil = Date.now() + snoozeDays * 24 * 60 * 60 * 1000
+    saveRecord(storageKey, record)
+    setOpen(false)
+  }
+
+  function trackAction(action: SystemPopupAction) {
+    if (!displayId) return
+    void recordSystemPopupEvent({ popupKey: PUSH_ACTIVATION_POPUP_KEY, displayId, action }).catch(() => undefined)
+  }
+
+  if (!open) return null
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  const needsInstall = ios && !isInstalled
+
+  return <aside role="dialog" aria-label="WeCollably notifications" className="fixed bottom-5 right-5 z-[850] w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[#e9e3ff] bg-white shadow-[0_18px_60px_rgba(47,43,84,0.22)]">
+    <div className="h-1 bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7]" />
+    <div className="p-4">
+      <div className="flex items-start gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#fff1c2] via-[#ffe0c9] to-[#f5d9ef] text-[#7252a2]"><BellRing size={16} /></span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-xs font-bold text-[#2f2b54]">{needsInstall ? "Keep WeCollably close" : "Don't miss a brand reply"}</h2>
+          <p className="mt-1 text-[11px] leading-relaxed text-[#64748b]">{needsInstall ? "Add WeCollably to your Home Screen, then choose the alerts you want." : "Get brand messages and important plan alerts on your device. You choose what to receive."}</p>
+        </div>
+        <button type="button" onClick={() => { trackAction("close"); snooze(14, true) }} aria-label="Close notification reminder" className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[#98a2b3] hover:bg-[#f0f2f6] hover:text-[#475569]"><X size={14} /></button>
+      </div>
+      <div className="mt-3 flex items-center justify-between gap-3 pl-12">
+        <button type="button" onClick={() => { trackAction("not_now"); snooze(14, true) }} className="text-[10px] font-semibold text-[#98a2b3] hover:text-[#64748b]">Not now</button>
+        <Link to="/profile-influencer?section=settings" onClick={() => { trackAction("cta_click"); snooze(30, false) }} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90">{needsInstall ? "See setup" : "Choose alerts"}<ArrowRight size={12} /></Link>
+      </div>
+    </div>
+  </aside>
+}
+
 // Mostra <username>@wecollably.com bem visível na home — esse é o endereço que
-// o creator USA pra mandar (from) e onde brand replies chegam (inbox).
+// o creator usa pra mandar (from) e onde brand replies chegam (inbox).
 // User legado sem username vê fallback com CTA pra reivindicar um.
 function PlatformEmailCard({ username }: { username?: string | null }) {
   const [copied, setCopied] = useState(false)
@@ -719,30 +887,33 @@ function PlatformEmailCard({ username }: { username?: string | null }) {
   if (!platformEmail) {
     // Estado vazio: user legado / signup novo sem username escolhido ainda
     return (
-      <div className="rounded-2xl border border-dashed border-[#cbd5e1] bg-[#fafbfc] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex items-start sm:items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
-            <AtSign size={18} />
+      <div className="rounded-2xl border border-dashed border-[#cbd5e1] bg-[#fafbfc] px-5 py-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
+              <AtSign size={18} />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-[#2f2b54]">Pick your platform email</p>
+              <p className="text-xs text-[#64748b] mt-0.5">
+                Claim a username to get <span className="font-mono text-[#5e51a8]">@{DOMAIN}</span> — the address you'll send pitches from.
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="text-sm font-bold text-[#2f2b54]">Pick your platform email</p>
-            <p className="text-xs text-[#64748b] mt-0.5">
-              Claim a username to get <span className="font-mono text-[#5e51a8]">@{DOMAIN}</span> — the address you'll send pitches from.
-            </p>
-          </div>
+          <Link
+            to="/profile-influencer"
+            className="self-start sm:self-auto whitespace-nowrap inline-flex items-center gap-1.5 rounded-full bg-[#5e51a8] hover:bg-[#4e4290] text-white text-xs font-bold px-4 h-[36px] transition"
+          >
+            Choose username <ArrowRight size={13} />
+          </Link>
         </div>
-        <Link
-          to="/profile-influencer"
-          className="self-start sm:self-auto whitespace-nowrap inline-flex items-center gap-1.5 rounded-full bg-[#5e51a8] hover:bg-[#4e4290] text-white text-xs font-bold px-4 h-[36px] transition"
-        >
-          Choose username <ArrowRight size={13} />
-        </Link>
       </div>
     )
   }
 
   return (
-    <div className="rounded-2xl border border-[#e9e3ff] bg-gradient-to-r from-[#f7f3ff] via-white to-[#fff1f8] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div className="rounded-2xl border border-[#e9e3ff] bg-gradient-to-r from-[#f7f3ff] via-white to-[#fff1f8] px-5 py-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <div className="flex items-start sm:items-center gap-3 min-w-0">
         <div className="w-10 h-10 rounded-full bg-white border border-[#e9e3ff] text-[#5e51a8] flex items-center justify-center shrink-0 shadow-sm">
           <AtSign size={18} />
@@ -768,6 +939,7 @@ function PlatformEmailCard({ username }: { username?: string | null }) {
         {copied ? <Check size={13} /> : <Copy size={13} />}
         {copied ? "Copied" : "Copy"}
       </button>
+      </div>
     </div>
   )
 }
