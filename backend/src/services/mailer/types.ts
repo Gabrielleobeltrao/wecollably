@@ -15,6 +15,7 @@ export type SendEmailInput = {
   references?:  string // chain de Message-Ids
   headers?:     Record<string, string>
   tags?:        Record<string, string> // metadata pro provider (ex: conversationId)
+  idempotencyKey?: string
   attachments?: MailAttachment[]
 }
 

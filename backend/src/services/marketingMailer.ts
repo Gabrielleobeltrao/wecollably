@@ -270,8 +270,8 @@ export async function countRecipients(filter: Parameters<typeof buildRecipientQu
  * Loop sequencial — sem throttle por enquanto, mas cada send é independente
  * (falha de um não derruba os outros).
  *
- * Idempotente: re-envio skipa users que já receberam essa campaign
- * (via index único em MarketingSend).
+ * Idempotente: destinatários aceitos pelo provedor são pulados em reenvios.
+ * Logs de falha podem ser tentados novamente com a mesma chave de idempotência.
  */
 export async function dispatchCampaign(campaignId: Types.ObjectId | string): Promise<{
   sent: number
@@ -283,7 +283,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
 }> {
   const campaign: any = await MarketingCampaign.findById(campaignId)
   if (!campaign) throw new Error("campaign_not_found")
-  if (!["scheduled", "draft", "sending"].includes(campaign.status)) {
+  if (!["scheduled", "draft", "sending", "sent"].includes(campaign.status)) {
     throw new Error(`campaign_status_${campaign.status}_cannot_send`)
   }
 
@@ -315,7 +315,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
     // Dedup via index único — se já existe MarketingSend pra (campaign, user)
     // o create falha e a gente skipa.
     const trackingId = newTrackingId()
-    let sendDoc
+    let sendDoc: any
     try {
       sendDoc = await MarketingSend.create({
         campaignId: campaign._id,
@@ -326,11 +326,24 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
         trackingId,
       })
     } catch (e: any) {
-      if (e?.code === 11000) { result.skippedAlreadySent++; continue }
-      result.failed++
-      console.error("[marketing] log create failed:", e?.message)
-      if (result.errors.length < 5) result.errors.push(String(e?.message || "send_log_failed"))
-      continue
+      if (e?.code === 11000) {
+        const previous: any = await MarketingSend.findOne({ campaignId: campaign._id, userId })
+        if (!previous || previous.providerMsgId || !previous.error) {
+          result.skippedAlreadySent++
+          continue
+        }
+        // Keep the same tracking id and log row; retries are idempotent at Resend.
+        sendDoc = previous
+        await MarketingSend.updateOne(
+          { _id: previous._id, providerMsgId: null, error: { $ne: null } },
+          { $set: { error: null, sentAt: new Date() } },
+        )
+      } else {
+        result.failed++
+        console.error("[marketing] log create failed:", e?.message)
+        if (result.errors.length < 5) result.errors.push(String(e?.message || "send_log_failed"))
+        continue
+      }
     }
 
     try {
@@ -344,6 +357,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
         subject: filledSubject,
         html: finalHtml,
         text: buildMarketingText(filledHtml, unsubToken),
+        idempotencyKey: `mkt-campaign/${campaign._id}/${userId}`,
         tags: {
           marketingCampaignId: String(campaign._id),
           marketingSendId:     String(sendDoc._id),
@@ -372,6 +386,10 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
   //     skippedOptOut) usam $set pra não inflar. Sent/failed são $inc (delta).
   const allDelivered = !isUserLocal || result.skippedNotYet === 0
   const skippedOptOutCount = users.filter((u: any) => u.marketingEmailsOptOut).length
+  const [acceptedCount, failedCount] = await Promise.all([
+    MarketingSend.countDocuments({ campaignId: campaign._id, providerMsgId: { $exists: true, $nin: [null, ""] } }),
+    MarketingSend.countDocuments({ campaignId: campaign._id, error: { $ne: null } }),
+  ])
   await MarketingCampaign.updateOne(
     { _id: campaign._id },
     {
@@ -380,10 +398,8 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
         ...(allDelivered ? { sentAt: new Date() } : {}),
         "stats.recipients":    users.length,
         "stats.skippedOptOut": skippedOptOutCount,
-      },
-      $inc: {
-        "stats.sent":   result.sent,
-        "stats.failed": result.failed,
+        "stats.sent": acceptedCount,
+        "stats.failed": failedCount,
       },
     },
   )

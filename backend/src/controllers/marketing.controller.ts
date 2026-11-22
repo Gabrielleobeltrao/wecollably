@@ -197,7 +197,10 @@ export async function sendCampaign(req: Request, res: Response) {
     const id = req.params.id
     const doc: any = await MarketingCampaign.findById(id).lean()
     if (!doc) return res.status(404).json({ error: "not_found" })
-    if (!["draft", "scheduled"].includes(doc.status)) {
+    const retryableFailures = doc.status === "sent"
+      ? await MarketingSend.countDocuments({ campaignId: doc._id, providerMsgId: { $in: [null, ""] }, error: { $ne: null } })
+      : 0
+    if (!["draft", "scheduled"].includes(doc.status) && retryableFailures === 0) {
       return res.status(400).json({ error: `cannot_send_${doc.status}` })
     }
     if (hasSmallExplicitAudience(doc.filter)) {
