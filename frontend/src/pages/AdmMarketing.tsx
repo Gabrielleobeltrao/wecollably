@@ -324,11 +324,11 @@ export default function AdmMarketing() {
   }
 
   return (
-    <main className={`flex w-full flex-col px-4 lg:px-10 ${tab === "inbox" ? "h-full min-h-0 overflow-hidden pb-3" : "pb-10"}`}>
+    <main className={`flex w-full flex-col px-4 lg:px-10 ${tab === "inbox" ? "lg:h-full lg:min-h-0 lg:overflow-hidden lg:pb-0" : "pb-10"}`}>
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
 
-      <div className={`w-full ${tab === "inbox" ? "flex h-full min-h-0 flex-col py-4 lg:py-5" : "py-8"}`}>
-        <header className={`flex items-start justify-between gap-3 ${tab === "inbox" ? "mb-3 shrink-0" : "mb-6"}`}>
+      <div className={`w-full ${tab === "inbox" ? "flex min-h-0 flex-1 flex-col py-4 lg:py-5" : "py-8"}`}>
+        <header className={`flex shrink-0 items-start justify-between gap-3 ${tab === "inbox" ? "mb-3" : "mb-6"}`}>
           <div className="min-w-0 flex-1">
             <h1 className="text-xl sm:text-2xl font-bold text-[#2f2b54] flex items-center gap-2.5">
               <Mail size={20} className="text-[#5e51a8] shrink-0 sm:hidden" />
@@ -357,7 +357,7 @@ export default function AdmMarketing() {
           </div>
         </header>
 
-        <nav aria-label="Email Center sections" className={`-mx-4 px-4 lg:mx-0 lg:px-0 overflow-x-auto ${tab === "inbox" ? "mb-3 shrink-0" : "mb-5"}`}>
+        <nav aria-label="Email Center sections" className={`shrink-0 -mx-4 px-4 lg:mx-0 lg:px-0 overflow-x-auto ${tab === "inbox" ? "mb-4" : "mb-5"}`}>
           <div className="inline-flex min-w-max items-center gap-1 rounded-2xl border border-[#e6e8ec] bg-white p-1.5 shadow-sm">
             {EMAIL_CENTER_TABS.map((item) => (
               <button
@@ -447,6 +447,7 @@ export default function AdmMarketing() {
             onSuccess={(msg) => setToast({ type: "success", message: msg })}
           />
         )}
+
       </div>
 
       {campaignModalOpen && (
@@ -3489,7 +3490,9 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   const [messages, setMessages] = useState<AdminEmailMessage[]>([])
   const [reloadKey, setReloadKey] = useState(0)
   const [activeMessage, setActiveMessage] = useState<AdminEmailMessage | null>(null)
+  const readerScrollRef = useRef<HTMLElement | null>(null)
   const [mobileMessageOpen, setMobileMessageOpen] = useState(false)
+  const [mobileStage, setMobileStage] = useState<"addresses" | "messages" | "message">("addresses")
   const [searchDraft, setSearchDraft] = useState("")
   const [search, setSearch] = useState("")
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -3512,6 +3515,10 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   const isNoReply = current?.protected === true
 
   useEffect(() => {
+    readerScrollRef.current?.scrollTo({ top: 0 })
+  }, [activeMessage?.id])
+
+  useEffect(() => {
     const timer = window.setTimeout(() => setSearch(searchDraft.trim()), 250)
     return () => window.clearTimeout(timer)
   }, [searchDraft])
@@ -3520,6 +3527,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
     setSkip(0)
     setActiveMessage(null)
     setMobileMessageOpen(false)
+    setMobileStage(current => current === "addresses" ? "addresses" : "messages")
   }, [search, engagement, dateFrom, dateTo, sort])
 
   useEffect(() => {
@@ -3560,6 +3568,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
     setSkip(0)
     setActiveMessage(null)
     setMobileMessageOpen(false)
+    setMobileStage("messages")
     setComposeOpen(false)
   }
 
@@ -3580,6 +3589,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
       setComposeOpen(false)
       setTo(""); setSubject(""); setBody(""); setReplyToId(""); setAttachments([])
       setFolder("sent"); setSkip(0); setMobileMessageOpen(false)
+      setMobileStage("messages")
       setReloadKey(k => k + 1)
       onSuccess("Email sent")
       // Let the state transition update the sent folder, then the effect loads it.
@@ -3619,8 +3629,8 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   }
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl border border-[#e6e8ec] bg-white shadow-sm">
-      <div className="shrink-0 px-4 sm:px-5 py-3 border-b border-[#e6e8ec] flex flex-wrap items-center gap-3">
+    <section className="w-full lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:overflow-hidden">
+      <div className="hidden shrink-0 px-4 sm:px-5 py-3 border-b border-[#e6e8ec] md:flex md:flex-wrap md:items-center md:gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2"><InboxIcon size={17} className="text-[#5e51a8]" /> Inbox</h2>
           <p className="mt-1 text-[11px] text-[#64748b]">Choose an address to read, reply, or review sent messages.</p>
@@ -3630,8 +3640,44 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
         </button>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[220px_minmax(0,1fr)]">
-        <aside className="flex shrink-0 gap-1 overflow-x-auto border-b border-[#e6e8ec] p-2 md:block md:min-h-0 md:space-y-1 md:overflow-x-hidden md:overflow-y-auto md:border-b-0 md:border-r md:p-3">
+      {mobileStage === "addresses" && <div className="flex flex-col md:hidden">
+        <div className="shrink-0 border-b border-[#e6e8ec] bg-gradient-to-r from-[#faf8ff] to-white px-4 py-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-[#5e51a8]"><InboxIcon size={17} /><span className="text-[10px] font-bold uppercase tracking-widest">Company inbox</span></div>
+              <h2 className="mt-1 text-lg font-bold text-[#2f2b54]">Choose an address</h2>
+              <p className="mt-1 text-xs leading-relaxed text-[#64748b]">Open a mailbox to see its sent and received messages.</p>
+            </div>
+            <button type="button" onClick={onManageSenders} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-[#e6e8ec] bg-white px-3 text-[11px] font-bold text-[#5e51a8] shadow-sm">
+              <Settings2 size={14} /> Manage
+            </button>
+          </div>
+          <div className="mt-3 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">{mailboxes.length} {mailboxes.length === 1 ? "address" : "addresses"}</div>
+        </div>
+        <div className="p-0">
+          <div className="flex flex-col gap-2.5">
+            {mailboxes.map(mailbox => (
+              <button key={mailbox.id} type="button" onClick={() => selectMailbox(mailbox.localPart)} className="flex min-h-[88px] w-full items-center gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4 text-left shadow-sm transition active:scale-[0.99] hover:border-[#cfc5f4] hover:bg-[#fcfbff]">
+                <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl ${mailbox.protected ? "bg-slate-100 text-slate-500" : "bg-[#f0eaff] text-[#5e51a8]"}`}><Mail size={19} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-bold text-[#2f2b54]">{mailbox.localPart}</span>
+                    {mailbox.protected && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-500">Send only</span>}
+                    {!mailbox.isActive && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold text-amber-700">Archived</span>}
+                  </span>
+                  <span className="mt-1 block truncate text-xs text-[#64748b]">{mailbox.address}</span>
+                  <span className="mt-1 block text-[10px] text-[#98a2b3]">{mailbox.protected ? "Outgoing messages only" : "Inbox, replies, and sent mail"}</span>
+                </span>
+                <ChevronRight size={17} className="shrink-0 text-[#98a2b3]" />
+              </button>
+            ))}
+            {mailboxes.length === 0 && <div className="rounded-2xl border border-dashed border-[#e6e8ec] px-4 py-10 text-center text-xs text-[#98a2b3]">No sender addresses available.</div>}
+          </div>
+        </div>
+      </div>}
+
+      <div className={`w-full ${mobileStage === "addresses" ? "hidden md:grid" : "grid"} md:grid-cols-[220px_minmax(0,1fr)] lg:min-h-0 lg:flex-1 lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden`}>
+        <aside className="hidden border-r border-[#e6e8ec] p-3 md:block md:min-h-0 md:overflow-y-auto">
           <div className="hidden px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] md:block">Addresses ({mailboxes.length})</div>
           {mailboxes.map(mailbox => (
             <div key={mailbox.id} className={`group flex shrink-0 items-center gap-1 rounded-xl md:w-full ${selected === mailbox.localPart ? "bg-[#f7f3ff]" : "hover:bg-[#fafbfc]"}`}>
@@ -3649,12 +3695,24 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
           {mailboxes.length === 0 && <p className="shrink-0 px-2 py-2 text-xs text-[#98a2b3] md:py-4">No addresses available.</p>}
         </aside>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="shrink-0 px-3 sm:px-4 py-2.5 border-b border-[#e6e8ec] flex flex-wrap items-center gap-2">
+        <div className="min-w-0 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden">
+          <div className={`border-b border-[#e6e8ec] bg-[#fcfbff] px-3 py-2.5 md:hidden ${mobileStage === "message" ? "hidden" : ""}`}>
+            <button type="button" onClick={() => { setMobileStage("addresses"); setMobileMessageOpen(false); setComposeOpen(false) }} className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5e51a8]">
+              <ArrowLeft size={14} /> All addresses
+            </button>
+            <div className="mt-2 flex min-w-0 items-center gap-2">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#f0eaff] text-[#5e51a8]"><Mail size={14} /></span>
+              <div className="min-w-0">
+                <div className="truncate text-xs font-bold text-[#2f2b54]">{current?.address || "Select an address"}</div>
+                <div className="text-[10px] text-[#64748b]">{total.toLocaleString()} {total === 1 ? "message" : "messages"}</div>
+              </div>
+            </div>
+          </div>
+          <div className={`shrink-0 px-3 sm:px-4 py-2.5 border-b border-[#e6e8ec] flex flex-wrap items-center gap-2 ${mobileStage === "message" ? "hidden lg:flex" : ""}`}>
             <div className="flex p-1 rounded-full bg-[#f0f2f6]">
               {(["inbox", "sent", "all"] as const).map(value => {
                 const disabled = isNoReply && value !== "sent"
-                return <button key={value} type="button" disabled={disabled} onClick={() => { setFolder(value); setSkip(0); setMobileMessageOpen(false); if (value === "inbox") setEngagement("") }} className={`px-3 py-1.5 rounded-full text-[11px] font-bold capitalize transition ${folder === value ? "bg-white text-[#2f2b54] shadow-sm" : "text-[#64748b]"} disabled:opacity-30`}>{value === "all" ? "All" : value === "inbox" ? "Inbox" : "Sent"}</button>
+                return <button key={value} type="button" disabled={disabled} onClick={() => { setFolder(value); setSkip(0); setMobileMessageOpen(false); setMobileStage("messages"); if (value === "inbox") setEngagement("") }} className={`px-3 py-1.5 rounded-full text-[11px] font-bold capitalize transition ${folder === value ? "bg-white text-[#2f2b54] shadow-sm" : "text-[#64748b]"} disabled:opacity-30`}>{value === "all" ? "All" : value === "inbox" ? "Inbox" : "Sent"}</button>
               })}
             </div>
             <div className="flex-1" />
@@ -3664,7 +3722,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
             )}
           </div>
 
-          {!composeOpen && <div className="shrink-0 border-b border-[#e6e8ec] px-3 py-2.5">
+          {!composeOpen && <div className={`shrink-0 border-b border-[#e6e8ec] px-3 py-2.5 ${mobileStage === "message" ? "hidden lg:block" : ""}`}>
             <div className="flex flex-wrap items-center gap-2">
               <label className="relative min-w-[180px] flex-1">
                 <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
@@ -3699,7 +3757,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
           </div>}
 
           {composeOpen ? (
-            <form onSubmit={submitMessage} className="min-h-0 flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+            <form onSubmit={submitMessage} className="p-4 flex flex-col gap-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
               <div className="flex items-center justify-between"><h3 className="text-sm font-bold text-[#2f2b54]">{replyToId ? "Reply" : "New email"} · {current?.address}</h3><button type="button" onClick={() => setComposeOpen(false)} className="text-xs font-semibold text-[#64748b]">Cancel</button></div>
               <input required type="email" value={to} onChange={e => setTo(e.target.value)} placeholder="To" className="h-10 px-3 rounded-xl border border-[#e6e8ec] text-sm outline-none" />
               <input required value={subject} onChange={e => setSubject(e.target.value)} placeholder="Subject" className="h-10 px-3 rounded-xl border border-[#e6e8ec] text-sm outline-none" />
@@ -3715,12 +3773,12 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
               <div className="flex justify-end"><button disabled={sending} type="submit" className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-xs font-bold disabled:opacity-50">{sending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />} Send</button></div>
             </form>
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.2fr)]">
-              <div className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-b border-[#e6e8ec] lg:border-b-0 lg:border-r ${mobileMessageOpen ? "hidden lg:flex" : "flex"}`}>
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain divide-y divide-[#f0f2f6]">
+            <div className="grid min-w-0 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.2fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
+              <div className={`min-w-0 border-b border-[#e6e8ec] lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden lg:border-b-0 lg:border-r ${mobileStage === "message" || mobileMessageOpen ? "hidden lg:flex" : "block"}`}>
+                <div className="divide-y divide-[#f0f2f6] lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                   {busy ? <p className="p-6 text-center text-xs text-[#64748b]">Loading messages…</p>
                     : messages.length === 0 ? <div className="p-8 text-center"><Mail size={22} className="mx-auto mb-2 text-[#cbd5e1]" /><p className="text-xs text-[#98a2b3]">No messages in this view.</p></div>
-                    : messages.map(message => <button key={message.id} type="button" onClick={() => { setActiveMessage(message); setMobileMessageOpen(true) }} className={`w-full text-left px-3 py-3 hover:bg-[#fafbfc] ${activeMessage?.id === message.id ? "bg-[#f7f3ff]" : ""}`}>
+                    : messages.map(message => <button key={message.id} type="button" onClick={() => { setActiveMessage(message); setMobileMessageOpen(true); setMobileStage("message") }} className={`w-full text-left px-3 py-3.5 hover:bg-[#fafbfc] ${activeMessage?.id === message.id ? "bg-[#f7f3ff]" : ""}`}>
                         <div className="flex items-center gap-2"><span className="flex-1 min-w-0 text-xs font-bold text-[#2f2b54] truncate">{message.direction === "inbound" ? (message.fromName || message.fromAddress) : message.toAddress}</span><span className="text-[9px] text-[#98a2b3] shrink-0">{message.date ? new Date(message.date).toLocaleDateString() : ""}</span></div>
                         <div className="mt-1 text-[11px] font-semibold text-[#475569] truncate">{message.subject || "(no subject)"}</div>
                         <div className="mt-1 text-[10px] text-[#98a2b3] truncate">{message.source !== "inbox" ? message.source : message.text || ""}</div>
@@ -3735,9 +3793,9 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
                   <div className="flex gap-1"><button type="button" disabled={skip === 0 || busy} onClick={() => setSkip(Math.max(0, skip - pageSize))} className="px-2 py-1 rounded disabled:opacity-30 hover:bg-[#f0f2f6]">Prev</button><button type="button" disabled={skip + pageSize >= total || busy} onClick={() => setSkip(skip + pageSize)} className="px-2 py-1 rounded disabled:opacity-30 hover:bg-[#f0f2f6]">Next</button></div>
                 </div>
               </div>
-              <article className={`min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 ${mobileMessageOpen ? "flex flex-col" : "hidden lg:flex lg:flex-col"}`}>
+              <article ref={readerScrollRef} className={`min-w-0 p-4 sm:p-5 ${mobileStage === "message" || mobileMessageOpen ? "flex flex-col" : "hidden lg:flex lg:flex-col"} lg:min-h-0 lg:overflow-y-auto`}>
                 {activeMessage ? <>
-                  <button type="button" onClick={() => setMobileMessageOpen(false)} className="mb-3 inline-flex h-8 w-fit items-center gap-1.5 rounded-full px-2 text-[11px] font-bold text-[#5e51a8] hover:bg-[#f7f3ff] lg:hidden"><ArrowLeft size={14} /> Back to messages</button>
+                  <button type="button" onClick={() => { setMobileMessageOpen(false); setMobileStage("messages") }} className="sticky top-0 z-10 mb-3 inline-flex h-9 w-fit items-center gap-1.5 rounded-full border border-[#e6e8ec] bg-white/95 px-3 text-[11px] font-bold text-[#5e51a8] shadow-sm backdrop-blur hover:bg-[#f7f3ff] lg:hidden"><ArrowLeft size={14} /> Back to messages</button>
                   <div className="border-b border-[#e6e8ec] pb-3 mb-4">
                     <div className="flex items-start gap-3"><h3 className="flex-1 text-base font-bold text-[#2f2b54] break-words">{activeMessage.subject || "(no subject)"}</h3><span className="text-[10px] text-[#98a2b3] shrink-0">{activeMessage.date ? new Date(activeMessage.date).toLocaleString() : ""}</span></div>
                     <div className="mt-2 text-[11px] text-[#64748b] break-all">From <strong className="text-[#2f2b54]">{activeMessage.fromName ? `${activeMessage.fromName} <${activeMessage.fromAddress}>` : activeMessage.fromAddress}</strong></div>
