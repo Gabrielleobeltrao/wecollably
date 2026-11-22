@@ -32,7 +32,8 @@ async function authFetch(input: string | URL | Request, init?: RequestInit): Pro
   // fall back to the API host. This keeps login/logout available during a
   // deployment or when the host-specific proxy is not configured.
   const isStaticFallback = response.headers.get("content-type")?.toLowerCase().includes("text/html")
-  if (!usesSameOriginProxy || (!isStaticFallback && response.status !== 404 && response.status !== 405)) {
+  const isProxyFailure = [404, 405, 502, 503, 504].includes(response.status)
+  if (!usesSameOriginProxy || (!isStaticFallback && !isProxyFailure)) {
     return response
   }
 
