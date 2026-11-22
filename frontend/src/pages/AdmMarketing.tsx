@@ -60,7 +60,7 @@ function campaignDispatchFeedback(result: MarketingCampaignDispatchResult) {
     return { type: "error" as const, message: `No email sent: ${skippedOptOut} selected account${skippedOptOut === 1 ? " has" : "s have"} opted out of marketing emails.` }
   }
   if (skippedAlreadySent > 0) {
-    return { type: "info" as const, message: `No email sent: ${skippedAlreadySent} selected account${skippedAlreadySent === 1 ? " already received" : "s already received"} this broadcast.` }
+    return { type: "info" as const, message: `No email sent: ${skippedAlreadySent} selected account${skippedAlreadySent === 1 ? " was" : "s were"} already accepted by the email provider for this broadcast.` }
   }
   if (skippedNotYet > 0) {
     return { type: "info" as const, message: "No email sent yet: this broadcast is waiting for the selected recipient's scheduled local time." }
