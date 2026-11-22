@@ -107,7 +107,11 @@ Output a JSON object with EXACTLY these keys:
   - "body":    HTML email body, ~120–280 words for initial, ~60–130 for followup/opened_noreply
 
 Body rules:
-  - Use only <p>, <strong>, <em>, <br>, <ul>, <li> tags. No <html>/<head>/<body>.
+  - Return a polished, readable email body as an HTML fragment (no <html>/<head>/<body> wrapper).
+  - Use only <p>, <strong>, <em>, <br>, <ul>, <li>, and <a> tags. Do not add CSS, style attributes, classes, tables, images, or button-like marketing layouts.
+  - Make the visual hierarchy feel natural for a personal creator pitch: use short paragraphs; use <strong> selectively for one or two relevant details or the ask; use a short <ul> only when listing multiple concrete ideas makes the email easier to scan. Avoid bolding whole paragraphs.
+  - Keep it human and personal, not like a newsletter or mass-marketing campaign. Do not add decorative headings or excessive formatting.
+  - Create a clickable <a href="..."> only when the exact http(s) URL is present in the user's prompt or available context. Never invent, guess, or rewrite a URL. Keep links limited to relevant creator/portfolio links.
   - Use {{placeholder}} variables — runtime injection. Do NOT use bracketed
     placeholders like [NAME]. Variable list is provided in the user message
     under "Available variables". ONLY use the variables listed there — any
@@ -287,7 +291,7 @@ export async function generateTemplate({
               },
               body: {
                 type: "string",
-                description: "HTML email body using only <p>, <strong>, <em>, <br>, <ul>, <li>. Placeholders {{firstName}} and {{companyName}} allowed.",
+                description: "A readable HTML email fragment using only p, strong, em, br, ul, li, and a tags; no style attributes or full document wrappers. Use only exact URLs supplied in the prompt/context for links. Placeholders {{firstName}} and {{companyName}} allowed.",
               },
             },
           } : {
@@ -301,7 +305,7 @@ export async function generateTemplate({
               },
               body: {
                 type: "string",
-                description: "HTML email body using only <p>, <strong>, <em>, <br>, <ul>, <li>. Placeholders {{firstName}} and {{companyName}} allowed.",
+                description: "A readable HTML email fragment using only p, strong, em, br, ul, li, and a tags; no style attributes or full document wrappers. Use only exact URLs supplied in the prompt/context for links. Placeholders {{firstName}} and {{companyName}} allowed.",
               },
             },
           },
