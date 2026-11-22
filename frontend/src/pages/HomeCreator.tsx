@@ -84,6 +84,35 @@ type UserInfo = {
   quotaResetAt?: string
 }
 
+function mapHomeUser(u: any): UserInfo {
+  return {
+    id: u.id,
+    email: u.email,
+    firstName: u.firstName,
+    username: u.username,
+    emailVerified: !!u.emailVerified,
+    plan: ((u.plan as PlanName) || "free"),
+    totalEmailsSent: u.totalEmailsSent ?? 0,
+    monthEmailsSent: u.monthEmailsSent ?? 0,
+    emailsPerMonthLimit: u.emailsPerMonthLimit ?? 0,
+    totalFollowupEmailsSent: u.totalFollowupEmailsSent ?? 0,
+    monthFollowupsSent: u.monthFollowupsSent ?? 0,
+    followupSettings: {
+      monthlyLimit: typeof u?.followupSettings?.monthlyLimit === "number"
+        ? u.followupSettings.monthlyLimit
+        : null,
+    },
+    aiCredits: u?.aiCredits ? {
+      limit: Number(u.aiCredits.limit ?? 0),
+      used: Number(u.aiCredits.used ?? 0),
+      remaining: Number(u.aiCredits.remaining ?? 0),
+      monthKey: String(u.aiCredits.monthKey ?? ""),
+      resetAt: u.aiCredits.resetAt ? String(u.aiCredits.resetAt) : undefined,
+    } : undefined,
+    quotaResetAt: u?.quotaResetAt ? String(u.quotaResetAt) : undefined,
+  }
+}
+
 async function refreshMeToLocal() {
   const res = await apiFetch(`${import.meta.env.VITE_API_URL}/user/me`, {
     credentials: "include",
@@ -177,36 +206,37 @@ export default function Home() {
       }
       if (!u) return
 
-      const normalized: UserInfo = {
-        id: u.id,
-        email: u.email,
-        firstName: u.firstName,
-        username: u.username,
-        emailVerified: !!u.emailVerified,
-        plan: ((u.plan as PlanName) || "free"),
-        totalEmailsSent: u.totalEmailsSent ?? 0,
-        monthEmailsSent: u.monthEmailsSent ?? 0,
-        emailsPerMonthLimit: u.emailsPerMonthLimit ?? 0,
-        totalFollowupEmailsSent: u.totalFollowupEmailsSent ?? 0,
-        monthFollowupsSent: u.monthFollowupsSent ?? 0,
-        followupSettings: {
-          monthlyLimit:
-            typeof u?.followupSettings?.monthlyLimit === "number"
-              ? u.followupSettings.monthlyLimit
-              : null,
-        },
-        aiCredits: u?.aiCredits ? {
-          limit:     Number(u.aiCredits.limit     ?? 0),
-          used:      Number(u.aiCredits.used      ?? 0),
-          remaining: Number(u.aiCredits.remaining ?? 0),
-          monthKey:  String(u.aiCredits.monthKey  ?? ""),
-          resetAt:   u.aiCredits.resetAt ? String(u.aiCredits.resetAt) : undefined,
-        } : undefined,
-        quotaResetAt: u?.quotaResetAt ? String(u.quotaResetAt) : undefined,
-      }
-      setUser(normalized)
+      setUser(mapHomeUser(u))
     }
     load()
+  }, [])
+
+  // Um grant manual pode ser alterado enquanto a Home está aberta em outra aba.
+  // Atualiza as quotas quando a pessoa retorna à janela, sem exigir reload.
+  useEffect(() => {
+    let alive = true
+    let inFlight = false
+    const syncUser = async () => {
+      if (!alive || inFlight || document.visibilityState === "hidden") return
+      inFlight = true
+      try {
+        const fresh = await fetchCurrentUser()
+        if (!alive || !fresh) return
+        localStorage.setItem("user", JSON.stringify(fresh))
+        setUser(mapHomeUser(fresh))
+      } catch {
+        // Mantém os dados atuais se a atualização ao voltar à aba falhar.
+      } finally {
+        inFlight = false
+      }
+    }
+    window.addEventListener("focus", syncUser)
+    document.addEventListener("visibilitychange", syncUser)
+    return () => {
+      alive = false
+      window.removeEventListener("focus", syncUser)
+      document.removeEventListener("visibilitychange", syncUser)
+    }
   }, [])
 
   // Fetch conversations recentes pra Recent Replies

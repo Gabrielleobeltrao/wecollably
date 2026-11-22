@@ -65,7 +65,12 @@ export async function chargeAiCredits(
   if (cost <= 0) cost = 1 // mínimo 1 crédito pra qualquer call que retornou
 
   // Lê o user inteiro (precisa de plan + stripe.* pra derivar o período).
-  const u = await User.findById(userId).select({ plan: 1, stripe: 1, aiCreditsUsage: 1 }).lean() as any
+  // Grants manuais usam `planGrantedAt` + `planExpiresAt` como ciclo de quota.
+  // Sem esses campos, o débito cai no mês calendário mesmo que a UI mostre o
+  // período ancorado no dia em que o admin concedeu o plano.
+  const u = await User.findById(userId)
+    .select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, aiCreditsUsage: 1 })
+    .lean() as any
   if (!u) throw new Error("user_not_found")
   const mk = getQuotaPeriodKey(u)
 

@@ -546,7 +546,7 @@ async function attachLiveState(campaign: any) {
   let aiCredits: any = null
   if (campaign?.aiGeneration?.enabled && campaign?.userId) {
     const owner = await User.findById(campaign.userId)
-      .select({ plan: 1, stripe: 1, aiCreditsUsage: 1 }).lean() as any
+      .select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, aiCreditsUsage: 1 }).lean() as any
     if (owner) {
       const status = getAiCreditsStatus(owner)
       aiCredits = {

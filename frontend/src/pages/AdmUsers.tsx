@@ -47,6 +47,20 @@ function fmt(iso?: string) {
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
 }
 
+function quotaResetLabel(user: AdminUserDetail["user"]) {
+  if (user.plan === "free") return "Quotas reset (1st of month)"
+
+  const hasActiveGrant = !!user.planGrantedAt
+    && !!user.planExpiresAt
+    && new Date(user.planExpiresAt).getTime() > Date.now()
+  if (hasActiveGrant) return "Quotas reset (grant cycle)"
+
+  if (["active", "trialing"].includes(user.stripe?.status || "")) {
+    return "Quotas reset (billing date)"
+  }
+  return "Quotas reset (1st of month)"
+}
+
 export default function AdmUsers() {
   const navigate = useNavigate()
 
@@ -646,7 +660,7 @@ export default function AdmUsers() {
                             )}
                             {detail.user.aiCredits?.resetAt && (
                               <UsageRow
-                                label={detail.user.plan !== "free" ? "Quotas reset (billing date)" : "Quotas reset (1st of month)"}
+                                label={quotaResetLabel(detail.user)}
                                 value={fmt(detail.user.aiCredits.resetAt)}
                               />
                             )}
