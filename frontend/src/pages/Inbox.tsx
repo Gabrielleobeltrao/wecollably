@@ -5,6 +5,7 @@ import BrandLoadingLogo from "../components/BrandLoadingLogo"
 import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon, PenSquare, Forward as ForwardIcon, Menu, Tag, Plus, Folder, CalendarDays, Gift, Briefcase, Star, Heart, Pencil } from "lucide-react"
 import ComposeEmailModal from "../components/ComposeEmailModal"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
+import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
 import {
   listConversations,
   listEmailDrafts,
@@ -894,6 +895,7 @@ export default function Inbox() {
   const [replyText, setReplyText] = useState("")
   const [replyHtml, setReplyHtml] = useState("<p></p>")
   const [composerMode, setComposerMode] = useState<"text" | "rich">("text")
+  const [replyPreviewOpen, setReplyPreviewOpen] = useState(false)
   const [attachments, setAttachments] = useState<Array<{ name: string; size: number; type: string; content: string }>>([])
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [sending, setSending] = useState(false)
@@ -2226,9 +2228,11 @@ export default function Inbox() {
                   {/* HTML body em largura cheia (respeita margem lateral do container) */}
                   <div className="px-4 py-4">
                     {m.html ? (
-                      <div
-                        className="prose prose-sm max-w-none text-[#2f2b54]"
-                        dangerouslySetInnerHTML={{ __html: m.html }}
+                      <iframe
+                        title="Email message"
+                        sandbox=""
+                        srcDoc={m.html}
+                        className="block min-h-[320px] w-full border-0 bg-white"
                       />
                     ) : (
                       <div className="text-[13px] text-[#2f2b54] whitespace-pre-wrap leading-relaxed">{m.text}</div>
@@ -2337,7 +2341,11 @@ export default function Inbox() {
                   )}
 
                   {composerMode === "rich" ? (
-                    <SimpleEmailEditor value={replyHtml} onChange={setReplyHtml} />
+                    <SimpleEmailEditor
+                      value={replyHtml}
+                      subject={detail?.subject ? (/^re:/i.test(detail.subject) ? detail.subject : `Re: ${detail.subject}`) : undefined}
+                      onChange={setReplyHtml}
+                    />
                   ) : (
                     <textarea
                       value={replyText}
@@ -2384,6 +2392,18 @@ export default function Inbox() {
                       className="hidden"
                       onChange={handleFilesSelected}
                     />
+
+                    {composerMode === "text" && (
+                      <button
+                        type="button"
+                        onClick={() => setReplyPreviewOpen(true)}
+                        disabled={!replyText.trim()}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-[#5e51a8] transition hover:bg-[#f7f3ff] disabled:cursor-not-allowed disabled:opacity-40"
+                        title={replyText.trim() ? "Preview your reply" : "Write a reply to preview it"}
+                      >
+                        <Eye size={13} /> <span className="hidden sm:inline">Preview</span>
+                      </button>
+                    )}
 
                     <div className="flex-1" />
 
@@ -2712,6 +2732,13 @@ export default function Inbox() {
           if (convIds.length > 0) setActiveId(convIds[0])
           setRefreshKey(k => k + 1)
         }}
+      />
+      <EmailHtmlPreview
+        open={replyPreviewOpen}
+        onClose={() => setReplyPreviewOpen(false)}
+        html={plainTextToEmailHtml(replyText)}
+        subject={detail?.subject ? (/^re:/i.test(detail.subject) ? detail.subject : `Re: ${detail.subject}`) : undefined}
+        title="Reply preview"
       />
     </main>
   )

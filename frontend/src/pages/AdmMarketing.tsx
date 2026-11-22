@@ -11,6 +11,7 @@ import {
 import Portal from "../components/Portal"
 import AccountMultiSelect from "../components/admin/AccountMultiSelect"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
+import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
 import Toast from "../components/Toast"
 import {
   isAdmin,
@@ -2235,8 +2236,8 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
             </Field>
             <Field label="Body">
               {readOnly
-                ? <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: html }} />
-                : <SimpleEmailEditor value={html} onChange={setHtml} />}
+                ? <iframe title="Email body preview" sandbox="" srcDoc={html} className="block min-h-[360px] w-full rounded-2xl border border-[#e6e8ec] bg-white" />
+                : <SimpleEmailEditor value={html} subject={subject} onChange={setHtml} />}
             </Field>
 
             <FilterEditor
@@ -2439,7 +2440,7 @@ function TriggerModal({ trigger, templates, mailboxes, onClose, onSaved, onError
               <p className="mt-1 text-[11px] text-[#98a2b3]">Replies to no-reply are not collected. Other addresses use their own company inbox.</p>
             </Field>
             <Field label="Body">
-              <SimpleEmailEditor value={html} onChange={setHtml} />
+              <SimpleEmailEditor value={html} subject={subject} onChange={setHtml} />
             </Field>
 
             {trigger?.isSystem && (
@@ -3504,6 +3505,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   const [skip, setSkip] = useState(0)
   const [busy, setBusy] = useState(false)
   const [composeOpen, setComposeOpen] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [to, setTo] = useState("")
   const [subject, setSubject] = useState("")
   const [body, setBody] = useState("")
@@ -3770,7 +3772,10 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
                 <span className="text-[10px] text-[#98a2b3]">Up to 5 files · 10 MB total</span>
                 {attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" onClick={() => setAttachments(current => current.filter((_, i) => i !== index))} className="max-w-full truncate px-2.5 py-1 rounded-full bg-[#f7f3ff] text-[10px] font-semibold text-[#5e51a8]">{attachment.filename} ×</button>)}
               </div>
-              <div className="flex justify-end"><button disabled={sending} type="submit" className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-xs font-bold disabled:opacity-50">{sending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />} Send</button></div>
+              <div className="flex items-center justify-between gap-3">
+                <button type="button" onClick={() => setPreviewOpen(true)} disabled={!body.trim()} className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-bold text-[#5e51a8] hover:bg-[#f7f3ff] disabled:opacity-40 disabled:cursor-not-allowed"><Eye size={13} /> Preview</button>
+                <button disabled={sending} type="submit" className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-xs font-bold disabled:opacity-50">{sending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />} Send</button>
+              </div>
             </form>
           ) : (
             <div className="grid min-w-0 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.2fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
@@ -3823,6 +3828,13 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
           )}
         </div>
       </div>
+      <EmailHtmlPreview
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        html={plainTextToEmailHtml(body)}
+        subject={subject}
+        title="Company email preview"
+      />
     </section>
   )
 }
@@ -4063,7 +4075,7 @@ function TemplateModal({ template, onClose, onSaved, onError }: {
               <input value={subject} onChange={(e) => setSubject(e.target.value)} className={inputCls(false)} placeholder="Default subject line" />
             </Field>
             <Field label="Body">
-              <SimpleEmailEditor value={html} onChange={setHtml} />
+              <SimpleEmailEditor value={html} subject={subject} onChange={setHtml} />
             </Field>
             <p className="text-[11px] text-[#98a2b3]">
               Placeholders supported per recipient: <code>{"{{firstName}}"}</code>, <code>{"{{plan}}"}</code>, <code>{"{{platformName}}"}</code>. Empty ones are stripped (no "Hi ,").
@@ -4430,11 +4442,8 @@ function EmailPreview({ subject, html, title }: { subject: string; html: string;
       {view === "rendered" ? (
         // overflow-x-auto pra wide HTML (CTAs com padding fixo, tabelas) não
         // ficarem clipped — scroll horizontal natural se passar do width.
-        <div className="px-4 py-4 text-[#2f2b54] overflow-x-auto">
-          <div
-            className="prose prose-sm max-w-none [&_h2]:mt-0 [&_p]:my-2 [&_ul]:my-2 [&_ol]:my-2"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
+        <div className="px-4 py-4 overflow-x-auto">
+          <iframe title={title || "Rendered email"} sandbox="" srcDoc={html} className="block min-h-[360px] w-full border-0 bg-white" />
         </div>
       ) : (
         <pre className="px-4 py-3 text-[11px] text-[#64748b] whitespace-pre-wrap break-words font-mono">{html}</pre>

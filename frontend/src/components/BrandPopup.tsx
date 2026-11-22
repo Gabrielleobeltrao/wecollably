@@ -1156,6 +1156,7 @@ function BrandPopupContent({
                   <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Message</label>
                   <SimpleEmailEditor
                     value={selectedTemplate?.body ?? draftBody}
+                    subject={selectedTemplate?.title ?? draftTitle}
                     onChange={(newBody) => {
                       setDraftSaved(false)
                       if (selectedTemplate) {

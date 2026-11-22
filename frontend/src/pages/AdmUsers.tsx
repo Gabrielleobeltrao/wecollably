@@ -1167,6 +1167,7 @@ export default function AdmUsers() {
                   <Label>Message</Label>
                   <SimpleEmailEditor
                     value={editingTemplate.body}
+                    subject={editingTemplate.title}
                     onChange={(newBody) => setEditingTemplate(t => t && ({ ...t, body: newBody }))}
                   />
                 </div>
