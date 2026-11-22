@@ -569,6 +569,7 @@ export default function InfluencerTemplate() {
                   </label>
                   <SimpleEmailEditor
                     value={editing.body}
+                    subject={editing.type === "initial" ? editing.title : undefined}
                     onChange={(html) => setEditing(prev => prev && { ...prev, body: html })}
                   />
                 </div>

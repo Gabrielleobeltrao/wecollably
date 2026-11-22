@@ -11,6 +11,7 @@ import {
 import Portal from "../components/Portal"
 import AccountMultiSelect from "../components/admin/AccountMultiSelect"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
+import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
 import Toast from "../components/Toast"
 import {
   isAdmin,
@@ -2111,10 +2112,18 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
     || (campaign?.scheduledAt ? splitScheduled(campaign.scheduledAt).date : "")
   const initialHour = campaign?.scheduledLocalHour
     ?? (campaign?.scheduledAt ? splitScheduled(campaign.scheduledAt).hour : 9)
+  const initialDateTime = campaign?.scheduledAt
+    ? dateTimeLocalInput(new Date(campaign.scheduledAt))
+    : ""
   const [scheduledDate, setScheduledDate] = useState<string>(initialDate)
   const [scheduledHour, setScheduledHour] = useState<number>(initialHour)
+  const [scheduledDateTime, setScheduledDateTime] = useState<string>(initialDateTime)
+  const [schedulePreset, setSchedulePreset] = useState<"none" | "now" | "15m" | "30m" | "custom">(initialDateTime ? "custom" : "none")
   // Boolean derivado pra UI: tem schedule ativo?
-  const scheduledAt = scheduledDate ? combineScheduled(scheduledDate, scheduledHour) : ""
+  const scheduledAt = deliveryMode === "absolute"
+    ? (scheduledDateTime ? new Date(scheduledDateTime).toISOString() : "")
+    : (scheduledDate ? combineScheduled(scheduledDate, scheduledHour) : "")
+  const hasSchedule = deliveryMode === "absolute" ? !!scheduledDateTime : !!scheduledDate
   const [preview, setPreview] = useState<{
     total: number
     optOut: number
@@ -2126,6 +2135,33 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
   const [saving, setSaving] = useState(false)
   const hasManualRecipients = (filter.emails?.length || 0) > 0
   const needsManualPreview = hasManualRecipients && !preview
+
+  function chooseDeliveryMode(mode: "absolute" | "user_local") {
+    if (mode === "user_local" && !scheduledDate && scheduledDateTime) {
+      const date = new Date(scheduledDateTime)
+      const parts = splitScheduled(date.toISOString())
+      setScheduledDate(parts.date)
+      setScheduledHour(parts.hour)
+    } else if (mode === "absolute" && !scheduledDateTime && scheduledDate) {
+      const localDateTime = `${scheduledDate}T${String(scheduledHour).padStart(2, "0")}:00`
+      setScheduledDateTime(localDateTime)
+      setSchedulePreset("custom")
+    }
+    setDeliveryMode(mode)
+  }
+
+  function chooseRelativeSchedule(preset: "now" | "15m" | "30m") {
+    // A one-minute buffer keeps the Now preset valid while the admin reviews
+    // the form; the campaign scheduler dispatches it on its next run.
+    const minutes = preset === "now" ? 1 : preset === "15m" ? 15 : 30
+    const date = new Date(Date.now() + minutes * 60_000)
+    const local = dateTimeLocalInput(date)
+    setScheduledDateTime(local)
+    const [day, time] = local.split("T")
+    setScheduledDate(day)
+    setScheduledHour(Number(time.slice(0, 2)))
+    setSchedulePreset(preset)
+  }
 
   useEffect(() => {
     if (!senderAddress) {
@@ -2158,6 +2194,10 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
     }
     if (opts.sendNow && hasManualRecipients && preview?.effective === 0) {
       onError("There are no eligible accounts in this recipient preview.")
+      return
+    }
+    if (!opts.sendNow && deliveryMode === "absolute" && schedulePreset === "custom" && scheduledDateTime && new Date(scheduledDateTime).getTime() <= Date.now()) {
+      onError("Choose a future date and time, or use one of the quick schedule options.")
       return
     }
     if (!name.trim() || !subject.trim() || !html.trim()) {
@@ -2235,8 +2275,8 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
             </Field>
             <Field label="Body">
               {readOnly
-                ? <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: html }} />
-                : <SimpleEmailEditor value={html} onChange={setHtml} />}
+                ? <iframe title="Email body preview" sandbox="" srcDoc={html} className="block min-h-[360px] w-full rounded-2xl border border-[#e6e8ec] bg-white" />
+                : <SimpleEmailEditor value={html} subject={subject} onChange={setHtml} />}
             </Field>
 
             <FilterEditor
@@ -2286,49 +2326,85 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
                 <MktSelect
                   label="Delivery mode"
                   value={deliveryMode}
-                  onChange={(v) => setDeliveryMode(v as "absolute" | "user_local")}
+                  onChange={(v) => chooseDeliveryMode(v as "absolute" | "user_local")}
                   options={[
                     { value: "absolute",   label: "Same moment for everyone",     hint: "Fires at the picked time (scheduler TZ)" },
                     { value: "user_local", label: "User local time",              hint: "Each user receives it at their own local hour (best for nice arrival times)" },
                   ]}
                 />
-                <div className="flex flex-col sm:flex-row gap-3 items-end">
-                  <div className="flex-1 min-w-0 w-full">
-                    <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-1.5">Date</div>
-                    <input
-                      type="date"
-                      value={scheduledDate}
-                      onChange={(e) => setScheduledDate(e.target.value)}
-                      className="w-full h-10 px-3 rounded-2xl border bg-white text-sm font-semibold text-[#2f2b54] border-[#e6e8ec] hover:border-[#2f2b54]/40 focus:outline-none focus:border-[#2f2b54] focus:ring-2 focus:ring-[#2f2b54]/10 transition"
-                    />
+                {deliveryMode === "absolute" ? (
+                  <div className="rounded-2xl border border-[#e6e8ec] bg-white p-3">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Quick schedule</div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {([
+                        ["now", "Now"], ["15m", "In 15 minutes"], ["30m", "In 30 minutes"], ["custom", "Custom date & time"],
+                      ] as const).map(([preset, label]) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          aria-pressed={schedulePreset === preset}
+                          onClick={() => preset === "custom" ? setSchedulePreset("custom") : chooseRelativeSchedule(preset)}
+                          className={`h-8 rounded-full border px-3 text-[10px] font-bold transition ${schedulePreset === preset ? "border-[#5e51a8] bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40 hover:text-[#5e51a8]"}`}
+                        >{label}</button>
+                      ))}
+                    </div>
+                    {schedulePreset === "custom" && (
+                      <label className="mt-3 block text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Date and time
+                        <input
+                          type="datetime-local"
+                          min={dateTimeLocalInput(new Date(Date.now() + 60_000))}
+                          value={scheduledDateTime}
+                          onChange={(event) => {
+                            setScheduledDateTime(event.target.value)
+                            if (event.target.value) {
+                              const [day, time] = event.target.value.split("T")
+                              setScheduledDate(day)
+                              setScheduledHour(Number(time.slice(0, 2)))
+                            } else setScheduledDate("")
+                          }}
+                          className="mt-1.5 h-10 w-full rounded-2xl border border-[#e6e8ec] bg-white px-3 text-sm font-semibold text-[#2f2b54] outline-none transition focus:border-[#2f2b54] focus:ring-2 focus:ring-[#2f2b54]/10"
+                        />
+                      </label>
+                    )}
+                    <p className="mt-2 text-[10px] leading-relaxed text-[#98a2b3]">“Now” is picked up by the marketing scheduler on its next run (normally within 15 minutes). Times use your local timezone.</p>
                   </div>
-                  <div className="flex-1 min-w-0 w-full">
-                    <MktSelect
-                      label="Hour"
-                      value={String(scheduledHour)}
-                      onChange={(v) => setScheduledHour(Number(v))}
-                      options={Array.from({ length: 24 }, (_, h) => ({
-                        value: String(h),
-                        label: `${String(h).padStart(2, "0")}:00`,
-                        hint:  h === 0 ? "Midnight" : h === 12 ? "Noon" : undefined,
-                      }))}
-                    />
+                ) : (
+                  <div className="flex flex-col items-end gap-3 sm:flex-row">
+                    <label className="w-full min-w-0 flex-1">
+                      <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Date</span>
+                      <input
+                        type="date"
+                        value={scheduledDate}
+                        onChange={(event) => setScheduledDate(event.target.value)}
+                        className="h-10 w-full rounded-2xl border border-[#e6e8ec] bg-white px-3 text-sm font-semibold text-[#2f2b54] outline-none transition hover:border-[#2f2b54]/40 focus:border-[#2f2b54] focus:ring-2 focus:ring-[#2f2b54]/10"
+                      />
+                    </label>
+                    <div className="w-full min-w-0 flex-1">
+                      <MktSelect
+                        label="Hour in each user's timezone"
+                        value={String(scheduledHour)}
+                        onChange={(value) => setScheduledHour(Number(value))}
+                        options={Array.from({ length: 24 }, (_, hour) => ({
+                          value: String(hour),
+                          label: `${String(hour).padStart(2, "0")}:00`,
+                          hint: hour === 0 ? "Midnight" : hour === 12 ? "Noon" : undefined,
+                        }))}
+                      />
+                    </div>
                   </div>
-                  {scheduledDate && (
-                    <button
-                      type="button"
-                      onClick={() => { setScheduledDate(""); setScheduledHour(9) }}
-                      className="h-10 px-3 rounded-2xl border border-[#e6e8ec] bg-white text-xs font-bold text-[#64748b] hover:text-[#bf2d99] hover:border-[#bf2d99]/40 transition shrink-0"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
+                )}
+                {hasSchedule && (
+                  <button
+                    type="button"
+                    onClick={() => { setScheduledDateTime(""); setScheduledDate(""); setScheduledHour(9); setSchedulePreset("none") }}
+                    className="h-8 self-start rounded-xl border border-[#e6e8ec] bg-white px-3 text-[10px] font-bold text-[#64748b] transition hover:border-[#bf2d99]/40 hover:text-[#bf2d99]"
+                  >Clear schedule</button>
+                )}
                 <p className="text-[11px] text-[#98a2b3]">
-                  {!scheduledDate
+                  {!hasSchedule
                     ? "Leave empty to save as draft. Pick a date + hour to schedule for auto-dispatch."
                     : deliveryMode === "absolute"
-                      ? <>Fires at <strong className="text-[#2f2b54]">{new Date(scheduledAt).toLocaleString()}</strong> (your local time, ~15 min margin from the scheduler).</>
+                      ? <>Fires at <strong className="text-[#2f2b54]">{new Date(scheduledAt).toLocaleString()}</strong> (your local time).</>
                       : <>Each user receives this email at <strong className="text-[#2f2b54]">{String(scheduledHour).padStart(2, "0")}:00 local time</strong> on <strong className="text-[#2f2b54]">{scheduledDate}</strong> in their own timezone. Users without a saved timezone fall back to the server's scheduler TZ.</>}
                 </p>
               </div>
@@ -2340,7 +2416,7 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
               <button onClick={onClose} disabled={saving} className="px-4 h-10 rounded-full text-sm font-semibold text-[#64748b] hover:bg-[#f0f2f6] transition disabled:opacity-50">Cancel</button>
               <div className="flex-1" />
               <button onClick={() => save()} disabled={saving || manualEmailsInvalid} className="px-4 h-10 rounded-full text-sm font-bold text-[#5e51a8] hover:bg-[#f7f3ff] transition disabled:opacity-50">
-                {scheduledAt ? "Save schedule" : "Save draft"}
+                {hasSchedule ? "Save schedule" : "Save draft"}
               </button>
               <button onClick={() => save({ sendNow: true })} disabled={saving || manualEmailsInvalid || needsManualPreview} className="inline-flex items-center gap-2 px-5 h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition disabled:opacity-50">
                 {saving ? <><RefreshCw size={14} className="animate-spin" /> Working…</> : <><Send size={14} /> Send now</>}
@@ -2439,7 +2515,7 @@ function TriggerModal({ trigger, templates, mailboxes, onClose, onSaved, onError
               <p className="mt-1 text-[11px] text-[#98a2b3]">Replies to no-reply are not collected. Other addresses use their own company inbox.</p>
             </Field>
             <Field label="Body">
-              <SimpleEmailEditor value={html} onChange={setHtml} />
+              <SimpleEmailEditor value={html} subject={subject} onChange={setHtml} />
             </Field>
 
             {trigger?.isSystem && (
@@ -2984,7 +3060,7 @@ function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers"
   const [scheduledTitle, setScheduledTitle] = useState("")
   const [scheduledBody, setScheduledBody] = useState("")
   const [scheduledLocalTime, setScheduledLocalTime] = useState(() => dateTimeLocalInput(new Date(Date.now() + 60 * 60 * 1000)))
-  const [scheduledTiming, setScheduledTiming] = useState<"now" | "30m" | "40m" | "1h" | "custom">("1h")
+  const [scheduledTiming, setScheduledTiming] = useState<"now" | "15m" | "30m" | "40m" | "1h" | "custom">("1h")
   const [scheduledAudience, setScheduledAudience] = useState<AdminScheduledPushAudience>({ plans: [], signupWindow: "all", verifiedOnly: false, emails: [] })
   const [audiencePreview, setAudiencePreview] = useState<AdminScheduledPushAudiencePreview | null>(null)
   const [audiencePreviewLoading, setAudiencePreviewLoading] = useState(false)
@@ -2995,6 +3071,7 @@ function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers"
   function scheduledDateForTiming() {
     const now = Date.now()
     if (scheduledTiming === "now") return new Date(now)
+    if (scheduledTiming === "15m") return new Date(now + 15 * 60_000)
     if (scheduledTiming === "30m") return new Date(now + 30 * 60_000)
     if (scheduledTiming === "40m") return new Date(now + 40 * 60_000)
     if (scheduledTiming === "1h") return new Date(now + 60 * 60_000)
@@ -3143,7 +3220,7 @@ function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers"
           <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">When should it send?</div>
           <div className="mt-2 flex flex-wrap gap-2">
             {([
-              ["now", "Now"], ["30m", "In 30 minutes"], ["40m", "In 40 minutes"], ["1h", "In 1 hour"], ["custom", "Custom date & time"],
+              ["now", "Now"], ["15m", "In 15 minutes"], ["30m", "In 30 minutes"], ["40m", "In 40 minutes"], ["1h", "In 1 hour"], ["custom", "Custom date & time"],
             ] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={scheduledTiming === value} onClick={() => setScheduledTiming(value)} className={`h-8 rounded-full border px-3 text-[10px] font-bold transition ${scheduledTiming === value ? "border-[#5e51a8] bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40 hover:text-[#5e51a8]"}`}>{label}</button>)}
           </div>
           {scheduledTiming === "custom" ? <label className="mt-3 block text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Custom date and time
@@ -3504,6 +3581,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   const [skip, setSkip] = useState(0)
   const [busy, setBusy] = useState(false)
   const [composeOpen, setComposeOpen] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [to, setTo] = useState("")
   const [subject, setSubject] = useState("")
   const [body, setBody] = useState("")
@@ -3770,7 +3848,10 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
                 <span className="text-[10px] text-[#98a2b3]">Up to 5 files · 10 MB total</span>
                 {attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" onClick={() => setAttachments(current => current.filter((_, i) => i !== index))} className="max-w-full truncate px-2.5 py-1 rounded-full bg-[#f7f3ff] text-[10px] font-semibold text-[#5e51a8]">{attachment.filename} ×</button>)}
               </div>
-              <div className="flex justify-end"><button disabled={sending} type="submit" className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-xs font-bold disabled:opacity-50">{sending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />} Send</button></div>
+              <div className="flex items-center justify-between gap-3">
+                <button type="button" onClick={() => setPreviewOpen(true)} disabled={!body.trim()} className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-bold text-[#5e51a8] hover:bg-[#f7f3ff] disabled:opacity-40 disabled:cursor-not-allowed"><Eye size={13} /> Preview</button>
+                <button disabled={sending} type="submit" className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-xs font-bold disabled:opacity-50">{sending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />} Send</button>
+              </div>
             </form>
           ) : (
             <div className="grid min-w-0 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.2fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
@@ -3823,6 +3904,13 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
           )}
         </div>
       </div>
+      <EmailHtmlPreview
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        html={plainTextToEmailHtml(body)}
+        subject={subject}
+        title="Company email preview"
+      />
     </section>
   )
 }
@@ -4063,7 +4151,7 @@ function TemplateModal({ template, onClose, onSaved, onError }: {
               <input value={subject} onChange={(e) => setSubject(e.target.value)} className={inputCls(false)} placeholder="Default subject line" />
             </Field>
             <Field label="Body">
-              <SimpleEmailEditor value={html} onChange={setHtml} />
+              <SimpleEmailEditor value={html} subject={subject} onChange={setHtml} />
             </Field>
             <p className="text-[11px] text-[#98a2b3]">
               Placeholders supported per recipient: <code>{"{{firstName}}"}</code>, <code>{"{{plan}}"}</code>, <code>{"{{platformName}}"}</code>. Empty ones are stripped (no "Hi ,").
@@ -4430,11 +4518,8 @@ function EmailPreview({ subject, html, title }: { subject: string; html: string;
       {view === "rendered" ? (
         // overflow-x-auto pra wide HTML (CTAs com padding fixo, tabelas) não
         // ficarem clipped — scroll horizontal natural se passar do width.
-        <div className="px-4 py-4 text-[#2f2b54] overflow-x-auto">
-          <div
-            className="prose prose-sm max-w-none [&_h2]:mt-0 [&_p]:my-2 [&_ul]:my-2 [&_ol]:my-2"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
+        <div className="px-4 py-4 overflow-x-auto">
+          <iframe title={title || "Rendered email"} sandbox="" srcDoc={html} className="block min-h-[360px] w-full border-0 bg-white" />
         </div>
       ) : (
         <pre className="px-4 py-3 text-[11px] text-[#64748b] whitespace-pre-wrap break-words font-mono">{html}</pre>

@@ -109,7 +109,7 @@ function updatePendingGlobalRequests(delta: number) {
 
 /** Wrapper padrão de API; acompanha requests da rota atual e aborta chamadas travadas. */
 export async function apiFetch(input: RequestInfo | URL, init: RequestInit & { globalLoading?: boolean; timeoutMs?: number } = {}) {
-  const { globalLoading = true, timeoutMs = 60_000, ...requestInit } = init
+  const { globalLoading = true, timeoutMs = 30_000, ...requestInit } = init
   const finishGlobalRequest = globalLoading ? beginGlobalRequest() : () => {}
   const controller = new AbortController()
   const requestInput = typeof Request !== "undefined" && input instanceof Request ? input : null
@@ -125,12 +125,22 @@ export async function apiFetch(input: RequestInfo | URL, init: RequestInit & { g
   const slowTimer = globalLoading ? setTimeout(() => {
     console.warn(`[apiFetch] ${method} ${requestPath} is still pending after 15 seconds`)
   }, 15_000) : null
-  const timeoutTimer = Number.isFinite(timeoutMs) && timeoutMs > 0
-    ? setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
-    : null
+  let timeoutTimer: ReturnType<typeof setTimeout> | null = null
 
   try {
-    return await fetch(input, { credentials: "include", ...requestInit, signal: controller.signal })
+    const request = fetch(input, { credentials: "include", ...requestInit, signal: controller.signal })
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return await request
+
+    // Race the abort against fetch too: the global loading counter and the
+    // caller must settle even if a browser/network stack fails to honor abort.
+    const timeout = new Promise<never>((_, reject) => {
+      timeoutTimer = setTimeout(() => {
+        timedOut = true
+        controller.abort()
+        reject(new Error("request_timeout"))
+      }, timeoutMs)
+    })
+    return await Promise.race([request, timeout])
   } catch (error) {
     if (timedOut) {
       console.warn(`[apiFetch] ${method} ${requestPath} timed out after ${Math.ceil(timeoutMs / 1000)} seconds`)
@@ -661,6 +671,7 @@ export async function aiGenerateTemplate(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prompt, type, ...opts }),
+    globalLoading: false,
     timeoutMs: 180_000,
   })
 
@@ -3212,7 +3223,9 @@ export async function updateMarketingCampaign(id: string, patch: Partial<{
 }
 
 export async function sendMarketingCampaign(id: string): Promise<void> {
-  const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns/${id}/send`, { method: "POST" })
+  // The modal/page already locks its send action and shows progress. A batch
+  // dispatch can take much longer than a normal page load, so keep it local.
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns/${id}/send`, { method: "POST", globalLoading: false, timeoutMs: 180_000 })
   if (!res.ok) {
     const d = await res.json().catch(() => ({}))
     throw new Error(d?.error || "Failed to send")
@@ -3376,6 +3389,7 @@ export async function aiGenerateMarketingTemplate(payload: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    globalLoading: false,
     timeoutMs: 180_000,
   })
   const d = await res.json().catch(() => ({}))

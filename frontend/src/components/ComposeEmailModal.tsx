@@ -302,7 +302,7 @@ export default function ComposeEmailModal({
               <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
                 Body
               </label>
-              <SimpleEmailEditor value={body} onChange={value => { setDraftSaved(false); setBody(value) }} />
+              <SimpleEmailEditor value={body} subject={subject} onChange={value => { setDraftSaved(false); setBody(value) }} />
             </div>
 
             {/* Attachments */}

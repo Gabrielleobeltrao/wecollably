@@ -7,13 +7,15 @@ import { useEffect, useRef, useState } from "react"
 import {
   Heading2, Heading3, Bold, Italic, Underline as UnderlineIcon, Strikethrough,
   List, ListOrdered, AlignLeft, AlignCenter, AlignRight, Link as LinkIcon,
-  Undo2, Redo2, Sparkles, ChevronDown, Search as SearchIcon, Code,
+  Undo2, Redo2, Sparkles, ChevronDown, Search as SearchIcon, Code, Eye,
 } from "lucide-react"
 import Portal from "./Portal"
+import EmailHtmlPreview from "./EmailHtmlPreview"
 
 type Props = {
   value: string
   onChange: (value: string) => void
+  subject?: string
 }
 
 // Estilo inline aplicado em todo <a> criado pelo editor. Clientes de email
@@ -21,11 +23,12 @@ type Props = {
 // Mantém cores da marca consistentes em todas as inboxes.
 const LINK_INLINE_STYLE = "color:#5e51a8;font-weight:600;text-decoration:underline"
 
-export default function SimpleEmailEditor({ value, onChange }: Props) {
+export default function SimpleEmailEditor({ value, onChange, subject }: Props) {
   // Modo de edição: "visual" = Tiptap WYSIWYG; "html" = textarea raw HTML.
   // HTML mode é pra colar de MJML/Stripo/Beefree, escrever tabelas, media queries
   // pra dark-mode, etc. — coisas que o Tiptap não tem toolbar.
   const [mode, setMode] = useState<"visual" | "html">("visual")
+  const [previewOpen, setPreviewOpen] = useState(false)
   const editor = useEditor({
     extensions: [
       StarterKit,
@@ -123,6 +126,16 @@ export default function SimpleEmailEditor({ value, onChange }: Props) {
         )}
 
         <div className="ml-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPreviewOpen(true)}
+            disabled={!value.trim()}
+            title={value.trim() ? "Preview this email" : "Add email content to preview"}
+            className="inline-flex h-7 items-center gap-1 rounded-full border border-[#e6e8ec] bg-white px-2.5 text-[10px] font-bold text-[#5e51a8] transition hover:border-[#5e51a8]/40 hover:bg-[#f7f3ff] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Eye size={12} /> Preview
+          </button>
+
           {/* Toggle Visual / HTML. Mode switch é o último botão pra ser previsível. */}
           <button
             type="button"
@@ -162,6 +175,12 @@ export default function SimpleEmailEditor({ value, onChange }: Props) {
           className="block w-full min-h-[240px] px-4 py-3 bg-white text-[12px] font-mono text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none resize-y"
         />
       )}
+      <EmailHtmlPreview
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        html={value}
+        subject={subject}
+      />
     </div>
   )
 }
