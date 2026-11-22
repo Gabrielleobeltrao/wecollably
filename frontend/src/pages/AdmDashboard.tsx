@@ -4,9 +4,12 @@ import {
   Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck,
   Mail, AlertCircle, Repeat, Tag as TagIcon, Inbox as InboxIcon, UserPlus, Calendar,
   DollarSign, TrendingDown, Clock, Sparkles, MailCheck, AlertTriangle, Eye, Wallet,
-  LogIn, Activity, Timer, Gift, RefreshCw,
+  LogIn, Activity, Timer, Gift, RefreshCw, Smartphone, Bell,
 } from "lucide-react"
-import { fetchAdminOverview, getMarketingStats, isAdmin, toPublicUrl, type AdminOverview, type MarketingStatsResponse } from "../lib/api"
+import {
+  fetchAdminOverview, getAdminPushOverview, getAdminSystemPopups, getMarketingStats, isAdmin, toPublicUrl,
+  type AdminNotificationWindow, type AdminOverview, type AdminPushOverview, type AdminSystemPopupsOverview, type MarketingStatsResponse,
+} from "../lib/api"
 
 function fmtDate(iso?: string): string {
   if (!iso) return "—"
@@ -53,6 +56,12 @@ export default function AdmDashboard() {
   const [marketingStats, setMarketingStats] = useState<MarketingStatsResponse | null>(null)
   const [marketingStatsLoading, setMarketingStatsLoading] = useState(true)
   const [marketingStatsError, setMarketingStatsError] = useState<string | null>(null)
+  const [systemPopups, setSystemPopups] = useState<AdminSystemPopupsOverview | null>(null)
+  const [appPush, setAppPush] = useState<AdminPushOverview | null>(null)
+  const [notificationWindow, setNotificationWindow] = useState<AdminNotificationWindow>("24h")
+  const [usageWindow, setUsageWindow] = useState<AdminNotificationWindow>("24h")
+  const [notificationMetricsLoading, setNotificationMetricsLoading] = useState(true)
+  const [notificationMetricsError, setNotificationMetricsError] = useState(false)
 
   const rangeDays = range === "custom" ? null : RANGE_DAYS[range]
 
@@ -111,6 +120,25 @@ export default function AdmDashboard() {
       .finally(() => { if (alive) setMarketingStatsLoading(false) })
     return () => { alive = false }
   }, [])
+
+  // Notification activity has its own rolling window, independent of the
+  // main Admin Overview date range.
+  useEffect(() => {
+    let alive = true
+    setNotificationMetricsLoading(true)
+    ;(async () => {
+      const [popupResult, pushResult] = await Promise.allSettled([
+        getAdminSystemPopups(notificationWindow),
+        getAdminPushOverview(notificationWindow),
+      ])
+      if (!alive) return
+      setSystemPopups(popupResult.status === "fulfilled" ? popupResult.value : null)
+      setAppPush(pushResult.status === "fulfilled" ? pushResult.value : null)
+      setNotificationMetricsError(popupResult.status === "rejected" || pushResult.status === "rejected")
+      setNotificationMetricsLoading(false)
+    })()
+    return () => { alive = false }
+  }, [notificationWindow])
 
   // Só mostra "Loading…" full-page na PRIMEIRA carga. Refetches subsequentes
   // mantêm o conteúdo visível com opacidade reduzida + spinner no header.
@@ -276,6 +304,17 @@ export default function AdmDashboard() {
         marketingStats={marketingStats}
         marketingStatsLoading={marketingStatsLoading}
         marketingStatsError={marketingStatsError}
+        window={usageWindow}
+        onWindowChange={setUsageWindow}
+      />
+
+      <NotificationOverviewSection
+        popups={systemPopups}
+        appPush={appPush}
+        loading={notificationMetricsLoading}
+        hasError={notificationMetricsError}
+        window={notificationWindow}
+        onWindowChange={setNotificationWindow}
       />
 
       {/* ===== Three grouped panels: Users · Brands · Messaging ===== */}
@@ -584,11 +623,13 @@ function fmtMoney(value: number, currency = "USD") {
   }
 }
 
-function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, marketingStatsError }: {
+function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, marketingStatsError, window, onWindowChange }: {
   data: AdminOverview
   marketingStats: MarketingStatsResponse | null
   marketingStatsLoading: boolean
   marketingStatsError: string | null
+  window: AdminNotificationWindow
+  onWindowChange: (window: AdminNotificationWindow) => void
 }) {
   const number = (value: number) => value.toLocaleString()
   const money = (value: number) => {
@@ -601,7 +642,6 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
     }).format(value)
   }
 
-  const last24h = data.ai.last24h
   const last7d = data.ai.last7d || {
     calls: 0,
     promptTokens: 0,
@@ -610,6 +650,47 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
     credits: 0,
     estCostUSD: 0,
   }
+  const last30d = data.ai.last30d || {
+    calls: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    credits: 0,
+    estCostUSD: 0,
+  }
+  const usageByWindow = {
+    "24h": {
+      title: "Last 24 hours",
+      emailCount: data.messages.outboundLast24h || 0,
+      receivedCount: data.messages.inboundLast24h || 0,
+      ai: data.ai.last24h,
+    },
+    "7d": {
+      title: "Last 7 days",
+      emailCount: data.messages.outboundLast7d || 0,
+      receivedCount: data.messages.inboundLast7d || 0,
+      ai: last7d,
+    },
+    "30d": {
+      title: "Last 30 days",
+      emailCount: data.messages.outboundLast30d || 0,
+      receivedCount: data.messages.inboundLast30d || 0,
+      ai: last30d,
+    },
+    all: {
+      title: "All time",
+      emailCount: data.messages.outboundAllTime ?? data.messages.totalOutbound,
+      receivedCount: data.messages.inboundAllTime ?? data.messages.totalInbound,
+      ai: data.ai.lifetime,
+    },
+  } satisfies Record<AdminNotificationWindow, {
+    title: string
+    emailCount: number
+    receivedCount: number
+    ai: { calls: number; totalTokens: number; credits: number; estCostUSD?: number }
+  }>
+  const selectedUsage = usageByWindow[window]
+  const usageDescription = window === "all" ? "All recorded activity" : `Rolling ${selectedUsage.title.toLowerCase()} window`
 
   return (
     <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
@@ -618,31 +699,35 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
           <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
             <Activity size={14} /> Usage at a glance
           </h2>
-          <p className="text-[11px] text-[#98a2b3] mt-1">Rolling 24-hour and 7-day windows · queued and failed emails excluded</p>
+          <p className="text-[11px] text-[#98a2b3] mt-1">{usageDescription} · queued and failed outgoing emails excluded</p>
         </div>
-        <span className="text-[10px] text-[#98a2b3]">AI cost is an estimate at current gpt-4o-mini rates</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex h-8 rounded-full border border-[#e6e8ec] bg-[#f8f9fb] p-0.5" aria-label="Usage date range">
+            {(["24h", "7d", "30d", "all"] as AdminNotificationWindow[]).map(option => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={window === option}
+                onClick={() => onWindowChange(option)}
+                className={`rounded-full px-2.5 text-[10px] font-bold transition sm:px-3 ${window === option ? "bg-white text-[#4b3d91] shadow-sm" : "text-[#64748b] hover:text-[#2f2b54]"}`}
+              >
+                {option === "all" ? "All time" : option}
+              </button>
+            ))}
+          </div>
+          <span className="text-[10px] text-[#98a2b3]">AI cost is an estimate at current gpt-4o-mini rates</span>
+        </div>
       </div>
 
-      <div className="grid gap-3 grid-cols-1 lg:grid-cols-2">
-        <UsageWindow
-          title="Last 24 hours"
-          emailCount={data.messages.outboundLast24h || 0}
-          receivedCount={data.messages.inboundLast24h || 0}
-          ai={last24h}
-          number={number}
-          money={money}
-          accent="violet"
-        />
-        <UsageWindow
-          title="Last 7 days"
-          emailCount={data.messages.outboundLast7d || 0}
-          receivedCount={data.messages.inboundLast7d || 0}
-          ai={last7d}
-          number={number}
-          money={money}
-          accent="amber"
-        />
-      </div>
+      <UsageWindow
+        title={selectedUsage.title}
+        emailCount={selectedUsage.emailCount}
+        receivedCount={selectedUsage.receivedCount}
+        ai={selectedUsage.ai}
+        number={number}
+        money={money}
+        accent="violet"
+      />
 
       <MonthlyEmailUsage
         usage={data.resend}
@@ -652,6 +737,111 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
         marketingStatsError={marketingStatsError}
       />
     </section>
+  )
+}
+
+function NotificationOverviewSection({ popups, appPush, loading, hasError, window, onWindowChange }: {
+  popups: AdminSystemPopupsOverview | null
+  appPush: AdminPushOverview | null
+  loading: boolean
+  hasError: boolean
+  window: AdminNotificationWindow
+  onWindowChange: (window: AdminNotificationWindow) => void
+}) {
+  const popupList = popups?.popups || []
+  const popupImpressions = popupList.reduce((sum, popup) => sum + popup.metrics.impressions, 0)
+  const popupClicks = popupList.reduce((sum, popup) => sum + popup.metrics.ctaClicks, 0)
+  const popupDismissals = popupList.reduce((sum, popup) => sum + popup.metrics.dismissals, 0)
+  const popupClickRate = popupImpressions > 0 ? Math.round((popupClicks / popupImpressions) * 100) : 0
+  const automatedPush = popups?.pushAlerts || []
+  const automatedPushEvents = automatedPush.reduce((sum, alert) => sum + alert.metrics.attempts, 0)
+  const enabledAutomatedAlerts = automatedPush.filter(alert => alert.enabled).length
+  const enabledPopups = popupList.filter(popup => popup.enabled).length
+  const popupNumber = (value: number) => loading ? "…" : popups ? value.toLocaleString() : "—"
+  const pushNumber = (value: number | undefined) => loading ? "…" : appPush && value != null ? value.toLocaleString() : "—"
+  const popupStatus = loading ? "…" : popups ? `${enabledPopups} of ${popupList.length} active` : "Unavailable"
+  const pushStatus = loading ? "…" : !appPush ? "Unavailable" : appPush.configured ? "Push configured" : "Push not configured"
+  const windowLabel = window === "all" ? "all time" : window === "24h" ? "last 24 hours" : window === "7d" ? "last 7 days" : "last 30 days"
+
+  return (
+    <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-bold text-[#2f2b54]">
+            <Bell size={14} /> Notifications & app adoption
+          </h2>
+          <p className="mt-1 text-[11px] text-[#98a2b3]">Activity over {windowLabel} · current push subscriptions</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex h-8 rounded-full border border-[#e6e8ec] bg-[#f8f9fb] p-0.5" aria-label="Notification activity range">
+            {(["24h", "7d", "30d", "all"] as AdminNotificationWindow[]).map(option => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={window === option}
+                onClick={() => onWindowChange(option)}
+                className={`rounded-full px-3 text-[10px] font-bold transition ${window === option ? "bg-white text-[#4b3d91] shadow-sm" : "text-[#64748b] hover:text-[#2f2b54]"}`}
+              >
+                {option === "all" ? "All time" : option}
+              </button>
+            ))}
+          </div>
+          <Link to="/adm/notifications" className="flex items-center gap-1 text-[11px] font-semibold text-[#6f6aa1] hover:underline">
+            Manage notifications <ArrowRight size={11} />
+          </Link>
+        </div>
+      </div>
+
+      {hasError && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-[10px] text-amber-800">Some notification metrics could not be loaded. Open Notifications to review the controls.</p>}
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <div className="rounded-xl border border-violet-100 bg-gradient-to-br from-violet-50/80 to-white p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#5e51a8]">In-app pop-ups</h3>
+            <span className="rounded-full bg-white/80 px-2 py-1 text-[9px] font-semibold text-[#6f6aa1]">
+              {popupStatus}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-3 xl:grid-cols-4">
+            <NotificationMetric label="Impressions" value={popupNumber(popupImpressions)} icon={<Eye size={12} />} />
+            <NotificationMetric label="CTA clicks" value={popupNumber(popupClicks)} hint={popups ? `${popupClickRate}% click rate` : undefined} icon={<ArrowRight size={12} />} />
+            <NotificationMetric label="Dismissals" value={popupNumber(popupDismissals)} icon={<AlertCircle size={12} />} />
+            <NotificationMetric label="Pop-up rules" value={popupNumber(popupList.length)} hint={popups ? `${enabledPopups} enabled` : undefined} icon={<Bell size={12} />} />
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-amber-100 bg-gradient-to-br from-amber-50/80 to-white p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-amber-700">App & push</h3>
+            <span className={`rounded-full px-2 py-1 text-[9px] font-semibold ${appPush?.configured ? "bg-emerald-50 text-emerald-700" : "bg-amber-100 text-amber-800"}`}>
+              {pushStatus}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-3 xl:grid-cols-4">
+            <NotificationMetric label={window === "all" ? "Installed users" : "New installs"} value={pushNumber(appPush?.newlyInstalledUsers)} hint={appPush ? `${pushNumber(appPush.installedUsers)} accounts total · install/app launch signal` : undefined} icon={<Smartphone size={12} />} />
+            <NotificationMetric label="Push-enabled" value={pushNumber(appPush?.pushEnabledUsers)} hint={appPush ? `${pushNumber(appPush.registeredDevices)} active devices` : undefined} icon={<Bell size={12} />} />
+            <NotificationMetric label="Push broadcasts" value={pushNumber(appPush?.metrics?.broadcasts)} hint={appPush ? `${pushNumber(appPush.metrics?.accepted)} accepted · ${pushNumber(appPush.metrics?.failed)} failed` : undefined} icon={<Send size={12} />} />
+            <NotificationMetric label="Automatic alerts" value={popups ? popupNumber(automatedPushEvents) : loading ? "…" : "—"} hint={popups ? `${enabledAutomatedAlerts} of ${automatedPush.length} rules enabled` : undefined} icon={<Activity size={12} />} />
+          </div>
+          <p className="mt-3 border-t border-amber-100 pt-2 text-[9px] leading-relaxed text-[#98a2b3]">“Accepted” means the push provider accepted the request; it does not confirm that the person opened it. Install counts rely on a browser-reported install or app launch.</p>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function NotificationMetric({ label, value, hint, icon }: {
+  label: string
+  value: string
+  hint?: string
+  icon: ReactNode
+}) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-1.5 truncate text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">{icon}{label}</div>
+      <div className="mt-0.5 text-lg font-bold tabular-nums leading-tight text-[#2f2b54]">{value}</div>
+      {hint && <div className="truncate text-[9px] text-[#98a2b3]" title={hint}>{hint}</div>}
+    </div>
   )
 }
 

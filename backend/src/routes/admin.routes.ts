@@ -1,13 +1,27 @@
 import { Router } from "express"
+import rateLimit from "express-rate-limit"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
 import { getOverview, listAllUsers, getUserDetail, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, listAiUsageLogs, getAiUsageLogDetail, adminGetCampaignSchedule, adminCampaignAction, adminUpdateCampaignSettings, adminClearBrandEmailBounce, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
+import { adminUpdateUserPushPreferences, getAdminPushOverview, sendAdminPush } from "../controllers/webPush.controller.js"
+import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/systemPopup.controller.js"
+import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
 
 const router = Router()
+const pushSendLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: "draft-8", legacyHeaders: false })
 
+router.get("/admin/push", requireAuth, requireAdm, getAdminPushOverview)
+router.post("/admin/push/send", requireAuth, requireAdm, pushSendLimiter, sendAdminPush)
+router.get("/admin/notifications/popups", requireAuth, requireAdm, getAdminSystemPopups)
+router.patch("/admin/notifications/popups/:popupKey", requireAuth, requireAdm, setAdminSystemPopup)
+router.get("/admin/notifications/scheduled", requireAuth, requireAdm, listScheduledPushAlerts)
+router.post("/admin/notifications/scheduled/preview", requireAuth, requireAdm, previewScheduledPushAudience)
+router.post("/admin/notifications/scheduled", requireAuth, requireAdm, createScheduledPushAlert)
+router.post("/admin/notifications/scheduled/:id/cancel", requireAuth, requireAdm, cancelScheduledPushAlert)
 router.get("/admin/overview",   requireAuth, requireAdm, getOverview)
 router.get("/admin/users",      requireAuth, requireAdm, listAllUsers)
 router.get("/admin/users/:id",  requireAuth, requireAdm, getUserDetail)
 router.patch("/admin/users/:id", requireAuth, requireAdm, updateUserByAdmin)
+router.patch("/admin/users/:id/notification-preferences", requireAuth, requireAdm, adminUpdateUserPushPreferences)
 router.patch("/admin/affiliate/referrals/:referredUserId", requireAuth, requireAdm, adminUpdateAffiliateReferral)
 router.patch("/admin/users/:id/affiliate", requireAuth, requireAdm, adminUpdateAffiliateAccess)
 router.post("/admin/users/:id/affiliate/codes", requireAuth, requireAdm, adminCreateAffiliateSupportCode)

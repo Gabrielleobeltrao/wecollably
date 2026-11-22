@@ -5,7 +5,8 @@ import {
   Play, Pause, RefreshCw, Users, AlertCircle, Calendar, ChevronDown,
   MousePointerClick, ExternalLink, BarChart3, Globe, RotateCcw,
   Inbox as InboxIcon, Archive, ArrowUpRight, ArrowLeft, Settings2,
-  Filter as FilterIcon, Search,
+  Filter as FilterIcon, Search, Bell,
+  ChevronRight, Smartphone,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import AccountMultiSelect from "../components/admin/AccountMultiSelect"
@@ -26,6 +27,9 @@ import {
   restoreAdminEmailMailbox, deleteAdminEmailMailbox,
   listAdminEmailMessages, sendAdminEmailMessage,
   downloadAdminEmailAttachment,
+  getAdminPushOverview, sendAdminPushNotification,
+  listScheduledPushAlerts, createScheduledPushAlert, cancelScheduledPushAlert, previewScheduledPushAudience,
+  getAdminSystemPopups, setAdminSystemPopupEnabled,
   type MarketingCampaign, type EmailTrigger, type MarketingRecipientFilter, type EmailTriggerCondition,
   type MarketingTemplate, type MarketingCampaignDetail, type EmailTriggerDetail, type MarketingSendRow,
   type MarketingSendLogRow, type MarketingSendsLogFilter,
@@ -33,6 +37,7 @@ import {
   type MarketingStatsResponse,
   type PlanName,
   type AdminEmailMailbox, type AdminEmailMessage, type AdminEmailMessageFilters,
+  type AdminPushOverview, type AdminScheduledPushAlert, type AdminScheduledPushAudience, type AdminScheduledPushAudiencePreview, type AdminSystemPopupsOverview,
 } from "../lib/api"
 import { Eye, FileCode, Sparkles } from "lucide-react"
 
@@ -2934,6 +2939,543 @@ function UseTemplatePicker({ templates, onPick }: {
       )}
     </div>
   )
+}
+
+export function AdminNotificationsTab({ onError, onSuccess }: { onError: (message: string) => void; onSuccess: (message: string) => void }) {
+  const [section, setSection] = useState<"push" | "triggers" | "scheduled" | "popups">("triggers")
+  return <section className="flex flex-col gap-4 pb-6">
+    <nav aria-label="Notification types" className="flex w-full max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-[#e6e8ec] bg-white p-1 shadow-sm sm:w-fit">
+      <button type="button" role="tab" aria-selected={section === "push"} onClick={() => setSection("push")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "push" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Smartphone size={14} /> App push</button>
+      <button type="button" role="tab" aria-selected={section === "triggers"} onClick={() => setSection("triggers")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "triggers" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><AlertCircle size={14} /> Automatic triggers</button>
+      <button type="button" role="tab" aria-selected={section === "scheduled"} onClick={() => setSection("scheduled")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "scheduled" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Clock size={14} /> Scheduled alerts</button>
+      <button type="button" role="tab" aria-selected={section === "popups"} onClick={() => setSection("popups")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "popups" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Bell size={14} /> In-app pop-ups</button>
+    </nav>
+    {section === "push" ? <AdminPushTab onError={onError} onSuccess={onSuccess} />
+      : section === "triggers" ? <AdminPushAutomationTab view="triggers" onError={onError} onSuccess={onSuccess} />
+        : section === "scheduled" ? <AdminPushAutomationTab view="scheduled" onError={onError} onSuccess={onSuccess} />
+          : <AdminPopupTab onError={onError} onSuccess={onSuccess} />}
+  </section>
+}
+
+function dateTimeLocalInput(date: Date) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+  return local.toISOString().slice(0, 16)
+}
+
+function scheduledPushAudienceLabel(audience?: AdminScheduledPushAudience) {
+  if (!audience) return "All opted-in app users"
+  const parts: string[] = []
+  if (audience.plans?.length) parts.push(audience.plans.map(plan => plan.toUpperCase()).join(", "))
+  if (audience.signupWindow && audience.signupWindow !== "all") parts.push(`Joined in last ${audience.signupWindow.slice(0, -1)} days`)
+  if (audience.verifiedOnly) parts.push("Verified email")
+  if (audience.emails?.length) parts.push(`${audience.emails.length} selected account${audience.emails.length === 1 ? "" : "s"}`)
+  return parts.length ? parts.join(" · ") : "All opted-in app users"
+}
+
+function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers" | "scheduled"; onError: (message: string) => void; onSuccess: (message: string) => void }) {
+  const [overview, setOverview] = useState<AdminSystemPopupsOverview | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [changingKey, setChangingKey] = useState<string | null>(null)
+  const [scheduledAlerts, setScheduledAlerts] = useState<AdminScheduledPushAlert[]>([])
+  const [scheduledLoading, setScheduledLoading] = useState(true)
+  const [scheduledFormOpen, setScheduledFormOpen] = useState(false)
+  const [scheduledSaving, setScheduledSaving] = useState(false)
+  const [scheduledTitle, setScheduledTitle] = useState("")
+  const [scheduledBody, setScheduledBody] = useState("")
+  const [scheduledLocalTime, setScheduledLocalTime] = useState(() => dateTimeLocalInput(new Date(Date.now() + 60 * 60 * 1000)))
+  const [scheduledTiming, setScheduledTiming] = useState<"now" | "30m" | "40m" | "1h" | "custom">("1h")
+  const [scheduledAudience, setScheduledAudience] = useState<AdminScheduledPushAudience>({ plans: [], signupWindow: "all", verifiedOnly: false, emails: [] })
+  const [audiencePreview, setAudiencePreview] = useState<AdminScheduledPushAudiencePreview | null>(null)
+  const [audiencePreviewLoading, setAudiencePreviewLoading] = useState(false)
+  const [adminTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
+  const invalidScheduledEmails = scheduledAudience.emails.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+  const tooManyScheduledEmails = scheduledAudience.emails.length > 100
+
+  function scheduledDateForTiming() {
+    const now = Date.now()
+    if (scheduledTiming === "now") return new Date(now)
+    if (scheduledTiming === "30m") return new Date(now + 30 * 60_000)
+    if (scheduledTiming === "40m") return new Date(now + 40 * 60_000)
+    if (scheduledTiming === "1h") return new Date(now + 60 * 60_000)
+    return new Date(scheduledLocalTime)
+  }
+
+  function toggleScheduledPlan(plan: PlanName) {
+    setScheduledAudience(current => ({
+      ...current,
+      plans: current.plans.includes(plan) ? current.plans.filter(item => item !== plan) : [...current.plans, plan],
+    }))
+  }
+
+  async function refreshAlerts() {
+    setLoading(true)
+    try { setOverview(await getAdminSystemPopups()) }
+    catch (error: any) { onError(error?.message || "Could not load automatic alerts") }
+    finally { setLoading(false) }
+  }
+
+  async function refreshScheduledAlerts() {
+    setScheduledLoading(true)
+    try { setScheduledAlerts(await listScheduledPushAlerts()) }
+    catch (error: any) { onError(error?.message || "Could not load scheduled app alerts") }
+    finally { setScheduledLoading(false) }
+  }
+
+  async function refreshAllAlerts() {
+    await Promise.all([refreshAlerts(), refreshScheduledAlerts()])
+  }
+
+  useEffect(() => { void refreshAllAlerts() }, [])
+
+  useEffect(() => {
+    if (view !== "scheduled") setScheduledFormOpen(false)
+  }, [view])
+
+  useEffect(() => {
+    if (!scheduledFormOpen) return
+    if (invalidScheduledEmails || tooManyScheduledEmails) {
+      setAudiencePreview(null)
+      setAudiencePreviewLoading(false)
+      return
+    }
+    let active = true
+    const timer = window.setTimeout(async () => {
+      setAudiencePreviewLoading(true)
+      try {
+        const preview = await previewScheduledPushAudience(scheduledAudience)
+        if (active) setAudiencePreview(preview)
+      } catch {
+        if (active) setAudiencePreview(null)
+      } finally {
+        if (active) setAudiencePreviewLoading(false)
+      }
+    }, 300)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [scheduledFormOpen, scheduledAudience, invalidScheduledEmails, tooManyScheduledEmails])
+
+  async function toggleAlert(key: string, enabled: boolean, name: string) {
+    setChangingKey(key)
+    try {
+      await setAdminSystemPopupEnabled(key, enabled)
+      onSuccess(`${name} ${enabled ? "resumed" : "paused"}.`)
+      await refreshAlerts()
+    } catch (error: any) { onError(error?.message || "Could not update automatic alert") }
+    finally { setChangingKey(null) }
+  }
+
+  async function submitScheduledAlert(event: React.FormEvent) {
+    event.preventDefault()
+    const sendNow = scheduledTiming === "now"
+    const date = scheduledDateForTiming()
+    if (!Number.isFinite(date.getTime()) || (!sendNow && date.getTime() <= Date.now())) {
+      onError("Choose a future date and time for this alert.")
+      return
+    }
+    if (invalidScheduledEmails || tooManyScheduledEmails) {
+      onError(tooManyScheduledEmails ? "The specific audience is limited to 100 accounts." : "Fix the invalid account emails before scheduling.")
+      return
+    }
+    setScheduledSaving(true)
+    try {
+      await createScheduledPushAlert({
+        title: scheduledTitle.trim(),
+        body: scheduledBody.trim(),
+        scheduledAt: date.toISOString(),
+        timezone: adminTimezone,
+        sendNow,
+        audience: scheduledAudience,
+      })
+      onSuccess(sendNow ? "Alert queued to send now." : `Alert scheduled for ${date.toLocaleString()} (${adminTimezone}).`)
+      setScheduledTitle("")
+      setScheduledBody("")
+      setScheduledLocalTime(dateTimeLocalInput(new Date(Date.now() + 60 * 60 * 1000)))
+      setScheduledTiming("1h")
+      setScheduledAudience({ plans: [], signupWindow: "all", verifiedOnly: false, emails: [] })
+      setAudiencePreview(null)
+      setScheduledFormOpen(false)
+      await refreshScheduledAlerts()
+    } catch (error: any) { onError(error?.message || "Could not schedule the app alert") }
+    finally { setScheduledSaving(false) }
+  }
+
+  async function cancelScheduledAlert(alert: AdminScheduledPushAlert) {
+    if (!window.confirm(`Cancel the scheduled notification “${alert.title}”?`)) return
+    setChangingKey(alert.id)
+    try {
+      await cancelScheduledPushAlert(alert.id)
+      onSuccess("Scheduled alert cancelled.")
+      await refreshScheduledAlerts()
+    } catch (error: any) { onError(error?.message || "Could not cancel the scheduled alert") }
+    finally { setChangingKey(null) }
+  }
+
+  const isScheduledView = view === "scheduled"
+
+  return <section className="flex flex-col gap-4">
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${isScheduledView ? "bg-[#f7f3ff] text-[#5e51a8]" : "bg-[#fff4d6] text-[#be7626]"}`}>{isScheduledView ? <Clock size={16} /> : <Smartphone size={16} />}</span>
+        <div><h2 className="text-sm font-bold text-[#2f2b54]">{isScheduledView ? "Scheduled alerts" : "Automatic triggers"}</h2><p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#64748b]">{isScheduledView ? "One-time app alerts with a planned send time, audience filters, and a delivery history." : "These alerts are triggered by product events in the code. Pause each trigger globally without changing personal preferences."}</p></div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {isScheduledView && <button type="button" onClick={() => setScheduledFormOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3.5 text-[11px] font-bold text-white shadow-sm transition hover:opacity-90"><Plus size={13} /> Create scheduled alert</button>}
+        <button type="button" onClick={() => void (isScheduledView ? refreshScheduledAlerts() : refreshAlerts())} disabled={isScheduledView ? scheduledLoading : loading} className="inline-flex h-9 items-center gap-2 rounded-full border border-[#e6e8ec] bg-white px-3 text-[11px] font-bold text-[#64748b] hover:text-[#5e51a8] disabled:opacity-50"><RefreshCw size={12} className={(isScheduledView ? scheduledLoading : loading) ? "animate-spin" : ""} /> Refresh</button>
+      </div>
+    </div>
+
+    {isScheduledView && scheduledFormOpen && <Portal><div className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm sm:p-5" onClick={event => { if (event.target === event.currentTarget && !scheduledSaving) setScheduledFormOpen(false) }}>
+      <form role="dialog" aria-modal="true" aria-labelledby="scheduled-alert-title" onSubmit={event => void submitScheduledAlert(event)} onClick={event => event.stopPropagation()} className="max-h-[95dvh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-violet-200 bg-gradient-to-br from-violet-50/70 to-white p-4 shadow-2xl sm:p-5">
+      <div className="mb-4 flex items-start gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-[#5e51a8] shadow-sm"><Calendar size={15} /></span>
+        <div className="min-w-0 flex-1"><h3 id="scheduled-alert-title" className="text-sm font-bold text-[#2f2b54]">Schedule a one-time app alert</h3><p className="mt-1 text-[11px] leading-relaxed text-[#64748b]">Choose when to send, then narrow the audience by plan, signup date, verification, or specific accounts.</p></div>
+        <button type="button" onClick={() => setScheduledFormOpen(false)} disabled={scheduledSaving} aria-label="Close scheduled alert form" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#64748b] hover:bg-white hover:text-[#2f2b54] disabled:opacity-50"><X size={17} /></button>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block text-[10px] font-bold uppercase tracking-wider text-[#64748b] sm:col-span-2">Title <span className="float-right font-medium normal-case tracking-normal text-[#98a2b3]">{scheduledTitle.length}/70</span>
+          <input required maxLength={70} value={scheduledTitle} onChange={event => setScheduledTitle(event.target.value)} placeholder="A holiday message from WeCollably" className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" />
+        </label>
+
+        <div className="rounded-xl border border-[#e6e8ec] bg-white p-3 sm:col-span-2">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">When should it send?</div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {([
+              ["now", "Now"], ["30m", "In 30 minutes"], ["40m", "In 40 minutes"], ["1h", "In 1 hour"], ["custom", "Custom date & time"],
+            ] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={scheduledTiming === value} onClick={() => setScheduledTiming(value)} className={`h-8 rounded-full border px-3 text-[10px] font-bold transition ${scheduledTiming === value ? "border-[#5e51a8] bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40 hover:text-[#5e51a8]"}`}>{label}</button>)}
+          </div>
+          {scheduledTiming === "custom" ? <label className="mt-3 block text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Custom date and time
+            <input required type="datetime-local" min={dateTimeLocalInput(new Date(Date.now() + 60_000))} value={scheduledLocalTime} onChange={event => setScheduledLocalTime(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none focus:border-[#5e51a8]/50" />
+          </label> : <p className="mt-2 text-[10px] text-[#98a2b3]">{scheduledTiming === "now" ? "Queued now; sending begins as soon as the notification worker is available." : `Estimated send time: ${scheduledDateForTiming().toLocaleString()} (${adminTimezone}).`}</p>}
+          <p className="mt-1 text-[9px] text-[#98a2b3]">Custom times use your local timezone: {adminTimezone}.</p>
+        </div>
+
+        <div className="rounded-xl border border-[#e6e8ec] bg-white p-3 sm:col-span-2">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div><div className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Who should receive this?</div><p className="mt-1 text-[9px] leading-relaxed text-[#98a2b3]">Filters combine with each other. Recipients must have an active device and opt into product updates.</p></div>
+            <span className="rounded-full bg-[#f7f3ff] px-2.5 py-1 text-[9px] font-bold text-[#5e51a8]">{audiencePreviewLoading ? "Counting…" : audiencePreview ? `${audiencePreview.accounts} accounts · ${audiencePreview.devices} devices` : "Audience preview"}</span>
+          </div>
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div>
+              <div className="mb-1.5 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Plan <span className="font-medium normal-case tracking-normal text-[#98a2b3]">(none selected = all)</span></div>
+              <div className="flex flex-wrap gap-1.5">
+                {PLAN_OPTIONS.map(plan => <button key={plan} type="button" aria-pressed={scheduledAudience.plans.includes(plan)} onClick={() => toggleScheduledPlan(plan)} className={`h-7 rounded-full border px-2.5 text-[9px] font-bold uppercase tracking-wider transition ${scheduledAudience.plans.includes(plan) ? "border-[#5e51a8] bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#98a2b3] hover:border-[#5e51a8]/40 hover:text-[#64748b]"}`}>{plan}</button>)}
+              </div>
+            </div>
+            <label className="block text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Signup date
+              <select value={scheduledAudience.signupWindow} onChange={event => setScheduledAudience(current => ({ ...current, signupWindow: event.target.value as AdminScheduledPushAudience["signupWindow"] }))} className="mt-1.5 h-9 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-[11px] font-semibold normal-case tracking-normal text-[#2f2b54] outline-none focus:border-[#5e51a8]/50">
+                <option value="all">Any signup date</option><option value="7d">Joined in the last 7 days</option><option value="30d">Joined in the last 30 days</option><option value="90d">Joined in the last 90 days</option>
+              </select>
+            </label>
+          </div>
+
+          <label className="mt-3 inline-flex items-center gap-2 text-[10px] font-semibold text-[#2f2b54]">
+            <input type="checkbox" checked={scheduledAudience.verifiedOnly} onChange={event => setScheduledAudience(current => ({ ...current, verifiedOnly: event.target.checked }))} className="h-4 w-4 accent-[#5e51a8]" />
+            Verified email accounts only
+          </label>
+
+          <div className="mt-3 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Specific accounts <span className="font-medium normal-case tracking-normal text-[#98a2b3]">(optional, up to 100)</span>
+            <div className="mt-1.5"><AccountMultiSelect selectedEmails={scheduledAudience.emails} onChange={emails => setScheduledAudience(current => ({ ...current, emails }))} maxSelected={100} placeholder="Search by account name or email…" /></div>
+          </div>
+          {invalidScheduledEmails && <p className="mt-1 text-[9px] font-semibold text-red-600">Remove invalid email addresses to preview and schedule this alert.</p>}
+          {tooManyScheduledEmails && <p className="mt-1 text-[9px] font-semibold text-red-600">The specific audience is limited to 100 accounts.</p>}
+          <p className="mt-2 text-[9px] text-[#98a2b3]">The preview is a snapshot. Eligibility is checked again when the alert sends, so it can change if a user changes plans or push preferences.</p>
+        </div>
+
+        <label className="block text-[10px] font-bold uppercase tracking-wider text-[#64748b] sm:col-span-2">Message <span className="float-right font-medium normal-case tracking-normal text-[#98a2b3]">{scheduledBody.length}/180</span>
+          <textarea required maxLength={180} rows={3} value={scheduledBody} onChange={event => setScheduledBody(event.target.value)} placeholder="Write a short message…" className="mt-1.5 w-full resize-y rounded-xl border border-[#e6e8ec] bg-white px-3 py-2.5 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" />
+          <span className="mt-1 block font-medium normal-case tracking-normal text-[#98a2b3]">Emoji work as Unicode text on iOS and Android. Their appearance varies by device, and they count toward the character limit.</span>
+        </label>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-violet-100 pt-4">
+        <p className="max-w-xl text-[10px] leading-relaxed text-[#98a2b3]">Actual recipients are recalculated when sending starts. Browser, network, or device settings can delay when a push appears. You can cancel while it is still scheduled.</p>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setScheduledFormOpen(false)} disabled={scheduledSaving} className="inline-flex h-9 items-center rounded-xl px-3 text-[11px] font-bold text-[#64748b] hover:bg-white">Cancel</button>
+          <button type="submit" disabled={scheduledSaving || !scheduledTitle.trim() || !scheduledBody.trim() || (scheduledTiming === "custom" && !scheduledLocalTime) || invalidScheduledEmails || tooManyScheduledEmails} className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#2f2b54] px-3.5 text-[11px] font-bold text-white transition hover:bg-[#4b3d91] disabled:opacity-50">{scheduledSaving ? <RefreshCw size={12} className="animate-spin" /> : <Clock size={12} />}{scheduledSaving ? "Scheduling…" : scheduledTiming === "now" ? "Send now" : "Schedule alert"}</button>
+        </div>
+      </div>
+      </form>
+    </div></Portal>}
+
+    {!isScheduledView && (loading && !overview ? <div className="rounded-2xl border border-[#e6e8ec] bg-white px-5 py-10 text-center text-xs text-[#98a2b3]">Loading automatic alerts…</div> : (
+      <div className="grid gap-3 xl:grid-cols-2">
+        {overview?.pushAlerts.map(alert => <article key={alert.key} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
+          <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#f7f3ff] text-[#6f5bc4]"><Bell size={15} /></span>
+              <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-bold text-[#2f2b54]">{alert.name}</h3><span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${alert.enabled ? "bg-emerald-50 text-emerald-700" : "bg-[#f0f2f6] text-[#64748b]"}`}>{alert.enabled ? "Active" : "Paused"}</span></div><p className="mt-1 max-w-xl text-[11px] leading-relaxed text-[#64748b]">{alert.description}</p></div>
+            </div>
+            <button type="button" onClick={() => void toggleAlert(alert.key, !alert.enabled, alert.name)} disabled={changingKey === alert.key} aria-pressed={!alert.enabled} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3 text-[11px] font-bold transition disabled:opacity-50 ${alert.enabled ? "border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100" : "bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] text-white hover:opacity-90"}`}>
+              {changingKey === alert.key ? <RefreshCw size={13} className="animate-spin" /> : alert.enabled ? <Pause size={13} /> : <Play size={13} />}
+              {changingKey === alert.key ? "Saving…" : alert.enabled ? "Pause" : "Resume"}
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-px border-t border-[#f0f2f6] bg-[#f0f2f6]">
+            {[
+              { label: "Alert records", value: alert.metrics.attempts.toLocaleString() },
+              { label: "Unique accounts", value: alert.metrics.uniqueUsers.toLocaleString() },
+              { label: "Last triggered", value: alert.metrics.lastTriggeredAt ? new Date(alert.metrics.lastTriggeredAt).toLocaleDateString() : "—" },
+            ].map(metric => <div key={metric.label} className="min-w-0 bg-white px-3 py-3 sm:px-4">
+              <div className="truncate text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">{metric.label}</div>
+              <div className="mt-1 truncate text-lg font-bold tabular-nums text-[#2f2b54]" title={metric.value}>{metric.value}</div>
+            </div>)}
+          </div>
+          <div className="border-t border-[#f0f2f6] bg-[#fafbfc] px-4 py-3 sm:px-5">
+            <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Notification preview</div>
+            <div className="mt-1 text-[11px] font-bold text-[#2f2b54]">{alert.previewTitle}</div>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">{alert.previewBody}</p>
+          </div>
+        </article>)}
+      </div>
+    ))}
+    {isScheduledView && <section className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6e8ec] px-4 py-3 sm:px-5">
+        <div><h3 className="text-xs font-bold text-[#2f2b54]">Scheduled alerts &amp; history</h3><p className="mt-0.5 text-[10px] text-[#98a2b3]">Upcoming one-time sends and their delivery results.</p></div>
+        <span className="text-[10px] text-[#98a2b3]">{scheduledAlerts.length} saved</span>
+      </div>
+      {scheduledLoading && !scheduledAlerts.length ? <div className="px-4 py-9 text-center text-xs text-[#98a2b3]">Loading scheduled alerts…</div>
+        : scheduledAlerts.length ? <div className="divide-y divide-[#f0f2f6]">
+          {scheduledAlerts.map(alert => {
+            const statusStyles: Record<AdminScheduledPushAlert["status"], string> = {
+              scheduled: "bg-blue-50 text-blue-700",
+              sending: "bg-violet-50 text-violet-700",
+              sent: "bg-emerald-50 text-emerald-700",
+              partial: "bg-amber-50 text-amber-700",
+              failed: "bg-red-50 text-red-700",
+              cancelled: "bg-[#f0f2f6] text-[#64748b]",
+            }
+            const scheduledLabel = new Date(alert.scheduledAt).toLocaleString(undefined, {
+              dateStyle: "medium", timeStyle: "short", timeZone: alert.timezone,
+            })
+            return <article key={alert.id} className="flex flex-wrap items-start gap-3 px-4 py-3.5 sm:px-5">
+              <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#f7f3ff] text-[#6f5bc4]"><Bell size={14} /></span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2"><h4 className="text-xs font-bold text-[#2f2b54]">{alert.title}</h4><span className={`rounded-full px-2 py-1 text-[9px] font-bold ${statusStyles[alert.status]}`}>{alert.status}</span></div>
+                <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[#64748b]">{alert.body}</p>
+                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-[#98a2b3]">
+                  <span><Clock size={10} className="mr-1 inline" />{scheduledLabel} · {alert.timezone}</span>
+                  <span><Users size={10} className="mr-1 inline" />{scheduledPushAudienceLabel(alert.audience)}</span>
+                  <span>Estimate: {alert.estimatedAccounts || 0} accounts · {alert.estimatedDevices || 0} devices</span>
+                  {alert.status !== "scheduled" && alert.status !== "cancelled" && <span>{alert.accepted}/{alert.subscriptions} accepted · {alert.failed} failed</span>}
+                  {alert.sentAt && <span>processed {new Date(alert.sentAt).toLocaleString()}</span>}
+                </div>
+                {alert.error && <p className="mt-1 text-[10px] text-red-600">{alert.error}</p>}
+              </div>
+              {alert.status === "scheduled" && <button type="button" onClick={() => void cancelScheduledAlert(alert)} disabled={changingKey === alert.id} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-red-200 px-2.5 text-[10px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50">{changingKey === alert.id ? <RefreshCw size={11} className="animate-spin" /> : <X size={11} />} Cancel</button>}
+            </article>
+          })}
+        </div>
+        : <div className="px-4 py-9 text-center text-xs text-[#98a2b3]">No scheduled alerts yet. Use “Create scheduled alert” to add one.</div>}
+    </section>}
+    {!isScheduledView && <>
+    <p className="text-[10px] leading-relaxed text-[#98a2b3]">Trigger records show that the server attempted an alert for an opted-in account. The operating system decides whether and when it appears; delivery and opening are not confirmed by this metric.</p>
+    <section className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6e8ec] px-4 py-3 sm:px-5">
+        <div><h3 className="text-xs font-bold text-[#2f2b54]">Recent automatic alert records</h3><p className="mt-0.5 text-[10px] text-[#98a2b3]">Account and time when the server triggered an alert.</p></div>
+        <span className="text-[10px] text-[#98a2b3]">Last {overview?.recentPushAlerts.length || 0} records</span>
+      </div>
+      {overview?.recentPushAlerts.length ? <div className="max-h-[420px] overflow-auto divide-y divide-[#f0f2f6]">
+        {overview.recentPushAlerts.map(event => <div key={event.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:px-5">
+          <div className="min-w-0 flex-1"><div className="truncate text-xs font-semibold text-[#2f2b54]">{event.userName}</div><div className="truncate text-[10px] text-[#64748b]">{event.userEmail || event.userId}</div></div>
+          <span className="rounded-full bg-[#fff4d6] px-2.5 py-1 text-[9px] font-bold text-[#9a6223]">{event.name}</span>
+          <time className="w-full text-[9px] text-[#98a2b3] sm:w-auto sm:text-right">{new Date(event.createdAt).toLocaleString()}</time>
+        </div>)}
+      </div> : <div className="px-4 py-9 text-center text-xs text-[#98a2b3]">No automatic app alerts have been triggered yet.</div>}
+    </section>
+    </>}
+  </section>
+}
+
+function AdminPopupTab({ onError, onSuccess }: { onError: (message: string) => void; onSuccess: (message: string) => void }) {
+  const [overview, setOverview] = useState<AdminSystemPopupsOverview | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [changingKey, setChangingKey] = useState<string | null>(null)
+
+  async function refreshPopups() {
+    setLoading(true)
+    try { setOverview(await getAdminSystemPopups()) }
+    catch (error: any) { onError(error?.message || "Could not load in-app pop-ups") }
+    finally { setLoading(false) }
+  }
+
+  useEffect(() => { void refreshPopups() }, [])
+
+  async function togglePopup(popupKey: string, enabled: boolean, name: string) {
+    setChangingKey(popupKey)
+    try {
+      await setAdminSystemPopupEnabled(popupKey, enabled)
+      onSuccess(`${name} ${enabled ? "resumed" : "paused"}.`)
+      await refreshPopups()
+    } catch (error: any) { onError(error?.message || "Could not update in-app pop-up") }
+    finally { setChangingKey(null) }
+  }
+
+  const actionLabels: Record<string, string> = {
+    shown: "Shown",
+    cta_click: "Clicked main button",
+    close: "Closed",
+    not_now: "Selected Not now",
+  }
+
+  return <section className="flex flex-col gap-4">
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#f7f3ff] text-[#6f5bc4]"><Bell size={16} /></span>
+        <div><h2 className="text-sm font-bold text-[#2f2b54]">In-app pop-ups</h2><p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#64748b]">See which built-in reminders appeared, who saw them, and how people responded. Pause a pop-up here to stop future appearances.</p></div>
+      </div>
+      <button type="button" onClick={() => void refreshPopups()} disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-full border border-[#e6e8ec] bg-white px-3 text-[11px] font-bold text-[#64748b] hover:text-[#5e51a8] disabled:opacity-50"><RefreshCw size={12} className={loading ? "animate-spin" : ""} /> Refresh</button>
+    </div>
+
+    <div className="flex flex-col gap-3">
+      {overview?.popups.map(popup => <article key={popup.key} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#f0f2f6] px-4 py-4 sm:px-5">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#fff1c2] via-[#ffe0c9] to-[#f5d9ef] text-[#7252a2]"><Bell size={15} /></span>
+            <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-bold text-[#2f2b54]">{popup.name}</h3><span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${popup.enabled ? "bg-emerald-50 text-emerald-700" : "bg-[#f0f2f6] text-[#64748b]"}`}>{popup.enabled ? "Active" : "Paused"}</span></div><p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-[#64748b]">{popup.description}</p></div>
+          </div>
+          <button type="button" onClick={() => void togglePopup(popup.key, !popup.enabled, popup.name)} disabled={changingKey === popup.key} aria-pressed={!popup.enabled} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3 text-[11px] font-bold transition disabled:opacity-50 ${popup.enabled ? "border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100" : "bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] text-white hover:opacity-90"}`}>
+            {changingKey === popup.key ? <RefreshCw size={13} className="animate-spin" /> : popup.enabled ? <Pause size={13} /> : <Play size={13} />}
+            {changingKey === popup.key ? "Saving…" : popup.enabled ? "Pause pop-up" : "Resume pop-up"}
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-px bg-[#f0f2f6] sm:grid-cols-5">
+          {[
+            { label: "Times shown", value: popup.metrics.impressions.toLocaleString(), icon: <Eye size={12} /> },
+            { label: "Unique users", value: popup.metrics.uniqueViewers.toLocaleString(), icon: <Users size={12} /> },
+            { label: "Main button clicks", value: popup.metrics.ctaClicks.toLocaleString(), icon: <MousePointerClick size={12} /> },
+            { label: "Dismissed", value: popup.metrics.dismissals.toLocaleString(), icon: <X size={12} /> },
+            { label: "Last shown", value: popup.metrics.lastShownAt ? new Date(popup.metrics.lastShownAt).toLocaleDateString() : "—", icon: <Clock size={12} /> },
+          ].map(metric => <div key={metric.label} className="min-w-0 bg-white px-4 py-3 sm:px-3">
+            <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">{metric.icon}<span className="truncate">{metric.label}</span></div>
+            <div className="mt-1 truncate text-lg font-bold tabular-nums text-[#2f2b54]" title={metric.value}>{metric.value}</div>
+          </div>)}
+        </div>
+        <div className="grid gap-2 border-t border-[#f0f2f6] bg-[#fafbfc] p-3 sm:grid-cols-2 sm:p-4">
+          <div className="rounded-xl border border-[#e6e8ec] bg-white p-3">
+            <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">iOS · app not installed</div>
+            <div className="mt-1 text-[11px] font-bold text-[#2f2b54]">Keep WeCollably close</div>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">Add WeCollably to your Home Screen, then choose the alerts you want.</p>
+            <span className="mt-2 inline-flex rounded-full bg-[#f7f3ff] px-2.5 py-1 text-[9px] font-bold text-[#5e51a8]">See setup</span>
+          </div>
+          <div className="rounded-xl border border-[#e6e8ec] bg-white p-3">
+            <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Installed or supported browser</div>
+            <div className="mt-1 text-[11px] font-bold text-[#2f2b54]">Don’t miss a brand reply</div>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">Get brand messages and important plan alerts on your device. You choose what to receive.</p>
+            <span className="mt-2 inline-flex rounded-full bg-[#f7f3ff] px-2.5 py-1 text-[9px] font-bold text-[#5e51a8]">Choose alerts</span>
+          </div>
+        </div>
+        <div className="border-t border-[#f0f2f6] bg-[#fafbfc] px-4 py-3 text-[10px] leading-relaxed text-[#64748b] sm:px-5">
+          It becomes eligible after 3 distinct visit days, appears on 40% of eligible visits, and is limited to once every 14 days. After 3 dismissals it waits 90 days. On iOS, before installation the button opens setup guidance; after installation (or on other supported browsers), it opens alert settings. Copy and cadence are fixed in the product; this switch pauses or resumes future appearances.
+        </div>
+      </article>)}
+      {!loading && !overview?.popups.length && <div className="rounded-2xl border border-dashed border-[#e6e8ec] bg-white px-5 py-10 text-center text-xs text-[#98a2b3]">No in-app pop-ups are registered.</div>}
+      {loading && !overview && <div className="rounded-2xl border border-[#e6e8ec] bg-white px-5 py-10 text-center text-xs text-[#98a2b3]">Loading pop-up settings…</div>}
+    </div>
+
+    <section className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6e8ec] px-4 py-3 sm:px-5"><div><h3 className="text-xs font-bold text-[#2f2b54]">Recent pop-up activity</h3><p className="mt-0.5 text-[10px] text-[#98a2b3]">Shows who saw the reminder and which action they took.</p></div><span className="text-[10px] text-[#98a2b3]">Last {overview?.recent.length || 0} events</span></div>
+      {overview?.recent.length ? <div className="max-h-[520px] overflow-auto divide-y divide-[#f0f2f6]">
+        {overview.recent.map(event => <div key={event.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:px-5">
+          <div className="min-w-0 flex-1"><div className="truncate text-xs font-semibold text-[#2f2b54]">{event.userName}</div><div className="truncate text-[10px] text-[#64748b]">{event.userEmail || event.userId}</div></div>
+          <span className="rounded-full bg-[#f7f3ff] px-2.5 py-1 text-[9px] font-bold text-[#5e51a8]">{actionLabels[event.action] || event.action}</span>
+          <time className="w-full text-[9px] text-[#98a2b3] sm:w-auto sm:text-right">{new Date(event.createdAt).toLocaleString()}</time>
+        </div>)}
+      </div> : <div className="px-4 py-9 text-center text-xs text-[#98a2b3]">No pop-up activity has been recorded yet.</div>}
+    </section>
+  </section>
+}
+
+function AdminPushTab({ onError, onSuccess }: { onError: (message: string) => void; onSuccess: (message: string) => void }) {
+  const [overview, setOverview] = useState<AdminPushOverview | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [sending, setSending] = useState(false)
+  const [title, setTitle] = useState("")
+  const [body, setBody] = useState("")
+  const [url, setUrl] = useState("/")
+
+  async function refreshPush() {
+    setLoading(true)
+    try { setOverview(await getAdminPushOverview()) }
+    catch (error: any) { onError(error?.message || "Could not load push settings") }
+    finally { setLoading(false) }
+  }
+
+  useEffect(() => { void refreshPush() }, [])
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (!overview?.activeSubscriptions) return
+    const confirmed = window.confirm(`Send this push notification to ${overview.activeSubscriptions} opted-in device${overview.activeSubscriptions === 1 ? "" : "s"}?`)
+    if (!confirmed) return
+    setSending(true)
+    try {
+      const result = await sendAdminPushNotification({ title, body, url })
+      onSuccess(`Push sent: accepted by ${result.accepted} of ${result.subscriptions} devices${result.failed ? ` · ${result.failed} failed` : ""}.`)
+      setTitle("")
+      setBody("")
+      await refreshPush()
+    } catch (error: any) { onError(error?.message || "Could not send push notification") }
+    finally { setSending(false) }
+  }
+
+  const statusStyle: Record<string, string> = {
+    sent: "bg-emerald-50 text-emerald-700",
+    partial: "bg-amber-50 text-amber-700",
+    sending: "bg-blue-50 text-blue-700",
+    failed: "bg-red-50 text-red-700",
+  }
+
+  return <section className="flex flex-col gap-4 pb-6">
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#fff4d6] text-[#be7626]"><Bell size={16} /></span>
+        <div><h2 className="text-sm font-bold text-[#2f2b54]">Push notifications</h2><p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#64748b]">A direct app notification channel. It does not create or send an email, and only devices whose owners opted in are included.</p></div>
+      </div>
+      <button type="button" onClick={() => void refreshPush()} disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-full border border-[#e6e8ec] bg-white px-3 text-[11px] font-bold text-[#64748b] hover:text-[#5e51a8] disabled:opacity-50"><RefreshCw size={12} className={loading ? "animate-spin" : ""} /> Refresh</button>
+    </div>
+
+    {overview && !overview.configured && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900">
+      <div className="font-bold">Push delivery is not configured on this backend yet.</div>
+      <p className="mt-1">Add <code>WEB_PUSH_PUBLIC_KEY</code>, <code>WEB_PUSH_PRIVATE_KEY</code>, and <code>WEB_PUSH_SUBJECT</code> to the backend environment, then restart/redeploy it. The private key stays on the server.</p>
+    </div>}
+
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Install signals</div><div className="mt-1 text-2xl font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : (overview?.installedUsers ?? 0).toLocaleString()}</div><p className="mt-1 text-[10px] text-[#64748b]">Accounts with an app-install signal</p></div>
+      <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Registered push accounts</div><div className="mt-1 text-2xl font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : (overview?.pushEnabledUsers ?? 0).toLocaleString()}</div><p className="mt-1 text-[10px] text-[#64748b]">Accounts with a saved device subscription</p></div>
+      <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Update subscribers</div><div className="mt-1 text-2xl font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : (overview?.activeSubscriptions ?? 0).toLocaleString()}</div><p className="mt-1 text-[10px] text-[#64748b]">Active devices that opted into WeCollably announcements</p></div>
+      <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Recent sends</div><div className="mt-1 text-2xl font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : (overview?.recent.length ?? 0)}</div><p className="mt-1 text-[10px] text-[#64748b]">Notifications retained in the admin history</p></div>
+    </div>
+    <p className="-mt-2 text-[10px] leading-relaxed text-[#98a2b3]">Install counts use browser signals and cannot confirm whether someone later uninstalled the app. Push counts reflect saved subscriptions; expired ones are cleared after a delivery attempt.</p>
+
+    <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)]">
+      <form onSubmit={event => void submit(event)} className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
+        <div className="mb-4"><h3 className="text-sm font-bold text-[#2f2b54]">Compose a push</h3><p className="mt-1 text-[11px] text-[#64748b]">Audience: devices that opted into WeCollably updates ({overview?.activeSubscriptions ?? 0}).</p></div>
+        <label className="mb-3 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Title <span className="float-right font-medium normal-case tracking-normal text-[#98a2b3]">{title.length}/70</span><input required maxLength={70} value={title} onChange={event => setTitle(event.target.value)} placeholder="A quick update from WeCollably" className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" /></label>
+        <label className="mb-3 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Message <span className="float-right font-medium normal-case tracking-normal text-[#98a2b3]">{body.length}/180</span><textarea required maxLength={180} rows={3} value={body} onChange={event => setBody(event.target.value)} placeholder="Tell creators what’s new…" className="mt-1.5 w-full resize-y rounded-xl border border-[#e6e8ec] px-3 py-2.5 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" /></label>
+        <label className="mb-4 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Open this page<input value={url} onChange={event => setUrl(event.target.value)} placeholder="/" className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" /><span className="mt-1 block font-medium normal-case tracking-normal text-[#98a2b3]">Use an internal path, such as /inbox.</span></label>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#f0f2f6] pt-4"><p className="max-w-sm text-[10px] leading-relaxed text-[#98a2b3]">The push provider confirms acceptance, but the recipient’s device controls when or whether it appears.</p><button type="submit" disabled={sending || loading || !overview?.configured || !overview.activeSubscriptions || !title.trim() || !body.trim()} className="inline-flex h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-4 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45">{sending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}{sending ? "Sending…" : "Send push"}</button></div>
+      </form>
+
+      <div className="rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-4 sm:p-5">
+        <div className="mb-3 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Notification preview</div>
+        <div className="rounded-2xl border border-[#e6e8ec] bg-white p-3 shadow-sm">
+          <div className="flex items-center gap-2"><img src="/wecollably.png" alt="" className="h-7 w-7 rounded-lg" /><div className="text-[10px] font-semibold text-[#475569]">WeCollably <span className="font-normal text-[#98a2b3]">· now</span></div></div>
+          <div className="mt-2 text-xs font-bold text-[#2f2b54]">{title || "Notification title"}</div>
+          <p className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[#64748b]">{body || "Your message will appear here on opted-in devices."}</p>
+        </div>
+      </div>
+    </div>
+
+    <div className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
+      <div className="flex items-center justify-between gap-3 border-b border-[#e6e8ec] px-4 py-3"><div><h3 className="text-xs font-bold text-[#2f2b54]">Push history</h3><p className="mt-0.5 text-[10px] text-[#98a2b3]">Accepted and failed delivery attempts.</p></div><span className="text-[10px] text-[#98a2b3]">{overview?.recent.length || 0} recent</span></div>
+      {overview?.recent.length ? <div className="divide-y divide-[#f0f2f6]">{overview.recent.map(item => <div key={item.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+        <div className="min-w-0 flex-1"><div className="truncate text-xs font-bold text-[#2f2b54]">{item.title}</div><div className="mt-0.5 truncate text-[10px] text-[#64748b]">{item.body}</div><div className="mt-1 text-[9px] text-[#98a2b3]">{new Date(item.sentAt || item.createdAt).toLocaleString()} · {item.accepted}/{item.subscriptions} accepted · {item.failed} failed</div></div>
+        <span className={`rounded-full px-2.5 py-1 text-[9px] font-bold capitalize ${statusStyle[item.status] || "bg-[#f0f2f6] text-[#64748b]"}`}>{item.status}</span>
+      </div>)}</div> : <div className="px-4 py-8 text-center text-xs text-[#98a2b3]">No push notifications have been sent yet.</div>}
+    </div>
+  </section>
 }
 
 function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {

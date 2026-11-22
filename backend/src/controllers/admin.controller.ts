@@ -11,6 +11,7 @@ import { Campaign } from "../models/campaign.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliatePayment } from "../models/affiliatePayment.js"
 import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
+import { PwaInstallation, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushPreference, WebPushSubscription } from "../models/webPush.js"
 import { getStripeRevenue } from "../services/stripeRevenue.js"
 import { getStripeLifetimeRevenue } from "../services/stripeLifetimeRevenue.js"
 import { getResendUsage } from "../services/resendUsage.js"
@@ -123,8 +124,11 @@ export async function getOverview(req: Request, res: Response) {
       failedThisMonth,
       outboundLast24h,
       outboundLast7d,
+      outboundLast30d,
+      outboundAllTime,
       inboundLast24h,
       inboundLast7d,
+      inboundLast30d,
       // Top brands & creators
       topBrandsAgg,
       topCreatorsAgg,
@@ -148,6 +152,7 @@ export async function getOverview(req: Request, res: Response) {
       aiUsageMonthAgg,
       aiUsage24hAgg,
       aiUsage7dAgg,
+      aiUsage30dAgg,
       aiActiveUsersRangeAgg,
       aiTrendDailyAgg,
       aiTopConsumersAgg,
@@ -167,6 +172,9 @@ export async function getOverview(req: Request, res: Response) {
       accessTopEngagedAgg,
       accessRecentSessionsArr,
       resendUsage,
+      appInstallUserIds,
+      pushUserIds,
+      registeredPushDevices,
     ] = await Promise.all([
       User.countDocuments(),
       User.countDocuments({ createdAt: { $gte: monthStart } }),
@@ -251,8 +259,18 @@ export async function getOverview(req: Request, res: Response) {
         status: { $in: ["sent", "delivered", "bounced"] },
         createdAt: { $gte: oneWeekAgo },
       }),
+      Message.countDocuments({
+        direction: "outbound",
+        status: { $in: ["sent", "delivered", "bounced"] },
+        createdAt: { $gte: thirtyDaysAgo },
+      }),
+      Message.countDocuments({
+        direction: "outbound",
+        status: { $in: ["sent", "delivered", "bounced"] },
+      }),
       Message.countDocuments({ direction: "inbound", createdAt: { $gte: oneDayAgo } }),
       Message.countDocuments({ direction: "inbound", createdAt: { $gte: oneWeekAgo } }),
+      Message.countDocuments({ direction: "inbound", createdAt: { $gte: thirtyDaysAgo } }),
       // Top 5 brands by # conversations
       Conversation.aggregate([
         { $group: { _id: "$brandId", count: { $sum: 1 } } },
@@ -372,6 +390,18 @@ export async function getOverview(req: Request, res: Response) {
       // Last 7 days — static quick snapshot, independent of chart range filter.
       AiUsageLog.aggregate([
         { $match: { createdAt: { $gte: oneWeekAgo } } },
+        { $group: {
+          _id: null,
+          calls:        { $sum: 1 },
+          promptTokens: { $sum: "$tokens.prompt" },
+          completionTokens: { $sum: "$tokens.completion" },
+          totalTokens:  { $sum: "$tokens.total" },
+          credits:      { $sum: "$credits.cost" },
+        } },
+      ]).catch(() => []),
+      // Last 30 days — quick usage snapshot, independent of chart range.
+      AiUsageLog.aggregate([
+        { $match: { createdAt: { $gte: thirtyDaysAgo } } },
         { $group: {
           _id: null,
           calls:        { $sum: 1 },
@@ -502,6 +532,9 @@ export async function getOverview(req: Request, res: Response) {
         } },
       ]).toArray().catch(() => []),
       getResendUsage(),
+      PwaInstallation.distinct("userId").catch(() => []),
+      WebPushSubscription.distinct("userId", { active: true }).catch(() => []),
+      WebPushSubscription.countDocuments({ active: true }).catch(() => 0),
     ]) as any
 
     // Normaliza buckets
@@ -669,6 +702,11 @@ export async function getOverview(req: Request, res: Response) {
     return res.json({
       generatedAt: now,
       resend: resendUsage,
+      appAdoption: {
+        accountsWithInstallSignal: appInstallUserIds.length,
+        accountsWithPushSubscription: pushUserIds.length,
+        registeredPushDevices,
+      },
       rangeDays,
       rangeStart,
       rangeEnd,
@@ -716,8 +754,12 @@ export async function getOverview(req: Request, res: Response) {
         inboundThisMonth,
         outboundLast24h,
         outboundLast7d,
+        outboundLast30d,
+        outboundAllTime,
         inboundLast24h,
         inboundLast7d,
+        inboundLast30d,
+        inboundAllTime: totalInbound,
         failedThisMonth,
         // Lifetime delivery signals (do webhook do Resend)
         deliveredLifetime,
@@ -729,10 +771,12 @@ export async function getOverview(req: Request, res: Response) {
         const month    = (aiUsageMonthAgg    as any[])[0] || {}
         const day24    = (aiUsage24hAgg      as any[])[0] || {}
         const week7    = (aiUsage7dAgg       as any[])[0] || {}
+        const month30  = (aiUsage30dAgg      as any[])[0] || {}
         // Cost estimate: gpt-4o-mini $0.15/M input, $0.60/M output (USD)
         const estCostUSD = ((lifetime.promptTokens || 0) * 0.15 + (lifetime.completionTokens || 0) * 0.60) / 1_000_000
         const estCost24hUSD = ((day24.promptTokens || 0) * 0.15 + (day24.completionTokens || 0) * 0.60) / 1_000_000
         const estCost7dUSD = ((week7.promptTokens || 0) * 0.15 + (week7.completionTokens || 0) * 0.60) / 1_000_000
+        const estCost30dUSD = ((month30.promptTokens || 0) * 0.15 + (month30.completionTokens || 0) * 0.60) / 1_000_000
         const trendMap = new Map<string, { count: number; credits: number }>()
         for (const r of (aiTrendDailyAgg as any[])) {
           trendMap.set(String(r._id), { count: r.count, credits: r.credits || 0 })
@@ -771,6 +815,14 @@ export async function getOverview(req: Request, res: Response) {
             totalTokens:      week7.totalTokens      || 0,
             credits:          week7.credits          || 0,
             estCostUSD:       Math.round(estCost7dUSD * 10000) / 10000,
+          },
+          last30d: {
+            calls:            month30.calls            || 0,
+            promptTokens:     month30.promptTokens     || 0,
+            completionTokens: month30.completionTokens || 0,
+            totalTokens:      month30.totalTokens      || 0,
+            credits:          month30.credits          || 0,
+            estCostUSD:       Math.round(estCost30dUSD * 10000) / 10000,
           },
           activeUsersInRange: (aiActiveUsersRangeAgg as any[])[0]?.n || 0,
           trend,
@@ -1052,6 +1104,11 @@ export async function getUserDetail(req: Request, res: Response) {
     const userIdStr = String(oid)
     const sessionMatch = { $or: [{ userId: userIdStr }, { userId: oid }] }
     const nowDate = new Date()
+    const [pwaInstallations, activePushDevices, pushPreferences] = await Promise.all([
+      PwaInstallation.find({ userId: userIdStr }).sort({ lastSeenAt: -1 }).limit(20).lean(),
+      WebPushSubscription.find({ userId: userIdStr, active: true }).sort({ lastUsedAt: -1, createdAt: -1 }).limit(20).lean(),
+      WebPushPreference.findOne({ userId: userIdStr }).lean(),
+    ])
 
     const [
       conversationCount, outboundCount, inboundCount, recentMessages, recentConvs,
@@ -1396,6 +1453,31 @@ export async function getUserDetail(req: Request, res: Response) {
         updatedAt:               user.updatedAt,
       },
       affiliate: affiliateSummary,
+      appExperience: {
+        installSignals: pwaInstallations.length,
+        latestInstallSignalAt: pwaInstallations[0]?.lastSeenAt || null,
+        installations: pwaInstallations.map((record: any) => ({
+          platform: record.platform || "other",
+          source: record.source,
+          firstInstalledAt: record.firstInstalledAt || record.createdAt,
+          lastSeenAt: record.lastSeenAt || record.updatedAt,
+        })),
+        activePushDevices: activePushDevices.length,
+        pushPreferences: {
+          inbox: pushPreferences?.inbox ?? WEB_PUSH_PREFERENCE_DEFAULTS.inbox,
+          usage: pushPreferences?.usage ?? WEB_PUSH_PREFERENCE_DEFAULTS.usage,
+          billing: pushPreferences?.billing ?? WEB_PUSH_PREFERENCE_DEFAULTS.billing,
+          productUpdates: pushPreferences?.productUpdates ?? WEB_PUSH_PREFERENCE_DEFAULTS.productUpdates,
+        },
+        pushDevices: activePushDevices.map((record: any) => ({
+          platform: /iphone|ipad|ipod/i.test(record.userAgent || "") ? "iOS"
+            : /android/i.test(record.userAgent || "") ? "Android"
+            : /mac|windows|linux/i.test(record.userAgent || "") ? "Desktop" : "Other",
+          userAgent: record.userAgent || "",
+          createdAt: record.createdAt,
+          lastUsedAt: record.lastUsedAt || null,
+        })),
+      },
       stats: {
         conversations: conversationCount,
         outbound:      outboundCount,
