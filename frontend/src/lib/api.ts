@@ -641,6 +641,18 @@ export async function resumeAllCampaignContacts(id: string) {
 // ===== Admin check =====
 export type AdminOverview = {
   generatedAt: string
+  resend?: {
+    status: "available" | "not_configured" | "unavailable"
+    fetchedAt: string | null
+    monthly: null | {
+      used: number
+      limit: number | null
+      remaining: number | null
+      sent: number
+      received: number
+      resetsAt: string | null
+    }
+  }
   activity: {
     onlineNow: number
     dau: number
@@ -686,6 +698,10 @@ export type AdminOverview = {
     totalInbound: number
     outboundThisMonth: number
     inboundThisMonth: number
+    outboundLast24h?: number
+    outboundLast7d?: number
+    inboundLast24h?: number
+    inboundLast7d?: number
     failedThisMonth: number
     // Email validity signals do webhook do Resend (lifetime)
     deliveredLifetime?: number
@@ -711,7 +727,8 @@ export type AdminOverview = {
       estCostUSD: number
     }
     thisMonth: { calls: number; totalTokens: number; credits: number }
-    last24h:   { calls: number; totalTokens: number; credits: number }
+    last24h:   { calls: number; promptTokens?: number; completionTokens?: number; totalTokens: number; credits: number; estCostUSD?: number }
+    last7d?:   { calls: number; promptTokens: number; completionTokens: number; totalTokens: number; credits: number; estCostUSD: number }
     activeUsersInRange: number
     trend: Array<{ date: string; count: number; credits: number }>
     topConsumers: Array<{ userId: string; name: string; email: string; plan: string; calls: number; credits: number }>
