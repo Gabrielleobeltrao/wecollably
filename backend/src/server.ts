@@ -30,6 +30,7 @@ import { scheduleMarketing } from "./scheduler/marketing.js"
 import { runBillingPushAlertsOnBoot, scheduleBillingPushAlerts } from "./scheduler/billingPushAlerts.js"
 import { runScheduledPushAlertsOnBoot, scheduleScheduledPushAlerts } from "./scheduler/scheduledPushAlerts.js"
 import { ensureSystemTriggers } from "./services/systemEmailTriggers.js"
+import { ensureMarketingSendIndexes } from "./models/marketing.js"
 // import {
 //   scheduleReplyPoller,
 //   runReplyPollerOnBoot
@@ -38,6 +39,10 @@ import { ensureSystemTriggers } from "./services/systemEmailTriggers.js"
 ;(async () => {
   try {
     await connectBD()
+
+    // Corrige os índices antigos de deduplicação antes dos schedulers ou de
+    // qualquer envio: um sparse compound antigo bloqueava campanhas distintas.
+    await ensureMarketingSendIndexes()
 
     // ===== Reset mensal =====
     await ensureAllMonthlyUsageOnBoot()
