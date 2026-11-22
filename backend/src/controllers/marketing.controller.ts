@@ -2,7 +2,8 @@ import { Request, Response } from "express"
 import mongoose from "mongoose"
 import { User } from "../models/user.js"
 import { MarketingCampaign, MarketingSend, EmailTrigger, MarketingTemplate } from "../models/marketing.js"
-import { countRecipients, dispatchCampaign, dispatchTrigger } from "../services/marketingMailer.js"
+import { countRecipients, dispatchCampaign, dispatchTrigger, validateRecipientFilter } from "../services/marketingMailer.js"
+import { getNoReplyAddress, resolveAdminSenderAddress } from "../services/adminEmail.js"
 import {
   generateMarketingTemplate,
   MKT_TONE_VALUES, MKT_LENGTH_VALUES, MKT_LANGUAGE_VALUES,
@@ -14,12 +15,24 @@ function getUserId(req: Request): string | null {
   return u?._id ? String(u._id) : null
 }
 
+function senderErrorResponse(res: Response, error: any) {
+  const code = String(error?.message || "")
+  if (code === "invalid_sender_address" || code === "sender_address_not_registered") {
+    return res.status(400).json({ error: code })
+  }
+  if (code === "MAIL_FROM_DOMAIN not configured") {
+    return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
+  }
+  return null
+}
+
 function serializeCampaign(c: any) {
   return {
     id:           String(c._id),
     name:         c.name,
     subject:      c.subject,
     html:         c.html,
+    senderAddress: c.senderAddress || getNoReplyAddress(),
     filter:       c.filter,
     status:       c.status,
     deliveryMode:       c.deliveryMode || "absolute",
@@ -39,6 +52,7 @@ function serializeTrigger(t: any) {
     name:      t.name,
     subject:   t.subject,
     html:      t.html,
+    senderAddress: t.senderAddress || getNoReplyAddress(),
     condition: t.condition,
     filter:    t.filter,
     isActive:  t.isActive,
@@ -71,10 +85,13 @@ export async function createCampaign(req: Request, res: Response) {
     const userId = getUserId(req)
     if (!userId) return res.status(401).json({ error: "unauthorized" })
 
-    const { name, subject, html, filter, scheduledAt, sendNow, deliveryMode, scheduledLocalDate, scheduledLocalHour } = req.body || {}
+    const { name, subject, html, filter, scheduledAt, sendNow, deliveryMode, scheduledLocalDate, scheduledLocalHour, senderAddress } = req.body || {}
     if (!name || !subject || !html) {
       return res.status(400).json({ error: "missing_fields", required: ["name", "subject", "html"] })
     }
+    const filterError = validateRecipientFilter(filter || {})
+    if (filterError) return res.status(400).json({ error: filterError })
+    const resolvedSender = await resolveAdminSenderAddress(senderAddress)
     const mode = deliveryMode === "user_local" ? "user_local" : "absolute"
     // Decide se está agendado dependendo do modo
     let isScheduled = false
@@ -85,6 +102,7 @@ export async function createCampaign(req: Request, res: Response) {
       name: String(name).trim(),
       subject: String(subject).trim(),
       html: String(html),
+      senderAddress: resolvedSender,
       filter: filter || {},
       status,
       deliveryMode: mode,
@@ -99,6 +117,8 @@ export async function createCampaign(req: Request, res: Response) {
     }
     return res.status(201).json({ data: serializeCampaign(doc.toObject()) })
   } catch (e: any) {
+    const senderError = senderErrorResponse(res, e)
+    if (senderError) return senderError
     console.error("[marketing] create failed:", e)
     return res.status(500).json({ error: "failed_to_create" })
   }
@@ -112,10 +132,15 @@ export async function updateCampaign(req: Request, res: Response) {
     if (!["draft", "scheduled"].includes(doc.status)) {
       return res.status(400).json({ error: `cannot_edit_${doc.status}` })
     }
-    const { name, subject, html, filter, scheduledAt, deliveryMode, scheduledLocalDate, scheduledLocalHour } = req.body || {}
+    const { name, subject, html, filter, scheduledAt, deliveryMode, scheduledLocalDate, scheduledLocalHour, senderAddress } = req.body || {}
+    if (filter !== undefined) {
+      const filterError = validateRecipientFilter(filter)
+      if (filterError) return res.status(400).json({ error: filterError })
+    }
     if (typeof name === "string")    doc.name = name.trim()
     if (typeof subject === "string") doc.subject = subject.trim()
     if (typeof html === "string")    doc.html = html
+    if (senderAddress !== undefined) doc.senderAddress = await resolveAdminSenderAddress(senderAddress)
     if (filter && typeof filter === "object") doc.filter = filter
     if (deliveryMode === "absolute" || deliveryMode === "user_local") doc.deliveryMode = deliveryMode
     if (scheduledAt !== undefined) {
@@ -132,6 +157,8 @@ export async function updateCampaign(req: Request, res: Response) {
     await doc.save()
     return res.json({ data: serializeCampaign(doc.toObject()) })
   } catch (e: any) {
+    const senderError = senderErrorResponse(res, e)
+    if (senderError) return senderError
     console.error("[marketing] update failed:", e)
     return res.status(500).json({ error: "failed_to_update" })
   }
@@ -241,6 +268,8 @@ export async function restoreCampaign(req: Request, res: Response) {
 export async function previewRecipients(req: Request, res: Response) {
   try {
     const filter = req.body?.filter || {}
+    const filterError = validateRecipientFilter(filter)
+    if (filterError) return res.status(400).json({ error: filterError })
     const counts = await countRecipients(filter)
     return res.json({ data: counts })
   } catch {
@@ -266,10 +295,13 @@ export async function createTrigger(req: Request, res: Response) {
     const userId = getUserId(req)
     if (!userId) return res.status(401).json({ error: "unauthorized" })
 
-    const { name, subject, html, condition, filter, isActive, sendAtHour, sendAtMode } = req.body || {}
+    const { name, subject, html, condition, filter, isActive, sendAtHour, sendAtMode, senderAddress } = req.body || {}
     if (!name || !subject || !html || !condition?.type) {
       return res.status(400).json({ error: "missing_fields", required: ["name", "subject", "html", "condition.type"] })
     }
+    const filterError = validateRecipientFilter(filter || {})
+    if (filterError) return res.status(400).json({ error: filterError })
+    const resolvedSender = await resolveAdminSenderAddress(senderAddress)
     let hour: number | null = null
     if (sendAtHour !== null && sendAtHour !== undefined && sendAtHour !== "") {
       const h = Number(sendAtHour)
@@ -283,6 +315,7 @@ export async function createTrigger(req: Request, res: Response) {
       name: String(name).trim(),
       subject: String(subject).trim(),
       html: String(html),
+      senderAddress: resolvedSender,
       condition,
       filter: filter || {},
       isActive: !!isActive,
@@ -292,6 +325,8 @@ export async function createTrigger(req: Request, res: Response) {
     })
     return res.status(201).json({ data: serializeTrigger(doc.toObject()) })
   } catch (e: any) {
+    const senderError = senderErrorResponse(res, e)
+    if (senderError) return senderError
     console.error("[marketing] trigger create failed:", e)
     return res.status(500).json({ error: "failed_to_create" })
   }
@@ -301,10 +336,18 @@ export async function updateTrigger(req: Request, res: Response) {
   try {
     const doc: any = await EmailTrigger.findById(req.params.id)
     if (!doc) return res.status(404).json({ error: "not_found" })
-    const { name, subject, html, condition, filter, isActive, sendAtHour, sendAtMode } = req.body || {}
+    const { name, subject, html, condition, filter, isActive, sendAtHour, sendAtMode, senderAddress } = req.body || {}
+    if (filter !== undefined) {
+      const filterError = validateRecipientFilter(filter)
+      if (filterError) return res.status(400).json({ error: filterError })
+    }
     if (typeof name === "string")    doc.name = name.trim()
     if (typeof subject === "string") doc.subject = subject.trim()
     if (typeof html === "string")    doc.html = html
+    if (senderAddress !== undefined) {
+      if (doc.isSystem) return res.status(400).json({ error: "cannot_change_system_sender" })
+      doc.senderAddress = await resolveAdminSenderAddress(senderAddress)
+    }
     // System triggers: condição é parte do contrato com o app (auth.ts referencia
     // por type). Bloquear edição evita alguém quebrar verify/reset acidentalmente.
     if (!doc.isSystem && condition && typeof condition === "object") doc.condition = { ...doc.condition, ...condition }
@@ -322,7 +365,9 @@ export async function updateTrigger(req: Request, res: Response) {
     if (sendAtMode === "scheduler" || sendAtMode === "user_local") doc.sendAtMode = sendAtMode
     await doc.save()
     return res.json({ data: serializeTrigger(doc.toObject()) })
-  } catch {
+  } catch (e: any) {
+    const senderError = senderErrorResponse(res, e)
+    if (senderError) return senderError
     return res.status(500).json({ error: "failed_to_update" })
   }
 }

@@ -11,6 +11,8 @@ import { Schema, model, InferSchemaType } from "mongoose"
  *   verifiedOnly: true          → emailVerified === true
  *   minDaysSinceSignup: 7       → user.createdAt <= now - 7d
  *   maxDaysSinceSignup: 30      → user.createdAt >= now - 30d
+ *   signupAfter/signupBefore    → inclusive signup calendar-date range
+ *   emails: ["a@b.com"]         → exact matching user accounts only
  */
 const RecipientFilterSchema = new Schema(
   {
@@ -18,6 +20,9 @@ const RecipientFilterSchema = new Schema(
     verifiedOnly:       { type: Boolean,  default: false },
     minDaysSinceSignup: { type: Number,   default: null },
     maxDaysSinceSignup: { type: Number,   default: null },
+    signupAfter:        { type: String,   default: null }, // YYYY-MM-DD, inclusive
+    signupBefore:       { type: String,   default: null }, // YYYY-MM-DD, inclusive
+    emails:             { type: [String], default: [] },   // exact existing account emails
   },
   { _id: false },
 )
@@ -39,6 +44,7 @@ const MarketingCampaignSchema = new Schema(
     name:    { type: String, required: true, trim: true },     // label interno
     subject: { type: String, required: true, trim: true },     // linha de assunto
     html:    { type: String, required: true },                 // Tiptap output
+    senderAddress: { type: String, default: null, lowercase: true, trim: true }, // alias @MAIL_FROM_DOMAIN (default noreply)
     filter:  { type: RecipientFilterSchema, default: () => ({}) },
     status:  {
       type: String,
@@ -103,6 +109,7 @@ const MarketingSendSchema = new Schema(
     triggerId:  { type: Schema.Types.ObjectId, ref: "EmailTrigger",      index: true },
     userId:     { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
     email:      { type: String, required: true },
+    senderAddress: { type: String, default: null, lowercase: true, trim: true },
     sentAt:     { type: Date, default: () => new Date() },
     firstOpenAt:     { type: Date, default: null },
     bouncedAt:       { type: Date, default: null },
@@ -149,6 +156,7 @@ const EmailTriggerSchema = new Schema(
     name:    { type: String, required: true, trim: true },
     subject: { type: String, required: true, trim: true },
     html:    { type: String, required: true },
+    senderAddress: { type: String, default: null, lowercase: true, trim: true }, // alias @MAIL_FROM_DOMAIN (default noreply)
     // Marca o trigger como "do sistema" — gerenciado por boot/seed, admin não pode
     // deletar nem trocar a condição (só editar subject/html). Tipos system_*
     // não rodam no scheduler — são disparados direto pelos fluxos do app

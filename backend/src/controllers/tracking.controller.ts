@@ -5,6 +5,7 @@ import { Conversation } from "../models/conversation.js"
 import { Campaign } from "../models/campaign.js"
 import { Brand, computeBrandScore } from "../models/brand.js"
 import { MarketingSend, MarketingCampaign, EmailTrigger } from "../models/marketing.js"
+import { AdminEmailMessage } from "../models/adminEmail.js"
 
 const ONE_BY_ONE_GIF = Buffer.from(
   "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
@@ -22,10 +23,11 @@ export async function trackOpen(req: Request, res: Response) {
       // Atualiza Message (mostrado na thread do /inbox) — em paralelo
       // procura também o EmailLog histórico (mantido pro admin analytics) e
       // o MarketingSend (pra opens de campaigns/triggers de marketing).
-      const [msg, log, mktSend] = await Promise.all([
+      const [msg, log, mktSend, adminMessage] = await Promise.all([
         Message.findOne({ trackingId: tid }).select("_id firstOpenAt conversationId").lean(),
         EmailLog.findOne({ trackingId: tid }).select("_id firstOpenAt").lean(),
-        MarketingSend.findOne({ trackingId: tid }).select("_id firstOpenAt campaignId").lean(),
+        MarketingSend.findOne({ trackingId: tid }).select("_id firstOpenAt campaignId triggerId").lean(),
+        AdminEmailMessage.findOne({ trackingId: tid }).select("_id firstOpenAt").lean(),
       ])
 
       const isFirstOpen = !!(msg && !(msg as any).firstOpenAt)
@@ -43,18 +45,23 @@ export async function trackOpen(req: Request, res: Response) {
       await Promise.all([
         msg ? Message.updateOne({ _id: msg._id }, msgUpdate) : Promise.resolve(),
         log ? EmailLog.updateOne({ _id: log._id }, logUpdate) : Promise.resolve(),
+        adminMessage ? AdminEmailMessage.updateOne(
+          { _id: adminMessage._id, firstOpenAt: null },
+          { $set: { firstOpenAt: now } },
+        ) : Promise.resolve(),
       ])
 
       // ===== MarketingSend (broadcasts / triggers) =====
       // Primeira abertura → firstOpenAt + incrementa campaign.stats.opened
       // (ou trigger.stats.totalOpened pra trigger-sourced).
       if (mktSend) {
-        const isFirstMktOpen = !(mktSend as any).firstOpenAt
-        if (isFirstMktOpen) {
-          await MarketingSend.updateOne(
-            { _id: mktSend._id },
-            { $set: { firstOpenAt: now } },
-          )
+        // Filtro condicional torna a operação idempotente mesmo quando o pixel
+        // e o webhook do Resend chegam quase ao mesmo tempo.
+        const marked = await MarketingSend.updateOne(
+          { _id: mktSend._id, firstOpenAt: null },
+          { $set: { firstOpenAt: now } },
+        )
+        if (marked.modifiedCount === 1) {
           if ((mktSend as any).campaignId) {
             await MarketingCampaign.updateOne(
               { _id: (mktSend as any).campaignId },
@@ -157,32 +164,47 @@ export async function trackClick(req: Request, res: Response) {
   ;(async () => {
     if (!tid) return
     try {
-      const send: any = await MarketingSend.findOne({ trackingId: tid })
-        .select("_id firstClickAt campaignId triggerId").lean()
-      if (!send) return
+      const [send, adminMessage]: any[] = await Promise.all([
+        MarketingSend.findOne({ trackingId: tid }).select("_id firstClickAt campaignId triggerId").lean(),
+        AdminEmailMessage.findOne({ trackingId: tid }).select("_id firstClickAt").lean(),
+      ])
+      if (!send && !adminMessage) return
       const now = new Date()
-      const isFirstClick = !send.firstClickAt
-      const setOps: any = { firstClickAt: send.firstClickAt || now }
-      await MarketingSend.updateOne(
-        { _id: send._id },
-        {
-          $set: setOps,
-          $inc: { clickCount: 1 },
-          $push: { clicks: { at: now, url: target, ip: req.ip, ua: req.get("user-agent") || "" } },
-        },
-      )
-      if (isFirstClick) {
-        if (send.campaignId) {
-          await MarketingCampaign.updateOne(
-            { _id: send.campaignId },
-            { $inc: { "stats.clicked": 1 } },
-          ).catch(() => {})
-        } else if (send.triggerId) {
-          await EmailTrigger.updateOne(
-            { _id: send.triggerId },
-            { $inc: { "stats.totalClicked": 1 } },
-          ).catch(() => {})
+      if (send) {
+        const marked = await MarketingSend.updateOne(
+          { _id: send._id, firstClickAt: null },
+          { $set: { firstClickAt: now } },
+        )
+        await MarketingSend.updateOne(
+          { _id: send._id },
+          {
+            $inc: { clickCount: 1 },
+            $push: { clicks: { at: now, url: target, ip: req.ip, ua: req.get("user-agent") || "" } },
+          },
+        )
+        if (marked.modifiedCount === 1) {
+          if (send.campaignId) {
+            await MarketingCampaign.updateOne(
+              { _id: send.campaignId },
+              { $inc: { "stats.clicked": 1 } },
+            ).catch(() => {})
+          } else if (send.triggerId) {
+            await EmailTrigger.updateOne(
+              { _id: send.triggerId },
+              { $inc: { "stats.totalClicked": 1 } },
+            ).catch(() => {})
+          }
         }
+      }
+      if (adminMessage) {
+        await AdminEmailMessage.updateOne(
+          { _id: adminMessage._id, firstClickAt: null },
+          { $set: { firstClickAt: now } },
+        )
+        await AdminEmailMessage.updateOne(
+          { _id: adminMessage._id },
+          { $inc: { clickCount: 1 }, $push: { clicks: { at: now, url: target } } },
+        )
       }
     } catch (e) {
       console.error("[trackClick] log failed:", e)

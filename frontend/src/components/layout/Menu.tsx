@@ -223,7 +223,7 @@ export default function Menu() {
     const admLabels: Record<string, string> = {
       [pageAdmDashboard.key]:    "Overview",
       [pageAdmManageBrands.key]: "Manage brands",
-      [pageAdmMarketing.key]:    "Marketing",
+      [pageAdmMarketing.key]:    "Email Center",
     }
 
     if (isAdm) {

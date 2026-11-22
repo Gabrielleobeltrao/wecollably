@@ -2550,6 +2550,10 @@ export type MarketingRecipientFilter = {
   verifiedOnly?: boolean
   minDaysSinceSignup?: number | null
   maxDaysSinceSignup?: number | null
+  signupAfter?: string | null
+  signupBefore?: string | null
+  /** Email addresses are matched against existing user accounts only. */
+  emails?: string[]
 }
 
 export type MarketingStats = {
@@ -2570,6 +2574,7 @@ export type MarketingCampaign = {
   name: string
   subject: string
   html: string
+  senderAddress: string
   filter: MarketingRecipientFilter
   status: "draft" | "scheduled" | "sending" | "sent" | "canceled"
   deliveryMode: MarketingDeliveryMode
@@ -2602,6 +2607,7 @@ export type EmailTrigger = {
   name: string
   subject: string
   html: string
+  senderAddress: string
   condition: EmailTriggerCondition
   filter: MarketingRecipientFilter
   isActive: boolean
@@ -2634,8 +2640,116 @@ export async function listMarketingCampaigns(): Promise<MarketingCampaign[]> {
   return d.data || []
 }
 
+export type AdminEmailMailbox = {
+  id: string
+  localPart: string
+  address: string
+  displayName: string
+  isActive: boolean
+  protected: boolean
+  inboxEnabled: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+
+export type AdminEmailMessage = {
+  id: string
+  direction: "inbound" | "outbound"
+  fromAddress: string
+  fromName: string
+  toAddress: string
+  subject: string
+  html: string
+  text: string
+  date: string
+  status: string
+  source: string
+  error?: string | null
+  trackingEnabled: boolean
+  firstOpenAt: string | null
+  firstClickAt: string | null
+  clickCount: number
+  clicks: Array<{ at: string; url: string }>
+  attachments?: Array<{ filename: string; size: number; contentType: string; downloadable: boolean; downloadIndex: number }>
+}
+
+export type AdminEmailMessageFilters = {
+  search?: string
+  engagement?: "opened" | "clicked" | "not-opened" | "not-clicked" | ""
+  dateFrom?: string
+  dateTo?: string
+  sort?: "newest" | "oldest"
+}
+
+export async function listAdminEmailMailboxes(): Promise<{ domain: string; mailboxes: AdminEmailMailbox[] }> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes`)
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to load email addresses")
+  return { domain: d.domain, mailboxes: d.data || [] }
+}
+
+export async function createAdminEmailMailbox(payload: { localPart: string; displayName?: string }): Promise<AdminEmailMailbox> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to create address")
+  return d.data
+}
+
+export async function archiveAdminEmailMailbox(id: string): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/${encodeURIComponent(id)}`, { method: "DELETE" })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to archive address")
+}
+
+export async function restoreAdminEmailMailbox(id: string): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/${encodeURIComponent(id)}/restore`, { method: "POST" })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to restore address")
+}
+
+export async function deleteAdminEmailMailbox(id: string): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/${encodeURIComponent(id)}/permanent`, { method: "DELETE" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to delete address")
+}
+
+export async function listAdminEmailMessages(localPart: string, folder: "inbox" | "sent" | "all", skip = 0, limit = 30, filters: AdminEmailMessageFilters = {}): Promise<{ data: AdminEmailMessage[]; total: number }> {
+  const query = new URLSearchParams({ folder, skip: String(skip), limit: String(limit) })
+  if (filters.search?.trim()) query.set("search", filters.search.trim())
+  if (filters.engagement) query.set("engagement", filters.engagement)
+  if (filters.dateFrom) query.set("dateFrom", filters.dateFrom)
+  if (filters.dateTo) query.set("dateTo", filters.dateTo)
+  if (filters.sort) query.set("sort", filters.sort)
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/${encodeURIComponent(localPart)}/messages?${query}`)
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to load messages")
+  return { data: d.data || [], total: Number(d.total || 0) }
+}
+
+export async function sendAdminEmailMessage(localPart: string, payload: { to: string; subject: string; html?: string; text?: string; replyToId?: string; attachments?: Array<{ filename: string; content: string; contentType: string }> }): Promise<AdminEmailMessage> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/${encodeURIComponent(localPart)}/messages`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.message || d?.error || "Failed to send email")
+  return d.data
+}
+
+export async function downloadAdminEmailAttachment(messageId: string, index: number): Promise<{ blob: Blob; filename: string }> {
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/messages/${encodeURIComponent(messageId)}/attachments/${index}`)
+  if (!res.ok) throw new Error("Failed to download attachment")
+  const disposition = res.headers.get("content-disposition") || ""
+  const encoded = disposition.match(/filename="?([^";]+)"?/i)?.[1] || "attachment"
+  let filename = encoded
+  try { filename = decodeURIComponent(encoded) } catch {}
+  return { blob: await res.blob(), filename }
+}
+
 export async function createMarketingCampaign(payload: {
   name: string; subject: string; html: string
+  senderAddress?: string
   filter?: MarketingRecipientFilter
   deliveryMode?: MarketingDeliveryMode
   scheduledAt?: string | null
@@ -2655,6 +2769,7 @@ export async function createMarketingCampaign(payload: {
 
 export async function updateMarketingCampaign(id: string, patch: Partial<{
   name: string; subject: string; html: string
+  senderAddress: string
   filter: MarketingRecipientFilter
   deliveryMode: MarketingDeliveryMode
   scheduledAt: string | null
@@ -2702,7 +2817,10 @@ export async function restoreMarketingCampaign(id: string): Promise<MarketingCam
 }
 
 export async function previewMarketingRecipients(filter: MarketingRecipientFilter): Promise<{
-  total: number; optOut: number; effective: number
+  total: number
+  optOut: number
+  effective: number
+  sample: Array<{ email: string; name: string; plan: PlanName | string; createdAt: string | null }>
 }> {
   const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns/preview`, {
     method: "POST",
@@ -2723,6 +2841,7 @@ export async function listEmailTriggers(): Promise<EmailTrigger[]> {
 
 export async function createEmailTrigger(payload: {
   name: string; subject: string; html: string
+  senderAddress?: string
   condition: EmailTriggerCondition
   filter?: MarketingRecipientFilter
   isActive?: boolean
@@ -2741,6 +2860,7 @@ export async function createEmailTrigger(payload: {
 
 export async function updateEmailTrigger(id: string, patch: Partial<{
   name: string; subject: string; html: string
+  senderAddress: string
   condition: EmailTriggerCondition
   filter: MarketingRecipientFilter
   isActive: boolean

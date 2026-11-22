@@ -4,6 +4,8 @@ import {
   Megaphone, Mail, Plus, Send, Clock, CheckCircle2, X, Trash2, Edit3,
   Play, Pause, RefreshCw, Users, AlertCircle, Calendar, ChevronDown,
   MousePointerClick, ExternalLink, BarChart3, Globe, RotateCcw,
+  Inbox as InboxIcon, Archive, ArrowUpRight, ArrowLeft, Settings2,
+  Filter as FilterIcon, Search,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
@@ -19,25 +21,41 @@ import {
   aiGenerateMarketingTemplate,
   listMarketingSendsLog, getMarketingStats,
   listCampaignSends, listTriggerSends,
+  listAdminEmailMailboxes, createAdminEmailMailbox, archiveAdminEmailMailbox,
+  restoreAdminEmailMailbox, deleteAdminEmailMailbox,
+  listAdminEmailMessages, sendAdminEmailMessage,
+  downloadAdminEmailAttachment,
   type MarketingCampaign, type EmailTrigger, type MarketingRecipientFilter, type EmailTriggerCondition,
   type MarketingTemplate, type MarketingCampaignDetail, type EmailTriggerDetail, type MarketingSendRow,
   type MarketingSendLogRow, type MarketingSendsLogFilter,
   type MarketingDetailSendsResponse,
   type MarketingStatsResponse,
   type PlanName,
+  type AdminEmailMailbox, type AdminEmailMessage, type AdminEmailMessageFilters,
 } from "../lib/api"
 import { Eye, FileCode, Sparkles } from "lucide-react"
 
 const PLAN_OPTIONS: PlanName[] = ["free", "pro", "plus", "max"]
 
-type Tab = "overview" | "campaigns" | "triggers" | "templates"
+type Tab = "inbox" | "campaigns" | "triggers" | "templates" | "analytics" | "senders"
+
+const EMAIL_CENTER_TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
+  { id: "inbox", label: "Inbox", icon: <InboxIcon size={14} /> },
+  { id: "analytics", label: "Analytics", icon: <BarChart3 size={14} /> },
+  { id: "campaigns", label: "Broadcasts", icon: <Megaphone size={14} /> },
+  { id: "triggers", label: "Automations", icon: <AlertCircle size={14} /> },
+  { id: "templates", label: "Templates", icon: <FileCode size={14} /> },
+  { id: "senders", label: "Senders", icon: <Settings2 size={14} /> },
+]
 
 export default function AdmMarketing() {
   const navigate = useNavigate()
-  const [tab, setTab] = useState<Tab>("overview")
+  const [tab, setTab] = useState<Tab>("inbox")
   const [campaigns, setCampaigns] = useState<MarketingCampaign[]>([])
   const [triggers, setTriggers] = useState<EmailTrigger[]>([])
   const [templates, setTemplates] = useState<MarketingTemplate[]>([])
+  const [mailboxes, setMailboxes] = useState<AdminEmailMailbox[]>([])
+  const [mailDomain, setMailDomain] = useState("")
   const [loading, setLoading] = useState(true)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
   const [editingCampaign, setEditingCampaign] = useState<MarketingCampaign | null>(null)
@@ -72,6 +90,13 @@ export default function AdmMarketing() {
       setCampaigns(c)
       setTriggers(t)
       setTemplates(tmpl)
+      try {
+        const inboxData = await listAdminEmailMailboxes()
+        setMailboxes(inboxData.mailboxes)
+        setMailDomain(inboxData.domain)
+      } catch (mailboxError: any) {
+        setToast({ type: "error", message: mailboxError?.message || "Failed to load company email addresses" })
+      }
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Failed to load" })
     } finally {
@@ -132,6 +157,31 @@ export default function AdmMarketing() {
       refresh()
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Failed" })
+    }
+  }
+
+  async function handleDeleteAdminMailbox(mailbox: AdminEmailMailbox) {
+    const ok = await askConfirm({
+      tone: "danger",
+      icon: "trash",
+      title: "Delete sender address?",
+      message: <>
+        <strong className="text-[#2f2b54]">{mailbox.address}</strong> will be permanently removed from Email Center. Addresses with email history or marketing references must stay archived so their records remain available.
+      </>,
+      confirmLabel: "Delete address",
+    })
+    if (!ok) return
+    try {
+      await deleteAdminEmailMailbox(mailbox.id)
+      setToast({ type: "success", message: "Sender address deleted" })
+      refresh()
+    } catch (e: any) {
+      const messages: Record<string, string> = {
+        sender_must_be_archived_first: "Archive this address before deleting it.",
+        sender_has_email_history_archive_to_keep_it: "This address has email history. Keep it archived so those messages remain accessible.",
+        sender_still_used_by_marketing: "This address is referenced by a campaign, automation, or send history. Keep it archived.",
+      }
+      setToast({ type: "error", message: messages[e?.message] || e?.message || "Failed to delete sender address" })
     }
   }
 
@@ -268,47 +318,57 @@ export default function AdmMarketing() {
   }
 
   return (
-    <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
+    <main className={`flex w-full flex-col px-4 lg:px-10 ${tab === "inbox" ? "h-full min-h-0 overflow-hidden pb-3" : "pb-10"}`}>
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
 
-      <div className="w-full py-8">
-        <header className="flex items-start justify-between gap-3 mb-6">
+      <div className={`w-full ${tab === "inbox" ? "flex h-full min-h-0 flex-col py-4 lg:py-5" : "py-8"}`}>
+        <header className={`flex items-start justify-between gap-3 ${tab === "inbox" ? "mb-3 shrink-0" : "mb-6"}`}>
           <div className="min-w-0 flex-1">
             <h1 className="text-xl sm:text-2xl font-bold text-[#2f2b54] flex items-center gap-2.5">
-              <Megaphone size={20} className="text-[#5e51a8] shrink-0 sm:hidden" />
-              <Megaphone size={22} className="text-[#5e51a8] shrink-0 hidden sm:inline" />
-              Email Marketing
+              <Mail size={20} className="text-[#5e51a8] shrink-0 sm:hidden" />
+              <Mail size={22} className="text-[#5e51a8] shrink-0 hidden sm:inline" />
+              Email Center
             </h1>
             <p className="text-xs text-[#64748b] mt-1">
-              Broadcasts to users + auto-triggers. All emails respect opt-out & include an unsubscribe link.
+              {tab === "inbox" ? "Read and reply from your WeCollably addresses."
+                : tab === "senders" ? "Manage the addresses used by the inbox, broadcasts, and automations."
+                : tab === "analytics" ? "Delivery and engagement across broadcasts and automations."
+                : "Manage broadcasts, automations, and reusable email content."}
             </p>
           </div>
           {/* Refresh: ícone-only em mobile (compacto), com label em desktop.
               Mantém posição visível no topo direito em todos os tamanhos. */}
-          <button
-            onClick={refresh}
-            disabled={loading}
-            title="Refresh"
-            className="shrink-0 inline-flex items-center justify-center gap-1.5 h-10 w-10 sm:w-auto sm:px-4 rounded-full border border-[#e6e8ec] bg-white text-xs font-bold text-[#64748b] hover:border-[#5e51a8]/40 hover:text-[#5e51a8] transition disabled:opacity-50"
-          >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            <span className="hidden sm:inline">Refresh</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={refresh}
+              disabled={loading}
+              title="Refresh"
+              className="inline-flex items-center justify-center gap-1.5 h-10 w-10 sm:w-auto sm:px-4 rounded-full border border-[#e6e8ec] bg-white text-xs font-bold text-[#64748b] hover:border-[#5e51a8]/40 hover:text-[#5e51a8] transition disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+          </div>
         </header>
 
-        {/* Back link aparece só quando admin sai do overview — único caminho
-            de volta agora que removemos o pill selector. */}
-        {tab !== "overview" && (
-          <button
-            type="button"
-            onClick={() => setTab("overview")}
-            className="inline-flex items-center gap-1.5 mb-4 text-xs font-bold text-[#5e51a8] hover:text-[#bf2d99] transition"
-          >
-            <ChevronDown size={12} className="rotate-90" /> Back to overview
-          </button>
-        )}
+        <nav aria-label="Email Center sections" className={`-mx-4 px-4 lg:mx-0 lg:px-0 overflow-x-auto ${tab === "inbox" ? "mb-3 shrink-0" : "mb-5"}`}>
+          <div className="inline-flex min-w-max items-center gap-1 rounded-2xl border border-[#e6e8ec] bg-white p-1.5 shadow-sm">
+            {EMAIL_CENTER_TABS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.id}
+                onClick={() => setTab(item.id)}
+                className={`inline-flex h-9 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${tab === item.id ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}
+              >
+                {item.icon}{item.label}
+              </button>
+            ))}
+          </div>
+        </nav>
 
-        {tab === "overview" && (
+        {tab === "analytics" && (
           <OverviewTab
             campaigns={campaigns}
             triggers={triggers}
@@ -357,12 +417,37 @@ export default function AdmMarketing() {
             onDelete={handleDeleteTemplate}
           />
         )}
+
+        {tab === "inbox" && (
+          <CompanyInboxTab
+            mailboxes={mailboxes}
+            onManageSenders={() => setTab("senders")}
+            onError={(msg) => setToast({ type: "error", message: msg })}
+            onSuccess={(msg) => setToast({ type: "success", message: msg })}
+          />
+        )}
+
+        {tab === "senders" && (
+          <SenderSettingsTab
+            mailboxes={mailboxes}
+            domain={mailDomain}
+            onDelete={handleDeleteAdminMailbox}
+            onReload={async () => {
+              const next = await listAdminEmailMailboxes()
+              setMailboxes(next.mailboxes)
+              setMailDomain(next.domain)
+            }}
+            onError={(msg) => setToast({ type: "error", message: msg })}
+            onSuccess={(msg) => setToast({ type: "success", message: msg })}
+          />
+        )}
       </div>
 
       {campaignModalOpen && (
         <CampaignModal
           campaign={editingCampaign}
           templates={templates}
+          mailboxes={mailboxes}
           onClose={() => setCampaignModalOpen(false)}
           onSaved={() => { setCampaignModalOpen(false); refresh() }}
           onError={(msg) => setToast({ type: "error", message: msg })}
@@ -373,6 +458,7 @@ export default function AdmMarketing() {
         <TriggerModal
           trigger={editingTrigger}
           templates={templates}
+          mailboxes={mailboxes}
           onClose={() => setTriggerModalOpen(false)}
           onSaved={() => { setTriggerModalOpen(false); refresh() }}
           onError={(msg) => setToast({ type: "error", message: msg })}
@@ -1268,9 +1354,9 @@ function SendStatusBadges({ row }: { row: MarketingSendLogRow | MarketingSendRow
   return (
     <>
       {row.firstOpenAt && <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 uppercase">opened</span>}
-      {(row.clickCount ?? 0) > 0 && (
+      {(row.firstClickAt || (row.clickCount ?? 0) > 0) && (
         <span className="text-[9px] font-bold text-[#bf2d99] bg-pink-50 border border-pink-200 rounded px-1.5 py-0.5 uppercase inline-flex items-center gap-0.5">
-          <MousePointerClick size={9} /> {row.clickCount}
+          <MousePointerClick size={9} /> {row.clickCount || 1}
         </span>
       )}
       {row.bouncedAt && <span className="text-[9px] font-bold text-red-700 bg-red-50 border border-red-200 rounded px-1.5 py-0.5 uppercase">bounced</span>}
@@ -1281,7 +1367,7 @@ function SendStatusBadges({ row }: { row: MarketingSendLogRow | MarketingSendRow
 }
 
 function hasAnyBadge(row: MarketingSendLogRow | MarketingSendRow): boolean {
-  return !!(row.firstOpenAt || (row.clickCount ?? 0) > 0 || row.bouncedAt || row.unsubscribedAt || row.error)
+  return !!(row.firstOpenAt || row.firstClickAt || (row.clickCount ?? 0) > 0 || row.bouncedAt || row.unsubscribedAt || row.error)
 }
 
 /** Mobile-friendly date: só hora se for hoje, "MMM dd" se for ano corrente,
@@ -1992,9 +2078,10 @@ function conditionLabel(c: EmailTriggerCondition): string {
 // ============================================================
 // CAMPAIGN MODAL
 // ============================================================
-function CampaignModal({ campaign, templates, onClose, onSaved, onError }: {
+function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onError }: {
   campaign: MarketingCampaign | null
   templates: MarketingTemplate[]
+  mailboxes: AdminEmailMailbox[]
   onClose: () => void
   onSaved: () => void
   onError: (msg: string) => void
@@ -2003,6 +2090,7 @@ function CampaignModal({ campaign, templates, onClose, onSaved, onError }: {
   const [name, setName] = useState(campaign?.name || "")
   const [subject, setSubject] = useState(campaign?.subject || "")
   const [html, setHtml] = useState(campaign?.html || "")
+  const [senderAddress, setSenderAddress] = useState(campaign?.senderAddress || mailboxes.find(m => m.protected)?.address || "")
   const [filter, setFilter] = useState<MarketingRecipientFilter>(campaign?.filter || {})
   // Delivery mode: "absolute" (scheduledAt UTC) ou "user_local" (date+hour
   // interpretados no TZ de cada user). Default herda da campanha existente,
@@ -2020,15 +2108,31 @@ function CampaignModal({ campaign, templates, onClose, onSaved, onError }: {
   const [scheduledHour, setScheduledHour] = useState<number>(initialHour)
   // Boolean derivado pra UI: tem schedule ativo?
   const scheduledAt = scheduledDate ? combineScheduled(scheduledDate, scheduledHour) : ""
-  const [preview, setPreview] = useState<{ total: number; optOut: number; effective: number } | null>(null)
+  const [preview, setPreview] = useState<{
+    total: number
+    optOut: number
+    effective: number
+    sample: Array<{ email: string; name: string; plan: string; createdAt: string | null }>
+  } | null>(null)
   const [previewing, setPreviewing] = useState(false)
+  const [manualEmailsInvalid, setManualEmailsInvalid] = useState(false)
   const [saving, setSaving] = useState(false)
+  const hasManualRecipients = (filter.emails?.length || 0) > 0
+  const needsManualPreview = hasManualRecipients && !preview
+
+  useEffect(() => {
+    if (!senderAddress) {
+      const fallback = mailboxes.find(m => m.protected)?.address || mailboxes.find(m => m.isActive)?.address
+      if (fallback) setSenderAddress(fallback)
+    }
+  }, [mailboxes, senderAddress])
 
   async function runPreview() {
+    if (manualEmailsInvalid) return
     setPreviewing(true)
     try {
       const r = await previewMarketingRecipients(filter)
-      setPreview(r)
+      setPreview({ ...r, sample: Array.isArray(r.sample) ? r.sample : [] })
     } catch (e: any) {
       onError(e?.message || "Preview failed")
     } finally {
@@ -2037,6 +2141,18 @@ function CampaignModal({ campaign, templates, onClose, onSaved, onError }: {
   }
 
   async function save(opts: { sendNow?: boolean } = {}) {
+    if (manualEmailsInvalid) {
+      onError("Fix the invalid recipient email addresses before saving.")
+      return
+    }
+    if (opts.sendNow && hasManualRecipients && !preview) {
+      onError("Count and review the specific recipients before sending this test broadcast.")
+      return
+    }
+    if (opts.sendNow && hasManualRecipients && preview?.effective === 0) {
+      onError("There are no eligible accounts in this recipient preview.")
+      return
+    }
     if (!name.trim() || !subject.trim() || !html.trim()) {
       onError("Name, subject and body are all required.")
       return
@@ -2050,6 +2166,7 @@ function CampaignModal({ campaign, templates, onClose, onSaved, onError }: {
         name: name.trim(),
         subject: subject.trim(),
         html,
+        senderAddress,
         filter,
         deliveryMode,
         sendNow: opts.sendNow,
@@ -2100,30 +2217,58 @@ function CampaignModal({ campaign, templates, onClose, onSaved, onError }: {
             <Field label="Email subject">
               <input value={subject} onChange={(e) => setSubject(e.target.value)} disabled={readOnly} placeholder="What recipients see in their inbox" className={inputCls(readOnly)} />
             </Field>
+            <Field label="Send from">
+              <select value={senderAddress} onChange={(e) => setSenderAddress(e.target.value)} disabled={readOnly} className={inputCls(readOnly)}>
+                {senderAddress && !mailboxes.some(m => m.address === senderAddress) && <option value={senderAddress} disabled>{senderAddress} (archived)</option>}
+                {mailboxes.filter(m => m.isActive).map((m) => (
+                  <option key={m.id} value={m.address}>{m.protected ? "No reply (send-only)" : m.displayName} · {m.address}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-[#98a2b3]">Replies to no-reply are not collected. Other addresses use their own company inbox.</p>
+            </Field>
             <Field label="Body">
               {readOnly
                 ? <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: html }} />
                 : <SimpleEmailEditor value={html} onChange={setHtml} />}
             </Field>
 
-            <FilterEditor filter={filter} onChange={setFilter} disabled={readOnly} />
+            <FilterEditor
+              filter={filter}
+              onChange={(next) => { setFilter(next); setPreview(null) }}
+              disabled={readOnly}
+              showSpecificRecipients
+              onManualEmailsValidityChange={setManualEmailsInvalid}
+            />
 
             <div className="rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-4 flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide flex items-center gap-1.5"><Users size={12} /> Preview recipients</span>
-                <button type="button" onClick={runPreview} disabled={previewing} className="text-[11px] font-bold text-[#5e51a8] hover:text-[#bf2d99]">
+                <button type="button" onClick={runPreview} disabled={previewing || manualEmailsInvalid} className="text-[11px] font-bold text-[#5e51a8] hover:text-[#bf2d99] disabled:opacity-40">
                   {previewing ? "Counting…" : "Count now"}
                 </button>
               </div>
               {preview ? (
-                <p className="text-xs text-[#64748b]">
-                  <strong className="text-[#2f2b54]">{preview.effective}</strong> users will receive it
-                  <span className="text-[#cbd5e1]"> · </span>
-                  {preview.total} match · {preview.optOut} opted-out
-                </p>
+                <>
+                  <p className="text-xs text-[#64748b]">
+                    <strong className="text-[#2f2b54]">{preview.effective}</strong> eligible recipients
+                    <span className="text-[#cbd5e1]"> · </span>{hasManualRecipients ? `${preview.total} of ${filter.emails?.length || 0} target addresses match` : `${preview.total} accounts match`}
+                    <span className="text-[#cbd5e1]"> · </span>{preview.optOut} opted out
+                  </p>
+                  {preview.sample.length > 0 && <div className="mt-2 rounded-xl border border-[#e6e8ec] bg-white p-3">
+                    <div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Recipient preview {preview.effective > preview.sample.length ? `(first ${preview.sample.length})` : ""}</div>
+                    <ul className="space-y-2">{preview.sample.map(recipient => <li key={recipient.email} className="flex min-w-0 items-center gap-2 text-[10px]">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-semibold text-[#2f2b54]">{recipient.name} <span className="font-normal text-[#64748b]">· {recipient.email}</span></div>
+                        {recipient.createdAt && <div className="mt-0.5 text-[9px] text-[#98a2b3]">Joined {new Date(recipient.createdAt).toLocaleDateString()}</div>}
+                      </div>
+                      <span className="shrink-0 rounded-full bg-[#f7f3ff] px-2 py-0.5 font-bold uppercase text-[#5e51a8]">{recipient.plan}</span>
+                    </li>)}</ul>
+                  </div>}
+                </>
               ) : (
-                <p className="text-xs text-[#98a2b3]">Click "Count now" to preview audience size.</p>
+                <p className="text-xs text-[#98a2b3]">{manualEmailsInvalid ? "Fix the invalid address list before previewing recipients." : "Count recipients to see the audience size and a sample of eligible accounts."}</p>
               )}
+              {needsManualPreview && !manualEmailsInvalid && <p className="text-[10px] font-semibold text-amber-700">A fresh recipient preview is required before sending to specific accounts.</p>}
             </div>
 
             {!readOnly && (
@@ -2187,10 +2332,10 @@ function CampaignModal({ campaign, templates, onClose, onSaved, onError }: {
             <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3 flex items-center gap-2 bg-[#fafbfc]">
               <button onClick={onClose} disabled={saving} className="px-4 h-10 rounded-full text-sm font-semibold text-[#64748b] hover:bg-[#f0f2f6] transition disabled:opacity-50">Cancel</button>
               <div className="flex-1" />
-              <button onClick={() => save()} disabled={saving} className="px-4 h-10 rounded-full text-sm font-bold text-[#5e51a8] hover:bg-[#f7f3ff] transition disabled:opacity-50">
+              <button onClick={() => save()} disabled={saving || manualEmailsInvalid} className="px-4 h-10 rounded-full text-sm font-bold text-[#5e51a8] hover:bg-[#f7f3ff] transition disabled:opacity-50">
                 {scheduledAt ? "Save schedule" : "Save draft"}
               </button>
-              <button onClick={() => save({ sendNow: true })} disabled={saving} className="inline-flex items-center gap-2 px-5 h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition disabled:opacity-50">
+              <button onClick={() => save({ sendNow: true })} disabled={saving || manualEmailsInvalid || needsManualPreview} className="inline-flex items-center gap-2 px-5 h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition disabled:opacity-50">
                 {saving ? <><RefreshCw size={14} className="animate-spin" /> Working…</> : <><Send size={14} /> Send now</>}
               </button>
             </div>
@@ -2204,9 +2349,10 @@ function CampaignModal({ campaign, templates, onClose, onSaved, onError }: {
 // ============================================================
 // TRIGGER MODAL
 // ============================================================
-function TriggerModal({ trigger, templates, onClose, onSaved, onError }: {
+function TriggerModal({ trigger, templates, mailboxes, onClose, onSaved, onError }: {
   trigger: EmailTrigger | null
   templates: MarketingTemplate[]
+  mailboxes: AdminEmailMailbox[]
   onClose: () => void
   onSaved: () => void
   onError: (msg: string) => void
@@ -2214,6 +2360,7 @@ function TriggerModal({ trigger, templates, onClose, onSaved, onError }: {
   const [name, setName] = useState(trigger?.name || "")
   const [subject, setSubject] = useState(trigger?.subject || "")
   const [html, setHtml] = useState(trigger?.html || "")
+  const [senderAddress, setSenderAddress] = useState(trigger?.senderAddress || mailboxes.find(m => m.protected)?.address || "")
   const [condition, setCondition] = useState<EmailTriggerCondition>(trigger?.condition || {
     type: "signup_no_send", daysAfter: 1, requireNoSend: true,
   })
@@ -2223,6 +2370,13 @@ function TriggerModal({ trigger, templates, onClose, onSaved, onError }: {
   const [sendAtMode, setSendAtMode] = useState<"scheduler" | "user_local">(trigger?.sendAtMode || "scheduler")
   const [saving, setSaving] = useState(false)
 
+  useEffect(() => {
+    if (!senderAddress) {
+      const fallback = mailboxes.find(m => m.protected)?.address || mailboxes.find(m => m.isActive)?.address
+      if (fallback) setSenderAddress(fallback)
+    }
+  }, [mailboxes, senderAddress])
+
   async function save() {
     if (!name.trim() || !subject.trim() || !html.trim()) {
       onError("Name, subject and body are required.")
@@ -2231,9 +2385,11 @@ function TriggerModal({ trigger, templates, onClose, onSaved, onError }: {
     setSaving(true)
     try {
       if (trigger) {
-        await updateEmailTrigger(trigger.id, { name, subject, html, condition, filter, isActive, sendAtHour, sendAtMode })
+        const payload: any = { name, subject, html, condition, filter, isActive, sendAtHour, sendAtMode }
+        if (!trigger.isSystem) payload.senderAddress = senderAddress
+        await updateEmailTrigger(trigger.id, payload)
       } else {
-        await createEmailTrigger({ name, subject, html, condition, filter, isActive, sendAtHour, sendAtMode })
+        await createEmailTrigger({ name, subject, html, senderAddress, condition, filter, isActive, sendAtHour, sendAtMode })
       }
       onSaved()
     } catch (e: any) {
@@ -2265,6 +2421,15 @@ function TriggerModal({ trigger, templates, onClose, onSaved, onError }: {
             </Field>
             <Field label="Email subject">
               <input value={subject} onChange={(e) => setSubject(e.target.value)} className={inputCls(false)} placeholder="What recipients see" />
+            </Field>
+            <Field label="Send from">
+              <select value={senderAddress} onChange={(e) => setSenderAddress(e.target.value)} disabled={!!trigger?.isSystem} className={inputCls(!!trigger?.isSystem)}>
+                {senderAddress && !mailboxes.some(m => m.address === senderAddress) && <option value={senderAddress} disabled>{senderAddress} (archived)</option>}
+                {mailboxes.filter(m => m.isActive).map((m) => (
+                  <option key={m.id} value={m.address}>{m.protected ? "No reply (send-only)" : m.displayName} · {m.address}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-[#98a2b3]">Replies to no-reply are not collected. Other addresses use their own company inbox.</p>
             </Field>
             <Field label="Body">
               <SimpleEmailEditor value={html} onChange={setHtml} />
@@ -2397,23 +2562,92 @@ function TriggerModal({ trigger, templates, onClose, onSaved, onError }: {
 // ============================================================
 // SHARED — Filter editor + helpers
 // ============================================================
-function FilterEditor({ filter, onChange, disabled }: {
+function FilterEditor({ filter, onChange, disabled, showSpecificRecipients = false, onManualEmailsValidityChange }: {
   filter: MarketingRecipientFilter
   onChange: (f: MarketingRecipientFilter) => void
   disabled?: boolean
+  showSpecificRecipients?: boolean
+  onManualEmailsValidityChange?: (invalid: boolean) => void
 }) {
   const plans = filter.plans || []
+  const [emailText, setEmailText] = useState((filter.emails || []).join("\n"))
+  const emailTokens = emailText.split(/[\n,;]+/).map(email => email.trim().toLowerCase()).filter(Boolean)
+  const uniqueEmails = [...new Set(emailTokens)]
+  const validEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  const invalidEmailCount = uniqueEmails.filter(email => !validEmail(email)).length
+  const tooManyEmails = uniqueEmails.length > 100
+  const invalidManualEmails = invalidEmailCount > 0 || tooManyEmails
+
+  useEffect(() => {
+    if (showSpecificRecipients) onManualEmailsValidityChange?.(invalidManualEmails)
+  }, [invalidManualEmails, onManualEmailsValidityChange, showSpecificRecipients])
+
   function togglePlan(p: PlanName) {
     if (disabled) return
     const next = plans.includes(p) ? plans.filter(x => x !== p) : [...plans, p]
     onChange({ ...filter, plans: next })
   }
+
+  function setDateRange(days: number) {
+    const today = todayISO()
+    const start = new Date()
+    start.setHours(12, 0, 0, 0)
+    start.setDate(start.getDate() - days + 1)
+    const after = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`
+    onChange({
+      ...filter,
+      signupAfter: after,
+      signupBefore: today,
+      minDaysSinceSignup: null,
+      maxDaysSinceSignup: null,
+    })
+  }
+
+  function setThisMonth() {
+    const start = new Date()
+    start.setDate(1)
+    const after = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-01`
+    onChange({ ...filter, signupAfter: after, signupBefore: todayISO(), minDaysSinceSignup: null, maxDaysSinceSignup: null })
+  }
+
+  function setSignupDate(field: "signupAfter" | "signupBefore", value: string) {
+    onChange({
+      ...filter,
+      [field]: value || null,
+      minDaysSinceSignup: null,
+      maxDaysSinceSignup: null,
+    })
+  }
+
+  function clearSignupFilter() {
+    onChange({ ...filter, signupAfter: null, signupBefore: null, minDaysSinceSignup: null, maxDaysSinceSignup: null })
+  }
+
+  function setRelativeSignupAge(field: "minDaysSinceSignup" | "maxDaysSinceSignup", value: string) {
+    onChange({
+      ...filter,
+      [field]: value ? Number(value) : null,
+      signupAfter: null,
+      signupBefore: null,
+    })
+  }
+
+  function updateEmailList(value: string) {
+    if (disabled) return
+    setEmailText(value)
+    const emails = [...new Set(value.split(/[\n,;]+/).map(email => email.trim().toLowerCase()).filter(Boolean))]
+    onChange({ ...filter, emails })
+  }
+
   return (
-    <div className="rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-4 flex flex-col gap-3">
-      <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Recipient filter</span>
+    <div className="rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-4 flex flex-col gap-4">
+      <div>
+        <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Who should receive this?</span>
+        <p className="mt-1 text-[10px] text-[#98a2b3]">Enabled filters are combined. Marketing opt-outs are always excluded.</p>
+      </div>
 
       <div className="flex flex-col gap-1.5">
-        <span className="text-[11px] font-semibold text-[#64748b]">Plans (empty = all)</span>
+        <span className="text-[11px] font-semibold text-[#64748b]">Plans <span className="font-normal text-[#98a2b3]">(none selected = all)</span></span>
         <div className="flex flex-wrap gap-1.5">
           {PLAN_OPTIONS.map(p => {
             const on = plans.includes(p)
@@ -2447,30 +2681,57 @@ function FilterEditor({ filter, onChange, disabled }: {
         Verified users only
       </label>
 
-      <div className="grid grid-cols-2 gap-2">
-        <label className="flex flex-col gap-1">
-          <span className="text-[10px] font-bold text-[#64748b] uppercase tracking-wider">Min days since signup</span>
-          <input
-            type="number" min={0}
-            value={filter.minDaysSinceSignup ?? ""}
-            onChange={(e) => onChange({ ...filter, minDaysSinceSignup: e.target.value ? Number(e.target.value) : null })}
-            disabled={disabled}
-            placeholder="any"
-            className={inputCls(!!disabled)}
-          />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-[10px] font-bold text-[#64748b] uppercase tracking-wider">Max days since signup</span>
-          <input
-            type="number" min={0}
-            value={filter.maxDaysSinceSignup ?? ""}
-            onChange={(e) => onChange({ ...filter, maxDaysSinceSignup: e.target.value ? Number(e.target.value) : null })}
-            disabled={disabled}
-            placeholder="any"
-            className={inputCls(!!disabled)}
-          />
-        </label>
+      <div className="rounded-xl border border-[#e6e8ec] bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-bold text-[#2f2b54]">Signup date</div>
+            <div className="text-[9px] text-[#98a2b3]">Choose a recent group or set an exact date range.</div>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[7, 30, 90].map(days => <button key={days} type="button" disabled={disabled} onClick={() => setDateRange(days)} className="h-7 rounded-full border border-[#e6e8ec] px-2.5 text-[9px] font-bold text-[#64748b] transition hover:border-[#5e51a8]/40 hover:bg-[#f7f3ff] hover:text-[#5e51a8] disabled:opacity-40">Last {days} days</button>)}
+            <button type="button" disabled={disabled} onClick={setThisMonth} className="h-7 rounded-full border border-[#e6e8ec] px-2.5 text-[9px] font-bold text-[#64748b] transition hover:border-[#5e51a8]/40 hover:bg-[#f7f3ff] hover:text-[#5e51a8] disabled:opacity-40">This month</button>
+            <button type="button" disabled={disabled || (!filter.signupAfter && !filter.signupBefore && filter.minDaysSinceSignup == null && filter.maxDaysSinceSignup == null)} onClick={clearSignupFilter} className="h-7 rounded-full px-2 text-[9px] font-bold text-[#98a2b3] hover:text-[#5e51a8] disabled:opacity-40">Clear</button>
+          </div>
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="flex flex-col gap-1">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Joined on or after</span>
+            <input type="date" value={filter.signupAfter || ""} max={filter.signupBefore || todayISO()} onChange={event => setSignupDate("signupAfter", event.target.value)} disabled={disabled} className={inputCls(!!disabled)} />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Joined on or before</span>
+            <input type="date" value={filter.signupBefore || ""} min={filter.signupAfter || undefined} max={todayISO()} onChange={event => setSignupDate("signupBefore", event.target.value)} disabled={disabled} className={inputCls(!!disabled)} />
+          </label>
+        </div>
+        <details open={filter.minDaysSinceSignup != null || filter.maxDaysSinceSignup != null} className="mt-3 border-t border-[#f0f2f6] pt-2">
+          <summary className="cursor-pointer text-[10px] font-semibold text-[#64748b]">Relative signup age options</summary>
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-[#64748b]">At least this many days ago</span>
+              <input type="number" min={0} value={filter.minDaysSinceSignup ?? ""} onChange={event => setRelativeSignupAge("minDaysSinceSignup", event.target.value)} disabled={disabled} placeholder="Any age" className={inputCls(!!disabled)} />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-[#64748b]">At most this many days ago</span>
+              <input type="number" min={0} value={filter.maxDaysSinceSignup ?? ""} onChange={event => setRelativeSignupAge("maxDaysSinceSignup", event.target.value)} disabled={disabled} placeholder="Any age" className={inputCls(!!disabled)} />
+            </label>
+          </div>
+        </details>
       </div>
+
+      {showSpecificRecipients && <div className="rounded-xl border border-violet-100 bg-gradient-to-br from-violet-50/60 to-white p-3">
+        <div className="mb-2">
+          <div className="text-[11px] font-bold text-[#2f2b54]">Specific accounts <span className="font-normal text-[#98a2b3]">(optional)</span></div>
+          <p className="mt-0.5 text-[9px] text-[#64748b]">Paste account emails to narrow this broadcast for a small test. One per line, comma, or semicolon; only existing WeCollably accounts can match.</p>
+        </div>
+        <textarea value={emailText} onChange={event => updateEmailList(event.target.value)} disabled={disabled} rows={3} placeholder="creator@example.com" className="w-full resize-y rounded-xl border border-[#e6e8ec] bg-white px-3 py-2.5 text-xs text-[#2f2b54] outline-none placeholder:text-[#b5bdc9] focus:border-[#8b7bd1] disabled:opacity-60" />
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#98a2b3]">
+          <span>{uniqueEmails.length} address{uniqueEmails.length === 1 ? "" : "es"} entered · maximum 100</span>
+          {filter.emails?.length ? <button type="button" disabled={disabled} onClick={() => updateEmailList("")} className="font-bold text-[#5e51a8] hover:text-[#bf2d99] disabled:opacity-40">Clear list</button> : null}
+        </div>
+        {invalidEmailCount > 0 && <p className="mt-2 text-[10px] font-semibold text-red-600">{invalidEmailCount} invalid email address{invalidEmailCount === 1 ? "" : "es"}. Fix or remove them before previewing.</p>}
+        {tooManyEmails && <p className="mt-2 text-[10px] font-semibold text-red-600">The manual audience is limited to 100 addresses.</p>}
+        {uniqueEmails.length > 0 && !invalidManualEmails && <p className="mt-2 text-[9px] text-violet-700">These addresses are combined with the other filters above. Opted-out accounts will still be skipped.</p>}
+      </div>}
     </div>
   )
 }
@@ -2536,6 +2797,13 @@ function combineScheduled(date: string, hour: number): string {
   if (!date) return ""
   const pad = (n: number) => String(n).padStart(2, "0")
   return `${date}T${pad(hour)}:00:00`
+}
+
+function companyInboxDateBound(day: string, endOfDay = false): string | undefined {
+  if (!day) return undefined
+  const date = new Date(`${day}T00:00:00`)
+  if (endOfDay) date.setHours(23, 59, 59, 999)
+  return Number.isFinite(+date) ? date.toISOString() : undefined
 }
 
 // Renderiza o schedule de uma campanha em formato humano. Trata os 2 modos:
@@ -2669,6 +2937,408 @@ function UseTemplatePicker({ templates, onPick }: {
         </ul>
       )}
     </div>
+  )
+}
+
+function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
+  mailboxes: AdminEmailMailbox[]
+  onManageSenders: () => void
+  onError: (msg: string) => void
+  onSuccess: (msg: string) => void
+}) {
+  const [selected, setSelected] = useState("")
+  const [folder, setFolder] = useState<"inbox" | "sent" | "all">("inbox")
+  const [messages, setMessages] = useState<AdminEmailMessage[]>([])
+  const [reloadKey, setReloadKey] = useState(0)
+  const [activeMessage, setActiveMessage] = useState<AdminEmailMessage | null>(null)
+  const [mobileMessageOpen, setMobileMessageOpen] = useState(false)
+  const [searchDraft, setSearchDraft] = useState("")
+  const [search, setSearch] = useState("")
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [engagement, setEngagement] = useState<NonNullable<AdminEmailMessageFilters["engagement"]>>("")
+  const [dateFrom, setDateFrom] = useState("")
+  const [dateTo, setDateTo] = useState("")
+  const [sort, setSort] = useState<NonNullable<AdminEmailMessageFilters["sort"]>>("newest")
+  const [total, setTotal] = useState(0)
+  const [skip, setSkip] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [composeOpen, setComposeOpen] = useState(false)
+  const [to, setTo] = useState("")
+  const [subject, setSubject] = useState("")
+  const [body, setBody] = useState("")
+  const [attachments, setAttachments] = useState<Array<{ filename: string; content: string; contentType: string; size: number }>>([])
+  const [replyToId, setReplyToId] = useState("")
+  const [sending, setSending] = useState(false)
+  const pageSize = 30
+  const current = mailboxes.find(m => m.localPart === selected)
+  const isNoReply = current?.protected === true
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(searchDraft.trim()), 250)
+    return () => window.clearTimeout(timer)
+  }, [searchDraft])
+
+  useEffect(() => {
+    setSkip(0)
+    setActiveMessage(null)
+    setMobileMessageOpen(false)
+  }, [search, engagement, dateFrom, dateTo, sort])
+
+  useEffect(() => {
+    if (!selected && mailboxes.length) {
+      const firstInbox = mailboxes.find(m => !m.protected && m.isActive)
+      const noReply = mailboxes.find(m => m.protected)
+      setSelected(firstInbox?.localPart || noReply?.localPart || "")
+      setFolder(firstInbox ? "inbox" : "sent")
+    }
+  }, [mailboxes, selected])
+
+  useEffect(() => {
+    if (!selected || (isNoReply && folder !== "sent")) return
+    let canceled = false
+    setBusy(true)
+    listAdminEmailMessages(selected, folder, skip, pageSize, {
+      search,
+      engagement,
+      dateFrom: companyInboxDateBound(dateFrom),
+      dateTo: companyInboxDateBound(dateTo, true),
+      sort,
+    })
+      .then((r) => {
+        if (canceled) return
+        setMessages(r.data)
+        setTotal(r.total)
+        setActiveMessage(r.data[0] || null)
+      })
+      .catch((e: any) => { if (!canceled) onError(e?.message || "Failed to load messages") })
+      .finally(() => { if (!canceled) setBusy(false) })
+    return () => { canceled = true }
+  }, [selected, folder, skip, isNoReply, reloadKey, search, engagement, dateFrom, dateTo, sort])
+
+  function selectMailbox(local: string) {
+    const mailbox = mailboxes.find(m => m.localPart === local)
+    setSelected(local)
+    setFolder(mailbox?.protected ? "sent" : "inbox")
+    setSkip(0)
+    setActiveMessage(null)
+    setMobileMessageOpen(false)
+    setComposeOpen(false)
+  }
+
+  function openReply(message: AdminEmailMessage) {
+    setReplyToId(message.direction === "inbound" ? message.id : "")
+    setTo(message.direction === "inbound" ? message.fromAddress : message.toAddress)
+    setSubject(/^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}`)
+    setBody("")
+    setComposeOpen(true)
+  }
+
+  async function submitMessage(e: React.FormEvent) {
+    e.preventDefault()
+    if (!selected) return
+    setSending(true)
+    try {
+      await sendAdminEmailMessage(selected, { to, subject, text: body, replyToId: replyToId || undefined, attachments: attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType })) })
+      setComposeOpen(false)
+      setTo(""); setSubject(""); setBody(""); setReplyToId(""); setAttachments([])
+      setFolder("sent"); setSkip(0); setMobileMessageOpen(false)
+      setReloadKey(k => k + 1)
+      onSuccess("Email sent")
+      // Let the state transition update the sent folder, then the effect loads it.
+    } catch (e: any) { onError(e?.message || "Failed to send email") }
+    finally { setSending(false) }
+  }
+
+  async function addAttachments(files: FileList | null) {
+    if (!files?.length) return
+    const currentSize = attachments.reduce((sum, item) => sum + item.size, 0)
+    const picked = Array.from(files)
+    if (attachments.length + picked.length > 5) return onError("You can attach up to 5 files.")
+    if (picked.some(file => file.size > 5 * 1024 * 1024) || currentSize + picked.reduce((sum, file) => sum + file.size, 0) > 10 * 1024 * 1024) {
+      return onError("Attachments are limited to 5 MB per file and 10 MB total.")
+    }
+    try {
+      const encoded = await Promise.all(picked.map(file => new Promise<{ filename: string; content: string; contentType: string; size: number }>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve({ filename: file.name, content: String(reader.result || ""), contentType: file.type || "application/octet-stream", size: file.size })
+        reader.onerror = () => reject(new Error("Could not read an attachment"))
+        reader.readAsDataURL(file)
+      })))
+      setAttachments(current => [...current, ...encoded])
+    } catch (e: any) { onError(e?.message || "Could not read attachments") }
+  }
+
+  async function downloadAttachment(message: AdminEmailMessage, index: number) {
+    try {
+      const result = await downloadAdminEmailAttachment(message.id, index)
+      const url = URL.createObjectURL(result.blob)
+      const link = document.createElement("a")
+      link.href = url
+      link.download = result.filename
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (e: any) { onError(e?.message || "Could not download attachment") }
+  }
+
+  return (
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl border border-[#e6e8ec] bg-white shadow-sm">
+      <div className="shrink-0 px-4 sm:px-5 py-3 border-b border-[#e6e8ec] flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2"><InboxIcon size={17} className="text-[#5e51a8]" /> Inbox</h2>
+          <p className="mt-1 text-[11px] text-[#64748b]">Choose an address to read, reply, or review sent messages.</p>
+        </div>
+        <button type="button" onClick={onManageSenders} className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full border border-[#e6e8ec] bg-white text-xs font-bold text-[#5e51a8] hover:bg-[#f7f3ff]">
+          <Settings2 size={13} /> Manage senders
+        </button>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[220px_minmax(0,1fr)]">
+        <aside className="flex shrink-0 gap-1 overflow-x-auto border-b border-[#e6e8ec] p-2 md:block md:min-h-0 md:space-y-1 md:overflow-x-hidden md:overflow-y-auto md:border-b-0 md:border-r md:p-3">
+          <div className="hidden px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] md:block">Addresses ({mailboxes.length})</div>
+          {mailboxes.map(mailbox => (
+            <div key={mailbox.id} className={`group flex shrink-0 items-center gap-1 rounded-xl md:w-full ${selected === mailbox.localPart ? "bg-[#f7f3ff]" : "hover:bg-[#fafbfc]"}`}>
+              <button type="button" onClick={() => selectMailbox(mailbox.localPart)} className="min-w-0 w-[190px] text-left px-2.5 py-2 md:w-full md:py-2.5">
+                <div className="flex items-center gap-1.5">
+                  <Mail size={13} className={mailbox.protected ? "text-[#98a2b3]" : "text-[#5e51a8]"} />
+                  <span className="text-xs font-bold text-[#2f2b54] truncate">{mailbox.localPart}</span>
+                  {mailbox.protected && <span className="text-[9px] font-bold uppercase text-[#98a2b3]">send only</span>}
+                </div>
+                <div className="mt-0.5 text-[10px] text-[#64748b] truncate">{mailbox.address}</div>
+                {!mailbox.isActive && <div className="mt-0.5 text-[9px] font-semibold text-amber-600">Archived</div>}
+              </button>
+            </div>
+          ))}
+          {mailboxes.length === 0 && <p className="shrink-0 px-2 py-2 text-xs text-[#98a2b3] md:py-4">No addresses available.</p>}
+        </aside>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="shrink-0 px-3 sm:px-4 py-2.5 border-b border-[#e6e8ec] flex flex-wrap items-center gap-2">
+            <div className="flex p-1 rounded-full bg-[#f0f2f6]">
+              {(["inbox", "sent", "all"] as const).map(value => {
+                const disabled = isNoReply && value !== "sent"
+                return <button key={value} type="button" disabled={disabled} onClick={() => { setFolder(value); setSkip(0); setMobileMessageOpen(false); if (value === "inbox") setEngagement("") }} className={`px-3 py-1.5 rounded-full text-[11px] font-bold capitalize transition ${folder === value ? "bg-white text-[#2f2b54] shadow-sm" : "text-[#64748b]"} disabled:opacity-30`}>{value === "all" ? "All" : value === "inbox" ? "Inbox" : "Sent"}</button>
+              })}
+            </div>
+            <div className="flex-1" />
+            <span className="hidden sm:block text-[10px] text-[#98a2b3] truncate">{current?.address || "Select an address"}</span>
+            {!isNoReply && current?.isActive && (
+              <button type="button" onClick={() => { setReplyToId(""); setTo(""); setSubject(""); setBody(""); setComposeOpen(true) }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#2f2b54] text-white text-[11px] font-bold"><Plus size={12} /> New email</button>
+            )}
+          </div>
+
+          {!composeOpen && <div className="shrink-0 border-b border-[#e6e8ec] px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="relative min-w-[180px] flex-1">
+                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
+                <input value={searchDraft} onChange={event => setSearchDraft(event.target.value)} placeholder="Search sender, recipient, subject, or message" className="h-9 w-full rounded-xl border border-[#e6e8ec] bg-white pl-9 pr-9 text-xs text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" />
+                {!!searchDraft && <button type="button" onClick={() => setSearchDraft("")} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#98a2b3] hover:bg-[#f0f2f6] hover:text-[#475569]"><X size={13} /></button>}
+              </label>
+              <button type="button" onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen} className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${filtersOpen || engagement || dateFrom || dateTo || sort !== "newest" ? "border-[#5e51a8]/30 bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#fafbfc]"}`}>
+                <FilterIcon size={13} /> Filters
+                {(engagement || dateFrom || dateTo || sort !== "newest") && <span className="h-1.5 w-1.5 rounded-full bg-[#bf2d99]" />}
+              </button>
+            </div>
+            {filtersOpen && <div className="mt-2 grid grid-cols-1 gap-2 rounded-xl bg-[#f8f9fb] p-3 sm:grid-cols-2 xl:grid-cols-4">
+              <label className="text-[10px] font-semibold text-[#64748b]">Engagement
+                <select value={engagement} disabled={folder === "inbox"} onChange={event => setEngagement(event.target.value as typeof engagement)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none disabled:bg-[#f0f2f6] disabled:text-[#98a2b3]">
+                  <option value="">Any activity</option><option value="opened">Opened</option><option value="clicked">Clicked a link</option><option value="not-opened">Not opened</option><option value="not-clicked">No link click</option>
+                </select>
+              </label>
+              <label className="text-[10px] font-semibold text-[#64748b]">From date
+                <input type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none" />
+              </label>
+              <label className="text-[10px] font-semibold text-[#64748b]">To date
+                <input type="date" value={dateTo} min={dateFrom || undefined} onChange={event => setDateTo(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none" />
+              </label>
+              <label className="text-[10px] font-semibold text-[#64748b]">Order
+                <select value={sort} onChange={event => setSort(event.target.value as typeof sort)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none">
+                  <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+                </select>
+              </label>
+              <button type="button" onClick={() => { setEngagement(""); setDateFrom(""); setDateTo(""); setSort("newest") }} className="text-left text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] sm:col-span-2 xl:col-span-4">Clear filters</button>
+              <p className="text-[10px] text-[#98a2b3] sm:col-span-2 xl:col-span-4">Open and click indicators are shown for messages sent by this address. Open tracking depends on the recipient's email client loading images.</p>
+            </div>}
+          </div>}
+
+          {composeOpen ? (
+            <form onSubmit={submitMessage} className="min-h-0 flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between"><h3 className="text-sm font-bold text-[#2f2b54]">{replyToId ? "Reply" : "New email"} · {current?.address}</h3><button type="button" onClick={() => setComposeOpen(false)} className="text-xs font-semibold text-[#64748b]">Cancel</button></div>
+              <input required type="email" value={to} onChange={e => setTo(e.target.value)} placeholder="To" className="h-10 px-3 rounded-xl border border-[#e6e8ec] text-sm outline-none" />
+              <input required value={subject} onChange={e => setSubject(e.target.value)} placeholder="Subject" className="h-10 px-3 rounded-xl border border-[#e6e8ec] text-sm outline-none" />
+              <textarea required value={body} onChange={e => setBody(e.target.value)} placeholder="Write your message…" rows={9} className="w-full p-3 rounded-xl border border-[#e6e8ec] text-sm outline-none resize-y" />
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[#e6e8ec] text-[11px] font-bold text-[#64748b] cursor-pointer hover:bg-[#fafbfc]">
+                  <Plus size={12} /> Attach files
+                  <input type="file" multiple className="hidden" onChange={e => { void addAttachments(e.target.files); e.currentTarget.value = "" }} />
+                </label>
+                <span className="text-[10px] text-[#98a2b3]">Up to 5 files · 10 MB total</span>
+                {attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" onClick={() => setAttachments(current => current.filter((_, i) => i !== index))} className="max-w-full truncate px-2.5 py-1 rounded-full bg-[#f7f3ff] text-[10px] font-semibold text-[#5e51a8]">{attachment.filename} ×</button>)}
+              </div>
+              <div className="flex justify-end"><button disabled={sending} type="submit" className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-xs font-bold disabled:opacity-50">{sending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />} Send</button></div>
+            </form>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.2fr)]">
+              <div className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-b border-[#e6e8ec] lg:border-b-0 lg:border-r ${mobileMessageOpen ? "hidden lg:flex" : "flex"}`}>
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain divide-y divide-[#f0f2f6]">
+                  {busy ? <p className="p-6 text-center text-xs text-[#64748b]">Loading messages…</p>
+                    : messages.length === 0 ? <div className="p-8 text-center"><Mail size={22} className="mx-auto mb-2 text-[#cbd5e1]" /><p className="text-xs text-[#98a2b3]">No messages in this view.</p></div>
+                    : messages.map(message => <button key={message.id} type="button" onClick={() => { setActiveMessage(message); setMobileMessageOpen(true) }} className={`w-full text-left px-3 py-3 hover:bg-[#fafbfc] ${activeMessage?.id === message.id ? "bg-[#f7f3ff]" : ""}`}>
+                        <div className="flex items-center gap-2"><span className="flex-1 min-w-0 text-xs font-bold text-[#2f2b54] truncate">{message.direction === "inbound" ? (message.fromName || message.fromAddress) : message.toAddress}</span><span className="text-[9px] text-[#98a2b3] shrink-0">{message.date ? new Date(message.date).toLocaleDateString() : ""}</span></div>
+                        <div className="mt-1 text-[11px] font-semibold text-[#475569] truncate">{message.subject || "(no subject)"}</div>
+                        <div className="mt-1 text-[10px] text-[#98a2b3] truncate">{message.source !== "inbox" ? message.source : message.text || ""}</div>
+                        {message.direction === "outbound" && message.status === "sent" && message.trackingEnabled && <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          <span title={message.firstOpenAt ? `Opened ${new Date(message.firstOpenAt).toLocaleString()}` : "No open detected; the recipient's email client may block images"} className={`inline-flex items-center gap-1 text-[9px] font-semibold ${message.firstOpenAt ? "text-emerald-700" : "text-[#98a2b3]"}`}><Eye size={10} /> {message.firstOpenAt ? "Opened" : "No open yet"}</span>
+                          <span title={message.firstClickAt ? `First link click ${new Date(message.firstClickAt).toLocaleString()}` : "No link click detected"} className={`inline-flex items-center gap-1 text-[9px] font-semibold ${message.clickCount > 0 ? "text-[#bf2d99]" : "text-[#98a2b3]"}`}><MousePointerClick size={10} /> {message.clickCount} {message.clickCount === 1 ? "click" : "clicks"}</span>
+                        </div>}
+                      </button>)}
+                </div>
+                <div className="shrink-0 px-3 py-2 border-t border-[#e6e8ec] flex items-center justify-between text-[10px] text-[#98a2b3]">
+                  <span>{total ? `${skip + 1}–${Math.min(skip + pageSize, total)} of ${total}` : "0 messages"}</span>
+                  <div className="flex gap-1"><button type="button" disabled={skip === 0 || busy} onClick={() => setSkip(Math.max(0, skip - pageSize))} className="px-2 py-1 rounded disabled:opacity-30 hover:bg-[#f0f2f6]">Prev</button><button type="button" disabled={skip + pageSize >= total || busy} onClick={() => setSkip(skip + pageSize)} className="px-2 py-1 rounded disabled:opacity-30 hover:bg-[#f0f2f6]">Next</button></div>
+                </div>
+              </div>
+              <article className={`min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 ${mobileMessageOpen ? "flex flex-col" : "hidden lg:flex lg:flex-col"}`}>
+                {activeMessage ? <>
+                  <button type="button" onClick={() => setMobileMessageOpen(false)} className="mb-3 inline-flex h-8 w-fit items-center gap-1.5 rounded-full px-2 text-[11px] font-bold text-[#5e51a8] hover:bg-[#f7f3ff] lg:hidden"><ArrowLeft size={14} /> Back to messages</button>
+                  <div className="border-b border-[#e6e8ec] pb-3 mb-4">
+                    <div className="flex items-start gap-3"><h3 className="flex-1 text-base font-bold text-[#2f2b54] break-words">{activeMessage.subject || "(no subject)"}</h3><span className="text-[10px] text-[#98a2b3] shrink-0">{activeMessage.date ? new Date(activeMessage.date).toLocaleString() : ""}</span></div>
+                    <div className="mt-2 text-[11px] text-[#64748b] break-all">From <strong className="text-[#2f2b54]">{activeMessage.fromName ? `${activeMessage.fromName} <${activeMessage.fromAddress}>` : activeMessage.fromAddress}</strong></div>
+                    <div className="mt-1 text-[11px] text-[#64748b] break-all">To <strong className="text-[#2f2b54]">{activeMessage.toAddress}</strong></div>
+                    {activeMessage.direction === "outbound" && activeMessage.status === "sent" && <div className="mt-3 flex flex-wrap gap-2">
+                      {activeMessage.trackingEnabled ? <>
+                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold ${activeMessage.firstOpenAt ? "bg-emerald-50 text-emerald-700" : "bg-[#f0f2f6] text-[#64748b]"}`} title={activeMessage.firstOpenAt ? `First open detected ${new Date(activeMessage.firstOpenAt).toLocaleString()}` : "No open detected; images may be blocked by the recipient's email client"}><Eye size={11} /> {activeMessage.firstOpenAt ? "Opened" : "No open detected"}</span>
+                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold ${activeMessage.clickCount > 0 ? "bg-pink-50 text-[#bf2d99]" : "bg-[#f0f2f6] text-[#64748b]"}`} title={activeMessage.firstClickAt ? `First click ${new Date(activeMessage.firstClickAt).toLocaleString()}` : "No link click detected"}><MousePointerClick size={11} /> {activeMessage.clickCount} {activeMessage.clickCount === 1 ? "click" : "clicks"}</span>
+                      </> : <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[10px] font-semibold text-[#98a2b3]">Tracking unavailable for this message</span>}
+                    </div>}
+                  </div>
+                  {!!activeMessage.clicks?.length && <div className="mb-4 rounded-xl border border-pink-100 bg-pink-50/50 p-3">
+                    <div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#bf2d99]">Clicked links</div>
+                    <div className="space-y-1.5">{activeMessage.clicks.slice().reverse().slice(0, 5).map((click, index) => <div key={`${click.at}-${index}`} className="flex min-w-0 items-start justify-between gap-3 text-[10px]">
+                      <span className="min-w-0 break-all text-[#475569]">{click.url}</span><span className="shrink-0 text-[#98a2b3]">{new Date(click.at).toLocaleString()}</span>
+                    </div>)}</div>
+                  </div>}
+                  {activeMessage.html ? <iframe title="Email content" sandbox="" srcDoc={activeMessage.html} className="w-full min-h-[280px] border-0" /> : <pre className="whitespace-pre-wrap break-words font-sans text-sm text-[#334155]">{activeMessage.text || "(empty message)"}</pre>}
+                  {!!activeMessage.attachments?.length && <div className="mt-4 border-t border-[#e6e8ec] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Attachments</div><div className="flex flex-wrap gap-2">{activeMessage.attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" disabled={!attachment.downloadable} onClick={() => downloadAttachment(activeMessage, index)} className="inline-flex items-center gap-1.5 max-w-full px-3 py-2 rounded-xl border border-[#e6e8ec] text-[11px] font-semibold text-[#5e51a8] disabled:opacity-40"><span className="truncate">{attachment.filename}</span><span className="text-[#98a2b3] shrink-0">{attachment.size ? `${Math.ceil(attachment.size / 1024)} KB` : ""}</span></button>)}</div></div>}
+                  {activeMessage.direction === "inbound" && !isNoReply && current?.isActive && <button type="button" onClick={() => openReply(activeMessage)} className="mt-5 inline-flex h-9 w-fit shrink-0 self-start items-center gap-2 rounded-full border border-[#e6e8ec] px-4 text-xs font-bold text-[#5e51a8] hover:bg-[#f7f3ff]"><ArrowUpRight size={13} /> Reply</button>}
+                  {activeMessage.status === "failed" && <p className="mt-3 text-xs text-red-600">{activeMessage.error || "Message failed to send."}</p>}
+                </> : <div className="h-full min-h-[250px] grid place-items-center text-xs text-[#98a2b3]">Select a message to read it.</div>}
+              </article>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function SenderSettingsTab({ mailboxes, domain, onReload, onError, onSuccess, onDelete }: {
+  mailboxes: AdminEmailMailbox[]
+  domain: string
+  onReload: () => Promise<void>
+  onError: (msg: string) => void
+  onSuccess: (msg: string) => void
+  onDelete: (mailbox: AdminEmailMailbox) => Promise<void>
+}) {
+  const [localPart, setLocalPart] = useState("")
+  const [displayName, setDisplayName] = useState("WeCollably")
+  const [saving, setSaving] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
+
+  async function createAddress(event: React.FormEvent) {
+    event.preventDefault()
+    setSaving(true)
+    try {
+      await createAdminEmailMailbox({ localPart: localPart.trim().toLowerCase(), displayName: displayName.trim() })
+      setLocalPart("")
+      setDisplayName("WeCollably")
+      await onReload()
+      onSuccess("Sender address created")
+    } catch (error: any) {
+      onError(error?.message || "Failed to create sender address")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function toggleAddress(mailbox: AdminEmailMailbox) {
+    if (mailbox.protected) return
+    setBusyId(mailbox.id)
+    try {
+      if (mailbox.isActive) await archiveAdminEmailMailbox(mailbox.id)
+      else await restoreAdminEmailMailbox(mailbox.id)
+      await onReload()
+      onSuccess(mailbox.isActive ? "Sender archived" : "Sender restored")
+    } catch (error: any) {
+      onError(error?.message || "Failed to update sender address")
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function deleteAddress(mailbox: AdminEmailMailbox) {
+    setBusyId(mailbox.id)
+    try {
+      await onDelete(mailbox)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  return (
+    <section className="rounded-3xl border border-[#e6e8ec] bg-white p-4 sm:p-6 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
+        <div>
+          <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2"><Settings2 size={17} className="text-[#5e51a8]" /> Sender addresses</h2>
+          <p className="mt-1 text-[11px] text-[#64748b]">Create and manage the WeCollably addresses available in Inbox, broadcasts, and automations.</p>
+        </div>
+        <span className="rounded-full bg-[#f7f3ff] px-3 py-1.5 text-[10px] font-bold text-[#5e51a8]">@{domain || "domain not configured"}</span>
+      </div>
+
+      <form onSubmit={createAddress} className="grid gap-3 rounded-2xl border border-[#eceaf5] bg-[#faf9ff] p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end sm:p-4">
+        <label className="min-w-0">
+          <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[#64748b]">Email alias</span>
+          <div className="flex h-10 min-w-0 items-center rounded-xl border border-[#e6e8ec] bg-white px-3 focus-within:border-[#8b7bd1]">
+            <input required value={localPart} onChange={event => setLocalPart(event.target.value)} placeholder="team" autoCapitalize="none" autoComplete="off" className="min-w-0 flex-1 text-sm text-[#2f2b54] outline-none" />
+            <span className="shrink-0 text-xs text-[#98a2b3]">@{domain || "…"}</span>
+          </div>
+        </label>
+        <label className="min-w-0">
+          <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[#64748b]">Display name</span>
+          <input value={displayName} onChange={event => setDisplayName(event.target.value)} placeholder="WeCollably Team" className="h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-sm text-[#2f2b54] outline-none focus:border-[#8b7bd1]" />
+        </label>
+        <button type="submit" disabled={saving || !domain} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] px-4 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-50">
+          {saving ? <RefreshCw size={13} className="animate-spin" /> : <Plus size={13} />} Create address
+        </button>
+      </form>
+      <p className="mt-2 text-[10px] text-[#98a2b3]">Example: <strong>team@{domain || "wecollably.com"}</strong>. The protected noreply address stays available for marketing sends and is send-only here.</p>
+      <p className="mt-1 text-[10px] text-[#98a2b3]">Archive an address to stop using it while keeping its history. Only archived addresses with no message or marketing history can be permanently deleted.</p>
+
+      <div className="mt-5 overflow-hidden rounded-2xl border border-[#e6e8ec] divide-y divide-[#f0f2f6]">
+        {mailboxes.map(mailbox => (
+          <div key={mailbox.id} className="flex flex-wrap items-center gap-3 px-3 py-3 sm:px-4">
+            <div className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${mailbox.protected ? "bg-slate-100 text-slate-500" : "bg-[#f7f3ff] text-[#5e51a8]"}`}><Mail size={15} /></div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="truncate text-xs font-bold text-[#2f2b54]">{mailbox.address}</span>
+                {mailbox.protected && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-500">Protected · send only</span>}
+                {!mailbox.isActive && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-700">Archived</span>}
+              </div>
+              <p className="mt-0.5 truncate text-[10px] text-[#64748b]">{mailbox.displayName || "WeCollably"} · {mailbox.protected ? "No inbox or direct replies" : "Inbox and replies enabled"}</p>
+            </div>
+            {!mailbox.protected && <div className="flex shrink-0 items-center gap-1.5">
+              <button type="button" disabled={busyId === mailbox.id} onClick={() => void toggleAddress(mailbox)} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#64748b] transition hover:border-[#5e51a8]/30 hover:text-[#5e51a8] disabled:opacity-50">
+                {busyId === mailbox.id ? <RefreshCw size={12} className="animate-spin" /> : mailbox.isActive ? <Archive size={12} /> : <RotateCcw size={12} />}
+                {mailbox.isActive ? "Archive" : "Restore"}
+              </button>
+              {!mailbox.isActive && <button type="button" disabled={busyId === mailbox.id} onClick={() => void deleteAddress(mailbox)} title="Permanently delete this unused address" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-red-200 px-3 text-[10px] font-bold text-red-600 transition hover:bg-red-50 disabled:opacity-50">
+                {busyId === mailbox.id ? <RefreshCw size={12} className="animate-spin" /> : <Trash2 size={12} />} Delete
+              </button>}
+            </div>}
+          </div>
+        ))}
+        {mailboxes.length === 0 && <p className="px-4 py-8 text-center text-xs text-[#98a2b3]">No sender addresses available.</p>}
+      </div>
+    </section>
   )
 }
 

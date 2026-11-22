@@ -9,6 +9,7 @@ import { Campaign } from "../models/campaign.js"
 import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
 import { uploadAttachment } from "../services/attachmentStorage.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
+import { AdminEmailMailbox, AdminEmailMessage } from "../models/adminEmail.js"
 
 // Payload normalizado — internamente trabalhamos na shape PascalCase do
 // Postmark (histórico), mas o handler aceita tanto Postmark quanto Resend
@@ -173,6 +174,23 @@ function extractLocalPart(payload: InboundPayload): string | null {
   return null
 }
 
+function extractRecipientLocalParts(payload: InboundPayload, configuredDomain: string): string[] {
+  const candidates: string[] = []
+  if (payload.OriginalRecipient) candidates.push(payload.OriginalRecipient)
+  if (payload.To) candidates.push(payload.To)
+  if (Array.isArray(payload.ToFull)) {
+    for (const recipient of payload.ToFull) if (recipient?.Email) candidates.push(recipient.Email)
+  }
+  const locals = new Set<string>()
+  for (const candidate of candidates) {
+    const address = extractEmail(candidate)
+    if (!address) continue
+    const [local, domain] = address.split("@")
+    if (domain === configuredDomain.toLowerCase()) locals.add(local)
+  }
+  return [...locals]
+}
+
 function extractEmail(raw?: string | null): string | null {
   if (!raw) return null
   const m = raw.match(/<([^>]+)>/)
@@ -303,6 +321,91 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       to: payload.To, original: payload.OriginalRecipient, hash: payload.MailboxHash,
     })
     return res.json({ ok: true, ignored: "no_local_part" })
+  }
+
+  // Alias administrativo: mesma entrada de inbound já usada pelos endereços
+  // @MAIL_FROM_DOMAIN. Roteamos antes de procurar username/replyToken para
+  // manter essas caixas separadas das inboxes dos creators.
+  const configuredDomain = (process.env.MAIL_FROM_DOMAIN || "wecollably.com").trim().toLowerCase().replace(/^@/, "")
+  const recipientLocalParts = extractRecipientLocalParts(payload, configuredDomain)
+  if (localPart === "noreply" || recipientLocalParts.includes("noreply")) {
+    return res.json({ ok: true, ignored: "no_reply_address" })
+  }
+  const adminMailbox: any = await AdminEmailMailbox.findOne({
+    localPart: { $in: recipientLocalParts.length ? recipientLocalParts : [localPart] },
+  }).lean()
+  if (adminMailbox) {
+    const messageId = pickHeader(payload.Headers, "Message-Id") || payload.MessageID || null
+    if (messageId) {
+      const duplicate = await AdminEmailMessage.exists({ mailboxId: adminMailbox._id, messageId })
+      if (duplicate) return res.json({ ok: true, deduped: true })
+    }
+    try {
+      const savedMessage: any = await AdminEmailMessage.create({
+        mailboxId: adminMailbox._id,
+        direction: "inbound",
+        fromAddress: extractEmail(payload.FromFull?.Email || payload.From) || "unknown@unknown.invalid",
+        fromName: payload.FromFull?.Name || payload.FromName || "",
+        toAddress: `${adminMailbox.localPart}@${configuredDomain}`,
+        subject: payload.Subject || "(no subject)",
+        html: payload.HtmlBody || "",
+        text: payload.StrippedTextReply || payload.TextBody || "",
+        messageId,
+        inReplyTo: pickHeader(payload.Headers, "In-Reply-To"),
+        references: pickHeader(payload.Headers, "References"),
+        provider,
+        providerMsgId: emailId ? String(emailId) : null,
+        status: "received",
+        receivedAt: new Date(),
+      })
+      const inboundAttachments = (Array.isArray(payload.Attachments) ? payload.Attachments : [])
+        .filter((attachment) => attachment?.Name && !(attachment.ContentDisposition === "inline" && attachment.ContentID))
+        .slice(0, 5)
+      const stored: any[] = []
+      let attachmentBytes = 0
+      for (const attachment of inboundAttachments) {
+        try {
+          let buffer = attachment.Content ? Buffer.from(attachment.Content, "base64") : Buffer.alloc(0)
+          let contentType = attachment.ContentType || "application/octet-stream"
+          if (!buffer.length && provider === "resend" && attachment.Id && emailId) {
+            const downloaded = await fetchResendAttachment(String(emailId), attachment.Id)
+            if (downloaded) {
+              buffer = downloaded.buffer
+              contentType = downloaded.contentType || contentType
+            }
+          }
+          attachmentBytes += buffer.length
+          const gridfsId = buffer.length && attachmentBytes <= 25 * 1024 * 1024
+            ? await uploadAttachment({
+                buffer,
+                filename: String(attachment.Name).slice(0, 200),
+                contentType,
+                userId: String(adminMailbox._id),
+                messageId: String(savedMessage._id),
+              })
+            : null
+          stored.push({
+            filename: String(attachment.Name).slice(0, 200),
+            size: buffer.length || Number(attachment.ContentLength) || 0,
+            contentType,
+            gridfsId,
+          })
+        } catch (attachmentError) {
+          console.warn("[inboundReply] admin mailbox attachment save failed:", attachmentError)
+          stored.push({ filename: String(attachment.Name).slice(0, 200), size: Number(attachment.ContentLength) || 0, contentType: attachment.ContentType || "", gridfsId: null })
+        }
+      }
+      if (stored.length) {
+        savedMessage.attachments = stored
+        await savedMessage.save()
+      }
+    } catch (e: any) {
+      if (e?.code !== 11000) {
+        console.error("[inboundReply] admin mailbox message save failed:", e?.message || e)
+        return res.status(500).json({ ok: false, error: "admin_mailbox_save_failed" })
+      }
+    }
+    return res.json({ ok: true, adminMailboxId: String(adminMailbox._id) })
   }
 
   const inReplyToHeader = pickHeader(payload.Headers, "In-Reply-To")

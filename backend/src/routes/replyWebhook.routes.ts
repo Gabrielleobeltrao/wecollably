@@ -9,9 +9,10 @@ const router = Router()
 // e apontar para POST {API}/webhooks/inbound-reply
 router.post("/webhooks/inbound-reply", inboundReplyWebhook)
 
-// Resend delivery events (bounce, complaint, delivered, etc).
+// Resend events (delivery, bounce, open, click, etc.).
 // Configurar em Resend Dashboard → Webhooks → Add endpoint pointing to
-// POST {API}/webhooks/resend-events com Bearer = RESEND_WEBHOOK_SECRET.
+// POST {API}/webhooks/resend-events. Guardar o signing secret em
+// RESEND_WEBHOOK_SECRET para validar a assinatura Svix.
 router.post("/webhooks/resend-events", resendEventsWebhook)
 
 export default router
