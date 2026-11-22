@@ -56,7 +56,7 @@ export function PwaInstallProvider({ children }: { children: ReactNode }) {
     if (launchedAsInstalledApp) reportInstalled("standalone_launch")
 
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/service-worker.js").catch(error => {
+      navigator.serviceWorker.register("/service-worker.js", { updateViaCache: "none" }).catch(error => {
         console.warn("[pwa] service worker registration failed", error)
       })
     }

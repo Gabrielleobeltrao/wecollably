@@ -1,34 +1,9 @@
 const FALLBACK_URL = "/"
-const SHELL_CACHE = "wecollably-app-shell-v1"
-
-async function cacheAppShell() {
-  const cache = await caches.open(SHELL_CACHE)
-  const rootRequest = new Request(new URL("/", self.location.origin), { cache: "reload" })
-  const response = await fetch(rootRequest)
-  if (!response.ok) throw new Error("Could not fetch the app shell")
-  const html = await response.clone().text()
-  await cache.put(rootRequest, response)
-
-  // Cache only the public, content-hashed Vite bundle referenced by index.html.
-  // Authenticated API responses and user content are never placed in Cache Storage.
-  const assetPaths = [...html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+)["']/g)].map(match => match[1])
-  await Promise.all(assetPaths.map(async path => {
-    try {
-      const request = new Request(new URL(path, self.location.origin), { cache: "reload" })
-      const asset = await fetch(request)
-      if (asset.ok) await cache.put(request, asset)
-    } catch { /* a missing optional asset should not block installation */ }
-  }))
-  await Promise.all(["/manifest.webmanifest", "/icons/wecollably-192.png", "/icons/wecollably-512.png"].map(async path => {
-    try {
-      const request = new Request(new URL(path, self.location.origin), { cache: "reload" })
-      const asset = await fetch(request)
-      if (asset.ok) await cache.put(request, asset)
-    } catch { /* optional metadata / icons */ }
-  }))
-}
+const SHELL_CACHE = "wecollably-app-shell-v2"
 
 self.addEventListener("install", event => {
+  // Activate immediately; don't delay app installation while downloading a
+  // large JS bundle on a mobile connection. The shell fills the cache at runtime.
   event.waitUntil(self.skipWaiting())
 })
 
@@ -47,15 +22,33 @@ self.addEventListener("fetch", event => {
 
   if (request.mode === "navigate") {
     const rootRequest = new Request(new URL("/", self.location.origin))
-    event.respondWith(fetch(request).catch(async () => (await caches.match(rootRequest)) || Response.error()))
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(request)
+        if (response.ok) {
+          const cache = await caches.open(SHELL_CACHE)
+          await cache.put(rootRequest, response.clone())
+        }
+        return response
+      } catch {
+        return (await caches.match(rootRequest)) || Response.error()
+      }
+    })())
     return
   }
 
   if (url.pathname.startsWith("/assets/")) {
     event.respondWith((async () => {
-      const cached = await caches.match(request)
-      if (cached) return cached
-      return fetch(request)
+      try {
+        const response = await fetch(request)
+        if (response.ok && response.type === "basic") {
+          const cache = await caches.open(SHELL_CACHE)
+          await cache.put(request, response.clone())
+        }
+        return response
+      } catch {
+        return (await caches.match(request)) || Response.error()
+      }
     })())
   }
 })
@@ -71,8 +64,8 @@ self.addEventListener("push", event => {
   const title = String(payload.title || "WeCollably")
   const options = {
     body: String(payload.body || "You have a new update."),
-    icon: "/icons/wecollably-192.png",
-    badge: "/icons/wecollably-192.png",
+    icon: "/icons/wecollably-192-white.png",
+    badge: "/icons/wecollably-192-white.png",
     tag: payload.notificationId ? `wecollably-${payload.notificationId}` : undefined,
     data: { url: typeof payload.url === "string" && payload.url.startsWith("/") && !payload.url.startsWith("//") ? payload.url : FALLBACK_URL },
   }

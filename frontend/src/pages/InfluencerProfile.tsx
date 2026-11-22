@@ -423,9 +423,14 @@ export default function InfluencerProfile() {
   */
 
   async function handleLogout() {
-    try { await authClient.signOut() } catch {}
-    localStorage.removeItem("user")
-    navigate("/login", { replace: true })
+    try {
+      const { error } = await authClient.signOut()
+      if (error) throw new Error(error.message || "Sign out failed")
+      localStorage.removeItem("user")
+      navigate("/login", { replace: true })
+    } catch {
+      setToast({ type: "error", message: "We couldn't end your session. Check your connection and try signing out again." })
+    }
   }
 
   // ===== Personal form =====

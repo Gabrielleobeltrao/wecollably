@@ -352,7 +352,7 @@ export default function ProductTour() {
     let canceled = false
     ;(async () => {
       try {
-        const user: any = await fetchCurrentUser()
+        const user: any = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
         if (canceled) return
         if (!user) return
         if (!user.emailVerified) return

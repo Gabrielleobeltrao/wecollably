@@ -110,7 +110,7 @@ export default function FirstPitchGuide() {
     let alive = true
     const load = async () => {
       try {
-        const user: any = await fetchCurrentUser()
+        const user: any = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
         if (!alive || !user) return
         setUserId(String(user.id || user._id || ""))
         if (!user.emailVerified || user.firstPitchTutorial !== "pending") return
@@ -139,7 +139,7 @@ export default function FirstPitchGuide() {
 
   useEffect(() => {
     const refresh = () => {
-      void fetchCurrentUser().then((user: any) => {
+      void fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 }).then((user: any) => {
         if (!user?.emailVerified || user?.firstPitchTutorial !== "pending") return
         const id = String(user.id || user._id || "")
         if (!id) return

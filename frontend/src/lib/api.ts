@@ -1888,6 +1888,8 @@ export type ListBrandsParams = {
   // Admin-only: inclui emails com bouncedAt no payload pra UI poder mostrar
   // ícone de "email inválido" em vez de filtrar (comportamento normal).
   includeBounced?: boolean
+  /** Evita bloquear a navegação quando a listagem é um dado secundário da página. */
+  globalLoading?: boolean
 }
 
 export type ListBrandsResponse = {
@@ -1940,15 +1942,15 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
     includeBounced: params.includeBounced ? "true" : undefined,
   })
 
-  const res = await apiFetch(`${BASE_URL}/brands?${query}`)
+  const res = await apiFetch(`${BASE_URL}/brands?${query}`, { globalLoading: params.globalLoading ?? true })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to list brands")
   return data as ListBrandsResponse
 }
 
 // GET /brands/:id
-export async function getBrand(id: string): Promise<Brand> {
-  const res = await apiFetch(`${BASE_URL}/brands/${id}`)
+export async function getBrand(id: string, options: { globalLoading?: boolean } = {}): Promise<Brand> {
+  const res = await apiFetch(`${BASE_URL}/brands/${id}`, { globalLoading: options.globalLoading ?? true })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to get brand")
   return data as Brand
@@ -2635,6 +2637,7 @@ export async function listConversations(opts?: {
   followupOnly?: boolean
   coldOnly?: boolean
   categoryId?: string
+  globalLoading?: boolean
 }) {
   const qs = new URLSearchParams()
   if (opts?.status) qs.set("status", opts.status)
@@ -2655,6 +2658,7 @@ export async function listConversations(opts?: {
   if (opts?.includeTotalUnread === false) qs.set("includeTotalUnread", "false")
   const res = await apiFetch(`${API_ORIGIN}/inbox/conversations?${qs.toString()}`, {
     headers: { ...authHeaders() },
+    globalLoading: opts?.globalLoading ?? true,
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to load conversations")
@@ -2779,8 +2783,8 @@ export async function setConversationStarred(id: string, starred: boolean) {
   return data as { ok: true; isStarred: boolean }
 }
 
-export async function listInboxCategories() {
-  const res = await apiFetch(`${API_ORIGIN}/inbox/categories`, { headers: { ...authHeaders() } })
+export async function listInboxCategories(options: { globalLoading?: boolean } = {}) {
+  const res = await apiFetch(`${API_ORIGIN}/inbox/categories`, { headers: { ...authHeaders() }, globalLoading: options.globalLoading ?? true })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to load categories")
   return data as { categories: InboxCategory[] }

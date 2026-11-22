@@ -23,14 +23,18 @@ export default function Login() {
     setError(null)
     setLoading(true)
     try {
-      const { error } = await authClient.signIn.email({ email, password })
+      const { error } = await authClient.signIn.email({ email, password, rememberMe: true })
       if (error) {
         const code = String(error.code || "")
         setError(ERR_MAP[code] || error.message || "Sign in failed")
         return
       }
-      // Força BA a cachear a session antes de navegar — evita race com ProtectedRoute.
-      await authClient.getSession()
+      // A confirmação de sessão evita uma corrida com ProtectedRoute, mas não
+      // pode prender o login caso o primeiro request do Safari/PWA fique lento.
+      await Promise.race([
+        authClient.getSession().catch(() => undefined),
+        new Promise<void>(resolve => window.setTimeout(resolve, 8_000)),
+      ])
       navigate("/HomeCreator", { replace: true })
     } catch (e: any) {
       setError(e?.message || "Sign in failed")

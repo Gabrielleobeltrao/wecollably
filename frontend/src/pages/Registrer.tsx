@@ -50,6 +50,7 @@ export default function Register() {
         name:      fullName,
         firstName: firstName.trim(),
         lastName:  lastName.trim(),
+        rememberMe: true,
       } as any)
 
       if (error) {
@@ -60,7 +61,7 @@ export default function Register() {
 
       // Garantia: signup já cria sessão por padrão, mas pedimos signIn explícito
       // pra cobrir o caso de BA não auto-logar.
-      await authClient.signIn.email({ email: normEmail, password }).catch(() => null)
+      await authClient.signIn.email({ email: normEmail, password, rememberMe: true }).catch(() => null)
       await authClient.getSession()
       clearAffiliateAttribution()
       navigate("/HomeCreator", { replace: true })

@@ -83,7 +83,7 @@ function scoreBrand(opts: {
 // ---------- main ----------
 export async function recommendFeaturedBrand(user: { id?: string; firstName?: string }) {
   // 1) puxar conversas recentes p/ priorizar marcas tocadas (post-migração: Conversation = atividade)
-  const recent = await listConversations({ limit: 30 }).catch(() => ({ items: [] as any[], totalUnread: 0 }))
+  const recent = await listConversations({ limit: 30, globalLoading: false }).catch(() => ({ items: [] as any[], totalUnread: 0 }))
   const items: Array<{ brandId?: string; createdAt?: string }> = (recent?.items ?? []).map((c: any) => ({
     brandId: c.brandId,
     createdAt: c.lastMessageAt,
@@ -105,9 +105,9 @@ export async function recommendFeaturedBrand(user: { id?: string; firstName?: st
   //    - + fallback primeira página sem filtro
   const seed = user.id || user.firstName || "seed"
   const [byActivity, listQ, listAll] = await Promise.all([
-    Promise.all(recentBrandIds.map(id => getBrand(id).catch(() => null))),
-    listBrands({ page: 1, q: user.firstName?.trim() || undefined }).catch(() => null),
-    listBrands({ page: 1 }).catch(() => null),
+    Promise.all(recentBrandIds.map(id => getBrand(id, { globalLoading: false }).catch(() => null))),
+    listBrands({ page: 1, q: user.firstName?.trim() || undefined, globalLoading: false }).catch(() => null),
+    listBrands({ page: 1, globalLoading: false }).catch(() => null),
   ])
 
   const poolMap = new Map<string, ApiBrand>()

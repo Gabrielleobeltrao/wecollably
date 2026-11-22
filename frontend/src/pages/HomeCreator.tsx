@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Star, Heart, Smartphone, Download, BellRing, X } from "lucide-react"
+import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Star, Heart, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { authClient } from "../lib/authClient"
 import { apiFetch, fetchCurrentUser, getUserPushSettings, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, toPublicUrl, hasFollowups, type ConversationListItem, type InboxCategory, type PlanName, type SystemPopupAction } from "../lib/api"
@@ -118,6 +118,8 @@ async function refreshMeToLocal() {
   const res = await apiFetch(`${import.meta.env.VITE_API_URL}/user/me`, {
     credentials: "include",
     headers: { "Content-Type": "application/json" },
+    globalLoading: false,
+    timeoutMs: 15_000,
   })
   const data = await res.json().catch(() => ({}))
   if (res.ok && data?.user) {
@@ -169,7 +171,7 @@ export default function Home() {
 
     async function syncAfterCheckout() {
       try {
-        const me = await fetchCurrentUser()
+        const me = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
         if (me) {
           localStorage.setItem("user", JSON.stringify(me))
           setUser?.(me)
@@ -186,30 +188,52 @@ export default function Home() {
 
   // carregar usuário (localStorage / retorno stripe)
   useEffect(() => {
+    let alive = true
     const fromStripe = sessionStorage.getItem("awaitStripeReturn") === "1"
     const load = async () => {
+      let u: any = null
+      const readCachedUser = () => {
+        try {
+          const raw = localStorage.getItem("user")
+          return raw ? JSON.parse(raw) : null
+        } catch {
+          return null
+        }
+      }
+
+      u = readCachedUser()
+      // Renderiza o cache já na primeira abertura; a atualização de rede não
+      // deve deixar a Home vazia enquanto a sessão termina de sincronizar.
+      if (alive && u) setUser(mapHomeUser(u))
+
       if (fromStripe) {
         await new Promise((r) => setTimeout(r, 600))
-        await refreshMeToLocal()
-        sessionStorage.removeItem("awaitStripeReturn")
+        try {
+          await refreshMeToLocal()
+        } catch {
+          // O retorno do checkout não deve prender a Home se a API estiver lenta.
+        } finally {
+          sessionStorage.removeItem("awaitStripeReturn")
+        }
+        u = readCachedUser() || u
+        if (alive && u) setUser(mapHomeUser(u))
       }
-      // Cache do localStorage só pra render inicial rápido — sempre refaz o
-      // fetch pra garantir campos novos (emailVerified, etc).
-      let u: any = null
-      const raw = localStorage.getItem("user")
-      if (raw) {
-        try { u = JSON.parse(raw) } catch {}
-      }
-      const fresh = await fetchCurrentUser()
-      if (fresh) {
-        u = fresh
-        localStorage.setItem("user", JSON.stringify(fresh))
-      }
-      if (!u) return
 
-      setUser(mapHomeUser(u))
+      // Atualiza sessão e quotas sem cobrir a interface com o loader global.
+      try {
+        const fresh = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
+        if (fresh) {
+          u = fresh
+          localStorage.setItem("user", JSON.stringify(fresh))
+        }
+      } catch {
+        // Mantém o usuário cacheado para a Home continuar utilizável offline/lenta.
+      }
+
+      if (alive && u) setUser(mapHomeUser(u))
     }
-    load()
+    void load()
+    return () => { alive = false }
   }, [])
 
   // Um grant manual pode ser alterado enquanto a Home está aberta em outra aba.
@@ -221,7 +245,7 @@ export default function Home() {
       if (!alive || inFlight || document.visibilityState === "hidden") return
       inFlight = true
       try {
-        const fresh = await fetchCurrentUser()
+        const fresh = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
         if (!alive || !fresh) return
         localStorage.setItem("user", JSON.stringify(fresh))
         setUser(mapHomeUser(fresh))
@@ -246,7 +270,7 @@ export default function Home() {
     ;(async () => {
       try {
         setConvLoading(true)
-        const data = await listConversations({ limit: 10 })
+        const data = await listConversations({ limit: 10, globalLoading: false })
         if (!alive) return
         // Filtra archived (mantém open/replied) e ordena: unread primeiro, depois data.
         // Mostra 6 — cada linha estica pra preencher a altura disponível do card.
@@ -270,7 +294,7 @@ export default function Home() {
 
   useEffect(() => {
     let alive = true
-    listInboxCategories()
+    listInboxCategories({ globalLoading: false })
       .then(result => { if (alive) setInboxCategories(result.categories) })
       .catch(() => { if (alive) setInboxCategories([]) })
     return () => { alive = false }
@@ -294,7 +318,7 @@ export default function Home() {
           // já temos a brand do dia → busca e usa
           try {
             const { getBrand } = await import("../lib/api")
-            const b = await getBrand(storedId)
+            const b = await getBrand(storedId, { globalLoading: false })
             if (!cancelled) setFeaturedBrand(b)
             return
           } catch {
@@ -732,6 +756,23 @@ function StatTile({
 // ===== App installation card =====
 function AppInstallCard() {
   const { isInstalled, installAvailable, install } = usePwaInstall()
+  const [helperOpen, setHelperOpen] = useState(false)
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+
+  useEffect(() => {
+    const openHelper = () => setHelperOpen(true)
+    window.addEventListener("wecollably:open-install-helper", openHelper)
+    return () => window.removeEventListener("wecollably:open-install-helper", openHelper)
+  }, [])
+
+  async function handleInstall() {
+    if (!installAvailable) {
+      setHelperOpen(true)
+      return
+    }
+    const outcome = await install()
+    if (outcome !== "accepted") setHelperOpen(true)
+  }
 
   return (
     <section className="rounded-2xl border border-[#e6e8ec] bg-white px-5 py-4">
@@ -739,14 +780,46 @@ function AppInstallCard() {
         <div className="flex min-w-0 items-start gap-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#fff1c2] via-[#ffe0c9] to-[#f5d9ef] text-[#7252a2]"><Smartphone size={16} /></span>
           <div className="min-w-0">
-            <h2 className="text-xs font-bold text-[#2f2b54]">WeCollably on your Home Screen</h2>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-[#64748b]">Get brand replies and important account alerts on your device. Choose which alerts you want in Settings.</p>
+            <h2 className="text-xs font-bold text-[#2f2b54]">Take WeCollably with you</h2>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-[#64748b]">Add WeCollably to your Home Screen for quick, app-like access. Push notifications can be enabled separately.</p>
           </div>
         </div>
-        {isInstalled ? <Link to="/profile-influencer?section=settings" className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#e6e8ec] bg-white px-3 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f7f3ff]">Manage app alerts <ArrowRight size={12} /></Link>
-          : installAvailable ? <button type="button" onClick={() => void install()} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90"><Download size={12} /> Add app</button>
-          : <Link to="/profile-influencer?section=settings" className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#e6e8ec] bg-white px-3 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f7f3ff]">App setup <ArrowRight size={12} /></Link>}
+        {isInstalled
+          ? <span className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#e6e8ec] bg-[#fafbfc] px-3 text-[10px] font-bold text-[#5e51a8]"><Check size={12} /> App installed</span>
+          : <button type="button" onClick={() => void handleInstall()} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90"><Download size={12} /> {ios ? "Show install steps" : "Add to Home Screen"}</button>}
       </div>
+      {helperOpen && <div className="fixed inset-0 z-[10020] flex items-center justify-center bg-[#19162b]/55 p-4 backdrop-blur-sm" onClick={() => setHelperOpen(false)}>
+        <section role="dialog" aria-modal="true" aria-labelledby="install-helper-title" className="w-full max-w-md overflow-hidden rounded-3xl border border-white/70 bg-white shadow-[0_24px_90px_rgba(24,20,46,0.28)]" onClick={event => event.stopPropagation()}>
+          <div className="h-1.5 bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7]" />
+          <div className="p-5 sm:p-6">
+            <div className="flex items-start gap-4">
+              <img src="/icons/wecollably-180-white.png" alt="" className="h-16 w-16 shrink-0 rounded-[20px] border border-[#ececf1] bg-white shadow-sm" />
+              <div className="min-w-0 flex-1">
+                <h2 id="install-helper-title" className="text-base font-bold text-[#2f2b54]">Install WeCollably</h2>
+                <p className="mt-1 text-xs leading-relaxed text-[#64748b]">Keep your inbox one tap away with an app-like shortcut on your phone.</p>
+              </div>
+              <button type="button" aria-label="Close" onClick={() => setHelperOpen(false)} className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#8790a0] hover:bg-[#f3f4f7]"><X size={16} /></button>
+            </div>
+
+            {ios ? <div className="mt-5 rounded-2xl border border-[#eeeaf7] bg-[#faf9fd] p-4">
+              <p className="text-xs font-bold text-[#2f2b54]">On iPhone or iPad</p>
+              <ol className="mt-3 space-y-3 text-xs leading-relaxed text-[#566174]">
+                <li className="flex gap-2.5"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white text-[#7252a2] shadow-sm"><Share size={13} /></span><span>Open this page in <strong>Safari</strong> and tap <strong>Share</strong>.</span></li>
+                <li className="flex gap-2.5"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white text-[#7252a2] shadow-sm"><Plus size={14} /></span><span>Choose <strong>Add to Home Screen</strong>.</span></li>
+                <li className="flex gap-2.5"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white text-[#7252a2] shadow-sm"><Check size={13} /></span><span>Turn on <strong>Open as Web App</strong> if it appears, then tap <strong>Add</strong>.</span></li>
+              </ol>
+              <p className="mt-3 pl-[34px] text-[10px] leading-relaxed text-[#8a91a0]">If you opened this in another browser, copy this page address and open it in Safari first.</p>
+            </div> : <div className="mt-5 rounded-2xl border border-[#eeeaf7] bg-[#faf9fd] p-4">
+              <p className="text-xs font-bold text-[#2f2b54]">On Android or desktop</p>
+              <p className="mt-2 text-xs leading-relaxed text-[#566174]">Open your browser menu and choose <strong>Install app</strong> or <strong>Add to Home Screen</strong>. If your browser offers an Install button in the address bar, you can use that too.</p>
+              <div className="mt-3 flex items-center gap-2 text-[10px] text-[#8a91a0]"><MoreHorizontal size={15} /> The wording depends on your browser.</div>
+            </div>}
+
+            <p className="mt-4 text-[10px] leading-relaxed text-[#8a91a0]">Adding the app shortcut does not turn notifications on automatically. You can enable push alerts separately in your account settings.</p>
+            <button type="button" onClick={() => setHelperOpen(false)} className="mt-5 flex h-10 w-full items-center justify-center rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] text-xs font-bold text-white hover:opacity-90">Got it</button>
+          </div>
+        </section>
+      </div>}
     </section>
   )
 }
@@ -859,7 +932,9 @@ function NotificationNudge({ userId }: { userId: string }) {
       </div>
       <div className="mt-3 flex items-center justify-between gap-3 pl-12">
         <button type="button" onClick={() => { trackAction("not_now"); snooze(14, true) }} className="text-[10px] font-semibold text-[#98a2b3] hover:text-[#64748b]">Not now</button>
-        <Link to="/profile-influencer?section=settings" onClick={() => { trackAction("cta_click"); snooze(30, false) }} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90">{needsInstall ? "See setup" : "Choose alerts"}<ArrowRight size={12} /></Link>
+        {needsInstall
+          ? <button type="button" onClick={() => { trackAction("cta_click"); snooze(30, false); window.dispatchEvent(new Event("wecollably:open-install-helper")) }} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90">Show install steps<ArrowRight size={12} /></button>
+          : <Link to="/profile-influencer?section=settings" onClick={() => { trackAction("cta_click"); snooze(30, false) }} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90">Choose alerts<ArrowRight size={12} /></Link>}
       </div>
     </div>
   </aside>
