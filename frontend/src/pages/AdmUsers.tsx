@@ -223,13 +223,16 @@ export default function AdmUsers() {
     setSavingPushPreference(key)
     try {
       const saved = await adminUpdateUserPushPreferences(openId, next)
-      setDetail(previous => previous?.user.id === openId ? {
-        ...previous,
-        appExperience: {
-          ...previous.appExperience,
-          pushPreferences: saved,
-        },
-      } : previous)
+      setDetail(previous => {
+        if (previous?.user.id !== openId || !previous.appExperience) return previous
+        return {
+          ...previous,
+          appExperience: {
+            ...previous.appExperience,
+            pushPreferences: saved,
+          },
+        }
+      })
       setToast({ type: "success", message: "Notification preference updated." })
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Could not update notification preference." })
