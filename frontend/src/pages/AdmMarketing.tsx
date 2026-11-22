@@ -32,6 +32,7 @@ import {
   listScheduledPushAlerts, createScheduledPushAlert, cancelScheduledPushAlert, previewScheduledPushAudience,
   getAdminSystemPopups, setAdminSystemPopupEnabled,
   type MarketingCampaign, type EmailTrigger, type MarketingRecipientFilter, type EmailTriggerCondition,
+  type MarketingCampaignDispatchResult,
   type MarketingTemplate, type MarketingCampaignDetail, type EmailTriggerDetail, type MarketingSendRow,
   type MarketingSendLogRow, type MarketingSendsLogFilter,
   type MarketingDetailSendsResponse,
@@ -43,6 +44,29 @@ import {
 import { Eye, FileCode, Sparkles } from "lucide-react"
 
 const PLAN_OPTIONS: PlanName[] = ["free", "pro", "plus", "max"]
+
+function campaignDispatchFeedback(result: MarketingCampaignDispatchResult) {
+  const skippedOptOut = result.skippedOptOut || 0
+  const skippedAlreadySent = result.skippedAlreadySent || 0
+  const skippedNotYet = result.skippedNotYet || 0
+  if (result.failed > 0) {
+    const detail = result.errors?.[0] ? ` ${result.errors[0]}` : " Check the campaign send log for the provider error."
+    return { type: "error" as const, message: `${result.sent} sent, ${result.failed} failed.${detail}` }
+  }
+  if (result.sent > 0) {
+    return { type: "success" as const, message: `${result.sent} email${result.sent === 1 ? "" : "s"} accepted by the email provider${skippedOptOut || skippedAlreadySent ? ` · ${skippedOptOut} opted out · ${skippedAlreadySent} already sent` : ""}.` }
+  }
+  if (skippedOptOut > 0) {
+    return { type: "error" as const, message: `No email sent: ${skippedOptOut} selected account${skippedOptOut === 1 ? " has" : "s have"} opted out of marketing emails.` }
+  }
+  if (skippedAlreadySent > 0) {
+    return { type: "info" as const, message: `No email sent: ${skippedAlreadySent} selected account${skippedAlreadySent === 1 ? " already received" : "s already received"} this broadcast.` }
+  }
+  if (skippedNotYet > 0) {
+    return { type: "info" as const, message: "No email sent yet: this broadcast is waiting for the selected recipient's scheduled local time." }
+  }
+  return { type: "error" as const, message: "No email was sent. The audience preview matched no eligible accounts." }
+}
 
 type Tab = "inbox" | "campaigns" | "triggers" | "templates" | "analytics" | "senders"
 
@@ -269,9 +293,14 @@ export default function AdmMarketing() {
     })
     if (!ok) return
     try {
-      await sendMarketingCampaign(id)
-      setToast({ type: "info", message: "Dispatching — will reflect in stats in a moment" })
-      setTimeout(refresh, 2500)
+      const outcome = await sendMarketingCampaign(id)
+      if (outcome.dispatch) {
+        setToast(campaignDispatchFeedback(outcome.dispatch))
+        refresh()
+      } else {
+        setToast({ type: "info", message: "Broadcast dispatching in the background; stats will update when it finishes." })
+        setTimeout(refresh, 2500)
+      }
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Failed" })
     }
@@ -459,6 +488,7 @@ export default function AdmMarketing() {
           onClose={() => setCampaignModalOpen(false)}
           onSaved={() => { setCampaignModalOpen(false); refresh() }}
           onError={(msg) => setToast({ type: "error", message: msg })}
+          onFeedback={(type, message) => setToast({ type, message })}
         />
       )}
 
@@ -2086,13 +2116,14 @@ function conditionLabel(c: EmailTriggerCondition): string {
 // ============================================================
 // CAMPAIGN MODAL
 // ============================================================
-function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onError }: {
+function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onError, onFeedback }: {
   campaign: MarketingCampaign | null
   templates: MarketingTemplate[]
   mailboxes: AdminEmailMailbox[]
   onClose: () => void
   onSaved: () => void
   onError: (msg: string) => void
+  onFeedback: (type: "success" | "error" | "info", message: string) => void
 }) {
   const readOnly = !!campaign && (campaign.status === "sent" || campaign.status === "sending" || campaign.status === "canceled")
   const [name, setName] = useState(campaign?.name || "")
@@ -2193,7 +2224,9 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
       return
     }
     if (opts.sendNow && hasManualRecipients && preview?.effective === 0) {
-      onError("There are no eligible accounts in this recipient preview.")
+      onError(preview.optOut > 0
+        ? `No email sent: ${preview.optOut} selected account${preview.optOut === 1 ? " has" : "s have"} opted out of marketing emails.`
+        : "No email sent: the selected address does not match an existing account or the other active filters.")
       return
     }
     if (!opts.sendNow && deliveryMode === "absolute" && schedulePreset === "custom" && scheduledDateTime && new Date(scheduledDateTime).getTime() <= Date.now()) {
@@ -2229,9 +2262,27 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
       }
       if (campaign) {
         await updateMarketingCampaign(campaign.id, payload)
-        if (opts.sendNow) await sendMarketingCampaign(campaign.id)
+        if (opts.sendNow) {
+          const outcome = await sendMarketingCampaign(campaign.id)
+          if (outcome.dispatch) {
+            const feedback = campaignDispatchFeedback(outcome.dispatch)
+            onFeedback(feedback.type, feedback.message)
+          } else {
+            onFeedback("info", "Broadcast dispatching in the background; stats will update when it finishes.")
+          }
+        }
       } else {
-        await createMarketingCampaign(payload)
+        const created = await createMarketingCampaign(payload)
+        if (opts.sendNow) {
+          if (created.dispatch) {
+            const feedback = campaignDispatchFeedback(created.dispatch)
+            onFeedback(feedback.type, feedback.message)
+          } else if (created.dispatchError) {
+            onFeedback("error", `Campaign saved, but sending could not start: ${created.dispatchError}`)
+          } else if (created.dispatching) {
+            onFeedback("info", "Broadcast dispatching in the background; stats will update when it finishes.")
+          }
+        }
       }
       onSaved()
     } catch (e: any) {

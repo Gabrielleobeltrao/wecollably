@@ -3003,6 +3003,22 @@ export type MarketingStats = {
   clicked?: number
 }
 
+export type MarketingCampaignDispatchResult = {
+  sent: number
+  failed: number
+  skippedOptOut: number
+  skippedAlreadySent: number
+  skippedNotYet?: number
+  errors?: string[]
+}
+
+export type CreateMarketingCampaignResult = {
+  campaign: MarketingCampaign
+  dispatch?: MarketingCampaignDispatchResult
+  dispatching?: boolean
+  dispatchError?: string
+}
+
 export type MarketingDeliveryMode = "absolute" | "user_local"
 
 export type MarketingCampaign = {
@@ -3192,15 +3208,22 @@ export async function createMarketingCampaign(payload: {
   scheduledLocalDate?: string | null
   scheduledLocalHour?: number | null
   sendNow?: boolean
-}): Promise<MarketingCampaign> {
+}): Promise<CreateMarketingCampaignResult> {
   const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    globalLoading: !payload.sendNow,
+    timeoutMs: payload.sendNow && (payload.filter?.emails?.length || 0) > 0 ? 180_000 : 30_000,
   })
   const d = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(d?.error || "Failed to create campaign")
-  return d.data
+  return {
+    campaign: d.data,
+    dispatch: d.dispatch,
+    dispatching: !!d.dispatching,
+    dispatchError: d.dispatchError,
+  }
 }
 
 export async function updateMarketingCampaign(id: string, patch: Partial<{
@@ -3222,7 +3245,7 @@ export async function updateMarketingCampaign(id: string, patch: Partial<{
   return d.data
 }
 
-export async function sendMarketingCampaign(id: string): Promise<void> {
+export async function sendMarketingCampaign(id: string): Promise<{ dispatching: boolean; dispatch?: MarketingCampaignDispatchResult }> {
   // The modal/page already locks its send action and shows progress. A batch
   // dispatch can take much longer than a normal page load, so keep it local.
   const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns/${id}/send`, { method: "POST", globalLoading: false, timeoutMs: 180_000 })
@@ -3230,6 +3253,8 @@ export async function sendMarketingCampaign(id: string): Promise<void> {
     const d = await res.json().catch(() => ({}))
     throw new Error(d?.error || "Failed to send")
   }
+  const d = await res.json().catch(() => ({}))
+  return { dispatching: !!d.dispatching, dispatch: d.dispatch }
 }
 
 export async function deleteMarketingCampaign(id: string): Promise<void> {
