@@ -29,6 +29,8 @@ const db = client.db() // db do path da URI (.../wecollably_dev)
 const FRONT_BASE = (process.env.FRONT_BASE_URL || "http://localhost:5180").replace(/\/+$/, "")
 const APP_BASE   = (process.env.APP_BASE_URL   || "http://localhost:8181").replace(/\/+$/, "")
 const isProd = process.env.NODE_ENV === "production"
+const appHostname = new URL(APP_BASE).hostname.toLowerCase()
+const shareProductionAuthCookies = isProd && (appHostname === "wecollably.com" || appHostname.endsWith(".wecollably.com"))
 
 /**
  * Reescreve a query `callbackURL` no link gerado pelo Better Auth pra apontar
@@ -102,7 +104,20 @@ export const auth = betterAuth({
   },
 
   // ===== Cookies (cross-domain em prod, lax em dev) =====
+  // The frontend (www) and API live on sibling subdomains. Use a parent-domain
+  // cookie so Safari/PWA keeps the session across launches. The v2 cookie name
+  // avoids colliding with older host-only API cookies during this migration.
+  session: {
+    expiresIn: 60 * 60 * 24 * 30, // 30 days, extended while the user remains active
+    updateAge: 60 * 60 * 24,      // renew at most once per day
+  },
   advanced: {
+    ...(shareProductionAuthCookies ? {
+      crossSubDomainCookies: { enabled: true, domain: "wecollably.com" },
+    } : {}),
+    cookies: {
+      session_token: { name: "wc_session_v2" },
+    },
     defaultCookieAttributes: {
       sameSite: isProd ? "none" : "lax",
       secure:   isProd,
