@@ -7,6 +7,7 @@ import { getMailer } from "../services/mailer/index.js"
 import { getMailDomain, getNoReplyAddress, serializeAdminMailbox } from "../services/adminEmail.js"
 import { getAttachmentInfo, openDownloadStream, uploadAttachment } from "../services/attachmentStorage.js"
 import { injectOpenPixel, newTrackingId } from "../services/outreach.js"
+import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 
 const MAX_ADMIN_ATTACHMENTS = 5
 const MAX_ADMIN_ATTACHMENT_BYTES = 5 * 1024 * 1024
@@ -18,7 +19,7 @@ function escapeHtml(value: string) {
 }
 
 function apiBase() {
-  return (process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181").trim().replace(/\/+$/, "")
+  return getPublicApiBaseUrl()
 }
 
 function adminEmailTrackingUrl(rawUrl: string, trackingId: string): string | null {

@@ -4,6 +4,7 @@ import { User } from "../models/user.js"
 import { MarketingCampaign, MarketingSend, EmailTrigger } from "../models/marketing.js"
 import { getMailer } from "./mailer/index.js"
 import { injectOpenPixel, newTrackingId } from "./outreach.js"
+import { getPublicApiBaseUrl } from "./publicApiUrl.js"
 import { getAdminSenderName, resolveAdminSenderAddress } from "./adminEmail.js"
 
 /**
@@ -18,9 +19,7 @@ function frontBase(): string {
   return (process.env.FRONT_BASE_URL || "http://localhost:5180").replace(/\/+$/, "")
 }
 function apiBase(): string {
-  return (process.env.PUBLIC_API_BASE_URL || process.env.APP_BASE_URL || "http://localhost:8181")
-    .trim()
-    .replace(/\/+$/, "")
+  return getPublicApiBaseUrl()
 }
 /** Gera unsubscribeToken (32 chars hex) — chamado lazily na 1ª vez que o user
  *  recebe um marketing email. Mantém URL `/unsub?token=...` válida pra sempre. */

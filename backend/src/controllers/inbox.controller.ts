@@ -12,6 +12,7 @@ import { injectOpenPixel, newTrackingId, startCustomEmail } from "../services/ou
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import { uploadAttachment, openDownloadStream, getAttachmentInfo } from "../services/attachmentStorage.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
+import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -715,7 +716,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
 
   // Pixel de tracking pra abrir a métrica de "Opened" no reply também
   const trackingId = newTrackingId()
-  const BASE = process.env.PUBLIC_API_BASE_URL || "http://localhost:3000"
+  const BASE = getPublicApiBaseUrl()
   const trackedHtml = injectOpenPixel(html, BASE, trackingId)
 
   const msg = await Message.create({
@@ -917,7 +918,7 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
     ].filter(Boolean).join("\n")
     const subject = /^fwd:/i.test(message.subject || "") ? message.subject : `Fwd: ${message.subject || "(no subject)"}`
     const trackingId = newTrackingId()
-    const trackedHtml = injectOpenPixel(html, process.env.PUBLIC_API_BASE_URL || "http://localhost:3000", trackingId)
+    const trackedHtml = injectOpenPixel(html, getPublicApiBaseUrl(), trackingId)
     const result = await startCustomEmail({ userId, toEmail: to, subject, html: trackedHtml, text, trackingId, attachments })
     void notifyUsageThresholdAlerts(userId)
     return res.json({ ok: true, ...result })
