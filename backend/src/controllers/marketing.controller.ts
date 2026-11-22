@@ -26,6 +26,14 @@ function senderErrorResponse(res: Response, error: any) {
   return null
 }
 
+const MAX_INLINE_TARGETED_CAMPAIGN_SEND = 10
+
+function hasSmallExplicitAudience(filter: any): boolean {
+  return Array.isArray(filter?.emails)
+    && filter.emails.length > 0
+    && filter.emails.length <= MAX_INLINE_TARGETED_CAMPAIGN_SEND
+}
+
 function serializeCampaign(c: any) {
   return {
     id:           String(c._id),
@@ -111,11 +119,30 @@ export async function createCampaign(req: Request, res: Response) {
       scheduledLocalHour: mode === "user_local" && scheduledLocalHour != null ? Number(scheduledLocalHour) : null,
       createdBy: new mongoose.Types.ObjectId(userId),
     })
-    // sendNow=true → dispatch imediato em background (não bloqueia response)
-    if (sendNow) {
+    let dispatch: Awaited<ReturnType<typeof dispatchCampaign>> | undefined
+    let dispatchError: string | undefined
+    const dispatching = !!sendNow && !hasSmallExplicitAudience(filter)
+    if (sendNow && hasSmallExplicitAudience(filter)) {
+      try {
+        dispatch = await dispatchCampaign(doc._id)
+      } catch (e: any) {
+        dispatchError = String(e?.message || "dispatch_failed")
+        console.error("[marketing] targeted dispatch failed:", e)
+        await MarketingCampaign.updateOne(
+          { _id: doc._id, status: { $in: ["scheduled", "sending"] } },
+          { $set: { status: "draft", scheduledAt: null, scheduledLocalDate: null, scheduledLocalHour: null } },
+        )
+      }
+    } else if (sendNow) {
       dispatchCampaign(doc._id).catch((e) => console.error("[marketing] dispatch failed:", e))
     }
-    return res.status(201).json({ data: serializeCampaign(doc.toObject()) })
+    const fresh = await MarketingCampaign.findById(doc._id).lean()
+    return res.status(201).json({
+      data: serializeCampaign(fresh || doc.toObject()),
+      ...(dispatch ? { dispatch } : {}),
+      ...(dispatchError ? { dispatchError } : {}),
+      ...(dispatching ? { dispatching: true } : {}),
+    })
   } catch (e: any) {
     const senderError = senderErrorResponse(res, e)
     if (senderError) return senderError
@@ -173,11 +200,22 @@ export async function sendCampaign(req: Request, res: Response) {
     if (!["draft", "scheduled"].includes(doc.status)) {
       return res.status(400).json({ error: `cannot_send_${doc.status}` })
     }
-    // Dispatch em background
+    if (hasSmallExplicitAudience(doc.filter)) {
+      try {
+        const dispatch = await dispatchCampaign(id)
+        return res.json({ ok: true, dispatching: false, dispatch })
+      } catch (e: any) {
+        const senderError = senderErrorResponse(res, e)
+        if (senderError) return senderError
+        console.error("[marketing] targeted dispatch failed:", e)
+        return res.status(502).json({ error: String(e?.message || "dispatch_failed") })
+      }
+    }
     dispatchCampaign(id).catch((e) => console.error("[marketing] dispatch failed:", e))
-    return res.json({ ok: true, message: "dispatching" })
-  } catch {
-    return res.status(500).json({ error: "failed_to_send" })
+    return res.json({ ok: true, dispatching: true, message: "dispatching" })
+  } catch (e: any) {
+    console.error("[marketing] send failed:", e)
+    return res.status(500).json({ error: String(e?.message || "failed_to_send") })
   }
 }
 

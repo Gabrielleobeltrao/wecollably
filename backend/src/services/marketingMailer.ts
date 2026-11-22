@@ -21,6 +21,49 @@ function frontBase(): string {
 function apiBase(): string {
   return getPublicApiBaseUrl()
 }
+
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (match, code) => {
+      const point = Number(code)
+      return point <= 0x10ffff ? String.fromCodePoint(point) : match
+    })
+    .replace(/&#x([\da-f]+);/gi, (match, code) => {
+      const point = parseInt(code, 16)
+      return point <= 0x10ffff ? String.fromCodePoint(point) : match
+    })
+}
+
+/** Plain-text MIME alternative for clients that do not render HTML. */
+function htmlFragmentToText(html: string): string {
+  const text = String(html || "")
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<a\b[^>]*href\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a\s*>/gi, (_match, _quote, href, label) => {
+      const linkText = String(label).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+      return linkText ? `${linkText} (${decodeHtmlEntities(String(href))})` : decodeHtmlEntities(String(href))
+    })
+    .replace(/<li\b[^>]*>/gi, "\n• ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|h[1-6]|blockquote|tr)\s*>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+  return decodeHtmlEntities(text).trim()
+}
+
+function buildMarketingText(html: string, unsubToken: string): string {
+  const body = htmlFragmentToText(html)
+  const unsubscribe = `${apiBase()}/unsub?token=${encodeURIComponent(unsubToken)}`
+  return `${body}${body ? "\n\n" : ""}Unsubscribe from marketing emails: ${unsubscribe}`
+}
+
 /** Gera unsubscribeToken (32 chars hex) — chamado lazily na 1ª vez que o user
  *  recebe um marketing email. Mantém URL `/unsub?token=...` válida pra sempre. */
 async function ensureUnsubToken(userId: Types.ObjectId | string): Promise<string> {
@@ -235,6 +278,8 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
   failed: number
   skippedOptOut: number
   skippedAlreadySent: number
+  skippedNotYet: number
+  errors: string[]
 }> {
   const campaign: any = await MarketingCampaign.findById(campaignId)
   if (!campaign) throw new Error("campaign_not_found")
@@ -242,17 +287,16 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
     throw new Error(`campaign_status_${campaign.status}_cannot_send`)
   }
 
-  await MarketingCampaign.updateOne({ _id: campaign._id }, { $set: { status: "sending" } })
-
   const q = buildRecipientQuery(campaign.filter || {})
   // user_local mode precisa do timezone do user pra avaliar quando enviar.
   // absolute mode ignora — todos os users qualificados recebem nessa rodada.
   const users = await User.find(q).select("_id email firstName lastName plan timezone marketingEmailsOptOut").lean()
 
-  const result = { sent: 0, failed: 0, skippedOptOut: 0, skippedAlreadySent: 0, skippedNotYet: 0 }
+  const result = { sent: 0, failed: 0, skippedOptOut: 0, skippedAlreadySent: 0, skippedNotYet: 0, errors: [] as string[] }
   const mailer = getMailer()
   const from = await resolveAdminSenderAddress(campaign.senderAddress)
   const fromName = await getAdminSenderName(from)
+  await MarketingCampaign.updateOne({ _id: campaign._id }, { $set: { status: "sending" } })
   const now = new Date()
   const isUserLocal = campaign.deliveryMode === "user_local"
 
@@ -285,6 +329,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
       if (e?.code === 11000) { result.skippedAlreadySent++; continue }
       result.failed++
       console.error("[marketing] log create failed:", e?.message)
+      if (result.errors.length < 5) result.errors.push(String(e?.message || "send_log_failed"))
       continue
     }
 
@@ -298,6 +343,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
         to: (u as any).email,
         subject: filledSubject,
         html: finalHtml,
+        text: buildMarketingText(filledHtml, unsubToken),
         tags: {
           marketingCampaignId: String(campaign._id),
           marketingSendId:     String(sendDoc._id),
@@ -310,6 +356,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
       result.sent++
     } catch (e: any) {
       result.failed++
+      if (result.errors.length < 5) result.errors.push(String(e?.message || "send_failed"))
       await MarketingSend.updateOne(
         { _id: sendDoc._id },
         { $set: { error: e?.message || String(e) } },
@@ -525,6 +572,7 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
         to: (u as any).email,
         subject: filledSubject,
         html: finalHtml,
+        text: buildMarketingText(filledHtml, unsubToken),
         tags: {
           triggerId:       String(trigger._id),
           marketingSendId: String(sendDoc._id),
