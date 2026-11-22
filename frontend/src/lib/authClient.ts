@@ -9,11 +9,43 @@ const hostname = typeof window === "undefined" ? "" : window.location.hostname.t
 const isWeCollablyHost = hostname === "wecollably.com" || hostname.endsWith(".wecollably.com")
 const AUTH_BASE = import.meta.env.PROD && isWeCollablyHost ? window.location.origin : API_BASE
 
+async function authFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const requestUrl = new URL(input instanceof Request ? input.url : String(input), AUTH_BASE)
+  const usesSameOriginProxy = import.meta.env.PROD
+    && isWeCollablyHost
+    && requestUrl.origin === AUTH_BASE
+    && requestUrl.pathname.startsWith("/api/auth/")
+  const requestForFallback = usesSameOriginProxy && input instanceof Request ? input.clone() : null
+  const requestInit: RequestInit = { ...init, credentials: "include" }
+  let response: Response
+
+  try {
+    response = await fetch(input, requestInit)
+  } catch (error) {
+    if (!usesSameOriginProxy) throw error
+    const directUrl = new URL(`${requestUrl.pathname}${requestUrl.search}`, API_BASE)
+    const fallbackRequest = requestForFallback ? new Request(directUrl, requestForFallback) : directUrl
+    return fetch(fallbackRequest, requestInit)
+  }
+
+  // If a static host routes /api/auth to index.html instead of the backend,
+  // fall back to the API host. This keeps login/logout available during a
+  // deployment or when the host-specific proxy is not configured.
+  const isStaticFallback = response.headers.get("content-type")?.toLowerCase().includes("text/html")
+  if (!usesSameOriginProxy || (!isStaticFallback && response.status !== 404 && response.status !== 405)) {
+    return response
+  }
+
+  const directUrl = new URL(`${requestUrl.pathname}${requestUrl.search}`, API_BASE)
+  const fallbackRequest = requestForFallback ? new Request(directUrl, requestForFallback) : directUrl
+  return fetch(fallbackRequest, requestInit)
+}
+
 export const authClient = createAuthClient({
   // frontend/vercel.json encaminha /api/auth/* ao backend sem mudar a origem
   // visível ao navegador, para o cookie ser tratado como first-party.
   baseURL: AUTH_BASE,
-  fetchOptions: { credentials: "include" },
+  fetchOptions: { credentials: "include", customFetchImpl: authFetch },
 })
 
 // Hooks (sempre exportados)
