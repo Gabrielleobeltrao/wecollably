@@ -26,7 +26,7 @@ import { fetchCurrentUser, getPendingGlobalRequests, holdGlobalLoading, markTour
 type TourSpec = {
   key: TourKey
   path: string
-  buildSteps: (sel: (k: string) => string) => Step[]
+  buildSteps: (sel: (k: string) => string, isMobile?: boolean) => Step[]
   // Decide se o tour deve disparar pra um user específico. Útil quando o tour
   // depende de um elemento condicional (ex: card "Create template" só existe
   // quando templates.length < templateLimit). Sem essa checagem o tour fica
@@ -284,7 +284,7 @@ const TOURS: TourSpec[] = [
     key: "inbox",
     path: "/inbox",
     waitUntilReady: waitForInboxToFinishLoading,
-    buildSteps: (sel): Step[] => {
+    buildSteps: (sel, isMobile): Step[] => {
       return [
         {
           target: sel("inbox-tabs"),
@@ -310,7 +310,10 @@ const TOURS: TourSpec[] = [
           scrollTarget: '[data-tour="inbox-list"]',
           title: "Your conversations",
           content: "Browse your messages here. The list is grouped by reply and engagement status, with pagination at the bottom.",
-          placement: "top-start" as const,
+          // No celular, ancora o cartão no topo e o abre para baixo. O
+          // spotlight cobre quase toda a lista; posicionar o cartão junto ao
+          // rodapé fazia o Floater tentar colocá-lo acima do target e cortá-lo.
+          placement: isMobile ? "bottom-start" as const : "top-start" as const,
           isFixed: true,
         },
       ]
@@ -387,7 +390,7 @@ export default function ProductTour() {
         const sel = (key: string) =>
           isMobile ? `[data-tour-mobile="${key}"]` : `[data-tour-desktop="${key}"]`
 
-        setSteps(spec.buildSteps(sel))
+        setSteps(spec.buildSteps(sel, isMobile))
         // Delay garante que elementos da página já renderizaram
         setTimeout(() => !canceled && setRun(true), 400)
       } catch { /* silencioso */ }
@@ -421,7 +424,7 @@ export default function ProductTour() {
         <span
           data-tour="inbox-tooltip-anchor"
           aria-hidden="true"
-          className="pointer-events-none fixed bottom-[76px] left-4 z-0 h-px w-px opacity-0 lg:bottom-4 lg:left-[260px] xl:left-[280px]"
+          className="pointer-events-none fixed left-4 top-[max(env(safe-area-inset-top),16px)] z-0 h-px w-px opacity-0 lg:left-[260px] lg:top-auto lg:bottom-4 xl:left-[280px]"
         />
       )}
       {/* O `styles.floater/tooltip.zIndex` do react-joyride v3 não vence o
@@ -504,11 +507,9 @@ function WeCollablyTooltip({
   return (
     <div
       {...tooltipProps}
-      // max-h + max-w mantêm o tooltip dentro do viewport mesmo com modais
-      // ocupando boa parte da tela. No mobile usamos calc(100vw-2rem) =
-      // viewport width - 32px de buffer total. max-h(60svh) deixa metade
-      // da tela livre pro spotlight e pra o flip middleware achar onde caber.
-      className="bg-white rounded-3xl shadow-2xl p-4 sm:p-5 max-w-[340px] w-[calc(100vw-2rem)] max-h-[60svh] sm:max-h-[calc(100svh_-_2rem)] flex flex-col gap-3 sm:gap-4 overflow-hidden"
+      // Limita a largura e a altura ao viewport visível. No mobile o cartão
+      // pode sobrepor parte do spotlight grande, mas nunca deve sair da tela.
+      className="bg-white rounded-3xl shadow-2xl p-4 sm:p-5 max-w-[340px] w-[calc(100vw-2rem)] max-h-[calc(100dvh_-_2rem)] sm:max-h-[calc(100svh_-_2rem)] flex flex-col gap-3 sm:gap-4 overflow-hidden"
     >
       <div className="shrink-0 flex items-center justify-between gap-3">
         <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white px-2.5 py-1 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">

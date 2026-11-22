@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MoreHorizontal, Megaphone, MailCheck, Bell } from "lucide-react"
-import Portal from "../Portal"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Megaphone, MailCheck, Bell } from "lucide-react"
 import IconButton from "../IconButton"
 import { useSession } from "../../lib/authClient"
 
@@ -9,6 +8,7 @@ const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as
 
 export default function Menu() {
   const location = useLocation()
+  const isAdminRoute = location.pathname.startsWith("/adm")
   // Role vem do session do BA (additionalFields incluem role/firstName/etc).
   // Fallback pro localStorage cobre o tick antes da session resolver.
   const { data: session } = useSession()
@@ -109,47 +109,34 @@ export default function Menu() {
   // DESKTOP
   // =========================================================
   function SidebarDesktop() {
+    const pages = isAdminRoute
+      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
+      : [pageHome, pageInbox, pageBrands, pageTemplate, pageCampaigns]
+
     return (
       <aside className="hidden lg:block w-fit h-full flex-shrink-0 p-3 lg:py-6 lg:pl-6 lg:pr-0 z-30">
         <div className="flex flex-col justify-between items-center w-[64px] h-full pt-[20px] pb-[24px] gradient-brand rounded-[24px]">
           <div className="flex flex-col items-center w-full">
-            <img src="/wecollably-white.svg" className="h-[40px] w-auto" />
+            <Link to={pageHome.path} aria-label="Back to creator home" className="flex items-center justify-center">
+              <img src="/wecollably-white.svg" className="h-[40px] w-auto" />
+            </Link>
             <div className="flex flex-col w-full mt-[28px] gap-[4px]">
               {(role === "Creator" || role === "Adm") && (
-                <>
-                  {[pageHome, pageInbox, pageBrands, pageTemplate, pageCampaigns].map(page => (
-                    <Link
-                      key={page.key}
-                      to={page.path}
-                      data-tour-desktop={`nav-${page.key}`}
-                      className="flex w-full h-[44px] justify-center items-center"
-                    >
-                      <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
-                      <div
-                        className={`h-full w-[5px] rounded-l-[3px] ml-auto ${
-                          location.pathname === page.path ? "bg-white" : "bg-opacity-0"
-                        }`}
-                      />
-                    </Link>
-                  ))}
-                </>
-              )}
-              {role === "Adm" && (
-                <>
-                  <div className="h-[1px] bg-white/20 w-3/4 self-center my-3" />
-                  {/* Admin navigation; user/email/AI logs remain reachable from Admin Overview. */}
-                  {[pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications].map(page => (
-                    <Link key={page.key} to={page.path} className="flex w-full h-[44px] justify-center items-center">
-                      <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
-                      <div
-                        className={`h-full w-[5px] rounded-l-[3px] ml-auto ${
-                          location.pathname === page.path ? "bg-white" : "bg-opacity-0"
-                        }`}
-                      />
-                    </Link>
-                  ))}
-                  {/* Link para página de busca de e-mails removido */}
-                </>
+                pages.map(page => (
+                  <Link
+                    key={page.key}
+                    to={page.path}
+                    data-tour-desktop={!isAdminRoute ? `nav-${page.key}` : undefined}
+                    className="flex w-full h-[44px] justify-center items-center"
+                  >
+                    <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
+                    <div
+                      className={`h-full w-[5px] rounded-l-[3px] ml-auto ${
+                        location.pathname === page.path ? "bg-white" : "bg-opacity-0"
+                      }`}
+                    />
+                  </Link>
+                ))
               )}
             </div>
           </div>
@@ -176,76 +163,36 @@ export default function Menu() {
   // =========================================================
   function BottomNavMobile() {
     const isAdm = role === "Adm"
+    const adminMode = isAdm && isAdminRoute
+    const navPages = adminMode
+      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
+      : [pageInbox, pageBrands, pageTemplate, pageCampaigns]
 
-    // Esquerda: logo + main nav (mesma ordem do desktop: Home → Inbox → Brands → Templates).
+    // O logo sempre volta ao espaço do creator; os quatro itens ao lado mudam
+    // conforme a área atual (creator ou administração).
     const leftGroup: Array<{ key: string; render: React.ReactNode }> = [
       {
         key: "logo",
         render: (
-          <Link to={pageHome.path} className="flex items-center justify-center w-[40px] h-[40px]">
+          <Link to={pageHome.path} aria-label="Back to creator home" className="flex items-center justify-center w-[40px] h-[40px]">
             <img src="/wecollably-white.svg" className="h-[28px] w-auto" />
           </Link>
         ),
       },
-      {
-        key: pageInbox.key,
-        render: (
-          <Link to={pageInbox.path} data-tour-mobile="nav-inbox" className="flex items-center justify-center w-[40px] h-[40px] text-white">
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageInbox.icon}</div>
-          </Link>
-        ),
-      },
-      {
-        key: pageBrands.key,
-        render: (
-          <Link to={pageBrands.path} data-tour-mobile="nav-brands" className="flex items-center justify-center w-[40px] h-[40px] text-white">
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageBrands.icon}</div>
-          </Link>
-        ),
-      },
-      {
-        key: pageTemplate.key,
-        render: (
-          <Link to={pageTemplate.path} data-tour-mobile="nav-template" className="flex items-center justify-center w-[40px] h-[40px] text-white">
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageTemplate.icon}</div>
-          </Link>
-        ),
-      },
-      {
-        key: pageCampaigns.key,
-        render: (
-          <Link to={pageCampaigns.path} className="flex items-center justify-center w-[40px] h-[40px] text-white">
-            <div className="[&_svg]:w-6 [&_svg]:h-6">{pageCampaigns.icon}</div>
-          </Link>
-        ),
-      },
     ]
-    const [moreOpen, setMoreOpen] = useState(false)
-    // Mobile admin menu mirrors the desktop admin links.
-    const admPages = [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
-    const admLabels: Record<string, string> = {
-      [pageAdmDashboard.key]:    "Overview",
-      [pageAdmManageBrands.key]: "Manage brands",
-      [pageAdmMarketing.key]:    "Email Center",
-      [pageAdmNotifications.key]: "Notifications",
-    }
-
-    if (isAdm) {
-      leftGroup.push({
-        key: "more-adm",
-        render: (
-          <button
-            type="button"
-            onClick={() => setMoreOpen(v => !v)}
-            aria-label="More admin pages"
-            className="relative flex items-center justify-center w-[40px] h-[40px] text-white"
-          >
-            <MoreHorizontal {...ICON_PROPS} />
-            {moreOpen && <span className="absolute inset-0 rounded-full bg-white/15" />}
-          </button>
-        ),
-      })
-    }
+    navPages.forEach(page => leftGroup.push({
+      key: page.key,
+      render: (
+        <Link
+          to={page.path}
+          data-tour-mobile={!adminMode && page.key !== "home" ? `nav-${page.key}` : undefined}
+          aria-label={page.key}
+          className={`flex items-center justify-center w-[40px] h-[40px] text-white ${location.pathname === page.path ? "rounded-full bg-white/15" : ""}`}
+        >
+          <div className="[&_svg]:w-6 [&_svg]:h-6">{page.icon}</div>
+        </Link>
+      ),
+    }))
 
     // Direita: só Profile (logout vive no Profile page)
     const rightGroup: Array<{ key: string; render: React.ReactNode }> = [
@@ -278,45 +225,6 @@ export default function Menu() {
           </div>
         </nav>
 
-        {/* Admin "More" popover — slides up above the bottom bar */}
-        {moreOpen && isAdm && (
-          <Portal>
-            <div
-              className="lg:hidden fixed inset-0 z-[199] bg-black/30"
-              onClick={() => setMoreOpen(false)}
-            />
-            <div className="lg:hidden fixed bottom-[64px] left-0 right-0 z-[201] px-3 pb-2">
-              <div className="mx-auto max-w-[420px] rounded-[18px] bg-white border border-[#e6e8ec] shadow-2xl overflow-hidden">
-                <div className="px-4 pt-3 pb-2 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
-                  Admin
-                </div>
-                <ul>
-                  {admPages.map(p => {
-                    const isActive = location.pathname === p.path
-                    return (
-                      <li key={p.key}>
-                        <Link
-                          to={p.path}
-                          onClick={() => setMoreOpen(false)}
-                          className={`flex items-center gap-3 px-4 py-3 text-sm font-semibold transition ${
-                            isActive
-                              ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white"
-                              : "text-[#2f2b54] hover:bg-[#f0f2f6]"
-                          }`}
-                        >
-                          <div className={`[&_svg]:w-5 [&_svg]:h-5 ${isActive ? "text-white" : "text-[#6f6aa1]"}`}>
-                            {p.icon}
-                          </div>
-                          {admLabels[p.key] || p.key}
-                        </Link>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </div>
-            </div>
-          </Portal>
-        )}
       </>
     )
   }
