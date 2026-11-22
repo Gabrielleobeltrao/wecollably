@@ -1,5 +1,17 @@
 {
     "rewrites": [
+        {
+            "source": "/api/auth/:path*",
+            "destination": "https://api.wecollably.com/api/auth/:path*"
+        },
         { "source": "/(.*)", "destination": "/" }
+    ],
+    "headers": [
+        {
+            "source": "/api/auth/:path*",
+            "headers": [
+                { "key": "Cache-Control", "value": "private, no-store, max-age=0" }
+            ]
+        }
     ]
 }
