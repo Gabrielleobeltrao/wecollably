@@ -6,14 +6,14 @@ import { Joyride, STATUS } from "react-joyride"
 import type { Step, EventData, TooltipRenderProps } from "react-joyride"
 import { useLocation } from "react-router-dom"
 import { Sparkles, ArrowRight } from "lucide-react"
-import { fetchCurrentUser, markTourComplete, type TourKey } from "../lib/api"
+import { fetchCurrentUser, getPendingGlobalRequests, holdGlobalLoading, markTourComplete, type TourKey } from "../lib/api"
 
 /**
  * Tours por rota — registry tipado.
  *
  * Cada entry:
- *   - `key` no User.toursCompleted (dispara só se for null)
- *   - `path` que dispara o tour quando o user entra
+ *   - `key` no User.toursCompleted (registra que o tour foi concluído)
+ *   - `path` onde o tour é exibido; Home é automático, os outros são manuais
  *   - `buildSteps()` retorna os Steps baseado em viewport (mobile vs desktop)
  *   - `onStepBefore(index)` opcional — hook pra abrir popups antes do step
  *     renderizar (usado no tour da Brands pra abrir o popup de contato).
@@ -32,6 +32,52 @@ type TourSpec = {
   // quando templates.length < templateLimit). Sem essa checagem o tour fica
   // travado num spinner procurando o target que nunca aparece.
   canStart?: (user: any) => boolean
+  // Deixa a página terminar a carga inicial antes de abrir o Joyride por cima
+  // do indicador global de carregamento.
+  waitUntilReady?: (ignoredGlobalRequests?: number) => Promise<boolean>
+}
+
+function waitForVisible(selector: string, timeoutMs = 12_000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const startedAt = Date.now()
+    const check = () => {
+      const element = document.querySelector(selector) as HTMLElement | null
+      if (element && element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0) {
+        resolve(true)
+        return
+      }
+      if (Date.now() - startedAt >= timeoutMs) {
+        resolve(false)
+        return
+      }
+      window.setTimeout(check, 100)
+    }
+    check()
+  })
+}
+
+async function waitForInboxToFinishLoading(ignoredGlobalRequests = 0): Promise<boolean> {
+  const ready = await waitForVisible('[data-inbox-ready="true"]', 30_000)
+  if (!ready) return false
+
+  // A inbox dispara requests de lista, resumo e dados auxiliares em paralelo.
+  // Espera a fila global ficar ociosa para o loader do Layout concluir antes
+  // de o spotlight do tutorial aparecer.
+  const startedAt = Date.now()
+  let idleSince: number | null = null
+  while (Date.now() - startedAt < 15_000) {
+    if (getPendingGlobalRequests() <= ignoredGlobalRequests) {
+      idleSince ??= Date.now()
+      if (Date.now() - idleSince >= 350) {
+        await new Promise((resolve) => window.setTimeout(resolve, 200))
+        return true
+      }
+    } else {
+      idleSince = null
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 100))
+  }
+  return false
 }
 
 function fireTour(name: string, payload?: unknown) {
@@ -233,27 +279,15 @@ const TOURS: TourSpec[] = [
     },
   },
 
-  // ===== INBOX — tabs + search + quick filters + buckets =====
+  // ===== INBOX — mailboxes + search + quick filters + message list =====
   {
     key: "inbox",
     path: "/inbox",
-    buildSteps: (): Step[] => {
-      // Aguarda o cabeçalho da busca estar visível antes de apontar o tour.
-      const waitForVisible = (selector: string, timeoutMs = 3000): Promise<void> =>
-        new Promise((resolve) => {
-          const t0 = Date.now()
-          const tick = () => {
-            const el = document.querySelector(selector) as HTMLElement | null
-            if (el && el.getBoundingClientRect().width > 0) return resolve()
-            if (Date.now() - t0 > timeoutMs) return resolve()
-            requestAnimationFrame(tick)
-          }
-          tick()
-        })
-
+    waitUntilReady: waitForInboxToFinishLoading,
+    buildSteps: (sel): Step[] => {
       return [
         {
-          target: '[data-tour="inbox-tabs"]',
+          target: sel("inbox-tabs"),
           title: "Mailboxes",
           content: "Open the mailbox menu to switch between All, Favorites, Received, Sent, Archived, and Trash.",
         },
@@ -261,7 +295,6 @@ const TOURS: TourSpec[] = [
           target: '[data-tour="inbox-filters"]',
           title: "Search",
           content: "Free text or from:domain.com to filter by sender.",
-          before: async () => { await waitForVisible('[data-tour="inbox-filters"]') },
         },
         {
           target: '[data-tour="inbox-quickfilters"]',
@@ -269,10 +302,16 @@ const TOURS: TourSpec[] = [
           content: "Set the date range and sort order, or combine quick filters like Unread, Attachments, and Cold.",
         },
         {
-          target: '[data-tour="inbox-bucket"]',
-          title: "Auto-bucketed",
-          content: "Most actionable first: replied → opened → cold.",
-          placement: "bottom" as const,
+          // Position the card from a fixed viewport anchor rather than from
+          // the list itself: the list fills most of the screen, so anchoring
+          // to its edge can push the card outside the viewport.
+          target: '[data-tour="inbox-tooltip-anchor"]',
+          spotlightTarget: '[data-tour="inbox-list"]',
+          scrollTarget: '[data-tour="inbox-list"]',
+          title: "Your conversations",
+          content: "Browse your messages here. The list is grouped by reply and engagement status, with pagination at the bottom.",
+          placement: "top-start" as const,
+          isFixed: true,
         },
       ]
     },
@@ -280,21 +319,36 @@ const TOURS: TourSpec[] = [
 ]
 
 /**
- * Tour engine — escolhe o tour baseado em location.pathname, dispara só se o
- * user precisar (toursCompleted[key] vazio + email verificado).
+ * Tour engine — o guia de início continua automático. Os guias de marcas,
+ * templates e inbox só iniciam quando Settings grava uma solicitação explícita.
  */
 export default function ProductTour() {
   const location = useLocation()
   const [run, setRun] = useState(false)
   const [steps, setSteps] = useState<Step[]>([])
   const [tour, setTour] = useState<TourSpec | null>(null)
+  const [manualRun, setManualRun] = useState(false)
 
   useEffect(() => {
     setRun(false)
     setSteps([])
+    setManualRun(false)
     const spec = TOURS.find((t) => t.path === location.pathname)
     if (!spec) return setTour(null)
     setTour(spec)
+    let requestedTour: string | null = null
+    try {
+      requestedTour = localStorage.getItem("wecollably.manualProductTour")
+      if (requestedTour === spec.key) localStorage.removeItem("wecollably.manualProductTour")
+    } catch { /* storage pode estar indisponível */ }
+    const manuallyStarted = requestedTour === spec.key
+    setManualRun(manuallyStarted)
+    // Esses tours ficam no catálogo de Settings. Só o tour de boas-vindas
+    // permanece automático para contas que ainda não o concluíram.
+    if (spec.key !== "home" && !manuallyStarted) return
+    // Mantém o mesmo loader bloqueante do Layout visível enquanto a inbox e
+    // os dados usados pelo guia terminam de carregar.
+    let releaseTourLoading = manuallyStarted && spec.key === "inbox" ? holdGlobalLoading() : null
     let canceled = false
     ;(async () => {
       try {
@@ -307,11 +361,27 @@ export default function ProductTour() {
         if (user.firstPitchTutorial === "pending") return
         // Para contas novas, o primeiro pitch substitui os tours gerais de
         // Home e Brands, mesmo depois de concluído ou pulado.
-        if (user.firstPitchTutorial && (spec.key === "home" || spec.key === "brands")) return
-        if (user.toursCompleted?.[spec.key]) return
+        if (!manuallyStarted && user.firstPitchTutorial && (spec.key === "home" || spec.key === "brands")) return
+        if (!manuallyStarted && user.toursCompleted?.[spec.key]) return
         // canStart gate — evita disparar tour cujo target não vai existir
         // (ex: Templates quando o user já maxou o limite do plano).
         if (spec.canStart && !spec.canStart(user)) return
+
+        if (spec.waitUntilReady) {
+          const ready = await spec.waitUntilReady(releaseTourLoading ? 1 : 0)
+          if (canceled) return
+          if (!ready) {
+            // Keep a manually requested tour available if the page is still
+            // loading, so the user can retry from Settings after it recovers.
+            if (manuallyStarted) {
+              try { localStorage.setItem("wecollably.manualProductTour", spec.key) } catch { /* ignore */ }
+            }
+            return
+          }
+        }
+
+        releaseTourLoading?.()
+        releaseTourLoading = null
 
         const isMobile = window.matchMedia("(max-width: 1023px)").matches
         const sel = (key: string) =>
@@ -321,8 +391,16 @@ export default function ProductTour() {
         // Delay garante que elementos da página já renderizaram
         setTimeout(() => !canceled && setRun(true), 400)
       } catch { /* silencioso */ }
+      finally {
+        releaseTourLoading?.()
+        releaseTourLoading = null
+      }
     })()
-    return () => { canceled = true }
+    return () => {
+      canceled = true
+      releaseTourLoading?.()
+      releaseTourLoading = null
+    }
   }, [location.pathname])
 
   function handleEvent(data: EventData) {
@@ -330,7 +408,8 @@ export default function ProductTour() {
     if (finished && tour) {
       setRun(false)
       fireTour(`${tour.key}:end`)
-      markTourComplete(tour.key).catch(() => {})
+      if (manualRun || tour.key === "home") markTourComplete(tour.key).catch(() => {})
+      setManualRun(false)
     }
   }
 
@@ -338,6 +417,13 @@ export default function ProductTour() {
 
   return (
     <>
+      {tour?.key === "inbox" && (
+        <span
+          data-tour="inbox-tooltip-anchor"
+          aria-hidden="true"
+          className="pointer-events-none fixed bottom-[76px] left-4 z-0 h-px w-px opacity-0 lg:bottom-4 lg:left-[260px] xl:left-[280px]"
+        />
+      )}
       {/* O `styles.floater/tooltip.zIndex` do react-joyride v3 não vence o
           inline-style que a biblioteca aplica no wrapper Floater. Forçamos
           via CSS global com !important. Sem isso o tooltip do welcome
