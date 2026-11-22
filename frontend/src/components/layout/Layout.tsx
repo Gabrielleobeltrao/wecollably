@@ -29,26 +29,49 @@ export default function Layout({ children }: LayoutProps) {
   useEffect(() => {
     let showTimer: ReturnType<typeof setTimeout> | undefined
     let hideTimer: ReturnType<typeof setTimeout> | undefined
+    let watchdogTimer: ReturnType<typeof setTimeout> | undefined
     let visible = false
+    let suppressedUntilIdle = false
+
+    const clearWatchdog = () => {
+      if (watchdogTimer) clearTimeout(watchdogTimer)
+      watchdogTimer = undefined
+    }
+
+    const showWithWatchdog = () => {
+      visible = true
+      setGlobalLoading(true)
+      if (!watchdogTimer) {
+        watchdogTimer = setTimeout(() => {
+          watchdogTimer = undefined
+          visible = false
+          suppressedUntilIdle = true
+          setGlobalLoading(false)
+          console.warn(`[globalLoading] overlay released after 20s; ${getPendingGlobalRequests()} request(s) are still pending`)
+        }, 20_000)
+      }
+    }
 
     const syncLoading = (pending: number, forceShow = false) => {
       if (pending > 0) {
         if (hideTimer) clearTimeout(hideTimer)
+        hideTimer = undefined
+        if (suppressedUntilIdle) return
         if (forceShow) {
           if (showTimer) clearTimeout(showTimer)
           showTimer = undefined
-          visible = true
-          setGlobalLoading(true)
+          showWithWatchdog()
         } else if (!visible && !showTimer) {
           showTimer = setTimeout(() => {
             showTimer = undefined
-            visible = true
-            setGlobalLoading(true)
+            showWithWatchdog()
           }, 420)
         }
         return
       }
 
+      suppressedUntilIdle = false
+      clearWatchdog()
       if (showTimer) {
         clearTimeout(showTimer)
         showTimer = undefined
@@ -68,6 +91,7 @@ export default function Layout({ children }: LayoutProps) {
       unsubscribe()
       if (showTimer) clearTimeout(showTimer)
       if (hideTimer) clearTimeout(hideTimer)
+      clearWatchdog()
     }
   }, [])
 
