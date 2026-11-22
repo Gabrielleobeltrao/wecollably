@@ -846,6 +846,7 @@ export async function listAdminUsers(params: {
   plan?: PlanName | "gifted" | ""
   page?: number
   limit?: number
+  globalLoading?: boolean
 } = {}): Promise<AdminUsersResponse> {
   const u = new URLSearchParams()
   if (params.q) u.set("q", params.q)
@@ -853,7 +854,7 @@ export async function listAdminUsers(params: {
   if (params.plan) u.set("plan", params.plan)
   if (params.page) u.set("page", String(params.page))
   if (params.limit) u.set("limit", String(params.limit))
-  const res = await apiFetch(`${BASE_URL}/admin/users?${u.toString()}`, { method: "GET" })
+  const res = await apiFetch(`${BASE_URL}/admin/users?${u.toString()}`, { method: "GET", globalLoading: params.globalLoading ?? true })
   if (!res.ok) throw new Error("Failed to list users")
   return await res.json() as AdminUsersResponse
 }

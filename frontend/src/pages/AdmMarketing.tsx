@@ -8,6 +8,7 @@ import {
   Filter as FilterIcon, Search,
 } from "lucide-react"
 import Portal from "../components/Portal"
+import AccountMultiSelect from "../components/admin/AccountMultiSelect"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Toast from "../components/Toast"
 import {
@@ -2570,9 +2571,7 @@ function FilterEditor({ filter, onChange, disabled, showSpecificRecipients = fal
   onManualEmailsValidityChange?: (invalid: boolean) => void
 }) {
   const plans = filter.plans || []
-  const [emailText, setEmailText] = useState((filter.emails || []).join("\n"))
-  const emailTokens = emailText.split(/[\n,;]+/).map(email => email.trim().toLowerCase()).filter(Boolean)
-  const uniqueEmails = [...new Set(emailTokens)]
+  const uniqueEmails = [...new Set((filter.emails || []).map(email => email.trim().toLowerCase()).filter(Boolean))]
   const validEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
   const invalidEmailCount = uniqueEmails.filter(email => !validEmail(email)).length
   const tooManyEmails = uniqueEmails.length > 100
@@ -2632,11 +2631,9 @@ function FilterEditor({ filter, onChange, disabled, showSpecificRecipients = fal
     })
   }
 
-  function updateEmailList(value: string) {
+  function updateEmailList(emails: string[]) {
     if (disabled) return
-    setEmailText(value)
-    const emails = [...new Set(value.split(/[\n,;]+/).map(email => email.trim().toLowerCase()).filter(Boolean))]
-    onChange({ ...filter, emails })
+    onChange({ ...filter, emails: [...new Set(emails.map(email => email.trim().toLowerCase()).filter(Boolean))] })
   }
 
   return (
@@ -2721,12 +2718,11 @@ function FilterEditor({ filter, onChange, disabled, showSpecificRecipients = fal
       {showSpecificRecipients && <div className="rounded-xl border border-violet-100 bg-gradient-to-br from-violet-50/60 to-white p-3">
         <div className="mb-2">
           <div className="text-[11px] font-bold text-[#2f2b54]">Specific accounts <span className="font-normal text-[#98a2b3]">(optional)</span></div>
-          <p className="mt-0.5 text-[9px] text-[#64748b]">Paste account emails to narrow this broadcast for a small test. One per line, comma, or semicolon; only existing WeCollably accounts can match.</p>
+          <p className="mt-0.5 text-[9px] text-[#64748b]">Search by account name or email, then select matching accounts. Only existing WeCollably accounts can match.</p>
         </div>
-        <textarea value={emailText} onChange={event => updateEmailList(event.target.value)} disabled={disabled} rows={3} placeholder="creator@example.com" className="w-full resize-y rounded-xl border border-[#e6e8ec] bg-white px-3 py-2.5 text-xs text-[#2f2b54] outline-none placeholder:text-[#b5bdc9] focus:border-[#8b7bd1] disabled:opacity-60" />
+        <AccountMultiSelect selectedEmails={filter.emails || []} onChange={updateEmailList} disabled={disabled} maxSelected={100} placeholder="Search by account name or email…" />
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#98a2b3]">
-          <span>{uniqueEmails.length} address{uniqueEmails.length === 1 ? "" : "es"} entered · maximum 100</span>
-          {filter.emails?.length ? <button type="button" disabled={disabled} onClick={() => updateEmailList("")} className="font-bold text-[#5e51a8] hover:text-[#bf2d99] disabled:opacity-40">Clear list</button> : null}
+          <span>{uniqueEmails.length} account{uniqueEmails.length === 1 ? "" : "s"} selected · maximum 100</span>
         </div>
         {invalidEmailCount > 0 && <p className="mt-2 text-[10px] font-semibold text-red-600">{invalidEmailCount} invalid email address{invalidEmailCount === 1 ? "" : "es"}. Fix or remove them before previewing.</p>}
         {tooManyEmails && <p className="mt-2 text-[10px] font-semibold text-red-600">The manual audience is limited to 100 addresses.</p>}
