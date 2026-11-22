@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useNavigate, useSearchParams } from "react-router-dom"
+import AppExperienceSettings from "../components/AppExperienceSettings"
 import {
   User as UserIcon, CreditCard, RefreshCw, Crown,
   Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, AlertCircle, XCircle, LogOut,
-  Sparkles, Instagram, Youtube, Music2, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag, Settings as SettingsIcon, Play,
+  Sparkles, Instagram, Youtube, Music2, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag, Settings as SettingsIcon, Play, Gift, Search, FileText, Inbox as InboxIcon,
 } from "lucide-react"
 import {
   saveProfile,
@@ -20,6 +21,7 @@ import {
   getAffiliatePayments,
   fetchCurrentUser,
   updateFirstPitchTutorial,
+  type TourKey,
   type AffiliatePaymentEntry,
   type AffiliateTierStats,
   type AffiliateSupportState,
@@ -32,6 +34,36 @@ import Toast from "../components/Toast"
 import ModalShell from "../components/ModalShell"
 
 const MAIL_DOMAIN = "wecollably.com"
+
+const REPLAY_TUTORIALS: Array<{
+  key: Exclude<TourKey, "home">
+  path: string
+  title: string
+  description: string
+  icon: ReactNode
+}> = [
+  {
+    key: "brands",
+    path: "/brands",
+    title: "Find and contact brands",
+    description: "Search and filter brands, review contact details, choose an available email, and start an outreach message.",
+    icon: <Search size={15} />,
+  },
+  {
+    key: "templates",
+    path: "/template",
+    title: "Create email templates",
+    description: "Explore blank and AI templates, personalize the message, and save reusable outreach copy.",
+    icon: <FileText size={15} />,
+  },
+  {
+    key: "inbox",
+    path: "/inbox",
+    title: "Manage your inbox",
+    description: "Learn the mailbox tabs, search and filters, then open conversations and organize messages.",
+    icon: <InboxIcon size={15} />,
+  },
+]
 
 type AddressForm = {
   street?: string
@@ -65,7 +97,7 @@ type User = {
   followupTemplates?: { body: string }[]
 }
 
-type Tab = "personal" | "social" | "affiliate" | "billing" | "settings"
+type Tab = "personal" | "affiliate" | "settings"
 type AffiliateReferralStatus = "Active" | "Pending" | "Cancelled"
 type AffiliateReferral = {
   name: string
@@ -151,9 +183,9 @@ const AFFILIATE_TIER_TONES = {
   gold: { badge: "bg-yellow-100 text-yellow-900", bar: "from-yellow-400 to-amber-300" },
 } as const
 
-// Auto-save: dispara `save(value)` 700ms (default) após qualquer mudança em `value`.
-// Estado idle → saving → saved (volta a idle em 1.5s) | error. Pula a 1ª render
-// pra não salvar o snapshot inicial vindo do localStorage.
+// Auto-save: salva somente quando o valor muda enquanto a seção está ativa.
+// Alternar de aba não reenvia os mesmos dados nem mostra um falso "Saved".
+// Estado idle → saving → saved (volta a idle em 1.5s) | error.
 type AutoSaveState = "idle" | "saving" | "saved" | "error"
 function useAutoSave<T>(
   value: T,
@@ -163,17 +195,17 @@ function useAutoSave<T>(
   const delay = opts?.delay ?? 700
   const enabled = opts?.enabled !== false
   const [state, setState] = useState<AutoSaveState>("idle")
-  const firstRun = useRef(true)
   // Stringify pra comparação estrutural barata (objetos rasos)
   const key = JSON.stringify(value)
+  const lastSavedKey = useRef(key)
 
   useEffect(() => {
-    if (firstRun.current) { firstRun.current = false; return }
-    if (!enabled) return
+    if (!enabled || lastSavedKey.current === key) return
     const t = setTimeout(async () => {
       setState("saving")
       try {
         await save(value)
+        lastSavedKey.current = key
         setState("saved")
         setTimeout(() => setState((s) => (s === "saved" ? "idle" : s)), 1500)
       } catch {
@@ -201,11 +233,12 @@ function AutoSaveIndicator({ state }: { state: AutoSaveState }) {
 }
 
 export default function InfluencerProfile() {
+  const [searchParams] = useSearchParams()
   const user: User = JSON.parse(localStorage.getItem("user") ?? "null") || {}
   const isLocalAffiliateDemo = import.meta.env.DEV && /^demo@/i.test(user.email || "")
   const navigate = useNavigate()
 
-  const [tab, setTab] = useState<Tab>("personal")
+  const [tab, setTab] = useState<Tab>(() => searchParams.get("section") === "settings" ? "settings" : "personal")
   const [tutorialRestarting, setTutorialRestarting] = useState(false)
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
@@ -252,6 +285,15 @@ export default function InfluencerProfile() {
     } catch (error: any) {
       setToast({ type: "error", message: error?.message || "Could not restart the tutorial." })
       setTutorialRestarting(false)
+    }
+  }
+
+  function startReplayTutorial(key: Exclude<TourKey, "home">, path: string) {
+    try {
+      localStorage.setItem("wecollably.manualProductTour", key)
+      navigate(path)
+    } catch {
+      setToast({ type: "error", message: "Could not start the tutorial. Please check your browser storage settings." })
     }
   }
 
@@ -304,7 +346,7 @@ export default function InfluencerProfile() {
       })
       if (updated) localStorage.setItem("user", JSON.stringify(updated))
     },
-    { enabled: tab === "social", delay: 900 },
+    { enabled: tab === "personal", delay: 900 },
   )
 
   function setSocialField(p: PlatformKey, field: keyof ManualSocial, value: string) {
@@ -347,7 +389,7 @@ export default function InfluencerProfile() {
       })
       if (updated) localStorage.setItem("user", JSON.stringify(updated))
     },
-    { enabled: tab === "social", delay: 900 },
+    { enabled: tab === "personal", delay: 900 },
   )
   async function refreshSocialAccounts() {
     const u = await fetchCurrentUser()
@@ -597,7 +639,7 @@ export default function InfluencerProfile() {
   }
 
   useEffect(() => {
-    if (tab === "billing") {
+    if (tab === "settings") {
       loadBilling()
     }
     if (tab === "personal") {
@@ -814,22 +856,18 @@ export default function InfluencerProfile() {
       {/* ===== Tabs ===== */}
       <nav className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-1 flex items-center overflow-x-auto">
         <TabButton active={tab === "personal"}  onClick={() => setTab("personal")}  icon={<UserIcon size={14} />}>Personal info</TabButton>
-        <TabButton active={tab === "social"}    onClick={() => setTab("social")}    icon={<Sparkles size={14} />}>Social accounts</TabButton>
         <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<UsersRound size={14} />}>Affiliate</TabButton>
-        <TabButton active={tab === "billing"}   onClick={() => setTab("billing")}   icon={<CreditCard size={14} />}>Billing & Payments</TabButton>
         <TabButton active={tab === "settings"}  onClick={() => setTab("settings")}  icon={<SettingsIcon size={14} />}>Settings</TabButton>
       </nav>
 
       {/* ===== Personal info ===== */}
       {tab === "personal" && (
         <div className="mt-4 flex flex-col gap-4">
-          <div className="flex justify-end -mb-2 h-5">
-            <AutoSaveIndicator state={personalAutoState} />
-          </div>
           <SectionCard
             icon={<UserIcon size={14} />}
             title="Identity"
             subtitle="The basics — how brands see you."
+            actions={<AutoSaveIndicator state={personalAutoState} />}
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="First name">
@@ -1023,16 +1061,13 @@ export default function InfluencerProfile() {
       )}
 
       {/* ===== Social accounts (manual entry — alimenta variáveis de template) ===== */}
-      {tab === "social" && (
-        <div className="mt-4 flex flex-col gap-4">
-          <div className="flex justify-end -mb-2 h-5">
-            <AutoSaveIndicator state={socialAutoState} />
-          </div>
-
+      {tab === "personal" && (
+        <div className="mt-4">
           <SectionCard
             icon={<Sparkles size={14} />}
-            title="Your social presence"
-            subtitle="Fill in your numbers to use them as variables in your templates (auto-saves as you type)."
+            title="Social accounts"
+            subtitle="Add your social profiles and audience numbers to use them in your templates. Changes save automatically."
+            actions={<AutoSaveIndicator state={socialAutoState} />}
           >
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <SocialManualCard
@@ -1460,52 +1495,14 @@ export default function InfluencerProfile() {
         </div>
       )}
 
-      {/* ===== Billing ===== */}
-      {tab === "billing" && (
+      {/* ===== Settings sections ===== */}
+      {tab === "settings" && (
         <div className="mt-4 flex flex-col gap-4">
-          {billingErr && (
-            <div className="rounded-2xl border border-red-100 bg-red-50 p-4 text-sm text-red-700 flex items-center gap-2">
-              <AlertCircle size={16} /> {billingErr}
-            </div>
-          )}
-
-          {/* Summary cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <BillingTile
-              label="Current plan"
-              value={billing?.plan ? <span>{planLabel(billing.plan)}</span> : "—"}
-              hint={billing?.status ? `Status: ${billing.status}` : "Loading…"}
-              accent={billing?.plan && billing.plan !== "free" ? "pro" : undefined}
-            />
-            <BillingTile
-              label="Paid through"
-              value={fmtDate(billing?.paidThrough)}
-              hint={billing ? "Period end" : "—"}
-            />
-            <BillingTile
-              label="Next charge"
-              value={fmtDate(billing?.nextChargeAt)}
-              hint={billing?.cancelAtPeriodEnd ? "Will cancel at period end" : "Auto-renew"}
-              accent={billing?.cancelAtPeriodEnd ? "warning" : undefined}
-            />
-          </div>
-
-          {/* Past due alert */}
-          {billing?.status === "past_due" && (
-            <div className="rounded-2xl border border-red-100 bg-red-50 p-4 text-sm text-red-700 flex items-start gap-3">
-              <AlertCircle size={18} className="shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold">Payment failed</div>
-                <p className="mt-1 text-red-600">Please update your card in the Billing Portal to restore Pro access.</p>
-              </div>
-            </div>
-          )}
-
-          {/* Actions card */}
+          <AppExperienceSettings />
           <SectionCard
             icon={<CreditCard size={14} />}
-            title="Manage subscription"
-            subtitle="Change plan, update payment method or cancel."
+            title="Billing & Payments"
+            subtitle="Review your plan, billing period, and payment options."
             actions={
               <button
                 onClick={loadBilling}
@@ -1517,63 +1514,136 @@ export default function InfluencerProfile() {
               </button>
             }
           >
-            {billingLoading && !billing ? (
-              <p className="text-sm text-[#64748b]">Loading billing info…</p>
-            ) : billing ? (
-              <div className="flex items-center gap-3 flex-wrap">
-                {billing.plan === "free" && (
-                  <UpgradeButton
-                    onClick={() =>
-                      createProCheckoutSession().catch((e) =>
-                        setToast({ type: "error", message: e?.message || "Failed to start checkout." }),
-                      )
-                    }
+            <div className="flex flex-col gap-4">
+              {billing?.isGifted && (
+                <div className="rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 via-white to-pink-50 p-4 flex items-start gap-3">
+                  <span className="w-9 h-9 shrink-0 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
+                    <Gift size={17} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#2f2b54]">Your plan was provided by Onca Lab</p>
+                    <p className="mt-1 text-xs leading-relaxed text-[#64748b]">
+                      This is a gifted {planLabel(billing.plan)} plan. It does not have a payment method or renew automatically.
+                      {billing.grantExpiresAt ? ` Access is available through ${fmtDate(billing.grantExpiresAt)}.` : " No end date is set."}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {billingErr && (
+                <div className="rounded-2xl border border-red-100 bg-red-50 p-4 text-sm text-red-700 flex items-center gap-2">
+                  <AlertCircle size={16} /> {billingErr}
+                </div>
+              )}
+
+              <div className={`grid grid-cols-1 ${billing?.isGifted ? "sm:grid-cols-2" : "sm:grid-cols-3"} gap-4`}>
+                <BillingTile
+                  label="Current plan"
+                  value={billing?.plan ? <span>{planLabel(billing.plan)}</span> : "—"}
+                  hint={billing?.isGifted ? "Gifted by Onca Lab" : billing?.status ? `Status: ${billing.status}` : "Loading…"}
+                  accent={billing?.plan && billing.plan !== "free" ? "pro" : undefined}
+                />
+                {billing?.isGifted ? (
+                  <BillingTile
+                    label="Gift access through"
+                    value={billing.grantExpiresAt ? fmtDate(billing.grantExpiresAt) : "No end date"}
+                    hint="Provided by Onca Lab · no charge"
+                    accent="warning"
                   />
-                )}
-                {billing.plan !== "free" && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openBillingPortal().catch((e) =>
-                        setToast({ type: "error", message: e?.message || "Failed to open billing portal." }),
-                      )
-                    }
-                    className="h-10 px-6 rounded-full bg-[#2f2b54] text-white text-sm font-bold hover:opacity-90 inline-flex items-center gap-2"
-                  >
-                    <CreditCard size={14} /> Open billing portal
-                  </button>
-                )}
-                {billing.plan !== "free" && !billing.cancelAtPeriodEnd && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await cancelAtPeriodEnd()
-                        await loadBilling()
-                        setToast({ type: "success", message: "Cancellation at period end activated." })
-                      } catch (e: any) {
-                        setToast({ type: "error", message: e?.message || "Failed to cancel." })
-                      }
-                    }}
-                    className="h-10 px-5 rounded-full border border-red-200 text-red-500 text-sm font-bold hover:bg-red-50 inline-flex items-center gap-2 ml-auto"
-                  >
-                    <XCircle size={14} /> Cancel at period end
-                  </button>
+                ) : (
+                  <>
+                    <BillingTile
+                      label="Paid through"
+                      value={fmtDate(billing?.paidThrough)}
+                      hint={billing ? "Period end" : "—"}
+                    />
+                    <BillingTile
+                      label="Next charge"
+                      value={fmtDate(billing?.nextChargeAt)}
+                      hint={billing?.cancelAtPeriodEnd ? "Will cancel at period end" : "Auto-renew"}
+                      accent={billing?.cancelAtPeriodEnd ? "warning" : undefined}
+                    />
+                  </>
                 )}
               </div>
-            ) : (
-              <p className="text-sm text-[#64748b]">No billing info available.</p>
-            )}
-          </SectionCard>
-        </div>
-      )}
 
-      {tab === "settings" && (
-        <div className="mt-4 flex flex-col gap-4">
+              {!billing?.isGifted && billing?.status === "past_due" && (
+                <div className="rounded-2xl border border-red-100 bg-red-50 p-4 text-sm text-red-700 flex items-start gap-3">
+                  <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-bold">Payment failed</div>
+                    <p className="mt-1 text-red-600">Please update your card in the Billing Portal to restore Pro access.</p>
+                  </div>
+                </div>
+              )}
+
+              <div className="border-t border-[#e6e8ec] pt-4">
+                <h3 className="text-xs font-bold text-[#2f2b54]">Subscription options</h3>
+                <p className="mt-1 text-[11px] text-[#64748b]">Manage your plan, payment method, or cancellation.</p>
+                <div className="mt-3">
+                  {billingLoading && !billing ? (
+                    <p className="text-sm text-[#64748b]">Loading billing info…</p>
+                  ) : billing ? (
+                    billing.isGifted ? (
+                      <div className="rounded-xl border border-amber-100 bg-amber-50/60 px-4 py-3 text-sm text-[#64748b]">
+                        <p className="font-semibold text-[#2f2b54]">No billing actions are needed for this plan.</p>
+                        <p className="mt-1 text-xs">There is no next charge, billing portal, or subscription to cancel.</p>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-3 flex-wrap">
+                        {billing.plan === "free" && (
+                          <UpgradeButton
+                            onClick={() =>
+                              createProCheckoutSession().catch((e) =>
+                                setToast({ type: "error", message: e?.message || "Failed to start checkout." }),
+                              )
+                            }
+                          />
+                        )}
+                        {billing.plan !== "free" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openBillingPortal().catch((e) =>
+                                setToast({ type: "error", message: e?.message || "Failed to open billing portal." }),
+                              )
+                            }
+                            className="h-10 px-6 rounded-full bg-[#2f2b54] text-white text-sm font-bold hover:opacity-90 inline-flex items-center gap-2"
+                          >
+                            <CreditCard size={14} /> Open billing portal
+                          </button>
+                        )}
+                        {billing.plan !== "free" && !billing.cancelAtPeriodEnd && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await cancelAtPeriodEnd()
+                                await loadBilling()
+                                setToast({ type: "success", message: "Cancellation at period end activated." })
+                              } catch (e: any) {
+                                setToast({ type: "error", message: e?.message || "Failed to cancel." })
+                              }
+                            }}
+                            className="h-10 px-5 rounded-full border border-red-200 text-red-500 text-sm font-bold hover:bg-red-50 inline-flex items-center gap-2 ml-auto"
+                          >
+                            <XCircle size={14} /> Cancel at period end
+                          </button>
+                        )}
+                      </div>
+                    )
+                  ) : (
+                    <p className="text-sm text-[#64748b]">No billing info available.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </SectionCard>
+
           <SectionCard
             icon={<Sparkles size={14} />}
             title="Tutorials"
-            subtitle="Replay a guided walkthrough whenever you need a refresher."
+            subtitle="Replay the first-pitch guide or open a walkthrough whenever you need a refresher."
           >
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
@@ -1591,6 +1661,27 @@ export default function InfluencerProfile() {
                 <Play size={13} />
                 {tutorialRestarting ? "Restarting…" : "Restart tutorial"}
               </button>
+            </div>
+            <div className="mt-5 border-t border-[#edf0f4] pt-4">
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#98a2b3]">More walkthroughs · start from here anytime</p>
+              <div className="mt-3 grid gap-3 md:grid-cols-3">
+                {REPLAY_TUTORIALS.map((tutorial) => (
+                  <div key={tutorial.key} className="flex min-w-0 flex-col rounded-2xl border border-[#e9eaf0] bg-[#fbfbfd] p-3.5">
+                    <div className="flex items-center gap-2 text-[#5e51a8]">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f1edff]">{tutorial.icon}</span>
+                      <h3 className="min-w-0 text-xs font-bold text-[#2f2b54]">{tutorial.title}</h3>
+                    </div>
+                    <p className="mt-2 flex-1 text-[11px] leading-relaxed text-[#64748b]">{tutorial.description}</p>
+                    <button
+                      type="button"
+                      onClick={() => startReplayTutorial(tutorial.key, tutorial.path)}
+                      className="mt-3 inline-flex h-9 items-center justify-center gap-1.5 self-start rounded-full border border-[#ded8f5] bg-white px-3.5 text-[11px] font-bold text-[#5e51a8] transition hover:border-[#c7bce9] hover:bg-[#f7f4ff]"
+                    >
+                      <Play size={12} /> Start tutorial
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           </SectionCard>
         </div>
