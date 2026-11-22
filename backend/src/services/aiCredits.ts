@@ -4,6 +4,7 @@
 
 import { User, PLAN_LIMITS, AI_CREDITS_TOKENS_PER_UNIT, type PlanName } from "../models/user.js"
 import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
+import { notifyUsageThresholdAlerts } from "./webPush.js"
 
 export type AiCreditsStatus = {
   limit:     number
@@ -86,6 +87,7 @@ export async function chargeAiCredits(
       },
     },
   )
+  void notifyUsageThresholdAlerts(userId)
 
   const limit = planLimit(u.plan || "free")
   return {

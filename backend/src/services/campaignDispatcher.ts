@@ -22,6 +22,7 @@ import {
   startOutreach,
 } from "./outreach.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
+import { notifyUsageThresholdAlerts } from "./webPush.js"
 import { generateCampaignEmail } from "./campaignAiEmail.js"
 import { getCooldownFor } from "./manualCooldown.js"
 import { isCampaignEmailSendingEnabled } from "./campaignEmailGate.js"
@@ -417,6 +418,7 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
           $set: { "emailUsage.monthKey": mk },
         },
       )
+      void notifyUsageThresholdAlerts(String(campaign.userId))
 
       // Bump campaign stats + log event
       await Campaign.updateOne(

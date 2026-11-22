@@ -1,10 +1,21 @@
 import { Router } from "express"
+import rateLimit from "express-rate-limit"
 import { requireAdm, requireAuth } from "../middleware/requireAuth.js"
 import { getMe, listUsers, updateMe, checkUsernameAvailability, markTourComplete, resetTour, updateTimezone, dismissPlanWelcome, updateFirstPitchTutorial } from "../controllers/user.controller.js"
+import { getUserPushSettings, removeUserPushSubscription, saveUserPushSubscription, trackPwaInstallation, updateUserPushPreferences } from "../controllers/webPush.controller.js"
+import { getUserPopupStatus, recordUserPopupEvent } from "../controllers/systemPopup.controller.js"
 
 const router = Router()
+const popupEventLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 120, standardHeaders: "draft-8", legacyHeaders: false })
 
 router.get("/me", requireAuth, getMe)
+router.get("/push/settings", requireAuth, getUserPushSettings)
+router.patch("/push/preferences", requireAuth, updateUserPushPreferences)
+router.post("/pwa/installations", requireAuth, trackPwaInstallation)
+router.get("/notification-popups/status", requireAuth, getUserPopupStatus)
+router.post("/notification-popups/events", requireAuth, popupEventLimiter, recordUserPopupEvent)
+router.post("/push/subscriptions", requireAuth, saveUserPushSubscription)
+router.delete("/push/subscriptions", requireAuth, removeUserPushSubscription)
 router.patch("/first-pitch-tutorial", requireAuth, updateFirstPitchTutorial)
 router.get("/users-list", requireAuth, requireAdm, listUsers)
 router.get("/username-available", requireAuth, checkUsernameAvailability)

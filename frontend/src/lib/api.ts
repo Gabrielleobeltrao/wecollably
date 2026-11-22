@@ -43,30 +43,105 @@ const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8181"
 export const API_ORIGIN = BASE_URL.replace(/\/+$/, "")
 
 let pendingGlobalRequests = 0
-const globalRequestListeners = new Set<(pending: number) => void>()
+let forcedGlobalLoadingHolds = 0
+const globalRequestListeners = new Set<(pending: number, forceShow: boolean) => void>()
+let nextGlobalRequestId = 0
+const pendingGlobalRequestRoutes = new Map<number, string>()
 
 export function getPendingGlobalRequests() {
   return pendingGlobalRequests
 }
 
-export function subscribeGlobalRequests(listener: (pending: number) => void) {
+export function isGlobalLoadingForced() {
+  return forcedGlobalLoadingHolds > 0
+}
+
+/** Mantém o loader global ativo durante uma etapa assíncrona que não é um fetch. */
+export function holdGlobalLoading(): () => void {
+  forcedGlobalLoadingHolds += 1
+  updatePendingGlobalRequests(1)
+  let active = true
+  return () => {
+    if (!active) return
+    active = false
+    forcedGlobalLoadingHolds = Math.max(0, forcedGlobalLoadingHolds - 1)
+    updatePendingGlobalRequests(-1)
+  }
+}
+
+export function subscribeGlobalRequests(listener: (pending: number, forceShow: boolean) => void) {
   globalRequestListeners.add(listener)
   return () => { globalRequestListeners.delete(listener) }
 }
 
-function updatePendingGlobalRequests(delta: number) {
-  pendingGlobalRequests = Math.max(0, pendingGlobalRequests + delta)
-  globalRequestListeners.forEach((listener) => listener(pendingGlobalRequests))
+/** Requests from a page the user has already left must not block the new page. */
+export function releaseGlobalRequestsForOtherRoutes(currentPath: string) {
+  let released = 0
+  for (const [id, route] of pendingGlobalRequestRoutes) {
+    if (route !== currentPath) {
+      pendingGlobalRequestRoutes.delete(id)
+      released += 1
+    }
+  }
+  if (released) updatePendingGlobalRequests(-released)
 }
 
-/** Wrapper padrão de API; por default informa o indicador global de loading. */
-export async function apiFetch(input: RequestInfo | URL, init: RequestInit & { globalLoading?: boolean } = {}) {
-  const { globalLoading = true, ...requestInit } = init
-  if (globalLoading) updatePendingGlobalRequests(1)
+function beginGlobalRequest(): () => void {
+  const id = ++nextGlobalRequestId
+  const route = typeof window === "undefined" ? "" : `${window.location.pathname}${window.location.search}${window.location.hash}`
+  pendingGlobalRequestRoutes.set(id, route)
+  updatePendingGlobalRequests(1)
+  let active = true
+  return () => {
+    if (!active) return
+    active = false
+    if (pendingGlobalRequestRoutes.delete(id)) updatePendingGlobalRequests(-1)
+  }
+}
+
+function updatePendingGlobalRequests(delta: number) {
+  pendingGlobalRequests = Math.max(0, pendingGlobalRequests + delta)
+  globalRequestListeners.forEach((listener) => {
+    try { listener(pendingGlobalRequests, isGlobalLoadingForced()) }
+    catch (error) { console.error("[globalLoading] listener failed", error) }
+  })
+}
+
+/** Wrapper padrão de API; acompanha requests da rota atual e aborta chamadas travadas. */
+export async function apiFetch(input: RequestInfo | URL, init: RequestInit & { globalLoading?: boolean; timeoutMs?: number } = {}) {
+  const { globalLoading = true, timeoutMs = 60_000, ...requestInit } = init
+  const finishGlobalRequest = globalLoading ? beginGlobalRequest() : () => {}
+  const controller = new AbortController()
+  const requestInput = typeof Request !== "undefined" && input instanceof Request ? input : null
+  const callerSignal = requestInit.signal ?? requestInput?.signal
+  let timedOut = false
+  const abortFromCaller = () => controller.abort()
+  if (callerSignal?.aborted) controller.abort()
+  else callerSignal?.addEventListener("abort", abortFromCaller, { once: true })
+
+  const method = String(requestInit.method || requestInput?.method || "GET").toUpperCase()
+  const rawUrl = requestInput?.url || String(input)
+  const requestPath = rawUrl.replace(/^https?:\/\/[^/]+/i, "").split("?")[0] || "/"
+  const slowTimer = globalLoading ? setTimeout(() => {
+    console.warn(`[apiFetch] ${method} ${requestPath} is still pending after 15 seconds`)
+  }, 15_000) : null
+  const timeoutTimer = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
+    : null
+
   try {
-    return await fetch(input, { credentials: "include", ...requestInit })
+    return await fetch(input, { credentials: "include", ...requestInit, signal: controller.signal })
+  } catch (error) {
+    if (timedOut) {
+      console.warn(`[apiFetch] ${method} ${requestPath} timed out after ${Math.ceil(timeoutMs / 1000)} seconds`)
+      throw new Error(`Request timed out after ${Math.ceil(timeoutMs / 1000)} seconds. Please try again.`)
+    }
+    throw error
   } finally {
-    if (globalLoading) updatePendingGlobalRequests(-1)
+    if (slowTimer) clearTimeout(slowTimer)
+    if (timeoutTimer) clearTimeout(timeoutTimer)
+    callerSignal?.removeEventListener("abort", abortFromCaller)
+    finishGlobalRequest()
   }
 }
 
@@ -166,6 +241,8 @@ export type BillingInfo = {
   nextChargeAt?: string | null
   cancelAtPeriodEnd?: boolean
   subscriptionId?: string | null
+  isGifted?: boolean
+  grantExpiresAt?: string | null
 }
 // ================================================================
 
@@ -186,10 +263,301 @@ export async function checkUsernameAvailable(username: string): Promise<Username
   return await res.json() as UsernameCheckResult
 }
 
-export async function fetchCurrentUser(): Promise<any | null> {
-  const res = await apiFetch(`${BASE_URL}/user/me`, { method: "GET" })
+export async function fetchCurrentUser(options: { globalLoading?: boolean; timeoutMs?: number } = {}): Promise<any | null> {
+  const res = await apiFetch(`${BASE_URL}/user/me`, { method: "GET", ...options })
   if (!res.ok) return null
   return await res.json().catch(() => null)
+}
+
+export type UserPushPreferences = {
+  inbox: boolean
+  usage: boolean
+  billing: boolean
+  productUpdates: boolean
+}
+
+export type UserPushSettings = {
+  configured: boolean
+  publicKey: string | null
+  subscribed: boolean
+  deviceCount: number
+  preferences: UserPushPreferences
+}
+
+export async function getUserPushSettings(): Promise<UserPushSettings> {
+  const res = await apiFetch(`${BASE_URL}/user/push/settings`, { globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load notification settings")
+  return data as UserPushSettings
+}
+
+export async function updateUserPushPreferences(preferences: UserPushPreferences): Promise<UserPushPreferences> {
+  const res = await apiFetch(`${BASE_URL}/user/push/preferences`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(preferences),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update notification preferences")
+  return data.preferences as UserPushPreferences
+}
+
+export async function recordPwaInstallation(payload: {
+  installationId: string
+  source: "appinstalled" | "standalone_launch"
+  platform: "ios" | "android" | "desktop" | "other"
+}): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/user/pwa/installations`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    globalLoading: false,
+  })
+  if (!res.ok) throw new Error("Could not record app installation")
+}
+
+export type SystemPopupAction = "shown" | "cta_click" | "close" | "not_now"
+
+export async function recordSystemPopupEvent(payload: {
+  popupKey: string
+  displayId: string
+  action: SystemPopupAction
+}): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/user/notification-popups/events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    globalLoading: false,
+  })
+  if (!res.ok) throw new Error("Could not record notification popup event")
+}
+
+export async function getUserNotificationPopupStatus(): Promise<Record<string, boolean>> {
+  const res = await apiFetch(`${BASE_URL}/user/notification-popups/status`, { globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load notification settings")
+  return (data.popups || {}) as Record<string, boolean>
+}
+
+export async function saveUserPushSubscription(subscription: PushSubscriptionJSON): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/user/push/subscriptions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(subscription),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not enable notifications")
+}
+
+export async function removeUserPushSubscription(endpoint: string): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/user/push/subscriptions`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ endpoint }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not disable notifications")
+}
+
+export type AdminPushLog = {
+  id: string
+  title: string
+  body: string
+  url: string
+  status: "sending" | "sent" | "partial" | "failed"
+  subscriptions: number
+  accepted: number
+  failed: number
+  sentAt: string | null
+  createdAt: string
+}
+
+export type AdminNotificationWindow = "24h" | "7d" | "30d" | "all"
+
+export type AdminPushOverview = {
+  window?: AdminNotificationWindow
+  configured: boolean
+  activeSubscriptions: number
+  installedUsers: number
+  newlyInstalledUsers: number
+  pushEnabledUsers: number
+  registeredDevices: number
+  metrics: {
+    broadcasts: number
+    accepted: number
+    failed: number
+  }
+  recent: AdminPushLog[]
+}
+
+export type AdminScheduledPushAlert = {
+  id: string
+  title: string
+  body: string
+  scheduledAt: string
+  timezone: string
+  audience: AdminScheduledPushAudience
+  estimatedAccounts: number
+  estimatedDevices: number
+  status: "scheduled" | "sending" | "sent" | "partial" | "failed" | "cancelled"
+  sentAt: string | null
+  subscriptions: number
+  accepted: number
+  failed: number
+  error: string
+  createdAt: string
+}
+
+export type AdminScheduledPushAudience = {
+  plans: PlanName[]
+  signupWindow: "all" | "7d" | "30d" | "90d"
+  verifiedOnly: boolean
+  emails: string[]
+}
+
+export type AdminScheduledPushAudiencePreview = { accounts: number; devices: number }
+
+export async function listScheduledPushAlerts(): Promise<AdminScheduledPushAlert[]> {
+  const res = await apiFetch(`${BASE_URL}/admin/notifications/scheduled`)
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load scheduled app alerts")
+  return (data.alerts || []) as AdminScheduledPushAlert[]
+}
+
+export async function previewScheduledPushAudience(audience: AdminScheduledPushAudience): Promise<AdminScheduledPushAudiencePreview> {
+  const res = await apiFetch(`${BASE_URL}/admin/notifications/scheduled/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ audience }),
+    globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not preview scheduled alert audience")
+  return data as AdminScheduledPushAudiencePreview
+}
+
+export async function createScheduledPushAlert(payload: {
+  title: string
+  body: string
+  scheduledAt: string
+  timezone: string
+  sendNow?: boolean
+  audience: AdminScheduledPushAudience
+}): Promise<AdminScheduledPushAlert> {
+  const res = await apiFetch(`${BASE_URL}/admin/notifications/scheduled`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not schedule app alert")
+  return data.alert as AdminScheduledPushAlert
+}
+
+export async function cancelScheduledPushAlert(id: string): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/notifications/scheduled/${encodeURIComponent(id)}/cancel`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not cancel scheduled app alert")
+}
+
+export type AdminSystemPopup = {
+  key: string
+  name: string
+  description: string
+  enabled: boolean
+  updatedAt: string | null
+  metrics: {
+    impressions: number
+    uniqueViewers: number
+    ctaClicks: number
+    dismissals: number
+    closed: number
+    notNow: number
+    lastShownAt: string | null
+  }
+}
+
+export type AdminSystemPopupEvent = {
+  id: string
+  popupKey: string
+  displayId: string
+  action: SystemPopupAction
+  userId: string
+  userName: string
+  userEmail: string
+  createdAt: string
+}
+
+export type AdminSystemPushAlert = {
+  key: string
+  name: string
+  description: string
+  previewTitle: string
+  previewBody: string
+  enabled: boolean
+  updatedAt: string | null
+  metrics: {
+    attempts: number
+    uniqueUsers: number
+    lastTriggeredAt: string | null
+  }
+}
+
+export type AdminSystemPushAlertEvent = {
+  id: string
+  key: string
+  name: string
+  userId: string
+  userName: string
+  userEmail: string
+  createdAt: string
+}
+
+export type AdminSystemPopupsOverview = {
+  window?: AdminNotificationWindow
+  popups: AdminSystemPopup[]
+  pushAlerts: AdminSystemPushAlert[]
+  recentPushAlerts: AdminSystemPushAlertEvent[]
+  recent: AdminSystemPopupEvent[]
+}
+
+export async function getAdminSystemPopups(window?: AdminNotificationWindow): Promise<AdminSystemPopupsOverview> {
+  const query = window ? `?window=${encodeURIComponent(window)}` : ""
+  const res = await apiFetch(`${BASE_URL}/admin/notifications/popups${query}`)
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load in-app notifications")
+  return data as AdminSystemPopupsOverview
+}
+
+export async function setAdminSystemPopupEnabled(popupKey: string, enabled: boolean): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/notifications/popups/${encodeURIComponent(popupKey)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update in-app notification")
+}
+
+export async function getAdminPushOverview(window?: AdminNotificationWindow): Promise<AdminPushOverview> {
+  const query = window ? `?window=${encodeURIComponent(window)}` : ""
+  const res = await apiFetch(`${BASE_URL}/admin/push${query}`)
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load push notifications")
+  return data as AdminPushOverview
+}
+
+export async function sendAdminPushNotification(payload: { title: string; body: string; url?: string }): Promise<{
+  id: string; status: AdminPushLog["status"]; subscriptions: number; accepted: number; failed: number; expired: number
+}> {
+  const res = await apiFetch(`${BASE_URL}/admin/push/send`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not send push notification")
+  return data
 }
 
 export async function saveProfile(form: any) {
@@ -293,6 +661,7 @@ export async function aiGenerateTemplate(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prompt, type, ...opts }),
+    timeoutMs: 180_000,
   })
 
   const text = await res.text().catch(() => "")
@@ -641,6 +1010,11 @@ export async function resumeAllCampaignContacts(id: string) {
 // ===== Admin check =====
 export type AdminOverview = {
   generatedAt: string
+  appAdoption?: {
+    accountsWithInstallSignal: number
+    accountsWithPushSubscription: number
+    registeredPushDevices: number
+  }
   resend?: {
     status: "available" | "not_configured" | "unavailable"
     fetchedAt: string | null
@@ -700,8 +1074,12 @@ export type AdminOverview = {
     inboundThisMonth: number
     outboundLast24h?: number
     outboundLast7d?: number
+    outboundLast30d?: number
+    outboundAllTime?: number
     inboundLast24h?: number
     inboundLast7d?: number
+    inboundLast30d?: number
+    inboundAllTime?: number
     failedThisMonth: number
     // Email validity signals do webhook do Resend (lifetime)
     deliveredLifetime?: number
@@ -729,6 +1107,7 @@ export type AdminOverview = {
     thisMonth: { calls: number; totalTokens: number; credits: number }
     last24h:   { calls: number; promptTokens?: number; completionTokens?: number; totalTokens: number; credits: number; estCostUSD?: number }
     last7d?:   { calls: number; promptTokens: number; completionTokens: number; totalTokens: number; credits: number; estCostUSD: number }
+    last30d?:  { calls: number; promptTokens: number; completionTokens: number; totalTokens: number; credits: number; estCostUSD: number }
     activeUsersInRange: number
     trend: Array<{ date: string; count: number; credits: number }>
     topConsumers: Array<{ userId: string; name: string; email: string; plan: string; calls: number; credits: number }>
@@ -1056,6 +1435,19 @@ export type AdminUserDetail = {
     tiktok:    AdminSocialAccount | null
     youtube:   AdminSocialAccount | null
   }
+  appExperience?: {
+    installSignals: number
+    latestInstallSignalAt: string | null
+    installations: Array<{
+      platform: "ios" | "android" | "desktop" | "other"
+      source: "appinstalled" | "standalone_launch"
+      firstInstalledAt: string
+      lastSeenAt: string
+    }>
+    activePushDevices: number
+    pushPreferences: UserPushPreferences
+    pushDevices: Array<{ platform: string; userAgent: string; createdAt: string; lastUsedAt: string | null }>
+  }
   recentMessages: Array<{
     id: string
     subject: string
@@ -1090,6 +1482,17 @@ export async function getAdminUser(id: string): Promise<AdminUserDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load user")
   return await res.json() as AdminUserDetail
+}
+
+export async function adminUpdateUserPushPreferences(userId: string, preferences: UserPushPreferences): Promise<UserPushPreferences> {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/notification-preferences`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(preferences),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update notification preferences")
+  return data.preferences as UserPushPreferences
 }
 
 export async function adminUpdateAffiliateReferral(
@@ -2969,6 +3372,7 @@ export async function aiGenerateMarketingTemplate(payload: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    timeoutMs: 180_000,
   })
   const d = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(d?.error || "AI generation failed")

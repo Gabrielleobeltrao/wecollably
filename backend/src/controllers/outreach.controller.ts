@@ -16,6 +16,7 @@ import { EmailDraft } from "../models/emailDraft.js"
 import { Brand } from "../models/brand.js"
 import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
+import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 
 const MAX_ATTACHMENTS = 5
 const MAX_ATTACH_BYTES = 10 * 1024 * 1024 // 10MB binário
@@ -281,6 +282,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
         $set: { "emailUsage.monthKey": monthKey },
       },
     ).catch(err => console.error("[outreach] user counters update error:", err))
+    void notifyUsageThresholdAlerts(String(userId))
 
     // Persiste a config de follow-up usada como default pra próximos envios
     // (sincroniza entre devices — sem UI dedicada, atualiza silenciosamente).
@@ -415,6 +417,7 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
         $set: { "emailUsage.monthKey": monthKey },
       },
     ).catch(err => console.error("[outreach.custom] counter update error:", err))
+    void notifyUsageThresholdAlerts(String(userId))
   }
 
   let freshUser: any = null
