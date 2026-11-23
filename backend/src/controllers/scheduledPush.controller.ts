@@ -3,6 +3,7 @@ import mongoose from "mongoose"
 import { ScheduledPushAlert } from "../models/scheduledPushAlert.js"
 import { parseScheduledPushAudience, resolveScheduledPushAudience } from "../services/scheduledPushAudience.js"
 import { runScheduledPushAlerts } from "../scheduler/scheduledPushAlerts.js"
+import { getWebPushConfig } from "../services/webPush.js"
 
 function toAdminAlert(alert: any) {
   return {
@@ -48,6 +49,10 @@ export async function previewScheduledPushAudience(req: Request, res: Response) 
 
 /** POST /admin/notifications/scheduled — schedule a one-time push for opted-in app users. */
 export async function createScheduledPushAlert(req: Request, res: Response) {
+  if (!getWebPushConfig().configured) {
+    return res.status(503).json({ error: "web_push_not_configured" })
+  }
+
   const title = String(req.body?.title || "").trim()
   const body = String(req.body?.body || "").trim()
   const sendNow = req.body?.sendNow === true
