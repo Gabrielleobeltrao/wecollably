@@ -3506,18 +3506,18 @@ function AdminPopupTab({ onError, onSuccess }: { onError: (message: string) => v
           <div className="rounded-xl border border-[#e6e8ec] bg-white p-3">
             <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">iOS · app not installed</div>
             <div className="mt-1 text-[11px] font-bold text-[#2f2b54]">Keep WeCollably close</div>
-            <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">Add WeCollably to your Home Screen, then choose the alerts you want.</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">Add WeCollably to your Home Screen, then enable alerts for brand replies and important plan updates.</p>
             <span className="mt-2 inline-flex rounded-full bg-[#f7f3ff] px-2.5 py-1 text-[9px] font-bold text-[#5e51a8]">See setup</span>
           </div>
           <div className="rounded-xl border border-[#e6e8ec] bg-white p-3">
             <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Installed or supported browser</div>
             <div className="mt-1 text-[11px] font-bold text-[#2f2b54]">Don’t miss a brand reply</div>
-            <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">Get brand messages and important plan alerts on your device. You choose what to receive.</p>
-            <span className="mt-2 inline-flex rounded-full bg-[#f7f3ff] px-2.5 py-1 text-[9px] font-bold text-[#5e51a8]">Choose alerts</span>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">Get a notification when a brand replies, plus important plan updates. You can change alert choices in Settings.</p>
+            <span className="mt-2 inline-flex rounded-full bg-[#f7f3ff] px-2.5 py-1 text-[9px] font-bold text-[#5e51a8]">Enable notifications</span>
           </div>
         </div>
         <div className="border-t border-[#f0f2f6] bg-[#fafbfc] px-4 py-3 text-[10px] leading-relaxed text-[#64748b] sm:px-5">
-          It becomes eligible after 3 distinct visit days, appears on 40% of eligible visits, and is limited to once every 14 days. After 3 dismissals it waits 90 days. On iOS, before installation the button opens setup guidance; after installation (or on other supported browsers), it opens alert settings. Copy and cadence are fixed in the product; this switch pauses or resumes future appearances.
+          It appears on the first authenticated launch of an installed app. For browser users, it becomes eligible after 2 distinct visit days and can appear at the next visit, at most once every 2 days. On iOS before installation, the button opens setup guidance; otherwise it requests notification permission and registers the device directly. This switch pauses or resumes future appearances.
         </div>
       </article>)}
       {!loading && !overview?.popups.length && <div className="rounded-2xl border border-dashed border-[#e6e8ec] bg-white px-5 py-10 text-center text-xs text-[#98a2b3]">No in-app pop-ups are registered.</div>}

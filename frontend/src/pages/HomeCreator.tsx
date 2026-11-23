@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Star, Heart, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { authClient } from "../lib/authClient"
-import { apiFetch, fetchCurrentUser, getUserPushSettings, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, toPublicUrl, hasFollowups, type ConversationListItem, type InboxCategory, type PlanName, type SystemPopupAction } from "../lib/api"
+import { apiFetch, fetchCurrentUser, getUserPushSettings, saveUserPushSubscription, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, toPublicUrl, hasFollowups, type ConversationListItem, type InboxCategory, type PlanName, type SystemPopupAction, type UserPushSettings } from "../lib/api"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import SuggestBrandModal from "../components/SuggestBrandModal"
@@ -830,10 +830,17 @@ type NotificationNudgeRecord = {
   lastAttemptDay?: string
   lastPromptAt?: number
   snoozedUntil?: number
-  dismissCount: number
+  firstInstalledPrompted?: boolean
 }
 
 const PUSH_ACTIVATION_POPUP_KEY = "push_activation_nudge"
+const PUSH_NUDGE_INTERVAL_MS = 2 * 24 * 60 * 60 * 1000
+
+function base64UrlToBytes(value: string) {
+  const padded = value + "=".repeat((4 - value.length % 4) % 4)
+  const binary = atob(padded.replace(/-/g, "+").replace(/_/g, "/"))
+  return Uint8Array.from(binary, char => char.charCodeAt(0))
+}
 
 function newNotificationPopupDisplayId() {
   try {
@@ -846,6 +853,9 @@ function NotificationNudge({ userId }: { userId: string }) {
   const { isInstalled } = usePwaInstall()
   const [open, setOpen] = useState(false)
   const [displayId, setDisplayId] = useState("")
+  const [pushSettings, setPushSettings] = useState<UserPushSettings | null>(null)
+  const [activating, setActivating] = useState(false)
+  const [activationMessage, setActivationMessage] = useState("")
   const saveRecord = (key: string, record: NotificationNudgeRecord) => {
     try { localStorage.setItem(key, JSON.stringify(record)) } catch { /* storage may be unavailable in private browsing */ }
   }
@@ -862,13 +872,14 @@ function NotificationNudge({ userId }: { userId: string }) {
     const today = new Date().toISOString().slice(0, 10)
     let record: NotificationNudgeRecord
     try {
-      record = JSON.parse(localStorage.getItem(storageKey) || "{}") as NotificationNudgeRecord
+      record = { visitDays: 0, ...(JSON.parse(localStorage.getItem(storageKey) || "{}") as Partial<NotificationNudgeRecord>) }
     } catch {
-      record = { visitDays: 0, dismissCount: 0 }
+      record = { visitDays: 0 }
     }
+    const firstInstalledPrompt = isInstalled && !record.firstInstalledPrompted
     record.visitDays = Number(record.visitDays || 0) + (record.lastVisitDay === today ? 0 : 1)
     record.lastVisitDay = today
-    if (record.lastAttemptDay === today) {
+    if (record.lastAttemptDay === today && !firstInstalledPrompt) {
       saveRecord(storageKey, record)
       return
     }
@@ -876,36 +887,43 @@ function NotificationNudge({ userId }: { userId: string }) {
     saveRecord(storageKey, record)
 
     const now = Date.now()
-    if (record.visitDays < 3 || (record.snoozedUntil || 0) > now || (record.lastPromptAt && now - record.lastPromptAt < 14 * 24 * 60 * 60 * 1000)) return
-    // Check only on some eligible visits, and at most once per day.
-    if (Math.random() > 0.4) return
+    // Older versions snoozed the reminder for 14–30 days. Shorten that saved
+    // cooldown to the new two-day interval as well as using it for future dismissals.
+    if (record.lastPromptAt && record.snoozedUntil && record.snoozedUntil > record.lastPromptAt + PUSH_NUDGE_INTERVAL_MS) {
+      record.snoozedUntil = record.lastPromptAt + PUSH_NUDGE_INTERVAL_MS
+      saveRecord(storageKey, record)
+    }
+    if (!firstInstalledPrompt && (record.visitDays < 2 || (record.snoozedUntil || 0) > now || (record.lastPromptAt && now - record.lastPromptAt < PUSH_NUDGE_INTERVAL_MS))) return
 
     timer = setTimeout(() => {
-      void Promise.all([getUserPushSettings(), getUserNotificationPopupStatus()]).then(([settings, popupStatus]) => {
-        if (canceled || !settings.configured || settings.subscribed || !popupStatus[PUSH_ACTIVATION_POPUP_KEY]) return
+      const currentDeviceSubscription = "serviceWorker" in navigator
+        ? navigator.serviceWorker.getRegistration().then(registration => registration?.pushManager.getSubscription() || null).catch(() => null)
+        : Promise.resolve(null)
+      void Promise.all([getUserPushSettings(), getUserNotificationPopupStatus(), currentDeviceSubscription]).then(([settings, popupStatus, subscription]) => {
+        if (canceled || !settings.configured || (settings.subscribed && subscription) || !popupStatus[PUSH_ACTIVATION_POPUP_KEY]) return
+        setPushSettings(settings)
         record.lastPromptAt = Date.now()
+        if (firstInstalledPrompt) record.firstInstalledPrompted = true
         saveRecord(storageKey, record)
         const nextDisplayId = newNotificationPopupDisplayId()
         setDisplayId(nextDisplayId)
         void recordSystemPopupEvent({ popupKey: PUSH_ACTIVATION_POPUP_KEY, displayId: nextDisplayId, action: "shown" }).catch(() => undefined)
         setOpen(true)
       }).catch(() => undefined)
-    }, 5500)
+    }, firstInstalledPrompt ? 1000 : 5500)
 
     return () => {
       canceled = true
       if (timer) clearTimeout(timer)
     }
-  }, [userId])
+  }, [userId, isInstalled])
 
-  function snooze(days: number, dismissed: boolean) {
+  function snooze() {
     const storageKey = `wecollably.push-nudge.${userId}`
     let record: NotificationNudgeRecord
-    try { record = JSON.parse(localStorage.getItem(storageKey) || "{}") as NotificationNudgeRecord }
-    catch { record = { visitDays: 0, dismissCount: 0 } }
-    record.dismissCount = Number(record.dismissCount || 0) + (dismissed ? 1 : 0)
-    const snoozeDays = dismissed && record.dismissCount >= 3 ? 90 : days
-    record.snoozedUntil = Date.now() + snoozeDays * 24 * 60 * 60 * 1000
+    try { record = { visitDays: 0, ...(JSON.parse(localStorage.getItem(storageKey) || "{}") as Partial<NotificationNudgeRecord>) } }
+    catch { record = { visitDays: 0 } }
+    record.snoozedUntil = Date.now() + PUSH_NUDGE_INTERVAL_MS
     saveRecord(storageKey, record)
     setOpen(false)
   }
@@ -913,6 +931,38 @@ function NotificationNudge({ userId }: { userId: string }) {
   function trackAction(action: SystemPopupAction) {
     if (!displayId) return
     void recordSystemPopupEvent({ popupKey: PUSH_ACTIVATION_POPUP_KEY, displayId, action }).catch(() => undefined)
+  }
+
+  async function enablePushFromPopup() {
+    trackAction("cta_click")
+    setActivationMessage("")
+    setActivating(true)
+    try {
+      if (!pushSettings?.configured || !pushSettings.publicKey) throw new Error("Push notifications are not configured yet.")
+      if (typeof Notification === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+        throw new Error("This browser does not support app notifications.")
+      }
+      const permission = await Notification.requestPermission()
+      if (permission !== "granted") {
+        throw new Error(permission === "denied"
+          ? "Notifications are blocked in browser settings. Allow them there, then try again."
+          : "Notification permission was not granted.")
+      }
+
+      await navigator.serviceWorker.register("/service-worker.js")
+      const registration = await navigator.serviceWorker.ready
+      const existing = await registration.pushManager.getSubscription()
+      const subscription = existing || await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToBytes(pushSettings.publicKey) as BufferSource,
+      })
+      await saveUserPushSubscription(subscription.toJSON())
+      setOpen(false)
+    } catch (error: any) {
+      setActivationMessage(error?.message || "Could not enable notifications on this device.")
+    } finally {
+      setActivating(false)
+    }
   }
 
   if (!open) return null
@@ -926,15 +976,16 @@ function NotificationNudge({ userId }: { userId: string }) {
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#fff1c2] via-[#ffe0c9] to-[#f5d9ef] text-[#7252a2]"><BellRing size={16} /></span>
         <div className="min-w-0 flex-1">
           <h2 className="text-xs font-bold text-[#2f2b54]">{needsInstall ? "Keep WeCollably close" : "Don't miss a brand reply"}</h2>
-          <p className="mt-1 text-[11px] leading-relaxed text-[#64748b]">{needsInstall ? "Add WeCollably to your Home Screen, then choose the alerts you want." : "Get brand messages and important plan alerts on your device. You choose what to receive."}</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-[#64748b]">{needsInstall ? "Add WeCollably to your Home Screen, then turn on alerts for brand replies and important plan updates." : "Get a notification when a brand replies, plus important plan updates. You can change alert choices in Settings."}</p>
         </div>
-        <button type="button" onClick={() => { trackAction("close"); snooze(14, true) }} aria-label="Close notification reminder" className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[#98a2b3] hover:bg-[#f0f2f6] hover:text-[#475569]"><X size={14} /></button>
+        <button type="button" onClick={() => { trackAction("close"); snooze() }} aria-label="Close notification reminder" className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[#98a2b3] hover:bg-[#f0f2f6] hover:text-[#475569]"><X size={14} /></button>
       </div>
+      {activationMessage && <p role="status" className="mt-3 rounded-xl border border-amber-100 bg-amber-50 px-3 py-2 text-[10px] leading-relaxed text-amber-800">{activationMessage}</p>}
       <div className="mt-3 flex items-center justify-between gap-3 pl-12">
-        <button type="button" onClick={() => { trackAction("not_now"); snooze(14, true) }} className="text-[10px] font-semibold text-[#98a2b3] hover:text-[#64748b]">Not now</button>
+        <button type="button" disabled={activating} onClick={() => { trackAction("not_now"); snooze() }} className="text-[10px] font-semibold text-[#98a2b3] hover:text-[#64748b] disabled:opacity-50">Not now</button>
         {needsInstall
-          ? <button type="button" onClick={() => { trackAction("cta_click"); snooze(30, false); window.dispatchEvent(new Event("wecollably:open-install-helper")) }} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90">Show install steps<ArrowRight size={12} /></button>
-          : <Link to="/profile-influencer?section=settings" onClick={() => { trackAction("cta_click"); snooze(30, false) }} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90">Choose alerts<ArrowRight size={12} /></Link>}
+          ? <button type="button" onClick={() => { trackAction("cta_click"); snooze(); window.dispatchEvent(new Event("wecollably:open-install-helper")) }} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90">Show install steps<ArrowRight size={12} /></button>
+          : <button type="button" disabled={activating} onClick={() => void enablePushFromPopup()} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90 disabled:cursor-wait disabled:opacity-60">{activating ? "Enabling…" : "Enable notifications"}<ArrowRight size={12} /></button>}
       </div>
     </div>
   </aside>

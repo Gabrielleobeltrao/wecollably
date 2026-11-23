@@ -4,7 +4,7 @@ export const SYSTEM_POPUP_CATALOG = [
   {
     key: "push_activation_nudge",
     name: "App install & notification opt-in",
-    description: "Occasional Home reminder for creators without an active push subscription. On iOS before installation it guides app setup; after installation or on other supported browsers it invites them to enable app alerts.",
+    description: "Home reminder for creators without an active push subscription. On the first installed-app launch after login it appears immediately; on iOS before installation it guides app setup. Otherwise its button requests notification permission and registers the device directly.",
     enabledByDefault: true,
   },
 ] as const
