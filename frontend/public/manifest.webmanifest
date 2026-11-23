@@ -3,7 +3,7 @@
   "name": "WeCollably",
   "short_name": "WeCollably",
   "description": "Creator collaborations and brand outreach, together in one place.",
-  "start_url": "/",
+  "start_url": "/HomeCreator",
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
