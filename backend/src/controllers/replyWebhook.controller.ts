@@ -9,7 +9,7 @@ import { Campaign } from "../models/campaign.js"
 import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
 import { uploadAttachment } from "../services/attachmentStorage.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
-import { sendPushToUsers } from "../services/webPush.js"
+import { sendPushOnce, sendPushToUsers } from "../services/webPush.js"
 import { AdminEmailMailbox, AdminEmailMessage } from "../models/adminEmail.js"
 
 // Payload normalizado — internamente trabalhamos na shape PascalCase do
@@ -634,12 +634,27 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       },
     )
     await invalidateInboxSummary(String(conv.userId))
-    void sendPushToUsers([String(conv.userId)], {
-      title: `New email from ${(fromName || fromAddress || "a brand").slice(0, 52)}`,
-      body: "Open WeCollably to read the reply.",
-      url: "/inbox",
-      notificationId: String(newMsg._id),
-    }, "inbox").catch(error => console.warn("[inboundReply] creator inbox push failed:", error?.message || error))
+    const notificationBrandQuery = conv.brandId
+      ? Brand.findById(conv.brandId).select({ name: 1, emailList: 1 }).lean().catch(() => null)
+      : Brand.findOne({ "emailList.email": fromAddress }).select({ name: 1, emailList: 1 }).lean().catch(() => null)
+    void notificationBrandQuery.then(brand => {
+      const rawBrandName = String(brand?.name || "").trim()
+      const brandName = rawBrandName && !rawBrandName.includes("@") ? rawBrandName : "Brand"
+      const matchingContact = (brand?.emailList || []).find((contact: any) =>
+        String(contact.email || "").trim().toLowerCase() === fromAddress.trim().toLowerCase(),
+      )
+      const firstNameCandidate = String(matchingContact?.firstname || fromName).trim().split(/\s+/)[0] || ""
+      const firstName = firstNameCandidate && !firstNameCandidate.includes("@") && firstNameCandidate.toLowerCase() !== brandName.toLowerCase()
+        ? firstNameCandidate
+        : ""
+      const title = `${brandName}${firstName ? ` - ${firstName}` : ""}`.slice(0, 70)
+      return sendPushOnce(String(conv.userId), `inbox:brand-reply:${newMsg._id}`, "inbox", {
+        title,
+        body: "New message waiting in your inbox. Tap to view it in WeCollably.",
+        url: "/inbox",
+        notificationId: String(newMsg._id),
+      })
+    }).catch(error => console.warn("[inboundReply] creator inbox push failed:", error?.message || error))
 
     // User.firstReplyAt: seta no PRIMEIRO reply que o criador recebe na vida.
     // Idempotente — filter { firstReplyAt: null } garante que o update só vinga
