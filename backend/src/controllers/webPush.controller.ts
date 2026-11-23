@@ -136,6 +136,18 @@ export async function saveUserPushSubscription(req: Request, res: Response) {
   }
   if (!getWebPushConfig().configured) return res.status(503).json({ error: "web_push_not_configured" })
 
+  // Preferences were editable before a device was subscribed. For an account's
+  // first subscription, start with every category enabled as the UI now does.
+  // Preserve existing choices once the account has ever had a registered device.
+  const hadRegisteredDevice = await WebPushSubscription.exists({ userId })
+  if (!hadRegisteredDevice) {
+    await WebPushPreference.updateOne(
+      { userId },
+      { $set: WEB_PUSH_PREFERENCE_DEFAULTS, $setOnInsert: { userId } },
+      { upsert: true, setDefaultsOnInsert: true },
+    )
+  }
+
   await WebPushSubscription.updateOne(
     { endpoint },
     { $set: { userId, endpoint, p256dh, auth, active: true, userAgent: String(req.headers["user-agent"] || "").slice(0, 500) } },

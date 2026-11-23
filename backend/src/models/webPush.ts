@@ -38,7 +38,7 @@ export const WEB_PUSH_PREFERENCE_DEFAULTS = {
   inbox: true,
   usage: true,
   billing: true,
-  productUpdates: false,
+  productUpdates: true,
 } as const
 
 const WebPushPreferenceSchema = new Schema(

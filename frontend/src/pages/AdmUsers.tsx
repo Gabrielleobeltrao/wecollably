@@ -218,7 +218,7 @@ export default function AdmUsers() {
 
   async function handlePushPreferenceChange(key: keyof UserPushPreferences) {
     if (!detail || !openId || savingPushPreference) return
-    const current = detail.appExperience?.pushPreferences || { inbox: true, usage: true, billing: true, productUpdates: false }
+    const current = detail.appExperience?.pushPreferences || { inbox: true, usage: true, billing: true, productUpdates: true }
     const next = { ...current, [key]: !current[key] }
     setSavingPushPreference(key)
     try {
@@ -973,7 +973,7 @@ export default function AdmUsers() {
                             <div className="mb-2 text-[11px] font-semibold text-[#475569]">Notification categories</div>
                             <div className="grid gap-2 sm:grid-cols-2">
                               {preferenceLabels.map(([key, label]) => {
-                                const enabled = app?.pushPreferences[key] ?? (key !== "productUpdates")
+                                const enabled = app?.pushPreferences[key] ?? true
                                 const savingPreference = savingPushPreference === key
                                 return <div key={key} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-[#e6e8ec] bg-[#fafbfc] px-3 py-2">
                                   <span className="min-w-0 truncate text-[10px] font-semibold text-[#475569]">{label}</span>
