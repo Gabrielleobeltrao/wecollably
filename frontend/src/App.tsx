@@ -30,6 +30,15 @@ import PrivacyPolicy from './pages/PrivacyPolicy'
 import TermsOfService from './pages/TermsOfService'
 import { captureAffiliateCode } from './lib/affiliateAttribution'
 
+function AppStartPage() {
+  const standalone = window.matchMedia('(display-mode: standalone)').matches
+    || Boolean((navigator as Navigator & { standalone?: boolean }).standalone)
+
+  // A Home Screen install starts at `/` on older installs. Send it through
+  // the protected app route so Better Auth can restore the saved cookie.
+  return standalone ? <Navigate to="/HomeCreator" replace /> : <LandingPage />
+}
+
 function AffiliateReferralCapture() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -62,9 +71,7 @@ function App() {
 
         <Route 
           path="/" 
-          element={
-            <LandingPage />
-          }
+          element={<AppStartPage />}
         />
 
         <Route 
