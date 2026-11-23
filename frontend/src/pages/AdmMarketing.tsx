@@ -3108,6 +3108,7 @@ function scheduledPushAudienceLabel(audience?: AdminScheduledPushAudience) {
 
 function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers" | "scheduled"; onError: (message: string) => void; onSuccess: (message: string) => void }) {
   const [overview, setOverview] = useState<AdminSystemPopupsOverview | null>(null)
+  const [pushConfigured, setPushConfigured] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(true)
   const [changingKey, setChangingKey] = useState<string | null>(null)
   const [scheduledAlerts, setScheduledAlerts] = useState<AdminScheduledPushAlert[]>([])
@@ -3156,8 +3157,17 @@ function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers"
     finally { setScheduledLoading(false) }
   }
 
+  async function refreshPushConfig() {
+    try { setPushConfigured((await getAdminPushOverview()).configured) }
+    catch { setPushConfigured(null) }
+  }
+
+  async function refreshScheduledView() {
+    await Promise.all([refreshScheduledAlerts(), refreshPushConfig()])
+  }
+
   async function refreshAllAlerts() {
-    await Promise.all([refreshAlerts(), refreshScheduledAlerts()])
+    await Promise.all([refreshAlerts(), refreshScheduledView()])
   }
 
   useEffect(() => { void refreshAllAlerts() }, [])
@@ -3256,10 +3266,15 @@ function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers"
         <div><h2 className="text-sm font-bold text-[#2f2b54]">{isScheduledView ? "Scheduled alerts" : "Automatic triggers"}</h2><p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#64748b]">{isScheduledView ? "One-time app alerts with a planned send time, audience filters, and a delivery history." : "These alerts are triggered by product events in the code. Pause each trigger globally without changing personal preferences."}</p></div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {isScheduledView && <button type="button" onClick={() => setScheduledFormOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3.5 text-[11px] font-bold text-white shadow-sm transition hover:opacity-90"><Plus size={13} /> Create scheduled alert</button>}
-        <button type="button" onClick={() => void (isScheduledView ? refreshScheduledAlerts() : refreshAlerts())} disabled={isScheduledView ? scheduledLoading : loading} className="inline-flex h-9 items-center gap-2 rounded-full border border-[#e6e8ec] bg-white px-3 text-[11px] font-bold text-[#64748b] hover:text-[#5e51a8] disabled:opacity-50"><RefreshCw size={12} className={(isScheduledView ? scheduledLoading : loading) ? "animate-spin" : ""} /> Refresh</button>
+        {isScheduledView && <button type="button" onClick={() => setScheduledFormOpen(true)} disabled={pushConfigured !== true} title={pushConfigured === false ? "Configure Web Push in the backend first" : undefined} className="inline-flex h-9 items-center gap-2 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3.5 text-[11px] font-bold text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"><Plus size={13} /> Create scheduled alert</button>}
+        <button type="button" onClick={() => void (isScheduledView ? refreshScheduledView() : refreshAlerts())} disabled={isScheduledView ? scheduledLoading : loading} className="inline-flex h-9 items-center gap-2 rounded-full border border-[#e6e8ec] bg-white px-3 text-[11px] font-bold text-[#64748b] hover:text-[#5e51a8] disabled:opacity-50"><RefreshCw size={12} className={(isScheduledView ? scheduledLoading : loading) ? "animate-spin" : ""} /> Refresh</button>
       </div>
     </div>
+
+    {isScheduledView && pushConfigured === false && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900">
+      <div className="font-bold">Web Push is not configured on this backend.</div>
+      <p className="mt-1">Add <code>WEB_PUSH_PUBLIC_KEY</code>, <code>WEB_PUSH_PRIVATE_KEY</code>, and <code>WEB_PUSH_SUBJECT</code> to the backend environment, then redeploy it. Scheduled alerts are blocked until then.</p>
+    </div>}
 
     {isScheduledView && scheduledFormOpen && <Portal><div className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm sm:p-5" onClick={event => { if (event.target === event.currentTarget && !scheduledSaving) setScheduledFormOpen(false) }}>
       <form role="dialog" aria-modal="true" aria-labelledby="scheduled-alert-title" onSubmit={event => void submitScheduledAlert(event)} onClick={event => event.stopPropagation()} className="max-h-[95dvh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-violet-200 bg-gradient-to-br from-violet-50/70 to-white p-4 shadow-2xl sm:p-5">
@@ -3328,7 +3343,7 @@ function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers"
         <p className="max-w-xl text-[10px] leading-relaxed text-[#98a2b3]">Actual recipients are recalculated when sending starts. Browser, network, or device settings can delay when a push appears. You can cancel while it is still scheduled.</p>
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => setScheduledFormOpen(false)} disabled={scheduledSaving} className="inline-flex h-9 items-center rounded-xl px-3 text-[11px] font-bold text-[#64748b] hover:bg-white">Cancel</button>
-          <button type="submit" disabled={scheduledSaving || !scheduledTitle.trim() || !scheduledBody.trim() || (scheduledTiming === "custom" && !scheduledLocalTime) || invalidScheduledEmails || tooManyScheduledEmails} className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#2f2b54] px-3.5 text-[11px] font-bold text-white transition hover:bg-[#4b3d91] disabled:opacity-50">{scheduledSaving ? <RefreshCw size={12} className="animate-spin" /> : <Clock size={12} />}{scheduledSaving ? "Scheduling…" : scheduledTiming === "now" ? "Send now" : "Schedule alert"}</button>
+          <button type="submit" disabled={scheduledSaving || pushConfigured !== true || !scheduledTitle.trim() || !scheduledBody.trim() || (scheduledTiming === "custom" && !scheduledLocalTime) || invalidScheduledEmails || tooManyScheduledEmails} className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#2f2b54] px-3.5 text-[11px] font-bold text-white transition hover:bg-[#4b3d91] disabled:opacity-50">{scheduledSaving ? <RefreshCw size={12} className="animate-spin" /> : <Clock size={12} />}{scheduledSaving ? "Scheduling…" : scheduledTiming === "now" ? "Send now" : "Schedule alert"}</button>
         </div>
       </div>
       </form>
