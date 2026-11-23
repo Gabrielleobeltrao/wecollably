@@ -71,13 +71,14 @@ export async function sendPushOnce(
   userId: string,
   eventKey: string,
   category: WebPushCategory,
-  notification: { title: string; body: string; url: string },
+  notification: { title: string; body: string; url: string; notificationId?: string },
 ) {
   if (!getWebPushConfig().configured) return
   const usageMatch = eventKey.match(/^usage:(email|ai):.*:(70|90|100)$/)
   const notificationControlKey = usageMatch
     ? `${usageMatch[1]}_usage_${usageMatch[2]}`
-    : eventKey.startsWith("billing:ending-soon:") ? "plan_ending_soon" : null
+    : eventKey.startsWith("billing:ending-soon:") ? "plan_ending_soon"
+      : eventKey.startsWith("inbox:brand-reply:") ? "brand_reply_received" : null
   if (notificationControlKey) {
     const control = await SystemPopupConfig.findOne({ popupKey: notificationControlKey }).select({ enabled: 1 }).lean()
     if (control?.enabled === false) return

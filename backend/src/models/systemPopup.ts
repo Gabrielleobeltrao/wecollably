@@ -9,8 +9,14 @@ export const SYSTEM_POPUP_CATALOG = [
   },
 ] as const
 
-/** Seven existing automated app alerts, each with its own pause switch and metrics. */
+/** Built-in automated app alerts, each with its own pause switch and metrics. */
 export const SYSTEM_PUSH_ALERT_CATALOG = [
+  {
+    key: "brand_reply_received", name: "Brand inbox · new email",
+    description: "Triggered when an inbound email from a brand is saved to a creator's inbox. Requires an active device and the creator's Brand inbox messages preference.",
+    previewTitle: "{Brand} - {First name, if available}",
+    previewBody: "New message waiting in your inbox. Tap to view it in WeCollably.", enabledByDefault: true,
+  },
   {
     key: "email_usage_70", name: "Email allowance · 70%",
     description: "Sent when a creator reaches 70% of their monthly email allowance.",
