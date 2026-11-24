@@ -1032,8 +1032,9 @@ export default function Inbox() {
     return campaignTargets.has(makeTargetKey(it.brandId, it.brandEmail))
   }
 
-  // Carrega a página do cache local quando disponível; atualizar ignora o cache
-  // e substitui esta página com os dados mais recentes do servidor.
+  // Mostra o cache local imediatamente quando disponível, mas sempre revalida
+  // a página no servidor. Sem essa atualização em segundo plano, mensagens
+  // recebidas depois da última visita ficavam escondidas no cache indefinidamente.
   useEffect(() => {
     let alive = true
     const forceRefresh = lastListRefreshKey.current !== refreshKey
@@ -1046,10 +1047,9 @@ export default function Inbox() {
       setLoadingList(false)
       setListErr(null)
       setInboxBootstrapped(true)
-      return () => { alive = false }
     }
     ;(async () => {
-      setLoadingList(true)
+      if (!cached) setLoadingList(true)
       setListErr(null)
       try {
         const data = await listConversations({
