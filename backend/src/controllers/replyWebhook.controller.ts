@@ -9,7 +9,7 @@ import { Campaign } from "../models/campaign.js"
 import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
 import { uploadAttachment } from "../services/attachmentStorage.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
-import { sendPushOnce, sendPushToUsers } from "../services/webPush.js"
+import { sendPushOnce } from "../services/webPush.js"
 import { AdminEmailMailbox, AdminEmailMessage } from "../models/adminEmail.js"
 
 // Payload normalizado — internamente trabalhamos na shape PascalCase do
@@ -341,7 +341,6 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       const duplicate = await AdminEmailMessage.exists({ mailboxId: adminMailbox._id, messageId })
       if (duplicate) return res.json({ ok: true, deduped: true })
     }
-    let adminMessageId = ""
     try {
       const savedMessage: any = await AdminEmailMessage.create({
         mailboxId: adminMailbox._id,
@@ -360,7 +359,6 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         status: "received",
         receivedAt: new Date(),
       })
-      adminMessageId = String(savedMessage._id)
       const inboundAttachments = (Array.isArray(payload.Attachments) ? payload.Attachments : [])
         .filter((attachment) => attachment?.Name && !(attachment.ContentDisposition === "inline" && attachment.ContentID))
         .slice(0, 5)
@@ -407,16 +405,6 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         console.error("[inboundReply] admin mailbox message save failed:", e?.message || e)
         return res.status(500).json({ ok: false, error: "admin_mailbox_save_failed" })
       }
-    }
-    if (adminMessageId) {
-      const adminIds = await User.distinct("_id", { role: "Adm" })
-      const senderName = payload.FromFull?.Name || payload.FromName || extractEmail(payload.FromFull?.Email || payload.From) || "a sender"
-      void sendPushToUsers(adminIds.map(String), {
-        title: `New company inbox email from ${senderName.slice(0, 52)}`,
-        body: "Open WeCollably to read the new message.",
-        url: "/adm/marketing",
-        notificationId: adminMessageId,
-      }, "inbox").catch(error => console.warn("[inboundReply] company inbox push failed:", error?.message || error))
     }
     return res.json({ ok: true, adminMailboxId: String(adminMailbox._id) })
   }
@@ -648,11 +636,20 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         ? firstNameCandidate
         : ""
       const title = `${brandName}${firstName ? ` - ${firstName}` : ""}`.slice(0, 70)
-      return sendPushOnce(String(conv.userId), `inbox:brand-reply:${newMsg._id}`, "inbox", {
+      // Provider retries may race before the inbound-message lookup sees the
+      // first insert. Use the provider's stable message id so only one alert
+      // can be recorded and sent for that email, even if duplicate Message
+      // documents are created by concurrent webhook deliveries.
+      const stableInboundId = String(inboundMsgId || emailId || newMsg._id)
+        .trim()
+        .toLowerCase()
+        .replace(/[<>]/g, "")
+      const notificationId = `inbox-${stableInboundId}`
+      return sendPushOnce(String(conv.userId), `inbox:brand-reply:${stableInboundId}`, "inbox", {
         title,
         body: "New message waiting in your inbox. Tap to view it in WeCollably.",
         url: "/inbox",
-        notificationId: String(newMsg._id),
+        notificationId,
       })
     }).catch(error => console.warn("[inboundReply] creator inbox push failed:", error?.message || error))
 
