@@ -40,6 +40,8 @@ export default function Brands() {
   const [totalPages, setTotalPages] = useState(1)
   const [popularThreshold, setPopularThreshold] = useState<number | undefined>(undefined)
   const [err, setErr] = useState<string | null>(null)
+  const [retryCount, setRetryCount] = useState(0)
+  const [listLoading, setListLoading] = useState(true)
 
   // --- popup selection ---
   const [selectedBrand, setSelectedBrand] = useState<Brand | null>(null)
@@ -158,6 +160,8 @@ export default function Brands() {
   useEffect(() => {
     let alive = true
     ;(async () => {
+      setErr(null)
+      setListLoading(true)
       try {
         const resp: ListBrandsResponse = await listBrands({
           q: debouncedQ,
@@ -172,10 +176,12 @@ export default function Brands() {
         setPopularThreshold(resp.popularThreshold)
       } catch (e: any) {
         if (alive) setErr(e.message || "Failed to load brands")
+      } finally {
+        if (alive) setListLoading(false)
       }
     })()
     return () => { alive = false }
-  }, [debouncedQ, selectedTags, page, perPage, sortBy])
+  }, [debouncedQ, selectedTags, page, perPage, sortBy, retryCount])
 
   // scroll reference
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -246,10 +252,34 @@ export default function Brands() {
 
   const activeFilterCount = selectedTags.length + (sortBy !== "popular" ? 1 : 0)
 
-  if (err) return <p className="p-6 text-red-500">{err}</p>
+  if (err && rows.length === 0) return (
+    <div role="alert" className="m-4 rounded-2xl border border-red-100 bg-white p-5 text-sm text-red-600 sm:m-6">
+      <p>{err}</p>
+      <button
+        type="button"
+        onClick={() => setRetryCount(count => count + 1)}
+        className="mt-3 h-9 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#6f6aa1] px-4 text-xs font-bold text-white"
+      >
+        Try again
+      </button>
+    </div>
+  )
 
   return (
     <main className="flex flex-col h-full">
+      {err && rows.length > 0 && (
+        <div role="alert" className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-100 bg-white px-4 py-3 text-xs text-red-600 lg:mx-10">
+          <span>Could not refresh brands: {err}</span>
+          <button
+            type="button"
+            onClick={() => setRetryCount(count => count + 1)}
+            className="h-8 shrink-0 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#6f6aa1] px-4 text-[11px] font-bold text-white"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
       {/* POPUP detalhes/contact da brand */}
       <BrandPopup
         brand={selectedBrand}
@@ -406,6 +436,12 @@ export default function Brands() {
         </div>
 
         {/* GRID — 3 colunas no desktop */}
+        {!listLoading && !err && rows.length === 0 && (
+          <div role="status" className="mt-8 rounded-2xl border border-[#e6e8ec] bg-white px-5 py-8 text-center">
+            <p className="text-sm font-semibold text-[#2f2b54]">No brands found</p>
+            <p className="mt-1 text-xs text-[#64748b]">Try another search or adjust your filters.</p>
+          </div>
+        )}
         {viewMode === "grid" ? (
           <div className="grid gap-6 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 mt-8" data-tour="brands-grid">
             {rows.map(b => (
