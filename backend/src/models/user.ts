@@ -272,6 +272,16 @@ const userSchema = new Schema({
   // Affiliate tools require explicit admin approval; new and legacy users default to locked.
   affiliateEnabled: { type: Boolean, default: false },
   affiliateAccessSetByAdmin: { type: Boolean, default: false },
+  // Payout onboarding is deliberately opt-in per creator. Missing legacy values
+  // are treated as disabled by every endpoint until an admin enables them.
+  affiliateWithdrawalsEnabled: { type: Boolean, default: false, index: true },
+  stripeGlobalPayoutsAccountId: { type: String, default: null, select: false },
+  stripeGlobalPayoutsCountry: { type: String, default: null },
+  stripeGlobalPayoutsEntityType: { type: String, enum: ["individual", "company", null], default: null },
+  stripeGlobalPayoutsOnboardingStatus: { type: String, enum: ["not_started", "pending", "restricted", "complete"], default: "not_started" },
+  stripeGlobalPayoutsUpdatedAt: { type: Date, default: null },
+  // Admin can set a creator-specific affiliate rate; old accounts inherit the 20% program default.
+  affiliateCommissionRateBps: { type: Number, min: 0, max: 10_000, default: 2_000 },
   passwordHash: { type: String },
   birthday:  { type: String },
   phone:     { type: String },

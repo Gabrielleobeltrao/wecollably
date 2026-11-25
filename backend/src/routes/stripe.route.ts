@@ -8,6 +8,7 @@ import {
   cancelAtPeriodEnd,
 } from "../controllers/stripe.controller.js"
 import { requireAuth } from "../middleware/requireAuth.js"
+import { stripeGlobalPayoutsWebhook } from "../controllers/affiliateWithdrawal.controller.js"
 
 const router = Router()
 
@@ -20,6 +21,18 @@ router.post(
     next()
   },
   stripeWebhook
+)
+
+// Stripe Global Payouts uses V2 thin events. Keep a dedicated raw-body
+// endpoint and signing secret so subscription billing/webhooks stay isolated.
+router.post(
+  "/webhooks/stripe-global-payouts",
+  bodyParser.raw({ type: "application/json" }),
+  (req, _res, next) => {
+    ;(req as any).rawBody = req.body
+    next()
+  },
+  stripeGlobalPayoutsWebhook,
 )
 
 // 2) Checkout assinatura

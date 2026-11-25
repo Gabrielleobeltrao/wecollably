@@ -1177,6 +1177,7 @@ export type AdminOverview = {
   affiliateFinance: {
     commissionRateBps: number
     payoutTrackingConfigured: boolean
+    withdrawals?: AdminAffiliateWithdrawalSummary | null
     byCurrency: Array<{
       currency: string
       referredRevenueCents: number
@@ -1187,6 +1188,60 @@ export type AdminOverview = {
       creatorCount: number
     }>
   }
+}
+
+export type AdminAffiliateWithdrawalSummary = {
+  enabled: boolean
+  configured: boolean
+  settings: AffiliateWithdrawalSettings
+  pendingCount: number
+  pendingAmountCents: number
+  inFlightCount: number
+  reservedCents: number
+  completedCount: number
+  completedWithdrawalsThisMonth: number
+  paidOutGrossCents: number
+  paidOutNetCents: number
+  feesRecoveredCents: number
+  feesRecoveredThisMonthCents: number
+  monthlyActivePayoutAccounts: number
+  estimatedMonthlyAccountCostCents: number
+  estimatedPayoutFeesCents: number
+  estimatedTotalStripeCostCents: number
+  estimatedNetPlatformCostCents: number
+  confirmedStripeFeesCents: number | null
+  confirmedStripeFeeCount: number
+  confirmedFeesSource: string
+}
+
+export type AffiliateWithdrawalSettings = {
+  withdrawalsEnabled: boolean
+  minimumWithdrawalCents: number
+  affiliateFeeRateBps: number
+  affiliateFeeFixedCents: number
+  estimatedMonthlyActiveAccountCostCents: number
+  estimatedPayoutFeeRateBps: number
+  estimatedPayoutFeeFixedCents: number
+}
+
+export type AffiliateWithdrawalStatus = "pending_approval" | "approved_pending_payment" | "processing" | "paid" | "rejected" | "failed" | "canceled" | "returned"
+
+export type AffiliateWithdrawalEntry = {
+  id: string
+  referenceCode: string
+  amountCents: number
+  feeCents: number
+  netCents: number
+  currency: string
+  status: AffiliateWithdrawalStatus
+  stripeFeeCents: number | null
+  stripeFeeCurrency: string | null
+  stripePayoutIntentId: string | null
+  requestedAt: string
+  approvedAt: string | null
+  paidAt: string | null
+  failureReason: string | null
+  history?: Array<{ status: string; action: string; note: string | null; at: string }>
 }
 
 export async function fetchAdminOverview(opts?: { days?: number; from?: string; to?: string }): Promise<AdminOverview> {
@@ -1326,6 +1381,20 @@ export type AdminUserDetail = {
   }
   affiliate: {
     enabled: boolean
+    commissionRateBps: number
+    payouts: null | {
+      enabled: boolean
+      accountId: string | null
+      country: string | null
+      entityType: "individual" | "company" | null
+      onboardingStatus: "not_started" | "pending" | "restricted" | "complete"
+      updatedAt: string | null
+      availableCents: number
+      reservedCents: number
+      paidOutCents: number
+      paidCount: number
+      history: AffiliateWithdrawalEntry[]
+    }
     referralCode: string | null
     referralLink: string | null
     supportCodes: Array<{ id: string; code: string; label: string; active: boolean; createdAt: string }>
@@ -1526,6 +1595,74 @@ export async function adminUpdateAffiliateAccess(userId: string, enabled: boolea
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to update affiliate access")
+}
+
+export async function adminUpdateAffiliateCommissionRate(userId: string, commissionRateBps: number): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/affiliate/commission-rate`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ commissionRateBps }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to update creator commission rate")
+}
+
+export async function adminSetAffiliateWithdrawalAccess(userId: string, enabled: boolean): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/affiliate/withdrawals`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update affiliate withdrawal access")
+}
+
+export async function updateAffiliateWithdrawalSettings(settings: Partial<AffiliateWithdrawalSettings>): Promise<AffiliateWithdrawalSettings> {
+  const res = await apiFetch(`${BASE_URL}/admin/affiliate/withdrawals/settings`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update payout settings")
+  return data.settings as AffiliateWithdrawalSettings
+}
+
+export type AdminAffiliateWithdrawal = AffiliateWithdrawalEntry & {
+  userId: string
+  userName: string
+  userEmail: string
+  userEnabled: boolean
+  payoutAccountId: string
+  notificationStatus: "pending" | "sent" | "failed"
+  notificationError: string | null
+}
+
+export async function getAdminAffiliateWithdrawals(status = "all", page = 1, limit = 25): Promise<{
+  data: AdminAffiliateWithdrawal[]
+  settings: AffiliateWithdrawalSettings
+  configured: boolean
+  page: number
+  limit: number
+  total: number
+  totalPages: number
+}> {
+  const query = new URLSearchParams({ status, page: String(page), limit: String(limit) })
+  const res = await apiFetch(`${BASE_URL}/admin/affiliate/withdrawals?${query}`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load withdrawal requests")
+  return data
+}
+
+export async function adminDecideAffiliateWithdrawal(id: string, action: "approve" | "reject", note?: string): Promise<{ request: AffiliateWithdrawalEntry; stripeDashboardNote?: string; message?: string }> {
+  const res = await apiFetch(`${BASE_URL}/admin/affiliate/withdrawals/${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, note }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update withdrawal request")
+  return data
+}
+
+export async function adminRetryAffiliateWithdrawalNotification(id: string): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/affiliate/withdrawals/${encodeURIComponent(id)}/retry-notification`, { method: "POST" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not resend withdrawal notification")
 }
 
 export async function adminCreateAffiliateSupportCode(userId: string, body: { code?: string; label?: string } = {}) {
@@ -2408,6 +2545,7 @@ export async function applyAffiliateSupportCode(code: string): Promise<{ ok: tru
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     if (res.status === 404) throw new Error("That supporter code was not found or is no longer active.")
+    if (data?.error === "self_referral_not_allowed") throw new Error("You can’t support yourself with a code registered to your account.")
     throw new Error(data?.error || "Could not apply supporter code")
   }
   return data as { ok: true; changed: boolean }
@@ -2442,6 +2580,7 @@ export type AffiliatePaymentEntry = {
 export type AffiliatePaymentsResponse = {
   data: AffiliatePaymentEntry[]
   commissionRateBps: number
+  minimumPayoutCents: number
   commissionTotalsByCurrency: Array<{ currency: string; amountCents: number }>
   page: number
   limit: number
@@ -2455,6 +2594,57 @@ export async function getAffiliatePayments(page = 1, limit = 10): Promise<Affili
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to load payment history")
   return data as AffiliatePaymentsResponse
+}
+
+export type MyAffiliateWithdrawals = {
+  enabled: boolean
+  globalEnabled: boolean
+  userEnabled: boolean
+  locked: boolean
+  supportEmail: string
+  settings: AffiliateWithdrawalSettings
+  provider: "stripe_global_payouts"
+  configured: boolean
+  onboarding: {
+    status: "not_started" | "pending" | "restricted" | "complete"
+    country: string | null
+    entityType: "individual" | "company" | null
+    configuredAt: string | null
+  }
+  earnedCents: number
+  reservedCents: number
+  paidOutCents: number
+  availableCents: number
+  paidCount: number
+  requests: AffiliateWithdrawalEntry[]
+}
+
+export async function getMyAffiliateWithdrawals(): Promise<MyAffiliateWithdrawals> {
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/withdrawals`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load payout information")
+  return data as MyAffiliateWithdrawals
+}
+
+export async function createAffiliatePayoutOnboardingLink(country: string, entityType: "individual" | "company"): Promise<{ url: string }> {
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/withdrawals/onboarding`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ country, entityType }), globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not open secure Stripe payout setup")
+  return data
+}
+
+export async function requestAffiliateWithdrawal(amountCents: number, idempotencyKey: string): Promise<{ request: AffiliateWithdrawalEntry; notificationSent?: boolean }> {
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/withdrawals/request`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({ amountCents }),
+    globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not submit withdrawal request")
+  return data
 }
 
 export async function trackAffiliateClick(code: string): Promise<void> {
