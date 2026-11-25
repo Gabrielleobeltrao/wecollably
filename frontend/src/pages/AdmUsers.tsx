@@ -22,8 +22,9 @@ import {
   adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminSetAffiliateWithdrawalAccess, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode,
   toPublicUrl, planLabel, aiGenerateTemplate,
   checkUsernameAvailable, getAdminCampaignSchedule, adminCampaignAction, adminUpdateCampaign,
-  listBrands, getBrand,
+  listBrands, getBrand, getAdminUserActivity,
   type AdminUserRow, type AdminUserDetail, type AdminTemplate, type AdminConversationView,
+  type AdminUserActivity, type AdminUserActivityWindow,
   type AdminCampaignSchedule, type AdminAddressEntry, type AdminCampaignActionKind,
   type AdminCampaignSettingsPatch, type Brand,
   type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
@@ -103,6 +104,9 @@ export default function AdmUsers() {
   const [saving, setSaving] = useState(false)
   const [savingPushPreference, setSavingPushPreference] = useState<keyof UserPushPreferences | null>(null)
   const [tab, setTab] = useState<Tab>("account")
+  const [activityWindow, setActivityWindow] = useState<AdminUserActivityWindow>("all")
+  const [activityStats, setActivityStats] = useState<AdminUserActivity | null>(null)
+  const [activityLoading, setActivityLoading] = useState(false)
   // Campanha selecionada no painel de campanhas (topo do popup). Default: a 1ª
   // do array (mais relevante via ordem do backend: active > paused > ...).
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>("")
@@ -215,6 +219,23 @@ export default function AdmUsers() {
     })()
     return () => { alive = false }
   }, [openId])
+
+  useEffect(() => {
+    if (!openId) {
+      setActivityStats(null)
+      return
+    }
+    let alive = true
+    setActivityLoading(true)
+    setActivityStats(null)
+    getAdminUserActivity(openId, activityWindow)
+      .then(stats => { if (alive) setActivityStats(stats) })
+      .catch((error: any) => {
+        if (alive) setToast({ type: "error", message: error?.message || "Could not load activity summary." })
+      })
+      .finally(() => { if (alive) setActivityLoading(false) })
+    return () => { alive = false }
+  }, [openId, activityWindow])
 
   async function handlePushPreferenceChange(key: keyof UserPushPreferences) {
     if (!detail || !openId || savingPushPreference) return
@@ -491,13 +512,35 @@ export default function AdmUsers() {
                 </button>
               </div>
 
-              {/* Stats strip — fixo no desktop; no mobile rola junto com o body */}
+              {/* Activity and quota summary — fixed in the desktop header */}
               {detail && (
-                <div className="hidden sm:grid grid-cols-4 gap-2 px-5 pt-4 pb-3 border-b border-[#e6e8ec] shrink-0">
-                  <StatPill icon={<MessageCircle size={12} />} label="Conversations" value={detail.stats.conversations} />
-                  <StatPill icon={<Send size={12} />}          label="Sent"          value={detail.stats.outbound} />
-                  <StatPill icon={<InboxIcon size={12} />}     label="Received"      value={detail.stats.inbound} />
-                  <StatPill icon={<FileText size={12} />}      label="Templates"     value={detail.stats.templates} />
+                <div className="hidden sm:block px-5 pt-3 pb-3 border-b border-[#e6e8ec] shrink-0">
+                  <ActivitySummary
+                    activity={activityStats}
+                    loading={activityLoading}
+                    window={activityWindow}
+                    onWindowChange={setActivityWindow}
+                    templates={detail.stats.templates}
+                    compact
+                  />
+                  <div className="grid grid-cols-2 gap-2 mt-2">
+                    <QuotaCard
+                      icon={<Mail size={13} />}
+                      label="Email plan usage"
+                      used={detail.user.emailQuota?.used ?? 0}
+                      limit={detail.user.emailQuota?.limit ?? 0}
+                      resetAt={detail.user.emailQuota?.resetAt}
+                      plan={detail.user.plan}
+                    />
+                    <QuotaCard
+                      icon={<Sparkles size={13} />}
+                      label="AI credits"
+                      used={detail.user.aiCredits?.used ?? 0}
+                      limit={detail.user.aiCredits?.limit ?? 0}
+                      resetAt={detail.user.aiCredits?.resetAt}
+                      plan={detail.user.plan}
+                    />
+                  </div>
                 </div>
               )}
 
@@ -529,11 +572,32 @@ export default function AdmUsers() {
                       <>
                         {/* Stats strip — só no mobile + só na tab Account.
                             Em sm+ a versão fixa do header é exibida. */}
-                        <div className="sm:hidden grid grid-cols-2 gap-2 -mt-1">
-                          <StatPill icon={<MessageCircle size={12} />} label="Conversations" value={detail.stats.conversations} />
-                          <StatPill icon={<Send size={12} />}          label="Sent"          value={detail.stats.outbound} />
-                          <StatPill icon={<InboxIcon size={12} />}     label="Received"      value={detail.stats.inbound} />
-                          <StatPill icon={<FileText size={12} />}      label="Templates"     value={detail.stats.templates} />
+                        <div className="sm:hidden -mt-1">
+                          <ActivitySummary
+                            activity={activityStats}
+                            loading={activityLoading}
+                            window={activityWindow}
+                            onWindowChange={setActivityWindow}
+                            templates={detail.stats.templates}
+                          />
+                          <div className="grid grid-cols-1 gap-2 mt-2">
+                            <QuotaCard
+                              icon={<Mail size={13} />}
+                              label="Email plan usage"
+                              used={detail.user.emailQuota?.used ?? 0}
+                              limit={detail.user.emailQuota?.limit ?? 0}
+                              resetAt={detail.user.emailQuota?.resetAt}
+                              plan={detail.user.plan}
+                            />
+                            <QuotaCard
+                              icon={<Sparkles size={13} />}
+                              label="AI credits"
+                              used={detail.user.aiCredits?.used ?? 0}
+                              limit={detail.user.aiCredits?.limit ?? 0}
+                              resetAt={detail.user.aiCredits?.resetAt}
+                              plan={detail.user.plan}
+                            />
+                          </div>
                         </div>
 
                         {/* ===== Identity — todos os campos pessoais juntos ===== */}
@@ -671,9 +735,9 @@ export default function AdmUsers() {
                         <section>
                           <Label>Usage</Label>
                           <div className="rounded-2xl border border-[#e6e8ec] p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                            <UsageRow label="Total contacts (lifetime)" value={detail.user.totalEmailsSent} />
+                            <UsageRow label="Emails sent (lifetime, excludes manual replies)" value={detail.user.totalEmailsSent} />
                             <UsageRow label="Follow-ups sent (lifetime)" value={detail.user.totalFollowupEmailsSent} />
-                            <UsageRow label="Contacts this period" value={detail.user.emailUsage?.sent || 0} />
+                            <UsageRow label="Email quota used (current plan period)" value={`${detail.user.emailQuota?.used ?? 0} / ${detail.user.emailQuota?.limit ?? 0}`} />
                             {detail.user.aiCredits && (
                               <UsageRow
                                 label="AI credits used / limit"
@@ -2360,11 +2424,89 @@ function ordinal(n: number): string {
   return n + (s[(v - 20) % 10] || s[v] || s[0])
 }
 
+function ActivitySummary({
+  activity, loading, window, onWindowChange, templates, compact = false,
+}: {
+  activity: AdminUserActivity | null
+  loading: boolean
+  window: AdminUserActivityWindow
+  onWindowChange: (value: AdminUserActivityWindow) => void
+  templates: number
+  compact?: boolean
+}) {
+  const value = (key: keyof Pick<AdminUserActivity, "conversations" | "outbound" | "replies" | "followups" | "inbound">) =>
+    loading && !activity ? "…" : activity?.[key] ?? 0
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="text-[10px] uppercase tracking-wider font-bold text-[#64748b]">Inbox activity</div>
+        <select
+          value={window}
+          onChange={event => onWindowChange(event.target.value as AdminUserActivityWindow)}
+          aria-label="Activity date range"
+          className="h-8 rounded-lg border border-[#e6e8ec] bg-white px-2 text-[11px] font-semibold text-[#475569] outline-none focus:border-[#8b5cf6]"
+        >
+          <option value="7d">Last 7 days</option>
+          <option value="30d">Last 30 days</option>
+          <option value="60d">Last 60 days</option>
+          <option value="90d">Last 90 days</option>
+          <option value="all">All time</option>
+        </select>
+      </div>
+      <div className={`grid ${compact ? "grid-cols-3 xl:grid-cols-6" : "grid-cols-2"} gap-2`}>
+        <StatPill icon={<MessageCircle size={12} />} label="Conversations" value={value("conversations")} />
+        <StatPill icon={<Send size={12} />} label="Sent" value={value("outbound")} />
+        <StatPill icon={<ReplyIcon />} label="Replies" value={value("replies")} />
+        <StatPill icon={<Repeat size={12} />} label="Follow-ups" value={value("followups")} />
+        <StatPill icon={<InboxIcon size={12} />} label="Received" value={value("inbound")} />
+        <StatPill icon={<FileText size={12} />} label="Templates · all time" value={templates} />
+      </div>
+    </div>
+  )
+}
+
+function ReplyIcon() {
+  return <Send size={12} className="rotate-180" />
+}
+
+function QuotaCard({
+  icon, label, used, limit, resetAt, plan,
+}: {
+  icon: React.ReactNode
+  label: string
+  used: number
+  limit: number
+  resetAt?: string
+  plan: string
+}) {
+  const remaining = Math.max(0, limit - used)
+  const percent = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0
+  return (
+    <div className="rounded-xl bg-[#faf9ff] border border-[#e8e4f5] px-3 py-2.5 min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[10px] uppercase tracking-wider font-bold text-[#64748b] flex items-center gap-1.5 min-w-0">
+          <span className="text-[#7563a8] shrink-0">{icon}</span><span className="truncate">{label}</span>
+        </div>
+        <span className="text-[9px] font-bold uppercase text-[#8a7ab5] shrink-0">{planLabel(plan)}</span>
+      </div>
+      <div className="flex items-baseline gap-1 mt-1">
+        <span className="text-sm font-bold text-[#2f2b54] tabular-nums">{used.toLocaleString()}</span>
+        <span className="text-[11px] text-[#8790a0]">/ {limit.toLocaleString()}</span>
+        <span className="ml-auto text-[10px] text-[#64748b]">{remaining.toLocaleString()} left</span>
+      </div>
+      <div className="h-1.5 rounded-full bg-[#e9e6f2] overflow-hidden mt-1.5">
+        <div className="h-full rounded-full bg-gradient-to-r from-[#f2bb56] via-[#ed8c84] to-[#7663cf] transition-[width]" style={{ width: `${percent}%` }} />
+      </div>
+      <div className="text-[9px] text-[#98a2b3] mt-1">Current plan period{resetAt ? ` · resets ${fmt(resetAt)}` : ""}</div>
+    </div>
+  )
+}
+
 function StatPill({ icon, label, value }: { icon: React.ReactNode; label: string; value: number | string }) {
   return (
-    <div className="rounded-xl bg-[#f8f9fb] border border-[#e6e8ec] p-3 flex flex-col gap-1">
-      <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] flex items-center gap-1">{icon}{label}</div>
-      <div className="text-base font-bold text-[#2f2b54] tabular-nums">{value}</div>
+    <div className="rounded-xl bg-[#f8f9fb] border border-[#e6e8ec] px-2.5 py-2 flex flex-col gap-1 min-w-0">
+      <div className="text-[9px] uppercase tracking-wider font-bold text-[#98a2b3] flex items-center gap-1 truncate">{icon}{label}</div>
+      <div className="text-sm font-bold text-[#2f2b54] tabular-nums">{value}</div>
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import webpush from "web-push"
 import { PLAN_LIMITS, User } from "../models/user.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
+import { getBillableEmailUsage } from "./emailQuotaUsage.js"
 import { WEB_PUSH_PREFERENCE_DEFAULTS, WebPushAlert, WebPushPreference, WebPushSubscription } from "../models/webPush.js"
 import { SystemPopupConfig } from "../models/systemPopup.js"
 
@@ -110,8 +111,9 @@ export async function notifyUsageThresholdAlerts(userId: string) {
     const plan = String(user.plan || "free") as keyof typeof PLAN_LIMITS
     const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free
     const periodKey = getQuotaPeriodKey(user)
+    const emailUsed = await getBillableEmailUsage(user._id, user)
     const metrics = [
-      { key: `email:${periodKey}`, label: "monthly email allowance", used: periodKey === user.emailUsage?.monthKey ? Number(user.emailUsage?.sent || 0) : 0, limit: limits.emailsPerMonth },
+      { key: `email:${periodKey}`, label: "monthly email allowance", used: emailUsed, limit: limits.emailsPerMonth },
       { key: `ai:${periodKey}`, label: "AI credit allowance", used: periodKey === user.aiCreditsUsage?.monthKey ? Number(user.aiCreditsUsage?.used || 0) : 0, limit: limits.aiCredits },
     ]
     for (const metric of metrics) {

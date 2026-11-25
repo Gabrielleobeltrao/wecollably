@@ -1366,6 +1366,7 @@ export type AdminUserDetail = {
     status: string
     totalFollowupEmailsSent: number
     emailUsage: { sent: number; monthKey: string | null }
+    emailQuota: { limit: number; used: number; remaining: number; periodKey: string; resetAt: string }
     followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
     followupTemplates: AdminFollowupTemplate[]
     templates: AdminTemplate[]
@@ -1562,6 +1563,24 @@ export async function getAdminUser(id: string): Promise<AdminUserDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load user")
   return await res.json() as AdminUserDetail
+}
+
+export type AdminUserActivityWindow = "7d" | "30d" | "60d" | "90d" | "all"
+export type AdminUserActivity = {
+  window: AdminUserActivityWindow
+  conversations: number
+  outbound: number
+  replies: number
+  followups: number
+  inbound: number
+}
+
+export async function getAdminUserActivity(id: string, window: AdminUserActivityWindow): Promise<AdminUserActivity> {
+  const query = new URLSearchParams({ window })
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(id)}/activity?${query}`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load user activity")
+  return data as AdminUserActivity
 }
 
 export async function adminUpdateUserPushPreferences(userId: string, preferences: UserPushPreferences): Promise<UserPushPreferences> {

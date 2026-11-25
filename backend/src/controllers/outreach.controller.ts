@@ -18,6 +18,7 @@ import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
+import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 
 const MAX_ATTACHMENTS = 5
 const MAX_ATTACH_BYTES = 10 * 1024 * 1024 // 10MB binário
@@ -157,8 +158,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   const monthLimit = PLAN_LIMITS[plan].emailsPerMonth
   // Período de quota: Free = mês calendário; Pro = ciclo de billing do Stripe
   const monthKey = getQuotaPeriodKey(user)
-  const usage = user.emailUsage || { monthKey, sent: 0 }
-  const usedThisMonth = usage.monthKey === monthKey ? (usage.sent || 0) : 0
+  const usedThisMonth = await getBillableEmailUsage(userId, user)
   const remaining = Math.max(0, monthLimit - usedThisMonth)
 
   if (brandEmails.length > remaining) {
@@ -367,8 +367,7 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
   const plan = (user.plan || "free") as PlanName
   const monthLimit = PLAN_LIMITS[plan].emailsPerMonth
   const monthKey = getQuotaPeriodKey(user)
-  const usage = user.emailUsage || { monthKey, sent: 0 }
-  const usedThisMonth = usage.monthKey === monthKey ? (usage.sent || 0) : 0
+  const usedThisMonth = await getBillableEmailUsage(userId, user)
   const remaining = Math.max(0, monthLimit - usedThisMonth)
   if (dedup.length > remaining) {
     return res.status(403).json({

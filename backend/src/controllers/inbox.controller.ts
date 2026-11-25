@@ -10,6 +10,7 @@ import { getCachedInboxSummary, invalidateInboxSummary, type InboxSummaryScope }
 import { checkCooldown } from "../services/manualCooldown.js"
 import { injectOpenPixel, newTrackingId, startCustomEmail } from "../services/outreach.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
+import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 import { uploadAttachment, openDownloadStream, getAttachmentInfo } from "../services/attachmentStorage.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
@@ -734,6 +735,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     references: refs,
     status:     "queued",
     trackingId,
+    countsTowardEmailQuota: false,
   })
 
   // Anexos: sobe pro GridFS DEPOIS de criar a Message (precisa do _id no metadata),
@@ -840,7 +842,7 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
   const plan = (user.plan || "free") as PlanName
   const limit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
   const monthKey = getQuotaPeriodKey(user)
-  const used = user.emailUsage?.monthKey === monthKey ? Number(user.emailUsage?.sent || 0) : 0
+  const used = await getBillableEmailUsage(userId, user)
 
   // Reserva atomicamente uma unidade para dois envios simultâneos não excederem a quota.
   let reservation = await User.updateOne(

@@ -130,6 +130,7 @@ export async function startCustomEmail(input: {
     provider:       "resend",
     status:         "queued",
     trackingId:     input.trackingId || null,
+    countsTowardEmailQuota: true,
   })
 
   try {
@@ -352,6 +353,7 @@ export async function startOutreach(input: StartOutreachInput) {
     provider:       "resend",
     status:         "queued",
     trackingId:     input.trackingId || null,
+    countsTowardEmailQuota: true,
   })
 
   try {
