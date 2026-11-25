@@ -314,6 +314,10 @@ const userSchema = new Schema({
   emailUsage: {
     monthKey: { type: String, default: null }, // "YYYY-MM"
     sent:     { type: Number, default: 0 },
+    // Keeps the current cycle's previous-period usage when a plan is upgraded
+    // or its billing anchor changes. Ignored once the active period key changes.
+    carryoverPeriodKey: { type: String, default: null },
+    carryoverStartAt:   { type: Date, default: null },
   },
   followupUsage: {
     monthKey: { type: String, default: null }, // "YYYY-MM"

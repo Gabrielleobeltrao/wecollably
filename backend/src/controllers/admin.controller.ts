@@ -23,7 +23,7 @@ import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { AFFILIATE_COMMISSION_RATE_BPS, backfillAffiliatePaymentCommissions, getAffiliateCommissionRateBps } from "../services/affiliateCommission.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
-import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
+import { buildQuotaUsageCarryoverSet, getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 import { getAdminAffiliateWithdrawalSummary, getAdminUserAffiliateWithdrawals } from "./affiliateWithdrawal.controller.js"
 
 function escapeRegex(s: string) {
@@ -1866,6 +1866,9 @@ export async function updateUserByAdmin(req: Request, res: Response) {
     try { oid = new mongoose.Types.ObjectId(req.params.id) }
     catch { return res.status(400).json({ error: "invalid_id" }) }
 
+    const previousUser: any = await User.findById(oid).lean()
+    if (!previousUser) return res.status(404).json({ error: "user_not_found" })
+
     const allowed = ["firstName", "lastName", "role", "plan", "emailVerified", "phone", "country", "city", "timezone"] as const
     const $set: Record<string, any> = {}
     const $unset: Record<string, any> = {}
@@ -1884,20 +1887,27 @@ export async function updateUserByAdmin(req: Request, res: Response) {
         $unset.timezone = ""
       }
     }
-    // Grant temporário: admin escolhe plano + data de expiração. Null = remove
-    // expiração (grant permanente). Valor inválido é ignorado. Também seta
-    // planGrantedAt = now — funciona como `currentPeriodStart` pra resets
-    // mensais de quota (e-mail, AI credits, follow-ups).
+    // Admin plan grant. Changing its expiration must not restart the quota
+    // cycle; initialize planGrantedAt only when creating/reactivating a grant.
     if ("planExpiresAt" in req.body) {
       const raw = req.body.planExpiresAt
+      const requestedPlan = String($set.plan ?? previousUser.plan ?? "free")
+      const isPaidPlan = ["pro", "plus", "max"].includes(requestedPlan)
+      const previousGrantActive =
+        ["pro", "plus", "max"].includes(String(previousUser.plan || "free")) &&
+        Boolean(previousUser.planGrantedAt) &&
+        Boolean(previousUser.planExpiresAt) &&
+        new Date(previousUser.planExpiresAt).getTime() > Date.now()
       if (raw === null || raw === "") {
-        $unset.planExpiresAt = ""
-        $unset.planGrantedAt = ""
+        if (previousUser.planExpiresAt) $unset.planExpiresAt = ""
+        // Removing an expiration makes this a permanent manual grant. Keep its
+        // original anchor, or create one for a newly assigned paid plan.
+        if (isPaidPlan && !previousUser.planGrantedAt) $set.planGrantedAt = new Date()
       } else {
         const d = new Date(raw)
         if (!isNaN(d.getTime()) && d.getTime() > Date.now()) {
           $set.planExpiresAt = d
-          $set.planGrantedAt = new Date() // âncora pro reset mensal de quotas
+          if (isPaidPlan && !previousGrantActive) $set.planGrantedAt = new Date()
         } else {
           return res.status(400).json({ error: "invalid_planExpiresAt" })
         }
@@ -2019,9 +2029,8 @@ export async function updateUserByAdmin(req: Request, res: Response) {
 
     // Recalcula `name` se firstName/lastName foram alterados
     if ($set.firstName !== undefined || $set.lastName !== undefined) {
-      const current = await User.findById(oid).select({ firstName: 1, lastName: 1 }).lean() as any
-      const fn = $set.firstName ?? current?.firstName ?? ""
-      const ln = $set.lastName  ?? current?.lastName  ?? ""
+      const fn = $set.firstName ?? previousUser.firstName ?? ""
+      const ln = $set.lastName  ?? previousUser.lastName  ?? ""
       const composed = [fn, ln].filter(Boolean).join(" ").trim()
       if (composed) $set.name = composed
     }
@@ -2029,13 +2038,24 @@ export async function updateUserByAdmin(req: Request, res: Response) {
       return res.status(400).json({ error: "no_fields_to_update" })
     }
 
-    // Se admin está mudando o plano, lê o anterior PRA detectar upgrade
-    // depois do update. Faz uma query única extra — barato e simples.
-    let prevPlan: string | null = null
-    if ($set.plan) {
-      const prev: any = await User.findById(oid).select("plan").lean()
-      prevPlan = prev?.plan ?? null
+    const prevPlan: string | null = previousUser.plan ?? null
+    const nextUserForQuota: any = {
+      ...previousUser,
+      ...(typeof $set.plan === "string" ? { plan: $set.plan } : {}),
     }
+    if (Object.prototype.hasOwnProperty.call($set, "planExpiresAt")) {
+      nextUserForQuota.planExpiresAt = $set.planExpiresAt
+    }
+    if (Object.prototype.hasOwnProperty.call($set, "planGrantedAt")) {
+      nextUserForQuota.planGrantedAt = $set.planGrantedAt
+    }
+    if ("planExpiresAt" in $unset) delete nextUserForQuota.planExpiresAt
+    if ("planGrantedAt" in $unset) delete nextUserForQuota.planGrantedAt
+
+    // If the plan transition changes the quota-period key, carry this cycle's
+    // consumed email/AI/follow-up usage into the new key instead of granting a
+    // fresh allowance. Expiration edits on an active gift keep their anchor.
+    Object.assign($set, await buildQuotaUsageCarryoverSet(oid, previousUser, nextUserForQuota))
 
     const update: Record<string, any> = {}
     if (Object.keys($set).length   > 0) update.$set   = $set
