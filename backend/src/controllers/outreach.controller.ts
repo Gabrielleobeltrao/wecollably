@@ -91,6 +91,15 @@ export async function sendOutreachHandler(req: Request, res: Response) {
     return res.json({ ok: true, ...out })
   } catch (e: any) {
     const msg = e?.message || String(e)
+    if (e?.code === "email_month_quota_exceeded") {
+      return res.status(403).json({
+        error: "email_month_quota_exceeded",
+        limit: e.limit,
+        used: e.used,
+        remaining: e.remaining,
+        requested: 1,
+      })
+    }
     const knownClient = ["user_not_found", "brand_not_found", "brand_email_not_in_list"]
     if (knownClient.includes(msg)) return res.status(400).json({ error: msg })
     console.error("[outreach.send] failed:", e)
@@ -274,6 +283,20 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
     }
   }
 
+  // A concurrent send may consume the last reserved slot after the preflight
+  // check above. Surface an all-quota rejection as a real 403 instead of a
+  // successful-but-empty batch response.
+  if (result.sent === 0 && result.failed.length > 0 && result.failed.every((failure) => failure.error === "email_month_quota_exceeded")) {
+    const currentUsed = await getBillableEmailUsage(userId, user)
+    return res.status(403).json({
+      error: "email_month_quota_exceeded",
+      limit: monthLimit,
+      used: currentUsed,
+      remaining: Math.max(0, monthLimit - currentUsed),
+      requested: targets.length,
+    })
+  }
+
   // ===== Increment contadores =====
   if (result.sent > 0) {
     await User.updateOne(
@@ -406,6 +429,19 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
     } catch (e: any) {
       result.failed.push({ email: to, error: e?.message || String(e) })
     }
+  }
+
+  // A concurrent send can reserve the last slot after preflight. Keep the
+  // compose UI on the form and show its quota message when nothing was sent.
+  if (result.sent === 0 && result.failed.length > 0 && result.failed.every((failure) => failure.error === "email_month_quota_exceeded")) {
+    const currentUsed = await getBillableEmailUsage(userId, user)
+    return res.status(403).json({
+      error: "email_month_quota_exceeded",
+      limit: monthLimit,
+      used: currentUsed,
+      remaining: Math.max(0, monthLimit - currentUsed),
+      requested: dedup.length,
+    })
   }
 
   // Incrementa contadores na sucesso (uma vez, pelo total enviado)

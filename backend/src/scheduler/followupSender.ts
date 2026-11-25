@@ -13,7 +13,11 @@ import { isCampaignEmailSendingEnabled } from "../services/campaignEmailGate.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
-import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
+import {
+  assertQueuedEmailWithinQuota,
+  EMAIL_MONTH_QUOTA_EXCEEDED,
+  getBillableEmailUsage,
+} from "../services/emailQuotaUsage.js"
 import {
   fillPlaceholders,
   inferFirstNameFromEmail,
@@ -321,6 +325,7 @@ async function processOneConversation(conv: any) {
   })
 
   try {
+    await assertQueuedEmailWithinQuota(msg._id, conv.userId, user)
     const mailer = getMailer()
     const result = await mailer.send({
       from:       { address: fromAddress, name: fromName || undefined },
@@ -378,11 +383,27 @@ async function processOneConversation(conv: any) {
       { _id: msg._id },
       { $set: { status: "failed", error: e?.message || String(e) } },
     )
-    // Reagenda em ~1h pra retry
-    await Conversation.updateOne(
-      { _id: conv._id },
-      { $set: { nextFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
-    )
+    if (e?.code === EMAIL_MONTH_QUOTA_EXCEEDED) {
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $set: { nextFollowupAt: null, stopReason: "monthly_email_limit_reached" } },
+      )
+      if (conv.campaignId) {
+        await Campaign.updateOne(
+          { _id: conv.campaignId, status: "active" },
+          {
+            $set: { status: "paused", pausedAt: new Date() },
+            $push: { events: { kind: "paused", at: new Date(), text: "Auto-paused: monthly email cap reached", detail: "monthly_cap" } },
+          },
+        )
+      }
+    } else {
+      // Reagenda em ~1h pra retry
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $set: { nextFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
+      )
+    }
   }
 }
 
@@ -562,6 +583,7 @@ async function processOneOnr(conv: any) {
   })
 
   try {
+    await assertQueuedEmailWithinQuota(msg._id, conv.userId, user)
     const mailer = getMailer()
     const result = await mailer.send({
       from: { address: fromAddress, name: fromName || undefined },
@@ -611,11 +633,27 @@ async function processOneOnr(conv: any) {
       { _id: msg._id },
       { $set: { status: "failed", error: e?.message || String(e) } },
     )
-    // Reagenda em 1h pra retry
-    await Conversation.updateOne(
-      { _id: conv._id },
-      { $set: { nextOnrFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
-    )
+    if (e?.code === EMAIL_MONTH_QUOTA_EXCEEDED) {
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $set: { nextOnrFollowupAt: null, stopReason: "monthly_email_limit_reached" } },
+      )
+      if (conv.campaignId) {
+        await Campaign.updateOne(
+          { _id: conv.campaignId, status: "active" },
+          {
+            $set: { status: "paused", pausedAt: new Date() },
+            $push: { events: { kind: "paused", at: new Date(), text: "Auto-paused: monthly email cap reached", detail: "monthly_cap" } },
+          },
+        )
+      }
+    } else {
+      // Reagenda em 1h pra retry
+      await Conversation.updateOne(
+        { _id: conv._id },
+        { $set: { nextOnrFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
+      )
+    }
   }
 }
 

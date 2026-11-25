@@ -929,6 +929,15 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
       { _id: userId, "emailUsage.monthKey": monthKey, "emailUsage.sent": { $gt: 0 } },
       { $inc: { "emailUsage.sent": -1, totalEmailsSent: -1 } },
     ).catch(() => {})
+    if (error?.code === "email_month_quota_exceeded") {
+      return res.status(403).json({
+        error: "email_month_quota_exceeded",
+        limit: error.limit,
+        used: error.used,
+        remaining: error.remaining,
+        requested: 1,
+      })
+    }
     if (error?.code === "forward_attachment_unavailable") return res.status(422).json({ error: "forward_attachment_unavailable" })
     return res.status(500).json({ error: "forward_failed", detail: error?.message || String(error) })
   }
