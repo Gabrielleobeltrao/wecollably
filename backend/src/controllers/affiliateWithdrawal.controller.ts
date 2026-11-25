@@ -7,6 +7,7 @@ import { AffiliateWithdrawal, AffiliatePayoutSettings, StripePayoutEvent, WITHDR
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { backfillAffiliatePaymentCommissions } from "../services/affiliateCommission.js"
 import { sendSystemEmail } from "../services/mailer/system.js"
+import { getAffiliateWithdrawalNotificationAddress } from "../services/affiliateWithdrawalEmail.js"
 import {
   createGlobalPayoutAccountLink,
   createGlobalPayoutRecipient,
@@ -223,7 +224,7 @@ export async function createAffiliatePayoutOnboardingLink(req: Request, res: Res
 }
 
 async function sendWithdrawalNotification(withdrawal: any, user: any) {
-  const recipient = process.env.AFFILIATE_WITHDRAWAL_NOTIFICATION_EMAIL || process.env.SUPPORT_EMAIL || "wecollably@gmail.com"
+  const recipient = getAffiliateWithdrawalNotificationAddress()
   const safe = (value: unknown) => String(value || "").replace(/[&<>\"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]!))
   const money = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100)
   const subject = `Affiliate withdrawal request · ${withdrawal.referenceCode}`
