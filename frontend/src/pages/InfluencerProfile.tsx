@@ -235,6 +235,7 @@ export default function InfluencerProfile() {
   const [affiliateAccessEnabled, setAffiliateAccessEnabled] = useState<boolean | null>(null)
   const [affiliateCodes, setAffiliateCodes] = useState<Array<{ code: string; label: string; createdAt: string }>>([])
   const [affiliateTierStats, setAffiliateTierStats] = useState<AffiliateTierStats | null>(null)
+  const [affiliateTierStatsError, setAffiliateTierStatsError] = useState<string | null>(null)
   const [affiliateCommissionRateBps, setAffiliateCommissionRateBps] = useState(2_000)
   const [affiliateMinimumPayoutCents, setAffiliateMinimumPayoutCents] = useState(2_500)
   const [affiliateWithdrawals, setAffiliateWithdrawals] = useState<MyAffiliateWithdrawals | null>(null)
@@ -671,8 +672,16 @@ export default function InfluencerProfile() {
     let active = true
     const refresh = () => {
       getAffiliateTierStats()
-        .then((stats) => { if (active) setAffiliateTierStats(stats) })
-        .catch(() => { if (active) setAffiliateTierStats(null) })
+        .then((stats) => {
+          if (!active) return
+          setAffiliateTierStats(stats)
+          setAffiliateTierStatsError(null)
+        })
+        .catch(() => {
+          if (!active) return
+          setAffiliateTierStats(null)
+          setAffiliateTierStatsError("Could not load supporter-code activity.")
+        })
     }
     refresh()
     const timer = window.setInterval(refresh, 60_000)
@@ -746,8 +755,22 @@ export default function InfluencerProfile() {
   const visibleAffiliatePaymentsTotalPages = showLocalAffiliatePreview ? Math.max(1, Math.ceil(DEMO_AFFILIATE_PAYMENTS.length / 10)) : affiliatePaymentsTotalPages
   const visibleAffiliateCommissionTotals = showLocalAffiliatePreview ? DEMO_AFFILIATE_COMMISSION_TOTALS : affiliateCommissionTotals
   const visibleAffiliateTierStats = showLocalAffiliatePreview
-    ? { activePaidAffiliates: 6, expiringInSevenDays: 1, cycleDays: 30 }
+    ? {
+        activePaidAffiliates: 6,
+        expiringInSevenDays: 1,
+        cycleDays: 30,
+        pendingCodeSupporterCount: AFFILIATE_REFERRALS.filter((referral) => referral.status === "Pending").length,
+        pendingCodeSupporters: AFFILIATE_REFERRALS.filter((referral) => referral.status === "Pending").map((referral, index) => ({
+          id: `dev-preview-pending-${index + 1}`,
+          name: referral.name,
+          email: referral.email,
+          code: "DEMO10",
+          attributedAt: new Date(referral.joined).toISOString(),
+        })),
+      }
     : affiliateTierStats
+  const visiblePendingCodeSupporters = visibleAffiliateTierStats?.pendingCodeSupporters || []
+  const pendingCodeSupporterCount = visibleAffiliateTierStats?.pendingCodeSupporterCount || 0
   const filteredAffiliateReferrals = affiliateStatusFilter === "All"
     ? visibleAffiliateReferrals
     : visibleAffiliateReferrals.filter((referral) => referral.status === affiliateStatusFilter)
@@ -843,7 +866,6 @@ export default function InfluencerProfile() {
   const isPro = hasFollowups(user?.plan)
   const isFree = (user?.plan || "free") === "free"
   const activeAffiliateCount = visibleAffiliateTierStats?.activePaidAffiliates || 0
-  const pendingAffiliateCount = visibleAffiliateReferrals.filter((referral) => referral.status === "Pending").length
   const commissionTotalLabels = visibleAffiliateCommissionTotals.map((item) => formatAffiliateCurrency(item.amountCents, item.currency))
   const earnedTotalLabel = commissionTotalLabels.length ? commissionTotalLabels.join(" · ") : formatAffiliateCurrency(0, "usd")
   const paidOutTotalLabel = commissionTotalLabels.length
@@ -1274,7 +1296,7 @@ export default function InfluencerProfile() {
             </SectionCard>
 
             <div className="order-1 flex min-w-0 flex-col gap-3 sm:gap-4 lg:order-1">
-              <div className="grid min-w-0 grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4 xl:gap-4">
+              <div className="grid min-w-0 grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-5 xl:gap-4">
                 <AffiliateMetric icon={<DollarSign size={15} />} label="Total earned" value={earnedTotalLabel} note="Commission from confirmed invoices" tone="purple" />
                 <AffiliateMetric icon={<Clock3 size={15} />} label="Available" value={affiliateWithdrawals ? formatAffiliateCurrency(affiliateWithdrawals.availableCents, "usd") : earnedTotalLabel} note={`${formatAffiliateCurrency(affiliateWithdrawals?.reservedCents || 0, "usd")} reserved · ${formatAffiliateCurrency(affiliateMinimumPayoutCents, "usd")} minimum`} tone="amber" />
                 <AffiliateMetric icon={<Wallet size={15} />} label="Paid out" value={affiliateWithdrawals ? formatAffiliateCurrency(affiliateWithdrawals.paidOutCents, "usd") : paidOutTotalLabel} note={`${affiliateWithdrawals?.paidCount || 0} confirmed withdrawals`} tone="green" />
@@ -1282,10 +1304,15 @@ export default function InfluencerProfile() {
                   icon={<UsersRound size={15} />}
                   label="Active this cycle"
                   value={visibleAffiliateTierStats ? String(activeAffiliateCount) : "—"}
-                  note={showLocalAffiliatePreview
-                    ? `${pendingAffiliateCount} pending · ~${activeAffiliateCount + pendingAffiliateCount} if all pay · ${visibleAffiliateReferrals.length} total incl. cancelled`
-                    : "Paid in the current 30-day cycle"}
+                  note="Paid in the current 30-day cycle"
                   tone="pink"
+                />
+                <AffiliateMetric
+                  icon={<Clock3 size={15} />}
+                  label="Pending first payment"
+                  value={visibleAffiliateTierStats ? String(pendingCodeSupporterCount) : "—"}
+                  note="Using your code · not paid yet"
+                  tone="amber"
                 />
               </div>
 
@@ -1337,6 +1364,42 @@ export default function InfluencerProfile() {
               </SectionCard>
             </div>
           </div>
+
+          <SectionCard
+            icon={<Tag size={14} />}
+            title="Using your code"
+            subtitle="These accounts selected one of your supporter codes but have not made a confirmed subscription payment yet. They are not counted as paid affiliates or commission."
+            actions={<span className="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-700">{visibleAffiliateTierStats ? `${pendingCodeSupporterCount} pending` : affiliateTierStatsError ? "Unavailable" : "Loading…"}</span>}
+          >
+            {affiliateTierStatsError && !visibleAffiliateTierStats ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-5 text-center text-xs text-amber-800">{affiliateTierStatsError}</div>
+            ) : !visibleAffiliateTierStats ? (
+              <div className="rounded-xl bg-[#f8f9fb] px-4 py-5 text-center text-xs text-[#98a2b3]">Loading supporter-code activity…</div>
+            ) : visiblePendingCodeSupporters.length ? (
+              <div className="divide-y divide-[#f0f2f6]">
+                {visiblePendingCodeSupporters.map((supporter) => (
+                  <div key={supporter.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-[#2f2b54]">{supporter.name}</div>
+                      <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-[#98a2b3]">
+                        {supporter.email && <span className="truncate">{supporter.email}</span>}
+                        <span>Code {supporter.code}</span>
+                        <span>Applied {fmtDate(supporter.attributedAt)}</span>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-amber-50 px-2.5 py-1 text-[9px] font-bold text-amber-700">Awaiting payment</span>
+                  </div>
+                ))}
+                {pendingCodeSupporterCount > visiblePendingCodeSupporters.length && (
+                  <p className="pt-2 text-[10px] text-[#98a2b3]">Showing the 10 most recent. {pendingCodeSupporterCount} people are pending in total.</p>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-[#e6e8ec] bg-[#fafbfc] px-4 py-6 text-center text-xs text-[#98a2b3]">
+                No one is waiting on a first payment yet. When someone applies one of your supporter codes, they’ll appear here until a payment is confirmed.
+              </div>
+            )}
+          </SectionCard>
 
           <section className="min-w-0 rounded-2xl border border-[#e6e8ec] bg-white p-3 shadow-sm sm:p-4 lg:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">

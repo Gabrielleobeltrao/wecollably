@@ -2534,6 +2534,14 @@ export type AffiliateTierStats = {
   activePaidAffiliates: number
   expiringInSevenDays: number
   cycleDays: number
+  pendingCodeSupporterCount: number
+  pendingCodeSupporters: Array<{
+    id: string
+    name: string
+    email: string
+    code: string
+    attributedAt: string
+  }>
 }
 
 export async function getAffiliateTierStats(): Promise<AffiliateTierStats> {

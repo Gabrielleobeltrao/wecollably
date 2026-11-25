@@ -104,7 +104,7 @@ export async function getAffiliateTierStats(req: Request, res: Response) {
       referrerUserId: userId,
       referredUserId: { $exists: true },
       status: "active",
-    }).select({ referredUserId: 1, claimedAt: 1, clickedAt: 1 }).lean() as any[]
+    }).select({ referredUserId: 1, claimedAt: 1, clickedAt: 1, source: 1, referralCode: 1 }).lean() as any[]
     const referredIds = [...new Set(assignments.map((assignment) => String(assignment.referredUserId)))]
     const payments = referredIds.length
       ? await AffiliatePayment.aggregate([
@@ -122,10 +122,48 @@ export async function getAffiliateTierStats(req: Request, res: Response) {
       (paymentByUser.get(String(assignment.referredUserId)) || 0) <= expiringBefore.getTime(),
     ).length
 
+    // Supporter-code users are visible as pending until they make their first
+    // confirmed payment attributed to this creator. A payment made before they
+    // selected this creator (or paid to a previous creator) does not qualify.
+    const codeAssignments = assignments.filter((assignment) => assignment.source === "code")
+    const codeReferredIds = [...new Set(codeAssignments.map((assignment) => String(assignment.referredUserId)))]
+    const codePayments = codeReferredIds.length
+      ? await AffiliatePayment.aggregate([
+        { $match: { referrerUserId: userId, referredUserId: { $in: codeReferredIds }, amountPaidCents: { $gt: 0 } } },
+        { $group: { _id: "$referredUserId", lastPaidAt: { $max: "$paidAt" } } },
+      ])
+      : []
+    const codePaymentByUser = new Map<string, number>(codePayments.map((payment: any) => [String(payment._id), new Date(payment.lastPaidAt).getTime()]))
+    const pendingCodeAssignments = codeAssignments
+      .filter((assignment) => {
+        const attributedAt = new Date(assignment.claimedAt || assignment.clickedAt).getTime()
+        return (codePaymentByUser.get(String(assignment.referredUserId)) || 0) < attributedAt
+      })
+      .sort((a, b) => new Date(b.claimedAt || b.clickedAt).getTime() - new Date(a.claimedAt || a.clickedAt).getTime())
+    const recentPendingCodeAssignments = pendingCodeAssignments.slice(0, 10)
+    const pendingUsers = recentPendingCodeAssignments.length
+      ? await User.find({ _id: { $in: recentPendingCodeAssignments.map((assignment) => String(assignment.referredUserId)) } })
+        .select({ name: 1, firstName: 1, lastName: 1, email: 1 }).lean() as any[]
+      : []
+    const pendingUsersById = new Map(pendingUsers.map((user: any) => [String(user._id), user]))
+
     return res.json({
       activePaidAffiliates: qualifyingCycles.length,
       expiringInSevenDays,
       cycleDays,
+      pendingCodeSupporterCount: pendingCodeAssignments.length,
+      pendingCodeSupporters: recentPendingCodeAssignments.map((assignment) => {
+        const referred = pendingUsersById.get(String(assignment.referredUserId)) as any
+        return {
+          id: String(assignment.referredUserId),
+          name: referred
+            ? referred.name || [referred.firstName, referred.lastName].filter(Boolean).join(" ").trim() || "Creator"
+            : "Account unavailable",
+          email: maskEmail(referred?.email),
+          code: assignment.referralCode,
+          attributedAt: assignment.claimedAt || assignment.clickedAt,
+        }
+      }),
     })
   } catch (error) {
     console.error("[affiliate] could not calculate tier progress:", error)
