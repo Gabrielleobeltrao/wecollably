@@ -100,32 +100,29 @@ export async function getAffiliateTierStats(req: Request, res: Response) {
     const cycleDays = 30
     const cycleStart = new Date(now - cycleDays * 24 * 60 * 60 * 1000)
     const expiringBefore = new Date(now - (cycleDays - 7) * 24 * 60 * 60 * 1000)
-    const assignments = await AffiliateAttribution.find({
-      referrerUserId: userId,
-      referredUserId: { $exists: true },
-      status: "active",
-    }).select({ referredUserId: 1, claimedAt: 1, clickedAt: 1, source: 1, referralCode: 1 }).lean() as any[]
-    const referredIds = [...new Set(assignments.map((assignment) => String(assignment.referredUserId)))]
-    const payments = referredIds.length
-      ? await AffiliatePayment.aggregate([
-        { $match: { referrerUserId: userId, referredUserId: { $in: referredIds }, amountPaidCents: { $gt: 0 }, paidAt: { $gte: cycleStart } } },
+    const [cyclePayers, lifetimePayers, codeAssignments] = await Promise.all([
+      AffiliatePayment.aggregate([
+        { $match: { referrerUserId: userId, amountPaidCents: { $gt: 0 }, paidAt: { $gte: cycleStart } } },
         { $group: { _id: "$referredUserId", lastPaidAt: { $max: "$paidAt" } } },
-      ])
-      : []
-    const paymentByUser = new Map<string, number>(payments.map((payment: any) => [String(payment._id), new Date(payment.lastPaidAt).getTime()]))
-    const qualifyingCycles = assignments.filter((assignment) => {
-      const lastPaidAt = paymentByUser.get(String(assignment.referredUserId)) || 0
-      const attributedAt = new Date(assignment.claimedAt || assignment.clickedAt).getTime()
-      return lastPaidAt >= cycleStart.getTime() && lastPaidAt >= attributedAt
-    })
-    const expiringInSevenDays = qualifyingCycles.filter((assignment) =>
-      (paymentByUser.get(String(assignment.referredUserId)) || 0) <= expiringBefore.getTime(),
+      ]),
+      AffiliatePayment.aggregate([
+        { $match: { referrerUserId: userId, amountPaidCents: { $gt: 0 } } },
+        { $group: { _id: "$referredUserId" } },
+      ]),
+      AffiliateAttribution.find({
+        referrerUserId: userId,
+        referredUserId: { $exists: true },
+        source: "code",
+        status: "active",
+      }).select({ referredUserId: 1, claimedAt: 1, clickedAt: 1, referralCode: 1 }).lean().exec(),
+    ])
+    const expiringInSevenDays = cyclePayers.filter((payment: any) =>
+      new Date(payment.lastPaidAt).getTime() <= expiringBefore.getTime(),
     ).length
 
     // Supporter-code users are visible as pending until they make their first
     // confirmed payment attributed to this creator. A payment made before they
     // selected this creator (or paid to a previous creator) does not qualify.
-    const codeAssignments = assignments.filter((assignment) => assignment.source === "code")
     const codeReferredIds = [...new Set(codeAssignments.map((assignment) => String(assignment.referredUserId)))]
     const codePayments = codeReferredIds.length
       ? await AffiliatePayment.aggregate([
@@ -148,7 +145,8 @@ export async function getAffiliateTierStats(req: Request, res: Response) {
     const pendingUsersById = new Map(pendingUsers.map((user: any) => [String(user._id), user]))
 
     return res.json({
-      activePaidAffiliates: qualifyingCycles.length,
+      activePaidAffiliates: cyclePayers.length,
+      paidAffiliateCount: lifetimePayers.length,
       expiringInSevenDays,
       cycleDays,
       pendingCodeSupporterCount: pendingCodeAssignments.length,
