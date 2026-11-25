@@ -6,7 +6,7 @@ import { invalidateStripeLifetimeRevenueCache } from "../services/stripeLifetime
 import { User, isPlanUpgrade } from "../models/user.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliatePayment } from "../models/affiliatePayment.js"
-import { AFFILIATE_COMMISSION_RATE_BPS, calculateAffiliateCommissionCents } from "../services/affiliateCommission.js"
+import { calculateAffiliateCommissionCents, getAffiliateCommissionRateBps } from "../services/affiliateCommission.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { sendPushOnce } from "../services/webPush.js"
 
@@ -101,8 +101,9 @@ async function recordAffiliateInvoicePayment(invoice: Stripe.Invoice) {
   if (!paymentAttribution) return
 
   const approvedReferrer = await User.findById(paymentAttribution.referrerUserId)
-    .select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
+    .select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1, affiliateCommissionRateBps: 1 }).lean() as any
   if (!isAffiliateAccessEnabled(approvedReferrer)) return
+  const commissionRateBps = getAffiliateCommissionRateBps(approvedReferrer)
 
   const customerId = typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id || null
 
@@ -119,8 +120,8 @@ async function recordAffiliateInvoicePayment(invoice: Stripe.Invoice) {
       currency: invoice.currency,
       paidAt,
       billingReason: invoice.billing_reason || null,
-      commissionRateBps: AFFILIATE_COMMISSION_RATE_BPS,
-      commissionAmountCents: calculateAffiliateCommissionCents(invoice.amount_paid),
+      commissionRateBps,
+      commissionAmountCents: calculateAffiliateCommissionCents(invoice.amount_paid, commissionRateBps),
     })
   } catch (error: any) {
     // Stripe retries webhook delivery; the unique invoice id makes it safe.

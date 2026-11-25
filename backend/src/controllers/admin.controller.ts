@@ -11,6 +11,7 @@ import { Campaign } from "../models/campaign.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliatePayment } from "../models/affiliatePayment.js"
 import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
+import { AffiliateWithdrawal } from "../models/affiliateWithdrawal.js"
 import { PwaInstallation, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushPreference, WebPushSubscription } from "../models/webPush.js"
 import { getStripeRevenue } from "../services/stripeRevenue.js"
 import { getStripeLifetimeRevenue } from "../services/stripeLifetimeRevenue.js"
@@ -19,9 +20,10 @@ import { ensureAffiliateReferralCode } from "../services/affiliateCode.js"
 import { hashAffiliateToken } from "../services/affiliateAttribution.js"
 import { createAffiliateSupportCode, ensureAffiliateSupportCode } from "../services/affiliateSupportCodes.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
-import { backfillAffiliatePaymentCommissions } from "../services/affiliateCommission.js"
+import { AFFILIATE_COMMISSION_RATE_BPS, backfillAffiliatePaymentCommissions, getAffiliateCommissionRateBps } from "../services/affiliateCommission.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
+import { getAdminAffiliateWithdrawalSummary, getAdminUserAffiliateWithdrawals } from "./affiliateWithdrawal.controller.js"
 
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -659,12 +661,14 @@ export async function getOverview(req: Request, res: Response) {
     ])
     const usingStripe = !!stripeRev
 
-    // Affiliate payouts are not integrated yet. Until a payout ledger exists,
-    // confirmed commission is the outstanding creator balance shown in Admin.
+    // Confirmed affiliate invoices remain the commission source of truth.
+    // Withdrawal requests reserve this balance; paid requests consume it.
     let affiliateFinanceGroups: any[] = []
+    let affiliateWithdrawalSummary: any = null
     try {
       await backfillAffiliatePaymentCommissions()
-      affiliateFinanceGroups = await AffiliatePayment.aggregate([
+      const [groups, summary] = await Promise.all([
+        AffiliatePayment.aggregate([
         { $group: {
           _id: "$currency",
           referredRevenueCents: { $sum: "$amountPaidCents" },
@@ -673,7 +677,11 @@ export async function getOverview(req: Request, res: Response) {
           creatorIds: { $addToSet: "$referrerUserId" },
         } },
         { $sort: { _id: 1 } },
+        ]),
+        getAdminAffiliateWithdrawalSummary(),
       ])
+      affiliateFinanceGroups = groups
+      affiliateWithdrawalSummary = summary
     } catch (error) {
       console.error("[admin] failed to load affiliate finance summary:", error)
     }
@@ -891,14 +899,17 @@ export async function getOverview(req: Request, res: Response) {
         lifetimeCollectedFetchedAt: stripeLifetimeRev?.fetchedAt ?? null,
       },
       affiliateFinance: {
-        commissionRateBps: 1_000,
-        payoutTrackingConfigured: false,
+        commissionRateBps: AFFILIATE_COMMISSION_RATE_BPS,
+        payoutTrackingConfigured: true,
+        withdrawals: affiliateWithdrawalSummary,
         byCurrency: affiliateFinanceGroups.map((group: any) => ({
           currency: String(group._id || "USD").toUpperCase(),
           referredRevenueCents: group.referredRevenueCents || 0,
           earnedCommissionCents: group.commissionDueCents || 0,
-          availableToWithdrawCents: group.commissionDueCents || 0,
-          paidOutCents: 0,
+          availableToWithdrawCents: String(group._id || "usd").toLowerCase() === "usd"
+            ? Math.max(0, Number(group.commissionDueCents || 0) - Number(affiliateWithdrawalSummary?.paidOutGrossCents || 0) - Number(affiliateWithdrawalSummary?.reservedCents || 0))
+            : group.commissionDueCents || 0,
+          paidOutCents: String(group._id || "usd").toLowerCase() === "usd" ? Number(affiliateWithdrawalSummary?.paidOutGrossCents || 0) : 0,
           paidInvoiceCount: group.paidInvoiceCount || 0,
           creatorCount: Array.isArray(group.creatorIds) ? group.creatorIds.length : 0,
         })),
@@ -1346,6 +1357,8 @@ export async function getUserDetail(req: Request, res: Response) {
     }))
     const affiliateSummary = {
       enabled: isAffiliateAccessEnabled(user),
+      commissionRateBps: getAffiliateCommissionRateBps(user),
+      payouts: await getAdminUserAffiliateWithdrawals(accountId),
       referralCode: user.affiliateReferralCode || null,
       referralLink: affiliateLinkForCode(user.affiliateReferralCode),
       supportCodes: affiliateSupportCodes.map((code: any) => ({
@@ -1595,6 +1608,27 @@ export async function adminUpdateAffiliateAccess(req: Request, res: Response) {
   } catch (error: any) {
     console.error("[admin/affiliate] could not update access:", error)
     return res.status(500).json({ error: "failed_to_update_affiliate_access" })
+  }
+}
+
+export async function adminUpdateAffiliateCommissionRate(req: Request, res: Response) {
+  let userObjectId: mongoose.Types.ObjectId
+  try { userObjectId = new mongoose.Types.ObjectId(req.params.id) }
+  catch { return res.status(400).json({ error: "invalid_id" }) }
+
+  const rateBps = Number(req.body?.commissionRateBps)
+  if (!Number.isInteger(rateBps) || rateBps < 0 || rateBps > 10_000) {
+    return res.status(400).json({ error: "commission_rate_must_be_between_0_and_100_percent" })
+  }
+
+  const user = await User.findById(userObjectId).select({ _id: 1 }).lean()
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  try {
+    await User.updateOne({ _id: userObjectId }, { $set: { affiliateCommissionRateBps: rateBps } })
+    return res.json({ ok: true, commissionRateBps: rateBps })
+  } catch (error) {
+    console.error("[admin/affiliate] could not update commission rate:", error)
+    return res.status(500).json({ error: "failed_to_update_affiliate_commission_rate" })
   }
 }
 

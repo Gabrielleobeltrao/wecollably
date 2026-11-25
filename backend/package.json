@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
+    "migrate:affiliate-withdrawals": "tsx src/scripts/migrateAffiliateWithdrawals.ts",
     "start": "node dist/server.js"
   },
   "keywords": [],

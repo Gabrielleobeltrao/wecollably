@@ -7,7 +7,7 @@ import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
 import { ensureAffiliateReferralCode } from "../services/affiliateCode.js"
 import { ensureAffiliateSupportCode, normalizeAffiliateSupportCode } from "../services/affiliateSupportCodes.js"
 import { affiliateAccessQuery, isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
-import { AFFILIATE_COMMISSION_RATE_BPS, backfillAffiliatePaymentCommissions, calculateAffiliateCommissionCents } from "../services/affiliateCommission.js"
+import { AFFILIATE_MINIMUM_PAYOUT_CENTS, backfillAffiliatePaymentCommissions, calculateAffiliateCommissionCents, getAffiliateCommissionRateBps } from "../services/affiliateCommission.js"
 import {
   AFFILIATE_ATTRIBUTION_TTL_MS,
   AFFILIATE_COOKIE_NAME,
@@ -241,6 +241,17 @@ export async function applyAffiliateSupportCode(req: Request, res: Response) {
   if (!normalizedCode) return res.status(400).json({ error: "code_required" })
 
   try {
+    // Reject every code belonging to the signed-in account, including the
+    // primary referral-link code and inactive/older supporter-code aliases.
+    const [account, ownSupportCode] = await Promise.all([
+      User.findById(userId).select({ affiliateReferralCode: 1 }).lean() as any,
+      AffiliateSupportCode.findOne({ ownerUserId: userId, code: normalizedCode }).select({ _id: 1 }).lean(),
+    ])
+    if (
+      (account?.affiliateReferralCode && normalizeAffiliateSupportCode(account.affiliateReferralCode) === normalizedCode)
+      || ownSupportCode
+    ) return res.status(400).json({ error: "self_referral_not_allowed" })
+
     const resolved = await findActiveSupportCode(normalizedCode)
     if (!resolved) return res.status(404).json({ error: "support_code_not_found" })
     const referrerUserId = String(resolved.owner._id)
@@ -309,14 +320,15 @@ export async function listAffiliatePayments(req: Request, res: Response) {
   try {
     const filter = { referrerUserId: userId }
     await backfillAffiliatePaymentCommissions(userId)
-    const [payments, total] = await Promise.all([
+    const [payments, total, commissionTotalsByCurrency, creator] = await Promise.all([
       AffiliatePayment.find(filter).sort({ paidAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean() as any,
       AffiliatePayment.countDocuments(filter),
-    ])
-    const commissionTotalsByCurrency = await AffiliatePayment.aggregate([
-      { $match: filter },
-      { $group: { _id: "$currency", amountCents: { $sum: { $ifNull: ["$commissionAmountCents", 0] } } } },
-      { $sort: { _id: 1 } },
+      AffiliatePayment.aggregate([
+        { $match: filter },
+        { $group: { _id: "$currency", amountCents: { $sum: { $ifNull: ["$commissionAmountCents", 0] } } } },
+        { $sort: { _id: 1 } },
+      ]),
+      User.findById(userId).select({ affiliateCommissionRateBps: 1 }).lean() as any,
     ])
     const referredIds = [...new Set(payments.map((payment: any) => String(payment.referredUserId)))]
     const users = referredIds.length
@@ -324,9 +336,11 @@ export async function listAffiliatePayments(req: Request, res: Response) {
       : []
     const usersById = new Map(users.map((user: any) => [String(user._id), user]))
 
+    const currentCommissionRateBps = getAffiliateCommissionRateBps(creator)
     return res.json({
       data: payments.map((payment: any) => {
         const referred = usersById.get(String(payment.referredUserId)) as any
+        const commissionRateBps = payment.commissionRateBps ?? currentCommissionRateBps
         return {
           id: String(payment._id),
           referredUserId: String(payment.referredUserId),
@@ -340,11 +354,12 @@ export async function listAffiliatePayments(req: Request, res: Response) {
           currency: payment.currency,
           paidAt: payment.paidAt,
           billingReason: payment.billingReason || null,
-          commissionRateBps: payment.commissionRateBps ?? AFFILIATE_COMMISSION_RATE_BPS,
-          commissionAmountCents: payment.commissionAmountCents ?? calculateAffiliateCommissionCents(payment.amountPaidCents),
+          commissionRateBps,
+          commissionAmountCents: payment.commissionAmountCents ?? calculateAffiliateCommissionCents(payment.amountPaidCents, commissionRateBps),
         }
       }),
-      commissionRateBps: AFFILIATE_COMMISSION_RATE_BPS,
+      commissionRateBps: currentCommissionRateBps,
+      minimumPayoutCents: AFFILIATE_MINIMUM_PAYOUT_CENTS,
       commissionTotalsByCurrency: commissionTotalsByCurrency.map((item: any) => ({ currency: item._id, amountCents: item.amountCents })),
       page,
       limit,
