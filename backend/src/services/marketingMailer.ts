@@ -267,8 +267,8 @@ export async function countRecipients(filter: Parameters<typeof buildRecipientQu
 
 /**
  * Envia UMA campaign pra todos os destinatários que casam com o filtro.
- * Loop sequencial — sem throttle por enquanto, mas cada send é independente
- * (falha de um não derruba os outros).
+ * Loop sequencial. O ResendProvider aplica pacing global e retries de 429,
+ * então broadcasts e outros envios do sistema compartilham o mesmo limite.
  *
  * Idempotente: destinatários aceitos pelo provedor são pulados em reenvios.
  * Logs de falha podem ser tentados novamente com a mesma chave de idempotência.
@@ -314,7 +314,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
 
     // Dedup via index único — se já existe MarketingSend pra (campaign, user)
     // o create falha e a gente skipa.
-    const trackingId = newTrackingId()
+    let trackingId = newTrackingId()
     let sendDoc: any
     try {
       sendDoc = await MarketingSend.create({
@@ -334,6 +334,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
         }
         // Keep the same tracking id and log row; retries are idempotent at Resend.
         sendDoc = previous
+        trackingId = previous.trackingId || trackingId
         await MarketingSend.updateOne(
           { _id: previous._id, providerMsgId: null, error: { $ne: null } },
           { $set: { error: null, sentAt: new Date() } },
@@ -562,8 +563,8 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
     const userId = (u as any)._id as Types.ObjectId
     if ((u as any).marketingEmailsOptOut) { result.skipped++; continue }
 
-    const trackingId = newTrackingId()
-    let sendDoc
+    let trackingId = newTrackingId()
+    let sendDoc: any
     try {
       sendDoc = await MarketingSend.create({
         triggerId: trigger._id,
@@ -573,9 +574,24 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
         trackingId,
       })
     } catch (e: any) {
-      if (e?.code === 11000) { result.skipped++; continue }
-      result.failed++
-      continue
+      if (e?.code === 11000) {
+        const previous: any = await MarketingSend.findOne({ triggerId: trigger._id, userId })
+        const previousError = String(previous?.error || "")
+        const wasRateLimited = /(?:http\s*)?429|too many requests|rate.?limit/i.test(previousError)
+        if (!previous || previous.providerMsgId || !previous.error || !wasRateLimited) {
+          result.skipped++
+          continue
+        }
+        sendDoc = previous
+        trackingId = previous.trackingId || trackingId
+        await MarketingSend.updateOne(
+          { _id: previous._id, providerMsgId: null, error: { $ne: null } },
+          { $set: { error: null, sentAt: new Date() } },
+        )
+      } else {
+        result.failed++
+        continue
+      }
     }
 
     try {
@@ -589,6 +605,7 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
         subject: filledSubject,
         html: finalHtml,
         text: buildMarketingText(filledHtml, unsubToken),
+        idempotencyKey: `mkt-trigger/${trigger._id}/${userId}`,
         tags: {
           triggerId:       String(trigger._id),
           marketingSendId: String(sendDoc._id),
