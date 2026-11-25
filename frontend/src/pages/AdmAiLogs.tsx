@@ -604,9 +604,13 @@ export default function AdmAiLogs() {
                         {detail.output.subject && <Row label="Subject" value={detail.output.subject} />}
                         <div>
                           <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-1">Body (HTML)</div>
-                          <div
-                            className="text-xs text-[#2f2b54] bg-[#f8f9fb] rounded-xl p-3 border border-[#e6e8ec] prose prose-sm max-w-none [&_p]:my-2"
-                            dangerouslySetInnerHTML={{ __html: detail.output.body || "(empty)" }}
+                          <iframe
+                            title="Generated email HTML body"
+                            sandbox=""
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            srcDoc={detail.output.body || "(empty)"}
+                            className="block min-h-[220px] w-full rounded-xl border border-[#e6e8ec] bg-white"
                           />
                           <details className="mt-2">
                             <summary className="text-[10px] text-[#98a2b3] cursor-pointer hover:text-[#64748b]">Show raw HTML</summary>

@@ -135,7 +135,9 @@ export const auth = betterAuth({
     additionalFields: {
       firstName: { type: "string", required: false, input: true },
       lastName:  { type: "string", required: false, input: true },
-      role:      { type: "string", required: false, defaultValue: "Creator" },
+      // Authorization data is server-owned; do not accept it on signup or
+      // Better Auth's generic update-user endpoint.
+      role:      { type: "string", required: false, defaultValue: "Creator", input: false },
       username:  { type: "string", required: false, input: false },
       phone:     { type: "string", required: false, input: true },
       country:   { type: "string", required: false, input: true },
@@ -168,15 +170,16 @@ export const auth = betterAuth({
           if (/@(?:.*\.)?wecollably\.com$/i.test(email)) {
             throw new Error("Signup with @wecollably.com addresses is not allowed.")
           }
-          const data = { ...user } as typeof user & { username?: string }
-          if ((data as any).role === "Creator" || !(data as any).role) {
-            const fullNameParts = String((data as any).name || "").trim().split(/\s+/).filter(Boolean)
-            const firstName = String((data as any).firstName || fullNameParts[0] || "")
-            const lastName = String((data as any).lastName || fullNameParts.slice(1).join(" "))
-            const emailLocal = email.split("@")[0] || ""
-            const base = slugifyToUsername(firstName, lastName, emailLocal)
-            data.username = await makeUniqueUsername(base)
-          }
+          const data = { ...user } as typeof user & { username?: string; role?: string }
+          // Signup always creates a Creator. Administrator roles are granted
+          // only by the authenticated admin management flow.
+          data.role = "Creator"
+          const fullNameParts = String((data as any).name || "").trim().split(/\s+/).filter(Boolean)
+          const firstName = String((data as any).firstName || fullNameParts[0] || "")
+          const lastName = String((data as any).lastName || fullNameParts.slice(1).join(" "))
+          const emailLocal = email.split("@")[0] || ""
+          const base = slugifyToUsername(firstName, lastName, emailLocal)
+          data.username = await makeUniqueUsername(base)
           return { data }
         },
       },

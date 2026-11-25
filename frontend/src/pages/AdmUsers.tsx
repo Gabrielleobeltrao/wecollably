@@ -1498,9 +1498,13 @@ export default function AdmUsers() {
                               )}
                             </div>
                             {m.html ? (
-                              <div
-                                className={`prose prose-sm max-w-none ${isOut ? "prose-invert" : ""}`}
-                                dangerouslySetInnerHTML={{ __html: m.html }}
+                              <iframe
+                                title={`Email message from ${isOut ? "creator" : "brand"}`}
+                                sandbox=""
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                srcDoc={m.html}
+                                className="block min-h-[220px] w-full rounded-xl border-0 bg-white"
                               />
                             ) : (
                               <div className="text-sm whitespace-pre-wrap">{m.text}</div>

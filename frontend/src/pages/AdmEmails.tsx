@@ -578,9 +578,13 @@ export default function AdmEmails() {
                   <div className="p-5">
                     {showHtml ? (
                       detail.html ? (
-                        <div
-                          className="prose prose-sm max-w-none border border-[#e6e8ec] rounded-2xl p-4 bg-white"
-                          dangerouslySetInnerHTML={{ __html: detail.html }}
+                        <iframe
+                          title="Email HTML body"
+                          sandbox=""
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          srcDoc={detail.html}
+                          className="block min-h-[360px] w-full rounded-2xl border border-[#e6e8ec] bg-white"
                         />
                       ) : (
                         <p className="text-xs text-[#98a2b3] text-center py-6">No HTML body.</p>
