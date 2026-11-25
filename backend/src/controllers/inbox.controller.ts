@@ -538,11 +538,12 @@ export async function downloadAttachmentHandler(req: Request, res: Response) {
 
   res.setHeader("Content-Type", att.contentType || info.contentType)
   res.setHeader("Content-Length", String(info.length))
-  // Disposition: inline pra imagens/PDFs (preview no browser), attachment pro resto
-  const isPreviewable = /^(image\/|application\/pdf|text\/)/.test(att.contentType || info.contentType)
+  // Email attachments are untrusted. Always download them instead of serving
+  // HTML/text or active document formats inline from the authenticated API origin.
+  res.setHeader("X-Content-Type-Options", "nosniff")
   res.setHeader(
     "Content-Disposition",
-    `${isPreviewable ? "inline" : "attachment"}; filename="${encodeURIComponent(att.filename || info.filename)}"`,
+    `attachment; filename="${encodeURIComponent(att.filename || info.filename)}"`,
   )
 
   const stream = openDownloadStream(att.gridfsId)

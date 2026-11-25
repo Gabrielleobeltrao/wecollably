@@ -9,23 +9,37 @@ import { getBrandAiContext, fetchBrandSummary } from "../services/brandAiContext
  * WebP otimizada + redimensionada (max 1200x1200, sem ampliar).
  * Para GIF animado (pages > 1), retorna o original — sharp não converte animação bem.
  */
-async function processImageToWebP(buffer: Buffer): Promise<{ buffer: Buffer; mime: string }> {
-  try {
-    const metadata = await sharp(buffer).metadata()
-    // GIF animado: pass-through
-    if (metadata.format === "gif" && (metadata.pages || 1) > 1) {
-      return { buffer, mime: "image/gif" }
-    }
-    const out = await sharp(buffer)
-      .rotate() // respeita EXIF orientation
-      .resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true })
-      .webp({ quality: 80 })
-      .toBuffer()
-    return { buffer: out, mime: "image/webp" }
-  } catch (err) {
-    console.error("[processImageToWebP] falhou, mantendo original:", err)
-    return { buffer, mime: "application/octet-stream" }
+const MAX_IMAGE_PIXELS = 40_000_000
+const MIME_TO_SHARP_FORMAT: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpeg",
+  "image/jpg": "jpeg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+}
+
+async function processImageToWebP(buffer: Buffer, declaredMime: string): Promise<{ buffer: Buffer; mime: string }> {
+  const expectedFormat = MIME_TO_SHARP_FORMAT[declaredMime.toLowerCase().split(";")[0].trim()]
+  if (!expectedFormat) throw new Error("Invalid image type")
+
+  // Validate bytes with the decoder instead of trusting the browser-supplied MIME.
+  // A pixel cap also limits decompression-bomb style images.
+  const metadata = await sharp(buffer, { limitInputPixels: MAX_IMAGE_PIXELS }).metadata()
+  if (!metadata.format || metadata.format !== expectedFormat || !metadata.width || !metadata.height) {
+    throw new Error("Image data does not match its declared type")
   }
+
+  // Keep animated GIFs as GIF, but only after the actual image format was verified.
+  if (metadata.format === "gif" && (metadata.pages || 1) > 1) {
+    return { buffer, mime: "image/gif" }
+  }
+
+  const out = await sharp(buffer, { limitInputPixels: MAX_IMAGE_PIXELS })
+    .rotate() // respeita EXIF orientation
+    .resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true })
+    .webp({ quality: 80 })
+    .toBuffer()
+  return { buffer: out, mime: "image/webp" }
 }
 
 // ============================
@@ -37,7 +51,7 @@ export const uploadBrandImageMiddleware = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
   fileFilter: (_req, file, cb) => {
-    const ok = /image\/(png|jpe?g|webp|gif)/.test(file.mimetype)
+    const ok = Object.prototype.hasOwnProperty.call(MIME_TO_SHARP_FORMAT, file.mimetype.toLowerCase().split(";")[0].trim())
     if (ok) cb(null, true)
     else cb(new Error("Invalid image type"))
   },
@@ -428,8 +442,8 @@ export async function uploadBrandImage(req: Request, res: Response) {
     }
 
     // Processa antes de salvar: WebP + resize (GIF anim passa raw)
-    const processed = await processImageToWebP(file.buffer)
-    const finalMime = processed.mime === "application/octet-stream" ? file.mimetype : processed.mime
+    const processed = await processImageToWebP(file.buffer, file.mimetype)
+    const finalMime = processed.mime
 
     const updatedBrand = await Brand.findByIdAndUpdate(
       id,
@@ -497,6 +511,7 @@ export async function getBrandImageFile(req: Request, res: Response) {
     }
 
     res.setHeader("Content-Type", brand.imageMime || "application/octet-stream")
+    res.setHeader("X-Content-Type-Options", "nosniff")
     res.setHeader("Cache-Control", "public, max-age=86400") // 1 dia cache
 
     return res.status(200).end(imgBuffer)

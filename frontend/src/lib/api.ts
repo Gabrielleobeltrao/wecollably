@@ -2532,6 +2532,7 @@ export async function getAffiliateCodes(): Promise<AffiliateCodesResponse> {
 
 export type AffiliateTierStats = {
   activePaidAffiliates: number
+  paidAffiliateCount: number
   expiringInSevenDays: number
   cycleDays: number
   pendingCodeSupporterCount: number

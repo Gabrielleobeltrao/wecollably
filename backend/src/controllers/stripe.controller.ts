@@ -27,6 +27,10 @@ type SubscriptionCompat = Stripe.Subscription & {
 const PAID_PLAN_NAMES = new Set(["pro", "plus", "max"])
 const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing"])
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
 /** Matches Admin Overview's definition: an admin grant is a paid plan without
  * an active Stripe subscription. It must never open the Stripe billing flow. */
 function isAdminGiftedPlan(user: any): boolean {
@@ -198,7 +202,7 @@ async function findUserForSubscription(sub: SubscriptionCompat) {
               ?.email
           : null)
       if (email) {
-        const byEmail = await User.findOne({ email: new RegExp(`^${email}$`, "i") })
+        const byEmail = await User.findOne({ email: new RegExp(`^${escapeRegex(String(email).trim())}$`, "i") })
         if (byEmail) return byEmail
       }
     }
@@ -348,7 +352,11 @@ const PRICE_MAP: Record<CheckoutPlan, string | undefined> = {
 
 export async function createCheckoutSession(req: Request, res: Response) {
   try {
-    const plan = (req.body?.plan || "pro") as CheckoutPlan
+    const rawPlan = req.body?.plan ?? "pro"
+    if (typeof rawPlan !== "string" || !Object.prototype.hasOwnProperty.call(PRICE_MAP, rawPlan)) {
+      return res.status(400).json({ error: "unknown_plan_or_unconfigured" })
+    }
+    const plan = rawPlan as CheckoutPlan
     const priceId = PRICE_MAP[plan]
     if (!priceId) return res.status(400).json({ error: "unknown_plan_or_unconfigured", plan })
 

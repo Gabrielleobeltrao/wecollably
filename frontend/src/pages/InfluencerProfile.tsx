@@ -757,6 +757,7 @@ export default function InfluencerProfile() {
   const visibleAffiliateTierStats = showLocalAffiliatePreview
     ? {
         activePaidAffiliates: 6,
+        paidAffiliateCount: new Set(DEMO_AFFILIATE_PAYMENTS.map((payment) => payment.referredUserId)).size,
         expiringInSevenDays: 1,
         cycleDays: 30,
         pendingCodeSupporterCount: AFFILIATE_REFERRALS.filter((referral) => referral.status === "Pending").length,
@@ -1276,12 +1277,12 @@ export default function InfluencerProfile() {
             </div>
           )}
 
-          <div className="grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(260px,0.82fr)]">
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(280px,0.72fr)] lg:items-stretch">
             <SectionCard
               icon={<Crown size={14} />}
               title="Creator tiers"
               subtitle="Creator rewards"
-              className="order-2 h-full min-w-0 flex flex-col lg:order-2"
+              className="order-3 min-w-0 flex flex-col self-stretch lg:row-span-2"
               bodyClassName="flex flex-1 flex-col"
             >
               <div className="relative flex min-h-[220px] flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border border-[#e8e1fb] bg-gradient-to-br from-[#f8f6ff] via-white to-[#fff9ec] px-5 py-8 text-center">
@@ -1295,8 +1296,8 @@ export default function InfluencerProfile() {
               </div>
             </SectionCard>
 
-            <div className="order-1 flex min-w-0 flex-col gap-3 sm:gap-4 lg:order-1">
-              <div className="grid min-w-0 grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-5 xl:gap-4">
+            <div className="contents">
+              <div className="order-1 col-span-full grid min-w-0 grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 xl:grid-cols-5 xl:gap-4">
                 <AffiliateMetric icon={<DollarSign size={15} />} label="Total earned" value={earnedTotalLabel} note="Commission from confirmed invoices" tone="purple" />
                 <AffiliateMetric icon={<Clock3 size={15} />} label="Available" value={affiliateWithdrawals ? formatAffiliateCurrency(affiliateWithdrawals.availableCents, "usd") : earnedTotalLabel} note={`${formatAffiliateCurrency(affiliateWithdrawals?.reservedCents || 0, "usd")} reserved · ${formatAffiliateCurrency(affiliateMinimumPayoutCents, "usd")} minimum`} tone="amber" />
                 <AffiliateMetric icon={<Wallet size={15} />} label="Paid out" value={affiliateWithdrawals ? formatAffiliateCurrency(affiliateWithdrawals.paidOutCents, "usd") : paidOutTotalLabel} note={`${affiliateWithdrawals?.paidCount || 0} confirmed withdrawals`} tone="green" />
@@ -1304,15 +1305,15 @@ export default function InfluencerProfile() {
                   icon={<UsersRound size={15} />}
                   label="Active this cycle"
                   value={visibleAffiliateTierStats ? String(activeAffiliateCount) : "—"}
-                  note="Paid in the current 30-day cycle"
+                  note="Unique people with a confirmed payment in the last 30 days"
                   tone="pink"
                 />
                 <AffiliateMetric
-                  icon={<Clock3 size={15} />}
-                  label="Pending first payment"
-                  value={visibleAffiliateTierStats ? String(pendingCodeSupporterCount) : "—"}
-                  note="Using your code · not paid yet"
-                  tone="amber"
+                  icon={<CheckCircle2 size={15} />}
+                  label="Paid all time"
+                  value={visibleAffiliateTierStats ? String(visibleAffiliateTierStats.paidAffiliateCount) : "—"}
+                  note="Unique people with at least one confirmed payment"
+                  tone="green"
                 />
               </div>
 
@@ -1320,6 +1321,7 @@ export default function InfluencerProfile() {
                 icon={<UsersRound size={14} />}
                 title="Recent referrals"
                 subtitle="The latest people who joined through your link and their commission status."
+                className="order-2 min-w-0"
                 actions={
                   <button type="button" onClick={() => setAffiliateListOpen(true)} className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8] transition hover:text-[#bf2d99]">
                     View all referrals <ArrowUpRight size={12} />
@@ -1363,12 +1365,12 @@ export default function InfluencerProfile() {
                 )}
               </SectionCard>
             </div>
-          </div>
 
           <SectionCard
             icon={<Tag size={14} />}
             title="Using your code"
-            subtitle="These accounts selected one of your supporter codes but have not made a confirmed subscription payment yet. They are not counted as paid affiliates or commission."
+            subtitle="These accounts currently support you with a code, but have not made a confirmed payment attributed to you since choosing it. They are not counted as paid affiliates or commission yet."
+            className="order-4 min-w-0 lg:order-5 lg:col-span-full"
             actions={<span className="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-700">{visibleAffiliateTierStats ? `${pendingCodeSupporterCount} pending` : affiliateTierStatsError ? "Unavailable" : "Loading…"}</span>}
           >
             {affiliateTierStatsError && !visibleAffiliateTierStats ? (
@@ -1396,18 +1398,18 @@ export default function InfluencerProfile() {
               </div>
             ) : (
               <div className="rounded-xl border border-dashed border-[#e6e8ec] bg-[#fafbfc] px-4 py-6 text-center text-xs text-[#98a2b3]">
-                No one is waiting on a first payment yet. When someone applies one of your supporter codes, they’ll appear here until a payment is confirmed.
+                No accounts are waiting on a payment right now. Someone who selects your code will appear here until a payment is confirmed for you.
               </div>
             )}
           </SectionCard>
 
-          <section className="min-w-0 rounded-2xl border border-[#e6e8ec] bg-white p-3 shadow-sm sm:p-4 lg:p-5">
+          <section className="order-5 min-w-0 rounded-2xl border border-[#e6e8ec] bg-white p-3 shadow-sm sm:p-4 lg:order-4 lg:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2 text-sm font-bold text-[#2f2b54]"><Clock3 size={15} className="text-[#6f4b9d]" /> Confirmed payment history</div>
                 <p className="mt-1 text-[10px] leading-relaxed text-[#64748b]">Only subscription invoices confirmed as paid by Stripe appear here. Each successful renewal is listed separately.</p>
               </div>
-              {visibleAffiliatePaymentTotal > 0 && <span className="rounded-full bg-[#f4f1ff] px-2.5 py-1 text-[10px] font-bold text-[#5e51a8]">{visibleAffiliatePaymentTotal} payments</span>}
+              {visibleAffiliatePaymentTotal > 0 && <span className="rounded-full bg-[#f4f1ff] px-2.5 py-1 text-[10px] font-bold text-[#5e51a8]">{visibleAffiliatePaymentTotal} confirmed payments</span>}
             </div>
 
             {affiliatePaymentsError ? (
@@ -1484,6 +1486,7 @@ export default function InfluencerProfile() {
               </>
             )}
           </section>
+          </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <SectionCard icon={<ArrowUpRight size={14} />} title="How it works" subtitle="A simple way to grow your creator community.">
