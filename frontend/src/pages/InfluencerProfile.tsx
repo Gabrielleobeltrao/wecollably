@@ -1297,7 +1297,7 @@ export default function InfluencerProfile() {
             </SectionCard>
 
             <div className="contents">
-              <div className="order-1 col-span-full grid min-w-0 grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 xl:grid-cols-5 xl:gap-4">
+              <div className="order-1 col-span-full grid min-w-0 grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5 lg:gap-4">
                 <AffiliateMetric icon={<DollarSign size={15} />} label="Total earned" value={earnedTotalLabel} note="Commission from confirmed invoices" tone="purple" />
                 <AffiliateMetric icon={<Clock3 size={15} />} label="Available" value={affiliateWithdrawals ? formatAffiliateCurrency(affiliateWithdrawals.availableCents, "usd") : earnedTotalLabel} note={`${formatAffiliateCurrency(affiliateWithdrawals?.reservedCents || 0, "usd")} reserved · ${formatAffiliateCurrency(affiliateMinimumPayoutCents, "usd")} minimum`} tone="amber" />
                 <AffiliateMetric icon={<Wallet size={15} />} label="Paid out" value={affiliateWithdrawals ? formatAffiliateCurrency(affiliateWithdrawals.paidOutCents, "usd") : paidOutTotalLabel} note={`${affiliateWithdrawals?.paidCount || 0} confirmed withdrawals`} tone="green" />
