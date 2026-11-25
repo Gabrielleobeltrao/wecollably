@@ -60,6 +60,17 @@ export function getQuotaPeriodKey(user: any): string {
   return dayjs().format("YYYY-MM")
 }
 
+/** Start instant for the same quota period, used to reconcile email sends. */
+export function getQuotaPeriodStart(user: any): Date {
+  if (isActiveAdminGrant(user) && user?.planGrantedAt) {
+    return currentPeriodStartFromGrant(user.planGrantedAt).toDate()
+  }
+  if (isActivePaidStripe(user) && user?.stripe?.currentPeriodStart) {
+    return dayjs(user.stripe.currentPeriodStart).toDate()
+  }
+  return dayjs().startOf("month").toDate()
+}
+
 /**
  * Data em que o próximo reset acontece — pra mostrar na UI ("resets on Apr 15").
  * Free = primeiro do mês que vem. Stripe ativo = currentPeriodEnd. Admin grant =

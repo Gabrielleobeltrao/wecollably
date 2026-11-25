@@ -27,22 +27,17 @@ import { generateCampaignEmail } from "./campaignAiEmail.js"
 import { getCooldownFor } from "./manualCooldown.js"
 import { isCampaignEmailSendingEnabled } from "./campaignEmailGate.js"
 import { getPublicApiBaseUrl } from "./publicApiUrl.js"
-import dayjs from "dayjs"
+import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
+import { getBillableEmailUsage } from "./emailQuotaUsage.js"
 
 const HARD_DAILY_CAP = 15
 // 2/hora = 1 a cada 30 minutos. Mesmo valor do frontend (CampaignNew).
 const EMAILS_PER_HOUR = 2
 
-function getMonthKey() {
-  return dayjs().format("YYYY-MM")
-}
-
-function remainingEmailsForUser(user: any): number {
+async function remainingEmailsForUser(user: any): Promise<number> {
   const plan = (user?.plan || "free") as keyof typeof PLAN_LIMITS
   const limit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
-  const mk = getMonthKey()
-  const usage = user?.emailUsage || { monthKey: mk, sent: 0 }
-  const used = usage.monthKey === mk ? (usage.sent || 0) : 0
+  const used = await getBillableEmailUsage(user._id, user)
   return Math.max(0, limit - used)
 }
 
@@ -80,7 +75,7 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   const user = await User.findById(campaign.userId).lean() as any
   if (!user) return result
 
-  const remEmails = remainingEmailsForUser(user)
+  const remEmails = await remainingEmailsForUser(user)
   if (remEmails <= 0) {
     await Campaign.updateOne(
       { _id: campaign._id, status: "active" },
@@ -411,7 +406,7 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
 
       // Increment user email usage (startOutreach NÃO faz isso pelo controller
       // — só o controller manual incrementa; aqui replicamos)
-      const mk = getMonthKey()
+      const mk = getQuotaPeriodKey(user)
       await User.updateOne(
         { _id: campaign.userId },
         {

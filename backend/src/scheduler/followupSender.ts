@@ -12,6 +12,8 @@ import { generateCampaignFollowup } from "../services/campaignAiEmail.js"
 import { isCampaignEmailSendingEnabled } from "../services/campaignEmailGate.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
+import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
+import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 import {
   fillPlaceholders,
   inferFirstNameFromEmail,
@@ -45,12 +47,10 @@ function remainingFollowupsForUser(user: any) {
   return Math.max(0, monthlyLimit - used)
 }
 
-function remainingEmailsForUser(user: any) {
+async function remainingEmailsForUser(user: any) {
   const plan = (user?.plan || "free") as keyof typeof PLAN_LIMITS
   const limit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
-  const mk = getMonthKey()
-  const usage = user?.emailUsage || { monthKey: mk, sent: 0 }
-  const used = usage.monthKey === mk ? (usage.sent || 0) : 0
+  const used = await getBillableEmailUsage(user._id, user)
   return Math.max(0, limit - used)
 }
 
@@ -157,7 +157,7 @@ async function processOneConversation(conv: any) {
     )
     return
   }
-  if (remainingEmailsForUser(user) <= 0) {
+  if (await remainingEmailsForUser(user) <= 0) {
     await Conversation.updateOne(
       { _id: conv._id },
       { $set: { nextFollowupAt: null, stopReason: "monthly_email_limit_reached" } },
@@ -317,6 +317,7 @@ async function processOneConversation(conv: any) {
     trackingId,
     isFollowup:     true,
     followupIndex:  newIndex,
+    countsTowardEmailQuota: true,
   })
 
   try {
@@ -357,7 +358,8 @@ async function processOneConversation(conv: any) {
     void invalidateInboxSummary(String(conv.userId))
 
     // Contadores do user
-    const mk = getMonthKey()
+    const mk = getQuotaPeriodKey(user)
+    const followupMonthKey = getMonthKey()
     await User.updateOne(
       { _id: user._id },
       {
@@ -367,7 +369,7 @@ async function processOneConversation(conv: any) {
           "emailUsage.sent":       1,
           "followupUsage.sent":    1,
         },
-        $set: { "emailUsage.monthKey": mk, "followupUsage.monthKey": mk },
+        $set: { "emailUsage.monthKey": mk, "followupUsage.monthKey": followupMonthKey },
       },
     )
     void notifyUsageThresholdAlerts(String(user._id))
@@ -443,7 +445,7 @@ async function processOneOnr(conv: any) {
     return
   }
   // Cap mensal — se esgotou, pausa a campaign
-  if (remainingEmailsForUser(user) <= 0) {
+  if (await remainingEmailsForUser(user) <= 0) {
     await Campaign.updateOne(
       { _id: campaign._id, status: "active" },
       {
@@ -556,7 +558,7 @@ async function processOneOnr(conv: any) {
     fromAddress, fromName, toAddress: conv.brandEmail, subject,
     html: trackedHtml, text: "", provider: "resend",
     inReplyTo: inReplyTo || null, references: references || null,
-    status: "queued", trackingId, isFollowup: true,
+    status: "queued", trackingId, isFollowup: true, countsTowardEmailQuota: true,
   })
 
   try {
@@ -586,7 +588,7 @@ async function processOneOnr(conv: any) {
     )
     void invalidateInboxSummary(String(conv.userId))
     // Bump usage
-    const mk = getMonthKey()
+    const mk = getQuotaPeriodKey(user)
     await User.updateOne(
       { _id: user._id },
       {

@@ -2,6 +2,7 @@ import { Request, Response } from "express"
 import { User } from "../models/user.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
+import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -37,7 +38,11 @@ export async function getMe(req: Request, res: Response) {
       return res.status(404).json({ error: "user_not_found" })
     }
 
-    return res.json(doc.toJSON())
+    const payload = doc.toJSON() as any
+    // Reconcile the visible quota from sent messages so legacy calendar-month
+    // counters don't make the current billing-cycle usage jump or reset.
+    payload.monthEmailsSent = await getBillableEmailUsage(doc._id, doc)
+    return res.json(payload)
   } catch (e) {
     console.error("[GET /user/me] error:", e)
     return res.status(500).json({ error: "server_error" })

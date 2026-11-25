@@ -23,6 +23,7 @@ import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { AFFILIATE_COMMISSION_RATE_BPS, backfillAffiliatePaymentCommissions, getAffiliateCommissionRateBps } from "../services/affiliateCommission.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
+import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 import { getAdminAffiliateWithdrawalSummary, getAdminUserAffiliateWithdrawals } from "./affiliateWithdrawal.controller.js"
 
 function escapeRegex(s: string) {
@@ -1107,6 +1108,8 @@ export async function getUserDetail(req: Request, res: Response) {
     const plan      = (user.plan || "free") as keyof typeof PLAN_LIMITS
     const aiLimit   = PLAN_LIMITS[plan]?.aiCredits ?? PLAN_LIMITS.free.aiCredits
     const aiUsed    = user?.aiCreditsUsage?.monthKey === periodKey ? (user.aiCreditsUsage.used || 0) : 0
+    const emailLimit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
+    const emailUsed = await getBillableEmailUsage(oid, user)
 
     // Sessions collection (Better Auth) — sem model próprio, vamos direto.
     // BA grava userId como string; pra evitar dor de cabeça matchamos os dois
@@ -1444,6 +1447,13 @@ export async function getUserDetail(req: Request, res: Response) {
         totalEmailsSent:         user.totalEmailsSent || 0,
         totalFollowupEmailsSent: user.totalFollowupEmailsSent || 0,
         emailUsage:              user.emailUsage || { sent: 0, monthKey: null },
+        emailQuota: {
+          limit: emailLimit,
+          used: emailUsed,
+          remaining: Math.max(0, emailLimit - emailUsed),
+          periodKey,
+          resetAt: resetAt.toISOString(),
+        },
         followupSettings:        user.followupSettings || {},
         followupTemplates:       Array.isArray(user.followupTemplates) ? user.followupTemplates : [],
         templates:               Array.isArray(user.templates) ? user.templates : [],
@@ -1584,6 +1594,59 @@ export async function getUserDetail(req: Request, res: Response) {
   } catch (err) {
     console.error("[admin/users:detail] error:", err)
     return res.status(500).json({ error: "failed_to_load_user" })
+  }
+}
+
+/**
+ * GET /admin/users/:id/activity?window=7d|30d|60d|90d|all
+ * Contagens de atividade da Inbox. "Sent" inclui replies e follow-ups;
+ * os dois últimos também são retornados separados para explicar o volume.
+ */
+export async function getAdminUserActivity(req: Request, res: Response) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: "invalid_id" })
+    }
+
+    const window = String(req.query.window || "all")
+    const daysByWindow: Record<string, number> = { "7d": 7, "30d": 30, "60d": 60, "90d": 90 }
+    if (window !== "all" && !Object.prototype.hasOwnProperty.call(daysByWindow, window)) {
+      return res.status(400).json({ error: "invalid_window" })
+    }
+
+    const userId = new mongoose.Types.ObjectId(req.params.id)
+    const dateFilter = window === "all"
+      ? {}
+      : { createdAt: { $gte: dayjs().subtract(daysByWindow[window], "day").toDate() } }
+    const outboundBase = {
+      userId,
+      direction: "outbound",
+      status: { $in: ["sent", "delivered", "bounced"] },
+      ...dateFilter,
+    }
+    const inboundBase = { userId, direction: "inbound", ...dateFilter }
+    const [conversations, outbound, replies, followups, inbound] = await Promise.all([
+      Conversation.countDocuments({ userId, ...dateFilter }),
+      Message.countDocuments(outboundBase),
+      Message.countDocuments({
+        ...outboundBase,
+        $or: [
+          { countsTowardEmailQuota: false },
+          {
+            countsTowardEmailQuota: { $exists: false },
+            isFollowup: { $ne: true },
+            inReplyTo: { $exists: true, $nin: [null, ""] },
+          },
+        ],
+      }),
+      Message.countDocuments({ ...outboundBase, isFollowup: true }),
+      Message.countDocuments(inboundBase),
+    ])
+
+    return res.json({ window, conversations, outbound, replies, followups, inbound })
+  } catch (error) {
+    console.error("[admin/users/activity]", error)
+    return res.status(500).json({ error: "activity_load_failed" })
   }
 }
 

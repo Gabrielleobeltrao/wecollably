@@ -41,6 +41,9 @@ const MessageSchema = new Schema(
     // null/undefined = inicial ou reply manual; true = enviado pelo followupSender.
     isFollowup:    { type: Boolean, default: false },
     followupIndex: { type: Number,  default: null },
+    // Explicit quota marker. Historical records are reconciled from threading
+    // headers and follow-up flags in services/emailQuotaUsage.ts.
+    countsTowardEmailQuota: { type: Boolean, default: undefined },
 
     // ===== Tracking opens (para outbound) =====
     trackingId:  { type: String, default: null, index: true },
