@@ -4,7 +4,7 @@ import {
   Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck,
   Mail, AlertCircle, Repeat, Tag as TagIcon, Inbox as InboxIcon, UserPlus, Calendar,
   DollarSign, TrendingDown, Clock, Sparkles, MailCheck, AlertTriangle, Eye, Wallet,
-  LogIn, Activity, Timer, Gift, RefreshCw, Smartphone, Bell, Copy,
+  LogIn, Activity, Timer, Gift, RefreshCw, Smartphone, Bell, Copy, ChevronDown,
 } from "lucide-react"
 import {
   fetchAdminOverview, getAdminPushOverview, getAdminSystemPopups, getMarketingStats, isAdmin, toPublicUrl,
@@ -1008,6 +1008,7 @@ function RevenueSection({ data, onRefresh }: { data: AdminOverview; onRefresh: (
   const [withdrawalSaving, setWithdrawalSaving] = useState(false)
   const [withdrawalBusyId, setWithdrawalBusyId] = useState<string | null>(null)
   const [withdrawalMessage, setWithdrawalMessage] = useState<{ text: string; error?: boolean } | null>(null)
+  const [withdrawalsExpanded, setWithdrawalsExpanded] = useState(false)
 
   useEffect(() => {
     if (payoutSummary?.settings) setPayoutSettings(payoutSummary.settings)
@@ -1202,18 +1203,29 @@ function RevenueSection({ data, onRefresh }: { data: AdminOverview; onRefresh: (
             </div>
           ))}
         </div>
-        <div className="mt-4 rounded-2xl border border-violet-100 bg-white/90 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h4 className="text-[10px] font-extrabold uppercase tracking-wider text-[#5e51a8]">Affiliate withdrawals</h4>
-              <p className="mt-1 text-[9px] leading-relaxed text-[#64748b]">Approving only reserves a manual payout. Send the exact net amount in Stripe Global Payouts Dashboard and put the reference code in its internal note. A verified webhook records the result.</p>
-            </div>
+        <div className="mt-4 overflow-hidden rounded-2xl border border-violet-100 bg-white/90">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <button
+              type="button"
+              aria-expanded={withdrawalsExpanded}
+              aria-controls="affiliate-withdrawals-details"
+              onClick={() => setWithdrawalsExpanded(value => !value)}
+              className="flex min-w-0 flex-1 items-start gap-2 text-left"
+            >
+              <ChevronDown size={14} className={`mt-0.5 shrink-0 text-[#7c65a8] transition-transform ${withdrawalsExpanded ? "rotate-180" : ""}`} />
+              <span className="min-w-0">
+                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#5e51a8]">Affiliate withdrawals</span>
+                <span className="mt-1 block text-[9px] leading-relaxed text-[#64748b]">Manage the global payout gate, creator fees, monthly costs, and withdrawal requests.</span>
+              </span>
+            </button>
             <div className="flex items-center gap-2">
               <span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${payoutSettings.withdrawalsEnabled ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>{payoutSettings.withdrawalsEnabled ? "Global withdrawals on" : "Global withdrawals off"}</span>
-              <button type="button" role="switch" aria-checked={payoutSettings.withdrawalsEnabled} disabled={withdrawalSaving || (!payoutSettings.withdrawalsEnabled && !payoutConfigured)} onClick={() => void savePayoutSettings({ withdrawalsEnabled: !payoutSettings.withdrawalsEnabled })} title={!payoutConfigured ? "Configure the Global Payouts API key and webhook first" : undefined} className={`relative h-7 w-12 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${payoutSettings.withdrawalsEnabled ? "bg-emerald-500" : "bg-[#cbd0d8]"}`}><span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${payoutSettings.withdrawalsEnabled ? "left-6" : "left-1"}`} /></button>
+              <button type="button" role="switch" aria-label="Enable global affiliate withdrawals" aria-checked={payoutSettings.withdrawalsEnabled} disabled={withdrawalSaving || (!payoutSettings.withdrawalsEnabled && !payoutConfigured)} onClick={() => void savePayoutSettings({ withdrawalsEnabled: !payoutSettings.withdrawalsEnabled })} title={!payoutConfigured ? "Configure the Global Payouts API key and webhook first" : undefined} className={`relative h-7 w-12 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${payoutSettings.withdrawalsEnabled ? "bg-emerald-500" : "bg-[#cbd0d8]"}`}><span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${payoutSettings.withdrawalsEnabled ? "left-6" : "left-1"}`} /></button>
             </div>
           </div>
-          <div className={`mt-3 rounded-xl px-3 py-2 text-[9px] ${payoutConfigured ? "border border-emerald-100 bg-emerald-50/60 text-emerald-800" : "border border-amber-200 bg-amber-50 text-amber-800"}`}>
+
+          {withdrawalsExpanded && <div id="affiliate-withdrawals-details" className="border-t border-violet-100 p-4">
+          <div className={`rounded-xl px-3 py-2 text-[9px] ${payoutConfigured ? "border border-emerald-100 bg-emerald-50/60 text-emerald-800" : "border border-amber-200 bg-amber-50 text-amber-800"}`}>
             {payoutConfigured ? "Stripe Global Payouts API and webhook are configured in this environment." : "Stripe Global Payouts is not configured. The global switch stays off and users cannot set up or request withdrawals."}
           </div>
 
@@ -1276,10 +1288,11 @@ function RevenueSection({ data, onRefresh }: { data: AdminOverview; onRefresh: (
               </div>
             ) : <p className="py-4 text-center text-[10px] text-[#98a2b3]">No withdrawal requests in this status.</p>}
           </div>
+          {!data.affiliateFinance?.payoutTrackingConfigured && (
+            <p className="mt-3 text-[9px] leading-relaxed text-[#8b7b9d]">Payouts are not recorded in the system yet, so the available balance equals all confirmed commissions. This is creator money owed, separate from WeCollably revenue.</p>
+          )}
+          </div>}
         </div>
-        {!data.affiliateFinance?.payoutTrackingConfigured && (
-          <p className="mt-2 text-[9px] leading-relaxed text-[#8b7b9d]">Payouts are not recorded in the system yet, so the available balance equals all confirmed commissions. This is creator money owed, separate from WeCollably revenue.</p>
-        )}
       </div>
 
       {/* Status breakdown bar — sempre visível (StatusBar tem seu próprio zero state) */}
