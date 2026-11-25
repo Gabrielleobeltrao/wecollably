@@ -6,6 +6,11 @@ import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { getMailer } from "./mailer/index.js"
 import { invalidateInboxSummary } from "./inboxSummary.js"
+import {
+  assertEmailQuotaAvailable,
+  assertQueuedEmailWithinQuota,
+  EMAIL_MONTH_QUOTA_EXCEEDED,
+} from "./emailQuotaUsage.js"
 
 // ===== Helpers (template placeholders, tracking) =====
 
@@ -87,6 +92,7 @@ export async function startCustomEmail(input: {
 
   const user = await User.findById(input.userId).lean()
   if (!user) throw new Error("user_not_found")
+  await assertEmailQuotaAvailable(input.userId, user)
 
   const toEmail = input.toEmail.toLowerCase().trim()
   if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
@@ -134,6 +140,7 @@ export async function startCustomEmail(input: {
   })
 
   try {
+    await assertQueuedEmailWithinQuota(msg._id, input.userId, user)
     const mailer = getMailer()
     const result = await mailer.send({
       from:    { address: fromAddress, name: fromName || undefined },
@@ -158,6 +165,12 @@ export async function startCustomEmail(input: {
     )
     return { conversationId: conv._id.toString(), messageId: msg._id.toString() }
   } catch (e: any) {
+    if (e?.code === EMAIL_MONTH_QUOTA_EXCEEDED) {
+      await Message.deleteOne({ _id: msg._id })
+      await Conversation.deleteOne({ _id: conv._id })
+      void invalidateInboxSummary(String(input.userId))
+      throw e
+    }
     await Message.updateOne(
       { _id: msg._id },
       { $set: { status: "failed", error: e?.message || String(e) } },
@@ -260,6 +273,7 @@ export async function startOutreach(input: StartOutreachInput) {
   ])
   if (!user)  throw new Error("user_not_found")
   if (!brand) throw new Error("brand_not_found")
+  await assertEmailQuotaAvailable(input.userId, user)
 
   // Valida que o brandEmail informado realmente pertence à brand.
   const brandEmail = input.brandEmail.toLowerCase().trim()
@@ -324,22 +338,6 @@ export async function startOutreach(input: StartOutreachInput) {
   })
   void invalidateInboxSummary(String(input.userId))
 
-  // Stats: incrementa conversationCount da brand e recalcula score.
-  // Fire-and-forget — falha aqui não deve quebrar o envio. Recalc do score
-  // é feito atomicamente via $inc + um update follow-up que recomputa.
-  Brand.findByIdAndUpdate(input.brandId, {
-    $inc: { "stats.conversationCount": 1 },
-    $set: { "stats.updatedAt": new Date() },
-  }, { new: true }).then((b) => {
-    if (!b) return
-    const newScore = computeBrandScore({
-      conversationCount: b.stats?.conversationCount,
-      replyCount:        b.stats?.replyCount,
-      openCount:         b.stats?.openCount,
-    })
-    return Brand.updateOne({ _id: b._id }, { $set: { "stats.score": newScore } })
-  }).catch((err) => console.error("[outreach] brand stats update failed:", err))
-
   const msg = await Message.create({
     conversationId: conv._id,
     userId:         input.userId,
@@ -357,6 +355,23 @@ export async function startOutreach(input: StartOutreachInput) {
   })
 
   try {
+    await assertQueuedEmailWithinQuota(msg._id, input.userId, user)
+
+    // Stats: incrementa conversationCount da brand e recalcula score only
+    // after the queued email has reserved a valid quota slot.
+    Brand.findByIdAndUpdate(input.brandId, {
+      $inc: { "stats.conversationCount": 1 },
+      $set: { "stats.updatedAt": new Date() },
+    }, { new: true }).then((b) => {
+      if (!b) return
+      const newScore = computeBrandScore({
+        conversationCount: b.stats?.conversationCount,
+        replyCount:        b.stats?.replyCount,
+        openCount:         b.stats?.openCount,
+      })
+      return Brand.updateOne({ _id: b._id }, { $set: { "stats.score": newScore } })
+    }).catch((err) => console.error("[outreach] brand stats update failed:", err))
+
     const mailer = getMailer()
     const result = await mailer.send({
       from:    { address: fromAddress, name: fromName || undefined },
@@ -385,6 +400,12 @@ export async function startOutreach(input: StartOutreachInput) {
 
     return { conversationId: conv._id.toString(), messageId: msg._id.toString() }
   } catch (e: any) {
+    if (e?.code === EMAIL_MONTH_QUOTA_EXCEEDED) {
+      await Message.deleteOne({ _id: msg._id })
+      await Conversation.deleteOne({ _id: conv._id })
+      void invalidateInboxSummary(String(input.userId))
+      throw e
+    }
     await Message.updateOne(
       { _id: msg._id },
       { $set: { status: "failed", error: e?.message || String(e) } },

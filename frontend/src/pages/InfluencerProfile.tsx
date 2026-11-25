@@ -1096,17 +1096,22 @@ export default function InfluencerProfile() {
               </p>
             )}
             {affiliateSupport?.canChange !== false && (!affiliateSupport?.current || affiliateSupportChangeOpen) && (
-              <form onSubmit={submitAffiliateSupportCode} className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  value={affiliateSupportCodeInput}
-                  onChange={(event) => setAffiliateSupportCodeInput(event.target.value.toUpperCase())}
-                  placeholder="Enter a supporter code"
-                  maxLength={20}
-                  className="h-10 min-w-0 flex-1 rounded-xl border border-[#e6e8ec] px-3 text-xs uppercase text-[#2f2b54] outline-none focus:border-[#8175c6]"
-                />
-                <button type="submit" disabled={!affiliateSupportCodeInput.trim() || affiliateSupportSaving} className="h-10 rounded-xl bg-gradient-to-r from-[#2f2b54] to-[#6f4b9d] px-4 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
-                  {affiliateSupportSaving ? "Saving…" : affiliateSupport?.current ? "Change creator" : "Apply code"}
-                </button>
+              <form onSubmit={submitAffiliateSupportCode} className="min-w-0 rounded-xl border border-[#e8e4f5] bg-[#faf9ff] p-3 sm:p-4">
+                <label htmlFor="creator-support-code" className="mb-2 block text-xs font-semibold text-[#475569]">Creator support code</label>
+                <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  <input
+                    id="creator-support-code"
+                    value={affiliateSupportCodeInput}
+                    onChange={(event) => setAffiliateSupportCodeInput(event.target.value.toUpperCase())}
+                    placeholder="Enter a supporter code"
+                    maxLength={20}
+                    autoComplete="off"
+                    className="h-12 w-full min-w-0 rounded-xl border border-[#e6e8ec] bg-white px-4 text-sm font-semibold uppercase tracking-wide text-[#2f2b54] outline-none placeholder:font-normal placeholder:tracking-normal focus:border-[#8175c6] focus:ring-2 focus:ring-[#8175c6]/15"
+                  />
+                  <button type="submit" disabled={!affiliateSupportCodeInput.trim() || affiliateSupportSaving} className="h-12 w-full rounded-xl bg-gradient-to-r from-[#2f2b54] to-[#6f4b9d] px-5 text-sm font-bold text-white transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:min-w-[140px]">
+                    {affiliateSupportSaving ? "Saving…" : affiliateSupport?.current ? "Change creator" : "Apply code"}
+                  </button>
+                </div>
               </form>
             )}
             {affiliateSupportError && <p className="mt-2 text-xs text-red-600">{affiliateSupportError}</p>}

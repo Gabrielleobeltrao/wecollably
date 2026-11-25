@@ -4,6 +4,9 @@ import type { EmailProvider, SendEmailInput, SendEmailResult } from "./types.js"
 export class ResendProvider implements EmailProvider {
   public readonly name = "resend"
   private client: Resend
+  private static nextRequestAt = 0
+  private static readonly MIN_REQUEST_INTERVAL_MS = 125 // 8 req/s; leaves room under Resend's 10 req/s limit.
+  private static readonly MAX_RATE_LIMIT_RETRIES = 5
 
   constructor(apiKey: string) {
     if (!apiKey) throw new Error("ResendProvider: missing API key")
@@ -42,7 +45,7 @@ export class ResendProvider implements EmailProvider {
       contentType: a.contentType,
     }))
 
-    const res = await this.client.emails.send({
+    const payload = {
       from:    fromHeader,
       to:      effectiveTo,
       replyTo: input.replyTo,
@@ -54,19 +57,67 @@ export class ResendProvider implements EmailProvider {
         ? Object.entries(input.tags).map(([name, value]) => ({ name, value }))
         : undefined,
       ...(attachments.length > 0 ? { attachments } : {}),
-    } as any, input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : undefined)
-
-    if ((res as any)?.error) {
-      const err = (res as any).error
-      throw new Error(`Resend send failed: ${err?.message || JSON.stringify(err)}`)
     }
 
-    const data = (res as any)?.data || res
-    return {
-      providerMsgId: data?.id || "",
-      // Resend não retorna SMTP Message-Id no response do send — fica null aqui
-      // e é preenchido depois via webhook "email.sent" se necessário.
-      messageId: null,
+    for (let attempt = 0; ; attempt++) {
+      await this.waitForRequestSlot()
+      const res: any = await this.client.emails.send(
+        payload as any,
+        input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : undefined,
+      )
+
+      if (!res?.error) {
+        const data = res?.data || res
+        return {
+          providerMsgId: data?.id || "",
+          // Resend não retorna SMTP Message-Id no response do send — fica null aqui
+          // e é preenchido depois via webhook "email.sent" se necessário.
+          messageId: null,
+        }
+      }
+
+      const providerError = res.error
+      const statusCode = Number(providerError?.statusCode) || null
+      const code = String(providerError?.name || "")
+      const message = String(providerError?.message || JSON.stringify(providerError))
+      const rateLimited = statusCode === 429 || code === "rate_limit_exceeded"
+
+      if (rateLimited && attempt < ResendProvider.MAX_RATE_LIMIT_RETRIES) {
+        const retryAfterMs = this.retryAfterMs(res.headers)
+        const exponentialDelayMs = Math.min(30_000, 500 * (2 ** attempt))
+        const jitterMs = Math.floor(Math.random() * 250)
+        const delayMs = retryAfterMs ?? (exponentialDelayMs + jitterMs)
+        console.warn(`[mailer] Resend rate limit; retry ${attempt + 1}/${ResendProvider.MAX_RATE_LIMIT_RETRIES} in ${delayMs}ms`)
+        await new Promise(resolve => setTimeout(resolve, delayMs))
+        continue
+      }
+
+      const error = new Error(`Resend send failed${statusCode ? ` (HTTP ${statusCode})` : ""}: ${message}`)
+      Object.assign(error, {
+        code,
+        statusCode,
+        retryAfter: res.headers?.["retry-after"] || res.headers?.["Retry-After"] || null,
+      })
+      throw error
     }
+  }
+
+  /** Pace every Resend call in this backend process, not only broadcasts. */
+  private async waitForRequestSlot() {
+    const now = Date.now()
+    const scheduledAt = Math.max(now, ResendProvider.nextRequestAt)
+    ResendProvider.nextRequestAt = scheduledAt + ResendProvider.MIN_REQUEST_INTERVAL_MS
+    if (scheduledAt > now) {
+      await new Promise(resolve => setTimeout(resolve, scheduledAt - now))
+    }
+  }
+
+  private retryAfterMs(headers: Record<string, string> | null | undefined): number | null {
+    const raw = headers?.["retry-after"] || headers?.["Retry-After"]
+    if (!raw) return null
+    const seconds = Number(raw)
+    if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000)
+    const dateMs = Date.parse(raw)
+    return Number.isFinite(dateMs) ? Math.max(0, dateMs - Date.now()) : null
   }
 }
