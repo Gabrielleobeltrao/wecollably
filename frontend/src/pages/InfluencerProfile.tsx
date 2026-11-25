@@ -4,7 +4,7 @@ import AppExperienceSettings from "../components/AppExperienceSettings"
 import {
   User as UserIcon, CreditCard, RefreshCw, Crown,
   Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, AlertCircle, XCircle, LogOut,
-  Sparkles, Instagram, Youtube, Music2, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag, Settings as SettingsIcon, Play, Gift, Search, FileText, Inbox as InboxIcon,
+  Sparkles, Instagram, Youtube, Music2, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag, Settings as SettingsIcon, Play, Gift, Search, FileText, Inbox as InboxIcon, LockKeyhole,
 } from "lucide-react"
 import {
   saveProfile,
@@ -19,12 +19,17 @@ import {
   getAffiliateSupport,
   applyAffiliateSupportCode,
   getAffiliatePayments,
+  getMyAffiliateWithdrawals,
+  createAffiliatePayoutOnboardingLink,
+  requestAffiliateWithdrawal,
   fetchCurrentUser,
   updateFirstPitchTutorial,
   type TourKey,
   type AffiliatePaymentEntry,
   type AffiliateTierStats,
   type AffiliateSupportState,
+  type MyAffiliateWithdrawals,
+  type AffiliateWithdrawalEntry,
 } from "../lib/api"
 import type { BillingInfo } from "../lib/api"
 import { hasFollowups, planLabel } from "../lib/api"
@@ -152,8 +157,8 @@ const DEMO_AFFILIATE_PAYMENTS: AffiliatePaymentEntry[] = (() => {
       currency: "usd",
       paidAt: new Date(Date.now() - invoice.daysAgo * 86_400_000).toISOString(),
       billingReason: invoice.reason,
-      commissionRateBps: 1_000,
-      commissionAmountCents: Math.round(referral.monthlyPriceCents * 0.1),
+      commissionRateBps: 2_000,
+      commissionAmountCents: Math.round(referral.monthlyPriceCents * 0.2),
     }
   })
 })()
@@ -162,26 +167,6 @@ const DEMO_AFFILIATE_COMMISSION_TOTALS = [{
   currency: "usd",
   amountCents: DEMO_AFFILIATE_PAYMENTS.reduce((total, payment) => total + payment.commissionAmountCents!, 0),
 }]
-
-const AFFILIATE_TIERS = [
-  { name: "First Step", affiliates: 5, prize: "$25 creator credit", tone: "amber" },
-  { name: "Creator Wear", affiliates: 10, prize: "WeCollably T-shirt", tone: "orange" },
-  { name: "Collab Kit", affiliates: 25, prize: "Creator starter kit", tone: "pink" },
-  { name: "Cash Boost", affiliates: 50, prize: "$100 bonus", tone: "purple" },
-  { name: "Studio Upgrade", affiliates: 100, prize: "Premium gear kit", tone: "blue" },
-  { name: "Spotlight", affiliates: 250, prize: "Featured creator placement", tone: "indigo" },
-  { name: "All Star", affiliates: 500, prize: "$500 bonus + signature kit", tone: "gold" },
-] as const
-
-const AFFILIATE_TIER_TONES = {
-  amber: { badge: "bg-amber-100 text-amber-800", bar: "from-amber-400 to-yellow-300" },
-  orange: { badge: "bg-orange-100 text-orange-800", bar: "from-orange-400 to-amber-300" },
-  pink: { badge: "bg-pink-100 text-pink-800", bar: "from-pink-500 to-rose-300" },
-  purple: { badge: "bg-purple-100 text-purple-800", bar: "from-purple-500 to-violet-300" },
-  blue: { badge: "bg-sky-100 text-sky-800", bar: "from-sky-500 to-cyan-300" },
-  indigo: { badge: "bg-indigo-100 text-indigo-800", bar: "from-indigo-500 to-blue-300" },
-  gold: { badge: "bg-yellow-100 text-yellow-900", bar: "from-yellow-400 to-amber-300" },
-} as const
 
 // Auto-save: salva somente quando o valor muda enquanto a seção está ativa.
 // Alternar de aba não reenvia os mesmos dados nem mostra um falso "Saved".
@@ -238,7 +223,7 @@ export default function InfluencerProfile() {
   const isLocalAffiliateDemo = import.meta.env.DEV && /^demo@/i.test(user.email || "")
   const navigate = useNavigate()
 
-  const [tab, setTab] = useState<Tab>(() => searchParams.get("section") === "settings" ? "settings" : "personal")
+  const [tab, setTab] = useState<Tab>(() => searchParams.get("section") === "affiliate" ? "affiliate" : searchParams.get("section") === "settings" ? "settings" : "personal")
   const [tutorialRestarting, setTutorialRestarting] = useState(false)
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
@@ -250,8 +235,18 @@ export default function InfluencerProfile() {
   const [affiliateAccessEnabled, setAffiliateAccessEnabled] = useState<boolean | null>(null)
   const [affiliateCodes, setAffiliateCodes] = useState<Array<{ code: string; label: string; createdAt: string }>>([])
   const [affiliateTierStats, setAffiliateTierStats] = useState<AffiliateTierStats | null>(null)
-  const [affiliateTierStatsError, setAffiliateTierStatsError] = useState<string | null>(null)
-  const [affiliateTierStatsLoading, setAffiliateTierStatsLoading] = useState(false)
+  const [affiliateCommissionRateBps, setAffiliateCommissionRateBps] = useState(2_000)
+  const [affiliateMinimumPayoutCents, setAffiliateMinimumPayoutCents] = useState(2_500)
+  const [affiliateWithdrawals, setAffiliateWithdrawals] = useState<MyAffiliateWithdrawals | null>(null)
+  const [affiliateWithdrawalsLoading, setAffiliateWithdrawalsLoading] = useState(false)
+  const [payoutSetupOpen, setPayoutSetupOpen] = useState(false)
+  const [payoutSetupCountry, setPayoutSetupCountry] = useState(/^[A-Za-z]{2}$/.test(user.country || "") ? user.country!.toUpperCase() : "US")
+  const [payoutSetupEntityType, setPayoutSetupEntityType] = useState<"individual" | "company">("individual")
+  const [payoutSetupSaving, setPayoutSetupSaving] = useState(false)
+  const [payoutRequestOpen, setPayoutRequestOpen] = useState(false)
+  const [payoutAmountInput, setPayoutAmountInput] = useState("")
+  const [payoutRequestSaving, setPayoutRequestSaving] = useState(false)
+  const [payoutActionError, setPayoutActionError] = useState<string | null>(null)
   const [affiliateSupport, setAffiliateSupport] = useState<AffiliateSupportState | null>(null)
   const [affiliateSupportCodeInput, setAffiliateSupportCodeInput] = useState("")
   const [affiliateSupportSaving, setAffiliateSupportSaving] = useState(false)
@@ -675,12 +670,9 @@ export default function InfluencerProfile() {
     if (tab !== "affiliate" || affiliateAccessEnabled !== true) return
     let active = true
     const refresh = () => {
-      setAffiliateTierStatsLoading(true)
-      setAffiliateTierStatsError(null)
       getAffiliateTierStats()
         .then((stats) => { if (active) setAffiliateTierStats(stats) })
-        .catch((error: any) => { if (active) setAffiliateTierStatsError(error?.message || "Could not load creator tier progress.") })
-        .finally(() => { if (active) setAffiliateTierStatsLoading(false) })
+        .catch(() => { if (active) setAffiliateTierStats(null) })
     }
     refresh()
     const timer = window.setInterval(refresh, 60_000)
@@ -716,6 +708,8 @@ export default function InfluencerProfile() {
         setAffiliatePaymentsTotal(response.total)
         setAffiliatePaymentsTotalPages(response.totalPages)
         setAffiliateCommissionTotals(response.commissionTotalsByCurrency || [])
+        setAffiliateCommissionRateBps(response.commissionRateBps ?? 2_000)
+        setAffiliateMinimumPayoutCents(response.minimumPayoutCents ?? 2_500)
       })
       .catch((error: any) => {
         if (active) setAffiliatePaymentsError(error?.message || "Could not load confirmed payment history.")
@@ -723,6 +717,23 @@ export default function InfluencerProfile() {
       .finally(() => { if (active) setAffiliatePaymentsLoading(false) })
     return () => { active = false }
   }, [tab, affiliateAccessEnabled, affiliatePaymentsPage])
+
+  useEffect(() => {
+    if (tab !== "affiliate" || affiliateAccessEnabled !== true) return
+    let active = true
+    setAffiliateWithdrawalsLoading(true)
+    getMyAffiliateWithdrawals()
+      .then((summary) => {
+        if (!active) return
+        setAffiliateWithdrawals(summary)
+        setAffiliateMinimumPayoutCents(summary.settings.minimumWithdrawalCents)
+      })
+      .catch((error: any) => {
+        if (active) setPayoutActionError(error?.message || "Could not load payout settings.")
+      })
+      .finally(() => { if (active) setAffiliateWithdrawalsLoading(false) })
+    return () => { active = false }
+  }, [tab, affiliateAccessEnabled, searchParams])
 
   const showLocalAffiliatePreview = isLocalAffiliateDemo
     && affiliatePaymentsTotal === 0
@@ -747,6 +758,52 @@ export default function InfluencerProfile() {
     Cancelled: visibleAffiliateReferrals.filter((referral) => referral.status === "Cancelled").length,
   }
 
+  async function reloadAffiliateWithdrawals() {
+    const summary = await getMyAffiliateWithdrawals()
+    setAffiliateWithdrawals(summary)
+    setAffiliateMinimumPayoutCents(summary.settings.minimumWithdrawalCents)
+    return summary
+  }
+
+  async function startAffiliatePayoutSetup(event: React.FormEvent) {
+    event.preventDefault()
+    if (payoutSetupSaving) return
+    setPayoutSetupSaving(true)
+    setPayoutActionError(null)
+    try {
+      const { url } = await createAffiliatePayoutOnboardingLink(payoutSetupCountry, payoutSetupEntityType)
+      window.location.assign(url)
+    } catch (error: any) {
+      setPayoutActionError(error?.message || "Could not open secure Stripe payout setup.")
+      setPayoutSetupSaving(false)
+    }
+  }
+
+  async function submitAffiliateWithdrawal(event: React.FormEvent) {
+    event.preventDefault()
+    if (!affiliateWithdrawals || payoutRequestSaving) return
+    const amountCents = Math.round(Number(payoutAmountInput) * 100)
+    const settings = affiliateWithdrawals.settings
+    const feeCents = Math.round((amountCents * settings.affiliateFeeRateBps) / 10_000) + settings.affiliateFeeFixedCents
+    if (!Number.isSafeInteger(amountCents) || amountCents < settings.minimumWithdrawalCents || amountCents > affiliateWithdrawals.availableCents || amountCents - feeCents <= 0) {
+      setPayoutActionError(amountCents > affiliateWithdrawals.availableCents ? "The requested amount is higher than your available balance." : `Enter at least ${formatAffiliateCurrency(settings.minimumWithdrawalCents, "usd")} and a valid amount.`)
+      return
+    }
+    setPayoutRequestSaving(true)
+    setPayoutActionError(null)
+    try {
+      const idempotencyKey = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `withdrawal-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      await requestAffiliateWithdrawal(amountCents, idempotencyKey)
+      await reloadAffiliateWithdrawals()
+      setPayoutRequestOpen(false)
+      setToast({ type: "success", message: "Withdrawal request submitted for review." })
+    } catch (error: any) {
+      setPayoutActionError(error?.message || "Could not submit your withdrawal request.")
+    } finally {
+      setPayoutRequestSaving(false)
+    }
+  }
+
   async function copyAffiliateLink() {
     try {
       await navigator.clipboard.writeText(affiliateLink)
@@ -755,18 +812,6 @@ export default function InfluencerProfile() {
       window.setTimeout(() => setAffiliateLinkCopied(false), 1800)
     } catch {
       setToast({ type: "error", message: "Could not copy the link. Please copy it manually." })
-    }
-  }
-
-  async function reloadAffiliateTierProgress() {
-    setAffiliateTierStatsLoading(true)
-    setAffiliateTierStatsError(null)
-    try {
-      setAffiliateTierStats(await getAffiliateTierStats())
-    } catch (error: any) {
-      setAffiliateTierStatsError(error?.message || "Could not load creator tier progress.")
-    } finally {
-      setAffiliateTierStatsLoading(false)
     }
   }
 
@@ -804,14 +849,7 @@ export default function InfluencerProfile() {
   const paidOutTotalLabel = commissionTotalLabels.length
     ? visibleAffiliateCommissionTotals.map((item) => formatAffiliateCurrency(0, item.currency)).join(" · ")
     : formatAffiliateCurrency(0, "usd")
-  const nextAffiliateTierIndex = AFFILIATE_TIERS.findIndex((tier) => activeAffiliateCount < tier.affiliates)
-  const allAffiliateTiersReached = nextAffiliateTierIndex < 0
-  const nextAffiliateTier = AFFILIATE_TIERS[allAffiliateTiersReached ? AFFILIATE_TIERS.length - 1 : nextAffiliateTierIndex]
-  const previousAffiliateTierCount = nextAffiliateTierIndex > 0 ? AFFILIATE_TIERS[nextAffiliateTierIndex - 1].affiliates : 0
-  const progressWithinAffiliateTier = allAffiliateTiersReached
-    ? 1
-    : Math.max(0, (activeAffiliateCount - previousAffiliateTierCount) / (nextAffiliateTier.affiliates - previousAffiliateTierCount))
-  const nextAffiliateTierProgress = Math.min(100, Math.round(((allAffiliateTiersReached ? AFFILIATE_TIERS.length : nextAffiliateTierIndex + progressWithinAffiliateTier) / AFFILIATE_TIERS.length) * 100))
+  const commissionPercent = affiliateCommissionRateBps / 100
 
   return (
     <main className="flex w-full min-w-0 max-w-full flex-col px-4 pb-10 lg:px-10">
@@ -1175,7 +1213,7 @@ export default function InfluencerProfile() {
                     {affiliateLinkCopied ? "Copied" : "Copy link"}
                   </button>
                 </div>
-                <p className="mt-2 text-[9px] leading-relaxed text-white/75">Earn 10% of each recurring subscription payment confirmed by Stripe, regardless of the plan. Referral clicks are tracked for up to 30 days.</p>
+                <p className="mt-2 text-[9px] leading-relaxed text-white/75">Earn {commissionPercent}% of each subscription payment confirmed by Stripe, regardless of the plan. Referral clicks are tracked for up to 30 days.</p>
                 {affiliateLinkError && <button type="button" onClick={() => { setAffiliateLink(""); setAffiliateLinkError(null) }} className="mt-2 text-[10px] font-bold text-white underline underline-offset-2">Retry loading link</button>}
               </div>
             </div>
@@ -1215,62 +1253,26 @@ export default function InfluencerProfile() {
             <SectionCard
               icon={<Crown size={14} />}
               title="Creator tiers"
-              subtitle="30-day active referral cycle"
+              subtitle="Creator rewards"
               className="order-2 h-full min-w-0 flex flex-col lg:order-2"
               bodyClassName="flex flex-1 flex-col"
-              actions={
-                <button type="button" onClick={reloadAffiliateTierProgress} disabled={affiliateTierStatsLoading} title="Refresh tier progress" aria-label="Refresh tier progress" className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#e6e8ec] text-[#64748b] transition hover:bg-[#f8f9fb] disabled:opacity-50">
-                  <RefreshCw size={13} className={affiliateTierStatsLoading ? "animate-spin" : ""} />
-                </button>
-              }
             >
-              <div className="rounded-xl bg-[#f8f6ff] px-3 py-2.5">
-                <div className="flex items-end justify-between gap-2">
-                  <div>
-                    <div className="text-[9px] font-bold uppercase tracking-wider text-[#8175a8]">Active referrals</div>
-                    <div className="mt-0.5 text-2xl font-extrabold tabular-nums text-[#2f2b54]">{visibleAffiliateTierStats?.activePaidAffiliates ?? (affiliateTierStatsLoading ? "…" : "—")}</div>
-                  </div>
-                  <span className="text-right text-[9px] text-[#8175a8]">{visibleAffiliateTierStats ? `${visibleAffiliateTierStats.expiringInSevenDays} expiring soon` : "Rolling 30 days"}</span>
-                </div>
-                <div className="mt-2 flex items-center justify-between gap-2 text-[9px] font-semibold text-[#64748b]">
-                  <span>{allAffiliateTiersReached ? "All preview tiers reached" : `Next: ${nextAffiliateTier.name}`}</span>
-                  <span>{allAffiliateTiersReached ? "Complete" : `${Math.max(0, nextAffiliateTier.affiliates - activeAffiliateCount)} to go`}</span>
-                </div>
-                <div className="mt-1 truncate text-[9px] text-[#8175a8]">{allAffiliateTiersReached ? "Top prize" : "Next prize"}: {nextAffiliateTier.prize}</div>
+              <div className="relative flex min-h-[220px] flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border border-[#e8e1fb] bg-gradient-to-br from-[#f8f6ff] via-white to-[#fff9ec] px-5 py-8 text-center">
+                <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-12 h-36 w-36 rounded-full bg-[#bf2d99]/10 blur-2xl" />
+                <div aria-hidden="true" className="pointer-events-none absolute -bottom-12 -left-8 h-32 w-32 rounded-full bg-[#f3bf3f]/15 blur-2xl" />
+                <span className="relative inline-flex items-center gap-1.5 rounded-full border border-[#e7defa] bg-white/90 px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-wider text-[#7258a5] shadow-sm">
+                  <Sparkles size={11} /> Coming soon
+                </span>
+                <h3 className="relative mt-4 text-base font-bold text-[#2f2b54]">Creator rewards are on the way</h3>
+                <p className="relative mt-2 max-w-xs text-[11px] leading-relaxed text-[#64748b]">Milestones and prizes will appear here when the Creator Tiers program launches.</p>
               </div>
-              {affiliateTierStatsError && <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[10px] text-red-700">{affiliateTierStatsError}</p>}
-              <div className="relative mt-3 min-h-[340px] flex-1">
-                <div aria-hidden="true" className="absolute bottom-4 left-[10px] top-4 w-1 rounded-full bg-[#edf0f3]" />
-                <div aria-hidden="true" className="absolute bottom-4 left-[9px] w-[6px] rounded-full bg-gradient-to-t from-[#f3bf3f] via-[#bf2d99] to-[#6f4b9d] transition-[height] duration-500" style={{ height: `${nextAffiliateTierProgress}%` }} />
-                <div className="relative z-10 flex h-full flex-col justify-between gap-1.5">
-                {AFFILIATE_TIERS.slice().reverse().map((tier, index) => {
-                  const unlocked = activeAffiliateCount >= tier.affiliates
-                  const tone = AFFILIATE_TIER_TONES[tier.tone]
-                  return (
-                    <div key={tier.name} className="flex min-h-10 flex-1 items-center gap-2">
-                      <span className={`z-10 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border-2 border-white text-[8px] font-extrabold shadow-sm ${unlocked ? "bg-emerald-500 text-white" : tone.badge}`}>
-                        {unlocked ? <Check size={11} strokeWidth={3} /> : String(AFFILIATE_TIERS.length - index).padStart(2, "0")}
-                      </span>
-                      <div className={`min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 ${unlocked ? "border-[#ddd5ff] bg-[#fbfaff]" : "border-[#edf0f3] bg-white"}`}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[10px] font-bold text-[#2f2b54]">{tier.name}</span>
-                          <span className="shrink-0 text-[9px] font-semibold tabular-nums text-[#8175a8]">{tier.affiliates}</span>
-                        </div>
-                        <div className="truncate text-[9px] text-[#64748b]">{tier.prize}</div>
-                      </div>
-                    </div>
-                  )
-                })}
-                </div>
-              </div>
-              <p className="mt-2 text-[9px] leading-relaxed text-[#98a2b3]">The ladder fills upward as you reach each tier. Names and prizes are examples only; final rewards and claiming are not configured.</p>
             </SectionCard>
 
             <div className="order-1 flex min-w-0 flex-col gap-3 sm:gap-4 lg:order-1">
               <div className="grid min-w-0 grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4 xl:gap-4">
-                <AffiliateMetric icon={<DollarSign size={15} />} label="Total earned" value={earnedTotalLabel} note="10% of confirmed subscription payments" tone="purple" />
-                <AffiliateMetric icon={<Clock3 size={15} />} label="Pending" value={earnedTotalLabel} note="Earned; awaiting payout setup" tone="amber" />
-                <AffiliateMetric icon={<Wallet size={15} />} label="Paid out" value={paidOutTotalLabel} note="Payouts are not configured yet" tone="green" />
+                <AffiliateMetric icon={<DollarSign size={15} />} label="Total earned" value={earnedTotalLabel} note="Commission from confirmed invoices" tone="purple" />
+                <AffiliateMetric icon={<Clock3 size={15} />} label="Available" value={affiliateWithdrawals ? formatAffiliateCurrency(affiliateWithdrawals.availableCents, "usd") : earnedTotalLabel} note={`${formatAffiliateCurrency(affiliateWithdrawals?.reservedCents || 0, "usd")} reserved · ${formatAffiliateCurrency(affiliateMinimumPayoutCents, "usd")} minimum`} tone="amber" />
+                <AffiliateMetric icon={<Wallet size={15} />} label="Paid out" value={affiliateWithdrawals ? formatAffiliateCurrency(affiliateWithdrawals.paidOutCents, "usd") : paidOutTotalLabel} note={`${affiliateWithdrawals?.paidCount || 0} confirmed withdrawals`} tone="green" />
                 <AffiliateMetric
                   icon={<UsersRound size={15} />}
                   label="Active this cycle"
@@ -1423,12 +1425,61 @@ export default function InfluencerProfile() {
                 <AffiliateStep number="03" title="Track earnings" description="See commissions and payout status here." />
               </div>
             </SectionCard>
-            <SectionCard icon={<Wallet size={14} />} title="Payout details" subtitle="Your payment method and payout settings will appear here.">
-              <div className="flex min-h-[116px] flex-col items-center justify-center rounded-xl border border-dashed border-[#d9dce4] bg-[#fafbfc] px-5 py-6 text-center">
-                <Wallet size={18} className="text-[#9a8bc7]" />
-                <p className="mt-2 text-xs font-semibold text-[#475467]">Payout setup coming soon</p>
-                <p className="mt-1 max-w-sm text-[10px] leading-relaxed text-[#98a2b3]">Once the affiliate program is connected, you’ll be able to add payment details and request payouts here.</p>
-              </div>
+            <SectionCard icon={<Wallet size={14} />} title="Payout details" subtitle={`Minimum withdrawal: ${formatAffiliateCurrency(affiliateMinimumPayoutCents, "usd")}.`}>
+              {affiliateWithdrawalsLoading && !affiliateWithdrawals ? (
+                <div className="flex min-h-[150px] items-center justify-center rounded-xl bg-[#fafbfc] text-xs text-[#98a2b3]">Loading payout details…</div>
+              ) : affiliateWithdrawals?.locked ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+                  <div className="flex items-start gap-3">
+                    <LockKeyhole size={17} className="mt-0.5 shrink-0 text-amber-700" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#2f2b54]">Withdrawals are locked</p>
+                      <p className="mt-1 text-[10px] leading-relaxed text-[#64748b]">Withdrawals are currently locked. Your affiliate earnings will continue to accumulate. Please contact our team to activate withdrawals on your account.</p>
+                      <a href={`mailto:${affiliateWithdrawals.supportEmail}`} className="mt-3 inline-flex h-8 items-center rounded-full bg-[#2f2b54] px-3 text-[10px] font-bold text-white">Contact Support</a>
+                    </div>
+                  </div>
+                </div>
+              ) : !affiliateWithdrawals?.configured ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-[10px] leading-relaxed text-[#64748b]">
+                  <div className="flex items-center gap-2 font-bold text-[#2f2b54]"><AlertCircle size={14} /> Payout setup is not available yet</div>
+                  <p className="mt-1">Your earnings remain in your balance. Please contact our team while payout setup is being configured.</p>
+                  {payoutActionError && <p role="alert" className="mt-2 text-red-700">{payoutActionError}</p>}
+                  <a href={`mailto:${affiliateWithdrawals?.supportEmail || "support@wecollably.com"}`} className="mt-3 inline-flex h-8 items-center rounded-full border border-amber-300 bg-white px-3 font-bold text-[#8a6116]">Contact Support</a>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#ece9f7] bg-gradient-to-r from-[#faf8ff] to-white p-3">
+                    <div>
+                      <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Available balance</div>
+                      <div className="mt-1 text-xl font-extrabold tabular-nums text-[#2f2b54]">{formatAffiliateCurrency(affiliateWithdrawals.availableCents, "usd")}</div>
+                      <div className="mt-0.5 text-[9px] text-[#98a2b3]">{formatAffiliateCurrency(affiliateWithdrawals.reservedCents, "usd")} currently reserved</div>
+                    </div>
+                    <div className="flex flex-col items-stretch gap-2 sm:items-end">
+                      {affiliateWithdrawals.onboarding.status === "complete" ? (
+                        <button type="button" disabled={!!affiliateWithdrawals.requests.some(request => ["pending_approval", "approved_pending_payment", "processing"].includes(request.status)) || affiliateWithdrawals.availableCents < affiliateWithdrawals.settings.minimumWithdrawalCents} onClick={() => { setPayoutAmountInput((affiliateWithdrawals.availableCents / 100).toFixed(2)); setPayoutActionError(null); setPayoutRequestOpen(true) }} className="inline-flex h-9 items-center justify-center rounded-full bg-gradient-to-r from-[#2f2b54] to-[#6f4b9d] px-4 text-[10px] font-bold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-45">
+                          {affiliateWithdrawals.requests.some(request => ["pending_approval", "approved_pending_payment", "processing"].includes(request.status)) ? "Request pending" : "Request Withdrawal"}
+                        </button>
+                      ) : (
+                        <button type="button" onClick={() => { setPayoutSetupCountry(affiliateWithdrawals.onboarding.country || (/^[A-Za-z]{2}$/.test(user.country || "") ? user.country!.toUpperCase() : "US")); setPayoutSetupEntityType(affiliateWithdrawals.onboarding.entityType || "individual"); setPayoutActionError(null); setPayoutSetupOpen(true) }} className="inline-flex h-9 items-center justify-center rounded-full bg-gradient-to-r from-[#2f2b54] to-[#6f4b9d] px-4 text-[10px] font-bold text-white shadow-sm">
+                          {affiliateWithdrawals.onboarding.status === "not_started" ? "Set Up Payouts" : "Continue Payout Setup"}
+                        </button>
+                      )}
+                      <span className="text-[9px] text-[#98a2b3]">Secure bank details are collected by Stripe</span>
+                    </div>
+                  </div>
+                  {affiliateWithdrawals.onboarding.status !== "complete" && <p className="text-[10px] leading-relaxed text-[#64748b]">Stripe will collect and store your payout details securely. WeCollably does not receive or store your bank account information.</p>}
+                  {payoutActionError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-[10px] text-red-700">{payoutActionError}</p>}
+                  <div className="rounded-xl border border-[#edf0f3]">
+                    <div className="border-b border-[#edf0f3] px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Withdrawal history</div>
+                    {affiliateWithdrawals.requests.length ? affiliateWithdrawals.requests.slice(0, 5).map(request => (
+                      <div key={request.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f3f4f7] px-3 py-2 last:border-0">
+                        <div className="min-w-0"><div className="text-[10px] font-bold text-[#2f2b54]">{request.referenceCode} · {formatAffiliateCurrency(request.amountCents, request.currency)}</div><div className="mt-0.5 text-[9px] text-[#98a2b3]">Net {formatAffiliateCurrency(request.netCents, request.currency)} · {fmtDate(request.requestedAt)}</div>{request.failureReason && request.status === "processing" && <div className="mt-1 text-[9px] text-amber-700">Stripe payout needs review. Your balance remains reserved while the payout is unresolved.</div>}</div>
+                        <span className="rounded-full bg-[#f4f1ff] px-2 py-1 text-[9px] font-bold text-[#6f4b9d]">{withdrawalStatusLabel(request.status)}</span>
+                      </div>
+                    )) : <p className="px-3 py-3 text-[10px] text-[#98a2b3]">No withdrawal requests yet.</p>}
+                  </div>
+                </div>
+              )}
             </SectionCard>
           </div>
 
@@ -1503,8 +1554,9 @@ export default function InfluencerProfile() {
                   <p className="mt-1">When Stripe confirms a subscription payment, that payment is permanently recorded for the creator selected at the payment time. Changing your code later only affects future payments; it never moves a confirmed payment to another creator. Failed invoices and free trials do not count, and each paid renewal is recorded separately.</p>
                 </div>
                 <div className="rounded-xl border border-[#fff0c2] bg-[#fffaf0] p-3">
-                  <div className="font-bold text-[#7a5b13]">Your commission is 10%</div>
-                  <p className="mt-1 text-[#7a6840]">You receive 10% of each recurring subscription payment confirmed by Stripe, for any plan. Unpaid invoices and free trials do not generate commission. Cancelling a subscription stops future recurring payments.</p>
+                  <div className="font-bold text-[#7a5b13]">Your current commission rate is {commissionPercent}%</div>
+                  <p className="mt-1 text-[#7a6840]">The default rate is 20% of each subscription payment confirmed by Stripe, for any plan. WeCollably may set a custom rate for a creator. The rate saved when a payment is recorded stays with that invoice; unpaid invoices and free trials do not generate commission.</p>
+                  <p className="mt-1 text-[#7a6840]">Minimum payout: {formatAffiliateCurrency(affiliateMinimumPayoutCents, "usd")}. Cancelling a subscription stops future recurring commissions.</p>
                 </div>
               </div>
             </ModalShell>
@@ -1716,6 +1768,72 @@ export default function InfluencerProfile() {
         </div>
       )}
 
+      {payoutSetupOpen && (
+        <ModalShell
+          icon={<Wallet size={17} className="text-[#6f4b9d]" />}
+          title="Set up payouts with Stripe"
+          subtitle="Stripe will securely collect and store your payout details. WeCollably never receives your bank account information."
+          size="md"
+          onClose={() => { if (!payoutSetupSaving) setPayoutSetupOpen(false) }}
+        >
+          <form onSubmit={startAffiliatePayoutSetup} className="space-y-4 overflow-y-auto p-5">
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Country</span>
+              <input value={payoutSetupCountry} onChange={event => setPayoutSetupCountry(event.target.value.toUpperCase().slice(0, 2))} required minLength={2} maxLength={2} pattern="[A-Za-z]{2}" placeholder="US" className="mt-1 h-10 w-full rounded-xl border border-[#e6e8ec] px-3 text-sm font-semibold uppercase text-[#2f2b54] outline-none focus:border-[#8175c6]" />
+              <span className="mt-1 block text-[9px] text-[#98a2b3]">Enter your two-letter country code, such as US, CA or GB.</span>
+            </label>
+            <label className="block">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Account type</span>
+              <select value={payoutSetupEntityType} onChange={event => setPayoutSetupEntityType(event.target.value as "individual" | "company")} className="mt-1 h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-sm text-[#2f2b54] outline-none focus:border-[#8175c6]">
+                <option value="individual">Individual</option>
+                <option value="company">Company</option>
+              </select>
+            </label>
+            {payoutActionError && <p role="alert" className="rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-[10px] text-red-700">{payoutActionError}</p>}
+            <div className="flex justify-end gap-2 border-t border-[#edf0f3] pt-4">
+              <button type="button" disabled={payoutSetupSaving} onClick={() => setPayoutSetupOpen(false)} className="h-9 rounded-full border border-[#e6e8ec] px-4 text-[10px] font-bold text-[#64748b] disabled:opacity-50">Cancel</button>
+              <button type="submit" disabled={payoutSetupSaving} className="h-9 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#6f4b9d] px-4 text-[10px] font-bold text-white disabled:opacity-50">{payoutSetupSaving ? "Opening Stripe…" : "Continue to Stripe"}</button>
+            </div>
+          </form>
+        </ModalShell>
+      )}
+
+      {payoutRequestOpen && affiliateWithdrawals && (() => {
+        const amountCents = Math.round(Number(payoutAmountInput) * 100) || 0
+        const feeCents = Math.round((amountCents * affiliateWithdrawals.settings.affiliateFeeRateBps) / 10_000) + affiliateWithdrawals.settings.affiliateFeeFixedCents
+        return (
+          <ModalShell
+            icon={<Wallet size={17} className="text-[#6f4b9d]" />}
+            title="Request a withdrawal"
+            subtitle="Your request will be reviewed by our team. No payment is sent until an administrator approves it and completes the payout."
+            size="md"
+            onClose={() => { if (!payoutRequestSaving) { setPayoutRequestOpen(false); setPayoutActionError(null) } }}
+          >
+            <form onSubmit={submitAffiliateWithdrawal} className="space-y-4 overflow-y-auto p-5">
+              <label className="block">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Amount to withdraw</span>
+                <div className="relative mt-1">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#98a2b3]">$</span>
+                  <input type="number" inputMode="decimal" min={(affiliateWithdrawals.settings.minimumWithdrawalCents / 100).toFixed(2)} max={(affiliateWithdrawals.availableCents / 100).toFixed(2)} step="0.01" value={payoutAmountInput} onChange={event => setPayoutAmountInput(event.target.value)} required className="h-11 w-full rounded-xl border border-[#e6e8ec] pl-8 pr-3 text-lg font-bold tabular-nums text-[#2f2b54] outline-none focus:border-[#8175c6]" />
+                </div>
+                <span className="mt-1 block text-[9px] text-[#98a2b3]">Available: {formatAffiliateCurrency(affiliateWithdrawals.availableCents, "usd")} · minimum: {formatAffiliateCurrency(affiliateWithdrawals.settings.minimumWithdrawalCents, "usd")}</span>
+              </label>
+              <div className="rounded-xl border border-[#edf0f3] bg-[#fafbfc] p-3 text-[11px]">
+                <div className="flex justify-between gap-3 py-1 text-[#64748b]"><span>Requested</span><strong className="text-[#2f2b54]">{formatAffiliateCurrency(amountCents, "usd")}</strong></div>
+                <div className="flex justify-between gap-3 py-1 text-[#64748b]"><span>Withdrawal fee</span><strong className="text-[#2f2b54]">−{formatAffiliateCurrency(feeCents, "usd")}</strong></div>
+                <div className="mt-1 flex justify-between gap-3 border-t border-[#e6e8ec] pt-2 font-bold text-[#2f2b54]"><span>Estimated payout</span><span>{formatAffiliateCurrency(Math.max(0, amountCents - feeCents), "usd")}</span></div>
+                <p className="mt-2 text-[9px] leading-relaxed text-[#98a2b3]">Fee: {(affiliateWithdrawals.settings.affiliateFeeRateBps / 100).toFixed(2)}% + {formatAffiliateCurrency(affiliateWithdrawals.settings.affiliateFeeFixedCents, "usd")}. The fee is fixed when you submit the request.</p>
+              </div>
+              {payoutActionError && <p role="alert" className="rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-[10px] text-red-700">{payoutActionError}</p>}
+              <div className="flex justify-end gap-2 border-t border-[#edf0f3] pt-4">
+                <button type="button" disabled={payoutRequestSaving} onClick={() => { setPayoutRequestOpen(false); setPayoutActionError(null) }} className="h-9 rounded-full border border-[#e6e8ec] px-4 text-[10px] font-bold text-[#64748b] disabled:opacity-50">Cancel</button>
+                <button type="submit" disabled={payoutRequestSaving || amountCents < affiliateWithdrawals.settings.minimumWithdrawalCents || amountCents > affiliateWithdrawals.availableCents} className="h-9 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#6f4b9d] px-4 text-[10px] font-bold text-white disabled:opacity-50">{payoutRequestSaving ? "Submitting…" : "Submit for approval"}</button>
+              </div>
+            </form>
+          </ModalShell>
+        )
+      })()}
+
       <UpgradePlan
         open={showUpgrade}
         onClose={() => setShowUpgrade(false)}
@@ -1769,6 +1887,20 @@ function formatAffiliateCurrency(amountCents: number, currency: string): string 
   const normalizedCurrency = /^[a-z]{3}$/i.test(currency) ? currency.toUpperCase() : "USD"
   const fractionDigits = new Intl.NumberFormat(undefined, { style: "currency", currency: normalizedCurrency }).resolvedOptions().maximumFractionDigits ?? 2
   return new Intl.NumberFormat(undefined, { style: "currency", currency: normalizedCurrency }).format(amountCents / (10 ** fractionDigits))
+}
+
+function withdrawalStatusLabel(status: AffiliateWithdrawalEntry["status"]): string {
+  const labels: Record<AffiliateWithdrawalEntry["status"], string> = {
+    pending_approval: "Pending Approval",
+    approved_pending_payment: "Approved · Awaiting Payment",
+    processing: "Processing",
+    paid: "Paid",
+    rejected: "Rejected",
+    failed: "Failed · Balance Released",
+    canceled: "Canceled · Balance Released",
+    returned: "Returned · Balance Restored",
+  }
+  return labels[status] || status
 }
 
 // fmtFollowers + Stat removidos junto com SocialCard.

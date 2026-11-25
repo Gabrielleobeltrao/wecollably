@@ -4,11 +4,13 @@ import {
   Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck,
   Mail, AlertCircle, Repeat, Tag as TagIcon, Inbox as InboxIcon, UserPlus, Calendar,
   DollarSign, TrendingDown, Clock, Sparkles, MailCheck, AlertTriangle, Eye, Wallet,
-  LogIn, Activity, Timer, Gift, RefreshCw, Smartphone, Bell,
+  LogIn, Activity, Timer, Gift, RefreshCw, Smartphone, Bell, Copy,
 } from "lucide-react"
 import {
   fetchAdminOverview, getAdminPushOverview, getAdminSystemPopups, getMarketingStats, isAdmin, toPublicUrl,
+  getAdminAffiliateWithdrawals, updateAffiliateWithdrawalSettings, adminDecideAffiliateWithdrawal, adminRetryAffiliateWithdrawalNotification,
   type AdminNotificationWindow, type AdminOverview, type AdminPushOverview, type AdminSystemPopupsOverview, type MarketingStatsResponse,
+  type AffiliateWithdrawalSettings, type AdminAffiliateWithdrawal,
 } from "../lib/api"
 
 function fmtDate(iso?: string): string {
@@ -62,6 +64,7 @@ export default function AdmDashboard() {
   const [usageWindow, setUsageWindow] = useState<AdminNotificationWindow>("24h")
   const [notificationMetricsLoading, setNotificationMetricsLoading] = useState(true)
   const [notificationMetricsError, setNotificationMetricsError] = useState(false)
+  const [affiliateRefreshToken, setAffiliateRefreshToken] = useState(0)
 
   const rangeDays = range === "custom" ? null : RANGE_DAYS[range]
 
@@ -105,7 +108,7 @@ export default function AdmDashboard() {
     })()
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range, rangeDays, customFrom, customTo])
+  }, [range, rangeDays, customFrom, customTo, affiliateRefreshToken])
 
   // This card always shows the current calendar month's marketing traffic,
   // independent of the selected Admin Overview range and the provider quota.
@@ -296,7 +299,7 @@ export default function AdmDashboard() {
       </section>
 
       {/* ===== Revenue ===== */}
-      <RevenueSection data={data} />
+      <RevenueSection data={data} onRefresh={() => setAffiliateRefreshToken(value => value + 1)} />
 
       {/* ===== Rolling usage snapshot — depois do bloco financeiro/afiliados ===== */}
       <UsageSnapshotSection
@@ -985,8 +988,76 @@ function UsageMiniStat({
   )
 }
 
-function RevenueSection({ data }: { data: AdminOverview }) {
+function RevenueSection({ data, onRefresh }: { data: AdminOverview; onRefresh: () => void }) {
   const r = data.revenue
+  const payoutSummary = data.affiliateFinance?.withdrawals || null
+  const [payoutSettings, setPayoutSettings] = useState<AffiliateWithdrawalSettings>(payoutSummary?.settings || {
+    withdrawalsEnabled: false,
+    minimumWithdrawalCents: 2_500,
+    affiliateFeeRateBps: 25,
+    affiliateFeeFixedCents: 25,
+    estimatedMonthlyActiveAccountCostCents: 200,
+    estimatedPayoutFeeRateBps: 25,
+    estimatedPayoutFeeFixedCents: 25,
+  })
+  const [payoutConfigured, setPayoutConfigured] = useState(payoutSummary?.configured === true)
+  const [withdrawalRows, setWithdrawalRows] = useState<AdminAffiliateWithdrawal[]>([])
+  const [withdrawalFilter, setWithdrawalFilter] = useState("pending_approval")
+  const [withdrawalReload, setWithdrawalReload] = useState(0)
+  const [withdrawalLoading, setWithdrawalLoading] = useState(true)
+  const [withdrawalSaving, setWithdrawalSaving] = useState(false)
+  const [withdrawalBusyId, setWithdrawalBusyId] = useState<string | null>(null)
+  const [withdrawalMessage, setWithdrawalMessage] = useState<{ text: string; error?: boolean } | null>(null)
+
+  useEffect(() => {
+    if (payoutSummary?.settings) setPayoutSettings(payoutSummary.settings)
+    if (payoutSummary) setPayoutConfigured(payoutSummary.configured)
+  }, [payoutSummary])
+
+  useEffect(() => {
+    let active = true
+    setWithdrawalLoading(true)
+    getAdminAffiliateWithdrawals(withdrawalFilter, 1, 50)
+      .then(response => {
+        if (!active) return
+        setWithdrawalRows(response.data)
+        setPayoutSettings(response.settings)
+        setPayoutConfigured(response.configured)
+      })
+      .catch((error: any) => { if (active) setWithdrawalMessage({ text: error?.message || "Could not load withdrawal requests.", error: true }) })
+      .finally(() => { if (active) setWithdrawalLoading(false) })
+    return () => { active = false }
+  }, [withdrawalFilter, withdrawalReload])
+
+  async function savePayoutSettings(patch: Partial<AffiliateWithdrawalSettings>) {
+    setWithdrawalSaving(true)
+    setWithdrawalMessage(null)
+    try {
+      const updated = await updateAffiliateWithdrawalSettings(patch)
+      setPayoutSettings(updated)
+      setWithdrawalMessage({ text: "Withdrawal settings saved." })
+      onRefresh()
+    } catch (error: any) {
+      setWithdrawalMessage({ text: error?.message || "Could not save withdrawal settings.", error: true })
+    } finally { setWithdrawalSaving(false) }
+  }
+
+  async function decideWithdrawal(row: AdminAffiliateWithdrawal, action: "approve" | "reject") {
+    const note = action === "reject" ? window.prompt("Optional rejection reason") || undefined : undefined
+    if (action === "reject" && note === undefined && !window.confirm("Reject this withdrawal request without a note?")) return
+    if (action === "approve" && !window.confirm(`Approve ${row.referenceCode} for manual payment of ${fmtMoney(row.netCents / 100, row.currency)} in Stripe Dashboard? No money will move from this action.`)) return
+    setWithdrawalBusyId(row.id)
+    setWithdrawalMessage(null)
+    try {
+      const result = await adminDecideAffiliateWithdrawal(row.id, action, note)
+      setWithdrawalMessage({ text: result.message || (action === "approve" ? `Approved. Pay ${fmtMoney(row.netCents / 100, row.currency)} manually in Stripe Dashboard; include ${row.referenceCode} in the description.` : "Withdrawal rejected; reserved balance released.") })
+      setWithdrawalReload(value => value + 1)
+      onRefresh()
+    } catch (error: any) {
+      setWithdrawalMessage({ text: error?.message || "Could not update withdrawal request.", error: true })
+    } finally { setWithdrawalBusyId(null) }
+  }
+
   const lifetimeCurrencies = r.lifetimeCollectedByCurrency || []
   const affiliateCurrencies = data.affiliateFinance?.byCurrency || []
   const affiliateRows = affiliateCurrencies.length
@@ -1118,7 +1189,7 @@ function RevenueSection({ data }: { data: AdminOverview }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#6f4b9d]"><Users size={13} /> Affiliate commissions</h3>
-            <p className="mt-1 text-[10px] text-[#64748b]">Confirmed creator balances, calculated at {data.affiliateFinance?.commissionRateBps ? `${data.affiliateFinance.commissionRateBps / 100}%` : "10%"} of paid subscription invoices.</p>
+            <p className="mt-1 text-[10px] text-[#64748b]">Confirmed creator balances at each creator’s saved rate (20% default) on paid subscription invoices.</p>
           </div>
           <span className="rounded-full border border-violet-100 bg-white/80 px-2.5 py-1 text-[9px] font-bold text-[#7c65a8]">{affiliateCreatorCount} creators · {paidAffiliateInvoices} paid invoices</span>
         </div>
@@ -1126,10 +1197,85 @@ function RevenueSection({ data }: { data: AdminOverview }) {
           {affiliateRows.map((item) => (
             <div key={item.currency} className="grid grid-cols-1 gap-2 rounded-xl border border-violet-100/80 bg-white/80 p-3 sm:grid-cols-3 sm:gap-3">
               <AffiliateFinanceTile label="Attributed subscription volume" value={fmtMoney(item.referredRevenueCents / 100, item.currency)} tone="slate" />
-              <AffiliateFinanceTile label="Creator commissions · 10%" value={fmtMoney(item.earnedCommissionCents / 100, item.currency)} tone="purple" />
+              <AffiliateFinanceTile label="Creator commissions" value={fmtMoney(item.earnedCommissionCents / 100, item.currency)} tone="purple" />
               <AffiliateFinanceTile label="Available to withdraw" value={fmtMoney(item.availableToWithdrawCents / 100, item.currency)} tone="amber" />
             </div>
           ))}
+        </div>
+        <div className="mt-4 rounded-2xl border border-violet-100 bg-white/90 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h4 className="text-[10px] font-extrabold uppercase tracking-wider text-[#5e51a8]">Affiliate withdrawals</h4>
+              <p className="mt-1 text-[9px] leading-relaxed text-[#64748b]">Approving only reserves a manual payout. Send the exact net amount in Stripe Global Payouts Dashboard and put the reference code in its internal note. A verified webhook records the result.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${payoutSettings.withdrawalsEnabled ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>{payoutSettings.withdrawalsEnabled ? "Global withdrawals on" : "Global withdrawals off"}</span>
+              <button type="button" role="switch" aria-checked={payoutSettings.withdrawalsEnabled} disabled={withdrawalSaving || (!payoutSettings.withdrawalsEnabled && !payoutConfigured)} onClick={() => void savePayoutSettings({ withdrawalsEnabled: !payoutSettings.withdrawalsEnabled })} title={!payoutConfigured ? "Configure the Global Payouts API key and webhook first" : undefined} className={`relative h-7 w-12 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${payoutSettings.withdrawalsEnabled ? "bg-emerald-500" : "bg-[#cbd0d8]"}`}><span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${payoutSettings.withdrawalsEnabled ? "left-6" : "left-1"}`} /></button>
+            </div>
+          </div>
+          <div className={`mt-3 rounded-xl px-3 py-2 text-[9px] ${payoutConfigured ? "border border-emerald-100 bg-emerald-50/60 text-emerald-800" : "border border-amber-200 bg-amber-50 text-amber-800"}`}>
+            {payoutConfigured ? "Stripe Global Payouts API and webhook are configured in this environment." : "Stripe Global Payouts is not configured. The global switch stays off and users cannot set up or request withdrawals."}
+          </div>
+
+          <form onSubmit={event => { event.preventDefault(); const { minimumWithdrawalCents, affiliateFeeRateBps, affiliateFeeFixedCents, estimatedMonthlyActiveAccountCostCents, estimatedPayoutFeeRateBps, estimatedPayoutFeeFixedCents } = payoutSettings; void savePayoutSettings({ minimumWithdrawalCents, affiliateFeeRateBps, affiliateFeeFixedCents, estimatedMonthlyActiveAccountCostCents, estimatedPayoutFeeRateBps, estimatedPayoutFeeFixedCents }) }} className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <PayoutSettingInput label="Minimum withdrawal ($)" value={payoutSettings.minimumWithdrawalCents / 100} step="0.01" onChange={value => setPayoutSettings(current => ({ ...current, minimumWithdrawalCents: Math.round(value * 100) }))} />
+            <PayoutSettingInput label="Creator fee (%)" value={payoutSettings.affiliateFeeRateBps / 100} step="0.01" onChange={value => setPayoutSettings(current => ({ ...current, affiliateFeeRateBps: Math.round(value * 100) }))} />
+            <PayoutSettingInput label="Creator fixed fee ($)" value={payoutSettings.affiliateFeeFixedCents / 100} step="0.01" onChange={value => setPayoutSettings(current => ({ ...current, affiliateFeeFixedCents: Math.round(value * 100) }))} />
+            <PayoutSettingInput label="Est. active account cost / month ($)" value={payoutSettings.estimatedMonthlyActiveAccountCostCents / 100} step="0.01" onChange={value => setPayoutSettings(current => ({ ...current, estimatedMonthlyActiveAccountCostCents: Math.round(value * 100) }))} />
+            <PayoutSettingInput label="Est. Stripe payout fee (%)" value={payoutSettings.estimatedPayoutFeeRateBps / 100} step="0.01" onChange={value => setPayoutSettings(current => ({ ...current, estimatedPayoutFeeRateBps: Math.round(value * 100) }))} />
+            <PayoutSettingInput label="Est. Stripe fixed payout fee ($)" value={payoutSettings.estimatedPayoutFeeFixedCents / 100} step="0.01" onChange={value => setPayoutSettings(current => ({ ...current, estimatedPayoutFeeFixedCents: Math.round(value * 100) }))} />
+            <div className="flex items-end"><button type="submit" disabled={withdrawalSaving} className="h-9 w-full rounded-xl bg-[#2f2b54] px-3 text-[10px] font-bold text-white disabled:opacity-50">{withdrawalSaving ? "Saving…" : "Save payout settings"}</button></div>
+          </form>
+
+          {payoutSummary && <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+            <AffiliateFinanceTile label="Pending withdrawals" value={`${payoutSummary.pendingCount} · ${fmtMoney(payoutSummary.pendingAmountCents / 100)}`} tone="amber" />
+            <AffiliateFinanceTile label="Withdrawals paid · all time" value={`${payoutSummary.completedCount} · ${fmtMoney(payoutSummary.paidOutNetCents / 100)}`} tone="purple" />
+            <AffiliateFinanceTile label="Active payout accounts · this month" value={`${payoutSummary.monthlyActivePayoutAccounts} · ${fmtMoney(payoutSummary.estimatedMonthlyAccountCostCents / 100)}`} tone="slate" />
+            <AffiliateFinanceTile label="Creator fees recovered · all time" value={fmtMoney(payoutSummary.feesRecoveredCents / 100)} tone="amber" />
+            <AffiliateFinanceTile label="Est. Stripe cost · this month" value={fmtMoney(payoutSummary.estimatedTotalStripeCostCents / 100)} tone="slate" />
+            <AffiliateFinanceTile label="Est. net platform cost · this month" value={fmtMoney(payoutSummary.estimatedNetPlatformCostCents / 100)} tone="purple" />
+          </div>}
+          {payoutSummary && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[9px] text-[#64748b]">
+            <span>{payoutSummary.completedWithdrawalsThisMonth} completed payouts this month</span>
+            <span>{fmtMoney(payoutSummary.feesRecoveredThisMonthCents / 100)} creator fees recovered this month</span>
+            <span>Estimated payout fees: {fmtMoney(payoutSummary.estimatedPayoutFeesCents / 100)}</span>
+            <span>Confirmed Stripe fees: {payoutSummary.confirmedStripeFeesCents == null ? "not reported by webhook yet" : fmtMoney(payoutSummary.confirmedStripeFeesCents / 100)}</span>
+          </div>}
+
+          <div className="mt-4 border-t border-violet-100 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h5 className="text-[10px] font-bold text-[#2f2b54]">Withdrawal requests</h5>
+              <select value={withdrawalFilter} onChange={event => setWithdrawalFilter(event.target.value)} className="h-8 rounded-lg border border-[#e6e8ec] bg-white px-2 text-[9px] font-semibold text-[#475569]">
+                <option value="pending_approval">Pending approval</option><option value="approved_pending_payment">Approved · awaiting Stripe payment</option><option value="processing">Processing</option><option value="paid">Paid</option><option value="failed">Failed</option><option value="returned">Returned</option><option value="rejected">Rejected</option><option value="all">All statuses</option>
+              </select>
+            </div>
+            {withdrawalMessage && <p role="status" className={`mt-2 rounded-lg px-3 py-2 text-[9px] ${withdrawalMessage.error ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>{withdrawalMessage.text}</p>}
+            {withdrawalLoading ? <p className="py-4 text-center text-[10px] text-[#98a2b3]">Loading withdrawal requests…</p> : withdrawalRows.length ? (
+              <div className="mt-2 max-h-[420px] overflow-auto rounded-xl border border-[#edf0f3]">
+                {withdrawalRows.map(row => (
+                  <div key={row.id} className="grid gap-2 border-b border-[#f0f2f6] bg-white px-3 py-3 last:border-0 md:grid-cols-[minmax(0,1.2fr)_minmax(150px,0.9fr)_auto] md:items-center">
+                    <div className="min-w-0">
+                      <div className="truncate text-[10px] font-bold text-[#2f2b54]">{row.userName} <span className="font-normal text-[#98a2b3]">· {row.userEmail}</span></div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[9px] text-[#64748b]"><span>{row.referenceCode}</span><span>{fmtDate(row.requestedAt)}</span><span className="capitalize">{row.status.replaceAll("_", " ")}</span></div>
+                      <div className="mt-1 text-[9px] text-[#64748b]">Requested {fmtMoney(row.amountCents / 100, row.currency)} · fee {fmtMoney(row.feeCents / 100, row.currency)} · net {fmtMoney(row.netCents / 100, row.currency)}</div>
+                      {row.status === "approved_pending_payment" && <div className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-[9px] font-semibold text-amber-800">Manually send {fmtMoney(row.netCents / 100, row.currency)} to recipient {row.payoutAccountId} in Stripe Global Payouts. Add {row.referenceCode} as the internal note.</div>}
+                      {row.failureReason && <div className="mt-1 rounded-md bg-red-50 px-2 py-1 text-[9px] font-semibold text-red-700">Stripe needs follow-up: {row.failureReason}</div>}
+                      {row.notificationStatus === "failed" && <div className="mt-1 text-[9px] text-red-600">Team email failed: {row.notificationError || "unknown error"}</div>}
+                    </div>
+                    <div className="text-[9px] text-[#64748b]">Payout recipient <code className="break-all text-[#475569]">{row.payoutAccountId}</code><br />Email notice: {row.notificationStatus}</div>
+                    <div className="flex flex-wrap gap-2 md:justify-end">
+                      {row.status === "pending_approval" && <>
+                        <button type="button" disabled={withdrawalBusyId === row.id || !row.userEnabled || !payoutSettings.withdrawalsEnabled} onClick={() => void decideWithdrawal(row, "approve")} className="h-8 rounded-full bg-emerald-600 px-3 text-[9px] font-bold text-white disabled:opacity-40">{withdrawalBusyId === row.id ? "Saving…" : "Approve"}</button>
+                        <button type="button" disabled={withdrawalBusyId === row.id} onClick={() => void decideWithdrawal(row, "reject")} className="h-8 rounded-full border border-red-200 px-3 text-[9px] font-bold text-red-600 disabled:opacity-40">Reject</button>
+                      </>}
+                      {row.notificationStatus === "failed" && <button type="button" disabled={withdrawalBusyId === row.id} onClick={async () => { setWithdrawalBusyId(row.id); try { await adminRetryAffiliateWithdrawalNotification(row.id); setWithdrawalMessage({ text: `Team notification resent for ${row.referenceCode}.` }); setWithdrawalReload(value => value + 1) } catch (error: any) { setWithdrawalMessage({ text: error?.message || "Could not resend the notification.", error: true }) } finally { setWithdrawalBusyId(null) } }} className="h-8 rounded-full border border-[#e6e8ec] px-3 text-[9px] font-bold text-[#475569] disabled:opacity-40">Retry email</button>}
+                      <button type="button" onClick={() => void navigator.clipboard?.writeText(row.referenceCode)} title="Copy reference" className="inline-flex h-8 items-center gap-1 rounded-full border border-[#e6e8ec] px-2.5 text-[9px] font-bold text-[#475569]"><Copy size={11} /> Reference</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : <p className="py-4 text-center text-[10px] text-[#98a2b3]">No withdrawal requests in this status.</p>}
+          </div>
         </div>
         {!data.affiliateFinance?.payoutTrackingConfigured && (
           <p className="mt-2 text-[9px] leading-relaxed text-[#8b7b9d]">Payouts are not recorded in the system yet, so the available balance equals all confirmed commissions. This is creator money owed, separate from WeCollably revenue.</p>
@@ -1166,6 +1312,15 @@ function AffiliateFinanceTile({ label, value, tone }: { label: string; value: st
       <div className="truncate text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">{label}</div>
       <div className={`mt-1 text-lg font-extrabold tabular-nums ${tones[tone]}`}>{value}</div>
     </div>
+  )
+}
+
+function PayoutSettingInput({ label, value, step, onChange }: { label: string; value: number; step: string; onChange: (value: number) => void }) {
+  return (
+    <label className="min-w-0">
+      <span className="mb-1 block truncate text-[8px] font-bold uppercase tracking-wider text-[#98a2b3]">{label}</span>
+      <input type="number" min="0" step={step} value={Number.isFinite(value) ? value : 0} onChange={event => onChange(Number(event.target.value) || 0)} className="h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2.5 text-[10px] font-semibold tabular-nums text-[#2f2b54] outline-none focus:border-[#8175c6]" />
+    </label>
   )
 }
 

@@ -19,7 +19,7 @@ import {
 import {
   isAdmin,
   listAdminUsers, getAdminUser, updateAdminUser, adminUpdateUserPushPreferences, getAdminConversation, adminUpdateAffiliateReferral,
-  adminUpdateAffiliateAccess, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode,
+  adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminSetAffiliateWithdrawalAccess, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode,
   toPublicUrl, planLabel, aiGenerateTemplate,
   checkUsernameAvailable, getAdminCampaignSchedule, adminCampaignAction, adminUpdateCampaign,
   listBrands, getBrand,
@@ -1523,6 +1523,8 @@ function getAffiliatePreview(
   url.searchParams.set("ref", code)
   return {
     enabled: affiliate.enabled,
+    commissionRateBps: affiliate.commissionRateBps,
+    payouts: affiliate.payouts,
     referralCode: code,
     referralLink: url.toString(),
     supportCodes: affiliate.supportCodes,
@@ -1551,9 +1553,14 @@ function AdminAffiliatePanel({ userId, affiliate, preview = false, onUpdated }: 
   const [matches, setMatches] = useState<AdminUserRow[]>([])
   const [searching, setSearching] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [commissionRateInput, setCommissionRateInput] = useState(String((affiliate.commissionRateBps ?? 2_000) / 100))
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
   const [newSupportCode, setNewSupportCode] = useState("")
   const [newSupportCodeLabel, setNewSupportCodeLabel] = useState("")
+
+  useEffect(() => {
+    setCommissionRateInput(String((affiliate.commissionRateBps ?? 2_000) / 100))
+  }, [userId, affiliate.commissionRateBps])
 
   useEffect(() => {
     let alive = true
@@ -1622,6 +1629,35 @@ function AdminAffiliatePanel({ userId, affiliate, preview = false, onUpdated }: 
     }
   }
 
+  async function updateWithdrawalAccess(enabled: boolean) {
+    setSaving(true)
+    setMessage(null)
+    try {
+      await adminSetAffiliateWithdrawalAccess(userId, enabled)
+      await refreshAfterChange(enabled ? "Affiliate withdrawals enabled for this creator." : "Affiliate withdrawals disabled. Existing earnings and requests remain recorded.")
+    } catch (error: any) {
+      setSaving(false)
+      setMessage({ text: error?.message || "Could not update withdrawal access.", error: true })
+    }
+  }
+
+  async function saveCommissionRate() {
+    const percent = Number(commissionRateInput)
+    if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
+      setMessage({ text: "Enter a whole percentage from 0 to 100.", error: true })
+      return
+    }
+    setSaving(true)
+    setMessage(null)
+    try {
+      await adminUpdateAffiliateCommissionRate(userId, percent * 100)
+      await refreshAfterChange(`Commission rate saved at ${percent}%. It applies to future confirmed payments.`)
+    } catch (error: any) {
+      setSaving(false)
+      setMessage({ text: error?.message || "Could not save creator commission rate.", error: true })
+    }
+  }
+
   async function addSupportCode(code?: string) {
     setSaving(true)
     setMessage(null)
@@ -1668,10 +1704,10 @@ function AdminAffiliatePanel({ userId, affiliate, preview = false, onUpdated }: 
         <AdminAffiliateMetric
           icon={<Wallet size={13} />}
           label="Commission"
-          value={affiliate.commissionByCurrency.length ? formatAdminCurrencyGroups(affiliate.commissionByCurrency) : "Rate not set"}
-          note={affiliate.pendingCommissionPayments ? `${affiliate.pendingCommissionPayments} paid invoices await a rate` : "Commission rate not configured"}
+          value={affiliate.commissionByCurrency.length ? formatAdminCurrencyGroups(affiliate.commissionByCurrency) : formatAdminCurrencyGroups([{ currency: "USD", amountCents: 0 }])}
+          note={affiliate.pendingCommissionPayments ? `${affiliate.pendingCommissionPayments} paid invoices await calculation` : `Current rate: ${(affiliate.commissionRateBps ?? 2_000) / 100}%`}
         />
-        <AdminAffiliateMetric icon={<Wallet size={13} />} label="Paid out" value="Not configured" note="Payout tracking isn’t set up" />
+        <AdminAffiliateMetric icon={<Wallet size={13} />} label="Paid out" value={affiliate.payouts ? formatAdminCurrencyGroups([{ currency: "USD", amountCents: affiliate.payouts.paidOutCents }]) : "$0.00"} note={affiliate.payouts ? `${affiliate.payouts.paidCount} confirmed withdrawals` : "No payouts recorded"} />
       </section>
 
       {preview && (
@@ -1703,6 +1739,68 @@ function AdminAffiliatePanel({ userId, affiliate, preview = false, onUpdated }: 
           </button>
         </div>
         <div className="mt-2 text-[10px] font-semibold text-[#64748b]">{affiliate.enabled ? "Enabled" : "Disabled"}</div>
+      </section>
+
+      <section className="rounded-2xl border border-[#e6e8ec] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <Label>Enable Affiliate Withdrawals</Label>
+            <p className="mt-1 max-w-2xl text-xs text-[#64748b]">Allows this creator to set up a Stripe payout recipient and request withdrawals when the global switch is also enabled. Earnings continue accumulating while locked.</p>
+          </div>
+          <button type="button" role="switch" aria-checked={affiliate.payouts?.enabled === true} disabled={saving} onClick={() => updateWithdrawalAccess(affiliate.payouts?.enabled !== true)} className={`relative h-7 w-12 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${affiliate.payouts?.enabled === true ? "bg-emerald-500" : "bg-[#cbd0d8]"}`}>
+            <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${affiliate.payouts?.enabled === true ? "left-6" : "left-1"}`} />
+          </button>
+        </div>
+        <div className="mt-2 text-[10px] font-semibold text-[#64748b]">{affiliate.payouts?.enabled === true ? "Enabled for this user" : "Disabled · default for existing and new users"}</div>
+        {affiliate.payouts && (
+          <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+            <div className="rounded-xl border border-[#edf0f3] bg-[#fafbfc] p-3 text-[10px]">
+              <div className="font-bold uppercase tracking-wider text-[#98a2b3]">Stripe payout recipient</div>
+              <div className="mt-2 flex justify-between gap-2"><span className="text-[#64748b]">Onboarding</span><strong className="capitalize text-[#2f2b54]">{affiliate.payouts.onboardingStatus.replaceAll("_", " ")}</strong></div>
+              <div className="mt-1 flex justify-between gap-2"><span className="text-[#64748b]">Country / type</span><strong className="text-[#2f2b54]">{affiliate.payouts.country || "—"} · {affiliate.payouts.entityType || "—"}</strong></div>
+              <div className="mt-1 flex justify-between gap-2"><span className="text-[#64748b]">Recipient ID</span><code className="max-w-[60%] truncate text-[#475569]" title={affiliate.payouts.accountId || undefined}>{affiliate.payouts.accountId || "Not set up"}</code></div>
+              <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[#e6e8ec] pt-3 text-center">
+                <div><div className="font-bold text-[#2f2b54]">{formatAdminCurrencyGroups([{ currency: "USD", amountCents: affiliate.payouts.availableCents }])}</div><div className="mt-0.5 text-[8px] text-[#98a2b3]">Available</div></div>
+                <div><div className="font-bold text-amber-700">{formatAdminCurrencyGroups([{ currency: "USD", amountCents: affiliate.payouts.reservedCents }])}</div><div className="mt-0.5 text-[8px] text-[#98a2b3]">Reserved</div></div>
+                <div><div className="font-bold text-emerald-700">{formatAdminCurrencyGroups([{ currency: "USD", amountCents: affiliate.payouts.paidOutCents }])}</div><div className="mt-0.5 text-[8px] text-[#98a2b3]">Paid</div></div>
+              </div>
+            </div>
+            <div className="overflow-hidden rounded-xl border border-[#edf0f3]">
+              <div className="border-b border-[#edf0f3] bg-[#fafbfc] px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Withdrawal history</div>
+              {affiliate.payouts.history.length ? affiliate.payouts.history.slice(0, 8).map(item => (
+                <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f3f4f7] px-3 py-2 last:border-0">
+                  <div><div className="text-[10px] font-bold text-[#2f2b54]">{item.referenceCode} · {formatAdminCurrencyGroups([{ currency: item.currency, amountCents: item.amountCents }])}</div><div className="text-[9px] text-[#98a2b3]">Net {formatAdminCurrencyGroups([{ currency: item.currency, amountCents: item.netCents }])} · {fmt(item.requestedAt)}</div></div>
+                  <span className="rounded-full bg-[#f4f1ff] px-2 py-1 text-[9px] font-bold capitalize text-[#6f4b9d]">{item.status.replaceAll("_", " ")}</span>
+                </div>
+              )) : <p className="px-3 py-3 text-[10px] text-[#98a2b3]">No withdrawal requests for this user.</p>}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-[#e6e8ec] p-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <Label>Commission rate</Label>
+            <p className="mt-1 text-xs text-[#64748b]">Default is 20%. This creator-specific rate applies to future Stripe-confirmed payments; recorded invoices keep their original rate.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                value={commissionRateInput}
+                onChange={event => setCommissionRateInput(event.target.value)}
+                aria-label="Creator commission percentage"
+                className="h-9 w-24 rounded-xl border border-[#e6e8ec] bg-white pl-3 pr-7 text-sm font-bold text-[#2f2b54] outline-none focus:border-[#8175c6]"
+              />
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#98a2b3]">%</span>
+            </div>
+            <button type="button" disabled={saving} onClick={saveCommissionRate} className="h-9 rounded-xl bg-[#2f2b54] px-4 text-xs font-bold text-white hover:bg-[#403a70] disabled:opacity-50">Save rate</button>
+          </div>
+        </div>
       </section>
 
       <section className="rounded-2xl border border-[#e6e8ec] p-4">
