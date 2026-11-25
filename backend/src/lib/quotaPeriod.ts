@@ -1,7 +1,8 @@
 // Quotas (emails / AI credits / follow-ups) resetam em períodos diferentes
 // dependendo do plano:
-//   - Free / sem subscription ativa → 1º do mês calendário (YYYY-MM)
-//   - Pro com Stripe ativo         → dia do `currentPeriodStart` (YYYY-MM-DD)
+//   - Pro com Stripe ativo         → `currentPeriodStart` do Stripe
+//   - Grant manual ativo           → dia do `planGrantedAt` (YYYY-MM-DD)
+//   - Free / sem âncora             → 1º do mês calendário (YYYY-MM)
 //
 // Por que: se o user paga no dia 15, ele recebe quota cheia AGORA. Se a gente
 // resetasse no dia 1, no próximo mês ele ganharia quota cheia de novo — paga
@@ -48,25 +49,33 @@ function currentPeriodStartFromGrant(grantedAt: Date): dayjs.Dayjs {
  * `usage.monthKey === currentKey ? used : 0`.
  */
 export function getQuotaPeriodKey(user: any): string {
-  // 1) Admin grant tem prioridade — funciona como subscription âncora no granted day
-  if (isActiveAdminGrant(user) && user?.planGrantedAt) {
-    return currentPeriodStartFromGrant(user.planGrantedAt).format("YYYY-MM-DD")
-  }
-  // 2) Stripe real
+  // Uma assinatura Stripe ativa tem prioridade sobre um grant antigo que ainda
+  // esteja salvo no perfil; o pagamento define o ciclo de cobrança corrente.
   if (isActivePaidStripe(user) && user?.stripe?.currentPeriodStart) {
     return dayjs(user.stripe.currentPeriodStart).format("YYYY-MM-DD")
   }
-  // 3) Free / sem âncora → mês calendário
+  // Grants manuais usam o dia em que foram concedidos como âncora.
+  if (isActiveAdminGrant(user) && user?.planGrantedAt) {
+    return currentPeriodStartFromGrant(user.planGrantedAt).format("YYYY-MM-DD")
+  }
+  // Free / sem âncora → mês calendário.
   return dayjs().format("YYYY-MM")
 }
 
 /** Start instant for the same quota period, used to reconcile email sends. */
 export function getQuotaPeriodStart(user: any): Date {
-  if (isActiveAdminGrant(user) && user?.planGrantedAt) {
-    return currentPeriodStartFromGrant(user.planGrantedAt).toDate()
+  const currentKey = getQuotaPeriodKey(user)
+  const carryoverStart = user?.emailUsage?.carryoverStartAt
+  if (user?.emailUsage?.carryoverPeriodKey === currentKey && carryoverStart) {
+    const parsed = new Date(carryoverStart)
+    if (!Number.isNaN(parsed.getTime())) return parsed
   }
+
   if (isActivePaidStripe(user) && user?.stripe?.currentPeriodStart) {
     return dayjs(user.stripe.currentPeriodStart).toDate()
+  }
+  if (isActiveAdminGrant(user) && user?.planGrantedAt) {
+    return currentPeriodStartFromGrant(user.planGrantedAt).toDate()
   }
   return dayjs().startOf("month").toDate()
 }

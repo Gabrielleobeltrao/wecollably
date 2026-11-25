@@ -9,6 +9,7 @@ import { AffiliatePayment } from "../models/affiliatePayment.js"
 import { calculateAffiliateCommissionCents, getAffiliateCommissionRateBps } from "../services/affiliateCommission.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { sendPushOnce } from "../services/webPush.js"
+import { buildQuotaUsageCarryoverSet } from "../services/emailQuotaUsage.js"
 
 function successUrl() {
   return `${process.env.FRONT_BASE_URL}/HomeCreator?fromCheckout=1`
@@ -262,6 +263,35 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
   // effectivePlan que vai persistir. Só dispara em upgrade (free→pro/plus/max
   // ou pro→plus, etc) — não em downgrade ou ativações pra mesmo tier.
   const prevPlan = (user as any).plan as string
+  const previousUser: any = typeof (user as any).toObject === "function"
+    ? (user as any).toObject()
+    : user
+  const nextUserForQuota: any = {
+    ...previousUser,
+    plan: effectivePlan,
+    stripe: {
+      ...(previousUser.stripe || {}),
+      subscriptionId: sub.id,
+      status,
+      currentPeriodStart,
+      currentPeriodEnd,
+    },
+  }
+  const sameSubscription = previousUser.stripe?.subscriptionId === sub.id
+  const oldPeriodStart = previousUser.stripe?.currentPeriodStart
+    ? new Date(previousUser.stripe.currentPeriodStart).getTime()
+    : null
+  const newPeriodStart = currentPeriodStart?.getTime() ?? null
+  const isPaidRenewal = Boolean(
+    sameSubscription && oldPeriodStart && newPeriodStart && newPeriodStart > oldPeriodStart,
+  )
+  // A first Stripe payment (including conversion from a gift) raises the plan
+  // limit without erasing what the creator has already used this cycle. A real
+  // renewal starts a fresh allowance and intentionally does not carry usage.
+  const quotaUsageCarryover = isPaidRenewal
+    ? {}
+    : await buildQuotaUsageCarryoverSet(user._id, previousUser, nextUserForQuota)
+
   const previouslySetToCancel = Boolean((user as any)?.stripe?.cancelAtPeriodEnd)
   const planWelcomeSet: Record<string, unknown> = {}
   if (isPlanUpgrade(prevPlan, effectivePlan)) {
@@ -284,6 +314,7 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
         "stripe.cancelAtPeriodEnd": cancelAtPeriodEnd,
         "stripe.trialEnd": trialEnd,
         "stripe.customerId": customerId,
+        ...quotaUsageCarryover,
         ...setOnce,
         ...planWelcomeSet,
       },

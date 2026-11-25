@@ -1,7 +1,7 @@
 import mongoose from "mongoose"
 import { Message } from "../models/message.js"
 import { PLAN_LIMITS, type PlanName } from "../models/user.js"
-import { getQuotaPeriodStart } from "../lib/quotaPeriod.js"
+import { getQuotaPeriodKey, getQuotaPeriodStart } from "../lib/quotaPeriod.js"
 
 export const EMAIL_MONTH_QUOTA_EXCEEDED = "email_month_quota_exceeded"
 
@@ -55,6 +55,61 @@ export async function getBillableEmailUsage(userId: string | mongoose.Types.Obje
       legacyQuotaMessages,
     ],
   })
+}
+
+/**
+ * Carry metered usage forward when an admin grant or a first paid subscription
+ * changes the active quota key. A true billing renewal starts a new period and
+ * must not call this helper. Email history uses Message rows; AI/follow-up
+ * usage uses the persisted counters for the previous key.
+ */
+export async function buildQuotaUsageCarryoverSet(
+  userId: string | mongoose.Types.ObjectId,
+  previousUser: any,
+  nextUser: any,
+): Promise<Record<string, unknown>> {
+  const previousKey = getQuotaPeriodKey(previousUser)
+  const nextKey = getQuotaPeriodKey(nextUser)
+  const periodChanged = previousKey !== nextKey
+  const emailCounterNeedsSync = previousUser?.emailUsage?.monthKey !== nextKey
+  if (!periodChanged && !emailCounterNeedsSync) return {}
+
+  const emailUsed = await getBillableEmailUsage(userId, previousUser)
+  const isLegacyMonthKeyForPeriod = (monthKey: unknown) =>
+    typeof monthKey === "string" && /^\d{4}-\d{2}$/.test(monthKey) && nextKey.startsWith(`${monthKey}-`)
+  const aiMonthKey = previousUser?.aiCreditsUsage?.monthKey
+  const aiLegacyKeyMatches = isLegacyMonthKeyForPeriod(aiMonthKey)
+  const aiUsed = aiMonthKey === previousKey || aiLegacyKeyMatches
+    ? Math.max(0, Number(previousUser.aiCreditsUsage.used) || 0)
+    : 0
+  const followupMonthKey = previousUser?.followupUsage?.monthKey
+  const followupLegacyKeyMatches = isLegacyMonthKeyForPeriod(followupMonthKey)
+  const followupUsed = followupMonthKey === previousKey || followupLegacyKeyMatches
+    ? Math.max(0, Number(previousUser.followupUsage.sent) || 0)
+    : 0
+
+  const set: Record<string, unknown> = {
+    "emailUsage.monthKey": nextKey,
+    "emailUsage.sent": emailUsed,
+  }
+  if (periodChanged) {
+    set["emailUsage.carryoverPeriodKey"] = nextKey
+    set["emailUsage.carryoverStartAt"] = getQuotaPeriodStart(previousUser)
+    set["aiCreditsUsage.monthKey"] = nextKey
+    set["aiCreditsUsage.used"] = aiUsed
+    set["followupUsage.monthKey"] = nextKey
+    set["followupUsage.sent"] = followupUsed
+  } else {
+    if (aiMonthKey !== nextKey && aiLegacyKeyMatches) {
+      set["aiCreditsUsage.monthKey"] = nextKey
+      set["aiCreditsUsage.used"] = aiUsed
+    }
+    if (followupMonthKey !== nextKey && followupLegacyKeyMatches) {
+      set["followupUsage.monthKey"] = nextKey
+      set["followupUsage.sent"] = followupUsed
+    }
+  }
+  return set
 }
 
 /**
