@@ -46,7 +46,10 @@ export async function sendPushToUsers(
     WebPushSubscription.find({ userId: { $in: uniqueUserIds }, active: true }).lean(),
     WebPushPreference.find({ userId: { $in: uniqueUserIds } }).lean(),
   ])
-  const enabledByUserId = new Map(preferences.map(item => [item.userId, Boolean(item[category])]))
+  const enabledByUserId = new Map<string, boolean | undefined>(preferences.map(item => [
+    item.userId,
+    typeof item[category] === "boolean" ? Boolean(item[category]) : undefined,
+  ]))
   const allowedSubscriptions = subscriptions.filter(subscription =>
     enabledByUserId.get(subscription.userId) ?? DEFAULT_WEB_PUSH_PREFERENCES[category],
   )
@@ -79,7 +82,8 @@ export async function sendPushOnce(
   const notificationControlKey = usageMatch
     ? `${usageMatch[1]}_usage_${usageMatch[2]}`
     : eventKey.startsWith("billing:ending-soon:") ? "plan_ending_soon"
-      : eventKey.startsWith("inbox:brand-reply:") ? "brand_reply_received" : null
+      : eventKey.startsWith("inbox:brand-reply:") ? "brand_reply_received"
+        : eventKey.startsWith("affiliate:code-used:") ? "affiliate_code_used" : null
   if (notificationControlKey) {
     const control = await SystemPopupConfig.findOne({ popupKey: notificationControlKey }).select({ enabled: 1 }).lean()
     if (control?.enabled === false) return
@@ -89,7 +93,8 @@ export async function sendPushOnce(
     WebPushSubscription.exists({ userId, active: true }),
   ])
   if (!hasActiveDevice) return
-  const enabled = preference ? Boolean(preference[category]) : DEFAULT_WEB_PUSH_PREFERENCES[category]
+  const savedPreference = preference?.[category]
+  const enabled = typeof savedPreference === "boolean" ? savedPreference : DEFAULT_WEB_PUSH_PREFERENCES[category]
   if (!enabled) return
   try {
     await WebPushAlert.create({ userId, eventKey, category })

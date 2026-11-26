@@ -9,7 +9,9 @@ import { makeUniqueUsername, slugifyToUsername } from "./username.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
+import { sendPushOnce } from "../services/webPush.js"
 import {
+  AFFILIATE_COOKIE_DOMAIN,
   AFFILIATE_COOKIE_NAME,
   AFFILIATE_COOKIE_PATH,
   AFFILIATE_LEGACY_COOKIE_PATH,
@@ -230,7 +232,7 @@ export const auth = betterAuth({
           if (!codeStillActive) return
         }
 
-        await AffiliateAttribution.findOneAndUpdate(
+        const linkedAttribution = await AffiliateAttribution.findOneAndUpdate(
           {
             _id: click._id,
             tokenHash: hashAffiliateToken(tokenId),
@@ -253,25 +255,35 @@ export const auth = betterAuth({
           },
           { new: true },
         )
+        if (linkedAttribution && click.source === "code") {
+          void sendPushOnce(
+            String(click.referrerUserId),
+            `affiliate:code-used:${String(newUser._id)}`,
+            "affiliate",
+            {
+              title: "Someone used your creator code",
+              body: "A creator selected your code. They’ll appear in your Affiliate dashboard until their first confirmed payment.",
+              url: "/profile-influencer?section=affiliate",
+            },
+          ).catch(error => console.warn("[affiliate] signup-code push failed:", error?.message || error))
+        }
       } catch {
         // Referral attribution must never break account creation.
         console.error("[affiliate] signup attribution failed")
       } finally {
         try {
-          ctx.setCookie(AFFILIATE_COOKIE_NAME, "", {
+          const clearOptions = {
             httpOnly: true,
             secure: isProd,
-            sameSite: "lax",
-            path: AFFILIATE_COOKIE_PATH,
+            sameSite: "lax" as const,
             maxAge: 0,
-          })
-          ctx.setCookie(AFFILIATE_COOKIE_NAME, "", {
-            httpOnly: true,
-            secure: isProd,
-            sameSite: "lax",
-            path: AFFILIATE_LEGACY_COOKIE_PATH,
-            maxAge: 0,
-          })
+          }
+          for (const path of [AFFILIATE_COOKIE_PATH, AFFILIATE_LEGACY_COOKIE_PATH]) {
+            ctx.setCookie(AFFILIATE_COOKIE_NAME, "", { ...clearOptions, path })
+            if (AFFILIATE_COOKIE_DOMAIN) {
+              ctx.setCookie(AFFILIATE_COOKIE_NAME, "", { ...clearOptions, path, domain: AFFILIATE_COOKIE_DOMAIN })
+            }
+          }
         } catch {
           // Cookie cleanup is best-effort and must not affect account creation.
         }

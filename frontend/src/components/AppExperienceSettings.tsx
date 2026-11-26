@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Bell, BellOff, Check, Download, ExternalLink, LoaderCircle, Mail, Megaphone, Smartphone, WalletCards, Zap } from "lucide-react"
+import { Bell, BellOff, Check, Download, ExternalLink, Heart, LoaderCircle, Mail, Megaphone, Smartphone, WalletCards, Zap } from "lucide-react"
 import { getUserPushSettings, removeUserPushSubscription, saveUserPushSubscription, updateUserPushPreferences, type UserPushPreferences, type UserPushSettings } from "../lib/api"
 import { usePwaInstall } from "./PwaInstallProvider"
 
@@ -22,6 +22,7 @@ const preferenceRows: Array<{
   { key: "inbox", title: "Brand inbox messages", description: "A new email or reply from a brand arrives in your inbox.", Icon: Mail },
   { key: "usage", title: "Usage limits", description: "You use 70% or 90% of your email or AI allowance, or reach its limit.", Icon: Zap },
   { key: "billing", title: "Plan and billing", description: "A payment succeeds or needs attention, or your plan is set to end or nearing its end date.", Icon: WalletCards },
+  { key: "affiliate", title: "Creator code activity", description: "Someone selects your supporter code. Their name and email are not included; check your Affiliate dashboard for details.", Icon: Heart },
   { key: "productUpdates", title: "WeCollably updates", description: "Occasional product announcements sent by the WeCollably team.", Icon: Megaphone },
 ]
 
@@ -185,7 +186,7 @@ export default function AppExperienceSettings() {
           <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">{notificationChoicesAvailable ? "Your choices apply to every device connected to this account." : "Enable notifications on this device above to unlock these choices. They start on by default."}</p>
         </div>
         <div className="divide-y divide-[#eef0f3]">
-          {preferenceRows.map(({ key, title, description, Icon }) => {
+          {preferenceRows.filter(({ key }) => key !== "affiliate" || settings?.affiliateAccessEnabled).map(({ key, title, description, Icon }) => {
             const enabled = settings?.subscribed ? (settings.preferences[key] ?? true) : true
             const saving = savingPreference === key
             return <div key={key} className="flex items-center gap-3 px-4 py-3">

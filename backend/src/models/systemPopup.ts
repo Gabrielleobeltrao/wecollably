@@ -59,6 +59,12 @@ export const SYSTEM_PUSH_ALERT_CATALOG = [
     previewTitle: "Your plan is ending soon",
     previewBody: "Your paid or gifted plan ends in 7 days. Review your plan if you want to keep access.", enabledByDefault: true,
   },
+  {
+    key: "affiliate_code_used", name: "Affiliate · supporter code used",
+    description: "Sent to an affiliate-enabled creator when a new account selects their supporter code. Does not include the referred creator’s name or email. Requires an active device and the creator’s Affiliate activity preference.",
+    previewTitle: "Someone used your creator code",
+    previewBody: "A creator selected your code. They’ll appear in your Affiliate dashboard until their first confirmed payment.", enabledByDefault: true,
+  },
 ] as const
 
 export type SystemPushAlertKey = typeof SYSTEM_PUSH_ALERT_CATALOG[number]["key"]

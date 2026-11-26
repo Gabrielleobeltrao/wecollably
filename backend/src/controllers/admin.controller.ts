@@ -1490,6 +1490,7 @@ export async function getUserDetail(req: Request, res: Response) {
           inbox: pushPreferences?.inbox ?? WEB_PUSH_PREFERENCE_DEFAULTS.inbox,
           usage: pushPreferences?.usage ?? WEB_PUSH_PREFERENCE_DEFAULTS.usage,
           billing: pushPreferences?.billing ?? WEB_PUSH_PREFERENCE_DEFAULTS.billing,
+          affiliate: pushPreferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
           productUpdates: pushPreferences?.productUpdates ?? WEB_PUSH_PREFERENCE_DEFAULTS.productUpdates,
         },
         pushDevices: activePushDevices.map((record: any) => ({

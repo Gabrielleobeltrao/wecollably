@@ -7,6 +7,28 @@ export const AFFILIATE_COOKIE_PATH = "/"
 export const AFFILIATE_LEGACY_COOKIE_PATH = "/api/auth/sign-up/email"
 export const AFFILIATE_ATTRIBUTION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
+function isWeCollablyHostname(hostname: string): boolean {
+  return hostname === "wecollably.com" || hostname.endsWith(".wecollably.com")
+}
+
+function hostnameFromEnv(value: string | undefined, fallback: string): string {
+  try { return new URL(String(value || fallback)).hostname.toLowerCase() }
+  catch { return "" }
+}
+
+const configuredAuthHosts = [
+  hostnameFromEnv(process.env.FRONT_BASE_URL, "http://localhost:5180"),
+  hostnameFromEnv(process.env.APP_BASE_URL, "http://localhost:8181"),
+]
+
+// Referral tracking starts on api.wecollably.com while production signup can
+// pass through www.wecollably.com. Share this HttpOnly cookie across both hosts
+// just like the Better Auth session cookie.
+export const AFFILIATE_COOKIE_DOMAIN = process.env.NODE_ENV === "production"
+  && configuredAuthHosts.some(isWeCollablyHostname)
+  ? "wecollably.com"
+  : undefined
+
 function signingKey(): string {
   const secret = String(process.env.BETTER_AUTH_SECRET || "")
   if (!secret) throw new Error("BETTER_AUTH_SECRET is required for affiliate attribution")
