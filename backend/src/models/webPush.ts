@@ -38,6 +38,7 @@ export const WEB_PUSH_PREFERENCE_DEFAULTS = {
   inbox: true,
   usage: true,
   billing: true,
+  affiliate: true,
   productUpdates: true,
 } as const
 
@@ -47,6 +48,7 @@ const WebPushPreferenceSchema = new Schema(
     inbox: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.inbox },
     usage: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.usage },
     billing: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.billing },
+    affiliate: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.affiliate },
     productUpdates: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.productUpdates },
   },
   { timestamps: true, collection: "webPushPreferences" },
@@ -58,7 +60,7 @@ const WebPushAlertSchema = new Schema(
   {
     userId: { type: String, required: true },
     eventKey: { type: String, required: true },
-    category: { type: String, enum: ["inbox", "usage", "billing", "productUpdates"], required: true },
+    category: { type: String, enum: ["inbox", "usage", "billing", "affiliate", "productUpdates"], required: true },
   },
   { timestamps: true, collection: "webPushAlerts" },
 )

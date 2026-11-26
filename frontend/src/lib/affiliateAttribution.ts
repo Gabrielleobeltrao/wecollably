@@ -34,7 +34,13 @@ export function captureAffiliateCode(rawCode: string): Promise<void> {
 export async function ensureAffiliateAttributionBeforeSignup(): Promise<void> {
   let code = ""
   try { code = sessionStorage.getItem(CODE_KEY) || "" } catch { return }
-  if (CODE_PATTERN.test(code)) await captureAffiliateCode(code)
+  if (!CODE_PATTERN.test(code)) return
+  // Wait for the initial click registration, then ask the backend to re-issue
+  // any still-valid attribution cookie with the shared production domain. This
+  // also migrates links captured before the cookie-domain fix without extending
+  // the original 30-day referral window.
+  await captureAffiliateCode(code)
+  await trackAffiliateClick(code, true)
 }
 
 export function clearAffiliateAttribution(): void {

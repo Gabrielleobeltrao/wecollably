@@ -254,6 +254,7 @@ export default function InfluencerProfile() {
   const [affiliateSupportError, setAffiliateSupportError] = useState<string | null>(null)
   const [affiliateSupportChangeOpen, setAffiliateSupportChangeOpen] = useState(false)
   const [affiliateListOpen, setAffiliateListOpen] = useState(false)
+  const [affiliatePaymentsListOpen, setAffiliatePaymentsListOpen] = useState(false)
   const [affiliateHelpOpen, setAffiliateHelpOpen] = useState(false)
   const [affiliateStatusFilter, setAffiliateStatusFilter] = useState<"All" | AffiliateReferralStatus>("All")
   const [affiliatePayments, setAffiliatePayments] = useState<AffiliatePaymentEntry[]>([])
@@ -710,7 +711,7 @@ export default function InfluencerProfile() {
     let active = true
     setAffiliatePaymentsLoading(true)
     setAffiliatePaymentsError(null)
-    getAffiliatePayments(affiliatePaymentsPage, 10)
+    getAffiliatePayments(affiliatePaymentsPage, 50)
       .then((response) => {
         if (!active) return
         setAffiliatePayments(response.data)
@@ -749,10 +750,10 @@ export default function InfluencerProfile() {
     && (affiliateTierStats?.activePaidAffiliates || 0) === 0
   const visibleAffiliateReferrals = showLocalAffiliatePreview ? AFFILIATE_REFERRALS : []
   const visibleAffiliatePayments = showLocalAffiliatePreview
-    ? DEMO_AFFILIATE_PAYMENTS.slice((affiliatePaymentsPage - 1) * 10, affiliatePaymentsPage * 10)
+    ? DEMO_AFFILIATE_PAYMENTS.slice((affiliatePaymentsPage - 1) * 50, affiliatePaymentsPage * 50)
     : affiliatePayments
   const visibleAffiliatePaymentTotal = showLocalAffiliatePreview ? DEMO_AFFILIATE_PAYMENTS.length : affiliatePaymentsTotal
-  const visibleAffiliatePaymentsTotalPages = showLocalAffiliatePreview ? Math.max(1, Math.ceil(DEMO_AFFILIATE_PAYMENTS.length / 10)) : affiliatePaymentsTotalPages
+  const visibleAffiliatePaymentsTotalPages = showLocalAffiliatePreview ? Math.max(1, Math.ceil(DEMO_AFFILIATE_PAYMENTS.length / 50)) : affiliatePaymentsTotalPages
   const visibleAffiliateCommissionTotals = showLocalAffiliatePreview ? DEMO_AFFILIATE_COMMISSION_TOTALS : affiliateCommissionTotals
   const visibleAffiliateTierStats = showLocalAffiliatePreview
     ? {
@@ -1277,7 +1278,7 @@ export default function InfluencerProfile() {
             </div>
           )}
 
-          <div className="grid min-w-0 grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(280px,0.72fr)] lg:items-stretch">
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(320px,0.9fr)] lg:items-stretch">
             <SectionCard
               icon={<Crown size={14} />}
               title="Creator tiers"
@@ -1322,6 +1323,7 @@ export default function InfluencerProfile() {
                 title="Recent referrals"
                 subtitle="The latest people who joined through your link and their commission status."
                 className="order-2 min-w-0"
+                paddingClassName="p-5 lg:p-4"
                 actions={
                   <button type="button" onClick={() => setAffiliateListOpen(true)} className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8] transition hover:text-[#bf2d99]">
                     View all referrals <ArrowUpRight size={12} />
@@ -1330,7 +1332,7 @@ export default function InfluencerProfile() {
               >
                 {visibleAffiliateReferrals.length ? <>
                 <div className="space-y-2 md:hidden">
-                  {visibleAffiliateReferrals.slice(0, 3).map((referral) => (
+                  {visibleAffiliateReferrals.slice(0, 4).map((referral) => (
                     <div key={referral.email} className="rounded-xl border border-[#edf0f3] bg-[#fafbfc] p-3">
                       <div className="flex min-w-0 items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -1348,7 +1350,7 @@ export default function InfluencerProfile() {
                   ))}
                 </div>
                 <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full min-w-[560px] border-collapse text-left">
+                  <table className="w-full min-w-[520px] border-collapse text-left">
                     <thead>
                       <tr className="border-b border-[#f0f2f6] text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
                         <th className="px-2 py-2.5">Creator</th>
@@ -1357,7 +1359,7 @@ export default function InfluencerProfile() {
                         <th className="px-2 py-2.5 text-right">Commission</th>
                       </tr>
                     </thead>
-                    <tbody>{visibleAffiliateReferrals.slice(0, 3).map((referral) => <AffiliateReferralRow key={referral.email} {...referral} />)}</tbody>
+                    <tbody>{visibleAffiliateReferrals.slice(0, 4).map((referral) => <AffiliateReferralRow key={referral.email} {...referral} />)}</tbody>
                   </table>
                 </div>
                 </> : (
@@ -1403,13 +1405,20 @@ export default function InfluencerProfile() {
             )}
           </SectionCard>
 
-          <section className="order-5 min-w-0 rounded-2xl border border-[#e6e8ec] bg-white p-3 shadow-sm sm:p-4 lg:order-4 lg:p-5">
+          <section className="order-5 min-w-0 rounded-2xl border border-[#e6e8ec] bg-white p-3 shadow-sm sm:p-4 lg:order-4 lg:p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2 text-sm font-bold text-[#2f2b54]"><Clock3 size={15} className="text-[#6f4b9d]" /> Confirmed payment history</div>
                 <p className="mt-1 text-[10px] leading-relaxed text-[#64748b]">Only subscription invoices confirmed as paid by Stripe appear here. Each successful renewal is listed separately.</p>
               </div>
-              {visibleAffiliatePaymentTotal > 0 && <span className="rounded-full bg-[#f4f1ff] px-2.5 py-1 text-[10px] font-bold text-[#5e51a8]">{visibleAffiliatePaymentTotal} confirmed payments</span>}
+              <div className="flex shrink-0 items-center gap-2">
+                {visibleAffiliatePaymentTotal > 0 && <span className="rounded-full bg-[#f4f1ff] px-2.5 py-1 text-[10px] font-bold text-[#5e51a8]">{visibleAffiliatePaymentTotal} confirmed payments</span>}
+                {visibleAffiliatePaymentTotal > 6 && (
+                  <button type="button" onClick={() => { setAffiliatePaymentsPage(1); setAffiliatePaymentsListOpen(true) }} className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8] transition hover:text-[#bf2d99]">
+                    View all payments <ArrowUpRight size={12} />
+                  </button>
+                )}
+              </div>
             </div>
 
             {affiliatePaymentsError ? (
@@ -1425,7 +1434,7 @@ export default function InfluencerProfile() {
             ) : (
               <>
                 <div className="mt-4 space-y-2 md:hidden">
-                  {visibleAffiliatePayments.map((payment) => (
+                  {visibleAffiliatePayments.slice(0, 6).map((payment) => (
                     <article key={payment.id} className="rounded-xl border border-[#edf0f3] bg-[#fafbfc] p-3">
                       <div className="flex min-w-0 items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -1448,7 +1457,7 @@ export default function InfluencerProfile() {
                   ))}
                 </div>
                 <div className="mt-4 hidden max-w-full overflow-x-auto md:block">
-                  <table className="w-full min-w-[650px] border-collapse text-left">
+                  <table className="w-full min-w-[600px] border-collapse text-left">
                     <thead>
                       <tr className="border-b border-[#f0f2f6] text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
                         <th className="px-2 py-2.5">Referred creator</th>
@@ -1459,7 +1468,7 @@ export default function InfluencerProfile() {
                       </tr>
                     </thead>
                     <tbody>
-                      {visibleAffiliatePayments.map((payment) => (
+                      {visibleAffiliatePayments.slice(0, 6).map((payment) => (
                         <tr key={payment.id} className="border-b border-[#f3f4f7] last:border-0">
                           <td className="px-2 py-3">
                             <div className="text-xs font-semibold text-[#2f2b54]">{payment.referredName}</div>
@@ -1474,15 +1483,6 @@ export default function InfluencerProfile() {
                     </tbody>
                   </table>
                 </div>
-                {visibleAffiliatePaymentsTotalPages > 1 && (
-                  <div className="mt-3 flex items-center justify-between border-t border-[#f0f2f6] pt-3">
-                    <span className="text-[10px] text-[#98a2b3]">Page {affiliatePaymentsPage} of {visibleAffiliatePaymentsTotalPages}</span>
-                    <div className="flex gap-2">
-                      <button type="button" disabled={affiliatePaymentsPage <= 1 || affiliatePaymentsLoading} onClick={() => setAffiliatePaymentsPage(page => Math.max(1, page - 1))} className="h-8 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#475569] disabled:opacity-40">Previous</button>
-                      <button type="button" disabled={affiliatePaymentsPage >= visibleAffiliatePaymentsTotalPages || affiliatePaymentsLoading} onClick={() => setAffiliatePaymentsPage(page => Math.min(visibleAffiliatePaymentsTotalPages, page + 1))} className="h-8 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#475569] disabled:opacity-40">Next</button>
-                    </div>
-                  </div>
-                )}
               </>
             )}
           </section>
@@ -1600,6 +1600,58 @@ export default function InfluencerProfile() {
                 <div className="shrink-0 border-t border-[#e6e8ec] bg-[#fafbfc] px-5 py-3 text-[10px] text-[#98a2b3]">
                   {showLocalAffiliatePreview ? "Local development preview only. These sample referrals are not saved to the database." : "Referral details are not available for this account yet."}
                 </div>
+              </div>
+            </ModalShell>
+          )}
+
+          {affiliatePaymentsListOpen && (
+            <ModalShell
+              icon={<Clock3 size={17} className="text-[#6f4b9d]" />}
+              title="All confirmed payments"
+              subtitle="Every subscription invoice confirmed as paid by Stripe. Scroll through this page or use the controls to see older payments."
+              badges={<span className="rounded-full bg-[#f0eaff] px-2 py-1 text-[9px] font-bold text-[#6f4b9d]">{visibleAffiliatePaymentTotal} total</span>}
+              onClose={() => { setAffiliatePaymentsListOpen(false); setAffiliatePaymentsPage(1) }}
+            >
+              <div className="flex min-h-0 flex-1 flex-col">
+                {affiliatePaymentsError ? (
+                  <div className="m-5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{affiliatePaymentsError}</div>
+                ) : affiliatePaymentsLoading && affiliatePayments.length === 0 ? (
+                  <div className="flex min-h-40 flex-1 items-center justify-center text-xs text-[#64748b]">Loading payment history…</div>
+                ) : visibleAffiliatePayments.length ? (
+                  <>
+                    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2 sm:px-5">
+                      <div className="divide-y divide-[#f0f2f6]">
+                        {visibleAffiliatePayments.map((payment) => (
+                          <article key={payment.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 py-3 first:pt-2 last:pb-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-semibold text-[#2f2b54]">{payment.referredName}</div>
+                              <div className="mt-0.5 truncate text-[10px] text-[#98a2b3]">{payment.referredEmail}</div>
+                              <div className="mt-1 text-[10px] text-[#64748b]">{new Date(payment.paidAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · Payment confirmed</div>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <div className="text-xs font-bold tabular-nums text-[#2f2b54]">{formatAffiliateCurrency(payment.amountPaidCents, payment.currency)}</div>
+                              <div className="mt-0.5 text-[10px] text-[#64748b]">Commission {payment.commissionAmountCents == null ? "—" : formatAffiliateCurrency(payment.commissionAmountCents, payment.currency)}</div>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    </div>
+                    {visibleAffiliatePaymentsTotalPages > 1 && (
+                      <div className="flex shrink-0 items-center justify-between border-t border-[#e6e8ec] bg-[#fafbfc] px-5 py-3">
+                        <span className="text-[10px] text-[#98a2b3]">Page {affiliatePaymentsPage} of {visibleAffiliatePaymentsTotalPages}{affiliatePaymentsLoading ? " · Loading…" : ""}</span>
+                        <div className="flex gap-2">
+                          <button type="button" disabled={affiliatePaymentsPage <= 1 || affiliatePaymentsLoading} onClick={() => setAffiliatePaymentsPage(page => Math.max(1, page - 1))} className="h-8 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#475569] disabled:opacity-40">Previous</button>
+                          <button type="button" disabled={affiliatePaymentsPage >= visibleAffiliatePaymentsTotalPages || affiliatePaymentsLoading} onClick={() => setAffiliatePaymentsPage(page => Math.min(visibleAffiliatePaymentsTotalPages, page + 1))} className="h-8 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#475569] disabled:opacity-40">Next</button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex min-h-40 flex-1 flex-col items-center justify-center text-center">
+                    <DollarSign size={20} className="text-[#c5c9d2]" />
+                    <p className="mt-2 text-xs font-semibold text-[#475467]">No confirmed payments yet</p>
+                  </div>
+                )}
               </div>
             </ModalShell>
           )}
@@ -2277,7 +2329,7 @@ function SocialField({
 }
 
 function SectionCard({
-  icon, title, subtitle, children, disabled, actions, className = "", bodyClassName = "",
+  icon, title, subtitle, children, disabled, actions, className = "", bodyClassName = "", paddingClassName = "p-5 lg:p-6",
 }: {
   icon: React.ReactNode
   title: string
@@ -2287,9 +2339,10 @@ function SectionCard({
   actions?: React.ReactNode
   className?: string
   bodyClassName?: string
+  paddingClassName?: string
 }) {
   return (
-    <section className={`rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6 ${disabled ? "opacity-60" : ""} ${className}`}>
+    <section className={`rounded-2xl border border-[#e6e8ec] bg-white ${paddingClassName} ${disabled ? "opacity-60" : ""} ${className}`}>
       <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
         <div className="flex items-start gap-3 min-w-0 flex-1">
           <div className="w-9 h-9 rounded-full bg-[#f0f2f6] text-[#6f6aa1] flex items-center justify-center shrink-0">

@@ -8,8 +8,10 @@ import { ensureAffiliateReferralCode } from "../services/affiliateCode.js"
 import { ensureAffiliateSupportCode, normalizeAffiliateSupportCode } from "../services/affiliateSupportCodes.js"
 import { affiliateAccessQuery, isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { AFFILIATE_MINIMUM_PAYOUT_CENTS, backfillAffiliatePaymentCommissions, calculateAffiliateCommissionCents, getAffiliateCommissionRateBps } from "../services/affiliateCommission.js"
+import { sendPushOnce } from "../services/webPush.js"
 import {
   AFFILIATE_ATTRIBUTION_TTL_MS,
+  AFFILIATE_COOKIE_DOMAIN,
   AFFILIATE_COOKIE_NAME,
   AFFILIATE_COOKIE_PATH,
   AFFILIATE_LEGACY_COOKIE_PATH,
@@ -40,6 +42,20 @@ function readCookie(req: Request, name: string): string | undefined {
   if (!entry) return undefined
   const value = entry.slice(prefix.length)
   try { return decodeURIComponent(value) } catch { return value }
+}
+
+function clearAffiliateCookies(res: Response) {
+  const options = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+  }
+  for (const path of new Set([AFFILIATE_COOKIE_PATH, AFFILIATE_LEGACY_COOKIE_PATH])) {
+    res.clearCookie(AFFILIATE_COOKIE_NAME, { ...options, path })
+    if (AFFILIATE_COOKIE_DOMAIN) {
+      res.clearCookie(AFFILIATE_COOKIE_NAME, { ...options, path, domain: AFFILIATE_COOKIE_DOMAIN })
+    }
+  }
 }
 
 function maskEmail(email: string | undefined): string {
@@ -237,7 +253,10 @@ async function storeSupportCodeAttribution(input: {
     })
   }
 
-  return { changed: true }
+  return {
+    changed: true,
+    notifyReferrer: !keepsSameCreator,
+  }
 }
 
 export async function getAffiliateSupport(req: Request, res: Response) {
@@ -299,6 +318,18 @@ export async function applyAffiliateSupportCode(req: Request, res: Response) {
       code: resolved.codeDoc.code,
       actorUserId: userId,
     })
+    if (result.changed && result.notifyReferrer) {
+      void sendPushOnce(
+        referrerUserId,
+        `affiliate:code-used:${userId}`,
+        "affiliate",
+        {
+          title: "Someone used your creator code",
+          body: "A creator selected your code. They’ll appear in your Affiliate dashboard until their first confirmed payment.",
+          url: "/profile-influencer?section=affiliate",
+        },
+      ).catch(error => console.warn("[affiliate] supporter-code push failed:", error?.message || error))
+    }
     return res.json({ ok: true, changed: result.changed })
   } catch (error: any) {
     if (error?.code === 11000) return res.status(409).json({ error: "referral_attribution_conflict" })
@@ -326,17 +357,13 @@ export async function trackAffiliateSupportCode(req: Request, res: Response) {
       expiresAt: new Date(now.getTime() + AFFILIATE_ATTRIBUTION_TTL_MS),
       source: "code",
     })
-    res.clearCookie(AFFILIATE_COOKIE_NAME, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: AFFILIATE_LEGACY_COOKIE_PATH,
-    })
+    clearAffiliateCookies(res)
     res.cookie(AFFILIATE_COOKIE_NAME, signAffiliateToken(tokenId), {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: AFFILIATE_COOKIE_PATH,
+      domain: AFFILIATE_COOKIE_DOMAIN,
       maxAge: AFFILIATE_ATTRIBUTION_TTL_MS,
     })
     return res.status(204).end()
@@ -421,6 +448,7 @@ export async function trackAffiliateClick(req: Request, res: Response) {
   }
 
   const code = typeof req.body?.code === "string" ? req.body.code.trim() : ""
+  const refreshExisting = req.body?.refreshExisting === true
   if (!/^[a-f0-9]{24}$/.test(code)) {
     return res.status(204).end()
   }
@@ -433,17 +461,25 @@ export async function trackAffiliateClick(req: Request, res: Response) {
         tokenHash: hashAffiliateToken(existingTokenId),
         referredUserId: { $exists: false },
         expiresAt: { $gt: new Date() },
-      }).select({ _id: 1 }).lean()
+      }).select({ _id: 1, expiresAt: 1 }).lean() as any
       if (existingClick) {
-        res.clearCookie(AFFILIATE_COOKIE_NAME, {
+        clearAffiliateCookies(res)
+        const remainingTtl = Math.max(1, new Date(existingClick.expiresAt).getTime() - Date.now())
+        res.cookie(AFFILIATE_COOKIE_NAME, signAffiliateToken(existingTokenId), {
           httpOnly: true,
           secure: process.env.NODE_ENV === "production",
           sameSite: "lax",
-          path: AFFILIATE_LEGACY_COOKIE_PATH,
+          path: AFFILIATE_COOKIE_PATH,
+          domain: AFFILIATE_COOKIE_DOMAIN,
+          maxAge: remainingTtl,
         })
         return res.status(204).end()
       }
     }
+
+    // Pre-signup refresh only migrates a still-valid cookie; it must not start
+    // a new attribution window for an old sessionStorage value.
+    if (refreshExisting) return res.status(204).end()
 
     const referrer = await User.findOne({ affiliateReferralCode: code, ...affiliateAccessQuery }).select({ _id: 1 }).lean() as any
     if (!referrer) return res.status(204).end()
@@ -458,18 +494,15 @@ export async function trackAffiliateClick(req: Request, res: Response) {
       expiresAt: new Date(now.getTime() + AFFILIATE_ATTRIBUTION_TTL_MS),
     })
 
-    // Remove cookies created by the previous signup-only path during rollout.
-    res.clearCookie(AFFILIATE_COOKIE_NAME, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: AFFILIATE_LEGACY_COOKIE_PATH,
-    })
+    // Remove host-only cookies from the old API-only flow and prior root-domain
+    // cookies before issuing the current shared-domain attribution cookie.
+    clearAffiliateCookies(res)
     res.cookie(AFFILIATE_COOKIE_NAME, signAffiliateToken(tokenId), {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: AFFILIATE_COOKIE_PATH,
+      domain: AFFILIATE_COOKIE_DOMAIN,
       maxAge: AFFILIATE_ATTRIBUTION_TTL_MS,
     })
     return res.status(204).end()

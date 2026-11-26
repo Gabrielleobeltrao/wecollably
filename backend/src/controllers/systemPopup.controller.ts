@@ -94,6 +94,7 @@ export async function getAdminSystemPopups(req: Request, res: Response) {
       { eventKey: { $regex: "^usage:(email|ai):.*:(70|90|100)$" } },
       { eventKey: { $regex: "^billing:ending-soon:" } },
       { eventKey: { $regex: "^inbox:brand-reply:" } },
+      { eventKey: { $regex: "^affiliate:code-used:" } },
     ], ...rangeFilter }).sort({ createdAt: -1 }).limit(100).lean(),
   ])
   const configByKey = new Map(configs.map(config => [config.popupKey, config] as const))
@@ -133,6 +134,8 @@ export async function getAdminSystemPopups(req: Request, res: Response) {
       pattern = "^inbox:brand-reply:"
     } else if (item.key === "plan_ending_soon") {
       pattern = "^billing:ending-soon:"
+    } else if (item.key === "affiliate_code_used") {
+      pattern = "^affiliate:code-used:"
     } else {
       const [, metric, threshold] = item.key.match(/^(email|ai)_usage_(70|90|100)$/) || []
       const metricKey = metric === "email" ? "email" : "ai"
@@ -189,7 +192,9 @@ export async function getAdminSystemPopups(req: Request, res: Response) {
       ? "brand_reply_received"
       : event.eventKey.startsWith("billing:ending-soon:")
         ? "plan_ending_soon"
-        : match ? `${match[1]}_usage_${match[2]}` : ""
+        : event.eventKey.startsWith("affiliate:code-used:")
+          ? "affiliate_code_used"
+          : match ? `${match[1]}_usage_${match[2]}` : ""
     const item = SYSTEM_PUSH_ALERT_CATALOG.find(alert => alert.key === key)
     const user: any = userById.get(String(event.userId))
     return {

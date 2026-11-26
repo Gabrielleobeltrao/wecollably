@@ -3,6 +3,7 @@ import mongoose from "mongoose"
 import { User } from "../models/user.js"
 import { PwaInstallation, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushNotification, WebPushPreference, WebPushSubscription } from "../models/webPush.js"
 import { getWebPushConfig, sendWebPush } from "../services/webPush.js"
+import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import type { WebPushPreferences } from "../services/webPush.js"
 
 function endpointAllowed(value: unknown): value is string {
@@ -50,23 +51,26 @@ export async function getUserPushSettings(req: Request, res: Response) {
   const userId = String((req as any).user?._id || "")
   if (!userId) return res.status(401).json({ error: "unauthorized" })
   const config = getWebPushConfig()
-  const [activeSubscriptions, savedPreferences] = await Promise.all([
+  const [activeSubscriptions, savedPreferences, user] = await Promise.all([
     WebPushSubscription.countDocuments({ userId, active: true }),
     WebPushPreference.findOneAndUpdate(
       { userId },
       { $setOnInsert: { userId, ...WEB_PUSH_PREFERENCE_DEFAULTS } },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     ).lean(),
+    User.findById(userId).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean(),
   ])
   return res.json({
     configured: config.configured,
     publicKey: config.configured ? config.publicKey : null,
     subscribed: activeSubscriptions > 0,
     deviceCount: activeSubscriptions,
+    affiliateAccessEnabled: isAffiliateAccessEnabled(user),
     preferences: {
       inbox: Boolean(savedPreferences?.inbox),
       usage: Boolean(savedPreferences?.usage),
       billing: Boolean(savedPreferences?.billing),
+      affiliate: savedPreferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
       productUpdates: Boolean(savedPreferences?.productUpdates),
     } satisfies WebPushPreferences,
   })
@@ -78,6 +82,7 @@ export async function updateUserPushPreferences(req: Request, res: Response) {
   const allowedKeys = Object.keys(WEB_PUSH_PREFERENCE_DEFAULTS) as Array<keyof typeof WEB_PUSH_PREFERENCE_DEFAULTS>
   const updates: Partial<WebPushPreferences> = {}
   for (const key of allowedKeys) {
+    if (key === "affiliate" && req.body?.[key] === undefined) continue
     if (typeof req.body?.[key] !== "boolean") return res.status(400).json({ error: `invalid_preference_${key}` })
     updates[key] = req.body[key]
   }
@@ -91,6 +96,7 @@ export async function updateUserPushPreferences(req: Request, res: Response) {
       inbox: Boolean(preferences?.inbox),
       usage: Boolean(preferences?.usage),
       billing: Boolean(preferences?.billing),
+      affiliate: preferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
       productUpdates: Boolean(preferences?.productUpdates),
     } satisfies WebPushPreferences,
   })
@@ -106,6 +112,7 @@ export async function adminUpdateUserPushPreferences(req: Request, res: Response
   const allowedKeys = Object.keys(WEB_PUSH_PREFERENCE_DEFAULTS) as Array<keyof typeof WEB_PUSH_PREFERENCE_DEFAULTS>
   const updates: Partial<WebPushPreferences> = {}
   for (const key of allowedKeys) {
+    if (key === "affiliate" && req.body?.[key] === undefined) continue
     if (typeof req.body?.[key] !== "boolean") return res.status(400).json({ error: `invalid_preference_${key}` })
     updates[key] = req.body[key]
   }
@@ -120,6 +127,7 @@ export async function adminUpdateUserPushPreferences(req: Request, res: Response
       inbox: Boolean(preferences?.inbox),
       usage: Boolean(preferences?.usage),
       billing: Boolean(preferences?.billing),
+      affiliate: preferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
       productUpdates: Boolean(preferences?.productUpdates),
     } satisfies WebPushPreferences,
   })

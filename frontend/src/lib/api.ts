@@ -283,6 +283,7 @@ export type UserPushPreferences = {
   inbox: boolean
   usage: boolean
   billing: boolean
+  affiliate: boolean
   productUpdates: boolean
 }
 
@@ -291,6 +292,7 @@ export type UserPushSettings = {
   publicKey: string | null
   subscribed: boolean
   deviceCount: number
+  affiliateAccessEnabled: boolean
   preferences: UserPushPreferences
 }
 
@@ -2675,11 +2677,11 @@ export async function requestAffiliateWithdrawal(amountCents: number, idempotenc
   return data
 }
 
-export async function trackAffiliateClick(code: string): Promise<void> {
+export async function trackAffiliateClick(code: string, refreshExisting = false): Promise<void> {
   const res = await apiFetch(`${API_ORIGIN}/affiliate/track`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ code, ...(refreshExisting ? { refreshExisting: true } : {}) }),
     globalLoading: false,
   })
   if (!res.ok) throw new Error("Failed to register affiliate visit")

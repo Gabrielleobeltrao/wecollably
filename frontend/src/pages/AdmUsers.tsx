@@ -239,7 +239,7 @@ export default function AdmUsers() {
 
   async function handlePushPreferenceChange(key: keyof UserPushPreferences) {
     if (!detail || !openId || savingPushPreference) return
-    const current = detail.appExperience?.pushPreferences || { inbox: true, usage: true, billing: true, productUpdates: true }
+    const current = detail.appExperience?.pushPreferences || { inbox: true, usage: true, billing: true, affiliate: true, productUpdates: true }
     const next = { ...current, [key]: !current[key] }
     setSavingPushPreference(key)
     try {
@@ -1000,8 +1000,10 @@ export default function AdmUsers() {
                         ["inbox", "Brand inbox messages"],
                         ["usage", "Usage limits"],
                         ["billing", "Plan and billing"],
+                        ["affiliate", "Creator code activity"],
                         ["productUpdates", "WeCollably updates"],
                       ]
+                      const visiblePreferenceLabels = preferenceLabels.filter(([key]) => key !== "affiliate" || detail.affiliate.enabled)
                       return <section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
                         <div className="flex items-center justify-between gap-3 border-b border-[#f0f2f6] pb-3">
                           <div className="flex items-center gap-2 text-xs font-bold text-[#2f2b54]"><Smartphone size={14} className="text-[#6f6aa1]" /> App & notifications</div>
@@ -1036,7 +1038,7 @@ export default function AdmUsers() {
                           <div className="py-3">
                             <div className="mb-2 text-[11px] font-semibold text-[#475569]">Notification categories</div>
                             <div className="grid gap-2 sm:grid-cols-2">
-                              {preferenceLabels.map(([key, label]) => {
+                              {visiblePreferenceLabels.map(([key, label]) => {
                                 const enabled = app?.pushPreferences[key] ?? true
                                 const savingPreference = savingPushPreference === key
                                 return <div key={key} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-[#e6e8ec] bg-[#fafbfc] px-3 py-2">
