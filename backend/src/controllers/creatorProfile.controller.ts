@@ -1,0 +1,201 @@
+import { Request, Response } from "express"
+import multer from "multer"
+import sharp from "sharp"
+import { User } from "../models/user.js"
+
+const PROFILE_PHOTO_MIMES = new Set(["image/jpeg", "image/png", "image/webp"])
+
+export const uploadCreatorProfilePhotoMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    if (PROFILE_PHOTO_MIMES.has(file.mimetype.toLowerCase())) callback(null, true)
+    else callback(new Error("Upload a JPG, PNG or WebP image"))
+  },
+}).single("image")
+
+type PublicSocialAccount = {
+  handle: string
+  followers: number
+  avgViews: number
+  engagementRate: number
+  verified: boolean
+}
+
+function count(value: unknown): number {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0
+}
+
+function publicProfilePayload(user: any) {
+  const settings = user.publicProfile || {}
+  const socials: Record<string, PublicSocialAccount> = {}
+  const platforms = [
+    ["instagram", "showInstagram"],
+    ["tiktok", "showTikTok"],
+    ["youtube", "showYouTube"],
+  ] as const
+
+  for (const [platform, enabledField] of platforms) {
+    const account = user.socialAccounts?.[platform]
+    const handle = String(account?.handle || "").trim().slice(0, 120)
+    if (!settings[enabledField] || !handle) continue
+    socials[platform] = {
+      handle,
+      followers: count(account?.followers),
+      avgViews: count(account?.avgViews),
+      engagementRate: Math.min(100, Math.max(0, Number(account?.engagementRate) || 0)),
+      verified: Boolean(account?.platformVerified),
+    }
+  }
+
+  const name = [user.firstName, user.lastName]
+    .map((part: unknown) => String(part || "").trim())
+    .filter(Boolean)
+    .join(" ")
+
+  return {
+    slug: String(settings.slug || ""),
+    name: name || "Creator",
+    photoUrl: user.profilePhotoMime
+      ? `/user/public-profile/${encodeURIComponent(String(settings.slug))}/photo`
+      : null,
+    bio: String(user.creatorProfile?.bio || "").slice(0, 1200),
+    niche: String(user.creatorProfile?.niche || "").slice(0, 120),
+    contentStyle: settings.showContentStyle
+      ? String(user.creatorProfile?.contentStyle || "").slice(0, 500)
+      : "",
+    languages: settings.showLanguages && Array.isArray(user.creatorProfile?.languages)
+      ? user.creatorProfile.languages.map((language: unknown) => String(language).slice(0, 60)).slice(0, 12)
+      : [],
+    location: settings.showLocation
+      ? [String(user.city || "").trim(), String(user.country || "").trim()].filter(Boolean).join(", ")
+      : "",
+    socialAccounts: socials,
+    published: true,
+  }
+}
+
+function imageBuffer(value: any): Buffer | null {
+  if (!value) return null
+  if (Buffer.isBuffer(value)) return value
+  if (value?.buffer && Buffer.isBuffer(value.buffer)) return value.buffer
+  if (Array.isArray(value?.data)) return Buffer.from(value.data)
+  try { return Buffer.from(value) } catch { return null }
+}
+
+function sendProfilePhoto(res: Response, data: any, mime: unknown) {
+  const buffer = imageBuffer(data)
+  if (!buffer?.length) return res.status(404).send("No profile photo")
+  const safeMime = PROFILE_PHOTO_MIMES.has(String(mime)) ? String(mime) : "image/webp"
+  res.setHeader("Content-Type", safeMime)
+  res.setHeader("X-Content-Type-Options", "nosniff")
+  res.setHeader("Cache-Control", "private, no-cache, max-age=0")
+  return res.status(200).end(buffer)
+}
+
+export async function getPublicCreatorProfile(req: Request, res: Response) {
+  try {
+    const slug = String(req.params.slug || "").toLowerCase()
+    if (slug.length > 80 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+      return res.status(404).json({ error: "creator_profile_not_found" })
+    }
+
+    const user = await User.findOne({ "publicProfile.slug": slug, "publicProfile.published": true })
+      .select([
+        "firstName", "lastName", "creatorProfile.niche", "creatorProfile.bio",
+        "creatorProfile.contentStyle", "creatorProfile.languages", "publicProfile",
+        "socialAccounts.instagram.handle", "socialAccounts.instagram.followers",
+        "socialAccounts.instagram.avgViews", "socialAccounts.instagram.engagementRate",
+        "socialAccounts.instagram.platformVerified", "socialAccounts.tiktok.handle",
+        "socialAccounts.tiktok.followers", "socialAccounts.tiktok.avgViews",
+        "socialAccounts.tiktok.engagementRate", "socialAccounts.tiktok.platformVerified",
+        "socialAccounts.youtube.handle", "socialAccounts.youtube.followers",
+        "socialAccounts.youtube.avgViews", "socialAccounts.youtube.engagementRate",
+        "socialAccounts.youtube.platformVerified", "city", "country", "profilePhotoMime",
+      ].join(" "))
+      .lean() as any
+
+    if (!user) return res.status(404).json({ error: "creator_profile_not_found" })
+    return res.json(publicProfilePayload(user))
+  } catch (error) {
+    console.error("getPublicCreatorProfile error:", error)
+    return res.status(500).json({ error: "could_not_load_creator_profile" })
+  }
+}
+
+export async function getPublicCreatorProfilePhoto(req: Request, res: Response) {
+  try {
+    const slug = String(req.params.slug || "").toLowerCase()
+    const user = await User.findOne({ "publicProfile.slug": slug, "publicProfile.published": true })
+      .select("+profilePhotoData profilePhotoMime")
+      .lean() as any
+    if (!user) return res.status(404).send("Creator profile not found")
+    return sendProfilePhoto(res, user.profilePhotoData, user.profilePhotoMime)
+  } catch (error) {
+    console.error("getPublicCreatorProfilePhoto error:", error)
+    return res.status(404).send("Creator profile not found")
+  }
+}
+
+export async function getOwnCreatorProfilePhoto(req: Request, res: Response) {
+  try {
+    const authUser = (req as any).user
+    if (!authUser?._id) return res.status(401).send("unauthorized")
+    const user = await User.findById(authUser._id).select("+profilePhotoData profilePhotoMime").lean() as any
+    if (!user) return res.status(404).send("user_not_found")
+    return sendProfilePhoto(res, user.profilePhotoData, user.profilePhotoMime)
+  } catch (error) {
+    console.error("getOwnCreatorProfilePhoto error:", error)
+    return res.status(404).send("Profile photo not found")
+  }
+}
+
+export async function uploadOwnCreatorProfilePhoto(req: Request, res: Response) {
+  try {
+    const authUser = (req as any).user
+    if (!authUser?._id) return res.status(401).json({ error: "unauthorized" })
+    if (!req.file) return res.status(400).json({ error: "profile_photo_required" })
+
+    const metadata = await sharp(req.file.buffer, { limitInputPixels: 20_000_000 }).metadata()
+    const actualMime = metadata.format === "jpeg" ? "image/jpeg"
+      : metadata.format === "png" ? "image/png"
+      : metadata.format === "webp" ? "image/webp"
+      : null
+    if (!actualMime || actualMime !== req.file.mimetype.toLowerCase() || !metadata.width || !metadata.height) {
+      return res.status(400).json({ error: "invalid_profile_photo" })
+    }
+
+    const optimized = await sharp(req.file.buffer, { limitInputPixels: 20_000_000 })
+      .rotate()
+      .resize({ width: 900, height: 900, fit: "cover", withoutEnlargement: true })
+      .webp({ quality: 84 })
+      .toBuffer()
+
+    const updated = await User.findByIdAndUpdate(
+      authUser._id,
+      { $set: { profilePhotoData: optimized, profilePhotoMime: "image/webp" } },
+      { new: true },
+    ).select("profilePhotoMime updatedAt")
+    if (!updated) return res.status(404).json({ error: "user_not_found" })
+
+    return res.json({
+      ok: true,
+      photoUrl: `/user/me/profile-photo?v=${encodeURIComponent(String(updated.updatedAt?.getTime?.() || Date.now()))}`,
+    })
+  } catch (error: any) {
+    console.error("uploadOwnCreatorProfilePhoto error:", error)
+    return res.status(400).json({ error: error?.message || "could_not_upload_profile_photo" })
+  }
+}
+
+export async function deleteOwnCreatorProfilePhoto(req: Request, res: Response) {
+  const authUser = (req as any).user
+  if (!authUser?._id) return res.status(401).json({ error: "unauthorized" })
+  const result = await User.updateOne(
+    { _id: authUser._id },
+    { $unset: { profilePhotoData: 1 }, $set: { profilePhotoMime: null } },
+  )
+  if (!result.matchedCount) return res.status(404).json({ error: "user_not_found" })
+  return res.json({ ok: true })
+}

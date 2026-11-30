@@ -7,6 +7,7 @@ import Layout from './components/layout/Layout'
 import Brands from './pages/Brands'
 import InfluencerTemplate from './pages/InfluencerTemplate'
 import InfluencerProfile from './pages/InfluencerProfile'
+import PublicCreatorProfile from './pages/CreatorPublicProfile'
 import ProtectedRoute from './components/ProtectedRoute'
 import LandingPage from './pages/LandingPage'
 import Register from './pages/Registrer'
@@ -114,6 +115,11 @@ function App() {
           element={
             <TermsOfService />
           } 
+        />
+
+        <Route
+          path="/creator/:slug"
+          element={<PublicCreatorProfile />}
         />
 
         <Route element={<ProtectedRoute />}>

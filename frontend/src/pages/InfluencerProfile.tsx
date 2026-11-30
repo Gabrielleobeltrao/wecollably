@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import AppExperienceSettings from "../components/AppExperienceSettings"
 import {
-  User as UserIcon, CreditCard, RefreshCw, Crown,
+  User as UserIcon, CreditCard, RefreshCw, Crown, Globe2,
   Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, AlertCircle, XCircle, LogOut,
   Sparkles, Instagram, Youtube, Music2, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag, Settings as SettingsIcon, Play, Gift, Search, FileText, Inbox as InboxIcon, LockKeyhole,
 } from "lucide-react"
@@ -37,6 +37,7 @@ import { authClient } from "../lib/authClient"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
 import ModalShell from "../components/ModalShell"
+import { CreatorProfileOwnerView } from "./CreatorPublicProfile"
 
 const MAIL_DOMAIN = "wecollably.com"
 
@@ -102,7 +103,7 @@ type User = {
   followupTemplates?: { body: string }[]
 }
 
-type Tab = "personal" | "affiliate" | "settings"
+type Tab = "profile" | "personal" | "affiliate" | "settings"
 type AffiliateReferralStatus = "Active" | "Pending" | "Cancelled"
 type AffiliateReferral = {
   name: string
@@ -223,7 +224,7 @@ export default function InfluencerProfile() {
   const isLocalAffiliateDemo = import.meta.env.DEV && /^demo@/i.test(user.email || "")
   const navigate = useNavigate()
 
-  const [tab, setTab] = useState<Tab>(() => searchParams.get("section") === "affiliate" ? "affiliate" : searchParams.get("section") === "settings" ? "settings" : "personal")
+  const [tab, setTab] = useState<Tab>(() => searchParams.get("section") === "affiliate" ? "affiliate" : searchParams.get("section") === "settings" ? "settings" : searchParams.get("section") === "personal" ? "personal" : "profile")
   const [tutorialRestarting, setTutorialRestarting] = useState(false)
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
@@ -331,24 +332,6 @@ export default function InfluencerProfile() {
       youtube:   hydrateManual(s.youtube),
     }
   })
-  const socialAutoState = useAutoSave(
-    socialForm,
-    async (f) => {
-      const updated = await saveProfile({
-        socialAccounts: {
-          instagram: f.instagram,
-          tiktok:    f.tiktok,
-          youtube:   f.youtube,
-        },
-      })
-      if (updated) localStorage.setItem("user", JSON.stringify(updated))
-    },
-    { enabled: tab === "personal", delay: 900 },
-  )
-
-  function setSocialField(p: PlatformKey, field: keyof ManualSocial, value: string) {
-    setSocialForm((prev) => ({ ...prev, [p]: { ...prev[p], [field]: value } }))
-  }
 
   // ===== (legacy oauth bloco — não tocar; mantido pra restaurar quando reativar) =====
   // Descomenta tudo abaixo (state + creator profile auto-save + OAuth callback handler)
@@ -557,6 +540,40 @@ export default function InfluencerProfile() {
   function setPrimary(idx: number) {
     setAddresses((prev) => prev.map((a, i) => ({ ...a, isPrimary: i === idx })))
   }
+
+  function syncProfileUser(updated: any) {
+    if (!updated) return
+    localStorage.setItem("user", JSON.stringify(updated))
+    setForm((prev) => ({
+      ...prev,
+      firstName: updated.firstName ?? "",
+      lastName: updated.lastName ?? "",
+      city: updated.city ?? "",
+      country: updated.country ?? "",
+    }))
+    const savedAddresses = Array.isArray(updated.addresses) ? updated.addresses : null
+    if (savedAddresses) {
+      setAddresses(savedAddresses.map((address: any) => ({
+        _id: address?._id ? String(address._id) : undefined,
+        label: String(address?.label || ""),
+        country: String(address?.country || ""),
+        city: String(address?.city || ""),
+        street: String(address?.street || ""),
+        number: String(address?.number || ""),
+        complement: String(address?.complement || ""),
+        neighborhood: String(address?.neighborhood || ""),
+        state: String(address?.state || ""),
+        zipCode: String(address?.zipCode || ""),
+        isPrimary: Boolean(address?.isPrimary),
+      })))
+    }
+    const refreshedSocials = updated.socialAccounts || {}
+    setSocialForm({
+      instagram: hydrateManual(refreshedSocials.instagram),
+      tiktok: hydrateManual(refreshedSocials.tiktok),
+      youtube: hydrateManual(refreshedSocials.youtube),
+    })
+  }
   const addressesAutoState = useAutoSave(
     addresses,
     async (list) => {
@@ -644,7 +661,7 @@ export default function InfluencerProfile() {
     if (tab === "settings") {
       loadBilling()
     }
-    if (tab === "personal") {
+    if (tab === "settings") {
       loadAffiliateSupport()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -875,6 +892,10 @@ export default function InfluencerProfile() {
     : formatAffiliateCurrency(0, "usd")
   const commissionPercent = affiliateCommissionRateBps / 100
 
+  if (tab === "profile") {
+    return <CreatorProfileOwnerView onBack={() => setTab("personal")} onSaved={syncProfileUser} />
+  }
+
   return (
     <main className="flex w-full min-w-0 max-w-full flex-col px-4 pb-10 lg:px-10">
       {/* ===== Header card ===== */}
@@ -934,27 +955,27 @@ export default function InfluencerProfile() {
 
       {/* ===== Tabs ===== */}
       <nav className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-1 flex items-center overflow-x-auto">
+        <TabButton active={false} onClick={() => setTab("profile")} icon={<Globe2 size={14} />}>Profile</TabButton>
         <TabButton active={tab === "personal"}  onClick={() => setTab("personal")}  icon={<UserIcon size={14} />}>Personal info</TabButton>
         <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<UsersRound size={14} />}>Affiliate</TabButton>
         <TabButton active={tab === "settings"}  onClick={() => setTab("settings")}  icon={<SettingsIcon size={14} />}>Settings</TabButton>
       </nav>
 
       {/* ===== Personal info ===== */}
-      {tab === "personal" && (
+      {(tab === "personal" || tab === "settings") && (
         <div className="mt-4 flex flex-col gap-4">
+          {tab === "personal" && (
           <SectionCard
             icon={<UserIcon size={14} />}
-            title="Identity"
-            subtitle="The basics — how brands see you."
+            title="Personal information"
+            subtitle="Private account details and contact information. Your public name and photo are edited on Profile."
             actions={<AutoSaveIndicator state={personalAutoState} />}
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="First name">
-                <TextInput value={form.firstName ?? ""} onChange={(v) => setField("firstName", v)} placeholder="Your first name" />
-              </Field>
-              <Field label="Last name">
-                <TextInput value={form.lastName ?? ""} onChange={(v) => setField("lastName", v)} placeholder="Your last name" />
-              </Field>
+              <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#eeeaf5] bg-[#fcfbff] px-4 py-3">
+                <div className="min-w-0"><div className="text-[10px] font-extrabold uppercase tracking-wide text-[#8a7db5]">Public creator name</div><div className="mt-1 truncate text-sm font-bold text-[#2f2b54]">{[form.firstName, form.lastName].filter(Boolean).join(" ") || "Add your name on Profile"}</div></div>
+                <button type="button" onClick={() => setTab("profile")} className="h-9 shrink-0 rounded-full border border-[#e3ddef] bg-white px-4 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f8f5ff]">Open Profile</button>
+              </div>
               <Field label="Birthday" icon={<CalendarIcon size={12} />} hint="MM/DD/YYYY">
                 <MaskedInput value={form.birthday ?? ""} onChange={(v) => setField("birthday", v)} placeholder="MM/DD/YYYY" />
               </Field>
@@ -963,7 +984,9 @@ export default function InfluencerProfile() {
               </Field>
             </div>
           </SectionCard>
+          )}
 
+          {tab === "settings" && (
           <SectionCard
             icon={<Mail size={14} />}
             title="Email handle"
@@ -1031,7 +1054,9 @@ export default function InfluencerProfile() {
               <span>Your email will be: <b className="text-[#2f2b54]">{(form.username || user?.username || "your-name").trim() || "your-name"}@{MAIL_DOMAIN}</b></span>
             </div>
           </SectionCard>
+          )}
 
+          {tab === "personal" && (
           <SectionCard
             icon={<MapPin size={14} />}
             title="Addresses"
@@ -1076,7 +1101,9 @@ export default function InfluencerProfile() {
               </div>
             )}
           </SectionCard>
+          )}
 
+          {tab === "settings" && (
           <SectionCard
             icon={<Heart size={14} />}
             title="Creator support"
@@ -1140,57 +1167,34 @@ export default function InfluencerProfile() {
             )}
             {affiliateSupportError && <p className="mt-2 text-xs text-red-600">{affiliateSupportError}</p>}
           </SectionCard>
+          )}
 
         </div>
       )}
 
-      {/* ===== Social accounts (manual entry — alimenta variáveis de template) ===== */}
+      {/* ===== Social account summary; editing lives on the public profile ===== */}
       {tab === "personal" && (
         <div className="mt-4">
           <SectionCard
             icon={<Sparkles size={14} />}
             title="Social accounts"
-            subtitle="Add your social profiles and audience numbers to use them in your templates. Changes save automatically."
-            actions={<AutoSaveIndicator state={socialAutoState} />}
+            subtitle="Edit channels and choose what brands can see directly on your Profile page."
+            actions={<button type="button" onClick={() => setTab("profile")} className="text-xs font-bold text-[#5e51a8] hover:text-[#bf2d99]">Open Profile</button>}
           >
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <SocialManualCard
-                icon={<Instagram size={16} />}
-                name="Instagram"
-                gradient="from-pink-500 to-purple-500"
-                handlePrefix="@"
-                value={socialForm.instagram}
-                onChange={(field, v) => setSocialField("instagram", field, v)}
-              />
-              <SocialManualCard
-                icon={<Music2 size={16} />}
-                name="TikTok"
-                gradient="from-[#2f2b54] to-[#6f6aa1]"
-                handlePrefix="@"
-                value={socialForm.tiktok}
-                onChange={(field, v) => setSocialField("tiktok", field, v)}
-              />
-              <SocialManualCard
-                icon={<Youtube size={16} />}
-                name="YouTube"
-                gradient="from-red-500 to-red-600"
-                handlePrefix=""
-                handleLabel="Channel"
-                followersLabel="Subscribers"
-                value={socialForm.youtube}
-                onChange={(field, v) => setSocialField("youtube", field, v)}
-              />
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              {([
+                ["instagram", "Instagram", <Instagram size={16} />],
+                ["tiktok", "TikTok", <Music2 size={16} />],
+                ["youtube", "YouTube", <Youtube size={16} />],
+              ] as const).map(([key, name, icon]) => {
+                const account = socialForm[key]
+                return <div key={key} className="flex min-w-0 items-center gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f3effb] text-[#6f62a2]">{icon}</span>
+                  <div className="min-w-0"><div className="text-xs font-bold text-[#2f2b54]">{name}</div><div className="mt-1 truncate text-[10px] text-[#7b748f]">{account.handle ? `@${account.handle.replace(/^@/, "")}` : "Not added yet"}</div>{Number(account.followers) > 0 && <div className="mt-1 text-[9px] font-semibold text-[#8a7db5]">{new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(Number(account.followers))} followers</div>}</div>
+                </div>
+              })}
             </div>
-
-            <div className="mt-5 rounded-xl border border-[#e6e8ec] bg-[#f8f9fb] p-4 text-xs text-[#64748b] flex items-start gap-2.5">
-              <Sparkles size={14} className="shrink-0 mt-0.5 text-[#6f6aa1]" />
-              <div>
-                These numbers become variables in your email templates — e.g.{" "}
-                <code className="px-1 py-0.5 rounded bg-white border border-[#e6e8ec] text-[#2f2b54]">{"{{instagramFollowers}}"}</code>,{" "}
-                <code className="px-1 py-0.5 rounded bg-white border border-[#e6e8ec] text-[#2f2b54]">{"{{tiktokHandle}}"}</code>,{" "}
-                <code className="px-1 py-0.5 rounded bg-white border border-[#e6e8ec] text-[#2f2b54]">{"{{totalReach}}"}</code>. Empty fields are skipped silently in the email.
-              </div>
-            </div>
+            <p className="mt-4 rounded-xl border border-[#e6e8ec] bg-[#f8f9fb] p-4 text-xs leading-relaxed text-[#64748b]">Your social handles and audience numbers remain available to email templates. Profile visibility is controlled separately, so you can keep details private while still using them in pitches.</p>
           </SectionCard>
         </div>
       )}
@@ -2174,157 +2178,6 @@ function AddressEntryCard({
         </div>
       </div>
     </div>
-  )
-}
-
-function SocialManualCard({
-  icon, name, gradient, handlePrefix = "@",
-  handleLabel = "Handle", followersLabel = "Followers",
-  value, onChange,
-}: {
-  icon: React.ReactNode
-  name: string
-  gradient: string
-  handlePrefix?: string
-  handleLabel?: string
-  followersLabel?: string
-  value: {
-    handle: string; followers: string; avgViews: string; engagementRate: string;
-    topCountry: string; ageRange: string; genderSplit: string;
-  }
-  onChange: (field: keyof typeof value, v: string) => void
-}) {
-  const connected = !!value.handle.trim()
-  return (
-    <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 flex flex-col gap-3">
-      <div className="flex items-center gap-2.5">
-        <div className={`w-9 h-9 rounded-full bg-gradient-to-br ${gradient} text-white flex items-center justify-center shrink-0`}>
-          {icon}
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="text-sm font-bold text-[#2f2b54] truncate">{name}</div>
-          <div className={`text-[10px] uppercase tracking-wider font-bold mt-0.5 ${
-            connected ? "text-emerald-600" : "text-[#98a2b3]"
-          }`}>
-            {connected ? "✓ Set up" : "Not set"}
-          </div>
-        </div>
-      </div>
-
-      {/* Connect CTA — disabled placeholder. Quando OAuth reativar, o botão
-          dispara o fluxo, mas os campos manuais abaixo continuam sendo a
-          fonte das variáveis (OAuth só serve pra selo "Verified"). */}
-      <button
-        type="button"
-        disabled
-        className="w-full h-9 rounded-xl border border-dashed border-[#cbd5e1] bg-[#f8f9fb] text-[#98a2b3] text-xs font-bold inline-flex items-center justify-center gap-2 cursor-not-allowed"
-      >
-        Connect {name}
-        <span className="text-[8px] font-bold rounded-full px-1.5 py-0.5 uppercase tracking-wider bg-amber-100 text-amber-700">
-          Soon
-        </span>
-      </button>
-
-      <div className="flex flex-col gap-2.5">
-        <SocialField label={handleLabel} prefix={handlePrefix}>
-          <input
-            type="text"
-            value={value.handle}
-            onChange={(e) => onChange("handle", e.target.value.replace(/^@/, ""))}
-            placeholder="yourname"
-            className="w-full h-9 px-2.5 text-sm text-[#2f2b54] bg-transparent focus:outline-none"
-          />
-        </SocialField>
-
-        <div className="grid grid-cols-2 gap-2">
-          <SocialField label={followersLabel}>
-            <input
-              type="number"
-              min={0}
-              value={value.followers}
-              onChange={(e) => onChange("followers", e.target.value)}
-              placeholder="0"
-              className="w-full h-9 px-2.5 text-sm text-[#2f2b54] bg-transparent focus:outline-none no-spinner"
-            />
-          </SocialField>
-          <SocialField label="Avg views">
-            <input
-              type="number"
-              min={0}
-              value={value.avgViews}
-              onChange={(e) => onChange("avgViews", e.target.value)}
-              placeholder="0"
-              className="w-full h-9 px-2.5 text-sm text-[#2f2b54] bg-transparent focus:outline-none no-spinner"
-            />
-          </SocialField>
-        </div>
-
-        <SocialField label="Engagement rate (%)">
-          <input
-            type="number"
-            min={0}
-            max={100}
-            step={0.1}
-            value={value.engagementRate}
-            onChange={(e) => onChange("engagementRate", e.target.value)}
-            placeholder="4.5"
-            className="w-full h-9 px-2.5 text-sm text-[#2f2b54] bg-transparent focus:outline-none no-spinner"
-          />
-        </SocialField>
-
-        <div className="grid grid-cols-2 gap-2">
-          <SocialField label="Top country">
-            <input
-              type="text"
-              value={value.topCountry}
-              onChange={(e) => onChange("topCountry", e.target.value)}
-              placeholder="US"
-              maxLength={40}
-              className="w-full h-9 px-2.5 text-sm text-[#2f2b54] bg-transparent focus:outline-none"
-            />
-          </SocialField>
-          <SocialField label="Age range">
-            <input
-              type="text"
-              value={value.ageRange}
-              onChange={(e) => onChange("ageRange", e.target.value)}
-              placeholder="18-34"
-              maxLength={20}
-              className="w-full h-9 px-2.5 text-sm text-[#2f2b54] bg-transparent focus:outline-none"
-            />
-          </SocialField>
-        </div>
-
-        <SocialField label="Gender split">
-          <input
-            type="text"
-            value={value.genderSplit}
-            onChange={(e) => onChange("genderSplit", e.target.value)}
-            placeholder="70% F / 30% M"
-            maxLength={40}
-            className="w-full h-9 px-2.5 text-sm text-[#2f2b54] bg-transparent focus:outline-none"
-          />
-        </SocialField>
-      </div>
-    </div>
-  )
-}
-
-function SocialField({
-  label, prefix, children,
-}: {
-  label: string
-  prefix?: string
-  children: React.ReactNode
-}) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">{label}</span>
-      <div className="flex items-center rounded-xl border border-[#e6e8ec] bg-white focus-within:border-[#2f2b54]/40 focus-within:ring-2 focus-within:ring-[#2f2b54]/10">
-        {prefix && <span className="pl-2.5 text-[#98a2b3] text-sm font-mono">{prefix}</span>}
-        {children}
-      </div>
-    </label>
   )
 }
 

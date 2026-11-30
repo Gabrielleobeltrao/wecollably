@@ -591,6 +591,60 @@ export async function saveProfile(form: any) {
   return data.user
 }
 
+export type PublicCreatorProfile = {
+  slug: string
+  name: string
+  photoUrl: string | null
+  bio: string
+  niche: string
+  contentStyle: string
+  languages: string[]
+  location: string
+  published: boolean
+  socialAccounts: Partial<Record<"instagram" | "tiktok" | "youtube", {
+    handle: string
+    followers: number
+    avgViews: number
+    engagementRate: number
+    verified: boolean
+  }>>
+}
+
+export async function getPublicCreatorProfile(slug: string): Promise<PublicCreatorProfile> {
+  const res = await apiFetch(`${BASE_URL}/user/public-profile/${encodeURIComponent(slug)}`, {
+    method: "GET",
+    globalLoading: false,
+    cache: "no-store",
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Creator profile not found")
+  return data as PublicCreatorProfile
+}
+
+export async function uploadMyCreatorProfilePhoto(file: File): Promise<{ ok: true; photoUrl: string }> {
+  const body = new FormData()
+  body.append("image", file)
+  const res = await apiFetch(`${BASE_URL}/user/me/profile-photo`, {
+    method: "PUT",
+    body,
+    globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not upload profile photo")
+  return data as { ok: true; photoUrl: string }
+}
+
+export async function deleteMyCreatorProfilePhoto(): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/user/me/profile-photo`, {
+    method: "DELETE",
+    globalLoading: false,
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data?.error || "Could not remove profile photo")
+  }
+}
+
 // ===== Templates =====
 export type TemplateType = "initial" | "followup" | "opened_noreply"
 

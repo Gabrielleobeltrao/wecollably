@@ -372,6 +372,24 @@ const userSchema = new Schema({
     languages:    { type: [String], default: [] }, // ex: ["English", "Portuguese"]
   },
 
+  // Public creator page. Publication is opt-in; public endpoints return only
+  // explicitly selected fields and never serialize the full user document.
+  publicProfile: {
+    slug:             { type: String, lowercase: true, trim: true, default: undefined },
+    published:        { type: Boolean, default: false },
+    showLocation:     { type: Boolean, default: false },
+    showContentStyle: { type: Boolean, default: false },
+    showLanguages:    { type: Boolean, default: false },
+    showInstagram:    { type: Boolean, default: false },
+    showTikTok:       { type: Boolean, default: false },
+    showYouTube:      { type: Boolean, default: false },
+  },
+
+  // Binary stays excluded from normal user reads/serialization. Image delivery
+  // is handled by dedicated authenticated-owner and published-profile routes.
+  profilePhotoData: { type: Buffer, default: undefined, select: false },
+  profilePhotoMime: { type: String, default: null },
+
   // Contas sociais (manual + OAuth) — alimentam variáveis dos templates e selo "Verified"
   socialAccounts: { type: SocialAccountsSchema, default: () => ({}) },
 
@@ -511,6 +529,11 @@ userSchema.set("toJSON", {
 userSchema.index(
   { affiliateReferralCode: 1 },
   { unique: true, partialFilterExpression: { affiliateReferralCode: { $type: "string" } } },
+)
+
+userSchema.index(
+  { "publicProfile.slug": 1 },
+  { unique: true, sparse: true },
 )
 
 export type UserDoc = InferSchemaType<typeof userSchema> & {
