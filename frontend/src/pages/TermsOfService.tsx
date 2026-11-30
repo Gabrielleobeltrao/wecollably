@@ -1,242 +1,97 @@
 import { Link } from "react-router-dom"
 
+const linkClass = "underline underline-offset-2"
+
 export default function TermsOfService() {
   return (
-    <>
-      {/* HEADER */}
-      <header className="flex items-center justify-between max-w-6xl mx-auto px-6 sm:px-10 py-5">
-        <Link
-          to="/"
-          className="text-2xl font-bold gradient-brand-text"
-        >
-          WeCollably
-        </Link>
-        <Link
-          to="/login"
-          className="text-sm font-semibold text-white px-5 py-2.5 rounded-lg shadow hover:opacity-90 transition gradient-brand"
-        >
-          Login
-        </Link>
+    <div className="min-h-screen bg-[#fdfbff] text-[#2f2b54]">
+      <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5 sm:px-10">
+        <Link to="/" className="text-2xl font-bold gradient-brand-text">WeCollably</Link>
+        <Link to="/login" className="rounded-full gradient-brand px-5 py-2.5 text-sm font-semibold text-white">Login</Link>
       </header>
 
-      {/* PAGE CONTENT */}
-      <main className="max-w-3xl mx-auto px-6 sm:px-10 pb-24 pt-10 text-black">
-        <h1 className="text-3xl font-bold mb-6 text-black">Terms of Service</h1>
-        <p className="text-sm mb-10 text-black">
-          Last updated: June, 2026
-        </p>
+      <main className="mx-auto max-w-3xl px-6 pb-20 pt-8 sm:px-10">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#8a7db5]">Legal</p>
+        <h1 className="mt-2 text-3xl font-bold sm:text-4xl">Terms of Service</h1>
+        <p className="mt-3 text-sm text-[#746c8d]">Last updated: November 29, 2026</p>
 
-        <section className="space-y-6 text-base leading-relaxed text-black">
-          {/* ============ 1. AGREEMENT ============ */}
-          <h2 className="text-xl font-semibold text-black">1. Agreement to terms</h2>
+        <article className="mt-9 space-y-5 text-[15px] leading-7 text-[#47415f]">
           <p>
-            By creating an account or using WeCollably, you agree to these Terms of
-            Service. If you do not agree, do not use the platform.
+            These Terms govern your access to and use of WeCollably. By creating an account or using the service, you agree to them. If you do not agree, do not use WeCollably.
           </p>
 
-          {/* ============ 2. YOUR ACCOUNT ============ */}
-          <h2 className="text-xl font-semibold mt-10 text-black">2. Your account</h2>
+          <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">1. Accounts and eligibility</h2>
           <p>
-            You're responsible for the activity in your account and for keeping
-            your login credentials secure. You must verify the email you sign up
-            with — accounts using unverified, disposable, or platform-generated
-            (<code>@wecollably.com</code>) addresses are blocked.
-          </p>
-          <p>
-            You must be at least 13 years old to use WeCollably, and you confirm
-            that the personal and brand-collaboration information you enter is
-            accurate.
+            You must provide accurate account information, protect your sign-in credentials and be at least 13 years old. You are responsible for activity performed through your account and for keeping your profile information current.
           </p>
 
-          {/* ============ 3. EMAIL USE ============ */}
-          <h2 className="text-xl font-semibold mt-10 text-black">3. Email use &amp; outreach rules</h2>
+          <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">2. Outreach and platform email</h2>
           <p>
-            When you send emails through WeCollably, those emails go out from
-            your <code>&lt;username&gt;@wecollably.com</code> address using our
-            outbound email provider. By sending you confirm:
+            Creator outreach is sent from the WeCollably platform email address associated with your account. WeCollably is not a personal Gmail or Outlook mailbox and should not be used to register for unrelated services or recover passwords elsewhere. Replies to supported outreach messages are handled in the WeCollably inbox.
           </p>
-          <ul className="list-disc list-inside pl-4 space-y-2">
-            <li>
-              You will follow all applicable anti-spam laws (CAN-SPAM, CASL,
-              GDPR, LGPD, and equivalents) — including disclosing your identity,
-              honoring opt-out requests, and only contacting recipients who can
-              legitimately receive your message.
-            </li>
-            <li>
-              You will not use WeCollably to send illegal content, harassment,
-              threats, deceptive pitches, malware, or unsolicited bulk
-              commercial email to recipients outside the platform's brand
-              directory or your own opted-in contacts.
-            </li>
-            <li>
-              You will not misrepresent your identity or affiliation when
-              contacting brands.
-            </li>
-            <li>
-              You will not use the platform email address (
-              <code>@wecollably.com</code>) to register for unrelated third-party
-              services, recover passwords elsewhere, or otherwise treat the
-              platform as a disposable inbox provider.
-            </li>
+          <p>When using email, you agree that you will:</p>
+          <ul className="list-disc space-y-2 pl-6">
+            <li>Follow applicable email, privacy, advertising and anti-spam laws, including honoring opt-out or do-not-contact requests where required.</li>
+            <li>Use accurate identity and contact information and send messages only to recipients you have a lawful basis to contact.</li>
+            <li>Not send unlawful, deceptive, abusive, threatening, harmful or unsolicited bulk messages, or use the service to distribute malware or phishing content.</li>
+            <li>Review recipients, subject lines, links, attachments and message content before sending, including AI-generated content.</li>
           </ul>
           <p>
-            If our delivery provider or recipients flag your behavior as abusive
-            (high bounce rates, complaints, spam reports), we may suspend
-            outgoing email, pause your account, or terminate the subscription
-            without refund.
+            Email delivery depends on recipient mail systems and provider signals. WeCollably cannot guarantee inbox placement, opens, clicks, replies or brand collaborations. Open and click tracking may be incomplete or inaccurate because of recipient email-client behavior and privacy tools. We may limit or suspend sending when provider feedback or account behavior indicates abuse, high bounce rates or security risk.
           </p>
 
-          {/* ============ 4. SOCIAL CONNECTIONS ============ */}
-          <h2 className="text-xl font-semibold mt-10 text-black">4. Social account connections</h2>
+          <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">3. Plans, usage and billing</h2>
           <p>
-            If you connect Instagram, TikTok, or YouTube, you authorize us to
-            read the public stats and metadata listed in the Privacy Policy. You
-            confirm that you have the right to grant that permission and that
-            the connected accounts belong to you.
+            We offer Free, Pro, Plus and Max access with plan-specific limits and features. The current plan cards describe the available monthly email, AI-credit and template allowances. Plus includes automated follow-up features; Max includes campaigns. Limits, prices and features may change, subject to applicable notice requirements.
           </p>
           <p>
-            You can disconnect any social account at any time inside your
-            profile. We will stop syncing data on disconnect, though previously
-            cached stats may remain in templates you already saved.
+            Paid subscriptions are billed through Stripe and may renew automatically as shown at checkout. You can manage or cancel an eligible Stripe subscription through Billing &amp; Payments. Administrator-granted or gifted access may not have a Stripe subscription or customer portal and may have a set expiration date instead. Cancellation generally takes effect at the end of the paid billing period, subject to the checkout terms and applicable law.
           </p>
 
-          {/* ============ 5. AI ============ */}
-          <h2 className="text-xl font-semibold mt-10 text-black">5. AI-generated content</h2>
+          <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">4. AI-generated content</h2>
           <p>
-            WeCollably can generate template drafts using OpenAI. AI output is
-            provided as-is — you remain responsible for reviewing every
-            generated message before it is sent. We make no warranty that
-            generated text is accurate, appropriate, or compliant with any
-            specific brand's outreach policy.
-          </p>
-          <p>
-            AI usage is metered by per-plan credits. Once your credits are
-            exhausted you can still write templates by hand or upgrade to a tier
-            with more credits.
+            AI tools can create starting drafts from instructions and relevant profile or brand context. AI output may be incomplete, inaccurate or unsuitable. You are responsible for reviewing and editing any output before saving or sending it. AI usage may consume credits according to your plan.
           </p>
 
-          {/* ============ 6. INTELLECTUAL PROPERTY ============ */}
-          <h2 className="text-xl font-semibold mt-10 text-black">6. Intellectual property</h2>
+          <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">5. Social account connections and YouTube</h2>
           <p>
-            WeCollably's code, UI, branding, and brand directory belong to us.
-            Your templates, pitches, attachments, brand notes, and reply content
-            belong to you. By using the service you give us a limited license to
-            store, process, and transmit that content only to operate the
-            service for you (for example: sending an email you composed,
-            displaying a brand reply in your inbox, indexing your templates for
-            the variable picker).
+            Social profile information can be entered manually. If direct account connections are made available and you choose to use them, you authorize the requested provider access and confirm you have the right to connect that account. WeCollably's described YouTube connection is read-only and does not upload, edit or delete YouTube content.
+          </p>
+          <p>
+            If you use YouTube API features, you also agree to comply with the <a className={linkClass} href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube Terms of Service</a> and the <a className={linkClass} href="https://developers.google.com/youtube/terms/api-services-terms-of-service" target="_blank" rel="noreferrer">YouTube API Services Terms of Service</a>. You may disconnect access in your account when that control is available or revoke it through your Google account settings. Our handling of Google data is described in the <Link className={linkClass} to="/privacy">Privacy Policy</Link>.
           </p>
 
-          {/* ============ 7. SERVICE AVAILABILITY ============ */}
-          <h2 className="text-xl font-semibold mt-10 text-black">7. Service availability</h2>
+          <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">6. Your content and our service</h2>
           <p>
-            WeCollably is provided “as is.” We may add, change, or remove
-            features, or stop offering the service, at any time. We are not
-            liable for lost revenue, missed brand collaborations, downtime,
-            email deliverability issues, spam filters at the recipient's
-            provider, or third-party API changes (Resend, Stripe, OpenAI,
-            Google, Meta, TikTok) that affect features.
+            You retain rights to the messages, templates, notes and other content you create, subject to rights you may have granted to others. You give WeCollably permission to host, process and transmit that content only as reasonably needed to operate the features you request, protect the service and comply with law. WeCollably's software, design, brand and directory remain owned by WeCollably or its licensors.
           </p>
 
-          {/* ============ 8. BILLING ============ */}
-          <h2 className="text-xl font-semibold mt-10 text-black">8. Billing &amp; subscriptions</h2>
+          <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">7. Availability and changes</h2>
           <p>
-            Free accounts are free. Paid plans (Pro, Plus, Max) renew
-            automatically each billing cycle through Stripe. You can cancel from
-            your billing settings at any time — your subscription stays active
-            until the end of the period you already paid for, after which the
-            account drops back to Free.
-          </p>
-          <p>
-            Prices and feature limits per tier may change. Existing subscribers
-            are notified before increases take effect at their next renewal.
+            We may change or discontinue features, plans or limits. WeCollably is provided subject to availability. We are not responsible for delays or failures caused by third-party providers, recipient mail systems, social platform API changes, network outages or circumstances outside our reasonable control.
           </p>
 
-          {/* ============ 9. TERMINATION ============ */}
-          <h2 className="text-xl font-semibold mt-10 text-black">9. Termination</h2>
+          <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">8. Suspension and termination</h2>
           <p>
-            You can stop using WeCollably at any time and request deletion of
-            your account and stored data by emailing{" "}
-            <a href="mailto:wecollably@gmail.com" className="underline">
-              wecollably@gmail.com
-            </a>
-            . Deletion is processed within 30 days.
-          </p>
-          <p>
-            We may suspend or terminate accounts that break these Terms, abuse
-            the platform email, create security or legal risk, or fail payment.
-            On termination, your stored content may be deleted; we may keep
-            minimal logs as required by law.
+            You may stop using the service and request account deletion by emailing <a className={linkClass} href="mailto:wecollably@gmail.com">wecollably@gmail.com</a>. We may restrict or terminate access for violations of these Terms, abuse, security or legal risk, or unpaid charges. Information may be retained where required for legal, financial, security or abuse-prevention purposes, as explained in the Privacy Policy.
           </p>
 
-          {/* ============ 10. CONTACT ============ */}
-          <h2 className="text-xl font-semibold mt-10 text-black">10. Contact</h2>
-          <p>
-            Questions about these Terms:{" "}
-            <a href="mailto:wecollably@gmail.com" className="underline">
-              wecollably@gmail.com
-            </a>
-            .
-          </p>
-        </section>
+          <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">9. Contact</h2>
+          <p>Questions about these Terms: <a className={linkClass} href="mailto:wecollably@gmail.com">wecollably@gmail.com</a>.</p>
+        </article>
       </main>
 
-      {/* FOOTER */}
-      <footer className="flex flex-col sm:flex-row items-center justify-between max-w-6xl mx-auto px-6 sm:px-10 py-10 text-sm text-[#615a8a]">
-        <div className="text-center sm:text-left">
-          © 2026 WeCollably ·{" "}
-          <a href="/privacy" className="hover:underline">
-            Privacy
-          </a>{" "}
-          ·{" "}
-          <a href="/terms" className="hover:underline">
-            Terms
-          </a>
-        </div>
-
-        {/* SOCIAL ICONS */}
-        <div className="flex gap-4 mt-4 sm:mt-0">
-          {/* Instagram */}
-          <a
-            href="https://instagram.com/seuPerfil"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="p-2 rounded-full gradient-brand text-white hover:opacity-90 transition"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-4 w-4"
-            >
-              <rect x="3" y="3" width="18" height="18" rx="5" />
-              <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-              <circle
-                cx="17.5"
-                cy="6.5"
-                r="1"
-                fill="currentColor"
-                stroke="none"
-              />
-            </svg>
-          </a>
-
-          {/* TikTok */}
-          <a
-            href="https://tiktok.com/@seuPerfil"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="p-2 rounded-full gradient-brand text-white hover:opacity-90 transition"
-          >
-            <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4">
-              <path d="M21 8.5a7.5 7.5 0 0 1-5.2-2.1V16a6 6 0 1 1-6-6 6.5 6.5 0 0 0 .8 0v3a3 3 0 1 0 3 3V2h3a4.5 4.5 0 0 0 4.4 4.1V8.5z" />
-            </svg>
-          </a>
+      <footer className="border-t border-[#efe7ff] bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-7 text-sm text-[#615a8a] sm:px-10">
+          <span>© {new Date().getFullYear()} WeCollably</span>
+          <nav className="flex items-center gap-5">
+            <Link to="/" className="hover:text-[#2f2b54]">Home</Link>
+            <Link to="/privacy" className="hover:text-[#2f2b54]">Privacy</Link>
+            <Link to="/terms" className="hover:text-[#2f2b54]">Terms</Link>
+            <a href="mailto:wecollably@gmail.com" className="hover:text-[#2f2b54]">Contact</a>
+          </nav>
         </div>
       </footer>
-    </>
+    </div>
   )
 }
