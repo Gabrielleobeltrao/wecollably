@@ -40,6 +40,30 @@ export async function connectHandler(req: Request, res: Response) {
 }
 
 /**
+ * GET /social/:platform/connect-url (requireAuth)
+ * Returns the provider URL to the authenticated app so the browser can begin
+ * OAuth without losing the user's API session on a cross-origin navigation.
+ */
+export async function connectUrlHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  const platform = req.params.platform
+  if (!isPlatform(platform)) return res.status(400).json({ error: "invalid_platform" })
+
+  const provider = getProvider(platform)!
+  if (!provider.isConfigured()) {
+    return res.status(503).json({
+      error: "provider_not_configured",
+      message: `OAuth credentials for ${platform} are not set in env.`,
+    })
+  }
+
+  const state = signOAuthState(userId, platform)
+  return res.json({ url: provider.buildAuthUrl(state) })
+}
+
+/**
  * GET /social/:platform/callback (sem auth — vem da plataforma)
  * Troca code por token, busca profile, salva (criptografado), redirect pro front.
  */

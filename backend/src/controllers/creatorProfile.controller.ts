@@ -4,6 +4,13 @@ import sharp from "sharp"
 import { User } from "../models/user.js"
 
 const PROFILE_PHOTO_MIMES = new Set(["image/jpeg", "image/png", "image/webp"])
+const PROFILE_BANNER_REQUIRED_PLANS: Record<string, "pro" | "plus" | "max"> = {
+  "pro-ember": "pro",
+  "plus-prism": "plus",
+  "max-gold": "max",
+}
+const PROFILE_BANNER_THEMES = new Set(["signature", "sunset", "ocean", "blush", ...Object.keys(PROFILE_BANNER_REQUIRED_PLANS)])
+const PROFILE_PLAN_RANK: Record<string, number> = { free: 0, pro: 1, plus: 2, max: 3 }
 
 export const uploadCreatorProfilePhotoMiddleware = multer({
   storage: multer.memoryStorage(),
@@ -20,6 +27,15 @@ type PublicSocialAccount = {
   avgViews: number
   engagementRate: number
   verified: boolean
+  platformVerified: boolean
+  mediaCount: number
+  avgLikes: number
+  avgComments: number
+  topCountry: string
+  ageRange: string
+  genderSplit: string
+  accountType: string
+  bio: string
 }
 
 function count(value: unknown): number {
@@ -30,22 +46,30 @@ function count(value: unknown): number {
 function publicProfilePayload(user: any) {
   const settings = user.publicProfile || {}
   const socials: Record<string, PublicSocialAccount> = {}
-  const platforms = [
-    ["instagram", "showInstagram"],
-    ["tiktok", "showTikTok"],
-    ["youtube", "showYouTube"],
-  ] as const
+  const platforms = ["instagram", "tiktok", "youtube"] as const
+  const savedAddresses = Array.isArray(user.addresses) ? user.addresses : []
 
-  for (const [platform, enabledField] of platforms) {
+  for (const platform of platforms) {
+    const visibilityKey = platform === "instagram" ? "showInstagram" : platform === "tiktok" ? "showTikTok" : "showYouTube"
+    if (settings.socialVisibilityConfigured === true && settings[visibilityKey] !== true) continue
     const account = user.socialAccounts?.[platform]
     const handle = String(account?.handle || "").trim().slice(0, 120)
-    if (!settings[enabledField] || !handle) continue
+    if (!handle) continue
     socials[platform] = {
       handle,
       followers: count(account?.followers),
       avgViews: count(account?.avgViews),
       engagementRate: Math.min(100, Math.max(0, Number(account?.engagementRate) || 0)),
-      verified: Boolean(account?.platformVerified),
+      verified: account?.source === "oauth" && Boolean(account?.connected),
+      platformVerified: Boolean(account?.platformVerified),
+      mediaCount: count(account?.mediaCount),
+      avgLikes: count(account?.avgLikes),
+      avgComments: count(account?.avgComments),
+      topCountry: String(account?.topCountry || "").trim().slice(0, 80),
+      ageRange: String(account?.ageRange || "").trim().slice(0, 40),
+      genderSplit: String(account?.genderSplit || "").trim().slice(0, 80),
+      accountType: String(account?.accountType || "").trim().slice(0, 40),
+      bio: String(account?.bio || "").trim().slice(0, 500),
     }
   }
 
@@ -53,24 +77,44 @@ function publicProfilePayload(user: any) {
     .map((part: unknown) => String(part || "").trim())
     .filter(Boolean)
     .join(" ")
+  const selectedBanner = String(settings.bannerTheme || "signature")
+  const requiredBannerPlan = PROFILE_BANNER_REQUIRED_PLANS[selectedBanner]
+  const bannerAllowed = PROFILE_BANNER_THEMES.has(selectedBanner)
+    && (!requiredBannerPlan || (PROFILE_PLAN_RANK[String(user.plan || "free").toLowerCase()] || 0) >= PROFILE_PLAN_RANK[requiredBannerPlan])
 
   return {
     slug: String(settings.slug || ""),
+    bannerTheme: bannerAllowed
+      ? selectedBanner
+      : "signature",
     name: name || "Creator",
     photoUrl: user.profilePhotoMime
       ? `/user/public-profile/${encodeURIComponent(String(settings.slug))}/photo`
       : null,
+    birthday: settings.showBirthday === true ? String(user.birthday || "").trim().slice(0, 10) : "",
     bio: String(user.creatorProfile?.bio || "").slice(0, 1200),
     niche: String(user.creatorProfile?.niche || "").slice(0, 120),
-    contentStyle: settings.showContentStyle
-      ? String(user.creatorProfile?.contentStyle || "").slice(0, 500)
-      : "",
-    languages: settings.showLanguages && Array.isArray(user.creatorProfile?.languages)
-      ? user.creatorProfile.languages.map((language: unknown) => String(language).slice(0, 60)).slice(0, 12)
+    contentStyle: String(user.creatorProfile?.contentStyle || "").trim().slice(0, 500),
+    languages: Array.isArray(user.creatorProfile?.languages)
+      ? user.creatorProfile.languages.map((language: unknown) => String(language || "").trim().slice(0, 60)).filter(Boolean).slice(0, 12)
       : [],
-    location: settings.showLocation
+    // Once separate addresses exist, their per-entry visibility controls the
+    // public location too, so hiding an address cannot be bypassed by the
+    // legacy city/country fields.
+    location: savedAddresses.length === 0 && settings.showLocation === true
       ? [String(user.city || "").trim(), String(user.country || "").trim()].filter(Boolean).join(", ")
       : "",
+    addresses: savedAddresses
+      .filter((address: any) => address?.showOnProfile === true)
+      .map((address: any) => ({
+        city: String(address?.city || "").trim().slice(0, 100),
+        country: String(address?.country || "").trim().slice(0, 80),
+      }))
+      .filter((address: any) => address.city || address.country)
+      .slice(0, 10),
+    socialOrder: Array.isArray(settings.socialOrder)
+      ? settings.socialOrder.filter((platform: unknown) => platform === "instagram" || platform === "tiktok" || platform === "youtube").slice(0, 3)
+      : [],
     socialAccounts: socials,
     published: true,
   }
@@ -101,18 +145,28 @@ export async function getPublicCreatorProfile(req: Request, res: Response) {
       return res.status(404).json({ error: "creator_profile_not_found" })
     }
 
-    const user = await User.findOne({ "publicProfile.slug": slug, "publicProfile.published": true })
+    const user = await User.findOne({ role: "Creator", "publicProfile.slug": slug })
       .select([
-        "firstName", "lastName", "creatorProfile.niche", "creatorProfile.bio",
-        "creatorProfile.contentStyle", "creatorProfile.languages", "publicProfile",
+        "firstName", "lastName", "birthday", "creatorProfile.niche", "creatorProfile.bio",
+        "creatorProfile.contentStyle", "creatorProfile.languages", "publicProfile", "plan",
         "socialAccounts.instagram.handle", "socialAccounts.instagram.followers",
         "socialAccounts.instagram.avgViews", "socialAccounts.instagram.engagementRate",
-        "socialAccounts.instagram.platformVerified", "socialAccounts.tiktok.handle",
+        "socialAccounts.instagram.mediaCount", "socialAccounts.instagram.avgLikes", "socialAccounts.instagram.avgComments",
+        "socialAccounts.instagram.topCountry", "socialAccounts.instagram.ageRange", "socialAccounts.instagram.genderSplit",
+        "socialAccounts.instagram.accountType", "socialAccounts.instagram.bio", "socialAccounts.instagram.connected",
+        "socialAccounts.instagram.platformVerified", "socialAccounts.instagram.source", "socialAccounts.tiktok.handle",
         "socialAccounts.tiktok.followers", "socialAccounts.tiktok.avgViews",
-        "socialAccounts.tiktok.engagementRate", "socialAccounts.tiktok.platformVerified",
+        "socialAccounts.tiktok.engagementRate", "socialAccounts.tiktok.platformVerified", "socialAccounts.tiktok.source",
+        "socialAccounts.tiktok.mediaCount", "socialAccounts.tiktok.avgLikes", "socialAccounts.tiktok.avgComments",
+        "socialAccounts.tiktok.topCountry", "socialAccounts.tiktok.ageRange", "socialAccounts.tiktok.genderSplit",
+        "socialAccounts.tiktok.accountType", "socialAccounts.tiktok.bio", "socialAccounts.tiktok.connected",
         "socialAccounts.youtube.handle", "socialAccounts.youtube.followers",
         "socialAccounts.youtube.avgViews", "socialAccounts.youtube.engagementRate",
-        "socialAccounts.youtube.platformVerified", "city", "country", "profilePhotoMime",
+        "socialAccounts.youtube.platformVerified", "socialAccounts.youtube.source",
+        "socialAccounts.youtube.mediaCount", "socialAccounts.youtube.avgLikes", "socialAccounts.youtube.avgComments",
+        "socialAccounts.youtube.topCountry", "socialAccounts.youtube.ageRange", "socialAccounts.youtube.genderSplit",
+        "socialAccounts.youtube.accountType", "socialAccounts.youtube.bio", "socialAccounts.youtube.connected",
+        "city", "country", "addresses.label", "addresses.city", "addresses.country", "addresses.isPrimary", "addresses.showOnProfile", "profilePhotoMime",
       ].join(" "))
       .lean() as any
 
@@ -127,7 +181,7 @@ export async function getPublicCreatorProfile(req: Request, res: Response) {
 export async function getPublicCreatorProfilePhoto(req: Request, res: Response) {
   try {
     const slug = String(req.params.slug || "").toLowerCase()
-    const user = await User.findOne({ "publicProfile.slug": slug, "publicProfile.published": true })
+    const user = await User.findOne({ role: "Creator", "publicProfile.slug": slug })
       .select("+profilePhotoData profilePhotoMime")
       .lean() as any
     if (!user) return res.status(404).send("Creator profile not found")

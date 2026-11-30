@@ -1441,6 +1441,7 @@ export async function getUserDetail(req: Request, res: Response) {
           state:        a.state || "",
           zipCode:      a.zipCode || "",
           isPrimary:    !!a.isPrimary,
+          showOnProfile: !!a.showOnProfile,
         })) : [],
         birthday:      user.birthday || "",
         status:        user.status || "active",
@@ -1952,6 +1953,7 @@ export async function updateUserByAdmin(req: Request, res: Response) {
           state:        String(a?.state || "").trim().slice(0, 60),
           zipCode:      String(a?.zipCode || "").trim().slice(0, 20),
           isPrimary:    !!a?.isPrimary,
+          showOnProfile: a?.showOnProfile === true,
         }))
         // Pula entries 100% vazias (admin removeu de fato)
         .filter((a) => a.label || a.country || a.city || a.street || a.zipCode)

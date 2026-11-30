@@ -25,20 +25,23 @@ type SubscriptionCompat = Stripe.Subscription & {
 }
 
 const PAID_PLAN_NAMES = new Set(["pro", "plus", "max"])
-const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing"])
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/** Matches Admin Overview's definition: an admin grant is a paid plan without
- * an active Stripe subscription. It must never open the Stripe billing flow. */
+/** An explicit admin grant is the source of access for this plan. Keep gifted
+ * plans out of self-service billing even if Stripe metadata from an older
+ * subscription is still attached to the account. */
 function isAdminGiftedPlan(user: any): boolean {
-  const hasLiveSubscription = LIVE_SUBSCRIPTION_STATUSES.has(String(user?.stripe?.status || ""))
-    && Boolean(user?.stripe?.subscriptionId)
-  return !hasLiveSubscription
-    && Boolean(user?.planGrantedAt)
-    && PAID_PLAN_NAMES.has(String(user?.plan || ""))
+  if (!Boolean(user?.planGrantedAt) || !PAID_PLAN_NAMES.has(String(user?.plan || ""))) {
+    return false
+  }
+
+  // A grant with an end date is only a gift while that date is still valid.
+  // Permanent grants have no planExpiresAt.
+  const expiresAt = user?.planExpiresAt ? new Date(user.planExpiresAt).getTime() : null
+  return expiresAt == null || (Number.isFinite(expiresAt) && expiresAt > Date.now())
 }
 
 function getCurrentPeriodEnd(sub: SubscriptionCompat): Date | null {

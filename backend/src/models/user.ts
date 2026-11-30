@@ -155,6 +155,7 @@ const AddressEntrySchema = new Schema(
     state:        { type: String, default: "" },
     zipCode:      { type: String, default: "" },
     isPrimary:    { type: Boolean, default: false },
+    showOnProfile:{ type: Boolean, default: false },
   },
   { _id: true, timestamps: true },
 )
@@ -372,17 +373,22 @@ const userSchema = new Schema({
     languages:    { type: [String], default: [] }, // ex: ["English", "Portuguese"]
   },
 
-  // Public creator page. Publication is opt-in; public endpoints return only
-  // explicitly selected fields and never serialize the full user document.
+  // Every creator has a public profile. Sensitive fields remain excluded from
+  // public endpoint projections; optional profile data has explicit visibility flags.
+  // `published` is retained for old records/API compatibility and stays true.
   publicProfile: {
     slug:             { type: String, lowercase: true, trim: true, default: undefined },
-    published:        { type: Boolean, default: false },
+    published:        { type: Boolean, default: true },
+    bannerTheme:      { type: String, enum: ["signature", "sunset", "ocean", "blush", "pro-ember", "plus-prism", "max-gold"], default: "signature" },
     showLocation:     { type: Boolean, default: false },
+    showBirthday:     { type: Boolean, default: false },
     showContentStyle: { type: Boolean, default: false },
     showLanguages:    { type: Boolean, default: false },
+    socialVisibilityConfigured: { type: Boolean, default: false },
     showInstagram:    { type: Boolean, default: false },
     showTikTok:       { type: Boolean, default: false },
     showYouTube:      { type: Boolean, default: false },
+    socialOrder:      { type: [{ type: String, enum: ["instagram", "tiktok", "youtube"] }], default: [] },
   },
 
   // Binary stays excluded from normal user reads/serialization. Image delivery

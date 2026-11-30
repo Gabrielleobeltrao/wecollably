@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import AppExperienceSettings from "../components/AppExperienceSettings"
 import {
-  User as UserIcon, CreditCard, RefreshCw, Crown, Globe2,
-  Mail, Phone, MapPin, Calendar as CalendarIcon, Building2, AlertCircle, XCircle, LogOut,
-  Sparkles, Instagram, Youtube, Music2, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag, Settings as SettingsIcon, Play, Gift, Search, FileText, Inbox as InboxIcon, LockKeyhole,
+  User as UserIcon, CreditCard, RefreshCw, Crown, Globe2, Camera, Pencil, ExternalLink, LoaderCircle,
+  Mail, Phone, MapPin, Building2, AlertCircle, XCircle, LogOut, Eye, EyeOff,
+  Sparkles, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag, Settings as SettingsIcon, Play, Gift, Search, FileText, Inbox as InboxIcon, LockKeyhole, Palette, ChevronDown,
 } from "lucide-react"
 import {
   saveProfile,
@@ -23,6 +23,8 @@ import {
   createAffiliatePayoutOnboardingLink,
   requestAffiliateWithdrawal,
   fetchCurrentUser,
+  uploadMyCreatorProfilePhoto,
+  API_ORIGIN,
   updateFirstPitchTutorial,
   type TourKey,
   type AffiliatePaymentEntry,
@@ -37,7 +39,9 @@ import { authClient } from "../lib/authClient"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
 import ModalShell from "../components/ModalShell"
+import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
 import { CreatorProfileOwnerView } from "./CreatorPublicProfile"
+import { CREATOR_PROFILE_BANNERS, creatorProfileBannerPlanLabel, hasCreatorProfileBannerAccess, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 
 const MAIL_DOMAIN = "wecollably.com"
 
@@ -84,9 +88,10 @@ type User = {
   firstName?: string
   lastName?: string
   username?: string
-  birthday?: string
   phone?: string
   email?: string
+  profilePhotoUrl?: string | null
+  publicProfile?: { slug?: string | null; bannerTheme?: CreatorProfileBannerId }
   country?: string
   city?: string
   address?: AddressForm
@@ -103,7 +108,7 @@ type User = {
   followupTemplates?: { body: string }[]
 }
 
-type Tab = "profile" | "personal" | "affiliate" | "settings"
+type Tab = "profile" | "affiliate" | "settings"
 type AffiliateReferralStatus = "Active" | "Pending" | "Cancelled"
 type AffiliateReferral = {
   name: string
@@ -224,7 +229,10 @@ export default function InfluencerProfile() {
   const isLocalAffiliateDemo = import.meta.env.DEV && /^demo@/i.test(user.email || "")
   const navigate = useNavigate()
 
-  const [tab, setTab] = useState<Tab>(() => searchParams.get("section") === "affiliate" ? "affiliate" : searchParams.get("section") === "settings" ? "settings" : searchParams.get("section") === "personal" ? "personal" : "profile")
+  const [tab, setTab] = useState<Tab>(() => searchParams.get("section") === "affiliate" ? "affiliate" : searchParams.get("section") === "settings" ? "settings" : "profile")
+  const [nameEditorOpen, setNameEditorOpen] = useState(false)
+  const [nameDraft, setNameDraft] = useState({ firstName: user.firstName || "", lastName: user.lastName || "" })
+  const [nameSaving, setNameSaving] = useState(false)
   const [tutorialRestarting, setTutorialRestarting] = useState(false)
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
@@ -295,113 +303,6 @@ export default function InfluencerProfile() {
     }
   }
 
-  // ===== Social accounts (modo MANUAL) =====
-  // Creator preenche os números — alimenta variáveis {{instagramFollowers}},
-  // {{tiktokHandle}}, etc. nos templates. Não tem selo "Verified" (esse é só OAuth).
-  type PlatformKey = "instagram" | "tiktok" | "youtube"
-  type ManualSocial = {
-    handle: string
-    followers: string         // string pra input controlado, convertemos no save
-    avgViews: string
-    engagementRate: string
-    topCountry: string
-    ageRange: string
-    genderSplit: string
-  }
-  const emptyManual: ManualSocial = {
-    handle: "", followers: "", avgViews: "", engagementRate: "",
-    topCountry: "", ageRange: "", genderSplit: "",
-  }
-  function hydrateManual(src: any): ManualSocial {
-    if (!src) return { ...emptyManual }
-    return {
-      handle:         String(src.handle ?? ""),
-      followers:      src.followers      != null ? String(src.followers)      : "",
-      avgViews:       src.avgViews       != null ? String(src.avgViews)       : "",
-      engagementRate: src.engagementRate != null ? String(src.engagementRate) : "",
-      topCountry:     String(src.topCountry  ?? ""),
-      ageRange:       String(src.ageRange    ?? ""),
-      genderSplit:    String(src.genderSplit ?? ""),
-    }
-  }
-  const [socialForm, setSocialForm] = useState<Record<PlatformKey, ManualSocial>>(() => {
-    const s = (user as any)?.socialAccounts || {}
-    return {
-      instagram: hydrateManual(s.instagram),
-      tiktok:    hydrateManual(s.tiktok),
-      youtube:   hydrateManual(s.youtube),
-    }
-  })
-
-  // ===== (legacy oauth bloco — não tocar; mantido pra restaurar quando reativar) =====
-  // Descomenta tudo abaixo (state + creator profile auto-save + OAuth callback handler)
-  // quando liberar as integrações de Instagram/TikTok/YouTube.
-  /*
-  type Accounts = { instagram: SocialAccount; tiktok: SocialAccount; youtube: SocialAccount }
-  const emptyAcc: SocialAccount = { connected: false, source: null, verified: false, handle: null, followers: 0 }
-  const [socialAccounts, setSocialAccounts] = useState<Accounts>(() => {
-    const s = (user as any)?.socialAccounts || {}
-    return {
-      instagram: { ...emptyAcc, ...(s.instagram || {}) },
-      tiktok:    { ...emptyAcc, ...(s.tiktok    || {}) },
-      youtube:   { ...emptyAcc, ...(s.youtube   || {}) },
-    }
-  })
-
-  // ===== Creator profile (niche, content style, bio, languages) — auto-save =====
-  const initialCP = (user as any)?.creatorProfile || {}
-  const [creatorProfile, setCreatorProfile] = useState({
-    niche:        initialCP.niche        || "",
-    contentStyle: initialCP.contentStyle || "",
-    bio:          initialCP.bio          || "",
-    languagesStr: Array.isArray(initialCP.languages) ? initialCP.languages.join(", ") : "",
-  })
-  const creatorAutoState = useAutoSave(
-    creatorProfile,
-    async (p) => {
-      const updated = await saveProfile({
-        creatorProfile: {
-          niche:        p.niche,
-          contentStyle: p.contentStyle,
-          bio:          p.bio,
-          languages:    p.languagesStr.split(",").map((s: string) => s.trim()).filter(Boolean),
-        },
-      })
-      if (updated) localStorage.setItem("user", JSON.stringify(updated))
-    },
-    { enabled: tab === "personal", delay: 900 },
-  )
-  async function refreshSocialAccounts() {
-    const u = await fetchCurrentUser()
-    if (u) {
-      localStorage.setItem("user", JSON.stringify(u))
-      const s = u.socialAccounts || {}
-      setSocialAccounts({
-        instagram: { ...emptyAcc, ...(s.instagram || {}) },
-        tiktok:    { ...emptyAcc, ...(s.tiktok    || {}) },
-        youtube:   { ...emptyAcc, ...(s.youtube   || {}) },
-      })
-    }
-  }
-  // Detecta retorno do OAuth callback (?social=connected|error)
-  useEffect(() => {
-    const params = new URLSearchParams(location.search)
-    const status = params.get("social")
-    const platform = params.get("platform")
-    if (status === "connected" && platform) {
-      setToast({ type: "success", message: `${platform[0].toUpperCase() + platform.slice(1)} connected ✓` })
-      setTab("social")
-      refreshSocialAccounts()
-      window.history.replaceState({}, "", window.location.pathname)
-    } else if (status === "error") {
-      setToast({ type: "error", message: `Failed to connect ${platform || "account"}. Try again.` })
-      setTab("social")
-      window.history.replaceState({}, "", window.location.pathname)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-  */
-
   async function handleLogout() {
     try {
       const { error } = await authClient.signOut()
@@ -418,7 +319,6 @@ export default function InfluencerProfile() {
     firstName: user?.firstName ?? "",
     lastName:  user?.lastName ?? "",
     username:  user?.username ?? "",
-    birthday:  user?.birthday ?? "",
     phone:     user?.phone ?? "",
     email:     user?.email ?? "",
     country:   user?.country ?? "",
@@ -432,6 +332,13 @@ export default function InfluencerProfile() {
       zipCode:      user?.address?.zipCode      ?? "",
     },
   })
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(user?.profilePhotoUrl ?? null)
+  const [profilePublicSlug, setProfilePublicSlug] = useState<string>(user?.publicProfile?.slug ?? "")
+  const [profileBannerTheme, setProfileBannerTheme] = useState<CreatorProfileBannerId>(resolveCreatorProfileBanner(user?.publicProfile?.bannerTheme, user?.plan))
+  const [bannerPickerOpen, setBannerPickerOpen] = useState(false)
+  const [bannerSaving, setBannerSaving] = useState(false)
+  const [headerPhotoSaving, setHeaderPhotoSaving] = useState(false)
+  const headerPhotoInput = useRef<HTMLInputElement>(null)
   const [savingPersonal, setSavingPersonal] = useState(false)
 
   // Username availability check — manual via botão
@@ -479,11 +386,13 @@ export default function InfluencerProfile() {
     state:        string
     zipCode:      string
     isPrimary:    boolean
+    showOnProfile: boolean
   }
   const emptyEntry = (): AddressEntry => ({
     label: "", country: "", city: "", street: "", number: "",
     complement: "", neighborhood: "", state: "", zipCode: "",
     isPrimary: false,
+    showOnProfile: false,
   })
   const [addresses, setAddresses] = useState<AddressEntry[]>(() => {
     const fromServer = (user as any)?.addresses
@@ -500,6 +409,7 @@ export default function InfluencerProfile() {
         state:        String(a.state        ?? ""),
         zipCode:      String(a.zipCode      ?? ""),
         isPrimary:    !!a.isPrimary || (i === 0 && !fromServer.some((x: any) => x.isPrimary)),
+        showOnProfile: a.showOnProfile === true,
       }))
     }
     // Migra legado: address + city + country do topo → entries[0]
@@ -517,17 +427,22 @@ export default function InfluencerProfile() {
         state:        user?.address?.state ?? "",
         zipCode:      user?.address?.zipCode ?? "",
         isPrimary:    true,
+        showOnProfile: false,
       }]
     }
     return []
   })
+  const [expandedAddressIndexes, setExpandedAddressIndexes] = useState<number[]>([])
   function updateAddress(idx: number, field: keyof AddressEntry, value: any) {
     setAddresses((prev) => prev.map((a, i) => i === idx ? { ...a, [field]: value } : a))
   }
   function addAddress() {
+    const index = addresses.length
     setAddresses((prev) => [...prev, { ...emptyEntry(), isPrimary: prev.length === 0 }])
+    setExpandedAddressIndexes([index])
   }
   function removeAddress(idx: number) {
+    setExpandedAddressIndexes((prev) => prev.filter((index) => index !== idx).map((index) => index > idx ? index - 1 : index))
     setAddresses((prev) => {
       const next = prev.filter((_, i) => i !== idx)
       // Se removeu o primary, marca o primeiro restante
@@ -544,10 +459,14 @@ export default function InfluencerProfile() {
   function syncProfileUser(updated: any) {
     if (!updated) return
     localStorage.setItem("user", JSON.stringify(updated))
+    setProfilePhotoUrl(updated.profilePhotoUrl || null)
     setForm((prev) => ({
       ...prev,
       firstName: updated.firstName ?? "",
       lastName: updated.lastName ?? "",
+      username: updated.username ?? "",
+      phone: updated.phone ?? "",
+      email: updated.email ?? prev.email ?? "",
       city: updated.city ?? "",
       country: updated.country ?? "",
     }))
@@ -565,14 +484,75 @@ export default function InfluencerProfile() {
         state: String(address?.state || ""),
         zipCode: String(address?.zipCode || ""),
         isPrimary: Boolean(address?.isPrimary),
+        showOnProfile: address?.showOnProfile === true,
       })))
     }
-    const refreshedSocials = updated.socialAccounts || {}
-    setSocialForm({
-      instagram: hydrateManual(refreshedSocials.instagram),
-      tiktok: hydrateManual(refreshedSocials.tiktok),
-      youtube: hydrateManual(refreshedSocials.youtube),
-    })
+    setProfilePublicSlug(String(updated.publicProfile?.slug || ""))
+    setProfileBannerTheme(resolveCreatorProfileBanner(updated.publicProfile?.bannerTheme, updated.plan))
+    setNameDraft({ firstName: String(updated.firstName || ""), lastName: String(updated.lastName || "") })
+  }
+
+  useEffect(() => {
+    let active = true
+    fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
+      .then((fresh) => {
+        if (active && fresh) syncProfileUser(fresh)
+      })
+      .catch(() => {})
+    return () => { active = false }
+    // syncProfileUser only writes the latest response into local page state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  async function saveHeaderPhoto(file?: File) {
+    if (!file) return
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 5 * 1024 * 1024) {
+      setToast({ type: "error", message: "Choose a JPG, PNG or WebP image up to 5 MB." })
+      if (headerPhotoInput.current) headerPhotoInput.current.value = ""
+      return
+    }
+    setHeaderPhotoSaving(true)
+    try {
+      await uploadMyCreatorProfilePhoto(file)
+      const fresh = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
+      if (!fresh) throw new Error("Photo uploaded, but the account could not refresh.")
+      localStorage.setItem("user", JSON.stringify(fresh))
+      syncProfileUser(fresh)
+      setToast({ type: "success", message: "Profile photo updated." })
+    } catch (error: any) {
+      setToast({ type: "error", message: error?.message || "Could not update your profile photo." })
+    } finally {
+      setHeaderPhotoSaving(false)
+      if (headerPhotoInput.current) headerPhotoInput.current.value = ""
+    }
+  }
+
+  async function copyPublicProfileLink() {
+    if (!profilePublicSlug) return
+    const url = `${window.location.origin}/creator/${profilePublicSlug}`
+    try {
+      await navigator.clipboard.writeText(url)
+      setToast({ type: "success", message: "Public profile link copied." })
+    } catch {
+      setToast({ type: "error", message: "Could not copy the profile link." })
+    }
+  }
+
+  async function selectProfileBanner(theme: CreatorProfileBannerId) {
+    if (!hasCreatorProfileBannerAccess(theme, user?.plan)) return
+    if (bannerSaving) return
+    setBannerSaving(true)
+    try {
+      const updated = await saveProfile({ publicProfile: { bannerTheme: theme } })
+      if (!updated) throw new Error("Could not save your profile banner.")
+      syncProfileUser(updated)
+      setBannerPickerOpen(false)
+      setToast({ type: "success", message: "Profile banner updated." })
+    } catch (error: any) {
+      setToast({ type: "error", message: error?.message || "Could not update your profile banner." })
+    } finally {
+      setBannerSaving(false)
+    }
   }
   const addressesAutoState = useAutoSave(
     addresses,
@@ -580,27 +560,39 @@ export default function InfluencerProfile() {
       const updated = await saveProfile({ addresses: list })
       if (updated) localStorage.setItem("user", JSON.stringify(updated))
     },
-    { enabled: tab === "personal", delay: 900 },
+    { enabled: tab === "settings", delay: 900 },
   )
 
-  // ===== Auto-save dos campos pessoais (tudo menos username) =====
-  // Username fica fora por causa do conflito de unicidade (409) — exige Check + Apply manual.
-  const personalAutoState = useAutoSave(
-    {
-      firstName: form.firstName ?? "",
-      lastName:  form.lastName ?? "",
-      birthday:  form.birthday ?? "",
-      phone:     form.phone ?? "",
-      country:   form.country ?? "",
-      city:      form.city ?? "",
-      address:   form.address ?? {},
-    },
-    async (payload) => {
-      const updated = await saveProfile(payload)
+  const settingsContactAutoState = useAutoSave(
+    form.phone ?? "",
+    async (phone) => {
+      const updated = await saveProfile({ phone })
       localStorage.setItem("user", JSON.stringify(updated))
     },
-    { enabled: tab === "personal" },
+    { enabled: tab === "settings" },
   )
+
+  async function saveCreatorName(event: React.FormEvent) {
+    event.preventDefault()
+    if (nameSaving) return
+    const firstName = nameDraft.firstName.trim()
+    const lastName = nameDraft.lastName.trim()
+    if (!firstName || !lastName) {
+      setToast({ type: "error", message: "Enter both your first and last name." })
+      return
+    }
+    setNameSaving(true)
+    try {
+      const updated = await saveProfile({ firstName, lastName })
+      syncProfileUser(updated)
+      setNameEditorOpen(false)
+      setToast({ type: "success", message: "Profile name updated." })
+    } catch (error: any) {
+      setToast({ type: "error", message: error?.message || "Could not update your name." })
+    } finally {
+      setNameSaving(false)
+    }
+  }
 
   // Apply username explícito — só funciona se o Check retornou "available"
   async function handleApplyUsername() {
@@ -877,8 +869,12 @@ export default function InfluencerProfile() {
   }
 
   // ===== Render =====
-  const fullName = [form.firstName, form.lastName].filter(Boolean).join(" ").trim() || user?.email || "Profile"
+  const fullName = [form.firstName, form.lastName].filter(Boolean).join(" ").trim() || "Creator"
   const initial = (fullName || "?").charAt(0).toUpperCase()
+  const platformEmail = form.username
+    ? `${form.username}@${MAIL_DOMAIN}`
+    : user?.role === "Creator" ? "Platform email is being set up" : "Administrator account"
+  const publicProfileUrl = profilePublicSlug ? `${window.location.origin}/creator/${profilePublicSlug}` : ""
   // "isPro" é nome legado — na verdade significa "tem follow-ups habilitados",
   // o que hoje é Plus ou Max (Pro não tem follow-ups).
   // Pra display de badge usamos o plano específico via planLabel.
@@ -892,99 +888,114 @@ export default function InfluencerProfile() {
     : formatAffiliateCurrency(0, "usd")
   const commissionPercent = affiliateCommissionRateBps / 100
 
-  if (tab === "profile") {
-    return <CreatorProfileOwnerView onBack={() => setTab("personal")} onSaved={syncProfileUser} />
-  }
+  const avatarSrc = profilePhotoUrl
+    ? (profilePhotoUrl.startsWith("http") ? profilePhotoUrl : new URL(profilePhotoUrl, API_ORIGIN).toString())
+    : null
+  const activeBannerTheme = resolveCreatorProfileBanner(profileBannerTheme, user?.plan)
+  const bannerTheme = CREATOR_PROFILE_BANNERS.find((option) => option.id === activeBannerTheme) || CREATOR_PROFILE_BANNERS[0]
 
   return (
     <main className="flex w-full min-w-0 max-w-full flex-col px-4 pb-10 lg:px-10">
-      {/* ===== Header card ===== */}
-      <section className="mt-10 rounded-3xl bg-white border-2 border-[#6f6aa1] p-4 lg:p-7 shadow-sm">
-        <div className="flex items-start gap-3 lg:gap-5">
-          <div className="w-12 h-12 lg:w-20 lg:h-20 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-lg lg:text-3xl font-bold shrink-0">
-            {initial}
-          </div>
-          <div className="flex-1 min-w-0">
-            <h1 className="text-base lg:text-2xl font-bold text-[#2f2b54] truncate">{fullName}</h1>
-            <p className="text-xs lg:text-sm text-[#64748b] truncate">{user?.email}</p>
-            <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-              {user?.role && (
-                user.role === "Adm" ? (
-                  <button
-                    type="button"
-                    onClick={() => navigate("/adm")}
-                    title="Open Admin Overview"
-                    aria-label="Open Admin Overview"
-                    className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#2f2b54] uppercase tracking-wider hover:bg-[#e7e8ef] transition-colors"
-                  >
-                    {user.role}
-                  </button>
-                ) : (
-                  <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#2f2b54] uppercase tracking-wider">{user.role}</span>
-                )
-              )}
-              {isFree ? (
-                <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-[#f0f2f6] text-[#64748b] uppercase tracking-wider">Free plan</span>
-              ) : (
-                <span className="text-[9px] lg:text-[10px] font-bold rounded-full px-2 py-0.5 lg:px-2.5 lg:py-1 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider">
-                  <Crown size={10} /> {planLabel(user?.plan)}
-                </span>
-              )}
-            </div>
-          </div>
-          {/* Desktop: botão na mesma linha à direita */}
-          {!isPro && (
-            <div className="hidden lg:block">
-              <UpgradeButton onClick={() => setShowUpgrade(true)} />
-            </div>
-          )}
+      {/* ===== Persistent creator banner ===== */}
+      <section className="relative mt-10 overflow-hidden rounded-3xl border border-[#6f6aa1]/45 bg-white shadow-[0_16px_45px_rgba(47,43,84,0.12)]">
+        <div className={`relative h-32 overflow-hidden sm:h-40 ${bannerTheme.gradient}`}>
+          <CreatorProfileBannerArtwork theme={activeBannerTheme} />
+          <button type="button" onClick={() => setBannerPickerOpen(true)} title="Choose profile banner" aria-label="Choose profile banner" className="absolute right-4 top-4 z-20 inline-flex h-10 items-center gap-2 rounded-full border border-white/50 bg-[#211b35]/70 px-3 text-white shadow-md backdrop-blur transition hover:scale-105 hover:bg-[#211b35]/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#211b35]/40">
+            <Pencil size={14} />
+            <span className="text-[10px] font-extrabold">Edit banner</span>
+          </button>
         </div>
-        {/* Mobile: botão full-width abaixo */}
-        {!isPro && (
-          <div className="lg:hidden mt-4">
-            <button
-              type="button"
-              onClick={() => setShowUpgrade(true)}
-              className="w-full h-10 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 shadow-sm"
-            >
-              <Crown size={14} /> Upgrade to Plus
-            </button>
+        <div className="px-4 pb-4 sm:px-6 lg:px-7 lg:pb-6">
+          <div className="-mt-6 flex flex-wrap items-end gap-3 sm:-mt-8 sm:gap-4 lg:-mt-9 lg:gap-5">
+            <div className="relative h-[76px] w-[76px] shrink-0 rounded-[24px] border-4 border-white bg-gradient-to-br from-[#fff1cd] via-[#f5d8ee] to-[#c8bcf4] shadow-lg sm:h-24 sm:w-24 lg:h-28 lg:w-28">
+              <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-[19px] text-2xl font-black text-[#5e51a8] sm:text-3xl">
+                {avatarSrc ? <img src={avatarSrc} alt={fullName} className="h-full w-full object-cover" /> : initial}
+              </div>
+              <input ref={headerPhotoInput} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(event) => void saveHeaderPhoto(event.target.files?.[0])} />
+              <button type="button" onClick={() => headerPhotoInput.current?.click()} disabled={headerPhotoSaving} title="Edit profile photo" aria-label="Edit profile photo" className="absolute -bottom-2 -right-2 inline-flex h-8 w-8 items-center justify-center rounded-full border-[3px] border-white bg-gradient-to-br from-[#2f2b54] to-[#bf2d99] text-white shadow-md transition hover:scale-105 disabled:opacity-60">
+                {headerPhotoSaving ? <LoaderCircle size={14} className="animate-spin" /> : <Camera size={14} />}
+              </button>
+            </div>
+
+          <div className="min-w-0 flex-1 pb-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="max-w-full truncate text-lg font-black tracking-tight text-[#2f2b54] sm:text-2xl">{fullName}</h1>
+                {user?.role === "Creator" && <button type="button" onClick={() => { setNameDraft({ firstName: form.firstName || "", lastName: form.lastName || "" }); setNameEditorOpen(true) }} title="Edit your name" aria-label="Edit your name" className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#e8e4f5] bg-white text-[#5e51a8] transition hover:bg-[#f8f5ff]"><Pencil size={12} /></button>}
+                {user?.role === "Creator" && <span className="inline-flex items-center gap-1 rounded-full border border-[#e8e4f5] bg-[#faf8ff] px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#655393]"><Globe2 size={11} /> Public profile</span>}
+              </div>
+              <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] font-semibold text-[#5e5874] sm:text-xs"><Mail size={12} className="shrink-0 text-[#8a7db5]" />{platformEmail}</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {user?.role && (user.role === "Adm" ? (
+                    <button type="button" onClick={() => navigate("/adm")} title="Open Admin Overview" aria-label="Open Admin Overview" className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#2f2b54] transition-colors hover:bg-[#e7e8ef]">{user.role}</button>
+                  ) : <span className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#2f2b54]">{user.role}</span>)}
+                  {isFree ? <span className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Free plan</span> : <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-white"><Crown size={10} /> {planLabel(user?.plan)}</span>}
+                </div>
+              </div>
+            </div>
+
+            <div className="ml-auto flex shrink-0 items-center gap-2 pb-1">
+              {user?.role === "Creator" && <>
+                <button type="button" onClick={() => void copyPublicProfileLink()} disabled={!profilePublicSlug} title="Copy public profile link" aria-label="Copy public profile link" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#e5e0ef] bg-white text-[#5e51a8] transition hover:bg-[#f8f5ff] disabled:cursor-not-allowed disabled:opacity-40"><Copy size={14} /></button>
+                {publicProfileUrl && <a href={publicProfileUrl} target="_blank" rel="noreferrer" title="Open public profile" aria-label="Open public profile" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#e5e0ef] bg-white text-[#5e51a8] transition hover:bg-[#f8f5ff]"><ExternalLink size={14} /></a>}
+              </>}
+              {!isPro && <div className="hidden lg:block"><UpgradeButton onClick={() => setShowUpgrade(true)} /></div>}
+            </div>
           </div>
-        )}
+          {!isPro && <button type="button" onClick={() => setShowUpgrade(true)} className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-sm font-bold text-white shadow-sm transition hover:opacity-90 lg:hidden"><Crown size={14} /> Upgrade to Plus</button>}
+        </div>
       </section>
 
       {/* ===== Tabs ===== */}
       <nav className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-1 flex items-center overflow-x-auto">
-        <TabButton active={false} onClick={() => setTab("profile")} icon={<Globe2 size={14} />}>Profile</TabButton>
-        <TabButton active={tab === "personal"}  onClick={() => setTab("personal")}  icon={<UserIcon size={14} />}>Personal info</TabButton>
+        <TabButton active={tab === "profile"} onClick={() => setTab("profile")} icon={<Globe2 size={14} />}>Profile</TabButton>
         <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<UsersRound size={14} />}>Affiliate</TabButton>
         <TabButton active={tab === "settings"}  onClick={() => setTab("settings")}  icon={<SettingsIcon size={14} />}>Settings</TabButton>
       </nav>
 
-      {/* ===== Personal info ===== */}
-      {(tab === "personal" || tab === "settings") && (
+      {tab === "profile" && <>
+        <CreatorProfileOwnerView onSaved={syncProfileUser} onManageAddresses={() => setTab("settings")} />
+      </>}
+
+      {tab === "settings" && (
         <div className="mt-4 flex flex-col gap-4">
-          {tab === "personal" && (
-          <SectionCard
-            icon={<UserIcon size={14} />}
-            title="Personal information"
-            subtitle="Private account details and contact information. Your public name and photo are edited on Profile."
-            actions={<AutoSaveIndicator state={personalAutoState} />}
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#eeeaf5] bg-[#fcfbff] px-4 py-3">
-                <div className="min-w-0"><div className="text-[10px] font-extrabold uppercase tracking-wide text-[#8a7db5]">Public creator name</div><div className="mt-1 truncate text-sm font-bold text-[#2f2b54]">{[form.firstName, form.lastName].filter(Boolean).join(" ") || "Add your name on Profile"}</div></div>
-                <button type="button" onClick={() => setTab("profile")} className="h-9 shrink-0 rounded-full border border-[#e3ddef] bg-white px-4 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f8f5ff]">Open Profile</button>
-              </div>
-              <Field label="Birthday" icon={<CalendarIcon size={12} />} hint="MM/DD/YYYY">
-                <MaskedInput value={form.birthday ?? ""} onChange={(v) => setField("birthday", v)} placeholder="MM/DD/YYYY" />
+
+          <SectionCard icon={<UserIcon size={14} />} title="Login & contact" subtitle="Private details used for your account and support." actions={<AutoSaveIndicator state={settingsContactAutoState} />}>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Login email" icon={<Mail size={12} />} hint="Private account email">
+                <div className="flex h-10 items-center rounded-full border border-[#e6e8ec] bg-[#f8f9fb] px-4 text-sm text-[#64748b]">{form.email || user?.email || "—"}</div>
               </Field>
-              <Field label="Phone number" icon={<Phone size={12} />}>
-                <TextInput value={form.phone ?? ""} onChange={(v) => setField("phone", v)} type="tel" placeholder="(11) 99999-9999" />
+              <Field label="Phone number" icon={<Phone size={12} />} hint="Private contact information">
+                <TextInput value={form.phone ?? ""} onChange={(value) => setField("phone", value)} type="tel" placeholder="Phone number" />
               </Field>
             </div>
           </SectionCard>
-          )}
+
+          <SectionCard
+            icon={<MapPin size={14} />}
+            title="Addresses"
+            subtitle="Manage shipping addresses and choose whether each address’s city and country appear on your public profile. Street and delivery details stay private."
+            actions={<div className="flex items-center gap-2"><AutoSaveIndicator state={addressesAutoState} /><button type="button" onClick={addAddress} className="text-xs font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1">+ Add address</button></div>}
+          >
+            <div className="mb-4 rounded-xl border border-[#e6e8ec] bg-[#f8f9fb] px-3 py-2.5 text-[10px] leading-5 text-[#64748b]">Public address visibility only shares the city and country. Street, number, apartment, postal code, and other delivery details are never sent to public profile visitors.</div>
+            {addresses.length === 0 ? (
+              <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] px-5 py-8 text-center">
+                <p className="text-xs text-[#64748b]">No addresses yet. Add one so brands can ship products to you.</p>
+                <button type="button" onClick={addAddress} className="mt-4 inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-full gradient-brand text-white text-xs font-bold hover:opacity-90">+ Add first address</button>
+              </div>
+            ) : <div className="flex flex-col gap-4">{addresses.map((addr, idx) => <AddressEntryCard
+              key={addr._id || `idx-${idx}`}
+              index={idx}
+              addr={addr}
+              onChange={(field, value) => updateAddress(idx, field, value)}
+              onRemove={() => removeAddress(idx)}
+              onSetPrimary={() => setPrimary(idx)}
+              onToggleVisibility={() => updateAddress(idx, "showOnProfile", !addr.showOnProfile)}
+              expanded={expandedAddressIndexes.includes(idx)}
+              onToggleExpand={() => setExpandedAddressIndexes((prev) => prev.includes(idx) ? prev.filter((index) => index !== idx) : [...prev, idx])}
+              canRemove={addresses.length > 1}
+            />)}</div>}
+          </SectionCard>
 
           {tab === "settings" && (
           <SectionCard
@@ -1056,53 +1067,6 @@ export default function InfluencerProfile() {
           </SectionCard>
           )}
 
-          {tab === "personal" && (
-          <SectionCard
-            icon={<MapPin size={14} />}
-            title="Addresses"
-            subtitle="Where brands ship samples. Add one per country if you use mailbox forwarders abroad."
-            actions={
-              <div className="flex items-center gap-2">
-                <AutoSaveIndicator state={addressesAutoState} />
-                <button
-                  type="button"
-                  onClick={addAddress}
-                  className="text-xs font-bold text-[#5e51a8] hover:text-[#bf2d99] inline-flex items-center gap-1"
-                >
-                  + Add address
-                </button>
-              </div>
-            }
-          >
-            {addresses.length === 0 ? (
-              <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] px-5 py-8 text-center">
-                <p className="text-xs text-[#64748b]">No addresses yet. Add one so brands can ship products to you.</p>
-                <button
-                  type="button"
-                  onClick={addAddress}
-                  className="mt-4 inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-full gradient-brand text-white text-xs font-bold hover:opacity-90"
-                >
-                  + Add first address
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-4">
-                {addresses.map((addr, idx) => (
-                  <AddressEntryCard
-                    key={addr._id || `idx-${idx}`}
-                    index={idx}
-                    addr={addr}
-                    onChange={(field, v) => updateAddress(idx, field, v)}
-                    onRemove={() => removeAddress(idx)}
-                    onSetPrimary={() => setPrimary(idx)}
-                    canRemove={addresses.length > 1}
-                  />
-                ))}
-              </div>
-            )}
-          </SectionCard>
-          )}
-
           {tab === "settings" && (
           <SectionCard
             icon={<Heart size={14} />}
@@ -1169,33 +1133,6 @@ export default function InfluencerProfile() {
           </SectionCard>
           )}
 
-        </div>
-      )}
-
-      {/* ===== Social account summary; editing lives on the public profile ===== */}
-      {tab === "personal" && (
-        <div className="mt-4">
-          <SectionCard
-            icon={<Sparkles size={14} />}
-            title="Social accounts"
-            subtitle="Edit channels and choose what brands can see directly on your Profile page."
-            actions={<button type="button" onClick={() => setTab("profile")} className="text-xs font-bold text-[#5e51a8] hover:text-[#bf2d99]">Open Profile</button>}
-          >
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-              {([
-                ["instagram", "Instagram", <Instagram size={16} />],
-                ["tiktok", "TikTok", <Music2 size={16} />],
-                ["youtube", "YouTube", <Youtube size={16} />],
-              ] as const).map(([key, name, icon]) => {
-                const account = socialForm[key]
-                return <div key={key} className="flex min-w-0 items-center gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f3effb] text-[#6f62a2]">{icon}</span>
-                  <div className="min-w-0"><div className="text-xs font-bold text-[#2f2b54]">{name}</div><div className="mt-1 truncate text-[10px] text-[#7b748f]">{account.handle ? `@${account.handle.replace(/^@/, "")}` : "Not added yet"}</div>{Number(account.followers) > 0 && <div className="mt-1 text-[9px] font-semibold text-[#8a7db5]">{new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(Number(account.followers))} followers</div>}</div>
-                </div>
-              })}
-            </div>
-            <p className="mt-4 rounded-xl border border-[#e6e8ec] bg-[#f8f9fb] p-4 text-xs leading-relaxed text-[#64748b]">Your social handles and audience numbers remain available to email templates. Profile visibility is controlled separately, so you can keep details private while still using them in pitches.</p>
-          </SectionCard>
         </div>
       )}
 
@@ -1674,7 +1611,7 @@ export default function InfluencerProfile() {
                 </div>
                 <div className="rounded-xl border border-[#e6e8ec] bg-[#fafbfc] p-3">
                   <div className="font-bold text-[#2f2b54]">You can change who you support</div>
-                  <p className="mt-1">If you sign up within 30 days, the referral is attached to your account and the cookie is cleared. After that, you can enter another creator’s code in Profile → Personal Information whenever you want. The selected creator applies to your next confirmed subscription payment.</p>
+                  <p className="mt-1">If you sign up within 30 days, the referral is attached to your account and the cookie is cleared. After that, you can enter another creator’s code in Settings whenever you want. The selected creator applies to your next confirmed subscription payment.</p>
                 </div>
                 <div className="rounded-xl border border-[#e6e8ec] bg-[#fafbfc] p-3">
                   <div className="font-bold text-[#2f2b54]">Each payment keeps its own attribution</div>
@@ -1736,7 +1673,17 @@ export default function InfluencerProfile() {
                 <BillingTile
                   label="Current plan"
                   value={billing?.plan ? <span>{planLabel(billing.plan)}</span> : "—"}
-                  hint={billing?.isGifted ? "Gifted by Onca Lab" : billing?.status ? `Status: ${billing.status}` : "Loading…"}
+                  hint={billing?.isGifted
+                    ? "Gifted by Onca Lab"
+                    : billing?.status
+                      ? `Status: ${billing.status}`
+                      : billingLoading && !billing
+                        ? "Loading…"
+                        : billing
+                          ? "No active billing status"
+                          : billingErr
+                            ? "Billing status unavailable"
+                            : "Not loaded"}
                   accent={billing?.plan && billing.plan !== "free" ? "pro" : undefined}
                 />
                 {billing?.isGifted ? (
@@ -1883,7 +1830,7 @@ export default function InfluencerProfile() {
         </div>
       )}
 
-      {tab === "personal" && (
+      {tab === "settings" && (
         <div className="mt-8 flex justify-center">
           <button
             type="button"
@@ -1893,6 +1840,22 @@ export default function InfluencerProfile() {
             <LogOut size={14} /> Sign out
           </button>
         </div>
+      )}
+
+      {nameEditorOpen && (
+        <ModalShell
+          icon={<Pencil size={15} className="text-[#6f62a2]" />}
+          title="Edit your name"
+          subtitle="This name appears on your public creator profile."
+          size="md"
+          onClose={() => { if (!nameSaving) setNameEditorOpen(false) }}
+          footer={<div className="flex justify-end gap-2"><button type="button" onClick={() => setNameEditorOpen(false)} disabled={nameSaving} className="h-10 rounded-full border border-[#e6e8ec] px-4 text-xs font-bold text-[#64748b]">Cancel</button><button type="submit" form="creator-name-editor" disabled={nameSaving} className="inline-flex h-10 items-center gap-2 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#bf2d99] px-5 text-xs font-bold text-white disabled:opacity-50">{nameSaving ? <LoaderCircle size={13} className="animate-spin" /> : <Check size={13} />} Save name</button></div>}
+        >
+          <form id="creator-name-editor" onSubmit={(event) => void saveCreatorName(event)} className="grid gap-4 p-5 sm:grid-cols-2">
+            <Field label="First name"><TextInput value={nameDraft.firstName} onChange={(firstName) => setNameDraft((current) => ({ ...current, firstName }))} placeholder="First name" /></Field>
+            <Field label="Last name"><TextInput value={nameDraft.lastName} onChange={(lastName) => setNameDraft((current) => ({ ...current, lastName }))} placeholder="Last name" /></Field>
+          </form>
+        </ModalShell>
       )}
 
       {payoutSetupOpen && (
@@ -1972,6 +1935,37 @@ export default function InfluencerProfile() {
         reason="Upgrade to unlock more contacts, templates and features."
       />
 
+      {bannerPickerOpen && (
+        <ModalShell
+          icon={<Palette size={16} className="text-[#6f62a2]" />}
+          title="Choose your profile banner"
+          subtitle="Choose a ready-made design. Paid plans unlock their own banners and all banners from lower tiers."
+          size="md"
+          onClose={() => { if (!bannerSaving) setBannerPickerOpen(false) }}
+        >
+          <div className="grid gap-3 overflow-y-auto p-4 sm:grid-cols-2">
+            {CREATOR_PROFILE_BANNERS.map((option) => {
+              const locked = !hasCreatorProfileBannerAccess(option.id, user?.plan)
+              const selected = activeBannerTheme === option.id
+              return (
+                <button key={option.id} type="button" disabled={locked || bannerSaving} onClick={() => void selectProfileBanner(option.id)} className={`group min-w-0 overflow-hidden rounded-2xl border text-left transition ${selected ? "border-[#7665ae] ring-2 ring-[#7665ae]/15" : "border-[#e6e8ec] hover:border-[#cfc5e7]"} disabled:cursor-not-allowed disabled:opacity-65`}>
+                  <div className={`relative h-16 ${option.gradient}`}>
+                    <CreatorProfileBannerArtwork theme={option.id} />
+                    {selected && <span className="absolute right-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-emerald-600 shadow-sm"><Check size={14} /></span>}
+                    {locked && <span className="absolute right-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#211b35]/65 text-white"><LockKeyhole size={12} /></span>}
+                  </div>
+                  <span className="block p-3.5">
+                    <span className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#2f2b54]">{option.name}{option.requiredPlan && <span className="shrink-0 rounded-full bg-amber-50 px-2 py-1 text-[8px] font-extrabold uppercase tracking-wide text-amber-700">{creatorProfileBannerPlanLabel(option.requiredPlan)} tier</span>}</span>
+                    <span className="mt-1 block text-[10px] leading-4 text-[#817a95]">{locked ? `Upgrade to ${creatorProfileBannerPlanLabel(option.requiredPlan!)} to unlock this banner.` : option.description}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          {bannerSaving && <div className="flex items-center justify-center gap-2 border-t border-[#edf0f3] px-4 py-3 text-[10px] font-semibold text-[#716a88]"><LoaderCircle size={13} className="animate-spin" />Saving banner…</div>}
+        </ModalShell>
+      )}
+
       <Toast
         open={!!toast}
         type={toast?.type}
@@ -2030,14 +2024,6 @@ function withdrawalStatusLabel(status: AffiliateWithdrawalEntry["status"]): stri
   return labels[status] || status
 }
 
-// fmtFollowers + Stat removidos junto com SocialCard.
-
-// SocialAccountsTab + SocialCard + CreatorProfileForm + PLATFORM_META + NumStat/StrStat/ManualField:
-// removidos enquanto as
-// integrações de Instagram/TikTok/YouTube estão como "coming soon".
-// Pra restaurar: `git show 522ad88:frontend/src/pages/InfluencerProfile.tsx`
-// (commit "Profile: Social accounts tab + Creator pitch fields").
-//
 // Componentes pequenos abaixo (TabButton/SectionCard/etc.) continuam usados.
 
 
@@ -2077,41 +2063,41 @@ function TabButton({
 // variáveis de template. Renderiza um por plataforma.
 // Card de um endereço no array `addresses[]`. Auto-save fica no parent.
 function AddressEntryCard({
-  index, addr, onChange, onRemove, onSetPrimary, canRemove,
+  index, addr, onChange, onRemove, onSetPrimary, onToggleVisibility, expanded, onToggleExpand, canRemove,
 }: {
   index: number
   addr: {
     label: string; country: string; city: string; street: string; number: string;
-    complement: string; neighborhood: string; state: string; zipCode: string; isPrimary: boolean;
+    complement: string; neighborhood: string; state: string; zipCode: string; isPrimary: boolean; showOnProfile: boolean;
   }
   onChange: (field: keyof typeof addr, v: any) => void
   onRemove: () => void
   onSetPrimary: () => void
+  onToggleVisibility: () => void
+  expanded: boolean
+  onToggleExpand: () => void
   canRemove: boolean
 }) {
   return (
     <div className={`rounded-2xl border p-4 lg:p-5 transition ${
       addr.isPrimary ? "border-[#5e51a8]/40 bg-gradient-to-br from-[#f7f3ff] to-white" : "border-[#e6e8ec] bg-white"
     }`}>
-      {/* Header: label + country (prominent) + actions */}
-      <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">
-        <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Field label={`Label · #${index + 1}`}>
-            <TextInput
-              value={addr.label}
-              onChange={(v) => onChange("label", v)}
-              placeholder="e.g. Brazil home, US forwarder"
-            />
-          </Field>
-          <Field label="Country" icon={<MapPin size={12} />}>
-            <TextInput
-              value={addr.country}
-              onChange={(v) => onChange("country", v)}
-              placeholder="Brazil"
-            />
-          </Field>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center justify-between gap-3">
+        <button type="button" onClick={onToggleExpand} aria-expanded={expanded} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+          <span className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${addr.isPrimary ? "bg-[#5e51a8] text-white" : "bg-white text-[#6f6aa1]"}`}><ChevronDown size={15} className={`transition-transform ${expanded ? "rotate-180" : ""}`} /></span>
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#2f2b54]">{addr.label || `Address ${index + 1}`}{addr.isPrimary && <span className="rounded-full bg-[#eee9fb] px-2 py-0.5 text-[8px] font-extrabold uppercase tracking-wide text-[#655393]">Primary</span>}</span>
+            <span className="mt-0.5 block truncate text-[10px] text-[#77718f]">{[addr.city, addr.country].filter(Boolean).join(", ") || "Address details hidden"}</span>
+          </span>
+        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleVisibility}
+            aria-label={addr.showOnProfile ? "Hide address location on public profile" : "Show address location on public profile"}
+            title={addr.showOnProfile ? "Hide city and country on public profile" : "Show city and country on public profile"}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition ${addr.showOnProfile ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#f8f9fb]"}`}
+          >{addr.showOnProfile ? <Eye size={14} /> : <EyeOff size={14} />}</button>
           <button
             type="button"
             onClick={onSetPrimary}
@@ -2140,7 +2126,17 @@ function AddressEntryCard({
       </div>
 
       {/* Fields grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-6 gap-4">
+      {expanded && <div className="mt-4 grid grid-cols-1 gap-4 border-t border-[#e6e8ec]/80 pt-4 sm:grid-cols-6">
+        <div className="sm:col-span-3">
+          <Field label={`Label · #${index + 1}`}>
+            <TextInput value={addr.label} onChange={(v) => onChange("label", v)} placeholder="e.g. Brazil home, US forwarder" />
+          </Field>
+        </div>
+        <div className="sm:col-span-3">
+          <Field label="Country" icon={<MapPin size={12} />}>
+            <TextInput value={addr.country} onChange={(v) => onChange("country", v)} placeholder="Brazil" />
+          </Field>
+        </div>
         <div className="sm:col-span-2">
           <Field label="Zip / Postal code">
             <TextInput value={addr.zipCode} onChange={(v) => onChange("zipCode", v)} placeholder="01310-100" />
@@ -2176,7 +2172,7 @@ function AddressEntryCard({
             <TextInput value={addr.state} onChange={(v) => onChange("state", v)} placeholder="SP" />
           </Field>
         </div>
-      </div>
+      </div>}
     </div>
   )
 }
@@ -2248,34 +2244,6 @@ function TextInput({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      className="w-full h-10 px-4 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 focus:border-[#2f2b54]/40"
-    />
-  )
-}
-
-function MaskedInput({
-  value, onChange, placeholder,
-}: {
-  value: string
-  onChange: (v: string) => void
-  placeholder?: string
-}) {
-  // Aplica máscara MM/DD/YYYY na digitação (10 chars máx)
-  function apply(raw: string) {
-    const digits = raw.replace(/\D/g, "").slice(0, 8)
-    let out = digits
-    if (digits.length > 2) out = `${digits.slice(0, 2)}/${digits.slice(2)}`
-    if (digits.length > 4) out = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`
-    return out
-  }
-  return (
-    <input
-      type="text"
-      inputMode="numeric"
-      value={value}
-      onChange={(e) => onChange(apply(e.target.value))}
-      placeholder={placeholder}
-      maxLength={10}
       className="w-full h-10 px-4 rounded-full border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 focus:border-[#2f2b54]/40"
     />
   )

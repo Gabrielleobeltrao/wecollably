@@ -3,6 +3,7 @@ import { fromNodeHeaders } from "better-auth/node"
 import { User } from "../models/user.js"
 import { auth } from "../lib/auth.js"
 import { ensurePlatformEmailUsername } from "../lib/username.js"
+import { ensureCreatorPublicProfileSlug } from "../lib/creatorProfile.js"
 
 declare global {
   namespace Express {
@@ -47,6 +48,17 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       } catch (err: any) {
         console.error("[requireAuth] could not provision creator platform email:", err?.message || err)
         return res.status(503).json({ error: "platform_email_setup_failed" })
+      }
+    }
+
+    // A creator profile always exists, including before the creator adds any
+    // public content. Generate its shareable URL automatically on first auth.
+    if (user.role === "Creator" && !user.publicProfile?.slug) {
+      try {
+        await ensureCreatorPublicProfileSlug(user)
+      } catch (err: any) {
+        // A profile URL issue should not block access to the rest of the app.
+        console.error("[requireAuth] could not provision creator profile URL:", err?.message || err)
       }
     }
 

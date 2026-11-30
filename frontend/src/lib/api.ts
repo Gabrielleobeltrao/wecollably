@@ -593,6 +593,7 @@ export async function saveProfile(form: any) {
 
 export type PublicCreatorProfile = {
   slug: string
+  bannerTheme: "signature" | "sunset" | "ocean" | "blush" | "pro-ember" | "plus-prism" | "max-gold"
   name: string
   photoUrl: string | null
   bio: string
@@ -600,13 +601,25 @@ export type PublicCreatorProfile = {
   contentStyle: string
   languages: string[]
   location: string
+  birthday?: string
   published: boolean
+  addresses: Array<{ city: string; country: string }>
+  socialOrder?: Array<"instagram" | "tiktok" | "youtube">
   socialAccounts: Partial<Record<"instagram" | "tiktok" | "youtube", {
     handle: string
     followers: number
     avgViews: number
     engagementRate: number
     verified: boolean
+    platformVerified: boolean
+    mediaCount: number
+    avgLikes: number
+    avgComments: number
+    topCountry: string
+    ageRange: string
+    genderSplit: string
+    accountType: string
+    bio: string
   }>>
 }
 
@@ -619,6 +632,27 @@ export async function getPublicCreatorProfile(slug: string): Promise<PublicCreat
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Creator profile not found")
   return data as PublicCreatorProfile
+}
+
+export async function getSocialConnectUrl(platform: SocialPlatform): Promise<string> {
+  const res = await apiFetch(`${BASE_URL}/social/${platform}/connect-url`, {
+    method: "GET",
+    globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || typeof data?.url !== "string") {
+    throw new Error(data?.message || data?.error || `Could not connect ${platform}.`)
+  }
+  return data.url
+}
+
+export async function syncSocialAccount(platform: SocialPlatform): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/social/${platform}/sync`, {
+    method: "POST",
+    globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.message || data?.error || `Could not refresh ${platform} data.`)
 }
 
 export async function uploadMyCreatorProfilePhoto(file: File): Promise<{ ok: true; photoUrl: string }> {
