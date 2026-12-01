@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import Portal from "../components/Portal"
 import BrandLoadingLogo from "../components/BrandLoadingLogo"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon, PenSquare, Forward as ForwardIcon, Menu, Tag, Plus, Folder, CalendarDays, Gift, Briefcase, Star, Heart, Pencil } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon, Forward as ForwardIcon, Menu, Tag, Plus, Folder, CalendarDays, Gift, Briefcase, Pencil } from "lucide-react"
 import ComposeEmailModal from "../components/ComposeEmailModal"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
@@ -70,12 +70,10 @@ const CATEGORY_ICONS = [
   { id: "calendar", label: "Events", component: CalendarDays },
   { id: "gift", label: "Gifted", component: Gift },
   { id: "briefcase", label: "Business", component: Briefcase },
-  { id: "star", label: "Priority", component: Star },
-  { id: "heart", label: "Favorites", component: Heart },
 ] as const
 type CategoryIconKey = typeof CATEGORY_ICONS[number]["id"]
 const CATEGORY_ICON_COMPONENTS: Record<CategoryIconKey, typeof Tag> = {
-  tag: Tag, calendar: CalendarDays, gift: Gift, briefcase: Briefcase, star: Star, heart: Heart,
+  tag: Tag, calendar: CalendarDays, gift: Gift, briefcase: Briefcase,
 }
 
 function CategoryGlyph({ icon, color, size = 14, className = "" }: { icon?: string; color?: string; size?: number; className?: string }) {
@@ -1400,7 +1398,8 @@ export default function Inbox() {
     setCategoryCreateTargetId(null)
     setCategoryNameDraft(category.name)
     setCategoryColorDraft(category.color)
-    setCategoryIconDraft((category.icon || "tag") as CategoryIconKey)
+    const categoryIcon = category.icon as CategoryIconKey
+    setCategoryIconDraft(CATEGORY_ICON_COMPONENTS[categoryIcon] ? categoryIcon : "tag")
     setCategoryError(null)
     setCategoryCreateOpen(true)
   }
@@ -1744,9 +1743,9 @@ export default function Inbox() {
     <main className="flex flex-col w-full h-full overflow-hidden" data-inbox-ready={inboxBootstrapped ? "true" : undefined}>
       {/* Header e busca permanecem visíveis no desktop enquanto a thread está aberta. */}
       <div className={`${activeId ? "hidden lg:block" : "block"} px-4 lg:px-8 pt-6 lg:pt-7 pb-3 border-b border-[#e6e8ec]`}>
-        {/* Row 1: título+stats (esquerda) + tabs (centro) */}
+        {/* Inbox title and summary at left; mailbox actions stay at upper right. */}
         <div className="flex items-center gap-3 flex-wrap">
-          <div className="shrink-0 flex-1 sm:flex-initial">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1765,14 +1764,6 @@ export default function Inbox() {
                   {totalUnread}
                 </span>
               )}
-              {/* New email fica no cabeçalho mobile; no desktop fica na sidebar. */}
-              <button
-                type="button"
-                onClick={() => openCompose()}
-                className="ml-auto lg:hidden inline-flex items-center gap-1 h-7 px-2.5 rounded-full gradient-brand text-white text-[11px] font-bold hover:opacity-90 transition"
-              >
-                <PenSquare size={11} /> New email
-              </button>
             </div>
             {!draftsView && <p className="hidden sm:block text-[10px] text-[#64748b] mt-0.5">
               <span className={!draftsView && summary && totalUnread > 0 ? "font-bold text-[#bf2d99]" : ""}>
@@ -1784,7 +1775,14 @@ export default function Inbox() {
               <span><strong className="text-[#2f2b54]">{summary ? weekCount : "—"}</strong> this week</span>
             </p>}
           </div>
-
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <button type="button" onClick={() => void refreshList()} disabled={refreshing || draftsLoading} title={draftsView ? "Refresh drafts" : "Refresh inbox"} aria-label={draftsView ? "Refresh drafts" : "Refresh inbox"} className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#e6e8ec] bg-white text-[#64748b] transition hover:bg-[#f8f9fb] hover:text-[#2f2b54] disabled:opacity-50">
+              <RefreshCw size={14} className={refreshing || (draftsView && draftsLoading) ? "animate-spin" : ""} />
+            </button>
+            <button type="button" onClick={() => openCompose()} className="inline-flex h-9 items-center gap-1.5 rounded-xl gradient-brand px-3.5 text-[11px] font-bold text-white shadow-sm transition hover:opacity-90">
+              <Plus size={14} /> New email
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1873,13 +1871,6 @@ export default function Inbox() {
           )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => openCompose()}
-            className="mt-3 w-full h-8 min-h-8 shrink-0 px-2 rounded-lg flex items-center justify-center gap-1.5 gradient-brand text-white text-[11px] font-bold hover:opacity-90 transition"
-          >
-            <PenSquare size={14} /> New email
-          </button>
         </aside>
 
         <div className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
@@ -1917,7 +1908,6 @@ export default function Inbox() {
                 </Portal>
               </>}
             </div>}
-            <button type="button" onClick={refreshList} disabled={refreshing || draftsLoading} title={draftsView ? "Refresh drafts" : "Refresh inbox"} aria-label={draftsView ? "Refresh drafts" : "Refresh inbox"} className="w-9 h-9 rounded-full text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54] flex items-center justify-center transition disabled:opacity-50"><RefreshCw size={14} className={refreshing || (draftsView && draftsLoading) ? "animate-spin" : ""} /></button>
           </div>
         </div>
         {!draftsView && tab === "open" && selectedIds.size > 0 && (

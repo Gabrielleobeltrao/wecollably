@@ -289,7 +289,7 @@ const TOURS: TourSpec[] = [
         {
           target: sel("inbox-tabs"),
           title: "Mailboxes",
-          content: "Open the mailbox menu to switch between All, Favorites, Received, Sent, Archived, and Trash.",
+          content: "Open the mailbox menu to switch between All, Received, Sent, Campaign, Archived, and Trash.",
         },
         {
           target: '[data-tour="inbox-filters"]',

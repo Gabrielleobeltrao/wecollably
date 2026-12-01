@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Star, Heart, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal } from "lucide-react"
+import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { authClient } from "../lib/authClient"
 import { apiFetch, fetchCurrentUser, getUserPushSettings, saveUserPushSubscription, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, toPublicUrl, hasFollowups, type ConversationListItem, type InboxCategory, type PlanName, type SystemPopupAction, type UserPushSettings } from "../lib/api"
@@ -18,8 +18,6 @@ const CATEGORY_ICON_COMPONENTS: Record<InboxCategory["icon"], typeof Tag> = {
   calendar: CalendarDays,
   gift: Gift,
   briefcase: Briefcase,
-  star: Star,
-  heart: Heart,
 }
 
 function CategoryMarker({ category }: { category?: InboxCategory }) {

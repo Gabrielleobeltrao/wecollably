@@ -2892,11 +2892,10 @@ export type ConversationListItem = {
   lastOutboundOpenCount: number
   // True se alguma message da thread tem anexo (metadata-only)
   hasAttachments: boolean
-  isStarred: boolean
   categoryId: string | null
 }
 
-export type InboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" | "star" | "heart" }
+export type InboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" }
 
 export type ConversationDetail = {
   id: string
@@ -2947,7 +2946,6 @@ export async function listConversations(opts?: {
   before?: string
   beforeId?: string
   includeTotalUnread?: boolean
-  starred?: boolean
   dateFrom?: string
   dateTo?: string
   sender?: string
@@ -2961,7 +2959,6 @@ export async function listConversations(opts?: {
   const qs = new URLSearchParams()
   if (opts?.status) qs.set("status", opts.status)
   if (opts?.trash)  qs.set("trash", "true")
-  if (opts?.starred) qs.set("starred", "true")
   if (opts?.dateFrom) qs.set("dateFrom", opts.dateFrom)
   if (opts?.dateTo) qs.set("dateTo", opts.dateTo)
   if (opts?.sender) qs.set("sender", opts.sender)
@@ -3089,17 +3086,6 @@ export async function archiveConversation(id: string, archived: boolean) {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to archive")
   return data as { ok: true; status: string }
-}
-
-export async function setConversationStarred(id: string, starred: boolean) {
-  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/star`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ starred }),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to update favorite")
-  return data as { ok: true; isStarred: boolean }
 }
 
 export async function listInboxCategories(options: { globalLoading?: boolean } = {}) {
