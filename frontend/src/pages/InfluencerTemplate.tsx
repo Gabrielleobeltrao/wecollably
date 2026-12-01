@@ -382,8 +382,11 @@ export default function InfluencerTemplate() {
     <main className="flex flex-col w-full h-full overflow-y-auto px-4 lg:px-10 pb-10">
       {/* Header */}
       <div className="mt-10 flex items-start justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <h1 className="text-lg font-bold text-[#2f2b54]">Templates</h1>
+        <div className="flex min-w-0 items-start gap-3">
+          <div>
+            <h1 className="text-2xl font-black tracking-tight text-[#2f2b54]">Templates</h1>
+            <p className="mt-1 text-sm text-[#77718f]">Create and manage reusable email templates for pitches and follow-ups.</p>
+          </div>
           <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
             canCreate ? "bg-[#f0f2f6] text-[#2f2b54]" : "bg-amber-100 text-amber-700"
           }`}>

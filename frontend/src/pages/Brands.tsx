@@ -365,7 +365,10 @@ export default function Brands() {
       >
         {/* Header: Brands + search + filters */}
         <div className="mt-10 flex flex-col gap-4">
-          <h1 className="text-lg font-bold text-[#2f2b54]">Brands</h1>
+          <div>
+            <h1 className="text-2xl font-black tracking-tight text-[#2f2b54]">Brands</h1>
+            <p className="mt-1 text-sm text-[#77718f]">Discover brands, explore collaboration details, and find the right contacts for your next pitch.</p>
+          </div>
 
           {/* Mobile: search em uma linha + controls embaixo; desktop: tudo na mesma */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
