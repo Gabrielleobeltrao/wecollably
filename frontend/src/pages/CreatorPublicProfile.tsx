@@ -391,12 +391,12 @@ function CreatorProfileCanvas({
                         <div className="flex min-w-0 items-center gap-3">
                           <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${accent} text-white shadow-sm`}>{platformIcon(platform, 19)}</span>
                           <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold text-[#2f2b54]">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold leading-3 text-[#2f2b54]">
                               {platformLabel(platform)}
                               {account?.verified && <WeCollabVerifiedBadge />}
                               {account?.platformVerified && <span title="This account has the platform's verified badge" className="inline-flex items-center gap-0.5 rounded-full bg-sky-50 px-1.5 py-0.5 text-[8px] font-bold text-sky-700"><CheckCircle2 size={10} /> Platform</span>}
                             </div>
-                            {account?.handle ? <a href={platformHref(platform, account.handle)} target="_blank" rel="noreferrer" className="mt-1 inline-flex h-4 max-w-full items-center gap-1 truncate text-[11px] font-semibold text-[#77718f] hover:text-[#5e51a8]">@{account.handle.replace(/^@/, "")} <ExternalLink size={10} className="shrink-0" /></a> : <span className="mt-1 block h-4 text-[10px] text-[#a19ab4]">Not connected</span>}
+                            {account?.handle ? <a href={platformHref(platform, account.handle)} target="_blank" rel="noreferrer" className="-mt-1 block max-w-full truncate text-[11px] font-semibold leading-3 text-[#77718f] hover:text-[#5e51a8]">@{account.handle.replace(/^@/, "")} <ExternalLink size={10} className="inline shrink-0" /></a> : <span className="-mt-1 block text-[10px] leading-3 text-[#a19ab4]">Not connected</span>}
                           </div>
                         </div>
                         {owner && <div className="flex shrink-0 items-center gap-1">
@@ -941,7 +941,7 @@ export default function PublicCreatorProfilePage() {
   }, [slug])
 
   return (
-    <main className="min-h-screen bg-[#f7f6fb] py-8 sm:py-12">
+    <main className="app-canvas min-h-screen py-8 sm:py-12">
       {loading ? <div className="mx-auto max-w-5xl px-4 sm:px-7"><div className="rounded-3xl border border-[#e7e2f1] bg-white p-10 text-center text-sm text-[#716a88]"><LoaderCircle size={19} className="mx-auto mb-3 animate-spin text-[#6f62a2]" />Loading creator profile…</div></div>
         : missing || !profile ? <div className="mx-auto max-w-lg px-4 text-center"><div className="rounded-[28px] border border-[#e7e2f1] bg-white px-7 py-10 shadow-sm"><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f3effb] text-[#7163a3]"><UserRound size={25} /></span><h1 className="mt-4 text-xl font-bold text-[#2f2b54]">Profile unavailable</h1><p className="mt-2 text-sm leading-6 text-[#77718f]">This creator page may be private or the link may no longer be active.</p><Link to="/" className="mt-5 inline-flex h-10 items-center rounded-full bg-gradient-to-r from-[#2f2b54] to-[#bf2d99] px-5 text-xs font-bold text-white">Explore WeCollably</Link></div></div>
         : <CreatorProfileCanvas profile={profile} owner={false} onEdit={() => {}} />}
