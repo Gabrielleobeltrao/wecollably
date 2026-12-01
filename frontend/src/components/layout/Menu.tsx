@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Megaphone, MailCheck, Bell } from "lucide-react"
-import IconButton from "../IconButton"
 import { useSession } from "../../lib/authClient"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
@@ -29,60 +28,70 @@ export default function Menu() {
   // ====== DEFINIÇÃO DAS PÁGINAS ======
   const pageHome = {
     key: "home",
+    label: "Home",
     path: "/HomeCreator",
     icon: <Home {...ICON_PROPS} />,
   }
 
   const pageBrands = {
     key: "brands",
+    label: "Brands",
     path: "/brands",
     icon: <Tag {...ICON_PROPS} />,
   }
 
   const pageTemplate = {
     key: "template",
+    label: "Templates",
     path: "/template",
     icon: <FileText {...ICON_PROPS} />,
   }
 
   const pageInbox = {
     key: "inbox",
+    label: "Inbox",
     path: "/inbox",
     icon: <Inbox {...ICON_PROPS} />,
   }
 
   const pageCampaigns = {
     key: "campaigns",
+    label: "Campaigns",
     path: "/campaigns",
     icon: <Megaphone {...ICON_PROPS} />,
   }
 
   const pageProfile = {
     key: "profile",
+    label: "Profile",
     path: "/profile-influencer",
     icon: <User {...ICON_PROPS} />,
   }
 
   const pageAdmDashboard = {
     key: "admDashboard",
+    label: "Overview",
     path: "/adm",
     icon: <LayoutDashboard {...ICON_PROPS} />,
   }
 
   const pageAdmManageBrands = {
     key: "manageBrands",
+    label: "Brands",
     path: "/adm/brands",
     icon: <TagsIcon {...ICON_PROPS} />,
   }
 
   const pageAdmMarketing = {
     key: "admMarketing",
+    label: "Marketing",
     path: "/adm/marketing",
     icon: <MailCheck {...ICON_PROPS} />,
   }
 
   const pageAdmNotifications = {
     key: "admNotifications",
+    label: "Notifications",
     path: "/adm/notifications",
     icon: <Bell {...ICON_PROPS} />,
   }
@@ -127,11 +136,14 @@ export default function Menu() {
                     key={page.key}
                     to={page.path}
                     data-tour-desktop={!isAdminRoute ? `nav-${page.key}` : undefined}
-                    className="flex w-full h-[44px] justify-center items-center"
+                    aria-label={page.label}
+                    title={page.label}
+                    className="relative flex w-full h-[54px] flex-col items-center justify-center gap-[3px] px-[5px] text-white"
                   >
-                    <IconButton icon={page.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
-                    <div
-                      className={`h-full w-[5px] rounded-l-[3px] ml-auto ${
+                    <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{page.icon}</span>
+                    <span className="max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{page.label}</span>
+                    <span
+                      className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
                         location.pathname === page.path ? "bg-white" : "bg-opacity-0"
                       }`}
                     />
@@ -143,10 +155,11 @@ export default function Menu() {
 
           {(role === "Creator" || role === "Adm") && (
             <div className="flex flex-col w-full">
-              <Link to={pageProfile.path} className="flex w-full h-[44px] justify-center items-center">
-                <IconButton icon={pageProfile.icon} className="text-white ml-[20px] [&_svg]:w-6 [&_svg]:h-6" />
-                <div
-                  className={`h-full w-[5px] rounded-l-[3px] ml-auto ${
+              <Link to={pageProfile.path} aria-label={pageProfile.label} title={pageProfile.label} className="relative flex w-full h-[54px] flex-col items-center justify-center gap-[3px] px-[5px] text-white">
+                <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{pageProfile.icon}</span>
+                <span className="max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{pageProfile.label}</span>
+                <span
+                  className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
                     location.pathname === pageProfile.path ? "bg-white" : "bg-opacity-0"
                   }`}
                 />
