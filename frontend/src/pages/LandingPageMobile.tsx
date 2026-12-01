@@ -216,6 +216,7 @@ export default function LandingPageMobile() {
           <a href="#features" className="hover:text-[#2f2b54]">Features</a>
           <a href="#pricing" className="hover:text-[#2f2b54]">Plans</a>
           <a href="#faq" className="hover:text-[#2f2b54]">FAQ</a>
+          <Link to="/for-business" className="hover:text-[#2f2b54]">For Business</Link>
         </nav>
       </header>
 
@@ -499,6 +500,7 @@ export default function LandingPageMobile() {
           <Link to="/login" className="hover:text-[#2f2b54] transition">Login</Link>
           <Link to="/privacy" className="hover:text-[#2f2b54] transition">Privacy</Link>
           <Link to="/terms" className="hover:text-[#2f2b54] transition">Terms</Link>
+          <Link to="/for-business" className="hover:text-[#2f2b54] transition">For Business</Link>
           <a href="mailto:wecollably@gmail.com" className="hover:text-[#2f2b54] transition flex items-center gap-1">
             <Mail size={11} /> Contact
           </a>

@@ -11,6 +11,11 @@ import { uploadAttachment } from "../services/attachmentStorage.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { sendPushOnce } from "../services/webPush.js"
 import { AdminEmailMailbox, AdminEmailMessage } from "../models/adminEmail.js"
+import { BusinessConversation } from "../models/businessConversation.js"
+import { BusinessMailbox } from "../models/businessMailbox.js"
+import { BusinessMessage } from "../models/businessMessage.js"
+import { BusinessWorkspace } from "../models/businessWorkspace.js"
+import { isBusinessFeatureEnabled } from "../middleware/requireBusinessFeature.js"
 
 // Payload normalizado — internamente trabalhamos na shape PascalCase do
 // Postmark (histórico), mas o handler aceita tanto Postmark quanto Resend
@@ -199,6 +204,14 @@ function extractEmail(raw?: string | null): string | null {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : null
 }
 
+function normalizeBusinessSubject(value?: string | null) {
+  return String(value || "").replace(/^(\s*(re|fwd?)\s*:\s*)+/i, "").replace(/\s+/g, " ").trim().toLowerCase()
+}
+
+function businessMessagePreview(value?: string | null) {
+  return String(value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180)
+}
+
 /**
  * Busca o conteúdo completo de um email recebido via Resend API.
  * O webhook do Resend só manda metadata (from/to/subject/email_id) — o html,
@@ -332,6 +345,111 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   if (localPart === "noreply" || recipientLocalParts.includes("noreply")) {
     return res.json({ ok: true, ignored: "no_reply_address" })
   }
+
+  // Workspace mailbox routing runs before Creator username routing. A
+  // Business mailbox is stored separately from creator conversations so
+  // invited teammates share only their business inbox.
+  const creatorReplyMessageId = pickHeader(payload.Headers, "In-Reply-To")?.replace(/[<>]/g, "").trim()
+  const isReplyToCreatorThread = creatorReplyMessageId
+    ? await Message.exists({ messageId: creatorReplyMessageId, direction: "outbound" })
+    : false
+  const businessMailbox: any = !isBusinessFeatureEnabled() || isReplyToCreatorThread ? null : await BusinessMailbox.findOne({
+    localPart: { $in: recipientLocalParts.length ? recipientLocalParts : [localPart] },
+    isActive: true,
+  }).lean()
+  if (businessMailbox) {
+    const workspace: any = await BusinessWorkspace.findOne({ _id: businessMailbox.workspaceId, status: "active" }).lean()
+    const fromAddress = extractEmail(payload.FromFull?.Email || payload.From)
+    if (!workspace || !fromAddress) {
+      return res.json({ ok: true, ignored: !workspace ? "business_workspace_inactive" : "invalid_sender" })
+    }
+
+    const inboundMessageId = pickHeader(payload.Headers, "Message-Id") || payload.MessageID || emailId || null
+    if (inboundMessageId && await BusinessMessage.exists({ mailboxId: businessMailbox._id, messageId: inboundMessageId })) {
+      return res.json({ ok: true, deduped: true, businessMailboxId: String(businessMailbox._id) })
+    }
+
+    const inReplyTo = pickHeader(payload.Headers, "In-Reply-To")?.replace(/[<>]/g, "").trim() || ""
+    const referencesHeader = pickHeader(payload.Headers, "References") || ""
+    const referenceIds = referencesHeader.match(/<[^>]+>/g)?.map((value) => value.replace(/[<>]/g, "")) || []
+    let businessConversation: any = null
+    const threadedMessageIds = [inReplyTo, ...referenceIds].filter(Boolean)
+    if (threadedMessageIds.length) {
+      const previous: any = await BusinessMessage.findOne({ mailboxId: businessMailbox._id, messageId: { $in: threadedMessageIds } })
+        .select({ conversationId: 1 }).lean()
+      if (previous) businessConversation = await BusinessConversation.findOne({ _id: previous.conversationId, workspaceId: workspace._id })
+    }
+
+    const subject = payload.Subject || "(no subject)"
+    if (!businessConversation) {
+      const candidates: any[] = await BusinessConversation.find({
+        workspaceId: workspace._id,
+        mailboxId: businessMailbox._id,
+        contactEmail: fromAddress,
+        status: { $ne: "trash" },
+      }).sort({ lastMessageAt: -1 }).limit(12)
+      const normalizedSubject = normalizeBusinessSubject(subject)
+      businessConversation = candidates.find((candidate) => normalizeBusinessSubject(candidate.subject) === normalizedSubject) || null
+    }
+
+    const bodyText = payload.StrippedTextReply || payload.TextBody || payload.HtmlBody || ""
+    let createdBusinessConversation = false
+    try {
+      if (!businessConversation) {
+        businessConversation = await BusinessConversation.create({
+          workspaceId: workspace._id,
+          mailboxId: businessMailbox._id,
+          contactEmail: fromAddress,
+          contactName: payload.FromFull?.Name || payload.FromName || "",
+          subject,
+          lastMessageAt: new Date(),
+          lastDirection: "inbound",
+          lastPreview: businessMessagePreview(bodyText),
+          unreadCount: 0,
+          status: "open",
+        })
+        createdBusinessConversation = true
+      }
+
+      await BusinessMessage.create({
+        workspaceId: workspace._id,
+        mailboxId: businessMailbox._id,
+        conversationId: businessConversation._id,
+        direction: "inbound",
+        fromAddress,
+        fromName: payload.FromFull?.Name || payload.FromName || "",
+        toAddress: `${businessMailbox.localPart}@${configuredDomain}`,
+        subject,
+        html: payload.HtmlBody || "",
+        text: payload.StrippedTextReply || payload.TextBody || "",
+        messageId: inboundMessageId,
+        inReplyTo: inReplyTo || null,
+        references: referencesHeader || null,
+        provider,
+        providerMsgId: emailId ? String(emailId) : null,
+        status: "received",
+      })
+      await BusinessConversation.updateOne({ _id: businessConversation._id, workspaceId: workspace._id }, {
+        $set: {
+          lastMessageAt: new Date(),
+          lastDirection: "inbound",
+          lastPreview: businessMessagePreview(bodyText),
+          status: "open",
+          ...(payload.FromFull?.Name || payload.FromName ? { contactName: payload.FromFull?.Name || payload.FromName } : {}),
+        },
+        $inc: { unreadCount: 1 },
+      })
+    } catch (error: any) {
+      if (error?.code === 11000) {
+        if (createdBusinessConversation) await BusinessConversation.deleteOne({ _id: businessConversation._id, workspaceId: workspace._id }).catch(() => {})
+        return res.json({ ok: true, deduped: true, businessMailboxId: String(businessMailbox._id) })
+      }
+      console.error("[inboundReply] business inbox save failed:", error?.message || error)
+      return res.status(500).json({ ok: false, error: "business_inbox_save_failed" })
+    }
+    return res.json({ ok: true, businessMailboxId: String(businessMailbox._id), businessConversationId: String(businessConversation._id) })
+  }
+
   const adminMailbox: any = await AdminEmailMailbox.findOne({
     localPart: { $in: recipientLocalParts.length ? recipientLocalParts : [localPart] },
   }).lean()

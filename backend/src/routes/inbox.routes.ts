@@ -11,7 +11,6 @@ import {
   getConversationHandler,
   markReadHandler,
   archiveConversationHandler,
-  setConversationStarredHandler,
   bulkConversationsHandler,
   replyToConversationHandler,
   forwardConversationMessageHandler,
@@ -34,7 +33,6 @@ router.delete("/inbox/categories/:id",                     requireAuth, deleteIn
 router.put   ("/inbox/conversations/:id/category",          requireAuth, setConversationCategoryHandler)
 router.get   ("/inbox/summary",                            requireAuth, getInboxSummaryHandler)
 router.post  ("/inbox/conversations/bulk",                 requireAuth, bulkConversationsHandler)
-router.post  ("/inbox/conversations/:id/star",             requireAuth, setConversationStarredHandler)
 router.get   ("/inbox/conversations/:id",                  requireAuth, getConversationHandler)
 router.post  ("/inbox/conversations/:id/read",             requireAuth, markReadHandler)
 router.post  ("/inbox/conversations/:id/archive",          requireAuth, archiveConversationHandler)

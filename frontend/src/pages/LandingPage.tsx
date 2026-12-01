@@ -430,6 +430,7 @@ function LandingPageDesktop() {
             <a href="#campaigns" className="hover:text-[#2f2b54] transition">Campaigns</a>
             <a href="#pricing" className="hover:text-[#2f2b54] transition">Pricing</a>
             <a href="#faq" className="hover:text-[#2f2b54] transition">FAQ</a>
+            <Link to="/for-business" className="hover:text-[#2f2b54] transition">For Business</Link>
           </nav>
           <div className="flex items-center gap-2">
             <Link

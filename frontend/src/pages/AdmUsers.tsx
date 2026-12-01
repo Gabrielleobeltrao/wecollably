@@ -69,7 +69,7 @@ export default function AdmUsers() {
   // List state
   const [q, setQ] = useState("")
   const debouncedQ = useDebounced(q, 300)
-  const [role, setRole] = useState<"" | "Creator" | "Adm">("")
+  const [role, setRole] = useState<"" | "Creator" | "Adm" | "Business">("")
   // "gifted" é filtro sintético: planGrantedAt != null AND plan != free
   const [plan, setPlan] = useState<"" | "free" | "pro" | "plus" | "max" | "gifted">("")
   const [page, setPage] = useState(1)
@@ -339,6 +339,7 @@ export default function AdmUsers() {
             <option value="">All roles</option>
             <option value="Creator">Creator</option>
             <option value="Adm">Admin</option>
+            <option value="Business">Business</option>
           </select>
           <select
             value={plan}
@@ -380,6 +381,7 @@ export default function AdmUsers() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
                       {u.role === "Adm" && <Badge text="ADMIN" tone="purple" />}
+                      {u.role === "Business" && <Badge text="BUSINESS" tone="gold" />}
                       {u.plan !== "free" && <PlanBadge plan={u.plan} />}
                       {/* Ícone de presente quando o plano veio de grant do admin
                           (não Stripe). Mostra ao lado do PlanBadge pra dar
@@ -618,6 +620,8 @@ export default function AdmUsers() {
                                 <div className="h-9 px-3 rounded-full border border-[#e6e8ec] bg-[#f8f9fb] flex items-center">
                                   {detail.user.role === "Adm" ? (
                                     <span className="text-[10px] font-bold rounded px-2 py-0.5 bg-[#2f2b54] text-white">ADMIN</span>
+                                  ) : detail.user.role === "Business" ? (
+                                    <span className="text-[10px] font-bold rounded px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-100">BUSINESS</span>
                                   ) : (
                                     <span className="text-[10px] font-bold rounded px-2 py-0.5 bg-[#f0f2f6] text-[#64748b]">CREATOR</span>
                                   )}

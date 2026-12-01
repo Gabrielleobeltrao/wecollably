@@ -634,6 +634,235 @@ export async function getPublicCreatorProfile(slug: string): Promise<PublicCreat
   return data as PublicCreatorProfile
 }
 
+export type BusinessRole = "owner" | "admin" | "sender" | "viewer"
+export type BusinessWorkspaceProfile = {
+  id: string
+  name: string
+  slug: string
+  description: string
+  category: string
+  tags: string[]
+  website: string
+  contactEmail: string
+  contactPhone: string
+  city: string
+  country: string
+  bannerUrl: string
+  logoUrl?: string
+  contacts: Array<{ id: string; name: string; title: string; email: string; phone: string }>
+  createdAt?: string
+  updatedAt?: string
+}
+export type BusinessWorkspaceOverview = {
+  workspace: BusinessWorkspaceProfile
+  membership: { userId: string; role: BusinessRole }
+  team: Array<{ userId: string; role: BusinessRole; status: string; name: string; email: string; platformEmail: string; joinedAt?: string }>
+  invitations: Array<{ id: string; email: string; role: Exclude<BusinessRole, "owner">; expiresAt: string; createdAt: string }>
+  mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; isPrimary: boolean; isActive: boolean; createdAt?: string }>
+  platformEmail: string
+  mailDomain: string
+}
+export type BusinessCreatorDirectoryResponse = {
+  creators: PublicCreatorProfile[]
+  niches: string[]
+  page: number
+  limit: number
+  total: number
+  pages: number
+}
+export type BusinessCreatorDirectoryFilters = {
+  page?: number
+  limit?: number
+  q?: string
+  niches?: string[]
+  region?: string
+  platform?: "all" | "instagram" | "tiktok" | "youtube"
+  minFollowers?: number
+  maxFollowers?: number
+}
+export type BusinessConversation = {
+  id: string
+  mailboxId: string
+  contactEmail: string
+  contactName: string
+  subject: string
+  lastMessageAt: string
+  lastDirection: "inbound" | "outbound"
+  lastPreview: string
+  unreadCount: number
+  status: "open" | "archived" | "trash"
+  categoryId: string | null
+  contactPhotoUrl: string | null
+}
+export type BusinessInboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" }
+export type BusinessMessage = {
+  id: string
+  direction: "inbound" | "outbound"
+  fromAddress: string
+  fromName: string
+  toAddress: string
+  subject: string
+  html: string
+  text: string
+  status: string
+  sentAt: string
+  messageId: string | null
+}
+
+async function businessRequest<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const res = await apiFetch(`${BASE_URL}${path}`, {
+    method,
+    globalLoading: false,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const error = new Error(data?.detail || data?.message || data?.error || "Could not complete the business workspace request")
+    Object.assign(error, { code: data?.error || "business_request_failed", detail: data?.detail || "" })
+    throw error
+  }
+  return data as T
+}
+
+export function getMyBusinessWorkspace(): Promise<BusinessWorkspaceOverview> {
+  return businessRequest("/business/me")
+}
+
+export function listBusinessCreators(params: BusinessCreatorDirectoryFilters = {}): Promise<BusinessCreatorDirectoryResponse> {
+  const query = new URLSearchParams()
+  if (params.page) query.set("page", String(params.page))
+  if (params.limit) query.set("limit", String(params.limit))
+  if (params.q?.trim()) query.set("q", params.q.trim())
+  if (params.niches?.length) query.set("niches", params.niches.join(","))
+  if (params.region?.trim()) query.set("region", params.region.trim())
+  if (params.platform && params.platform !== "all") query.set("platform", params.platform)
+  if (params.minFollowers !== undefined) query.set("minFollowers", String(params.minFollowers))
+  if (params.maxFollowers !== undefined) query.set("maxFollowers", String(params.maxFollowers))
+  const queryString = query.toString()
+  const suffix = queryString ? `?${queryString}` : ""
+  return businessRequest(`/business/me/creators${suffix}`)
+}
+
+export function createBusinessWorkspace(payload: { name: string; contactEmail: string; contactPhone: string }): Promise<BusinessWorkspaceOverview> {
+  return businessRequest("/business/workspaces", "POST", payload)
+}
+
+export function updateBusinessWorkspace(payload: Partial<Omit<BusinessWorkspaceProfile, "id" | "slug" | "createdAt" | "updatedAt">>): Promise<BusinessWorkspaceOverview> {
+  return businessRequest("/business/me", "PUT", payload)
+}
+
+export async function uploadBusinessWorkspaceLogo(file: File): Promise<{ logoUrl: string }> {
+  const form = new FormData()
+  form.append("image", file)
+  const res = await apiFetch(`${BASE_URL}/business/me/logo`, { method: "POST", body: form, globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not upload business logo")
+  return data as { logoUrl: string }
+}
+
+export async function uploadBusinessWorkspaceBanner(file: File): Promise<{ bannerUrl: string }> {
+  const form = new FormData()
+  form.append("image", file)
+  const res = await apiFetch(`${BASE_URL}/business/me/banner`, { method: "POST", body: form, globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not upload business banner")
+  return data as { bannerUrl: string }
+}
+
+export async function createBusinessMailbox(payload: { localPart: string; displayName?: string }) {
+  return businessRequest<{ mailbox: BusinessWorkspaceOverview["mailboxes"][number] }>("/business/me/mailboxes", "POST", payload)
+}
+
+export function deleteBusinessMailbox(mailboxId: string): Promise<{ ok: true }> {
+  return businessRequest(`/business/me/mailboxes/${encodeURIComponent(mailboxId)}`, "DELETE")
+}
+
+export function inviteBusinessMember(payload: { email: string; role: Exclude<BusinessRole, "owner"> }) {
+  return businessRequest<{ invitation: BusinessWorkspaceOverview["invitations"][number]; inviteUrl: string; emailSent: boolean }>("/business/me/invitations", "POST", payload)
+}
+
+export function acceptBusinessInvitation(token: string): Promise<{ ok: true; workspaceName: string }> {
+  return businessRequest(`/business/invitations/${encodeURIComponent(token)}/accept`, "POST", {})
+}
+
+export function revokeBusinessInvitation(invitationId: string): Promise<{ ok: true }> {
+  return businessRequest(`/business/me/invitations/${encodeURIComponent(invitationId)}`, "DELETE")
+}
+
+export function updateBusinessMemberRole(userId: string, role: Exclude<BusinessRole, "owner">): Promise<{ ok: true; role: BusinessRole }> {
+  return businessRequest(`/business/me/team/${encodeURIComponent(userId)}`, "PATCH", { role })
+}
+
+export function removeBusinessMember(userId: string): Promise<{ ok: true }> {
+  return businessRequest(`/business/me/team/${encodeURIComponent(userId)}`, "DELETE")
+}
+
+export async function listBusinessConversations(options: {
+  mailboxId?: string
+  folder?: "inbox" | "archive" | "trash" | "all"
+  search?: string
+  categoryId?: string
+  direction?: "inbound" | "outbound"
+  unreadOnly?: boolean
+  sortBy?: "newest" | "oldest" | "unread"
+  page?: number
+  limit?: number
+} = {}) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(options)) {
+    if (value !== undefined && value !== "") params.set(key, String(value))
+  }
+  return businessRequest<{ data: BusinessConversation[]; total: number; page: number; limit: number; pages: number; counts: { inbox: number; archive: number; trash: number; categories: Record<string, number> } }>(`/business/me/inbox/conversations?${params.toString()}`)
+}
+
+export function listBusinessInboxCategories() {
+  return businessRequest<{ categories: BusinessInboxCategory[] }>("/business/me/inbox/categories")
+}
+
+export function createBusinessInboxCategory(payload: { name: string; color: string; icon: BusinessInboxCategory["icon"] }) {
+  return businessRequest<{ category: BusinessInboxCategory }>("/business/me/inbox/categories", "POST", payload)
+}
+
+export function updateBusinessInboxCategory(categoryId: string, payload: { name: string; color: string; icon: BusinessInboxCategory["icon"] }) {
+  return businessRequest<{ category: BusinessInboxCategory }>(`/business/me/inbox/categories/${encodeURIComponent(categoryId)}`, "PATCH", payload)
+}
+
+export function deleteBusinessInboxCategory(categoryId: string) {
+  return businessRequest<{ ok: true }>(`/business/me/inbox/categories/${encodeURIComponent(categoryId)}`, "DELETE")
+}
+
+export function bulkUpdateBusinessConversations(payload: { ids: string[]; action: "archive" | "trash" | "restore" | "category"; categoryId?: string | null }) {
+  return businessRequest<{ ok: true; modifiedCount: number }>("/business/me/inbox/conversations/bulk", "POST", payload)
+}
+
+export function emptyBusinessInboxTrash() {
+  return businessRequest<{ ok: true; deletedCount: number }>("/business/me/inbox/trash", "DELETE")
+}
+
+export function getBusinessConversation(conversationId: string) {
+  return businessRequest<{ conversation: BusinessConversation; messages: BusinessMessage[] }>(`/business/me/inbox/conversations/${encodeURIComponent(conversationId)}`)
+}
+
+export function sendBusinessEmail(payload: {
+  mailboxId: string
+  to: string
+  contactName?: string
+  subject: string
+  text: string
+  idempotencyKey: string
+}) {
+  return businessRequest<{ ok: true; conversationId: string; message: BusinessMessage }>("/business/me/inbox/conversations", "POST", payload)
+}
+
+export function replyBusinessConversation(conversationId: string, payload: { text: string; idempotencyKey: string }) {
+  return businessRequest<{ ok: true; conversationId: string; message: BusinessMessage }>(`/business/me/inbox/conversations/${encodeURIComponent(conversationId)}/reply`, "POST", payload)
+}
+
+export function updateBusinessConversation(conversationId: string, patch: { status?: "open" | "archived" | "trash"; read?: boolean; categoryId?: string | null }) {
+  return businessRequest<{ conversation: BusinessConversation }>(`/business/me/inbox/conversations/${encodeURIComponent(conversationId)}`, "PATCH", patch)
+}
+
 export async function getSocialConnectUrl(platform: SocialPlatform): Promise<string> {
   const res = await apiFetch(`${BASE_URL}/social/${platform}/connect-url`, {
     method: "GET",
@@ -1356,7 +1585,7 @@ export type AdminUserRow = {
   firstName: string
   lastName: string
   username?: string             // local-part do email da plataforma (<username>@wecollably.com)
-  role: "Creator" | "Adm"
+  role: "Creator" | "Adm" | "Business"
   plan: PlanName
   planExpiresAt: string | null  // ISO — quando setado, plan expira nessa data
   planGrantedAt?: string | null // ISO — âncora do reset mensal (só users com grant)
@@ -1376,7 +1605,7 @@ export type AdminUsersResponse = {
 
 export async function listAdminUsers(params: {
   q?: string
-  role?: "Creator" | "Adm" | ""
+  role?: "Creator" | "Adm" | "Business" | ""
   // "gifted" é filtro sintético — equivale a planGrantedAt!=null AND plan!=free.
   plan?: PlanName | "gifted" | ""
   page?: number

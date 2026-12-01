@@ -1877,6 +1877,9 @@ export async function updateUserByAdmin(req: Request, res: Response) {
     for (const k of allowed) {
       if (k in req.body) $set[k] = req.body[k]
     }
+    if (previousUser.role === "Business" && "role" in req.body) {
+      return res.status(409).json({ error: "business_account_role_managed_by_workspace" })
+    }
     // Valida timezone via Intl. Aceita null/"" pra resetar (cai pro SCHEDULER_TZ).
     if ("timezone" in req.body) {
       const tz = String(req.body.timezone || "").trim()

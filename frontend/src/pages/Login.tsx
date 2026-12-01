@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom"
 import { Mail, Lock, Eye, EyeOff, AlertCircle, ArrowRight } from "lucide-react"
 import { authClient } from "../lib/authClient"
 import AuthLayout from "../components/AuthLayout"
+import { fetchCurrentUser } from "../lib/api"
 
 const ERR_MAP: Record<string, string> = {
   INVALID_EMAIL_OR_PASSWORD: "Invalid email or password.",
@@ -35,6 +36,12 @@ export default function Login() {
         authClient.getSession().catch(() => undefined),
         new Promise<void>(resolve => window.setTimeout(resolve, 8_000)),
       ])
+      const currentUser: any = await fetchCurrentUser({ globalLoading: false, timeoutMs: 8_000 }).catch(() => null)
+      if (currentUser?.role === "Business") {
+        await authClient.signOut().catch(() => undefined)
+        setError("This is a Business account. Please use the Business sign-in page.")
+        return
+      }
       navigate("/HomeCreator", { replace: true })
     } catch (e: any) {
       setError(e?.message || "Sign in failed")

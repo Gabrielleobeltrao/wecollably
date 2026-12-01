@@ -4,6 +4,8 @@ import { Conversation } from "../models/conversation.js"
 import { InboxCategory } from "../models/inboxCategory.js"
 import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
+import { BusinessMailbox } from "../models/businessMailbox.js"
+import { BusinessWorkspace } from "../models/businessWorkspace.js"
 import { getMailer } from "../services/mailer/index.js"
 import { User, PLAN_LIMITS, type PlanName } from "../models/user.js"
 import { getCachedInboxSummary, invalidateInboxSummary, type InboxSummaryScope } from "../services/inboxSummary.js"
@@ -14,6 +16,7 @@ import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 import { uploadAttachment, openDownloadStream, getAttachmentInfo } from "../services/attachmentStorage.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
+import { isBusinessFeatureEnabled } from "../middleware/requireBusinessFeature.js"
 
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -21,6 +24,27 @@ function getUserId(req: Request): string {
 
 function brandImageUrl(brandId: string, hasImage: boolean): string | null {
   return hasImage ? `/brands/${brandId}/image/file` : null
+}
+
+async function getBusinessSenderProfiles(emails: Array<unknown>) {
+  const normalized = [...new Set(emails.map((email) => String(email || "").trim().toLowerCase()).filter(Boolean))]
+  if (!isBusinessFeatureEnabled() || !normalized.length) return new Map<string, { name: string; logoUrl: string | null }>()
+  const mailboxes = await BusinessMailbox.find({ address: { $in: normalized } }).select({ address: 1, workspaceId: 1 }).lean()
+  if (!mailboxes.length) return new Map<string, { name: string; logoUrl: string | null }>()
+  const workspaceIds = [...new Set(mailboxes.map((mailbox: any) => String(mailbox.workspaceId)))]
+  const workspaces = await BusinessWorkspace.find({ _id: { $in: workspaceIds }, status: "active" })
+    .select({ name: 1, hasLogo: 1, logoUrl: 1, updatedAt: 1 }).lean()
+  const workspaceMap = new Map(workspaces.map((workspace: any) => [String(workspace._id), workspace]))
+  const result = new Map<string, { name: string; logoUrl: string | null }>()
+  for (const mailbox of mailboxes as any[]) {
+    const workspace = workspaceMap.get(String(mailbox.workspaceId)) as any
+    if (!workspace) continue
+    const logoUrl = workspace.hasLogo
+      ? `/business/public/workspaces/${workspace._id}/logo?v=${encodeURIComponent(String(workspace.updatedAt?.getTime?.() || Date.now()))}`
+      : /^https:\/\//i.test(String(workspace.logoUrl || "")) ? String(workspace.logoUrl) : null
+    result.set(String(mailbox.address).toLowerCase(), { name: String(workspace.name || "Business"), logoUrl })
+  }
+  return result
 }
 
 /**
@@ -44,7 +68,6 @@ export async function listConversationsHandler(req: Request, res: Response) {
 
   const status = typeof req.query.status === "string" ? req.query.status : null
   const trash  = String(req.query.trash || "") === "true"
-  const starred = String(req.query.starred || "") === "true"
   const limit  = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200)
   const page = Math.max(1, Math.floor(Number(req.query.page) || 1))
   const skip = (page - 1) * limit
@@ -71,7 +94,6 @@ export async function listConversationsHandler(req: Request, res: Response) {
   } else {
     q.deletedAt = null
     if (status) q.status = status
-    if (starred) q.isStarred = true
   }
   if (categoryId) q.categoryId = new mongoose.Types.ObjectId(categoryId)
   const dateBounds: Record<string, Date> = {}
@@ -116,6 +138,7 @@ export async function listConversationsHandler(req: Request, res: Response) {
     ? await Brand.find({ _id: { $in: brandIds } }).select({ name: 1, imageData: 1 }).lean()
     : []
   const brandMap = new Map(brands.map(b => [String(b._id), b]))
+  const businessSenderMap = await getBusinessSenderProfiles(convs.map((conversation) => conversation.brandEmail))
 
   // Fetch (em paralelo): última mensagem da conv + última outbound (pra sinalizar
   // abertura via pixel de tracking). Duas queries por conv mas indexadas — barato.
@@ -140,13 +163,14 @@ export async function listConversationsHandler(req: Request, res: Response) {
 
   const items = convs.map((c, i) => {
     const brand = brandMap.get(String(c.brandId)) as any
+    const businessSender = businessSenderMap.get(String(c.brandEmail || "").toLowerCase())
     const last = previews[i] as any
     const lastOut = lastOutbounds[i] as any
     return {
       id:             String(c._id),
       brandId:        c.brandId ? String(c.brandId) : null,
-      brandName:      brand?.name || c.brandEmail || "Unknown sender",
-      brandImageUrl:  c.brandId ? brandImageUrl(String(c.brandId), !!brand?.imageData) : null,
+      brandName:      brand?.name || businessSender?.name || c.brandEmail || "Unknown sender",
+      brandImageUrl:  businessSender?.logoUrl || (c.brandId ? brandImageUrl(String(c.brandId), !!brand?.imageData) : null),
       brandEmail:     c.brandEmail || null,
       subject:        c.subject,
       status:         c.status,
@@ -162,7 +186,6 @@ export async function listConversationsHandler(req: Request, res: Response) {
       lastOutboundOpenedAt:  lastOut?.firstOpenAt || null,
       lastOutboundOpenCount: Array.isArray(lastOut?.openEvents) ? lastOut.openEvents.length : 0,
       hasAttachments:        !!c.hasAttachments,
-      isStarred:             !!c.isStarred,
       categoryId:            c.categoryId ? String(c.categoryId) : null,
     }
   })
@@ -210,6 +233,7 @@ export async function getConversationHandler(req: Request, res: Response) {
   const brand = conv.brandId
     ? await Brand.findById(conv.brandId).select({ name: 1, imageData: 1, tags: 1 }).lean() as any
     : null
+  const businessSender = (await getBusinessSenderProfiles([conv.brandEmail])).get(String(conv.brandEmail || "").toLowerCase())
 
   const messages = await Message.find({ conversationId: conv._id })
     .sort({ createdAt: 1 })
@@ -251,9 +275,9 @@ export async function getConversationHandler(req: Request, res: Response) {
   return res.json({
     conversation: {
       id:                String(conv._id),
-      brandId:           String(conv.brandId),
-      brandName:         brand?.name || conv.brandEmail || "Unknown sender",
-      brandImageUrl:     conv.brandId ? brandImageUrl(String(conv.brandId), !!brand?.imageData) : null,
+      brandId:           conv.brandId ? String(conv.brandId) : null,
+      brandName:         brand?.name || businessSender?.name || conv.brandEmail || "Unknown sender",
+      brandImageUrl:     businessSender?.logoUrl || (conv.brandId ? brandImageUrl(String(conv.brandId), !!brand?.imageData) : null),
       brandTags:         brand?.tags || [],
       brandEmail:        conv.brandEmail || null,
       subject:           conv.subject,
@@ -315,19 +339,6 @@ export async function archiveConversationHandler(req: Request, res: Response) {
   return res.json({ ok: true, status: next })
 }
 
-export async function setConversationStarredHandler(req: Request, res: Response) {
-  const userId = getUserId(req)
-  if (!userId) return res.status(401).json({ error: "unauthorized" })
-  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
-  const isStarred = req.body?.starred === true
-  const result = await Conversation.updateOne(
-    { _id: req.params.id, userId, deletedAt: null },
-    { $set: { isStarred } },
-  )
-  if (result.matchedCount === 0) return res.status(404).json({ error: "not_found" })
-  return res.json({ ok: true, isStarred })
-}
-
 export async function listInboxCategoriesHandler(req: Request, res: Response) {
   const userId = getUserId(req)
   if (!userId) return res.status(401).json({ error: "unauthorized" })
@@ -336,7 +347,7 @@ export async function listInboxCategoriesHandler(req: Request, res: Response) {
 }
 
 const INBOX_CATEGORY_COLORS = ["#5e51a8", "#bf2d99", "#168a63", "#d97706", "#2563eb", "#dc2626", "#0891b2", "#7c3aed"]
-const INBOX_CATEGORY_ICONS = ["tag", "calendar", "gift", "briefcase", "star", "heart"]
+const INBOX_CATEGORY_ICONS = ["tag", "calendar", "gift", "briefcase"]
 
 function readInboxCategoryStyle(body: any) {
   return {

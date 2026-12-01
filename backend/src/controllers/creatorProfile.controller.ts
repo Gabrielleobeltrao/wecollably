@@ -9,6 +9,7 @@ const PROFILE_BANNER_REQUIRED_PLANS: Record<string, "pro" | "plus" | "max"> = {
   "plus-prism": "plus",
   "max-gold": "max",
 }
+export const PUBLIC_CREATOR_ROLES = ["Creator", "Influencer"] as const
 const PROFILE_BANNER_THEMES = new Set(["signature", "sunset", "ocean", "blush", ...Object.keys(PROFILE_BANNER_REQUIRED_PLANS)])
 const PROFILE_PLAN_RANK: Record<string, number> = { free: 0, pro: 1, plus: 2, max: 3 }
 
@@ -43,11 +44,12 @@ function count(value: unknown): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0
 }
 
-function publicProfilePayload(user: any) {
+export function serializePublicCreatorProfile(user: any) {
   const settings = user.publicProfile || {}
   const socials: Record<string, PublicSocialAccount> = {}
   const platforms = ["instagram", "tiktok", "youtube"] as const
   const savedAddresses = Array.isArray(user.addresses) ? user.addresses : []
+  const slug = String(settings.slug || user.username || "").trim().toLowerCase()
 
   for (const platform of platforms) {
     const visibilityKey = platform === "instagram" ? "showInstagram" : platform === "tiktok" ? "showTikTok" : "showYouTube"
@@ -83,13 +85,13 @@ function publicProfilePayload(user: any) {
     && (!requiredBannerPlan || (PROFILE_PLAN_RANK[String(user.plan || "free").toLowerCase()] || 0) >= PROFILE_PLAN_RANK[requiredBannerPlan])
 
   return {
-    slug: String(settings.slug || ""),
+    slug,
     bannerTheme: bannerAllowed
       ? selectedBanner
       : "signature",
     name: name || "Creator",
     photoUrl: user.profilePhotoMime
-      ? `/user/public-profile/${encodeURIComponent(String(settings.slug))}/photo`
+      ? `/user/public-profile/${encodeURIComponent(slug)}/photo`
       : null,
     birthday: settings.showBirthday === true ? String(user.birthday || "").trim().slice(0, 10) : "",
     bio: String(user.creatorProfile?.bio || "").slice(0, 1200),
@@ -145,9 +147,9 @@ export async function getPublicCreatorProfile(req: Request, res: Response) {
       return res.status(404).json({ error: "creator_profile_not_found" })
     }
 
-    const user = await User.findOne({ role: "Creator", "publicProfile.slug": slug })
+    const user = await User.findOne({ role: { $in: [...PUBLIC_CREATOR_ROLES] }, $or: [{ "publicProfile.slug": slug }, { username: slug }] })
       .select([
-        "firstName", "lastName", "birthday", "creatorProfile.niche", "creatorProfile.bio",
+        "firstName", "lastName", "username", "birthday", "creatorProfile.niche", "creatorProfile.bio",
         "creatorProfile.contentStyle", "creatorProfile.languages", "publicProfile", "plan",
         "socialAccounts.instagram.handle", "socialAccounts.instagram.followers",
         "socialAccounts.instagram.avgViews", "socialAccounts.instagram.engagementRate",
@@ -171,7 +173,7 @@ export async function getPublicCreatorProfile(req: Request, res: Response) {
       .lean() as any
 
     if (!user) return res.status(404).json({ error: "creator_profile_not_found" })
-    return res.json(publicProfilePayload(user))
+    return res.json(serializePublicCreatorProfile(user))
   } catch (error) {
     console.error("getPublicCreatorProfile error:", error)
     return res.status(500).json({ error: "could_not_load_creator_profile" })
@@ -181,7 +183,12 @@ export async function getPublicCreatorProfile(req: Request, res: Response) {
 export async function getPublicCreatorProfilePhoto(req: Request, res: Response) {
   try {
     const slug = String(req.params.slug || "").toLowerCase()
-    const user = await User.findOne({ role: "Creator", "publicProfile.slug": slug })
+    // Some existing creators have a profile photo but no public slug yet. The
+    // business inbox uses their platform username as a stable fallback URL.
+    const user = await User.findOne({
+      role: { $in: [...PUBLIC_CREATOR_ROLES] },
+      $or: [{ "publicProfile.slug": slug }, { username: slug }],
+    })
       .select("+profilePhotoData profilePhotoMime")
       .lean() as any
     if (!user) return res.status(404).send("Creator profile not found")
