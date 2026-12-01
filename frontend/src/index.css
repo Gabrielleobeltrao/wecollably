@@ -2,6 +2,29 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --app-canvas: #ffffff;
+  --app-foreground: #0f172a;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body,
+#root {
+  background-color: var(--app-canvas);
+  color: var(--app-foreground);
+}
+
+@layer utilities {
+  .app-canvas {
+    background-color: var(--app-canvas);
+  }
+}
+
 /* ===== Animations compartilhadas =====
    Mesmas usadas no PlanWelcomePopup. Globais pra reuso em landing + popup. */
 @keyframes plan-shimmer {
