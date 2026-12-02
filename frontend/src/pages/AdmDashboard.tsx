@@ -248,12 +248,6 @@ export default function AdmDashboard() {
               <Mail size={14} /> Email logs
             </Link>
             <Link
-              to="/adm/marketing"
-              className="flex items-center gap-1.5 h-[40px] px-4 rounded-full border border-violet-200 bg-violet-50 text-[#5e51a8] text-sm font-bold hover:bg-violet-100 transition"
-            >
-              <MailCheck size={14} /> Email Center
-            </Link>
-            <Link
               to="/adm/ai-logs"
               className="flex items-center gap-1.5 h-[40px] px-4 rounded-full border border-[#e6e8ec] text-[#5e51a8] text-sm font-bold hover:bg-[#f7f3ff] transition"
             >
