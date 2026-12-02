@@ -120,43 +120,48 @@ export default function Menu() {
   // =========================================================
   function SidebarDesktop() {
     const pages = isAdminRoute
-      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
+      // Keep the five desktop nav slots stable between creator and admin.
+      // Overview replaces Home, Brands stays in its shared slot, and the
+      // remaining admin links line up with Templates and Campaigns.
+      ? [pageAdmDashboard, null, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
       : [pageHome, pageInbox, pageBrands, pageTemplate, pageCampaigns]
 
     return (
       <aside className="hidden lg:block w-fit h-full flex-shrink-0 p-3 lg:py-6 lg:pl-6 lg:pr-0 z-30">
         <div className="flex flex-col justify-between items-center w-[64px] h-full pt-[20px] pb-[24px] gradient-brand rounded-[24px]">
-          <div className="flex flex-col items-center w-full">
-            <Link to={pageHome.path} aria-label="Back to creator home" className="flex items-center justify-center">
+          <div className="flex shrink-0 flex-col items-center w-full">
+            <Link to={pageHome.path} aria-label="Back to creator home" className="flex shrink-0 items-center justify-center">
               <img src="/wecollably-white.svg" className="h-[40px] w-auto" />
             </Link>
-            <div className="flex flex-col w-full mt-[24px] gap-[2px]">
+            <div className="mt-[24px] flex shrink-0 flex-col w-full gap-[2px]">
               {(role === "Creator" || role === "Adm") && (
-                pages.map(page => (
-                  <Link
-                    key={page.key}
-                    to={page.path}
-                    data-tour-desktop={!isAdminRoute ? `nav-${page.key}` : undefined}
-                    aria-label={page.label}
-                    title={page.label}
-                    className="relative flex w-full h-[48px] flex-col items-center justify-center gap-[2px] px-[5px] text-white"
-                  >
-                    <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{page.icon}</span>
-                    <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{page.label}</span>
-                    <span
-                      className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
-                        location.pathname === page.path ? "bg-white" : "bg-opacity-0"
-                      }`}
-                    />
-                  </Link>
-                ))
+                pages.map((page, index) => page ? (
+                    <Link
+                      key={page.key}
+                      to={page.path}
+                      data-tour-desktop={!isAdminRoute ? `nav-${page.key}` : undefined}
+                      aria-label={page.label}
+                      title={page.label}
+                      className="relative flex h-[48px] w-full shrink-0 flex-col items-center justify-center gap-[2px] px-[5px] text-white"
+                    >
+                      <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{page.icon}</span>
+                      <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{page.label}</span>
+                      <span
+                        className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
+                          location.pathname === page.path ? "bg-white" : "bg-opacity-0"
+                        }`}
+                      />
+                    </Link>
+                  ) : (
+                    <div key={`desktop-nav-spacer-${index}`} aria-hidden="true" className="h-[48px] w-full shrink-0" />
+                  ))
               )}
             </div>
           </div>
 
           {(role === "Creator" || role === "Adm") && (
             <div className="flex flex-col w-full">
-              <Link to={pageProfile.path} aria-label={pageProfile.label} title={pageProfile.label} className="relative flex w-full h-[48px] flex-col items-center justify-center gap-[2px] px-[5px] text-white">
+              <Link to={pageProfile.path} aria-label={pageProfile.label} title={pageProfile.label} className="relative flex h-[48px] w-full shrink-0 flex-col items-center justify-center gap-[2px] px-[5px] text-white">
                 <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{pageProfile.icon}</span>
                 <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{pageProfile.label}</span>
                 <span
