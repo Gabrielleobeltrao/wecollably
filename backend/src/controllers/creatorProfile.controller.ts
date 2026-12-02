@@ -157,7 +157,7 @@ function imageBuffer(value: any): Buffer | null {
   try { return Buffer.from(value) } catch { return null }
 }
 
-function sendProfilePhoto(res: Response, data: any, mime: unknown) {
+export function sendProfilePhoto(res: Response, data: any, mime: unknown) {
   const buffer = imageBuffer(data)
   if (!buffer?.length) return res.status(404).send("No profile photo")
   const safeMime = PROFILE_PHOTO_MIMES.has(String(mime)) ? String(mime) : "image/webp"
