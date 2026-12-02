@@ -6,6 +6,7 @@ import {
   Pencil, Play, Plus, Sparkles, Trash2, UserRound, UsersRound, Video, X, Youtube,
 } from "lucide-react"
 import ModalShell from "../components/ModalShell"
+import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
 import Toast from "../components/Toast"
 import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
 import { CREATOR_PROFILE_BANNERS, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
@@ -504,7 +505,7 @@ function CreatorProfileCanvas({
             <div className="relative h-28 w-28 shrink-0 sm:h-36 sm:w-36">
               <div className="h-full w-full overflow-hidden rounded-[30px] border-[5px] border-white bg-gradient-to-br from-[#fff1cd] via-[#f5d8ee] to-[#c8bcf4] shadow-lg">
                 {profile.photoUrl ? (
-                  <img src={profile.photoUrl} alt={profile.name} className="h-full w-full object-cover" />
+                  <ProfilePhotoZoom src={profile.photoUrl} alt={profile.name} className="h-full w-full object-cover" />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center text-4xl font-black text-[#5e51a8] sm:text-5xl">
                     {profile.name.slice(0, 1).toUpperCase() || <UserRound size={38} />}
