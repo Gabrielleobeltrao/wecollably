@@ -35,6 +35,7 @@ export const AdminEmailMailbox = model("AdminEmailMailbox", AdminEmailMailboxSch
 const AdminEmailMessageSchema = new Schema(
   {
     mailboxId: { type: Schema.Types.ObjectId, ref: "AdminEmailMailbox", required: true, index: true },
+    threadId: { type: String, default: null, index: true },
     direction: { type: String, enum: ["inbound", "outbound"], required: true, index: true },
     fromAddress: { type: String, required: true, lowercase: true, trim: true },
     fromName: { type: String, default: "" },
@@ -47,6 +48,7 @@ const AdminEmailMessageSchema = new Schema(
     references: { type: String, default: null },
     provider: { type: String, default: null },
     providerMsgId: { type: String, default: null },
+    internalDeliveryId: { type: String, default: null },
     trackingId: { type: String, default: null, index: true },
     firstOpenAt: { type: Date, default: null },
     firstClickAt: { type: Date, default: null },
@@ -66,5 +68,10 @@ AdminEmailMessageSchema.index(
   { unique: true, partialFilterExpression: { messageId: { $type: "string" } } },
 )
 AdminEmailMessageSchema.index({ mailboxId: 1, direction: 1, createdAt: -1 })
+AdminEmailMessageSchema.index({ mailboxId: 1, threadId: 1, createdAt: 1 })
+AdminEmailMessageSchema.index(
+  { internalDeliveryId: 1 },
+  { unique: true, partialFilterExpression: { internalDeliveryId: { $type: "string" } } },
+)
 
 export const AdminEmailMessage = model("AdminEmailMessage", AdminEmailMessageSchema)

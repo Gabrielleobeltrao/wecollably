@@ -14,6 +14,8 @@ import { ensurePlatformEmailUsername } from "../lib/username.js"
 import { getMailDomain } from "../services/adminEmail.js"
 import { getMailer } from "../services/mailer/index.js"
 import { sendSystemEmail } from "../services/mailer/system.js"
+import { deliverInternalEmail, isPlatformEmailAddress } from "../services/internalEmail.js"
+import { getAttachmentInfo, openDownloadStream } from "../services/attachmentStorage.js"
 import { processImageUpload } from "../services/imageUpload.js"
 import { PUBLIC_CREATOR_ROLES, serializePublicCreatorProfile } from "./creatorProfile.controller.js"
 
@@ -78,6 +80,13 @@ function serializeBusinessMessage(message: any) {
     fromName: message.fromName || "", toAddress: message.toAddress, subject: message.subject || "",
     html: message.html || "", text: message.text || "", status: message.status,
     sentAt: message.createdAt, messageId: message.messageId || null,
+    attachments: Array.isArray(message.attachments) ? message.attachments.map((attachment: any, index: number) => ({
+      filename: attachment.filename,
+      size: attachment.size || 0,
+      contentType: attachment.contentType || "application/octet-stream",
+      downloadIndex: index,
+      downloadable: !!attachment.gridfsId,
+    })) : [],
   }
 }
 
@@ -908,6 +917,25 @@ export async function getBusinessConversation(req: Request, res: Response) {
   return res.json({ conversation: serializeBusinessConversation({ ...conversation, unreadCount: 0 }, contactPhotos.get(normalizeEmail(conversation.contactEmail)) || null), messages: messages.map(serializeBusinessMessage) })
 }
 
+export async function downloadBusinessAttachment(req: Request, res: Response) {
+  const workspaceId = String(req.businessWorkspace?._id || "")
+  if (!mongoose.isValidObjectId(req.params.messageId)) return res.status(400).json({ error: "business_message_id_invalid" })
+  const index = Number(req.params.index)
+  if (!Number.isInteger(index) || index < 0) return res.status(400).json({ error: "business_attachment_index_invalid" })
+  const message: any = await BusinessMessage.findOne({ _id: req.params.messageId, workspaceId }).select({ attachments: 1 }).lean()
+  const attachment = message?.attachments?.[index]
+  if (!attachment?.gridfsId) return res.status(404).json({ error: "business_attachment_not_found" })
+  const info = await getAttachmentInfo(attachment.gridfsId)
+  if (!info) return res.status(404).json({ error: "business_attachment_not_found" })
+  res.setHeader("Content-Type", attachment.contentType || info.contentType)
+  res.setHeader("Content-Length", String(info.length))
+  res.setHeader("X-Content-Type-Options", "nosniff")
+  res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(attachment.filename || info.filename)}"`)
+  const stream = openDownloadStream(attachment.gridfsId)
+  stream.on("error", () => { if (!res.headersSent) res.status(500).json({ error: "business_attachment_stream_failed" }) })
+  stream.pipe(res)
+}
+
 async function sendBusinessMessage(req: Request, res: Response, replyToConversation?: any) {
   const workspace: any = req.businessWorkspace
   const workspaceId = workspace?._id
@@ -934,13 +962,21 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
   let conversation: any = replyToConversation
   let createdConversation = false
   if (!conversation) {
-    conversation = await BusinessConversation.create({
-      workspaceId, mailboxId, contactEmail: to,
-      contactName: String(req.body?.contactName || "").trim().slice(0, 120),
-      subject, lastMessageAt: new Date(), lastDirection: "outbound", lastPreview: messagePreview(text),
-      unreadCount: 0, status: "open",
-    })
-    createdConversation = true
+    conversation = await BusinessConversation.findOne({ workspaceId, mailboxId: mailbox._id, contactEmail: to }).sort({ lastMessageAt: -1 })
+    if (!conversation) {
+      conversation = await BusinessConversation.create({
+        workspaceId, mailboxId, contactEmail: to,
+        replyToken: randomBytes(10).toString("hex"),
+        contactName: String(req.body?.contactName || "").trim().slice(0, 120),
+        subject, lastMessageAt: new Date(), lastDirection: "outbound", lastPreview: messagePreview(text),
+        unreadCount: 0, status: "open",
+      })
+      createdConversation = true
+    }
+  }
+  if (!conversation.replyToken) {
+    conversation.replyToken = randomBytes(10).toString("hex")
+    await conversation.save()
   }
 
   const userId = currentUserId(req)
@@ -987,26 +1023,53 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
     return res.status(503).json({ error: "business_mail_domain_not_configured" })
   }
   try {
-    const sent = await getMailer().send({
-      from: { address: mailbox.address, name: mailbox.displayName || workspace.name },
-      replyTo: mailbox.address,
-      to,
-      subject,
-      text,
-      html: message.html,
-      ...(message.inReplyTo ? { inReplyTo: message.inReplyTo } : {}),
-      ...(message.references ? { references: message.references } : {}),
-      idempotencyKey: `business-${String(message._id)}`,
-      tags: { source: "business-inbox", workspaceId: String(workspaceId), conversationId: String(conversation._id) },
-    })
-    message.status = "sent"
-    message.provider = "resend"
-    message.providerMsgId = sent.providerMsgId || null
-    message.error = null
+    if (isPlatformEmailAddress(to)) {
+      const delivered = await deliverInternalEmail({
+        deliveryId: `business:${String(message._id)}`,
+        fromAddress: mailbox.address,
+        fromName: mailbox.displayName || workspace.name,
+        toAddress: to,
+        subject,
+        text,
+        html: message.html,
+        inReplyTo: message.inReplyTo || null,
+        references: message.references || null,
+        attachments: message.attachments || [],
+      })
+      if (!delivered.handled || !delivered.delivered) {
+        message.status = "failed"
+        message.provider = "internal"
+        message.error = delivered.error || "internal_delivery_failed"
+        await message.save()
+        return res.status(delivered.error === "internal_recipient_not_found" ? 404 : 400).json({ error: message.error })
+      }
+      message.status = "sent"
+      message.provider = "internal"
+      message.providerMsgId = null
+      message.error = null
+    } else {
+      const sent = await getMailer().send({
+        from: { address: mailbox.address, name: mailbox.displayName || workspace.name },
+        replyTo: `business-${conversation.replyToken}@${domain}`,
+        to,
+        subject,
+        text,
+        html: message.html,
+        ...(message.inReplyTo ? { inReplyTo: message.inReplyTo } : {}),
+        ...(message.references ? { references: message.references } : {}),
+        idempotencyKey: `business-${String(message._id)}`,
+        tags: { source: "business-inbox", workspaceId: String(workspaceId), conversationId: String(conversation._id) },
+      })
+      message.status = "sent"
+      message.provider = "resend"
+      message.providerMsgId = sent.providerMsgId || null
+      message.error = null
+    }
     await message.save()
     conversation.lastMessageAt = new Date()
     conversation.lastDirection = "outbound"
     conversation.lastPreview = messagePreview(text)
+    conversation.subject = subject
     conversation.status = "open"
     await conversation.save()
     return res.json({ ok: true, conversationId: String(conversation._id), message: serializeBusinessMessage(message) })

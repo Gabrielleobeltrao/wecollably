@@ -1,4 +1,6 @@
 import { getMailer } from "./index.js"
+import { randomUUID } from "node:crypto"
+import { deliverInternalEmail, isPlatformEmailAddress } from "../internalEmail.js"
 
 /**
  * Mailer "sistema" — emails transacionais não-outreach (reset de senha, suporte, etc).
@@ -9,9 +11,26 @@ export async function sendSystemEmail(to: string, subject: string, html: string)
   const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim()
   if (!MAIL_FROM_DOMAIN) throw new Error("MAIL_FROM_DOMAIN not configured")
 
+  const fromAddress = `noreply@${MAIL_FROM_DOMAIN}`
+  if (isPlatformEmailAddress(to)) {
+    const deliveryId = `system:${randomUUID()}`
+    const delivery = await deliverInternalEmail({
+      deliveryId,
+      fromAddress,
+      fromName: "WeCollably",
+      toAddress: to,
+      subject,
+      html,
+    })
+    if (!delivery.handled || !delivery.delivered) {
+      throw new Error(delivery.error || "internal_recipient_not_found")
+    }
+    return { providerMsgId: `internal:${deliveryId}`, messageId: null }
+  }
+
   const mailer = getMailer()
   return mailer.send({
-    from: { address: `noreply@${MAIL_FROM_DOMAIN}`, name: "WeCollably" },
+    from: { address: fromAddress, name: "WeCollably" },
     to,
     subject,
     html,

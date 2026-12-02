@@ -23,6 +23,8 @@ const MessageSchema = new Schema(
     // ===== Provider metadata =====
     provider:        { type: String, default: null }, // "resend" | "postmark" | etc
     providerMsgId:   { type: String, default: null }, // id retornado pelo provider
+    // Stable link used to make platform-internal delivery idempotent.
+    internalDeliveryId: { type: String, default: null },
     providerEvents:  [{
       type:      { type: String }, // "delivered" | "opened" | "bounced" | "complained" | "failed"
       at:        { type: Date, default: Date.now },
@@ -71,6 +73,10 @@ const MessageSchema = new Schema(
 MessageSchema.index({ conversationId: 1, createdAt: 1 })
 MessageSchema.index({ userId: 1, createdAt: -1 })
 MessageSchema.index({ messageId: 1 })
+MessageSchema.index(
+  { internalDeliveryId: 1 },
+  { unique: true, partialFilterExpression: { internalDeliveryId: { $type: "string" } } },
+)
 
 export type MessageDoc = InferSchemaType<typeof MessageSchema> & {
   _id: Types.ObjectId

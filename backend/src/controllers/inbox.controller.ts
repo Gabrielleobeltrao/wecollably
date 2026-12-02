@@ -17,6 +17,7 @@ import { uploadAttachment, openDownloadStream, getAttachmentInfo } from "../serv
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { isBusinessFeatureEnabled } from "../middleware/requireBusinessFeature.js"
+import { deliverInternalEmail, isPlatformEmailAddress } from "../services/internalEmail.js"
 
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -686,9 +687,11 @@ export async function replyToConversationHandler(req: Request, res: Response) {
   const conv = await Conversation.findOne({ _id: convId, userId })
   if (!conv) return res.status(404).json({ error: "not_found" })
 
-  // Anti-spam: bloqueia se já enviou pra esse email dentro da janela
-  const cool = await checkCooldown(userId, conv.brandEmail)
-  if (!cool.allowed) {
+  const internal = isPlatformEmailAddress(conv.brandEmail)
+
+  // Anti-spam: applies to external contacts, not platform-to-platform messages.
+  const cool = internal ? null : await checkCooldown(userId, conv.brandEmail)
+  if (cool && !cool.allowed) {
     return res.status(429).json({
       error: "manual_cooldown",
       email: cool.email,
@@ -728,9 +731,9 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     (conv.subject.startsWith("Re:") ? conv.subject : `Re: ${conv.subject}`.trim())
 
   // Pixel de tracking pra abrir a métrica de "Opened" no reply também
-  const trackingId = newTrackingId()
+  const trackingId = internal ? null : newTrackingId()
   const BASE = getPublicApiBaseUrl()
-  const trackedHtml = injectOpenPixel(html, BASE, trackingId)
+  const trackedHtml = internal ? String(html) : injectOpenPixel(html, BASE, trackingId!)
 
   const msg = await Message.create({
     conversationId: conv._id,
@@ -742,7 +745,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     subject:    finalSubject,
     html:       trackedHtml,
     text:       text || "",
-    provider:   "resend",
+    provider:   internal ? "internal" : "resend",
     inReplyTo,
     references: refs,
     status:     "queued",
@@ -777,6 +780,41 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     }
     if (attachmentMeta.length > 0) {
       await Message.updateOne({ _id: msg._id }, { $set: { attachments: attachmentMeta } })
+    }
+  }
+
+  if (internal) {
+    try {
+      const delivered = await deliverInternalEmail({
+        deliveryId: `creator:${String(msg._id)}`,
+        fromAddress,
+        fromName,
+        toAddress: conv.brandEmail,
+        subject: finalSubject,
+        html: String(html),
+        text: text || "",
+        inReplyTo,
+        references: refs,
+        attachments: attachmentMeta,
+      })
+      if (!delivered.handled || !delivered.delivered) {
+        const code = delivered.error || "internal_delivery_failed"
+        await Message.updateOne({ _id: msg._id }, { $set: { status: "failed", error: code } })
+        return res.status(delivered.error === "internal_recipient_not_found" ? 404 : 400).json({ error: code })
+      }
+      await Message.updateOne({ _id: msg._id }, { $set: { status: "sent", provider: "internal", trackingId: null } })
+      await Conversation.updateOne({ _id: conv._id }, {
+        $set: {
+          lastMessageAt: new Date(),
+          status: "open",
+          ...(attachmentMeta.length > 0 ? { hasAttachments: true } : {}),
+        },
+      })
+      await invalidateInboxSummary(userId)
+      return res.json({ ok: true, messageId: msg._id.toString(), internal: true })
+    } catch (error: any) {
+      await Message.updateOne({ _id: msg._id }, { $set: { status: "failed", error: error?.message || String(error) } })
+      return res.status(500).json({ error: "internal_delivery_failed" })
     }
   }
 
@@ -855,8 +893,10 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
   const limit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
   const monthKey = getQuotaPeriodKey(user)
   const used = await getBillableEmailUsage(userId, user)
+  const internal = isPlatformEmailAddress(to)
 
-  // Reserva atomicamente uma unidade para dois envios simultâneos não excederem a quota.
+  // Forwarding consumes the creator's plan quota even when its recipient is
+  // another WeCollably address; only the external provider cost is avoided.
   let reservation = await User.updateOne(
     { _id: userId, "emailUsage.monthKey": monthKey, "emailUsage.sent": { $lt: limit } },
     { $inc: { "emailUsage.sent": 1, totalEmailsSent: 1 } },
@@ -931,8 +971,8 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
       message.text || "",
     ].filter(Boolean).join("\n")
     const subject = /^fwd:/i.test(message.subject || "") ? message.subject : `Fwd: ${message.subject || "(no subject)"}`
-    const trackingId = newTrackingId()
-    const trackedHtml = injectOpenPixel(html, getPublicApiBaseUrl(), trackingId)
+    const trackingId = internal ? undefined : newTrackingId()
+    const trackedHtml = internal ? html : injectOpenPixel(html, getPublicApiBaseUrl(), trackingId!)
     const result = await startCustomEmail({ userId, toEmail: to, subject, html: trackedHtml, text, trackingId, attachments })
     void notifyUsageThresholdAlerts(userId)
     return res.json({ ok: true, ...result })

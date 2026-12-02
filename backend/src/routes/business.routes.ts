@@ -18,6 +18,7 @@ import {
   listBusinessCreators,
   listBusinessConversations,
   getBusinessConversation,
+  downloadBusinessAttachment,
   sendBusinessEmail,
   replyBusinessConversation,
   updateBusinessConversation,
@@ -74,6 +75,7 @@ router.post("/business/me/inbox/conversations/bulk", requireBusinessSender, bulk
 router.delete("/business/me/inbox/trash", requireBusinessSender, emptyBusinessInboxTrash)
 router.get("/business/me/inbox/conversations", listBusinessConversations)
 router.get("/business/me/inbox/conversations/:conversationId", getBusinessConversation)
+router.get("/business/me/inbox/messages/:messageId/attachments/:index", downloadBusinessAttachment)
 router.patch("/business/me/inbox/conversations/:conversationId", updateBusinessConversation)
 router.post("/business/me/inbox/conversations", requireBusinessSender, sendBusinessEmail)
 router.post("/business/me/inbox/conversations/:conversationId/reply", requireBusinessSender, replyBusinessConversation)

@@ -1,5 +1,6 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
+import crypto from "crypto"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { EmailLog } from "../models/emailLog.js"
@@ -11,6 +12,7 @@ import { uploadAttachment } from "../services/attachmentStorage.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { sendPushOnce } from "../services/webPush.js"
 import { AdminEmailMailbox, AdminEmailMessage } from "../models/adminEmail.js"
+import { getAdminEmailThreadId } from "../services/adminEmail.js"
 import { BusinessConversation } from "../models/businessConversation.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessMessage } from "../models/businessMessage.js"
@@ -204,12 +206,16 @@ function extractEmail(raw?: string | null): string | null {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : null
 }
 
-function normalizeBusinessSubject(value?: string | null) {
+function businessMessagePreview(value?: string | null) {
+  return String(value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180)
+}
+
+function normalizeReplySubject(value?: string | null) {
   return String(value || "").replace(/^(\s*(re|fwd?)\s*:\s*)+/i, "").replace(/\s+/g, " ").trim().toLowerCase()
 }
 
-function businessMessagePreview(value?: string | null) {
-  return String(value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180)
+function generateReplyToken() {
+  return crypto.randomBytes(8).toString("hex")
 }
 
 /**
@@ -349,11 +355,17 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   // Workspace mailbox routing runs before Creator username routing. A
   // Business mailbox is stored separately from creator conversations so
   // invited teammates share only their business inbox.
+  const businessToken = localPart.match(/^business-([a-f0-9]{20})$/i)?.[1] || ""
+  const tokenBusinessConversation: any = businessToken
+    ? await BusinessConversation.findOne({ replyToken: businessToken }).lean()
+    : null
   const creatorReplyMessageId = pickHeader(payload.Headers, "In-Reply-To")?.replace(/[<>]/g, "").trim()
   const isReplyToCreatorThread = creatorReplyMessageId
     ? await Message.exists({ messageId: creatorReplyMessageId, direction: "outbound" })
     : false
-  const businessMailbox: any = !isBusinessFeatureEnabled() || isReplyToCreatorThread ? null : await BusinessMailbox.findOne({
+  const businessMailbox: any = tokenBusinessConversation
+    ? await BusinessMailbox.findOne({ _id: tokenBusinessConversation.mailboxId, workspaceId: tokenBusinessConversation.workspaceId }).lean()
+    : !isBusinessFeatureEnabled() || isReplyToCreatorThread ? null : await BusinessMailbox.findOne({
     localPart: { $in: recipientLocalParts.length ? recipientLocalParts : [localPart] },
     isActive: true,
   }).lean()
@@ -372,9 +384,11 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     const inReplyTo = pickHeader(payload.Headers, "In-Reply-To")?.replace(/[<>]/g, "").trim() || ""
     const referencesHeader = pickHeader(payload.Headers, "References") || ""
     const referenceIds = referencesHeader.match(/<[^>]+>/g)?.map((value) => value.replace(/[<>]/g, "")) || []
-    let businessConversation: any = null
+    let businessConversation: any = tokenBusinessConversation
+      ? await BusinessConversation.findOne({ _id: tokenBusinessConversation._id, workspaceId: workspace._id })
+      : null
     const threadedMessageIds = [inReplyTo, ...referenceIds].filter(Boolean)
-    if (threadedMessageIds.length) {
+    if (!businessConversation && threadedMessageIds.length) {
       const previous: any = await BusinessMessage.findOne({ mailboxId: businessMailbox._id, messageId: { $in: threadedMessageIds } })
         .select({ conversationId: 1 }).lean()
       if (previous) businessConversation = await BusinessConversation.findOne({ _id: previous.conversationId, workspaceId: workspace._id })
@@ -387,9 +401,9 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         mailboxId: businessMailbox._id,
         contactEmail: fromAddress,
         status: { $ne: "trash" },
-      }).sort({ lastMessageAt: -1 }).limit(12)
-      const normalizedSubject = normalizeBusinessSubject(subject)
-      businessConversation = candidates.find((candidate) => normalizeBusinessSubject(candidate.subject) === normalizedSubject) || null
+      }).sort({ lastMessageAt: -1 }).limit(20)
+      const normalizedSubject = normalizeReplySubject(subject)
+      businessConversation = candidates.find((candidate) => normalizeReplySubject(candidate.subject) === normalizedSubject) || candidates[0] || null
     }
 
     const bodyText = payload.StrippedTextReply || payload.TextBody || payload.HtmlBody || ""
@@ -399,6 +413,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         businessConversation = await BusinessConversation.create({
           workspaceId: workspace._id,
           mailboxId: businessMailbox._id,
+          replyToken: crypto.randomBytes(10).toString("hex"),
           contactEmail: fromAddress,
           contactName: payload.FromFull?.Name || payload.FromName || "",
           subject,
@@ -447,14 +462,32 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       console.error("[inboundReply] business inbox save failed:", error?.message || error)
       return res.status(500).json({ ok: false, error: "business_inbox_save_failed" })
     }
+    if (!businessConversation.replyToken) {
+      businessConversation.replyToken = crypto.randomBytes(10).toString("hex")
+      await businessConversation.save()
+    }
     return res.json({ ok: true, businessMailboxId: String(businessMailbox._id), businessConversationId: String(businessConversation._id) })
   }
 
-  const adminMailbox: any = await AdminEmailMailbox.findOne({
-    localPart: { $in: recipientLocalParts.length ? recipientLocalParts : [localPart] },
-  }).lean()
+  const companyThreadId = recipientLocalParts.find((candidate) => /^company-[a-f0-9]{32}$/i.test(candidate))?.slice("company-".length) || ""
+  const companyThreadMessage: any = companyThreadId
+    ? await AdminEmailMessage.findOne({ threadId: companyThreadId }).select({ mailboxId: 1 }).lean()
+    : null
+  let adminMailbox: any = companyThreadMessage
+    ? await AdminEmailMailbox.findById(companyThreadMessage.mailboxId).lean()
+    : companyThreadId ? null : await AdminEmailMailbox.findOne({
+        localPart: { $in: recipientLocalParts.length ? recipientLocalParts : [localPart] },
+      }).lean()
+  if (!adminMailbox && companyThreadId) {
+    const sender = extractEmail(payload.FromFull?.Email || payload.From)
+    if (sender) {
+      const mailboxes = await AdminEmailMailbox.find().lean()
+      adminMailbox = mailboxes.find((candidate: any) => getAdminEmailThreadId(candidate._id, sender) === companyThreadId) || null
+    }
+  }
   if (adminMailbox) {
     const messageId = pickHeader(payload.Headers, "Message-Id") || payload.MessageID || null
+    const inboundFrom = extractEmail(payload.FromFull?.Email || payload.From) || "unknown@unknown.invalid"
     if (messageId) {
       const duplicate = await AdminEmailMessage.exists({ mailboxId: adminMailbox._id, messageId })
       if (duplicate) return res.json({ ok: true, deduped: true })
@@ -462,8 +495,9 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     try {
       const savedMessage: any = await AdminEmailMessage.create({
         mailboxId: adminMailbox._id,
+        threadId: companyThreadId || getAdminEmailThreadId(adminMailbox._id, inboundFrom),
         direction: "inbound",
-        fromAddress: extractEmail(payload.FromFull?.Email || payload.From) || "unknown@unknown.invalid",
+        fromAddress: inboundFrom,
         fromName: payload.FromFull?.Name || payload.FromName || "",
         toAddress: `${adminMailbox.localPart}@${configuredDomain}`,
         subject: payload.Subject || "(no subject)",
@@ -547,7 +581,8 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   // ===== Tier 2: replyToken curto (convos do meio do caminho) =====
   let oid: mongoose.Types.ObjectId | null = null
   if (!conv) {
-    conv = await Conversation.findOne({ replyToken: localPart })
+    const explicitCreatorToken = localPart.match(/^creator-([a-z0-9]{10,32})$/i)?.[1] || ""
+    conv = await Conversation.findOne({ replyToken: explicitCreatorToken || localPart })
     if (conv) routingTier = "reply-token"
   }
 
@@ -564,45 +599,69 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   // Regra: cada email recebido = um chat novo (a menos que seja reply via header).
   // Sender desconhecido: brandId fica null, display vira o próprio email do sender.
   if (!conv && fromAddr) {
-    const user = await User.findOne({ username: localPart }).select({ _id: 1 }).lean() as any
+    const explicitCreatorToken = localPart.match(/^creator-([a-z0-9]{10,32})$/i)?.[1] || ""
+    const user = explicitCreatorToken ? null : await User.findOne({ username: localPart }).select({ _id: 1 }).lean() as any
     if (!user) {
-      console.warn(`[inboundReply] Tier 4: no user with username="${localPart}"`)
+      if (!explicitCreatorToken) console.warn(`[inboundReply] Tier 4: no user with username="${localPart}"`)
     }
     if (user) {
+      const legacyCandidates: any[] = await Conversation.find({
+        userId: user._id,
+        brandEmail: fromAddr,
+        deletedAt: null,
+      }).sort({ lastMessageAt: -1 }).limit(20).lean()
+      const normalizedSubject = normalizeReplySubject(payload.Subject)
+      conv = legacyCandidates.find((candidate) => normalizeReplySubject(candidate.subject) === normalizedSubject)
+        || legacyCandidates[0]
+        || null
+      if (conv) routingTier = "legacy-contact-thread"
+
       // Tenta achar brand existente pelo email (não cria nova se não achar)
       const brand = await Brand.findOne({
         "emailList.email": fromAddr,
       }).select({ _id: 1, name: 1 }).lean() as any
 
       const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim() || "wecollably.com"
-      const newConvId = new mongoose.Types.ObjectId()
-      const newReplyAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
-      try {
-        conv = await Conversation.create({
-          _id:           newConvId,
-          userId:        user._id,
-          brandId:       brand?._id || null,   // null = sender desconhecido (mostra email no UI)
-          brandEmail:    fromAddr,
-          replyAddress:  newReplyAddress,
-          subject:       payload.Subject || "(no subject)",
-          lastMessageAt: new Date(),
-          status:        "replied",
-          unreadCount:   0,
-          followupIndex: 0,
-          followupMax:   0,
-          followupDelayDays: 7,
-          nextFollowupAt: null,
-        }) as any
-        routingTier = brand ? "new-thread-known-brand" : "new-thread-unknown-sender"
-        console.log(`[inboundReply] Tier 4 created conv ${conv._id} (brandId=${brand?._id || "null"})`)
-      } catch (e: any) {
-        console.error(`[inboundReply] Tier 4 create failed:`, e?.message || e, e?.errors)
+      if (!conv) {
+        const newConvId = new mongoose.Types.ObjectId()
+        const replyToken = generateReplyToken()
+        const newReplyAddress = `creator-${replyToken}@${MAIL_FROM_DOMAIN}`
+        try {
+          conv = await Conversation.create({
+            _id:           newConvId,
+            userId:        user._id,
+            brandId:       brand?._id || null,   // null = sender desconhecido (mostra email no UI)
+            brandEmail:    fromAddr,
+            replyAddress:  newReplyAddress,
+            replyToken,
+            subject:       payload.Subject || "(no subject)",
+            lastMessageAt: new Date(),
+            status:        "replied",
+            unreadCount:   0,
+            followupIndex: 0,
+            followupMax:   0,
+            followupDelayDays: 7,
+            nextFollowupAt: null,
+          }) as any
+          routingTier = brand ? "new-thread-known-brand" : "new-thread-unknown-sender"
+          console.log(`[inboundReply] Tier 4 created conv ${conv._id} (brandId=${brand?._id || "null"})`)
+        } catch (e: any) {
+          console.error(`[inboundReply] Tier 4 create failed:`, e?.message || e, e?.errors)
+        }
       }
     }
   }
 
   if (conv) {
     if (routingTier) console.log(`[inboundReply] routed via ${routingTier}: conv=${conv._id}`)
+    if (!conv.replyToken) {
+      const replyToken = generateReplyToken()
+      const replyAddress = `creator-${replyToken}@${(process.env.MAIL_FROM_DOMAIN || "wecollably.com").trim().replace(/^@/, "")}`
+      await Conversation.updateOne({ _id: conv._id, replyToken: { $in: [null, undefined] } }, { $set: { replyToken, replyAddress } })
+      const persistedThread: any = await Conversation.findById(conv._id).select({ replyToken: 1, replyAddress: 1 }).lean()
+      conv.replyToken = persistedThread?.replyToken || replyToken
+      conv.replyAddress = persistedThread?.replyAddress || replyAddress
+    }
     const inboundMsgId = pickHeader(payload.Headers, "Message-Id") || payload.MessageID || null
 
     // Idempotência: se já gravamos esse Message-Id pra essa conversa, ignora.

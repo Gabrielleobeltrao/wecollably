@@ -6,6 +6,7 @@ import { getMailer } from "./mailer/index.js"
 import { injectOpenPixel, newTrackingId } from "./outreach.js"
 import { getPublicApiBaseUrl } from "./publicApiUrl.js"
 import { getAdminSenderName, resolveAdminSenderAddress } from "./adminEmail.js"
+import { deliverInternalEmail, isPlatformEmailAddress } from "./internalEmail.js"
 
 /**
  * Mailer pra marketing (broadcasts + triggers). Diferenças vs system mailer:
@@ -348,9 +349,28 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
     }
 
     try {
-      const unsubToken = await ensureUnsubToken(userId)
       const filledHtml = fillUserPlaceholders(campaign.html, u as any)
       const filledSubject = fillUserPlaceholders(campaign.subject, u as any)
+      if (isPlatformEmailAddress((u as any).email)) {
+        const delivery = await deliverInternalEmail({
+          deliveryId: `marketing:${String(sendDoc._id)}`,
+          fromAddress: from,
+          fromName,
+          toAddress: (u as any).email,
+          subject: filledSubject,
+          html: filledHtml,
+          text: htmlFragmentToText(filledHtml),
+        })
+        if (!delivery.handled || !delivery.delivered) {
+          throw new Error(delivery.error || "internal_recipient_not_found")
+        }
+        await MarketingSend.updateOne({ _id: sendDoc._id }, {
+          $set: { providerMsgId: `internal:${String(sendDoc._id)}`, trackingId: null, error: null },
+        })
+        result.sent++
+        continue
+      }
+      const unsubToken = await ensureUnsubToken(userId)
       const finalHtml = injectMarketingFooter(filledHtml, unsubToken, trackingId)
       const r = await mailer.send({
         from: { address: from, name: fromName },
@@ -595,9 +615,28 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
     }
 
     try {
-      const unsubToken = await ensureUnsubToken(userId)
       const filledHtml = fillUserPlaceholders(trigger.html, u as any)
       const filledSubject = fillUserPlaceholders(trigger.subject, u as any)
+      if (isPlatformEmailAddress((u as any).email)) {
+        const delivery = await deliverInternalEmail({
+          deliveryId: `marketing:${String(sendDoc._id)}`,
+          fromAddress: from,
+          fromName,
+          toAddress: (u as any).email,
+          subject: filledSubject,
+          html: filledHtml,
+          text: htmlFragmentToText(filledHtml),
+        })
+        if (!delivery.handled || !delivery.delivered) {
+          throw new Error(delivery.error || "internal_recipient_not_found")
+        }
+        await MarketingSend.updateOne({ _id: sendDoc._id }, {
+          $set: { providerMsgId: `internal:${String(sendDoc._id)}`, trackingId: null, error: null },
+        })
+        result.sent++
+        continue
+      }
+      const unsubToken = await ensureUnsubToken(userId)
       const finalHtml = injectMarketingFooter(filledHtml, unsubToken, trackingId)
       const r = await mailer.send({
         from: { address: from, name: fromName },

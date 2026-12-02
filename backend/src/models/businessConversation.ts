@@ -3,6 +3,7 @@ import { model, Schema, Types } from "mongoose"
 const BusinessConversationSchema = new Schema({
   workspaceId: { type: Schema.Types.ObjectId, ref: "BusinessWorkspace", required: true },
   mailboxId: { type: Schema.Types.ObjectId, ref: "BusinessMailbox", required: true },
+  replyToken: { type: String, default: null, unique: true, sparse: true, index: true },
   contactEmail: { type: String, required: true, lowercase: true, trim: true, index: true },
   contactName: { type: String, default: "", trim: true },
   subject: { type: String, default: "" },
@@ -21,6 +22,7 @@ export type BusinessConversationDoc = {
   _id: Types.ObjectId
   workspaceId: Types.ObjectId
   mailboxId: Types.ObjectId
+  replyToken: string | null
   contactEmail: string
   contactName: string
   subject: string

@@ -1,13 +1,14 @@
-import { useEditor, EditorContent } from "@tiptap/react"
+import { useEditor, useEditorState, EditorContent } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import Underline from "@tiptap/extension-underline"
 import Link from "@tiptap/extension-link"
 import TextAlign from "@tiptap/extension-text-align"
+import { TextStyleKit } from "@tiptap/extension-text-style"
 import { useEffect, useRef, useState } from "react"
 import {
   Heading2, Heading3, Bold, Italic, Underline as UnderlineIcon, Strikethrough,
   List, ListOrdered, AlignLeft, AlignCenter, AlignRight, Link as LinkIcon,
-  Undo2, Redo2, Sparkles, ChevronDown, Search as SearchIcon, Code, Eye,
+  Undo2, Redo2, Sparkles, ChevronDown, Search as SearchIcon, Code, Eye, Palette,
 } from "lucide-react"
 import Portal from "./Portal"
 import EmailHtmlPreview from "./EmailHtmlPreview"
@@ -22,6 +23,21 @@ type Props = {
 // (Gmail/Outlook/Apple Mail) ignoram CSS classes — só respeitam style inline.
 // Mantém cores da marca consistentes em todas as inboxes.
 const LINK_INLINE_STYLE = "color:#5e51a8;font-weight:600;text-decoration:underline"
+
+function toColorInputValue(value?: string) {
+  const color = String(value || "").trim()
+  if (/^#[\da-f]{6}$/i.test(color)) return color
+
+  const shortHex = color.match(/^#([\da-f])([\da-f])([\da-f])$/i)
+  if (shortHex) return `#${shortHex[1]}${shortHex[1]}${shortHex[2]}${shortHex[2]}${shortHex[3]}${shortHex[3]}`
+
+  const rgb = color.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i)
+  if (rgb) {
+    return `#${rgb.slice(1, 4).map((channel) => Number(channel).toString(16).padStart(2, "0")).join("")}`
+  }
+
+  return "#2f2b54"
+}
 
 export default function SimpleEmailEditor({ value, onChange, subject }: Props) {
   // Modo de edição: "visual" = Tiptap WYSIWYG; "html" = textarea raw HTML.
@@ -43,6 +59,7 @@ export default function SimpleEmailEditor({ value, onChange, subject }: Props) {
         },
       }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
+      TextStyleKit.configure({ backgroundColor: false, fontFamily: false, lineHeight: false }),
     ],
     content: value || "<p></p>",
     onUpdate: ({ editor }) => onChange(editor.getHTML()),
@@ -53,6 +70,34 @@ export default function SimpleEmailEditor({ value, onChange, subject }: Props) {
       },
     },
   })
+
+  // Tiptap 3 does not make toolbar state reactive through useEditor alone.
+  // Subscribe to selection/transaction state so active buttons update on the
+  // same click that applies the formatting, including collapsed-cursor marks.
+  const toolbarState = useEditorState({
+    editor,
+    selector: ({ editor: currentEditor }) => {
+      if (!currentEditor) return null
+      const textStyle = currentEditor.getAttributes("textStyle")
+      return {
+        heading2: currentEditor.isActive("heading", { level: 2 }),
+        heading3: currentEditor.isActive("heading", { level: 3 }),
+        bold: currentEditor.isActive("bold"),
+        italic: currentEditor.isActive("italic"),
+        underline: currentEditor.isActive("underline"),
+        strike: currentEditor.isActive("strike"),
+        bulletList: currentEditor.isActive("bulletList"),
+        orderedList: currentEditor.isActive("orderedList"),
+        alignLeft: currentEditor.isActive({ textAlign: "left" } as any),
+        alignCenter: currentEditor.isActive({ textAlign: "center" } as any),
+        alignRight: currentEditor.isActive({ textAlign: "right" } as any),
+        link: currentEditor.isActive("link"),
+        textColor: String(textStyle.color || ""),
+        fontSize: String(textStyle.fontSize || ""),
+      }
+    },
+  })
+  const colorInputValue = toColorInputValue(toolbarState?.textColor)
 
   useEffect(() => {
     // Só re-sync content do editor quando o valor externo difere E estamos em
@@ -94,26 +139,53 @@ export default function SimpleEmailEditor({ value, onChange, subject }: Props) {
       <div className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 border-b border-[#f0f2f6] bg-[#f8f9fb]">
         {mode === "visual" && (
           <>
-            <Btn onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} active={editor.isActive("heading", { level: 2 })} title="Heading 2">
+            <Btn onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} active={toolbarState?.heading2} title="Heading 2">
               <Heading2 size={14} />
             </Btn>
-            <Btn onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()} active={editor.isActive("heading", { level: 3 })} title="Heading 3">
+            <Btn onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()} active={toolbarState?.heading3} title="Heading 3">
               <Heading3 size={14} />
             </Btn>
             <Sep />
-            <Btn onClick={() => editor.chain().focus().toggleBold().run()}      active={editor.isActive("bold")}      title="Bold">      <Bold size={14} /></Btn>
-            <Btn onClick={() => editor.chain().focus().toggleItalic().run()}    active={editor.isActive("italic")}    title="Italic">    <Italic size={14} /></Btn>
-            <Btn onClick={() => editor.chain().focus().toggleUnderline().run()} active={editor.isActive("underline")} title="Underline"> <UnderlineIcon size={14} /></Btn>
-            <Btn onClick={() => editor.chain().focus().toggleStrike().run()}    active={editor.isActive("strike")}    title="Strike">    <Strikethrough size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().toggleBold().run()}      active={toolbarState?.bold}      title="Bold">      <Bold size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().toggleItalic().run()}    active={toolbarState?.italic}    title="Italic">    <Italic size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().toggleUnderline().run()} active={toolbarState?.underline} title="Underline"> <UnderlineIcon size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().toggleStrike().run()}    active={toolbarState?.strike}    title="Strike">    <Strikethrough size={14} /></Btn>
             <Sep />
-            <Btn onClick={() => editor.chain().focus().toggleBulletList().run()}  active={editor.isActive("bulletList")}  title="Bullet list">  <List size={14} /></Btn>
-            <Btn onClick={() => editor.chain().focus().toggleOrderedList().run()} active={editor.isActive("orderedList")} title="Ordered list"> <ListOrdered size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().toggleBulletList().run()}  active={toolbarState?.bulletList}  title="Bullet list">  <List size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().toggleOrderedList().run()} active={toolbarState?.orderedList} title="Ordered list"> <ListOrdered size={14} /></Btn>
             <Sep />
-            <Btn onClick={() => editor.chain().focus().setTextAlign("left").run()}   active={editor.isActive({ textAlign: "left" } as any)}   title="Align left">  <AlignLeft size={14} /></Btn>
-            <Btn onClick={() => editor.chain().focus().setTextAlign("center").run()} active={editor.isActive({ textAlign: "center" } as any)} title="Align center"><AlignCenter size={14} /></Btn>
-            <Btn onClick={() => editor.chain().focus().setTextAlign("right").run()}  active={editor.isActive({ textAlign: "right" } as any)}  title="Align right"> <AlignRight size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().setTextAlign("left").run()}   active={toolbarState?.alignLeft}   title="Align left">  <AlignLeft size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().setTextAlign("center").run()} active={toolbarState?.alignCenter} title="Align center"><AlignCenter size={14} /></Btn>
+            <Btn onClick={() => editor.chain().focus().setTextAlign("right").run()}  active={toolbarState?.alignRight}  title="Align right"> <AlignRight size={14} /></Btn>
             <Sep />
-            <Btn onClick={setLink} active={editor.isActive("link")} title="Link"><LinkIcon size={14} /></Btn>
+            <Btn onClick={setLink} active={toolbarState?.link} title="Link"><LinkIcon size={14} /></Btn>
+            <Sep />
+            <label title="Text color" className="relative inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#64748b] transition hover:bg-white hover:text-[#2f2b54] focus-within:ring-2 focus-within:ring-[#6f4b9d]/30">
+              <Palette size={14} />
+              <span aria-hidden="true" className="absolute bottom-[3px] left-[7px] right-[7px] h-[2px] rounded-full" style={{ backgroundColor: colorInputValue }} />
+              <input
+                type="color"
+                value={colorInputValue}
+                aria-label="Choose text color"
+                onChange={(event) => editor.chain().focus().setColor(event.target.value).run()}
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              />
+            </label>
+            <Btn onClick={() => editor.chain().focus().unsetColor().run()} title="Reset text color"><span className="text-[11px] font-extrabold">A</span></Btn>
+            <select
+              aria-label="Text size"
+              title="Text size"
+              value={toolbarState?.fontSize || ""}
+              onChange={(event) => {
+                const chain = editor.chain().focus()
+                if (event.target.value) chain.setFontSize(event.target.value).run()
+                else chain.unsetFontSize().run()
+              }}
+              className="h-7 max-w-[74px] rounded-md border border-[#e6e8ec] bg-white px-1.5 text-[10px] font-semibold text-[#475467] outline-none focus:border-[#6f4b9d]"
+            >
+              <option value="">Size</option>
+              {[12, 14, 16, 18, 24, 32].map((size) => <option key={size} value={`${size}px`}>{size}px</option>)}
+            </select>
             <Sep />
             <Btn onClick={() => editor.chain().focus().undo().run()} title="Undo"><Undo2 size={14} /></Btn>
             <Btn onClick={() => editor.chain().focus().redo().run()} title="Redo"><Redo2 size={14} /></Btn>
@@ -196,6 +268,7 @@ function Btn({
   return (
     <button
       type="button"
+      onMouseDown={(event) => event.preventDefault()}
       onClick={onClick}
       title={title}
       aria-label={title}

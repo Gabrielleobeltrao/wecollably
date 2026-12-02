@@ -4,10 +4,11 @@ import { AdminEmailMailbox, AdminEmailMessage } from "../models/adminEmail.js"
 import { MarketingCampaign, MarketingSend, EmailTrigger } from "../models/marketing.js"
 import { User } from "../models/user.js"
 import { getMailer } from "../services/mailer/index.js"
-import { getMailDomain, getNoReplyAddress, serializeAdminMailbox } from "../services/adminEmail.js"
+import { getAdminEmailThreadId, getAdminEmailThreadReplyAddress, getMailDomain, getNoReplyAddress, serializeAdminMailbox } from "../services/adminEmail.js"
 import { getAttachmentInfo, openDownloadStream, uploadAttachment } from "../services/attachmentStorage.js"
 import { injectOpenPixel, newTrackingId } from "../services/outreach.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
+import { deliverInternalEmail, isPlatformEmailAddress } from "../services/internalEmail.js"
 
 const MAX_ADMIN_ATTACHMENTS = 5
 const MAX_ADMIN_ATTACHMENT_BYTES = 5 * 1024 * 1024
@@ -61,6 +62,7 @@ function trackAdminEmailText(text: string, trackingId: string) {
 }
 
 function serializeMessage(m: any) {
+  const contactEmail = String(m.contactEmail || (m.direction === "inbound" ? m.fromAddress : m.toAddress) || "").toLowerCase()
   return {
     id: String(m._id || m.id),
     direction: m.direction,
@@ -73,6 +75,9 @@ function serializeMessage(m: any) {
     date: m.sentAt || m.receivedAt || m.createdAt || m.sentAt,
     status: m.status || "sent",
     source: m.source || "inbox",
+    threadId: m.threadId || null,
+    contactEmail,
+    threadMessageCount: Math.max(1, Number(m.threadMessageCount || 1)),
     error: m.error || null,
     trackingEnabled: !!m.trackingId,
     firstOpenAt: m.firstOpenAt || null,
@@ -87,6 +92,20 @@ function serializeMessage(m: any) {
       downloadIndex: index,
     })) : [],
   }
+}
+
+async function backfillAdminEmailThreadIds(mailboxId: unknown) {
+  const legacy: any[] = await AdminEmailMessage.find({
+    mailboxId,
+    $or: [{ threadId: null }, { threadId: { $exists: false } }],
+  }).select({ _id: 1, direction: 1, fromAddress: 1, toAddress: 1 }).lean()
+  if (!legacy.length) return
+  await AdminEmailMessage.bulkWrite(legacy.map((message) => ({
+    updateOne: {
+      filter: { _id: message._id, $or: [{ threadId: null }, { threadId: { $exists: false } }] },
+      update: { $set: { threadId: getAdminEmailThreadId(mailboxId, message.direction === "inbound" ? message.fromAddress : message.toAddress) } },
+    },
+  })), { ordered: false })
 }
 
 function adminId(req: Request): string | null {
@@ -211,6 +230,7 @@ export async function listAdminMailboxMessages(req: Request, res: Response) {
       ? null
       : await AdminEmailMailbox.findOne({ localPart }).lean()
     if (!isNoReply && !mailbox) return res.status(404).json({ error: "mailbox_not_found" })
+    if (mailbox) await backfillAdminEmailThreadIds(mailbox._id)
 
     const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 100)
     const skip = Math.max(Number(req.query.skip) || 0, 0)
@@ -268,22 +288,55 @@ export async function listAdminMailboxMessages(req: Request, res: Response) {
       ] }]
     }
 
-    const [directRows, directTotal, marketingRows, marketingTotal] = await Promise.all([
-      isNoReply ? Promise.resolve([]) : AdminEmailMessage.find(messageQuery).sort({ createdAt: sortOrder }).limit(skip + limit).lean(),
-      isNoReply ? Promise.resolve(0) : AdminEmailMessage.countDocuments(messageQuery),
-      folder === "inbox" ? Promise.resolve([]) : MarketingSend.find(marketingQuery)
+    // Use folder and filters to identify matching threads, then calculate each
+    // thread's latest activity across both directions for proper recency.
+    const directThreadIds: any[] = isNoReply
+      ? []
+      : await AdminEmailMessage.distinct("threadId", messageQuery)
+    const inboxContacts: string[] = folder === "inbox" && directThreadIds.length
+      ? await AdminEmailMessage.distinct("fromAddress", {
+          mailboxId: mailbox?._id,
+          threadId: { $in: directThreadIds },
+          direction: "inbound",
+        })
+      : []
+    const directThreadQuery = directThreadIds.length
+      ? { mailboxId: mailbox?._id, threadId: { $in: directThreadIds } }
+      : { _id: { $exists: false } }
+    if (folder === "inbox") {
+      marketingQuery.$and = [...(marketingQuery.$and || []), { email: { $in: inboxContacts } }]
+    }
+
+    const [directGroups, marketingRows, marketingContacts] = await Promise.all([
+      isNoReply ? Promise.resolve([]) : AdminEmailMessage.aggregate([
+        { $match: directThreadQuery },
+        { $sort: { createdAt: -1, _id: -1 } },
+        { $group: { _id: "$threadId", latest: { $first: "$$ROOT" }, messageCount: { $sum: 1 } } },
+        { $sort: { "latest.createdAt": sortOrder, _id: sortOrder } },
+        { $limit: skip + limit },
+      ]),
+      MarketingSend.find(marketingQuery)
         .sort({ sentAt: sortOrder }).limit(skip + limit)
         .populate({ path: "campaignId", select: "name subject html" })
         .populate({ path: "triggerId", select: "name subject html" })
         .lean(),
-      folder === "inbox" ? Promise.resolve(0) : MarketingSend.countDocuments(marketingQuery),
+      MarketingSend.distinct("email", marketingQuery),
     ])
 
-    const direct = (directRows as any[]).map(serializeMessage)
+    const direct = (directGroups as any[]).map((group) => serializeMessage({
+      ...group.latest,
+      threadId: group._id,
+      threadMessageCount: group.messageCount,
+      contactEmail: group.latest.direction === "inbound" ? group.latest.fromAddress : group.latest.toAddress,
+    }))
     const marketing = (marketingRows as any[]).map((s) => {
       const owner = s.campaignId || s.triggerId
+      const contactEmail = String(s.email || "").toLowerCase()
       return serializeMessage({
-        id: s._id,
+        id: `marketing-${String(s._id)}`,
+        threadId: getAdminEmailThreadId(mailbox?._id || "system-noreply", contactEmail),
+        threadMessageCount: 1,
+        contactEmail,
         direction: "outbound",
         fromAddress: s.senderAddress || getNoReplyAddress(),
         toAddress: s.email,
@@ -300,11 +353,83 @@ export async function listAdminMailboxMessages(req: Request, res: Response) {
         clicks: Array.isArray(s.clicks) ? s.clicks.map((click: any) => ({ at: click.at, url: click.url })) : [],
       })
     })
-    const merged = [...direct, ...marketing].sort((a, b) => (new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime()) * sortOrder)
-    return res.json({ data: merged.slice(skip, skip + limit), total: directTotal + marketingTotal, skip, limit })
+    const byThread = new Map<string, any>()
+    for (const row of [...direct, ...marketing]) {
+      const key = String(row.threadId || row.id)
+      const existing = byThread.get(key)
+      if (!existing) {
+        byThread.set(key, row)
+        continue
+      }
+      const count = Number(existing.threadMessageCount || 1) + Number(row.threadMessageCount || 1)
+      const rowIsNewer = new Date(row.date || 0).getTime() > new Date(existing.date || 0).getTime()
+      byThread.set(key, { ...(rowIsNewer ? row : existing), threadMessageCount: count })
+    }
+    const merged = [...byThread.values()].sort((a, b) => (new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime()) * sortOrder)
+    const total = new Set([
+      ...(directThreadIds as any[]).map(String),
+      ...(marketingContacts as any[]).map((contact) => getAdminEmailThreadId(mailbox?._id || "system-noreply", contact)),
+    ]).size
+    return res.json({ data: merged.slice(skip, skip + limit), total, skip, limit })
   } catch (e) {
     console.error("[adminEmail] list messages failed:", e)
     return res.status(500).json({ error: "failed_to_list_messages" })
+  }
+}
+
+export async function getAdminMailboxThread(req: Request, res: Response) {
+  try {
+    const domain = getMailDomain()
+    if (!domain) return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
+    const localPart = String(req.params.localPart || "").trim().toLowerCase()
+    const address = `${localPart}@${domain}`
+    const isNoReply = localPart === "noreply"
+    if (isNoReply && String(req.query.folder || "sent") !== "sent") return res.status(400).json({ error: "noreply_has_no_inbox" })
+    const mailbox: any = isNoReply ? null : await AdminEmailMailbox.findOne({ localPart }).lean()
+    if (!isNoReply && !mailbox) return res.status(404).json({ error: "mailbox_not_found" })
+    const threadId = String(req.params.threadId || "").toLowerCase()
+    const contactEmail = String(req.query.contactEmail || "").trim().toLowerCase()
+    if (!/^[a-f0-9]{32}$/.test(threadId) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
+      return res.status(400).json({ error: "invalid_thread" })
+    }
+    const expectedThreadId = getAdminEmailThreadId(mailbox?._id || "system-noreply", contactEmail)
+    if (threadId !== expectedThreadId) return res.status(404).json({ error: "thread_not_found" })
+
+    const [directRows, marketingRows] = await Promise.all([
+      mailbox ? AdminEmailMessage.find({ mailboxId: mailbox._id, threadId }).sort({ createdAt: 1 }).lean() : Promise.resolve([]),
+      MarketingSend.find({ email: contactEmail, $or: isNoReply ? [{ senderAddress: address }, { senderAddress: null }] : [{ senderAddress: address }] })
+        .populate({ path: "campaignId", select: "name subject html" })
+        .populate({ path: "triggerId", select: "name subject html" })
+        .lean(),
+    ])
+    const direct = (directRows as any[]).map(serializeMessage)
+    const marketing = (marketingRows as any[]).map((send: any) => {
+      const owner = send.campaignId || send.triggerId
+      return serializeMessage({
+        id: `marketing-${String(send._id)}`,
+        threadId,
+        contactEmail,
+        direction: "outbound",
+        fromAddress: send.senderAddress || getNoReplyAddress(),
+        toAddress: send.email,
+        subject: owner?.subject || (send.campaignId ? "Campaign email" : "Trigger email"),
+        html: owner?.html || "",
+        text: "",
+        sentAt: send.sentAt,
+        status: send.error ? "failed" : "sent",
+        source: owner?.name || "Marketing",
+        trackingId: send.trackingId || null,
+        firstOpenAt: send.firstOpenAt || null,
+        firstClickAt: send.firstClickAt || null,
+        clickCount: send.clickCount || 0,
+        clicks: Array.isArray(send.clicks) ? send.clicks.map((click: any) => ({ at: click.at, url: click.url })) : [],
+      })
+    })
+    const data = [...direct, ...marketing].sort((a, b) => new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime())
+    return res.json({ data, total: data.length })
+  } catch (error) {
+    console.error("[adminEmail] load thread failed:", error)
+    return res.status(500).json({ error: "failed_to_load_thread" })
   }
 }
 
@@ -325,10 +450,23 @@ export async function sendAdminMailboxMessage(req: Request, res: Response) {
       return res.status(400).json({ error: "invalid_email_fields" })
     }
     let parent: any = null
+    let contactEmail = to
     if (replyToId) {
-      parent = await AdminEmailMessage.findOne({ _id: replyToId, mailboxId: mailbox._id, direction: "inbound" }).lean()
+      if (replyToId.startsWith("marketing-")) {
+        const marketingId = replyToId.slice("marketing-".length)
+        parent = await MarketingSend.findById(marketingId)
+          .populate({ path: "campaignId", select: "name subject html" })
+          .populate({ path: "triggerId", select: "name subject html" }).lean() as any
+        const owner = parent?.campaignId || parent?.triggerId
+        if (parent) parent = { ...parent, subject: owner?.subject || "Marketing email", messageId: null }
+      } else {
+        parent = await AdminEmailMessage.findOne({ _id: replyToId, mailboxId: mailbox._id }).lean()
+      }
       if (!parent) return res.status(404).json({ error: "reply_message_not_found" })
+      contactEmail = String(parent.direction === "inbound" ? parent.fromAddress : parent.toAddress || parent.email || "").trim().toLowerCase()
+      if (!contactEmail || contactEmail !== to) return res.status(400).json({ error: "reply_recipient_mismatch" })
     }
+    const threadId = parent?.threadId || getAdminEmailThreadId(mailbox._id, contactEmail)
     const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments : []
     if (rawAttachments.length > MAX_ADMIN_ATTACHMENTS) return res.status(400).json({ error: "too_many_attachments", max: MAX_ADMIN_ATTACHMENTS })
     let attachments: Array<{ filename: string; content: string; buffer: Buffer; contentType: string }>
@@ -349,9 +487,11 @@ export async function sendAdminMailboxMessage(req: Request, res: Response) {
     const finalSubject = parent && !/^re:/i.test(subject) ? `Re: ${parent.subject || subject}` : subject
     const fromAddress = `${localPart}@${domain}`
     const sentAt = new Date()
-    const trackingId = newTrackingId()
+    const internal = isPlatformEmailAddress(to)
+    const trackingId = internal ? null : newTrackingId()
     const message = await AdminEmailMessage.create({
       mailboxId: mailbox._id,
+      threadId,
       direction: "outbound",
       fromAddress,
       fromName: mailbox.displayName || "WeCollably",
@@ -361,7 +501,7 @@ export async function sendAdminMailboxMessage(req: Request, res: Response) {
       text,
       trackingId,
       inReplyTo: parent?.messageId || null,
-      references: parent?.messageId || null,
+      references: [parent?.references, parent?.messageId].filter(Boolean).join(" ") || null,
       status: "failed",
       sentAt,
     })
@@ -380,16 +520,42 @@ export async function sendAdminMailboxMessage(req: Request, res: Response) {
       message.set("attachments", storedAttachments)
       await message.save()
     }
+    if (internal) {
+      const delivered = await deliverInternalEmail({
+        deliveryId: `admin:${String(message._id)}`,
+        fromAddress,
+        fromName: mailbox.displayName || "WeCollably",
+        toAddress: to,
+        subject: finalSubject,
+        html,
+        text,
+        inReplyTo: parent?.messageId || null,
+        references: [parent?.references, parent?.messageId].filter(Boolean).join(" ") || null,
+        attachments: storedAttachments,
+      })
+      if (!delivered.handled || !delivered.delivered) {
+        message.status = "failed"
+        message.error = delivered.error || "internal_delivery_failed"
+        message.provider = "internal"
+        await message.save()
+        return res.status(delivered.error === "internal_recipient_not_found" ? 404 : 400).json({ error: message.error })
+      }
+      message.status = "sent"
+      message.provider = "internal"
+      message.providerMsgId = null
+      await message.save()
+      return res.status(201).json({ data: serializeMessage(message.toObject()) })
+    }
     try {
       const sent = await getMailer().send({
         from: { address: fromAddress, name: mailbox.displayName || "WeCollably" },
         to,
-        replyTo: fromAddress,
+        replyTo: getAdminEmailThreadReplyAddress(threadId),
         subject: finalSubject,
-        html: injectOpenPixel(trackAdminEmailLinks(html || textToHtml(text, trackingId), trackingId), apiBase(), trackingId),
-        text: text ? trackAdminEmailText(text, trackingId) : undefined,
+        html: injectOpenPixel(trackAdminEmailLinks(html || textToHtml(text, trackingId!), trackingId!), apiBase(), trackingId!),
+        text: text ? trackAdminEmailText(text, trackingId!) : undefined,
         inReplyTo: parent?.messageId || undefined,
-        references: parent?.messageId || undefined,
+        references: [parent?.references, parent?.messageId].filter(Boolean).join(" ") || undefined,
         attachments: attachments.map((a: any) => ({ filename: a.filename, content: a.content, contentType: a.contentType })),
       })
       message.status = "sent"

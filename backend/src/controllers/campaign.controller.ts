@@ -400,7 +400,7 @@ async function attachLiveState(campaign: any) {
   const COOLDOWN_MS = cooldownDays * 86_400_000
   const REPLY_COOLDOWN_MS = 90 * 86_400_000  // 3 meses
 
-  const convs = await Conversation.find({ campaignId: campaign._id })
+  const convs = await Conversation.find({ $or: [{ campaignId: campaign._id }, { campaignIds: campaign._id }] })
     .select({
       brandId: 1, brandEmail: 1, status: 1, createdAt: 1, repliedAt: 1,
       lastMessageAt: 1, unreadCount: 1,
