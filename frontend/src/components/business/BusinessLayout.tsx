@@ -31,8 +31,9 @@ function BusinessNav({ role, name }: { role: string; name: string }) {
   const navItem = (item: typeof NAV_ITEMS[number], mobile = false) => {
     const Icon = item.icon
     const active = location.pathname === item.path
-    if (mobile) return <Link key={item.path} to={item.path} aria-label={item.label} title={item.label} className={`flex h-10 w-10 items-center justify-center text-white ${active ? "rounded-full bg-white/15" : ""}`}>
-      <div className="[&_svg]:h-6 [&_svg]:w-6"><Icon {...NAV_ICON_PROPS} /></div>
+    if (mobile) return <Link key={item.path} to={item.path} aria-label={item.label} title={item.label} className={`flex h-10 min-w-0 flex-1 flex-col items-center justify-center gap-px text-white ${active ? "rounded-[12px] bg-white/15" : ""}`}>
+      <div className="[&_svg]:h-5 [&_svg]:w-5"><Icon {...NAV_ICON_PROPS} /></div>
+      <span className="max-w-full truncate text-center text-[8px] font-semibold leading-[9px] tracking-[-.01em] text-white/90">{item.label}</span>
     </Link>
     return <Link key={item.path} to={item.path} aria-label={item.label} title={item.label} className="relative flex h-[54px] w-full flex-col items-center justify-center gap-[3px] px-[5px] text-white">
       <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5"><Icon {...NAV_ICON_PROPS} /></span>
@@ -64,7 +65,7 @@ function BusinessNav({ role, name }: { role: string; name: string }) {
       <div className="mx-auto max-w-[420px] px-3 pb-2 pt-2">
         <div className="flex items-center justify-around rounded-[18px] gradient-brand px-3 py-1.5 text-white shadow-xl">
           {NAV_ITEMS.map((item) => navItem(item, true))}
-          <Link to="/business/profile" aria-label="Business profile and settings" className="flex h-10 w-10 items-center justify-center text-white"><div className="[&_svg]:h-6 [&_svg]:w-6"><Building2 {...NAV_ICON_PROPS} /></div></Link>
+          <Link to="/business/profile" aria-label="Business profile and settings" title="Profile" className="flex h-10 min-w-0 flex-1 flex-col items-center justify-center gap-px text-white"><div className="[&_svg]:h-5 [&_svg]:w-5"><Building2 {...NAV_ICON_PROPS} /></div><span className="max-w-full truncate text-center text-[8px] font-semibold leading-[9px] tracking-[-.01em] text-white/90">Profile</span></Link>
         </div>
       </div>
     </nav>
