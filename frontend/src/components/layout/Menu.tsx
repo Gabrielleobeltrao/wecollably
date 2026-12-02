@@ -130,7 +130,7 @@ export default function Menu() {
             <Link to={pageHome.path} aria-label="Back to creator home" className="flex items-center justify-center">
               <img src="/wecollably-white.svg" className="h-[40px] w-auto" />
             </Link>
-            <div className="flex flex-col w-full mt-[28px] gap-[4px]">
+            <div className="flex flex-col w-full mt-[24px] gap-[2px]">
               {(role === "Creator" || role === "Adm") && (
                 pages.map(page => (
                   <Link
@@ -139,10 +139,10 @@ export default function Menu() {
                     data-tour-desktop={!isAdminRoute ? `nav-${page.key}` : undefined}
                     aria-label={page.label}
                     title={page.label}
-                    className="relative flex w-full h-[54px] flex-col items-center justify-center gap-[3px] px-[5px] text-white"
+                    className="relative flex w-full h-[48px] flex-col items-center justify-center gap-[2px] px-[5px] text-white"
                   >
                     <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{page.icon}</span>
-                    <span className="max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{page.label}</span>
+                    <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{page.label}</span>
                     <span
                       className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
                         location.pathname === page.path ? "bg-white" : "bg-opacity-0"
@@ -156,9 +156,9 @@ export default function Menu() {
 
           {(role === "Creator" || role === "Adm") && (
             <div className="flex flex-col w-full">
-              <Link to={pageProfile.path} aria-label={pageProfile.label} title={pageProfile.label} className="relative flex w-full h-[54px] flex-col items-center justify-center gap-[3px] px-[5px] text-white">
+              <Link to={pageProfile.path} aria-label={pageProfile.label} title={pageProfile.label} className="relative flex w-full h-[48px] flex-col items-center justify-center gap-[2px] px-[5px] text-white">
                 <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{pageProfile.icon}</span>
-                <span className="max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{pageProfile.label}</span>
+                <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{pageProfile.label}</span>
                 <span
                   className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
                     location.pathname === pageProfile.path ? "bg-white" : "bg-opacity-0"
@@ -188,9 +188,8 @@ export default function Menu() {
       {
         key: "logo",
         render: (
-          <Link to={pageHome.path} aria-label="Back to creator home" title={pageHome.label} className="flex h-[40px] w-full min-w-0 flex-col items-center justify-center gap-px text-white">
-            <img src="/wecollably-white.svg" className="h-[20px] w-auto" />
-            <span className="max-w-full truncate text-center text-[8px] font-semibold leading-[9px] tracking-[-.01em] text-white/90">{pageHome.label}</span>
+          <Link to={pageHome.path} aria-label="Back to creator home" title={pageHome.label} className="flex h-[40px] w-[40px] items-center justify-center text-white">
+            <img src="/wecollably-white.svg" alt="WeCollably" className="h-[28px] w-auto" />
           </Link>
         ),
       },
@@ -203,10 +202,9 @@ export default function Menu() {
           data-tour-mobile={!adminMode && page.key !== "home" ? `nav-${page.key}` : undefined}
           aria-label={page.label}
           title={page.label}
-          className={`flex h-[40px] w-full min-w-0 flex-col items-center justify-center gap-px text-white ${location.pathname === page.path ? "rounded-[12px] bg-white/15" : ""}`}
+          className={`flex h-[40px] w-[40px] items-center justify-center text-white ${location.pathname === page.path ? "rounded-full bg-white/15" : ""}`}
         >
-          <div className="[&_svg]:h-5 [&_svg]:w-5">{page.icon}</div>
-          <span className="max-w-full truncate text-center text-[8px] font-semibold leading-[9px] tracking-[-.01em] text-white/90">{"mobileLabel" in page ? String(page.mobileLabel || page.label) : page.label}</span>
+          <div className="[&_svg]:h-6 [&_svg]:w-6">{page.icon}</div>
         </Link>
       ),
     }))
@@ -216,9 +214,8 @@ export default function Menu() {
       {
         key: pageProfile.key,
         render: (
-          <Link to={pageProfile.path} aria-label={pageProfile.label} title={pageProfile.label} className="flex h-[40px] w-full min-w-0 flex-col items-center justify-center gap-px text-white">
-            <div className="[&_svg]:h-5 [&_svg]:w-5">{pageProfile.icon}</div>
-            <span className="max-w-full truncate text-center text-[8px] font-semibold leading-[9px] tracking-[-.01em] text-white/90">{pageProfile.label}</span>
+          <Link to={pageProfile.path} aria-label={pageProfile.label} title={pageProfile.label} className="flex h-[40px] w-[40px] items-center justify-center text-white">
+            <div className="[&_svg]:h-6 [&_svg]:w-6">{pageProfile.icon}</div>
           </Link>
         ),
       },
@@ -228,15 +225,15 @@ export default function Menu() {
       <>
         <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-[200]">
           <div className="mx-auto max-w-[420px] px-3 pt-[8px] pb-[8px]">
-            <div className="rounded-[18px] gradient-brand text-white shadow-xl flex items-center justify-between px-1.5 py-1.5">
-              <div className="flex min-w-0 flex-1 items-center">
+            <div className="rounded-[18px] gradient-brand text-white shadow-xl flex items-center justify-between px-3 py-1.5">
+              <div className="flex items-center gap-2">
                 {leftGroup.map(col => (
-                  <div key={col.key} className="flex min-w-0 flex-1 items-center justify-center">{col.render}</div>
+                  <div key={col.key} className="flex items-center justify-center">{col.render}</div>
                 ))}
               </div>
-              <div className="ml-1 flex w-10 shrink-0 items-center justify-center">
+              <div className="flex items-center gap-2">
                 {rightGroup.map(col => (
-                  <div key={col.key} className="flex w-full items-center justify-center">{col.render}</div>
+                  <div key={col.key} className="flex items-center justify-center">{col.render}</div>
                 ))}
               </div>
             </div>
