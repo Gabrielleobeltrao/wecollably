@@ -1,10 +1,8 @@
 import cron from "node-cron"
 import { ScheduledPushAlert } from "../models/scheduledPushAlert.js"
-import { WebPushSubscription } from "../models/webPush.js"
-import { getWebPushConfig, sendWebPush } from "../services/webPush.js"
+import { deliverPushToSubscriptions, getWebPushConfig } from "../services/webPush.js"
 import { parseScheduledPushAudience, resolveScheduledPushAudience } from "../services/scheduledPushAudience.js"
 
-const BATCH_SIZE = 25
 const MAX_ALERTS_PER_TICK = 20
 const STALE_SEND_MS = 15 * 60 * 1000
 
@@ -18,39 +16,21 @@ async function sendScheduledAlert(alert: any) {
   const { subscriptions } = await resolveScheduledPushAudience(audience)
   if (!subscriptions.length) throw new Error("No active devices opted into WeCollably updates at send time")
 
-  const payload = JSON.stringify({ title: alert.title, body: alert.body, url: "/" })
-  let accepted = 0
-  let failed = 0
-
-  for (let start = 0; start < subscriptions.length; start += BATCH_SIZE) {
-    const batch = subscriptions.slice(start, start + BATCH_SIZE)
-    const results = await Promise.all(batch.map(async subscription => {
-      try {
-        await sendWebPush(subscription, payload)
-        await WebPushSubscription.updateOne({ _id: subscription._id }, { $set: { lastUsedAt: new Date() } })
-        return "accepted" as const
-      } catch (error: any) {
-        const statusCode = Number(error?.statusCode || 0)
-        if (statusCode === 404 || statusCode === 410) {
-          await WebPushSubscription.updateOne({ _id: subscription._id }, { $set: { active: false } }).catch(() => undefined)
-        }
-        return "failed" as const
-      }
-    }))
-    accepted += results.filter(result => result === "accepted").length
-    failed += results.filter(result => result === "failed").length
-  }
-
-  const status = accepted === 0 ? "failed" : failed === 0 ? "sent" : "partial"
+  const delivery = await deliverPushToSubscriptions(
+    subscriptions,
+    { title: alert.title, body: alert.body, url: "/" },
+    { eventKey: `scheduled:${String(alert._id)}`, source: "scheduled", category: "productUpdates" },
+  )
+  const status = delivery.accepted === 0 ? "failed" : delivery.failed === 0 ? "sent" : "partial"
   await ScheduledPushAlert.updateOne(
     { _id: alert._id, status: "sending" },
     { $set: {
         status,
-        subscriptions: subscriptions.length,
-        accepted,
-        failed,
+        subscriptions: delivery.subscriptions,
+        accepted: delivery.accepted,
+        failed: delivery.failed,
         sentAt: new Date(),
-        error: accepted === 0 ? "The push provider did not accept delivery to any subscribed device." : "",
+        error: delivery.accepted === 0 ? "The push provider did not accept delivery to any subscribed device." : "",
       },
     },
   )

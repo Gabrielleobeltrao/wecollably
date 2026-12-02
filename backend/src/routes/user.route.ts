@@ -2,7 +2,7 @@ import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAdm, requireAuth } from "../middleware/requireAuth.js"
 import { getMe, listUsers, updateMe, checkUsernameAvailability, markTourComplete, resetTour, updateTimezone, dismissPlanWelcome, updateFirstPitchTutorial } from "../controllers/user.controller.js"
-import { getUserPushSettings, removeUserPushSubscription, saveUserPushSubscription, trackPwaInstallation, updateUserPushPreferences } from "../controllers/webPush.controller.js"
+import { acknowledgeUserPush, getUserPushSettings, removeUserPushSubscription, saveUserPushSubscription, trackPwaInstallation, updateUserPushPreferences } from "../controllers/webPush.controller.js"
 import { getUserPopupStatus, recordUserPopupEvent } from "../controllers/systemPopup.controller.js"
 import {
   deleteOwnCreatorProfilePhoto,
@@ -25,6 +25,7 @@ router.delete("/me/profile-photo", requireAuth, deleteOwnCreatorProfilePhoto)
 router.get("/me", requireAuth, getMe)
 router.get("/push/settings", requireAuth, getUserPushSettings)
 router.patch("/push/preferences", requireAuth, updateUserPushPreferences)
+router.post("/push/receipt", requireAuth, acknowledgeUserPush)
 router.post("/pwa/installations", requireAuth, trackPwaInstallation)
 router.get("/notification-popups/status", requireAuth, getUserPopupStatus)
 router.post("/notification-popups/events", requireAuth, popupEventLimiter, recordUserPopupEvent)

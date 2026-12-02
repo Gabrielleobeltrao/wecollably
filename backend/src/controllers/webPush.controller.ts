@@ -1,8 +1,8 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
 import { User } from "../models/user.js"
-import { PwaInstallation, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushNotification, WebPushPreference, WebPushSubscription } from "../models/webPush.js"
-import { getWebPushConfig, sendWebPush } from "../services/webPush.js"
+import { AppNotificationAudit, PwaInstallation, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushNotification, WebPushPreference, WebPushSubscription } from "../models/webPush.js"
+import { deliverPushToSubscriptions, getWebPushConfig } from "../services/webPush.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import type { WebPushPreferences } from "../services/webPush.js"
 
@@ -22,6 +22,121 @@ function endpointAllowed(value: unknown): value is string {
   } catch { return false }
 }
 
+const NOTIFICATION_AUDIT_EVENT_TYPES = [
+  "push_delivery", "pwa_install", "push_enabled", "push_disabled", "push_preferences_changed",
+  "push_endpoint_expired", "in_app_popup",
+] as const
+
+async function writeNotificationAudit(event: Record<string, unknown>) {
+  try {
+    await AppNotificationAudit.create(event)
+  } catch (error: any) {
+    console.warn("[webPush] notification audit write failed:", error?.message || error)
+  }
+}
+
+function notificationAuditRange(window: unknown) {
+  const windowKey = String(window || "all")
+  const days = windowKey === "24h" ? 1 : windowKey === "7d" ? 7 : windowKey === "30d" ? 30 : 0
+  const from = days === 1 ? new Date(Date.now() - 24 * 60 * 60 * 1000) : days ? new Date(Date.now() - days * 24 * 60 * 60 * 1000) : null
+  return { window: days ? windowKey : "all", filter: from ? { createdAt: { $gte: from } } : {} }
+}
+
+function notificationAuditTypeFilter(type: unknown) {
+  const key = String(type || "all")
+  if (key === "push") return { eventType: "push_delivery" }
+  if (key === "account") return { eventType: { $in: ["pwa_install", "push_enabled", "push_disabled", "push_preferences_changed", "push_endpoint_expired"] } }
+  if (key === "popup") return { eventType: "in_app_popup" }
+  return { eventType: { $in: NOTIFICATION_AUDIT_EVENT_TYPES } }
+}
+
+async function notificationAuditMetrics(filter: Record<string, unknown>) {
+  const [row] = await AppNotificationAudit.aggregate([
+    { $match: filter },
+    { $group: {
+      _id: null,
+      events: { $sum: 1 },
+      pushNotifications: { $sum: { $cond: [{ $eq: ["$eventType", "push_delivery"] }, 1, 0] } },
+      providerAccepted: { $sum: { $cond: [{ $gt: [{ $ifNull: ["$acceptedDevices", 0] }, 0] }, 1, 0] } },
+      deviceReceipts: { $sum: { $cond: [{ $ne: [{ $ifNull: ["$receivedAt", null] }, null] }, 1, 0] } },
+      clicks: { $sum: { $cond: [{ $ne: [{ $ifNull: ["$clickedAt", null] }, null] }, 1, 0] } },
+      failedNotifications: { $sum: { $cond: [{ $eq: ["$deliveryStatus", "failed"] }, 1, 0] } },
+      installs: { $sum: { $cond: [{ $eq: ["$eventType", "pwa_install"] }, 1, 0] } },
+      pushEnabled: { $sum: { $cond: [{ $eq: ["$eventType", "push_enabled"] }, 1, 0] } },
+      pushDisabled: { $sum: { $cond: [{ $eq: ["$eventType", "push_disabled"] }, 1, 0] } },
+      popupShown: { $sum: { $cond: [{ $and: [{ $eq: ["$eventType", "in_app_popup"] }, { $eq: ["$popupAction", "shown"] }] }, 1, 0] } },
+      popupActions: { $sum: { $cond: [{ $and: [{ $eq: ["$eventType", "in_app_popup"] }, { $ne: ["$popupAction", "shown"] }] }, 1, 0] } },
+    } },
+  ])
+  const fields = ["events", "pushNotifications", "providerAccepted", "deviceReceipts", "clicks", "failedNotifications", "installs", "pushEnabled", "pushDisabled", "popupShown", "popupActions"] as const
+  return Object.fromEntries(fields.map(key => [key, Number(row?.[key] || 0)]))
+}
+
+function serializeNotificationAudit(event: any, user?: any) {
+  return {
+    id: String(event._id),
+    userId: String(event.userId),
+    userName: user?.name || [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim() || user?.email || "Deleted account",
+    userEmail: user?.email || "",
+    eventType: event.eventType,
+    actor: event.actor || "system",
+    actorUserId: event.actorUserId || "",
+    source: event.source || "",
+    category: event.category || "",
+    title: event.title || "",
+    body: event.body || "",
+    url: event.url || "",
+    deliveryStatus: event.deliveryStatus || "",
+    targetedDevices: Number(event.targetedDevices || 0),
+    acceptedDevices: Number(event.acceptedDevices || 0),
+    failedDevices: Number(event.failedDevices || 0),
+    sentAt: event.sentAt || null,
+    receivedAt: event.receivedAt || null,
+    clickedAt: event.clickedAt || null,
+    platform: event.platform || "",
+    popupKey: event.popupKey || "",
+    popupAction: event.popupAction || "",
+    details: event.details || null,
+    createdAt: event.createdAt,
+  }
+}
+
+/** GET /admin/notifications/activity — paginated recipient-level app notification and device audit. */
+export async function getAdminNotificationAudit(req: Request, res: Response) {
+  const { window, filter: rangeFilter } = notificationAuditRange(req.query.window)
+  const typeFilter = notificationAuditTypeFilter(req.query.type)
+  const page = Math.max(1, Math.min(100_000, Number.parseInt(String(req.query.page || "1"), 10) || 1))
+  const limit = Math.max(10, Math.min(100, Number.parseInt(String(req.query.limit || "30"), 10) || 30))
+  const filter = { ...rangeFilter, ...typeFilter }
+  const [total, events, metrics] = await Promise.all([
+    AppNotificationAudit.countDocuments(filter),
+    AppNotificationAudit.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    notificationAuditMetrics(filter),
+  ])
+  const userIds = [...new Set(events.map(event => String(event.userId)))].filter(mongoose.Types.ObjectId.isValid)
+  const users = userIds.length
+    ? await User.find({ _id: { $in: userIds.map(id => new mongoose.Types.ObjectId(id)) } }).select({ name: 1, firstName: 1, lastName: 1, email: 1 }).lean() as any[]
+    : []
+  const userById = new Map(users.map(user => [String(user._id), user] as const))
+  return res.json({ window, type: String(req.query.type || "all"), page, limit, total, metrics, events: events.map(event => serializeNotificationAudit(event, userById.get(String(event.userId)))) })
+}
+
+/** GET /admin/users/:id/notification-history — one account's paginated notification audit. */
+export async function getAdminUserNotificationAudit(req: Request, res: Response) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: "invalid_user_id" })
+  const userId = String(new mongoose.Types.ObjectId(req.params.id))
+  const page = Math.max(1, Math.min(100_000, Number.parseInt(String(req.query.page || "1"), 10) || 1))
+  const limit = Math.max(10, Math.min(50, Number.parseInt(String(req.query.limit || "20"), 10) || 20))
+  const filter = { userId }
+  const [total, events, metrics] = await Promise.all([
+    AppNotificationAudit.countDocuments(filter),
+    AppNotificationAudit.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    notificationAuditMetrics(filter),
+  ])
+  const user = await User.findById(userId).select({ name: 1, firstName: 1, lastName: 1, email: 1 }).lean()
+  return res.json({ page, limit, total, metrics, events: events.map(event => serializeNotificationAudit(event, user)) })
+}
+
 export async function trackPwaInstallation(req: Request, res: Response) {
   const userId = String((req as any).user?._id || "")
   if (!userId) return res.status(401).json({ error: "unauthorized" })
@@ -32,7 +147,7 @@ export async function trackPwaInstallation(req: Request, res: Response) {
   if (source !== "appinstalled" && source !== "standalone_launch") return res.status(400).json({ error: "invalid_install_source" })
   if (!["ios", "android", "desktop", "other"].includes(platform)) return res.status(400).json({ error: "invalid_platform" })
   const now = new Date()
-  await PwaInstallation.updateOne(
+  const installation = await PwaInstallation.updateOne(
     { userId, installationId },
     {
       $set: {
@@ -44,6 +159,16 @@ export async function trackPwaInstallation(req: Request, res: Response) {
     },
     { upsert: true },
   )
+  if (installation.upsertedCount) {
+    await writeNotificationAudit({
+      userId,
+      eventType: "pwa_install",
+      actor: "user",
+      source: "account",
+      platform,
+      details: { source },
+    })
+  }
   return res.json({ ok: true })
 }
 
@@ -86,11 +211,26 @@ export async function updateUserPushPreferences(req: Request, res: Response) {
     if (typeof req.body?.[key] !== "boolean") return res.status(400).json({ error: `invalid_preference_${key}` })
     updates[key] = req.body[key]
   }
+  const previous = await WebPushPreference.findOne({ userId }).lean()
+  const changed = allowedKeys.flatMap(key => {
+    const before = typeof previous?.[key] === "boolean" ? Boolean(previous[key]) : WEB_PUSH_PREFERENCE_DEFAULTS[key]
+    const after = updates[key] ?? before
+    return before !== after ? [{ category: key, from: before, to: after }] : []
+  })
   const preferences = await WebPushPreference.findOneAndUpdate(
     { userId },
     { $set: updates, $setOnInsert: { userId } },
     { upsert: true, new: true, setDefaultsOnInsert: true },
   ).lean()
+  if (changed.length) {
+    await writeNotificationAudit({
+      userId,
+      eventType: "push_preferences_changed",
+      actor: "user",
+      source: "account",
+      details: { changes: changed },
+    })
+  }
   return res.json({
     preferences: {
       inbox: Boolean(preferences?.inbox),
@@ -117,11 +257,27 @@ export async function adminUpdateUserPushPreferences(req: Request, res: Response
     updates[key] = req.body[key]
   }
 
+  const previous = await WebPushPreference.findOne({ userId }).lean()
+  const changed = allowedKeys.flatMap(key => {
+    const before = typeof previous?.[key] === "boolean" ? Boolean(previous[key]) : WEB_PUSH_PREFERENCE_DEFAULTS[key]
+    const after = updates[key] ?? before
+    return before !== after ? [{ category: key, from: before, to: after }] : []
+  })
   const preferences = await WebPushPreference.findOneAndUpdate(
     { userId },
     { $set: updates, $setOnInsert: { userId } },
     { upsert: true, new: true, setDefaultsOnInsert: true },
   ).lean()
+  if (changed.length) {
+    await writeNotificationAudit({
+      userId,
+      eventType: "push_preferences_changed",
+      actor: "admin",
+      actorUserId: String((req as any).user?._id || ""),
+      source: "account",
+      details: { changes: changed },
+    })
+  }
   return res.json({
     preferences: {
       inbox: Boolean(preferences?.inbox),
@@ -156,11 +312,19 @@ export async function saveUserPushSubscription(req: Request, res: Response) {
     )
   }
 
+  const previousSubscription = await WebPushSubscription.findOne({ endpoint }).lean()
   await WebPushSubscription.updateOne(
     { endpoint },
     { $set: { userId, endpoint, p256dh, auth, active: true, userAgent: String(req.headers["user-agent"] || "").slice(0, 500) } },
     { upsert: true },
   )
+  if (!previousSubscription?.active || previousSubscription.userId !== userId) {
+    const userAgent = String(req.headers["user-agent"] || "")
+    const platform = /iphone|ipad|ipod/i.test(userAgent) ? "iOS"
+      : /android/i.test(userAgent) ? "Android"
+        : /mac|windows|linux/i.test(userAgent) ? "Desktop" : "Other"
+    await writeNotificationAudit({ userId, eventType: "push_enabled", actor: "user", source: "account", platform })
+  }
   return res.json({ ok: true })
 }
 
@@ -169,8 +333,35 @@ export async function removeUserPushSubscription(req: Request, res: Response) {
   if (!userId) return res.status(401).json({ error: "unauthorized" })
   const endpoint = req.body?.endpoint
   if (!endpointAllowed(endpoint)) return res.status(400).json({ error: "invalid_push_subscription" })
-  await WebPushSubscription.updateOne({ userId, endpoint }, { $set: { active: false } })
+  const disabled = await WebPushSubscription.findOneAndUpdate(
+    { userId, endpoint, active: true },
+    { $set: { active: false } },
+    { new: true },
+  ).lean()
+  if (disabled) {
+    const userAgent = String(disabled.userAgent || req.headers["user-agent"] || "")
+    const platform = /iphone|ipad|ipod/i.test(userAgent) ? "iOS"
+      : /android/i.test(userAgent) ? "Android"
+        : /mac|windows|linux/i.test(userAgent) ? "Desktop" : "Other"
+    await writeNotificationAudit({ userId, eventType: "push_disabled", actor: "user", source: "account", platform })
+  }
   return res.json({ ok: true })
+}
+
+/** POST /user/push/receipt — service-worker acknowledgement after processing a push. */
+export async function acknowledgeUserPush(req: Request, res: Response) {
+  const userId = String((req as any).user?._id || "")
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+  const notificationId = String(req.body?.notificationId || "")
+  const action = String(req.body?.action || "received")
+  if (!mongoose.Types.ObjectId.isValid(notificationId)) return res.status(400).json({ error: "invalid_notification_id" })
+  if (action !== "received" && action !== "clicked") return res.status(400).json({ error: "invalid_receipt_action" })
+  const field = action === "clicked" ? "clickedAt" : "receivedAt"
+  const result = await AppNotificationAudit.updateOne(
+    { _id: new mongoose.Types.ObjectId(notificationId), userId, eventType: "push_delivery" },
+    { $set: { [field]: new Date() } },
+  )
+  return res.json({ ok: true, recorded: result.matchedCount > 0 })
 }
 
 export async function getAdminPushOverview(req: Request, res: Response) {
@@ -255,39 +446,17 @@ export async function sendAdminPush(req: Request, res: Response) {
     title, body, url: internalUrl, status: "sending", target: "all_subscribed",
     subscriptions: subscriptions.length, createdBy: String((req as any).user?._id || ""),
   })
-  const payload = JSON.stringify({ title, body, url: internalUrl, notificationId: String(notification._id) })
-  let accepted = 0
-  let failed = 0
-  let expired = 0
-
   try {
-    // Limit concurrency so a large subscriber list does not overwhelm the push providers.
-    const batchSize = 25
-    for (let start = 0; start < subscriptions.length; start += batchSize) {
-      const batch = subscriptions.slice(start, start + batchSize)
-      const results = await Promise.all(batch.map(async subscription => {
-        try {
-          await sendWebPush(subscription, payload)
-          await WebPushSubscription.updateOne({ _id: subscription._id }, { $set: { lastUsedAt: new Date() } })
-          return "accepted" as const
-        } catch (error: any) {
-          const statusCode = Number(error?.statusCode || 0)
-          if (statusCode === 404 || statusCode === 410) {
-            expired += 1
-            await WebPushSubscription.updateOne({ _id: subscription._id }, { $set: { active: false } })
-          }
-          return "failed" as const
-        }
-      }))
-      accepted += results.filter(result => result === "accepted").length
-      failed += results.filter(result => result === "failed").length
-    }
-
-    const status = accepted === 0 ? "failed" : failed === 0 ? "sent" : "partial"
-    await WebPushNotification.updateOne({ _id: notification._id }, { $set: { status, accepted, failed, sentAt: new Date() } })
-    return res.json({ id: String(notification._id), status, subscriptions: subscriptions.length, accepted, failed, expired })
+    const delivery = await deliverPushToSubscriptions(
+      subscriptions,
+      { title, body, url: internalUrl },
+      { eventKey: `admin-broadcast:${String(notification._id)}`, source: "admin_broadcast", category: "productUpdates" },
+    )
+    const status = delivery.accepted === 0 ? "failed" : delivery.failed === 0 ? "sent" : "partial"
+    await WebPushNotification.updateOne({ _id: notification._id }, { $set: { status, accepted: delivery.accepted, failed: delivery.failed, sentAt: new Date() } })
+    return res.json({ id: String(notification._id), status, subscriptions: delivery.subscriptions, accepted: delivery.accepted, failed: delivery.failed, expired: Math.max(0, subscriptions.length - delivery.subscriptions) })
   } catch (error) {
-    await WebPushNotification.updateOne({ _id: notification._id }, { $set: { status: "failed", accepted, failed: subscriptions.length - accepted, sentAt: new Date() } })
+    await WebPushNotification.updateOne({ _id: notification._id }, { $set: { status: "failed", accepted: 0, failed: subscriptions.length, sentAt: new Date() } })
     console.error("[admin/push] dispatch failed:", error)
     return res.status(500).json({ error: "push_dispatch_failed" })
   }

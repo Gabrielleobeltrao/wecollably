@@ -19,11 +19,13 @@ import {
 import {
   isAdmin,
   listAdminUsers, getAdminUser, updateAdminUser, adminUpdateUserPushPreferences, getAdminConversation, adminUpdateAffiliateReferral,
+  getAdminUserNotificationHistory,
   adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminSetAffiliateWithdrawalAccess, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode,
   toPublicUrl, planLabel, aiGenerateTemplate,
   checkUsernameAvailable, getAdminCampaignSchedule, adminCampaignAction, adminUpdateCampaign,
   listBrands, getBrand, getAdminUserActivity,
   type AdminUserRow, type AdminUserDetail, type AdminTemplate, type AdminConversationView,
+  type AdminNotificationAuditEvent, type AdminNotificationAuditResponse,
   type AdminUserActivity, type AdminUserActivityWindow,
   type AdminCampaignSchedule, type AdminAddressEntry, type AdminCampaignActionKind,
   type AdminCampaignSettingsPatch, type Brand,
@@ -492,7 +494,7 @@ export default function AdmUsers() {
           >
             <div
               onClick={e => e.stopPropagation()}
-              className="relative flex flex-col w-full h-full sm:h-auto max-w-3xl lg:max-w-6xl xl:max-w-7xl sm:max-h-[92vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
+              className="relative flex flex-col w-full h-full sm:w-[calc(100vw-2rem)] sm:h-[92vh] sm:max-w-[1600px] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
@@ -561,7 +563,7 @@ export default function AdmUsers() {
                 <TabButton active={tab === "campaigns"} onClick={() => setTab("campaigns")} icon={<Megaphone size={14} />}>
                   Campaigns{detail?.campaigns ? ` (${detail.campaigns.length})` : ""}
                 </TabButton>
-                <TabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Settings size={14} />}>Settings</TabButton>
+                <TabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Smartphone size={14} />}>App & Notifications</TabButton>
               </div>
 
               {/* Body */}
@@ -1008,7 +1010,7 @@ export default function AdmUsers() {
                         ["productUpdates", "WeCollably updates"],
                       ]
                       const visiblePreferenceLabels = preferenceLabels.filter(([key]) => key !== "affiliate" || detail.affiliate.enabled)
-                      return <section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
+                      return <><section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
                         <div className="flex items-center justify-between gap-3 border-b border-[#f0f2f6] pb-3">
                           <div className="flex items-center gap-2 text-xs font-bold text-[#2f2b54]"><Smartphone size={14} className="text-[#6f6aa1]" /> App & notifications</div>
                           <span className="text-[10px] text-[#98a2b3]">Install and push status</span>
@@ -1060,6 +1062,8 @@ export default function AdmUsers() {
                         </div>
                         <p className="mt-1 text-[9px] leading-relaxed text-[#98a2b3]">You can change account-wide notification categories here. Browser permission and app installation still require action on the user’s device. Install status is best-effort; push subscriptions can become stale if browser permission changes.</p>
                       </section>
+                      <NotificationAuditHistory userId={String(detail.user.id)} />
+                      </>
                     })()}
 
                     {tab === "inbox" && (
@@ -2444,35 +2448,134 @@ function ActivitySummary({
   templates: number
   compact?: boolean
 }) {
+  const [expanded, setExpanded] = useState(true)
   const value = (key: keyof Pick<AdminUserActivity, "conversations" | "outbound" | "replies" | "followups" | "inbound">) =>
     loading && !activity ? "…" : activity?.[key] ?? 0
   return (
     <div>
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="text-[10px] uppercase tracking-wider font-bold text-[#64748b]">Inbox activity</div>
-        <select
-          value={window}
-          onChange={event => onWindowChange(event.target.value as AdminUserActivityWindow)}
-          aria-label="Activity date range"
-          className="h-8 rounded-lg border border-[#e6e8ec] bg-white px-2 text-[11px] font-semibold text-[#475569] outline-none focus:border-[#8b5cf6]"
-        >
-          <option value="7d">Last 7 days</option>
-          <option value="30d">Last 30 days</option>
-          <option value="60d">Last 60 days</option>
-          <option value="90d">Last 90 days</option>
-          <option value="all">All time</option>
-        </select>
+        <div className="flex items-center gap-1.5">
+          <select
+            value={window}
+            onChange={event => onWindowChange(event.target.value as AdminUserActivityWindow)}
+            aria-label="Activity date range"
+            className="h-8 rounded-lg border border-[#e6e8ec] bg-white px-2 text-[11px] font-semibold text-[#475569] outline-none focus:border-[#8b5cf6]"
+          >
+            <option value="7d">Last 7 days</option>
+            <option value="30d">Last 30 days</option>
+            <option value="60d">Last 60 days</option>
+            <option value="90d">Last 90 days</option>
+            <option value="all">All time</option>
+          </select>
+          <button type="button" onClick={() => setExpanded(value => !value)} aria-expanded={expanded} aria-label={`${expanded ? "Collapse" : "Expand"} inbox activity`} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#f8f9fb]">
+            <ChevronDown size={14} className={`transition-transform ${expanded ? "rotate-180" : ""}`} />
+          </button>
+        </div>
       </div>
-      <div className={`grid ${compact ? "grid-cols-3 xl:grid-cols-6" : "grid-cols-2"} gap-2`}>
-        <StatPill icon={<MessageCircle size={12} />} label="Conversations" value={value("conversations")} />
-        <StatPill icon={<Send size={12} />} label="Sent" value={value("outbound")} />
-        <StatPill icon={<ReplyIcon />} label="Replies" value={value("replies")} />
-        <StatPill icon={<Repeat size={12} />} label="Follow-ups" value={value("followups")} />
-        <StatPill icon={<InboxIcon size={12} />} label="Received" value={value("inbound")} />
-        <StatPill icon={<FileText size={12} />} label="Templates · all time" value={templates} />
-      </div>
+      {expanded && <div className={`grid ${compact ? "grid-cols-3 xl:grid-cols-6" : "grid-cols-2"} gap-2`}>
+          <StatPill icon={<MessageCircle size={12} />} label="Conversations" value={value("conversations")} />
+          <StatPill icon={<Send size={12} />} label="Sent" value={value("outbound")} />
+          <StatPill icon={<ReplyIcon />} label="Replies" value={value("replies")} />
+          <StatPill icon={<Repeat size={12} />} label="Follow-ups" value={value("followups")} />
+          <StatPill icon={<InboxIcon size={12} />} label="Received" value={value("inbound")} />
+          <StatPill icon={<FileText size={12} />} label="Templates · all time" value={templates} />
+        </div>}
     </div>
   )
+}
+
+function notificationAuditTitle(event: AdminNotificationAuditEvent) {
+  if (event.eventType === "push_delivery") return event.title || "App push notification"
+  if (event.eventType === "pwa_install") return event.details?.source === "appinstalled" ? "App installation detected" : "Opened WeCollably in app mode"
+  if (event.eventType === "push_enabled") return "Push notifications enabled"
+  if (event.eventType === "push_disabled") return "Push notifications disabled"
+  if (event.eventType === "push_endpoint_expired") return "Push device became inactive"
+  if (event.eventType === "push_preferences_changed") return "Notification preferences changed"
+  if (event.eventType === "in_app_popup") return `${event.popupKey || "In-app pop-up"} · ${event.popupAction || "activity"}`
+  return "Notification activity"
+}
+
+function notificationAuditSourceLabel(event: AdminNotificationAuditEvent) {
+  if (event.eventType === "push_delivery") {
+    if (event.source === "admin_broadcast") return "Admin push"
+    if (event.source === "scheduled") return "Scheduled alert"
+    return event.category ? `${event.category} trigger` : "Automatic trigger"
+  }
+  if (event.eventType === "in_app_popup") return "In-app pop-up"
+  if (event.actor === "admin") return "Admin setting"
+  if (event.eventType === "pwa_install") return "App status"
+  return "Device settings"
+}
+
+function NotificationAuditHistory({ userId }: { userId: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const [history, setHistory] = useState<AdminNotificationAuditResponse | null>(null)
+  const [page, setPage] = useState(1)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
+
+  useEffect(() => {
+    if (!expanded) return
+    let active = true
+    setLoading(true)
+    setError("")
+    getAdminUserNotificationHistory(userId, page, 20)
+      .then(data => {
+        if (!active) return
+        setHistory(previous => page === 1 || !previous
+          ? data
+          : { ...data, events: [...previous.events, ...data.events] })
+      })
+      .catch((loadError: any) => { if (active) setError(loadError?.message || "Could not load notification history.") })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [expanded, page, userId])
+
+  const metrics = history?.metrics
+  return <section className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
+    <button type="button" onClick={() => setExpanded(value => !value)} aria-expanded={expanded} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[#fafbfc] sm:px-5">
+      <span className="min-w-0"><span className="block text-xs font-bold text-[#2f2b54]">Notification activity</span><span className="mt-0.5 block text-[10px] leading-relaxed text-[#98a2b3]">Install signals, notification opt-in changes, pop-ups, and push delivery receipts for this account.</span></span>
+      <span className="flex shrink-0 items-center gap-2 text-[10px] font-bold text-[#64748b]">{history ? `${history.total} events` : "View log"}<ChevronDown size={14} className={`transition-transform ${expanded ? "rotate-180" : ""}`} /></span>
+    </button>
+    {expanded && <div className="border-t border-[#f0f2f6]">
+      {metrics && <div className="grid grid-cols-2 gap-px bg-[#f0f2f6] sm:grid-cols-4">
+        {[
+          ["Push sent", metrics.pushNotifications],
+          ["Device receipts", metrics.deviceReceipts],
+          ["Notification clicks", metrics.clicks],
+          ["App installs", metrics.installs],
+        ].map(([label, value]) => <div key={String(label)} className="bg-white px-3 py-2.5"><div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">{label}</div><div className="mt-0.5 text-base font-bold tabular-nums text-[#2f2b54]">{Number(value).toLocaleString()}</div></div>)}
+      </div>}
+      <p className="border-b border-[#f0f2f6] bg-[#fafbfc] px-4 py-2 text-[9px] leading-relaxed text-[#98a2b3]">A device receipt means the service worker processed the push and called the system notification API. The operating system may still suppress its visual display.</p>
+      {error ? <p className="px-4 py-5 text-xs text-red-600">{error}</p>
+        : history?.events.length ? <div className="divide-y divide-[#f0f2f6]">
+          {history.events.map(event => {
+            const statusClass = event.deliveryStatus === "accepted" ? "bg-emerald-50 text-emerald-700"
+              : event.deliveryStatus === "partial" ? "bg-amber-50 text-amber-700"
+                : event.deliveryStatus === "failed" ? "bg-red-50 text-red-700" : "bg-[#f0f2f6] text-[#64748b]"
+            const changes = Array.isArray(event.details?.changes) ? event.details.changes.map((change: any) => `${change.category}: ${change.from ? "On" : "Off"} → ${change.to ? "On" : "Off"}`).join(" · ") : ""
+            return <article key={event.id} className="flex flex-wrap items-start gap-x-3 gap-y-1.5 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2"><span className="text-[11px] font-bold text-[#2f2b54]">{notificationAuditTitle(event)}</span>{event.eventType === "push_delivery" && <span className={`rounded-full px-2 py-0.5 text-[8px] font-bold capitalize ${statusClass}`}>{event.deliveryStatus || "recorded"}</span>}</div>
+                {event.eventType === "push_delivery" && event.body && <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-[#64748b]">{event.body}</p>}
+                {changes && <p className="mt-0.5 text-[9px] leading-relaxed text-[#64748b]">{changes}</p>}
+                {event.eventType === "push_delivery" && <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-1 text-[9px] text-[#98a2b3]">
+                  <span>{notificationAuditSourceLabel(event)}</span>
+                  <span>{event.acceptedDevices}/{event.targetedDevices} accepted by push service</span>
+                  {event.receivedAt && <span>Device receipt {fmtDateTime(event.receivedAt)}</span>}
+                  {event.clickedAt && <span>Clicked {fmtDateTime(event.clickedAt)}</span>}
+                </div>}
+                {event.eventType !== "push_delivery" && <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-1 text-[9px] text-[#98a2b3]"><span>{notificationAuditSourceLabel(event)}</span>{event.platform && <span>{event.platform}</span>}{event.actor === "admin" && <span>Changed by admin</span>}</div>}
+              </div>
+              <time className="shrink-0 text-[9px] text-[#98a2b3]">{fmtDateTime(event.createdAt)}</time>
+            </article>
+          })}
+        </div> : !loading ? <div className="px-4 py-7 text-center text-xs text-[#98a2b3]">No notification activity has been recorded for this account yet.</div> : null}
+      {loading && <div className="px-4 py-3 text-[10px] text-[#98a2b3]">Loading notification history…</div>}
+      {history && history.events.length < history.total && <div className="border-t border-[#f0f2f6] p-3 text-center"><button type="button" onClick={() => setPage(value => value + 1)} disabled={loading} className="h-8 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#64748b] hover:bg-[#fafbfc] disabled:opacity-50">Load older activity</button></div>}
+    </div>}
+  </section>
 }
 
 function ReplyIcon() {
