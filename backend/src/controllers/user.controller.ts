@@ -14,6 +14,14 @@ const PROFILE_BANNER_REQUIRED_PLANS: Record<string, "pro" | "plus" | "max"> = {
 const PROFILE_BANNER_THEMES = ["signature", "sunset", "ocean", "blush", ...Object.keys(PROFILE_BANNER_REQUIRED_PLANS)] as const
 const PROFILE_PLAN_RANK: Record<string, number> = { free: 0, pro: 1, plus: 2, max: 3 }
 
+function addProfilePhotoUrl(payload: any, user: any) {
+  if (!payload) return payload
+  payload.profilePhotoUrl = user.profilePhotoMime
+    ? `/user/me/profile-photo?v=${encodeURIComponent(String(user.updatedAt?.getTime?.() || Date.now()))}`
+    : null
+  return payload
+}
+
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
@@ -343,7 +351,7 @@ export async function updateMe(req: Request, res: Response) {
 
   if (Object.keys($set).length === 0) {
     const doc = await User.findById(authUser._id)
-    return res.json({ user: doc ? (doc as any).toJSON() : null })
+    return res.json({ user: doc ? addProfilePhotoUrl((doc as any).toJSON(), doc) : null })
   }
 
   try {
@@ -352,7 +360,7 @@ export async function updateMe(req: Request, res: Response) {
       { $set: $set as any },
       { new: true, runValidators: true }
     )
-    return res.json({ user: doc ? (doc as any).toJSON() : null })
+    return res.json({ user: doc ? addProfilePhotoUrl((doc as any).toJSON(), doc) : null })
   } catch (err) {
     console.error("updateMe error:", err)
     return res.status(500).json({ error: "Failed to update profile" })

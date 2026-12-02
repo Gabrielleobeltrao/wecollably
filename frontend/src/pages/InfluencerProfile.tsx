@@ -470,8 +470,23 @@ export default function InfluencerProfile() {
 
   function syncProfileUser(updated: any) {
     if (!updated) return
-    localStorage.setItem("user", JSON.stringify(updated))
-    setProfilePhotoUrl(updated.profilePhotoUrl || null)
+    let storedUser: any = {}
+    try {
+      storedUser = JSON.parse(localStorage.getItem("user") || "{}")
+    } catch {
+      storedUser = {}
+    }
+    const hasPhotoUrl = Object.prototype.hasOwnProperty.call(updated, "profilePhotoUrl")
+    const hasPhotoMime = Object.prototype.hasOwnProperty.call(updated, "profilePhotoMime")
+    const updatedAt = updated.updatedAt ? new Date(updated.updatedAt).getTime() : Date.now()
+    const nextPhotoUrl = hasPhotoUrl
+      ? (updated.profilePhotoUrl || null)
+      : hasPhotoMime
+        ? (updated.profilePhotoMime ? `/user/me/profile-photo?v=${encodeURIComponent(String(Number.isFinite(updatedAt) ? updatedAt : Date.now()))}` : null)
+        : (profilePhotoUrl || storedUser.profilePhotoUrl || null)
+    const syncedUser = { ...storedUser, ...updated, profilePhotoUrl: nextPhotoUrl }
+    localStorage.setItem("user", JSON.stringify(syncedUser))
+    setProfilePhotoUrl(nextPhotoUrl)
     setForm((prev) => ({
       ...prev,
       firstName: updated.firstName ?? "",
