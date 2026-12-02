@@ -42,6 +42,7 @@ import { authClient } from "../lib/authClient"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
 import ModalShell from "../components/ModalShell"
+import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
 import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
 import { CreatorProfileOwnerView } from "./CreatorPublicProfile"
 import { CREATOR_PROFILE_BANNERS, creatorProfileBannerPlanLabel, hasCreatorProfileBannerAccess, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
@@ -1010,7 +1011,7 @@ export default function InfluencerProfile() {
           <div className="-mt-6 flex flex-wrap items-end gap-3 sm:-mt-8 sm:gap-4 lg:-mt-9 lg:gap-5">
             <div className="relative h-[76px] w-[76px] shrink-0 rounded-[24px] border-4 border-white bg-gradient-to-br from-[#fff1cd] via-[#f5d8ee] to-[#c8bcf4] shadow-lg sm:h-24 sm:w-24 lg:h-28 lg:w-28">
               <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-[19px] text-2xl font-black text-[#5e51a8] sm:text-3xl">
-                {avatarSrc ? <img src={avatarSrc} alt={fullName} className="h-full w-full object-cover" /> : initial}
+                {avatarSrc ? <ProfilePhotoZoom src={avatarSrc} alt={fullName} className="h-full w-full object-cover" /> : initial}
               </div>
               <input ref={headerPhotoInput} type="file" accept="image/*" className="hidden" onChange={(event) => void saveHeaderPhoto(event.target.files?.[0])} />
               <button type="button" onClick={() => headerPhotoInput.current?.click()} disabled={headerPhotoSaving} title="Edit profile photo" aria-label="Edit profile photo" className="absolute -bottom-2 -right-2 inline-flex h-8 w-8 items-center justify-center rounded-full border-[3px] border-white bg-gradient-to-br from-[#2f2b54] to-[#bf2d99] text-white shadow-md transition hover:scale-105 disabled:opacity-60">

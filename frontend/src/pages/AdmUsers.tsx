@@ -9,6 +9,7 @@ import {
   Play, Pause, Smartphone,
 } from "lucide-react"
 import Portal from "../components/Portal"
+import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
 import Toast from "../components/Toast"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import AiSelect from "../components/AiSelect"
@@ -502,7 +503,7 @@ export default function AdmUsers() {
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="relative w-10 h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-sm font-bold shrink-0 overflow-hidden">
                     <span className="absolute inset-0 flex items-center justify-center">{((detail?.user.name || detail?.user.email) ?? "?").charAt(0).toUpperCase()}</span>
-                    {detail?.user.profilePhotoUrl && <img src={toPublicUrl(detail.user.profilePhotoUrl)} alt="" onError={(event) => { event.currentTarget.style.display = "none" }} className="absolute inset-0 h-full w-full object-cover" />}
+                    {detail?.user.profilePhotoUrl && <ProfilePhotoZoom src={toPublicUrl(detail.user.profilePhotoUrl)} alt={detail.user.name || detail.user.email} onError={(event) => { event.currentTarget.style.display = "none" }} className="absolute inset-0 h-full w-full object-cover" />}
                   </div>
                   <div className="min-w-0">
                     <h2 className="text-base font-bold text-[#2f2b54] truncate">{detail?.user.name || "…"}</h2>
