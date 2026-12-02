@@ -27,6 +27,7 @@ import { generateCampaignEmail } from "./campaignAiEmail.js"
 import { getCooldownFor } from "./manualCooldown.js"
 import { isCampaignEmailSendingEnabled } from "./campaignEmailGate.js"
 import { getPublicApiBaseUrl } from "./publicApiUrl.js"
+import { isPlatformEmailAddress } from "./internalEmail.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import { getBillableEmailUsage } from "./emailQuotaUsage.js"
 
@@ -115,7 +116,7 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
   const loopCooldownDays = Number(sched.loopCooldownDays) || 30
   const COOLDOWN_MS = loopCooldownDays * 86_400_000
   const REPLY_COOLDOWN_MS = 90 * 86_400_000  // 3 meses — regra anti-spam pós-reply
-  const existingConvs = await Conversation.find({ campaignId: campaign._id })
+  const existingConvs = await Conversation.find({ $or: [{ campaignId: campaign._id }, { campaignIds: campaign._id }] })
     .select({ brandId: 1, brandEmail: 1, status: 1, createdAt: 1, repliedAt: 1 }).lean() as any[]
   const cycleLockSet = new Set<string>()
   const repliedSet = new Set<string>()
@@ -278,7 +279,9 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
     const dupKey = `${a.brandId}|${a.email}`
     if (sentSet.has(dupKey) || repliedSet.has(dupKey)) continue
     const existing = await Conversation.findOne({
-      campaignId: campaign._id, brandId: a.brandId, brandEmail: a.email,
+      $or: [{ campaignId: campaign._id }, { campaignIds: campaign._id }],
+      brandId: a.brandId,
+      brandEmail: a.email,
     }).select("status").lean() as any
     if (existing) {
       sentSet.add(dupKey)
@@ -297,7 +300,7 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
     // da emailList do Brand pra não desperdiçar send em endereço morto.
     const brandEmailEntry = (Array.isArray(brand.emailList) ? brand.emailList : [])
       .find((e: any) => String(e?.email || "").toLowerCase() === a.email)
-    if (brandEmailEntry?.bouncedAt) {
+    if (!isPlatformEmailAddress(a.email) && brandEmailEntry?.bouncedAt) {
       await Campaign.updateOne(
         { _id: campaign._id },
         { $push: { events: { kind: "skipped", at: new Date(), text: `Skipped ${brand.name}: email bounced`, detail: `${a.email} · ${brandEmailEntry.bounceReason || "invalid address"}` } } },
@@ -308,7 +311,7 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
 
     // ===== Cooldown anti-spam (compartilhado com manual sends) =====
     const cdList = await getCooldownFor(String(campaign.userId), [a.email])
-    const cd = cdList[0]
+    const cd = isPlatformEmailAddress(a.email) ? null : cdList[0]
     if (cd && !cd.allowed) {
       await Campaign.updateOne(
         { _id: campaign._id },
@@ -390,6 +393,7 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
         userId:     String(campaign.userId),
         brandId:    a.brandId,
         brandEmail: a.email,
+        campaignId: String(campaign._id),
         subject:    subject || "(no subject)",
         html:       trackedHtml,
         trackingId,
@@ -404,8 +408,8 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
         { $set: { campaignId: campaign._id } },
       )
 
-      // Increment user email usage (startOutreach NÃO faz isso pelo controller
-      // — só o controller manual incrementa; aqui replicamos)
+      // Increment user email usage (startOutreach persists the billable
+      // Message reservation, but the cached user counters are updated here).
       const mk = getQuotaPeriodKey(user)
       await User.updateOne(
         { _id: campaign.userId },

@@ -19,6 +19,7 @@ import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
+import { isPlatformEmailAddress } from "../services/internalEmail.js"
 
 const MAX_ATTACHMENTS = 5
 const MAX_ATTACH_BYTES = 10 * 1024 * 1024 // 10MB binário
@@ -66,8 +67,8 @@ export async function sendOutreachHandler(req: Request, res: Response) {
   if (att.error) return res.status(400).json({ error: att.error.code, ...att.error })
 
   // Anti-spam: bloqueia reenvio dentro da janela de cooldown
-  const cool = await checkCooldown(userId, String(brandEmail))
-  if (!cool.allowed) {
+  const cool = isPlatformEmailAddress(brandEmail) ? null : await checkCooldown(userId, String(brandEmail))
+  if (cool && !cool.allowed) {
     return res.status(429).json({
       error: "manual_cooldown",
       email: cool.email,
@@ -161,6 +162,9 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
 
   const brand = await Brand.findById(String(brandId)).lean() as any
   if (!brand) return res.status(404).json({ error: "brand_not_found" })
+  const targets = [...new Set(brandEmails.map((raw: any) => String(raw || "").trim().toLowerCase()).filter(Boolean))]
+  // Internal sends avoid Resend charges but still use the creator's plan quota.
+  const billableTargets = targets
 
   // ===== Quota mensal por plano =====
   const plan = (user.plan || "free") as PlanName
@@ -170,13 +174,13 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   const usedThisMonth = await getBillableEmailUsage(userId, user)
   const remaining = Math.max(0, monthLimit - usedThisMonth)
 
-  if (brandEmails.length > remaining) {
+  if (billableTargets.length > remaining) {
     return res.status(403).json({
       error: "email_month_quota_exceeded",
       limit: monthLimit,
       used: usedThisMonth,
       remaining,
-      requested: brandEmails.length,
+      requested: billableTargets.length,
     })
   }
 
@@ -195,7 +199,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   )
   const bouncedRequested = brandEmails
     .map((e: any) => String(e).toLowerCase())
-    .filter((e: string) => bouncedSet.has(e))
+    .filter((e: string) => !isPlatformEmailAddress(e) && bouncedSet.has(e))
   if (bouncedRequested.length > 0) {
     return res.status(400).json({
       error: "email_bounced",
@@ -215,7 +219,6 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   // existiam free + pro. Quando vieram plus/max o teste passou a bloquear
   // exatamente os tiers que deveriam ter acesso. hasProContacts() centraliza
   // a regra junto com o PLAN_FEATURES.
-  const targets = brandEmails.map((raw: any) => String(raw || "").trim().toLowerCase()).filter(Boolean)
   const proTargets = targets.filter((to: string) => infoByEmail.get(to)?.pro === true)
   if (proTargets.length > 0 && !hasProContacts(plan)) {
     return res.status(403).json({
@@ -227,7 +230,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   const BASE = getPublicApiBaseUrl()
 
   // Anti-spam: lookup cooldown pra todos os targets antes do loop
-  const cooldowns = await getCooldownFor(userId, targets)
+  const cooldowns = await getCooldownFor(userId, targets.filter((email) => !isPlatformEmailAddress(email)))
   const blockedMap = new Map<string, typeof cooldowns[number]>()
   for (const c of cooldowns) if (!c.allowed) blockedMap.set(c.email, c)
 
@@ -236,6 +239,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   // expandimos aqui e disparamos startOutreach individualmente.
   const result = {
     sent: 0,
+    billableSent: 0,
     failed: [] as Array<{ email: string; error: string; nextAllowedAt?: Date; remainingMs?: number; cooldownHours?: number }>,
     conversationIds: [] as string[],
   }
@@ -261,8 +265,9 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
     const vars = { firstName, companyName: brand.name, ...buildSocialVars(user as any) }
     const renderedSubject = fillPlaceholders(String(subject), vars)
     const renderedHtml    = fillPlaceholders(String(html),    vars)
-    const trackingId = newTrackingId()
-    const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)
+    const internal = isPlatformEmailAddress(to)
+    const trackingId = internal ? undefined : newTrackingId()
+    const trackedHtml = internal ? renderedHtml : injectOpenPixel(renderedHtml, BASE, trackingId!)
 
     try {
       const r = await startOutreach({
@@ -277,6 +282,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
         ...(att.attachments.length > 0 ? { attachments: att.attachments } : {}),
       })
       result.sent++
+      result.billableSent++
       result.conversationIds.push(r.conversationId)
     } catch (e: any) {
       result.failed.push({ email: to, error: e?.message || String(e) })
@@ -293,16 +299,16 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
       limit: monthLimit,
       used: currentUsed,
       remaining: Math.max(0, monthLimit - currentUsed),
-      requested: targets.length,
+      requested: billableTargets.length,
     })
   }
 
   // ===== Increment contadores =====
-  if (result.sent > 0) {
+  if (result.billableSent > 0) {
     await User.updateOne(
       { _id: userId },
       {
-        $inc: { totalEmailsSent: result.sent, "emailUsage.sent": result.sent },
+        $inc: { totalEmailsSent: result.billableSent, "emailUsage.sent": result.billableSent },
         $set: { "emailUsage.monthKey": monthKey },
       },
     ).catch(err => console.error("[outreach] user counters update error:", err))
@@ -392,13 +398,15 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
   const monthKey = getQuotaPeriodKey(user)
   const usedThisMonth = await getBillableEmailUsage(userId, user)
   const remaining = Math.max(0, monthLimit - usedThisMonth)
-  if (dedup.length > remaining) {
+  // Internal sends avoid Resend charges but still use the creator's plan quota.
+  const billableRecipients = dedup
+  if (billableRecipients.length > remaining) {
     return res.status(403).json({
       error: "email_month_quota_exceeded",
       limit: monthLimit,
       used: usedThisMonth,
       remaining,
-      requested: dedup.length,
+      requested: billableRecipients.length,
     })
   }
 
@@ -408,12 +416,14 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
   // sejam contabilizados separadamente por message.
   const result = {
     sent: 0,
+    billableSent: 0,
     failed: [] as Array<{ email: string; error: string }>,
     conversationIds: [] as string[],
   }
   for (const to of dedup) {
-    const trackingId = newTrackingId()
-    const trackedHtml = injectOpenPixel(String(html), BASE, trackingId)
+    const internal = isPlatformEmailAddress(to)
+    const trackingId = internal ? undefined : newTrackingId()
+    const trackedHtml = internal ? String(html) : injectOpenPixel(String(html), BASE, trackingId!)
     try {
       const r = await startCustomEmail({
         userId,
@@ -425,6 +435,7 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
         ...(att.attachments.length > 0 ? { attachments: att.attachments } : {}),
       })
       result.sent++
+      result.billableSent++
       result.conversationIds.push(r.conversationId)
     } catch (e: any) {
       result.failed.push({ email: to, error: e?.message || String(e) })
@@ -440,16 +451,16 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
       limit: monthLimit,
       used: currentUsed,
       remaining: Math.max(0, monthLimit - currentUsed),
-      requested: dedup.length,
+      requested: billableRecipients.length,
     })
   }
 
   // Incrementa contadores na sucesso (uma vez, pelo total enviado)
-  if (result.sent > 0) {
+  if (result.billableSent > 0) {
     await User.updateOne(
       { _id: userId },
       {
-        $inc: { totalEmailsSent: result.sent, "emailUsage.sent": result.sent },
+        $inc: { totalEmailsSent: result.billableSent, "emailUsage.sent": result.billableSent },
         $set: { "emailUsage.monthKey": monthKey },
       },
     ).catch(err => console.error("[outreach.custom] counter update error:", err))

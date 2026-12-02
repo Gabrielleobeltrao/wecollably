@@ -1,13 +1,12 @@
-import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import {
   ArrowRight, ArrowDown, Sparkles, Mail, Send, Repeat, ShieldCheck, Zap, Eye,
-  Star, Check, Crown, MailCheck, Wand2, ChevronDown,
+  Star, Check, Crown, MailCheck, Wand2, Inbox, Layers, Calendar, Users,
 } from "lucide-react"
 
 /**
- * Mobile-only landing page. Keeps essentials: hero, 3 steps, 4 key features,
- * pricing, testimonials carousel, final CTA. Desktop LP stays untouched in
+ * Mobile-only landing page. Includes the creator workflow, features, plan-aware
+ * pricing, FAQs and legal links. Desktop LP stays in
  * LandingPage.tsx. Switching is done in LandingPage.tsx via useIsMobile.
  */
 
@@ -119,166 +118,6 @@ function StepConnector() {
   )
 }
 
-// ---------- testimonials ----------
-type Testimonial = {
-  name: string
-  initial: string
-  niche: string
-  quote: string
-  bold?: string
-  color: string
-}
-const TESTIMONIALS: Testimonial[] = [
-  { name: "Camila R.", initial: "C", niche: "Beauty · 84k",     bold: "3 PR list spots",   quote: "I landed 3 PR list spots in my first month. Rare Beauty replied in 4 days. Game changer for someone who hates writing emails.",      color: "from-pink-400 to-rose-500" },
-  { name: "Sofia M.",  initial: "S", niche: "Fashion · 32k",    bold: "weeks after",       quote: "The follow-up automation is unreal. I used to forget. Now I get replies weeks after my first pitch — feels like cheating.",            color: "from-violet-400 to-fuchsia-500" },
-  { name: "Léa B.",    initial: "L", niche: "Lifestyle · 110k", bold: "6 hours a week",    quote: "Everything's in one place. No more 47 Gmail tabs. The templates alone saved me 6 hours a week.",                                     color: "from-amber-400 to-orange-500" },
-  { name: "Maya T.",   initial: "M", niche: "Beauty · 56k",     bold: "90 seconds",        quote: "Multi-send to 5 contacts at once with a saved template — what took me an hour now takes 90 seconds. No more copy-paste hell.",         color: "from-cyan-400 to-sky-500" },
-  { name: "Bruna V.",  initial: "B", niche: "Wellness · 28k",   bold: "verified badges",   quote: "I started getting opens within the same day. The verified badges on contacts saved me from pitching dead inboxes.",                     color: "from-emerald-400 to-teal-500" },
-  { name: "Ana C.",    initial: "A", niche: "Fashion · 67k",    bold: "gets my voice",     quote: "The AI generator gets my voice. It knows my niche, my stats, my style. I edit 2 sentences and ship — not staring at blank drafts anymore.", color: "from-fuchsia-400 to-purple-500" },
-]
-
-function renderQuote(text: string, bold?: string): React.ReactNode {
-  if (!bold) return text
-  const idx = text.indexOf(bold)
-  if (idx === -1) return text
-  return (
-    <>
-      {text.slice(0, idx)}
-      <strong>{bold}</strong>
-      {text.slice(idx + bold.length)}
-    </>
-  )
-}
-
-/** Carrossel mobile — slide lateral, 1 card visível por vez, auto-rotate + manual.
- *  Loop infinito via módulo. Pausa em touch. */
-function TestimonialsCarouselMobile() {
-  const [activeIdx, setActiveIdx] = useState(0)
-  const [paused, setPaused] = useState(false)
-  const total = TESTIMONIALS.length
-
-  useEffect(() => {
-    if (paused) return
-    const id = setInterval(() => setActiveIdx((i) => (i + 1) % total), 5000)
-    return () => clearInterval(id)
-  }, [paused, total])
-
-  function distanceFrom(i: number): number {
-    let d = i - activeIdx
-    if (d > total / 2)  d -= total
-    if (d < -total / 2) d += total
-    return d
-  }
-
-  const goPrev = () => setActiveIdx((i) => (i - 1 + total) % total)
-  const goNext = () => setActiveIdx((i) => (i + 1) % total)
-
-  return (
-    <div
-      onTouchStart={() => setPaused(true)}
-      onTouchEnd={() => setPaused(false)}
-    >
-      {/* Track — altura fixa pra evitar reflow conforme o quote muda de tamanho */}
-      <div className="relative h-[280px] overflow-hidden">
-        {TESTIMONIALS.map((t, i) => {
-          const d = distanceFrom(i)
-          const tx = d * 110
-          const op = d === 0 ? 1 : 0
-          return (
-            <div
-              key={i}
-              className="absolute inset-0 flex items-center justify-center px-2 transition-all duration-700 ease-out"
-              style={{
-                transform: `translateX(${tx}%)`,
-                opacity: op,
-                pointerEvents: d === 0 ? "auto" : "none",
-              }}
-            >
-              <TestimonialCardMobile t={t} />
-            </div>
-          )
-        })}
-      </div>
-
-      {/* Controles — dots + setas prev/next */}
-      <div className="mt-5 flex items-center justify-center gap-4">
-        <button
-          type="button"
-          onClick={goPrev}
-          aria-label="Previous"
-          className="h-10 w-10 rounded-full bg-white border border-[#efe7ff] text-[#5e51a8] shadow-md flex items-center justify-center active:scale-95 transition"
-        >
-          <ChevronDown size={16} className="rotate-90" />
-        </button>
-
-        <div className="flex items-center gap-1.5">
-          {TESTIMONIALS.map((_, i) => {
-            const isActive = i === activeIdx
-            return (
-              <button
-                key={i}
-                type="button"
-                onClick={() => setActiveIdx(i)}
-                aria-label={`Show testimonial ${i + 1}`}
-                className={`rounded-full transition-all duration-300 ${
-                  isActive
-                    ? "w-5 h-1.5 bg-gradient-to-r from-[#5e51a8] to-[#bf2d99]"
-                    : "w-1.5 h-1.5 bg-[#e9e3ff]"
-                }`}
-              />
-            )
-          })}
-        </div>
-
-        <button
-          type="button"
-          onClick={goNext}
-          aria-label="Next"
-          className="h-10 w-10 rounded-full bg-white border border-[#efe7ff] text-[#5e51a8] shadow-md flex items-center justify-center active:scale-95 transition"
-        >
-          <ChevronDown size={16} className="-rotate-90" />
-        </button>
-      </div>
-    </div>
-  )
-}
-
-/** Card de testimonial no mobile — sempre featured (gradient escuro). */
-function TestimonialCardMobile({ t }: { t: Testimonial }) {
-  return (
-    <div
-      className="relative rounded-3xl overflow-hidden w-full max-w-[340px] shadow-xl shadow-fuchsia-500/20"
-      style={{ minHeight: "240px" }}
-    >
-      <div
-        className="absolute inset-0"
-        style={{ background: "linear-gradient(135deg, #2f2b54 0%, #5e51a8 50%, #bf2d99 100%)" }}
-      />
-      <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-amber-300/20 blur-3xl" />
-
-      <div className="relative p-6 text-white flex flex-col h-full min-h-[240px]">
-        <div className="flex gap-0.5 mb-3">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <Star key={i} size={14} className="fill-amber-300 text-amber-300" />
-          ))}
-        </div>
-        <p className="text-[15px] leading-relaxed font-medium flex-1">
-          "{renderQuote(t.quote, t.bold)}"
-        </p>
-        <div className="mt-4 flex items-center gap-3">
-          <div className={`h-11 w-11 rounded-full bg-gradient-to-br ${t.color} text-white flex items-center justify-center font-bold shrink-0 ring-2 ring-white/30`}>
-            {t.initial}
-          </div>
-          <div className="min-w-0">
-            <div className="font-bold text-sm truncate">{t.name}</div>
-            <div className="text-xs text-white/70 truncate">{t.niche}</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 // ---------- pricing card ----------
 type PlanRow = { label: string; pro?: boolean }
 function PricingCard({
@@ -351,7 +190,7 @@ export default function LandingPageMobile() {
   return (
     <div className="w-full font-sans text-[#2f2b54] bg-[#fdfbff] overflow-x-hidden">
       {/* ============== HEADER ============== */}
-      <header className="sticky top-0 z-50 backdrop-blur-xl bg-white/80 border-b border-white/40">
+      <header className="sticky top-0 z-50 backdrop-blur-xl bg-white/90 border-b border-white/40">
         <div className="px-4 h-14 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
             <img src="/wecollably.svg" alt="" className="h-7 w-7" />
@@ -372,6 +211,13 @@ export default function LandingPageMobile() {
             </Link>
           </div>
         </div>
+        <nav aria-label="Page sections" className="flex items-center gap-5 overflow-x-auto px-5 pb-2 text-[11px] font-semibold text-[#615a8a] whitespace-nowrap">
+          <a href="#how" className="hover:text-[#2f2b54]">How it works</a>
+          <a href="#features" className="hover:text-[#2f2b54]">Features</a>
+          <a href="#pricing" className="hover:text-[#2f2b54]">Plans</a>
+          <a href="#faq" className="hover:text-[#2f2b54]">FAQ</a>
+          <Link to="/for-business" className="hover:text-[#2f2b54]">For Business</Link>
+        </nav>
       </header>
 
       {/* ============== HERO ============== */}
@@ -384,11 +230,11 @@ export default function LandingPageMobile() {
             <Sparkles size={12} /> Built for creators
           </Pill>
           <h1 className="text-4xl font-bold leading-[1.1] tracking-tight">
-            Land collabs with the brands{" "}
-            <span className="gradient-brand-text">you actually love.</span>
+            Turn brand outreach into{" "}
+            <span className="gradient-brand-text">a clear workflow.</span>
           </h1>
           <p className="mt-4 text-base text-[#615a8a] leading-relaxed">
-            Find verified PR contacts, send polished pitches, and let smart follow-ups close it for you.
+            Find brand contacts, prepare a personal pitch, and manage messages and replies in one place.
           </p>
           <div className="mt-7 flex flex-col gap-2.5">
             <Link
@@ -411,12 +257,12 @@ export default function LandingPageMobile() {
       <section className="px-5">
         <div className="rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#5e51a8] text-white px-4 py-6 grid grid-cols-3 gap-3 shadow-xl shadow-violet-500/10">
           {[
-            { v: "+1.5k", l: "Contacts" },
-            { v: "+500",  l: "Brands" },
-            { v: "3x",    l: "Replies" },
+            { v: "Discover", l: "Brands and contacts" },
+            { v: "Write", l: "Personalized pitches" },
+            { v: "Manage", l: "Replies in one inbox" },
           ].map((s, i) => (
             <div key={i} className="text-center">
-              <div className="text-2xl font-bold bg-gradient-to-br from-amber-200 to-pink-300 bg-clip-text text-transparent">
+              <div className="text-lg font-bold bg-gradient-to-br from-amber-200 to-pink-300 bg-clip-text text-transparent">
                 {s.v}
               </div>
               <div className="mt-1 text-[10px] font-semibold text-white/70 uppercase tracking-wide leading-tight">
@@ -428,49 +274,54 @@ export default function LandingPageMobile() {
       </section>
 
       {/* ============== HOW IT WORKS ============== */}
-      <section className="py-14 px-5">
+      <section id="how" className="scroll-mt-28 py-14 px-5">
         <div className="text-center max-w-md mx-auto">
           <Pill className="bg-[#f0eaff] text-[#5e51a8] mb-3">
             <Zap size={12} /> How it works
           </Pill>
           <h2 className="text-2xl font-bold tracking-tight leading-tight">
-            Land your first collab in <span className="gradient-brand-text">three steps</span>
+            Get your outreach ready in <span className="gradient-brand-text">three steps</span>
           </h2>
         </div>
 
         {/* Steps com setas conectoras verticais entre eles */}
         <div className="mt-10 flex flex-col items-center gap-6">
-          <StepRow step="01" title="Pick a brand" desc="Browse hundreds of brands with verified PR & marketing emails." tint="from-pink-400 to-rose-500">
+          <StepRow step="01" title="Find a brand" desc="Search brand profiles and review available contact details and email-status signals." tint="from-pink-400 to-rose-500">
             <MiniBrandsPreview />
           </StepRow>
           <StepConnector />
-          <StepRow step="02" title="Send a polished pitch" desc="Use templates with dynamic variables. Send to multiple contacts at once." tint="from-amber-400 to-orange-500">
+          <StepRow step="02" title="Write and send" desc="Start with a saved template or AI draft, edit it, preview the email and send from your WeCollably address." tint="from-amber-400 to-orange-500">
             <MiniTemplatePreview />
           </StepRow>
           <StepConnector />
-          <StepRow step="03" title="Let follow-ups close it" desc="Set the cadence once. Brand replies? Follow-ups stop automatically." tint="from-violet-400 to-fuchsia-500">
+          <StepRow step="03" title="Keep the thread organized" desc="Manage sent messages and replies in the inbox. Plus and Max include follow-up schedules that stop for a contact after a reply." tint="from-violet-400 to-fuchsia-500">
             <MiniTimelinePreview />
           </StepRow>
         </div>
       </section>
 
       {/* ============== KEY FEATURES ============== */}
-      <section className="py-14 px-5 bg-white">
+      <section id="features" className="scroll-mt-28 py-14 px-5 bg-white">
         <div className="text-center max-w-md mx-auto">
           <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-3">
-            <Star size={12} /> Why creators love it
+            <Star size={12} /> Tools for creator outreach
           </Pill>
           <h2 className="text-2xl font-bold tracking-tight leading-tight">
-            Everything you need to <span className="gradient-brand-text">close collabs</span>
+            Research, write and <span className="gradient-brand-text">manage outreach</span>
           </h2>
         </div>
 
         <div className="mt-8 grid grid-cols-2 gap-3">
           {[
-            { icon: ShieldCheck, label: "Verified contacts", desc: "Real PR emails, kept fresh." },
-            { icon: Wand2,       label: "AI templates",      desc: "Pitches that sound like you." },
-            { icon: Repeat,      label: "Smart follow-ups",  desc: "Stop on reply, automatically." },
-            { icon: Eye,         label: "Open tracking",     desc: "See who's reading your pitch." },
+            { icon: Users, label: "Brand discovery", desc: "Search brand profiles and filter by niche or reported reply activity." },
+            { icon: ShieldCheck, label: "Email status", desc: "Review provider-reported delivery or bounce signals when available." },
+            { icon: Wand2, label: "AI pitch editor", desc: "Generate a starting point, then edit and preview the message yourself." },
+            { icon: Layers, label: "Templates and drafts", desc: "Save reusable messages and return to unfinished drafts." },
+            { icon: Inbox, label: "Inbox actions", desc: "Search, filter, categorize, favorite, forward and manage messages in bulk." },
+            { icon: Repeat, label: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact; a reply stops the remaining steps." },
+            { icon: Calendar, label: "Campaigns · Max", desc: "Plan the schedule and pause, resume or remove contacts individually." },
+            { icon: Eye, label: "Open signals", desc: "Open tracking depends on image loading and can be affected by email privacy settings." },
+            { icon: Zap, label: "Optional app alerts", desc: "Enable push notifications on supported devices and choose which alerts to receive." },
           ].map((f, i) => {
             const Icon = f.icon
             return (
@@ -486,21 +337,31 @@ export default function LandingPageMobile() {
         </div>
       </section>
 
-      {/* ============== TESTIMONIALS — carrossel com slide ============== */}
+      {/* ============== PRODUCT WORKFLOW ============== */}
       <section className="py-14 px-5 bg-gradient-to-b from-white to-[#fff0f7]">
-        <div className="text-center max-w-md mx-auto mb-2">
-          <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-3">
-            <Star size={12} /> Real creators, real wins
-          </Pill>
+        <div className="text-center max-w-md mx-auto mb-7">
+          <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-3"><Inbox size={12} /> One workspace</Pill>
           <h2 className="text-2xl font-bold tracking-tight leading-tight">
-            Loved by <span className="gradient-brand-text">creators like you</span>
+            The outreach loop, <span className="gradient-brand-text">in one place</span>
           </h2>
         </div>
-        <TestimonialsCarouselMobile />
+        <div className="grid grid-cols-1 gap-3">
+          {[
+            { title: "Find and compare", text: "Explore brands, contact options and reported reply activity." },
+            { title: "Prepare your message", text: "Use your own writing or an AI draft; preview and edit before sending." },
+            { title: "Track conversations", text: "Use inbox search, categories, drafts and conversation history to stay organized." },
+            { title: "Choose how to follow up", text: "Eligible plans add scheduled follow-ups and campaigns. Optional push notifications work on supported devices after permission is granted." },
+          ].map((item) => (
+            <article key={item.title} className="rounded-2xl border border-[#efe7ff] bg-white p-4">
+              <h3 className="text-sm font-bold">{item.title}</h3>
+              <p className="mt-1 text-xs leading-relaxed text-[#615a8a]">{item.text}</p>
+            </article>
+          ))}
+        </div>
       </section>
 
       {/* ============== PRICING ============== */}
-      <section id="pricing" className="py-14 px-5 bg-white">
+      <section id="pricing" className="scroll-mt-28 py-14 px-5 bg-white">
         <div className="text-center max-w-md mx-auto">
           <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-3">
             <Crown size={12} /> Pricing
@@ -516,9 +377,9 @@ export default function LandingPageMobile() {
             name="Free"
             price="$0"
             period="/ forever"
-            tagline="Try it out, land your first replies."
+            tagline="Explore the creator outreach workflow."
             features={[
-              { label: "15 contacts / month" },
+              { label: "15 outreach emails / month" },
               { label: "15 AI credits / month" },
               { label: "2 templates" },
               { label: "All-in-one inbox" },
@@ -534,45 +395,69 @@ export default function LandingPageMobile() {
             tagline="Step up your outreach with PRO contacts."
             features={[
               { label: "PRO contacts unlocked", pro: true },
-              { label: "100 contacts / month" },
+              { label: "100 outreach emails / month" },
               { label: "30 AI credits / month" },
               { label: "5 templates" },
             ]}
             ctaLabel="Start Pro"
             ctaTo="/register"
             theme="violet"
+          />
+          <PricingCard
+            name="Plus"
+            price="$29.99"
+            period="/ month"
+            tagline="Automated follow-ups for growing outreach."
+            features={[
+              { label: "PRO contacts unlocked", pro: true },
+              { label: "300 outreach emails / month" },
+              { label: "100 AI credits / month" },
+              { label: "10 templates" },
+              { label: "Auto follow-ups + opened-without-reply steps" },
+            ]}
+            ctaLabel="Go Plus"
+            ctaTo="/register"
+            theme="max"
             highlight
           />
           <PricingCard
             name="Max"
-            price="$29.99"
-            period="/ month"
-            tagline="For creators sending high volume."
-            features={[
-              { label: "PRO contacts unlocked", pro: true },
-              { label: "300 contacts / month" },
-              { label: "100 AI credits / month" },
-              { label: "Campaigns" },
-            ]}
-            ctaLabel="Go Max"
-            ctaTo="/register"
-            theme="max"
-          />
-          <PricingCard
-            name="Premium"
             price="$59.99"
             period="/ month"
             tagline="Maximum volume, all features included."
             features={[
               { label: "PRO contacts unlocked", pro: true },
-              { label: "700 contacts / month" },
+              { label: "700 outreach emails / month" },
               { label: "300 AI credits / month" },
-              { label: "Everything in Max" },
+              { label: "25 templates" },
+              { label: "Campaigns + follow-ups" },
             ]}
-            ctaLabel="Go Premium"
+            ctaLabel="Go Max"
             ctaTo="/register"
             theme="premium"
           />
+        </div>
+      </section>
+
+      {/* ============== FAQ ============== */}
+      <section id="faq" className="scroll-mt-28 py-14 px-5 bg-white">
+        <div className="text-center max-w-md mx-auto">
+          <Pill className="bg-[#f0eaff] text-[#5e51a8] mb-3"><Mail size={12} /> FAQ</Pill>
+          <h2 className="text-2xl font-bold tracking-tight">A few useful <span className="gradient-brand-text">details</span></h2>
+        </div>
+        <div className="mt-6 space-y-3">
+          {[
+            ["Are brand emails guaranteed to work?", "We show available contact details and email-provider status when available. A reported delivery does not guarantee inbox placement or that the person read the message."],
+            ["Do messages come from my Gmail?", "No. Creator outreach is sent from your WeCollably platform address. Replies to supported messages are collected in the WeCollably inbox."],
+            ["What do the plan quotas count?", "The monthly email allowance counts billable outgoing outreach, including initial pitches, forwards and automated follow-ups. Manual replies are excluded."],
+            ["Can I connect my social accounts?", "You can enter profile and social details manually today. Direct social account connections are not currently available from the creator profile."],
+            ["Will I get push notifications?", "Only if you choose to enable them, grant browser/device permission and use a supported browser/device. Push is optional and can be changed in settings."],
+          ].map(([question, answer]) => (
+            <details key={question} className="group rounded-2xl border border-[#efe7ff] bg-[#fdfbff] px-4 py-3">
+              <summary className="cursor-pointer list-none pr-5 text-sm font-bold marker:hidden">{question}</summary>
+              <p className="mt-2 text-xs leading-relaxed text-[#615a8a]">{answer}</p>
+            </details>
+          ))}
         </div>
       </section>
 
@@ -587,10 +472,10 @@ export default function LandingPageMobile() {
             <Sparkles size={12} /> Your creator era starts here
           </Pill>
           <h2 className="text-3xl font-bold leading-[1.1] tracking-tight text-[#2f2b54]">
-            Ready to land the <span className="gradient-brand-text">collab?</span>
+            Ready to send a <span className="gradient-brand-text">better pitch?</span>
           </h2>
           <p className="mt-4 text-base text-[#615a8a] leading-relaxed">
-            Write your first pitch in 5 minutes and watch the replies roll in.
+            Set up your profile and prepare your first brand pitch.
           </p>
           <Link
             to="/register"
@@ -613,7 +498,10 @@ export default function LandingPageMobile() {
         </p>
         <div className="mt-3 flex items-center justify-center gap-4 text-[11px]">
           <Link to="/login" className="hover:text-[#2f2b54] transition">Login</Link>
-          <a href="mailto:hello@wecollably.com" className="hover:text-[#2f2b54] transition flex items-center gap-1">
+          <Link to="/privacy" className="hover:text-[#2f2b54] transition">Privacy</Link>
+          <Link to="/terms" className="hover:text-[#2f2b54] transition">Terms</Link>
+          <Link to="/for-business" className="hover:text-[#2f2b54] transition">For Business</Link>
+          <a href="mailto:wecollably@gmail.com" className="hover:text-[#2f2b54] transition flex items-center gap-1">
             <Mail size={11} /> Contact
           </a>
         </div>

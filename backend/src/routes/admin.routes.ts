@@ -2,7 +2,7 @@ import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
 import { getOverview, listAllUsers, getUserDetail, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, listAiUsageLogs, getAiUsageLogDetail, adminGetCampaignSchedule, adminCampaignAction, adminUpdateCampaignSettings, adminClearBrandEmailBounce, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
-import { adminUpdateUserPushPreferences, getAdminPushOverview, sendAdminPush } from "../controllers/webPush.controller.js"
+import { adminUpdateUserPushPreferences, getAdminNotificationAudit, getAdminPushOverview, getAdminUserNotificationAudit, sendAdminPush } from "../controllers/webPush.controller.js"
 import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/systemPopup.controller.js"
 import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
 import { adminAffiliateWithdrawalDecision, adminRetryAffiliateWithdrawalNotificationById, adminSetAffiliateWithdrawalAccess, adminUpdateAffiliatePayoutSettings, getAdminAffiliateWithdrawals } from "../controllers/affiliateWithdrawal.controller.js"
@@ -12,6 +12,7 @@ const pushSendLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standar
 
 router.get("/admin/push", requireAuth, requireAdm, getAdminPushOverview)
 router.post("/admin/push/send", requireAuth, requireAdm, pushSendLimiter, sendAdminPush)
+router.get("/admin/notifications/activity", requireAuth, requireAdm, getAdminNotificationAudit)
 router.get("/admin/notifications/popups", requireAuth, requireAdm, getAdminSystemPopups)
 router.patch("/admin/notifications/popups/:popupKey", requireAuth, requireAdm, setAdminSystemPopup)
 router.get("/admin/notifications/scheduled", requireAuth, requireAdm, listScheduledPushAlerts)
@@ -25,6 +26,7 @@ router.patch("/admin/affiliate/withdrawals/:id", requireAuth, requireAdm, adminA
 router.post("/admin/affiliate/withdrawals/:id/retry-notification", requireAuth, requireAdm, adminRetryAffiliateWithdrawalNotificationById)
 router.get("/admin/users",      requireAuth, requireAdm, listAllUsers)
 router.get("/admin/users/:id/activity", requireAuth, requireAdm, getAdminUserActivity)
+router.get("/admin/users/:id/notification-history", requireAuth, requireAdm, getAdminUserNotificationAudit)
 router.get("/admin/users/:id",  requireAuth, requireAdm, getUserDetail)
 router.patch("/admin/users/:id", requireAuth, requireAdm, updateUserByAdmin)
 router.patch("/admin/users/:id/notification-preferences", requireAuth, requireAdm, adminUpdateUserPushPreferences)

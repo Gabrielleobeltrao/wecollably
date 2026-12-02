@@ -9,12 +9,14 @@ import Portal from "./Portal"
  * fechar com e sem área de clique. Nada disso era decisão de design, só
  * histórico. Centralizar aqui mantém os dois alinhados e o próximo de graça.
  *
- * Renderiza via Portal pra escapar do stacking context do Layout (wrapper com
- * z-10 prendia o modal abaixo do sidebar z-30).
+ * Padrão para modais do sistema: cartão branco, overlay preto translúcido e
+ * blur leve. Renderiza via Portal para cobrir também sidebar e escapar do
+ * stacking context do Layout (wrapper com z-10 prendia o modal abaixo do sidebar z-30).
  */
 export default function ModalShell({
   icon,
   title,
+  titleId,
   subtitle,
   badges,
   size = "lg",
@@ -25,6 +27,7 @@ export default function ModalShell({
 }: {
   icon?: React.ReactNode
   title: string
+  titleId?: string
   /** Linha de apoio abaixo do título. Use pra explicar a regra da tela. */
   subtitle?: React.ReactNode
   /** Chips à direita do título (contadores, capacidade, avisos). */
@@ -54,7 +57,7 @@ export default function ModalShell({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap min-w-0">
                 {icon}
-                <h2 className="text-base font-bold text-[#2f2b54] truncate">{title}</h2>
+                <h2 id={titleId} className="text-base font-bold text-[#2f2b54] truncate">{title}</h2>
                 {badges}
               </div>
               {subtitle && (

@@ -386,6 +386,82 @@ export type AdminPushLog = {
 
 export type AdminNotificationWindow = "24h" | "7d" | "30d" | "all"
 
+export type AdminNotificationAuditEvent = {
+  id: string
+  userId: string
+  userName: string
+  userEmail: string
+  eventType: "push_delivery" | "pwa_install" | "push_enabled" | "push_disabled" | "push_preferences_changed" | "push_endpoint_expired" | "in_app_popup"
+  actor: "user" | "admin" | "system"
+  actorUserId: string
+  source: string
+  category: string
+  title: string
+  body: string
+  url: string
+  deliveryStatus: "sending" | "accepted" | "partial" | "failed" | ""
+  targetedDevices: number
+  acceptedDevices: number
+  failedDevices: number
+  sentAt: string | null
+  receivedAt: string | null
+  clickedAt: string | null
+  platform: string
+  popupKey: string
+  popupAction: string
+  details: any
+  createdAt: string
+}
+
+export type AdminNotificationAuditMetrics = {
+  events: number
+  pushNotifications: number
+  providerAccepted: number
+  deviceReceipts: number
+  clicks: number
+  failedNotifications: number
+  installs: number
+  pushEnabled: number
+  pushDisabled: number
+  popupShown: number
+  popupActions: number
+}
+
+export type AdminNotificationAuditResponse = {
+  window?: AdminNotificationWindow
+  type?: "all" | "push" | "account" | "popup"
+  page: number
+  limit: number
+  total: number
+  metrics: AdminNotificationAuditMetrics
+  events: AdminNotificationAuditEvent[]
+}
+
+export async function getAdminNotificationAudit(options: {
+  window?: AdminNotificationWindow
+  type?: "all" | "push" | "account" | "popup"
+  page?: number
+  limit?: number
+} = {}): Promise<AdminNotificationAuditResponse> {
+  const query = new URLSearchParams()
+  if (options.window) query.set("window", options.window)
+  if (options.type) query.set("type", options.type)
+  if (options.page) query.set("page", String(options.page))
+  if (options.limit) query.set("limit", String(options.limit))
+  const res = await apiFetch(`${BASE_URL}/admin/notifications/activity?${query}`)
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load notification activity")
+  return data as AdminNotificationAuditResponse
+}
+
+export async function getAdminUserNotificationHistory(userId: string, page = 1, limit = 20): Promise<AdminNotificationAuditResponse> {
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) })
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/notification-history?${query}`, { globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load user notification history")
+  return data as AdminNotificationAuditResponse
+}
+
 export type AdminPushOverview = {
   window?: AdminNotificationWindow
   configured: boolean
@@ -589,6 +665,343 @@ export async function saveProfile(form: any) {
 
   if (data.user) localStorage.setItem("user", JSON.stringify(data.user))
   return data.user
+}
+
+export type PublicCreatorProfile = {
+  slug: string
+  bannerTheme: "signature" | "sunset" | "ocean" | "blush" | "pro-ember" | "plus-prism" | "max-gold"
+  name: string
+  photoUrl: string | null
+  bio: string
+  niche: string
+  contentStyle: string
+  languages: string[]
+  location: string
+  birthday?: string
+  published: boolean
+  addresses: Array<{ city: string; country: string }>
+  socialOrder?: Array<"instagram" | "tiktok" | "youtube">
+  featuredWork?: Array<{
+    url: string
+    platform: "youtube" | "tiktok" | "instagram"
+    videoId: string
+    visible: boolean
+    verified: boolean
+  }>
+  featuredWorkPlatformOrder?: Array<"youtube" | "tiktok" | "instagram">
+  featuredWorkPlatformVisibility?: Record<"youtube" | "tiktok" | "instagram", boolean>
+  socialAccounts: Partial<Record<"instagram" | "tiktok" | "youtube", {
+    handle: string
+    followers: number
+    avgViews: number
+    engagementRate: number
+    verified: boolean
+    platformVerified: boolean
+    mediaCount: number
+    avgLikes: number
+    avgComments: number
+    topCountry: string
+    ageRange: string
+    genderSplit: string
+    accountType: string
+    bio: string
+  }>>
+}
+
+export async function getPublicCreatorProfile(slug: string): Promise<PublicCreatorProfile> {
+  const res = await apiFetch(`${BASE_URL}/user/public-profile/${encodeURIComponent(slug)}`, {
+    method: "GET",
+    globalLoading: false,
+    cache: "no-store",
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Creator profile not found")
+  return data as PublicCreatorProfile
+}
+
+export type BusinessRole = "owner" | "admin" | "sender" | "viewer"
+export type BusinessWorkspaceProfile = {
+  id: string
+  name: string
+  slug: string
+  description: string
+  category: string
+  tags: string[]
+  website: string
+  contactEmail: string
+  contactPhone: string
+  city: string
+  country: string
+  bannerUrl: string
+  logoUrl?: string
+  contacts: Array<{ id: string; name: string; title: string; email: string; phone: string }>
+  createdAt?: string
+  updatedAt?: string
+}
+export type BusinessWorkspaceOverview = {
+  workspace: BusinessWorkspaceProfile
+  membership: { userId: string; role: BusinessRole }
+  team: Array<{ userId: string; role: BusinessRole; status: string; name: string; email: string; platformEmail: string; joinedAt?: string }>
+  invitations: Array<{ id: string; email: string; role: Exclude<BusinessRole, "owner">; expiresAt: string; createdAt: string }>
+  mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; isPrimary: boolean; isActive: boolean; createdAt?: string }>
+  platformEmail: string
+  mailDomain: string
+}
+export type BusinessCreatorDirectoryResponse = {
+  creators: PublicCreatorProfile[]
+  niches: string[]
+  page: number
+  limit: number
+  total: number
+  pages: number
+}
+export type BusinessCreatorDirectoryFilters = {
+  page?: number
+  limit?: number
+  q?: string
+  niches?: string[]
+  region?: string
+  platform?: "all" | "instagram" | "tiktok" | "youtube"
+  minFollowers?: number
+  maxFollowers?: number
+}
+export type BusinessConversation = {
+  id: string
+  mailboxId: string
+  contactEmail: string
+  contactName: string
+  subject: string
+  lastMessageAt: string
+  lastDirection: "inbound" | "outbound"
+  lastPreview: string
+  unreadCount: number
+  status: "open" | "archived" | "trash"
+  categoryId: string | null
+  contactPhotoUrl: string | null
+}
+export type BusinessInboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" }
+export type BusinessMessage = {
+  id: string
+  direction: "inbound" | "outbound"
+  fromAddress: string
+  fromName: string
+  toAddress: string
+  subject: string
+  html: string
+  text: string
+  status: string
+  sentAt: string
+  messageId: string | null
+  attachments?: Array<{ filename: string; size: number; contentType: string; downloadIndex: number; downloadable: boolean }>
+}
+
+async function businessRequest<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const res = await apiFetch(`${BASE_URL}${path}`, {
+    method,
+    globalLoading: false,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const error = new Error(data?.detail || data?.message || data?.error || "Could not complete the business workspace request")
+    Object.assign(error, { code: data?.error || "business_request_failed", detail: data?.detail || "" })
+    throw error
+  }
+  return data as T
+}
+
+export function getMyBusinessWorkspace(): Promise<BusinessWorkspaceOverview> {
+  return businessRequest("/business/me")
+}
+
+export function listBusinessCreators(params: BusinessCreatorDirectoryFilters = {}): Promise<BusinessCreatorDirectoryResponse> {
+  const query = new URLSearchParams()
+  if (params.page) query.set("page", String(params.page))
+  if (params.limit) query.set("limit", String(params.limit))
+  if (params.q?.trim()) query.set("q", params.q.trim())
+  if (params.niches?.length) query.set("niches", params.niches.join(","))
+  if (params.region?.trim()) query.set("region", params.region.trim())
+  if (params.platform && params.platform !== "all") query.set("platform", params.platform)
+  if (params.minFollowers !== undefined) query.set("minFollowers", String(params.minFollowers))
+  if (params.maxFollowers !== undefined) query.set("maxFollowers", String(params.maxFollowers))
+  const queryString = query.toString()
+  const suffix = queryString ? `?${queryString}` : ""
+  return businessRequest(`/business/me/creators${suffix}`)
+}
+
+export function createBusinessWorkspace(payload: { name: string; contactEmail: string; contactPhone: string }): Promise<BusinessWorkspaceOverview> {
+  return businessRequest("/business/workspaces", "POST", payload)
+}
+
+export function updateBusinessWorkspace(payload: Partial<Omit<BusinessWorkspaceProfile, "id" | "slug" | "createdAt" | "updatedAt">>): Promise<BusinessWorkspaceOverview> {
+  return businessRequest("/business/me", "PUT", payload)
+}
+
+export async function uploadBusinessWorkspaceLogo(file: File): Promise<{ logoUrl: string }> {
+  const form = new FormData()
+  form.append("image", file)
+  const res = await apiFetch(`${BASE_URL}/business/me/logo`, { method: "POST", body: form, globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not upload business logo")
+  return data as { logoUrl: string }
+}
+
+export async function uploadBusinessWorkspaceBanner(file: File): Promise<{ bannerUrl: string }> {
+  const form = new FormData()
+  form.append("image", file)
+  const res = await apiFetch(`${BASE_URL}/business/me/banner`, { method: "POST", body: form, globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not upload business banner")
+  return data as { bannerUrl: string }
+}
+
+export async function createBusinessMailbox(payload: { localPart: string; displayName?: string }) {
+  return businessRequest<{ mailbox: BusinessWorkspaceOverview["mailboxes"][number] }>("/business/me/mailboxes", "POST", payload)
+}
+
+export function deleteBusinessMailbox(mailboxId: string): Promise<{ ok: true }> {
+  return businessRequest(`/business/me/mailboxes/${encodeURIComponent(mailboxId)}`, "DELETE")
+}
+
+export function inviteBusinessMember(payload: { email: string; role: Exclude<BusinessRole, "owner"> }) {
+  return businessRequest<{ invitation: BusinessWorkspaceOverview["invitations"][number]; inviteUrl: string; emailSent: boolean }>("/business/me/invitations", "POST", payload)
+}
+
+export function acceptBusinessInvitation(token: string): Promise<{ ok: true; workspaceName: string }> {
+  return businessRequest(`/business/invitations/${encodeURIComponent(token)}/accept`, "POST", {})
+}
+
+export function revokeBusinessInvitation(invitationId: string): Promise<{ ok: true }> {
+  return businessRequest(`/business/me/invitations/${encodeURIComponent(invitationId)}`, "DELETE")
+}
+
+export function updateBusinessMemberRole(userId: string, role: Exclude<BusinessRole, "owner">): Promise<{ ok: true; role: BusinessRole }> {
+  return businessRequest(`/business/me/team/${encodeURIComponent(userId)}`, "PATCH", { role })
+}
+
+export function removeBusinessMember(userId: string): Promise<{ ok: true }> {
+  return businessRequest(`/business/me/team/${encodeURIComponent(userId)}`, "DELETE")
+}
+
+export async function listBusinessConversations(options: {
+  mailboxId?: string
+  folder?: "inbox" | "archive" | "trash" | "all"
+  search?: string
+  categoryId?: string
+  direction?: "inbound" | "outbound"
+  unreadOnly?: boolean
+  sortBy?: "newest" | "oldest" | "unread"
+  page?: number
+  limit?: number
+} = {}) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(options)) {
+    if (value !== undefined && value !== "") params.set(key, String(value))
+  }
+  return businessRequest<{ data: BusinessConversation[]; total: number; page: number; limit: number; pages: number; counts: { inbox: number; archive: number; trash: number; categories: Record<string, number> } }>(`/business/me/inbox/conversations?${params.toString()}`)
+}
+
+export function listBusinessInboxCategories() {
+  return businessRequest<{ categories: BusinessInboxCategory[] }>("/business/me/inbox/categories")
+}
+
+export function createBusinessInboxCategory(payload: { name: string; color: string; icon: BusinessInboxCategory["icon"] }) {
+  return businessRequest<{ category: BusinessInboxCategory }>("/business/me/inbox/categories", "POST", payload)
+}
+
+export function updateBusinessInboxCategory(categoryId: string, payload: { name: string; color: string; icon: BusinessInboxCategory["icon"] }) {
+  return businessRequest<{ category: BusinessInboxCategory }>(`/business/me/inbox/categories/${encodeURIComponent(categoryId)}`, "PATCH", payload)
+}
+
+export function deleteBusinessInboxCategory(categoryId: string) {
+  return businessRequest<{ ok: true }>(`/business/me/inbox/categories/${encodeURIComponent(categoryId)}`, "DELETE")
+}
+
+export function bulkUpdateBusinessConversations(payload: { ids: string[]; action: "archive" | "trash" | "restore" | "category"; categoryId?: string | null }) {
+  return businessRequest<{ ok: true; modifiedCount: number }>("/business/me/inbox/conversations/bulk", "POST", payload)
+}
+
+export function emptyBusinessInboxTrash() {
+  return businessRequest<{ ok: true; deletedCount: number }>("/business/me/inbox/trash", "DELETE")
+}
+
+export function getBusinessConversation(conversationId: string) {
+  return businessRequest<{ conversation: BusinessConversation; messages: BusinessMessage[] }>(`/business/me/inbox/conversations/${encodeURIComponent(conversationId)}`)
+}
+
+export function sendBusinessEmail(payload: {
+  mailboxId: string
+  to: string
+  contactName?: string
+  subject: string
+  text: string
+  idempotencyKey: string
+}) {
+  return businessRequest<{ ok: true; conversationId: string; message: BusinessMessage }>("/business/me/inbox/conversations", "POST", payload)
+}
+
+export function replyBusinessConversation(conversationId: string, payload: { text: string; idempotencyKey: string }) {
+  return businessRequest<{ ok: true; conversationId: string; message: BusinessMessage }>(`/business/me/inbox/conversations/${encodeURIComponent(conversationId)}/reply`, "POST", payload)
+}
+
+export async function downloadBusinessMessageAttachment(messageId: string, index: number): Promise<{ blob: Blob; filename: string }> {
+  const res = await apiFetch(`${BASE_URL}/business/me/inbox/messages/${encodeURIComponent(messageId)}/attachments/${index}`, { globalLoading: false })
+  if (!res.ok) throw new Error("Failed to download attachment")
+  const disposition = res.headers.get("content-disposition") || ""
+  const encoded = disposition.match(/filename="?([^";]+)"?/i)?.[1] || "attachment"
+  let filename = encoded
+  try { filename = decodeURIComponent(encoded) } catch {}
+  return { blob: await res.blob(), filename }
+}
+
+export function updateBusinessConversation(conversationId: string, patch: { status?: "open" | "archived" | "trash"; read?: boolean; categoryId?: string | null }) {
+  return businessRequest<{ conversation: BusinessConversation }>(`/business/me/inbox/conversations/${encodeURIComponent(conversationId)}`, "PATCH", patch)
+}
+
+export async function getSocialConnectUrl(platform: SocialPlatform): Promise<string> {
+  const res = await apiFetch(`${BASE_URL}/social/${platform}/connect-url`, {
+    method: "GET",
+    globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || typeof data?.url !== "string") {
+    throw new Error(data?.message || data?.error || `Could not connect ${platform}.`)
+  }
+  return data.url
+}
+
+export async function syncSocialAccount(platform: SocialPlatform): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/social/${platform}/sync`, {
+    method: "POST",
+    globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.message || data?.error || `Could not refresh ${platform} data.`)
+}
+
+export async function uploadMyCreatorProfilePhoto(file: File): Promise<{ ok: true; photoUrl: string }> {
+  const body = new FormData()
+  body.append("image", file)
+  const res = await apiFetch(`${BASE_URL}/user/me/profile-photo`, {
+    method: "PUT",
+    body,
+    globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not upload profile photo")
+  return data as { ok: true; photoUrl: string }
+}
+
+export async function deleteMyCreatorProfilePhoto(): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/user/me/profile-photo`, {
+    method: "DELETE",
+    globalLoading: false,
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data?.error || "Could not remove profile photo")
+  }
 }
 
 // ===== Templates =====
@@ -1268,7 +1681,8 @@ export type AdminUserRow = {
   firstName: string
   lastName: string
   username?: string             // local-part do email da plataforma (<username>@wecollably.com)
-  role: "Creator" | "Adm"
+  platformEmail?: string        // endereço WeCollably completo para seleção no Email Center
+  role: "Creator" | "Adm" | "Business"
   plan: PlanName
   planExpiresAt: string | null  // ISO — quando setado, plan expira nessa data
   planGrantedAt?: string | null // ISO — âncora do reset mensal (só users com grant)
@@ -1288,7 +1702,7 @@ export type AdminUsersResponse = {
 
 export async function listAdminUsers(params: {
   q?: string
-  role?: "Creator" | "Adm" | ""
+  role?: "Creator" | "Adm" | "Business" | ""
   // "gifted" é filtro sintético — equivale a planGrantedAt!=null AND plan!=free.
   plan?: PlanName | "gifted" | ""
   page?: number
@@ -2554,6 +2968,58 @@ export async function getAffiliateTierStats(): Promise<AffiliateTierStats> {
   return data as AffiliateTierStats
 }
 
+export type AffiliateReferralRecord = {
+  id: string
+  name: string
+  email: string
+  joinedAt: string | null
+  status: "Active" | "Pending" | "Cancelled"
+  plan: string
+  source: "link" | "code" | "admin"
+  lastPaymentAt: string | null
+  lastPaymentCents: number
+  lastCommissionCents: number
+  currency: string
+  paymentCount: number
+  totalCommissionCents: number
+}
+
+export type AffiliateReferralActivity = {
+  id: string
+  referredUserId: string
+  name: string
+  email: string
+  action: "joined" | "payment_confirmed" | "cancelled" | "support_changed" | "returned" | "code_updated"
+  title: string
+  at: string
+  code?: string | null
+  amountPaidCents?: number
+  commissionAmountCents?: number
+  currency?: string
+}
+
+export type AffiliateReferralsResponse = {
+  referrals: AffiliateReferralRecord[]
+  activity: AffiliateReferralActivity[]
+  counts: { All: number; Active: number; Pending: number; Cancelled: number }
+  page: number
+  limit: number
+  total: number
+  totalPages: number
+}
+
+export async function getAffiliateReferrals(
+  page = 1,
+  limit = 10,
+  status: "All" | "Active" | "Pending" | "Cancelled" = "All",
+): Promise<AffiliateReferralsResponse> {
+  const qs = new URLSearchParams({ page: String(page), limit: String(limit), status })
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/referrals?${qs.toString()}`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load affiliate referrals")
+  return data as AffiliateReferralsResponse
+}
+
 export type AffiliateSupportState = {
   canChange: boolean
   pendingSince: string | null
@@ -2804,11 +3270,10 @@ export type ConversationListItem = {
   lastOutboundOpenCount: number
   // True se alguma message da thread tem anexo (metadata-only)
   hasAttachments: boolean
-  isStarred: boolean
   categoryId: string | null
 }
 
-export type InboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" | "star" | "heart" }
+export type InboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" }
 
 export type ConversationDetail = {
   id: string
@@ -2859,7 +3324,6 @@ export async function listConversations(opts?: {
   before?: string
   beforeId?: string
   includeTotalUnread?: boolean
-  starred?: boolean
   dateFrom?: string
   dateTo?: string
   sender?: string
@@ -2873,7 +3337,6 @@ export async function listConversations(opts?: {
   const qs = new URLSearchParams()
   if (opts?.status) qs.set("status", opts.status)
   if (opts?.trash)  qs.set("trash", "true")
-  if (opts?.starred) qs.set("starred", "true")
   if (opts?.dateFrom) qs.set("dateFrom", opts.dateFrom)
   if (opts?.dateTo) qs.set("dateTo", opts.dateTo)
   if (opts?.sender) qs.set("sender", opts.sender)
@@ -3001,17 +3464,6 @@ export async function archiveConversation(id: string, archived: boolean) {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to archive")
   return data as { ok: true; status: string }
-}
-
-export async function setConversationStarred(id: string, starred: boolean) {
-  const res = await apiFetch(`${API_ORIGIN}/inbox/conversations/${id}/star`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ starred }),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to update favorite")
-  return data as { ok: true; isStarred: boolean }
 }
 
 export async function listInboxCategories(options: { globalLoading?: boolean } = {}) {
@@ -3326,6 +3778,9 @@ export type AdminEmailMailbox = {
 
 export type AdminEmailMessage = {
   id: string
+  threadId: string | null
+  contactEmail: string
+  threadMessageCount: number
   direction: "inbound" | "outbound"
   fromAddress: string
   fromName: string
@@ -3397,6 +3852,14 @@ export async function listAdminEmailMessages(localPart: string, folder: "inbox" 
   const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/${encodeURIComponent(localPart)}/messages?${query}`)
   const d = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(d?.error || "Failed to load messages")
+  return { data: d.data || [], total: Number(d.total || 0) }
+}
+
+export async function getAdminEmailThread(localPart: string, threadId: string, contactEmail: string): Promise<{ data: AdminEmailMessage[]; total: number }> {
+  const query = new URLSearchParams({ contactEmail })
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/${encodeURIComponent(localPart)}/messages/threads/${encodeURIComponent(threadId)}?${query}`)
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to load email conversation")
   return { data: d.data || [], total: Number(d.total || 0) }
 }
 

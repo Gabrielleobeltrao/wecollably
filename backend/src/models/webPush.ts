@@ -86,3 +86,43 @@ const WebPushNotificationSchema = new Schema(
 )
 
 export const WebPushNotification = model("WebPushNotification", WebPushNotificationSchema)
+
+const AppNotificationAuditSchema = new Schema(
+  {
+    userId: { type: String, required: true },
+    eventType: {
+      type: String,
+      enum: ["push_delivery", "pwa_install", "push_enabled", "push_disabled", "push_preferences_changed", "push_endpoint_expired", "in_app_popup"],
+      required: true,
+    },
+    actor: { type: String, enum: ["user", "admin", "system"], default: "system" },
+    actorUserId: { type: String, default: "" },
+    eventKey: { type: String, default: undefined },
+    source: { type: String, enum: ["automatic", "admin_broadcast", "scheduled", "account", "popup", ""], default: "" },
+    category: { type: String, enum: ["inbox", "usage", "billing", "affiliate", "productUpdates", ""], default: "" },
+    title: { type: String, default: "", maxlength: 70 },
+    body: { type: String, default: "", maxlength: 180 },
+    url: { type: String, default: "", maxlength: 500 },
+    deliveryStatus: { type: String, enum: ["sending", "accepted", "partial", "failed", ""], default: "" },
+    targetedDevices: { type: Number, default: 0 },
+    acceptedDevices: { type: Number, default: 0 },
+    failedDevices: { type: Number, default: 0 },
+    sentAt: { type: Date, default: null },
+    receivedAt: { type: Date, default: null },
+    clickedAt: { type: Date, default: null },
+    platform: { type: String, default: "" },
+    popupKey: { type: String, default: "" },
+    popupAction: { type: String, default: "" },
+    details: { type: Schema.Types.Mixed, default: undefined },
+  },
+  { timestamps: { createdAt: true, updatedAt: false }, collection: "appNotificationAudit" },
+)
+AppNotificationAuditSchema.index({ userId: 1, createdAt: -1 })
+AppNotificationAuditSchema.index({ eventType: 1, createdAt: -1 })
+AppNotificationAuditSchema.index(
+  { userId: 1, eventKey: 1 },
+  { unique: true, partialFilterExpression: { eventKey: { $type: "string" } } },
+)
+
+/** Audit trail for push attempts/receipts, PWA signals, preference changes and app pop-ups. */
+export const AppNotificationAudit = model("AppNotificationAudit", AppNotificationAuditSchema)

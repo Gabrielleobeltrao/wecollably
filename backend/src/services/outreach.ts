@@ -6,6 +6,8 @@ import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { getMailer } from "./mailer/index.js"
 import { invalidateInboxSummary } from "./inboxSummary.js"
+import { deliverInternalEmail, isPlatformEmailAddress, stripInternalOpenPixel } from "./internalEmail.js"
+import { uploadAttachment } from "./attachmentStorage.js"
 import {
   assertEmailQuotaAvailable,
   assertQueuedEmailWithinQuota,
@@ -75,8 +77,9 @@ function generateReplyToken(): string {
  * sem brandId. Cria Conversation com brandId=null, sem follow-up, sem cooldown
  * e sem update de brand stats. Subject + body + (anexos opcionais).
  *
- * Replies do destinatário caem no webhook via In-Reply-To → roteiam pra essa
- * mesma conv (mesmo padrão do outreach normal).
+ * Replies do destinatário usam um endereço de resposta exclusivo da conversa.
+ * Esse roteamento continua funcionando mesmo quando o provider não expõe o
+ * Message-ID SMTP no retorno do envio.
  */
 export async function startCustomEmail(input: {
   userId: string
@@ -92,35 +95,40 @@ export async function startCustomEmail(input: {
 
   const user = await User.findById(input.userId).lean()
   if (!user) throw new Error("user_not_found")
-  await assertEmailQuotaAvailable(input.userId, user)
 
   const toEmail = input.toEmail.toLowerCase().trim()
   if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
     throw new Error("invalid_recipient_email")
   }
+  const internal = isPlatformEmailAddress(toEmail)
+  await assertEmailQuotaAvailable(input.userId, user)
 
-  const convId = new mongoose.Types.ObjectId()
   const replyToken = generateReplyToken()
   const localPart = (user as any).username
     || slugifyName((user as any).firstName, (user as any).lastName)
   const fromAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
   const fromName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
-  const replyAddress = fromAddress
+  const replyAddress = `creator-${replyToken}@${MAIL_FROM_DOMAIN}`
 
   // brandId: null indica conv manual. UI mostra `brandEmail` como display.
-  const conv = await Conversation.create({
-    _id:           convId,
-    userId:        input.userId,
-    brandId:       null,
-    brandEmail:    toEmail,
-    replyAddress,
-    replyToken,
-    subject:       input.subject,
-    lastMessageAt: new Date(),
-    status:        "open",
-    followupIndex: 0,
-    followupMax:   0,
-  })
+  const now = new Date()
+  let conv: any = await Conversation.findOne({ userId: input.userId, brandEmail: toEmail, deletedAt: null }).sort({ lastMessageAt: -1 })
+  let createdConversation = false
+  if (!conv) {
+    conv = await Conversation.create({
+      userId:        input.userId,
+      brandId:       null,
+      brandEmail:    toEmail,
+      replyAddress,
+      replyToken,
+      subject:       input.subject,
+      lastMessageAt: now,
+      status:        "open",
+      followupIndex: 0,
+      followupMax:   0,
+    })
+    createdConversation = true
+  }
   void invalidateInboxSummary(String(input.userId))
 
   const msg = await Message.create({
@@ -131,21 +139,77 @@ export async function startCustomEmail(input: {
     fromName,
     toAddress:      toEmail,
     subject:        input.subject,
-    html:           input.html,
+    html:           internal ? stripInternalOpenPixel(input.html) : input.html,
     text:           input.text || "",
-    provider:       "resend",
+    provider:       internal ? "internal" : "resend",
     status:         "queued",
-    trackingId:     input.trackingId || null,
+    trackingId:     internal ? null : (input.trackingId || null),
+    // Platform-to-platform delivery skips Resend, but still consumes the
+    // creator's monthly sending allowance just like an external new email.
     countsTowardEmailQuota: true,
   })
 
   try {
+    if (!createdConversation) {
+      conv.replyToken = conv.replyToken || replyToken
+      conv.replyAddress = `creator-${conv.replyToken}@${MAIL_FROM_DOMAIN}`
+      conv.subject = input.subject
+      conv.lastMessageAt = now
+      conv.status = "open"
+      conv.followupIndex = 0
+      conv.followupMax = 0
+      conv.nextFollowupAt = null
+      conv.repliedAt = null
+      await conv.save()
+    }
+
+    if (internal) {
+      const attachments: Array<{ filename: string; size: number; contentType: string; gridfsId: mongoose.Types.ObjectId }> = []
+      for (const attachment of input.attachments || []) {
+        const content = String(attachment.content || "").replace(/^data:[^;]+;base64,/i, "")
+        const buffer = Buffer.from(content, "base64")
+        if (!buffer.length) continue
+        const contentType = attachment.contentType || "application/octet-stream"
+        const gridfsId = await uploadAttachment({
+          buffer,
+          filename: attachment.filename,
+          contentType,
+          userId: input.userId,
+          messageId: String(msg._id),
+        })
+        attachments.push({ filename: attachment.filename, size: buffer.length, contentType, gridfsId })
+      }
+      if (attachments.length) {
+        msg.set("attachments", attachments)
+        await msg.save()
+      }
+      const delivered = await deliverInternalEmail({
+        deliveryId: `creator:${String(msg._id)}`,
+        fromAddress,
+        fromName,
+        toAddress: toEmail,
+        subject: input.subject,
+        html: stripInternalOpenPixel(input.html),
+        text: input.text || "",
+        attachments,
+      })
+      if (!delivered.handled || !delivered.delivered) {
+        throw Object.assign(new Error(delivered.error || "internal_delivery_failed"), {
+          code: delivered.error || "internal_delivery_failed",
+        })
+      }
+      await Message.updateOne({ _id: msg._id }, { $set: { status: "sent", provider: "internal", trackingId: null } })
+      await Conversation.updateOne({ _id: conv._id }, { $set: { lastMessageAt: new Date(), status: "open" } })
+      void invalidateInboxSummary(String(input.userId))
+      return { conversationId: conv._id.toString(), messageId: msg._id.toString(), internal: true }
+    }
+
     await assertQueuedEmailWithinQuota(msg._id, input.userId, user)
     const mailer = getMailer()
     const result = await mailer.send({
       from:    { address: fromAddress, name: fromName || undefined },
       to:      toEmail,
-      replyTo: replyAddress,
+      replyTo: conv.replyAddress || replyAddress,
       subject: input.subject,
       html:    input.html,
       text:    input.text,
@@ -163,11 +227,11 @@ export async function startCustomEmail(input: {
         messageId:     result.messageId,
       } },
     )
-    return { conversationId: conv._id.toString(), messageId: msg._id.toString() }
+    return { conversationId: conv._id.toString(), messageId: msg._id.toString(), internal: false }
   } catch (e: any) {
     if (e?.code === EMAIL_MONTH_QUOTA_EXCEEDED) {
       await Message.deleteOne({ _id: msg._id })
-      await Conversation.deleteOne({ _id: conv._id })
+      if (createdConversation) await Conversation.deleteOne({ _id: conv._id })
       void invalidateInboxSummary(String(input.userId))
       throw e
     }
@@ -187,6 +251,7 @@ type StartOutreachInput = {
   html: string
   text?: string
   trackingId?: string
+  campaignId?: string
   attachments?: Array<{ filename: string; content: string; contentType?: string }>
   // Config de follow-up POR ENVIO (substituiu o user.followupSettings global)
   followup?: {
@@ -273,7 +338,6 @@ export async function startOutreach(input: StartOutreachInput) {
   ])
   if (!user)  throw new Error("user_not_found")
   if (!brand) throw new Error("brand_not_found")
-  await assertEmailQuotaAvailable(input.userId, user)
 
   // Valida que o brandEmail informado realmente pertence à brand.
   const brandEmail = input.brandEmail.toLowerCase().trim()
@@ -283,9 +347,10 @@ export async function startOutreach(input: StartOutreachInput) {
     return addr && String(addr).toLowerCase().trim() === brandEmail
   })
   if (!match) throw new Error("brand_email_not_in_list")
+  const internal = isPlatformEmailAddress(brandEmail)
+  await assertEmailQuotaAvailable(input.userId, user)
 
   // Pré-gera _id + token curto (mantido por compat — convos antigas usavam ele no Reply-To).
-  const convId = new mongoose.Types.ObjectId()
   const replyToken = generateReplyToken()
 
   // Username é a fonte de verdade do local-part. Se não tem (legacy), cai pro slug do nome.
@@ -294,10 +359,9 @@ export async function startOutreach(input: StartOutreachInput) {
   const fromAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
   const fromName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
 
-  // Reply-To agora é o mesmo endereço do From (sem subdomínio).
-  // Roteamento da reply usa In-Reply-To header (Tier 1) → fallback smart match (Tier 2).
-  // Legacy: convos antigas têm replyAddress em reply.wecollably.com — webhook trata.
-  const replyAddress = fromAddress
+  // Cada conversa tem Reply-To próprio. Isso mantém os replies na thread certa
+  // mesmo quando Resend não retorna o Message-ID SMTP da mensagem enviada.
+  const replyAddress = `creator-${replyToken}@${MAIL_FROM_DOMAIN}`
 
   // ===== Follow-up snapshot =====
   // Config vem do POPUP de contato (por-envio) ou do campaignDispatcher.
@@ -311,7 +375,7 @@ export async function startOutreach(input: StartOutreachInput) {
   const fuSteps = Number.isFinite((fuInput as any).steps)
     ? Math.max(0, Number((fuInput as any).steps))
     : fuTemplateIds.length
-  const fuEnabled   = hasFollowups((user as any).plan) && !!fuInput.enabled && fuSteps > 0
+  const fuEnabled   = !internal && hasFollowups((user as any).plan) && !!fuInput.enabled && fuSteps > 0
   const fuDelayDays = Number.isFinite(fuInput.delayDays) ? Number(fuInput.delayDays) : 15
   const fuMax       = fuEnabled ? fuSteps : 0
   const firstFollowupAt = fuEnabled
@@ -320,22 +384,34 @@ export async function startOutreach(input: StartOutreachInput) {
 
   // Cria a conversation antes do envio pra que mesmo se o provider falhar
   // a thread fique persistida com a Message em status "failed".
-  const conv = await Conversation.create({
-    _id:           convId,
-    userId:        input.userId,
-    brandId:       input.brandId,
+  const conversationScope: Record<string, unknown> = {
+    userId: input.userId,
     brandEmail,
-    replyAddress,
-    replyToken,
-    subject:       input.subject,
-    lastMessageAt: new Date(),
-    status:        "open",
-    followupIndex: 0,
-    followupMax:   fuMax,
-    followupDelayDays:   fuDelayDays,
-    followupTemplateIds: fuTemplateIds,
-    nextFollowupAt:      firstFollowupAt,
-  })
+    deletedAt: null,
+  }
+  let conv: any = await Conversation.findOne(conversationScope).sort({ lastMessageAt: -1 })
+  let createdConversation = false
+  if (!conv) {
+    conv = await Conversation.create({
+      ...conversationScope,
+      brandId:       internal ? null : input.brandId,
+      ...(!internal && input.campaignId ? {
+        campaignId: new mongoose.Types.ObjectId(input.campaignId),
+        campaignIds: [new mongoose.Types.ObjectId(input.campaignId)],
+      } : {}),
+      replyAddress,
+      replyToken,
+      subject:       input.subject,
+      lastMessageAt: new Date(),
+      status:        "open",
+      followupIndex: 0,
+      followupMax:   fuMax,
+      followupDelayDays:   fuDelayDays,
+      followupTemplateIds: fuTemplateIds,
+      nextFollowupAt:      firstFollowupAt,
+    })
+    createdConversation = true
+  }
   void invalidateInboxSummary(String(input.userId))
 
   const msg = await Message.create({
@@ -346,16 +422,83 @@ export async function startOutreach(input: StartOutreachInput) {
     fromName,
     toAddress:      brandEmail,
     subject:        input.subject,
-    html:           input.html,
+    html:           internal ? stripInternalOpenPixel(input.html) : input.html,
     text:           input.text || "",
-    provider:       "resend",
+    provider:       internal ? "internal" : "resend",
     status:         "queued",
-    trackingId:     input.trackingId || null,
+    trackingId:     internal ? null : (input.trackingId || null),
+    // Internal delivery avoids provider cost, not the creator's plan quota.
     countsTowardEmailQuota: true,
   })
 
   try {
     await assertQueuedEmailWithinQuota(msg._id, input.userId, user)
+
+    if (!createdConversation) {
+      conv.replyToken = conv.replyToken || replyToken
+      conv.replyAddress = `creator-${conv.replyToken}@${MAIL_FROM_DOMAIN}`
+      conv.brandId = internal ? null : input.brandId
+      if (!internal && input.campaignId) {
+        const campaignObjectId = new mongoose.Types.ObjectId(input.campaignId)
+        conv.campaignId = campaignObjectId
+        const campaignIds = Array.isArray(conv.campaignIds) ? conv.campaignIds.map(String) : []
+        if (!campaignIds.includes(String(campaignObjectId))) conv.campaignIds = [...campaignIds, campaignObjectId]
+      }
+      conv.subject = input.subject
+      conv.lastMessageAt = new Date()
+      conv.status = "open"
+      conv.followupIndex = 0
+      conv.followupMax = fuMax
+      conv.followupDelayDays = fuDelayDays
+      conv.followupTemplateIds = fuTemplateIds
+      conv.nextFollowupAt = firstFollowupAt
+      conv.repliedAt = null
+      conv.stopReason = null
+      await conv.save()
+    }
+
+    if (internal) {
+      const attachments: Array<{ filename: string; size: number; contentType: string; gridfsId: mongoose.Types.ObjectId }> = []
+      for (const attachment of input.attachments || []) {
+        const content = String(attachment.content || "").replace(/^data:[^;]+;base64,/i, "")
+        const buffer = Buffer.from(content, "base64")
+        if (!buffer.length) continue
+        const contentType = attachment.contentType || "application/octet-stream"
+        const gridfsId = await uploadAttachment({
+          buffer,
+          filename: attachment.filename,
+          contentType,
+          userId: input.userId,
+          messageId: String(msg._id),
+        })
+        attachments.push({ filename: attachment.filename, size: buffer.length, contentType, gridfsId })
+      }
+      if (attachments.length) {
+        msg.set("attachments", attachments)
+        await msg.save()
+      }
+      const delivered = await deliverInternalEmail({
+        deliveryId: `creator:${String(msg._id)}`,
+        fromAddress,
+        fromName,
+        toAddress: brandEmail,
+        subject: input.subject,
+        html: stripInternalOpenPixel(input.html),
+        text: input.text || "",
+        attachments,
+      })
+      if (!delivered.handled || !delivered.delivered) {
+        throw Object.assign(new Error(delivered.error || "internal_delivery_failed"), {
+          code: delivered.error || "internal_delivery_failed",
+        })
+      }
+      await Message.updateOne({ _id: msg._id }, { $set: { status: "sent", provider: "internal", trackingId: null } })
+      await Conversation.updateOne({ _id: conv._id }, {
+        $set: { lastMessageAt: new Date(), status: "open", nextFollowupAt: null, nextOnrFollowupAt: null },
+      })
+      void invalidateInboxSummary(String(input.userId))
+      return { conversationId: conv._id.toString(), messageId: msg._id.toString(), internal: true }
+    }
 
     // Stats: incrementa conversationCount da brand e recalcula score only
     // after the queued email has reserved a valid quota slot.
@@ -376,7 +519,7 @@ export async function startOutreach(input: StartOutreachInput) {
     const result = await mailer.send({
       from:    { address: fromAddress, name: fromName || undefined },
       to:      brandEmail,
-      replyTo: replyAddress,
+      replyTo: conv.replyAddress || replyAddress,
       subject: input.subject,
       html:    input.html,
       text:    input.text,
@@ -402,7 +545,7 @@ export async function startOutreach(input: StartOutreachInput) {
   } catch (e: any) {
     if (e?.code === EMAIL_MONTH_QUOTA_EXCEEDED) {
       await Message.deleteOne({ _id: msg._id })
-      await Conversation.deleteOne({ _id: conv._id })
+      if (createdConversation) await Conversation.deleteOne({ _id: conv._id })
       void invalidateInboxSummary(String(input.userId))
       throw e
     }

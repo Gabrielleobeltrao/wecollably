@@ -25,6 +25,6 @@ export default function ProtectedRoute() {
       <button type="button" onClick={() => window.location.reload()} className="mt-4 h-9 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-5 text-xs font-bold text-white">Reload WeCollably</button>
     </div>}
   </main>
-  if (!session) return <Navigate to="/login" replace state={{ from: location }} />
+  if (!session) return <Navigate to={location.pathname.startsWith("/business") ? "/business/login" : "/login"} replace state={{ from: location }} />
   return <Outlet />
 }

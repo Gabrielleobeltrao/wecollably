@@ -1,0 +1,104 @@
+import { useState, type FormEvent } from "react"
+import { AlertCircle, ArrowRight, Building2, Lock, Mail, Phone, UserRound } from "lucide-react"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
+import { authClient } from "../../lib/authClient"
+import { acceptBusinessInvitation, createBusinessWorkspace, getMyBusinessWorkspace } from "../../lib/api"
+
+type Mode = "login" | "register"
+
+export default function BusinessAuth({ mode }: { mode: Mode }) {
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const inviteToken = searchParams.get("invite") || ""
+  const [firstName, setFirstName] = useState("")
+  const [lastName, setLastName] = useState("")
+  const [businessName, setBusinessName] = useState("")
+  const [email, setEmail] = useState("")
+  const [contactEmail, setContactEmail] = useState("")
+  const [phone, setPhone] = useState("")
+  const [password, setPassword] = useState("")
+  const [error, setError] = useState("")
+  const [busy, setBusy] = useState(false)
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    setError("")
+    setBusy(true)
+    const normalizedEmail = email.trim().toLowerCase()
+    try {
+      if (mode === "login") {
+        const result = await authClient.signIn.email({ email: normalizedEmail, password, rememberMe: true })
+        if (result.error) throw new Error(result.error.message || "Business sign in failed.")
+        await authClient.getSession()
+        if (inviteToken) await acceptBusinessInvitation(inviteToken)
+        else await getMyBusinessWorkspace()
+        navigate("/business/inbox", { replace: true })
+        return
+      }
+
+      if (!inviteToken && businessName.trim().length < 2) throw new Error("Enter your business name.")
+      if (!firstName.trim() || !lastName.trim()) throw new Error("Enter the account owner’s first and last name.")
+      if (password.length < 8) throw new Error("Password must contain at least 8 characters.")
+      if (!inviteToken && !contactEmail.trim()) throw new Error("Enter a business contact email.")
+
+      const fullName = `${firstName.trim()} ${lastName.trim()}`
+      const signup = await authClient.signUp.email({
+        email: normalizedEmail,
+        password,
+        name: fullName,
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        rememberMe: true,
+      } as any)
+      if (signup.error) throw new Error(signup.error.message || "Business account creation failed.")
+      await authClient.signIn.email({ email: normalizedEmail, password, rememberMe: true }).catch(() => null)
+      await authClient.getSession()
+      if (inviteToken) await acceptBusinessInvitation(inviteToken)
+      else await createBusinessWorkspace({ name: businessName.trim(), contactEmail: contactEmail.trim(), contactPhone: phone.trim() })
+      navigate("/business/inbox", { replace: true })
+    } catch (cause: any) {
+      const message = String(cause?.message || "Could not open your business workspace.")
+      if (message === "business_workspace_not_found") {
+        setError("This login does not have a business workspace yet. Create one or open the invitation sent to your email.")
+      } else if (message === "business_invitation_email_mismatch") {
+        setError("Sign in with the email address that received this invitation.")
+      } else if (message === "USER_ALREADY_EXISTS" || /already exists|already registered/i.test(message)) {
+        setError("An account already uses this email. Sign in, or use the invitation link if you were invited to a workspace.")
+      } else setError(message.replaceAll("_", " "))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const loginHref = inviteToken ? `/business/login?invite=${encodeURIComponent(inviteToken)}` : "/business/login"
+
+  return <main className="grid min-h-dvh bg-[#fbfaff] lg:grid-cols-2">
+    <aside className="relative hidden overflow-hidden gradient-brand p-12 text-white lg:flex lg:flex-col lg:justify-between"><div className="absolute -left-20 -top-24 h-96 w-96 rounded-full bg-pink-300/40 blur-3xl" /><div className="absolute -bottom-24 -right-20 h-96 w-96 rounded-full bg-amber-200/35 blur-3xl" /><Link to="/for-business" className="relative flex items-center gap-2"><img src="/wecollably-white.svg" className="h-9 w-9" alt="" /><span className="text-xl font-bold">WeCollably for Business</span></Link><div className="relative max-w-lg"><span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-bold"><Building2 size={14} /> Business workspace access</span><h1 className="mt-6 text-4xl font-black leading-tight">Keep your creator partnerships moving.</h1><p className="mt-4 leading-7 text-white/80">Share an inbox with your team, organize business contacts and build a home for your brand on WeCollably.</p><div className="mt-8 flex gap-3 text-xs font-bold"><span className="rounded-full border border-white/20 bg-white/10 px-3 py-2">Shared inbox</span><span className="rounded-full border border-white/20 bg-white/10 px-3 py-2">Team roles</span><span className="rounded-full border border-white/20 bg-white/10 px-3 py-2">Business profile</span></div></div><div className="relative text-xs text-white/65">© {new Date().getFullYear()} WeCollably</div></aside>
+
+    <section className="flex items-center justify-center px-5 py-10 sm:px-9"><div className="w-full max-w-lg"><Link to="/for-business" className="mb-7 inline-flex items-center gap-2 lg:hidden"><img src="/wecollably.svg" className="h-8 w-8" alt="" /><span className="font-bold gradient-brand-text">WeCollably for Business</span></Link><div className="mb-7"><div className="text-[10px] font-extrabold uppercase tracking-[.16em] text-[#8a7db5]">{inviteToken ? "Team invitation" : "Business workspace"}</div><h2 className="mt-2 text-3xl font-black tracking-tight text-[#2f2b54]">{mode === "login" ? "Welcome back" : inviteToken ? "Join your team" : "Create your business account"}</h2><p className="mt-2 text-sm leading-6 text-[#77718f]">{mode === "login" ? "Sign in with your business account to continue." : inviteToken ? "Create or sign in to the account for the invited email address." : "Set up the workspace owner and your company contact details."}</p></div>
+      {error && <div role="alert" className="mb-5 flex items-start gap-2.5 rounded-2xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700"><AlertCircle size={16} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
+      <form onSubmit={onSubmit} className="space-y-4">
+        {mode === "register" && <>
+          <div className="grid grid-cols-2 gap-3"><Field label="First name" icon={<UserRound size={15} />} value={firstName} onChange={setFirstName} placeholder="First name" autoComplete="given-name" required /><Field label="Last name" value={lastName} onChange={setLastName} placeholder="Last name" autoComplete="family-name" required /></div>
+          {!inviteToken && <Field label="Business name" icon={<Building2 size={15} />} value={businessName} onChange={setBusinessName} placeholder="Your company" required />}
+        </>}
+        <Field label={mode === "register" ? "Account email" : "Email"} icon={<Mail size={15} />} type="email" value={email} onChange={setEmail} placeholder="you@company.com" autoComplete="email" required />
+        {mode === "register" && !inviteToken && <>
+          <Field label="Business contact email" icon={<Mail size={15} />} type="email" value={contactEmail} onChange={setContactEmail} placeholder="partnerships@company.com" autoComplete="email" required />
+          <Field label="Business phone" icon={<Phone size={15} />} type="tel" value={phone} onChange={setPhone} placeholder="+1 (555) 000-0000" autoComplete="tel" />
+        </>}
+        <Field label="Password" icon={<Lock size={15} />} type="password" value={password} onChange={setPassword} placeholder="At least 8 characters" autoComplete={mode === "login" ? "current-password" : "new-password"} required />
+        <button type="submit" disabled={busy} className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full gradient-brand text-sm font-bold text-white shadow-lg shadow-fuchsia-500/15 disabled:opacity-55">{busy ? "Please wait…" : <>{mode === "login" ? "Sign in to business" : inviteToken ? "Accept invitation" : "Create business workspace"} <ArrowRight size={16} /></>}</button>
+      </form>
+      <p className="mt-6 text-center text-sm text-[#77718f]">{mode === "login" ? <>New to WeCollably for Business? <Link to={inviteToken ? `/business/register?invite=${encodeURIComponent(inviteToken)}` : "/business/register"} className="font-bold text-[#5e51a8]">Create an account</Link></> : <>Already have an account? <Link to={loginHref} className="font-bold text-[#5e51a8]">Business log in</Link></>}</p>
+      <p className="mt-6 text-center text-[11px] text-[#a09aae]">Your WeCollably creator account remains available separately.</p>
+    </div></section>
+  </main>
+}
+
+function Field({ label, icon, type = "text", value, onChange, placeholder, autoComplete, required = false }: {
+  label: string; icon?: React.ReactNode; type?: string; value: string; onChange: (value: string) => void
+  placeholder: string; autoComplete?: string; required?: boolean
+}) {
+  return <label className="block"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#655d79]">{label}</span><span className="relative block">{icon && <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[#a09aae]">{icon}</span>}<input type={type} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} autoComplete={autoComplete} required={required} className={`h-12 w-full rounded-2xl border border-[#e6e1ee] bg-white text-sm text-[#2f2b54] outline-none transition placeholder:text-[#aaa4b8] focus:border-[#8e80bf] focus:ring-2 focus:ring-[#8e80bf]/10 ${icon ? "pl-11" : "px-4"}`} /></span></label>
+}

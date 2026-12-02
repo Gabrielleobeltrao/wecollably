@@ -1,4 +1,5 @@
 import { AdminEmailMailbox } from "../models/adminEmail.js"
+import crypto from "crypto"
 
 export function getMailDomain(): string {
   return (process.env.MAIL_FROM_DOMAIN || "").trim().toLowerCase().replace(/^@/, "")
@@ -7,6 +8,18 @@ export function getMailDomain(): string {
 export function getNoReplyAddress(): string {
   const domain = getMailDomain() || "wecollably.com"
   return `noreply@${domain}`
+}
+
+/** Stable conversation identity for a mailbox and the person on the other side. */
+export function getAdminEmailThreadId(mailboxId: unknown, contactEmail: unknown): string {
+  const mailbox = String(mailboxId || "").trim()
+  const contact = String(contactEmail || "").trim().toLowerCase()
+  return crypto.createHash("sha256").update(`${mailbox}:${contact}`).digest("hex").slice(0, 32)
+}
+
+export function getAdminEmailThreadReplyAddress(threadId: string): string {
+  const domain = getMailDomain() || "wecollably.com"
+  return `company-${threadId}@${domain}`
 }
 
 /** Impede que um admin salve um remetente externo ou um alias não cadastrado. */

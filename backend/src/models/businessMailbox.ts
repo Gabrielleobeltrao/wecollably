@@ -1,0 +1,27 @@
+import { model, Schema, Types } from "mongoose"
+
+const BusinessMailboxSchema = new Schema({
+  workspaceId: { type: Schema.Types.ObjectId, ref: "BusinessWorkspace", required: true },
+  localPart: { type: String, required: true, lowercase: true, trim: true },
+  address: { type: String, required: true, lowercase: true, trim: true, unique: true },
+  displayName: { type: String, default: "", trim: true, maxlength: 120 },
+  isPrimary: { type: Boolean, default: false },
+  isActive: { type: Boolean, default: true, index: true },
+  createdByUserId: { type: String, required: true },
+}, { timestamps: true })
+
+BusinessMailboxSchema.index({ workspaceId: 1, localPart: 1 }, { unique: true })
+
+export type BusinessMailboxDoc = {
+  _id: Types.ObjectId
+  workspaceId: Types.ObjectId
+  localPart: string
+  address: string
+  displayName: string
+  isPrimary: boolean
+  isActive: boolean
+  createdByUserId: string
+  createdAt: Date
+}
+
+export const BusinessMailbox = model<BusinessMailboxDoc>("BusinessMailbox", BusinessMailboxSchema)

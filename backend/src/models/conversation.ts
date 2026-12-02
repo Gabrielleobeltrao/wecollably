@@ -25,7 +25,6 @@ const ConversationSchema = new Schema(
       enum: ["open", "replied", "archived", "closed"],
       default: "open",
     },
-    isStarred: { type: Boolean, default: false, index: true },
     categoryId: { type: Schema.Types.ObjectId, ref: "InboxCategory", default: null, index: true },
 
     // Quantos inbound messages ainda não foram vistos pelo creator.
@@ -55,6 +54,10 @@ const ConversationSchema = new Schema(
     //  - Lookup reverso ao receber reply/open pra atualizar Campaign.events
     //  - Trigger condicional do ONR follow-up (só pra convs de campanha)
     campaignId:         { type: Schema.Types.ObjectId, ref: "Campaign", default: null, index: true },
+    // Historial campaign memberships for a contact thread that is reused by a
+    // later campaign. `campaignId` remains the campaign currently driving its
+    // follow-up state; this array keeps prior campaign views from losing it.
+    campaignIds:        { type: [Schema.Types.ObjectId], ref: "Campaign", default: [], index: true },
     // Set quando o pixel de open dispara E a campaign tem openedNoreply.enabled.
     // followupSender consome esse field paralelo ao nextFollowupAt: quando dispara
     // ONR, cancela qualquer nextFollowupAt regular (regra: open detectado → cancela

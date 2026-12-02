@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import HomeCreator from './pages/HomeCreator'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
@@ -7,6 +7,7 @@ import Layout from './components/layout/Layout'
 import Brands from './pages/Brands'
 import InfluencerTemplate from './pages/InfluencerTemplate'
 import InfluencerProfile from './pages/InfluencerProfile'
+import PublicCreatorProfile from './pages/CreatorPublicProfile'
 import ProtectedRoute from './components/ProtectedRoute'
 import LandingPage from './pages/LandingPage'
 import Register from './pages/Registrer'
@@ -29,6 +30,26 @@ import ResetPassword from './pages/ResetPassword'
 import PrivacyPolicy from './pages/PrivacyPolicy'
 import TermsOfService from './pages/TermsOfService'
 import { captureAffiliateCode } from './lib/affiliateAttribution'
+import BusinessLanding from './pages/business/BusinessLanding'
+import BusinessAuth from './pages/business/BusinessAuth'
+import BusinessLayout from './components/business/BusinessLayout'
+import BusinessHome from './pages/business/BusinessHome'
+import BusinessInbox from './pages/business/BusinessInbox'
+import BusinessCreators from './pages/business/BusinessCreators'
+import BusinessProfile from './pages/business/BusinessProfile'
+import { fetchCurrentUser } from './lib/api'
+import BrandLoadingLogo from './components/BrandLoadingLogo'
+import { BUSINESS_FEATURE_ENABLED, BUSINESS_SIGNUP_ENABLED } from './lib/businessFeature'
+
+function BusinessFeatureRoute() {
+  if (!BUSINESS_FEATURE_ENABLED) return <Navigate to="/for-business" replace />
+  return <Outlet />
+}
+
+function BusinessSignupRoute() {
+  if (!BUSINESS_SIGNUP_ENABLED) return <Navigate to="/for-business?signup=coming-soon" replace />
+  return <BusinessAuth mode="register" />
+}
 
 function AppStartPage() {
   const standalone = window.matchMedia('(display-mode: standalone)').matches
@@ -61,6 +82,26 @@ function AffiliateReferralCapture() {
   }, [location.hash, location.pathname, location.search, navigate])
 
   return null
+}
+
+function CreatorAdminAccountRoute() {
+  const [role, setRole] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    setLoadFailed(false)
+    fetchCurrentUser({ globalLoading: false, timeoutMs: 12_000 })
+      .then((user: any) => { if (active) setRole(String(user?.role || 'Creator')) })
+      .catch(() => { if (active) setLoadFailed(true) })
+    return () => { active = false }
+  }, [attempt])
+
+  if (role === null && !loadFailed) return <main role="status" aria-label="Loading account" className="fixed inset-0 z-[20000] flex items-center justify-center bg-white"><BrandLoadingLogo className="h-16 w-16" /></main>
+  if (loadFailed) return <main className="fixed inset-0 z-[20000] flex items-center justify-center bg-white px-5"><div className="max-w-sm text-center"><h1 className="text-sm font-bold text-[#2f2b54]">Could not verify this account</h1><p className="mt-2 text-xs leading-5 text-[#77718f]">Reconnect to WeCollably and try again before opening this workspace.</p><button type="button" onClick={() => { setRole(null); setAttempt((current) => current + 1) }} className="mt-4 h-9 rounded-full gradient-brand px-5 text-xs font-bold text-white">Try again</button></div></main>
+  if (role === 'Business') return <Navigate to="/business/home" replace />
+  return <Outlet />
 }
 
 function App() {
@@ -116,7 +157,29 @@ function App() {
           } 
         />
 
+        <Route path="/for-business" element={<BusinessLanding />} />
+        <Route element={<BusinessFeatureRoute />}>
+          <Route path="/business/login" element={<BusinessAuth mode="login" />} />
+          <Route element={<ProtectedRoute />}>
+            <Route path="/business" element={<BusinessLayout />}>
+              <Route index element={<Navigate to="/business/home" replace />} />
+              <Route path="home" element={<BusinessHome />} />
+              <Route path="inbox" element={<BusinessInbox />} />
+              <Route path="creators" element={<BusinessCreators />} />
+              <Route path="profile" element={<BusinessProfile />} />
+            </Route>
+          </Route>
+        </Route>
+        <Route path="/business/register" element={<BusinessSignupRoute />} />
+
+        <Route
+          path="/creator/:slug"
+          element={<PublicCreatorProfile />}
+        />
+
         <Route element={<ProtectedRoute />}>
+
+          <Route element={<CreatorAdminAccountRoute />}>
 
           <Route 
             path="/HomeCreator" 
@@ -278,6 +341,8 @@ function App() {
               </Layout>
             }
           />
+
+          </Route>
 
         </Route>
 

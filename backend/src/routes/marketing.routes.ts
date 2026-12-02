@@ -9,7 +9,7 @@ import {
 } from "../controllers/marketing.controller.js"
 import {
   listAdminMailboxes, createAdminMailbox, archiveAdminMailbox,
-  restoreAdminMailbox, deleteAdminMailbox, listAdminMailboxMessages, sendAdminMailboxMessage, downloadAdminMailboxAttachment,
+  restoreAdminMailbox, deleteAdminMailbox, listAdminMailboxMessages, getAdminMailboxThread, sendAdminMailboxMessage, downloadAdminMailboxAttachment,
 } from "../controllers/adminEmail.controller.js"
 
 const router = Router()
@@ -29,6 +29,7 @@ router.delete("/admin/marketing/mailboxes/:id",                                 
 router.post  ("/admin/marketing/mailboxes/:id/restore",                           requireAuth, requireAdm, restoreAdminMailbox)
 router.delete("/admin/marketing/mailboxes/:id/permanent",                         requireAuth, requireAdm, deleteAdminMailbox)
 router.get   ("/admin/marketing/mailboxes/:localPart/messages",                  requireAuth, requireAdm, listAdminMailboxMessages)
+router.get   ("/admin/marketing/mailboxes/:localPart/messages/threads/:threadId", requireAuth, requireAdm, getAdminMailboxThread)
 router.post  ("/admin/marketing/mailboxes/:localPart/messages",                 requireAuth, requireAdm, sendAdminMailboxMessage)
 router.get   ("/admin/marketing/mailboxes/messages/:id/attachments/:idx",       requireAuth, requireAdm, downloadAdminMailboxAttachment)
 

@@ -6,8 +6,8 @@ import { useIsMobile } from "../lib/useIsMobile"
 import LandingPageMobile from "./LandingPageMobile"
 import {
   ArrowRight, Sparkles, Mail, Send, Repeat, Inbox, ShieldCheck, Layers, Zap, Users,
-  Star, Check, ChevronDown, Crown, Heart, Instagram,
-  Megaphone, Eye, Wand2, ArrowRightLeft, Calendar,
+  Check, ChevronDown, Crown, Heart, Instagram,
+  Megaphone, Eye, Wand2, Calendar,
   MailCheck, AlertTriangle, HelpCircle, Activity,
 } from "lucide-react"
 
@@ -139,7 +139,7 @@ function HeroMockup() {
           </div>
           <Pill className="bg-emerald-50 text-emerald-700">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            3 new replies
+            Inbox preview
           </Pill>
         </div>
 
@@ -366,250 +366,6 @@ function FAQItem({ q, a }: { q: string; a: string }) {
 }
 
 // =====================================================================
-// Testimonials carousel data — usado pelo TestimonialsCarousel.
-// Mais 3 itens que o desktop mostra ao mesmo tempo pra ter loop visível.
-// =====================================================================
-type Testimonial = {
-  name: string
-  initial: string
-  niche: string
-  quote: string
-  bold?: string                  // palavra/frase pra destacar com <strong>
-  color: string                  // gradient do avatar
-}
-const TESTIMONIALS: Testimonial[] = [
-  { name: "Camila R.", initial: "C", niche: "Beauty · 84k",     bold: "3 PR list spots",   quote: "I landed 3 PR list spots in my first month. Rare Beauty replied in 4 days. Game changer for someone who hates writing emails.",                       color: "from-pink-400 to-rose-500" },
-  { name: "Sofia M.",  initial: "S", niche: "Fashion · 32k",    bold: "weeks after",       quote: "The follow-up automation is unreal. I used to forget. Now I get replies weeks after my first pitch — feels like cheating.",                                 color: "from-violet-400 to-fuchsia-500" },
-  { name: "Léa B.",    initial: "L", niche: "Lifestyle · 110k", bold: "6 hours a week",    quote: "Everything's in one place. No more 47 Gmail tabs. The templates alone saved me 6 hours a week.",                                                          color: "from-amber-400 to-orange-500" },
-  { name: "Maya T.",   initial: "M", niche: "Beauty · 56k",     bold: "90 seconds",        quote: "Multi-send to 5 contacts at once with a saved template — what took me an hour now takes 90 seconds. No more copy-paste hell.",                              color: "from-cyan-400 to-sky-500" },
-  { name: "Bruna V.",  initial: "B", niche: "Wellness · 28k",   bold: "verified badges",   quote: "I started getting opens within the same day. The verified badges on contacts saved me from pitching dead inboxes.",                                          color: "from-emerald-400 to-teal-500" },
-  { name: "Ana C.",    initial: "A", niche: "Fashion · 67k",    bold: "gets my voice",     quote: "The AI generator gets my voice. It knows my niche, my stats, my style. I edit 2 sentences and ship — not staring at blank drafts anymore.",                  color: "from-fuchsia-400 to-purple-500" },
-]
-
-/** Renderiza o quote com a palavra-chave em <strong> (se presente).
- *  Split simples na primeira ocorrência — boa o bastante pra UI. */
-function renderQuote(text: string, bold?: string): React.ReactNode {
-  if (!bold) return text
-  const idx = text.indexOf(bold)
-  if (idx === -1) return text
-  return (
-    <>
-      {text.slice(0, idx)}
-      <strong>{bold}</strong>
-      {text.slice(idx + bold.length)}
-    </>
-  )
-}
-
-// =====================================================================
-// TestimonialsCarousel — slide lateral com morph entre estados.
-// Todos os cards têm a MESMA estrutura interna (não muda o DOM); o que
-// muda por posição é: scale, translateX, opacity, e backgrounds layered
-// (branco base + gradient overlay que fades). Tudo via CSS transition pra
-// animação simultânea de posição + cor + tamanho.
-// =====================================================================
-function TestimonialsCarousel() {
-  const [activeIdx, setActiveIdx] = useState(0)
-  const [paused, setPaused] = useState(false)
-  const total = TESTIMONIALS.length
-
-  useEffect(() => {
-    if (paused) return
-    const id = setInterval(() => setActiveIdx((i) => (i + 1) % total), 5000)
-    return () => clearInterval(id)
-  }, [paused, total])
-
-  // Distância circular ao centro: -3..-1..0..1..3 com wrap-around
-  function distanceFrom(i: number): number {
-    let d = i - activeIdx
-    if (d > total / 2)  d -= total
-    if (d < -total / 2) d += total
-    return d
-  }
-
-  // Navegação manual — loop infinito via wrap aritmético (+/- 1 com modulo).
-  const goPrev = () => setActiveIdx((i) => (i - 1 + total) % total)
-  const goNext = () => setActiveIdx((i) => (i + 1) % total)
-
-  return (
-    <div
-      className="mt-14"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-    >
-      {/* Track — relative + altura fixa pra cards posicionarem absolutamente.
-          Altura cobre o tamanho do card featured + sobra pro shadow. */}
-      <div className="relative h-[300px] sm:h-[280px] lg:h-[280px] flex items-center justify-center overflow-hidden">
-        {/* Setas prev/next — só desktop+, ficam acima dos cards (z-40 > 30) */}
-        <button
-          type="button"
-          onClick={goPrev}
-          aria-label="Previous testimonial"
-          className="hidden sm:flex absolute left-2 lg:left-6 top-1/2 -translate-y-1/2 z-40 h-11 w-11 rounded-full bg-white border border-[#efe7ff] text-[#5e51a8] shadow-lg shadow-fuchsia-500/10 items-center justify-center hover:bg-[#5e51a8] hover:text-white hover:border-[#5e51a8] transition"
-        >
-          <ChevronDown size={18} className="rotate-90" />
-        </button>
-        <button
-          type="button"
-          onClick={goNext}
-          aria-label="Next testimonial"
-          className="hidden sm:flex absolute right-2 lg:right-6 top-1/2 -translate-y-1/2 z-40 h-11 w-11 rounded-full bg-white border border-[#efe7ff] text-[#5e51a8] shadow-lg shadow-fuchsia-500/10 items-center justify-center hover:bg-[#5e51a8] hover:text-white hover:border-[#5e51a8] transition"
-        >
-          <ChevronDown size={18} className="-rotate-90" />
-        </button>
-        {TESTIMONIALS.map((t, i) => {
-          const d = distanceFrom(i)
-          // Mapeamento posição → estilos. ±1 = side; 0 = featured; resto = hidden.
-          // Mobile usa offsets menores pra side cards aparecerem só parcialmente.
-          const config =
-            d === 0  ? { tx: 0,    sc: 1,    op: 1,    z: 30, featured: true }
-          : d === -1 ? { tx: -260, sc: 0.78, op: 0.55, z: 20, featured: false }
-          : d ===  1 ? { tx: 260,  sc: 0.78, op: 0.55, z: 20, featured: false }
-          : d <  -1  ? { tx: -440, sc: 0.6,  op: 0,    z: 10, featured: false }
-          :            { tx: 440,  sc: 0.6,  op: 0,    z: 10, featured: false }
-
-          return (
-            <div
-              key={i}
-              className="absolute transition-all duration-700 ease-out"
-              style={{
-                transform: `translateX(${config.tx}px) scale(${config.sc})`,
-                opacity: config.op,
-                zIndex: config.z,
-                pointerEvents: config.featured ? "auto" : "none",
-              }}
-            >
-              <MorphingTestimonialCard t={t} isFeatured={config.featured} />
-            </div>
-          )
-        })}
-      </div>
-
-      {/* Dots de navegação */}
-      <div className="mt-6 flex items-center justify-center gap-2">
-        {TESTIMONIALS.map((_, i) => {
-          const isActive = i === activeIdx
-          return (
-            <button
-              key={i}
-              type="button"
-              onClick={() => setActiveIdx(i)}
-              aria-label={`Show testimonial ${i + 1}`}
-              className={`rounded-full transition-all duration-300 ${
-                isActive
-                  ? "w-6 h-2 bg-gradient-to-r from-[#5e51a8] to-[#bf2d99]"
-                  : "w-2 h-2 bg-[#e9e3ff] hover:bg-[#cabaf5]"
-              }`}
-            />
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
-/** Card de testimonial — TAMANHO INTERNO FIXO em todos os estados.
- *  Layout do texto não reflowa entre featured e side: padding, font-size,
- *  avatar e estrelas têm dimensões CONSTANTES. O que muda visualmente é a
- *  escala do wrapper (controlada externamente) e os ESTILOS DE COR/BG via
- *  layered backgrounds — text color, gradient overlay, glow, shadow.        */
-function MorphingTestimonialCard({ t, isFeatured }: { t: Testimonial; isFeatured: boolean }) {
-  const wrapperStyle: React.CSSProperties = {
-    width:  "min(520px, 88vw)",
-    height: "240px",                  // altura fixa — formato retangular (520:240 ≈ 2.2:1)
-    transition: "box-shadow 700ms ease-out, border-color 700ms ease-out",
-    boxShadow: isFeatured
-      ? "0 25px 50px -12px rgba(191, 45, 153, 0.25)"
-      : "0 4px 12px rgba(15, 23, 42, 0.08)",
-    borderColor: isFeatured ? "transparent" : "#efe7ff",
-  }
-
-  return (
-    <div className="relative rounded-3xl overflow-hidden border" style={wrapperStyle}>
-      {/* Layer 1 — base branca SEMPRE presente. Visível quando overlay sai. */}
-      <div className="absolute inset-0 bg-white" />
-
-      {/* Layer 2 — gradient overlay, fades in quando featured. CSS não anima
-          gradient stops mas anima opacity, então usamos esse padrão. */}
-      <div
-        className="absolute inset-0 transition-opacity duration-700 ease-out"
-        style={{
-          background: "linear-gradient(135deg, #2f2b54 0%, #5e51a8 50%, #bf2d99 100%)",
-          opacity: isFeatured ? 1 : 0,
-        }}
-      />
-
-      {/* Layer 3 — glow decorativo âmbar (só no featured) */}
-      <div
-        className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-amber-300/20 blur-3xl transition-opacity duration-700 ease-out"
-        style={{ opacity: isFeatured ? 1 : 0 }}
-      />
-
-      {/* Content — padding/sizes CONSTANTES; só cor transitiona */}
-      <div className="relative h-full flex flex-col p-7 lg:p-8">
-        <div className="flex gap-0.5 mb-3">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <Star
-              key={i}
-              size={15}
-              style={{
-                fill:  isFeatured ? "#fcd34d" : "#fbbf24",
-                color: isFeatured ? "#fcd34d" : "#fbbf24",
-                transition: "color 600ms ease-out, fill 600ms ease-out",
-              }}
-            />
-          ))}
-        </div>
-        <p
-          className="leading-relaxed flex-1"
-          style={{
-            color:      isFeatured ? "#ffffff" : "#2f2b54",
-            fontSize:   "17px",
-            fontWeight: 500,
-            transition: "color 600ms ease-out",
-          }}
-        >
-          "{renderQuote(t.quote, t.bold)}"
-        </p>
-        <div className="mt-4 flex items-center gap-3">
-          <div
-            className={`rounded-full bg-gradient-to-br ${t.color} text-white flex items-center justify-center font-bold shrink-0 transition-all duration-700 ease-out`}
-            style={{
-              width:  44,
-              height: 44,
-              fontSize: 16,
-              boxShadow: isFeatured ? "0 0 0 3px rgba(255,255,255,0.3)" : "none",
-            }}
-          >
-            {t.initial}
-          </div>
-          <div className="min-w-0">
-            <div
-              className="font-bold text-sm truncate"
-              style={{
-                color: isFeatured ? "#ffffff" : "#2f2b54",
-                transition: "color 600ms ease-out",
-              }}
-            >
-              {t.name}
-            </div>
-            <div
-              className="text-xs truncate"
-              style={{
-                color: isFeatured ? "rgba(255,255,255,0.7)" : "#98a2b3",
-                transition: "color 600ms ease-out",
-              }}
-            >
-              {t.niche}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// =====================================================================
 // Feature showcase (tabbed) — replaces 4 individual spotlight sections.
 // Each tab swaps the description + sub-feature list + mockup, keeping the
 // page short while still showing depth on the 4 marquee features.
@@ -674,6 +430,7 @@ function LandingPageDesktop() {
             <a href="#campaigns" className="hover:text-[#2f2b54] transition">Campaigns</a>
             <a href="#pricing" className="hover:text-[#2f2b54] transition">Pricing</a>
             <a href="#faq" className="hover:text-[#2f2b54] transition">FAQ</a>
+            <Link to="/for-business" className="hover:text-[#2f2b54] transition">For Business</Link>
           </nav>
           <div className="flex items-center gap-2">
             <Link
@@ -701,14 +458,14 @@ function LandingPageDesktop() {
         <div className="relative max-w-7xl mx-auto px-5 lg:px-10 grid lg:grid-cols-12 gap-12 items-center">
           <Reveal className="lg:col-span-7" delay={0}>
             <Pill className="bg-white/70 backdrop-blur border border-pink-200 text-[#bf2d99] mb-5">
-              <Sparkles size={12} /> Built for creators · Just launched
+              <Sparkles size={12} /> Built for creator outreach
             </Pill>
             <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] tracking-tight">
-              Land collabs with the brands{" "}
-              <span className="gradient-brand-text">you actually love.</span>
+              Turn brand outreach into{" "}
+              <span className="gradient-brand-text">a clear workflow.</span>
             </h1>
             <p className="mt-5 text-base sm:text-lg text-[#615a8a] max-w-2xl leading-relaxed">
-              The all-in-one outreach tool for fashion, beauty and lifestyle creators. Find verified PR contacts, send irresistible pitches in minutes, and let smart follow-ups land you on the lists you've been dreaming about.
+              Find brands and their contact details, write a personal pitch, then manage every reply in one place. WeCollably keeps your outreach, drafts and follow-up schedule organized as you grow.
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <Link
@@ -738,10 +495,10 @@ function LandingPageDesktop() {
           <Reveal>
             <div className="rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#5e51a8] text-white px-6 py-8 lg:px-10 lg:py-10 grid grid-cols-2 lg:grid-cols-4 gap-6 shadow-xl shadow-violet-500/10">
               {[
-                { v: "+1.5k", l: "Verified contacts" },
-                { v: "+500", l: "Brands you'll love" },
-                { v: "5 min", l: "From signup to first pitch" },
-                { v: "3x",    l: "More replies vs. cold outreach" },
+                { v: "Discover", l: "Brands and PR contacts" },
+                { v: "Personalize", l: "Pitches, templates and drafts" },
+                { v: "Manage", l: "Replies in one inbox" },
+                { v: "Follow up", l: "Scheduled outreach when your plan includes it" },
               ].map((s, i) => (
                 <div key={i} className="text-center">
                   <div className="text-3xl lg:text-4xl font-bold bg-gradient-to-br from-amber-200 to-pink-300 bg-clip-text text-transparent">
@@ -794,10 +551,10 @@ function LandingPageDesktop() {
               <Zap size={12} /> How it works
             </Pill>
             <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-              Land your first collab in <span className="gradient-brand-text">three steps</span>
+              Get your outreach ready in <span className="gradient-brand-text">three steps</span>
             </h2>
             <p className="mt-3 text-[#615a8a]">
-              No more digging on Instagram for the right email. Clean, modern outreach.
+              Move from brand research to a polished pitch and a trackable conversation without juggling separate tools.
             </p>
           </Reveal>
 
@@ -813,19 +570,19 @@ function LandingPageDesktop() {
             </div>
             {/* Step 1 — Pick a brand */}
             <Reveal>
-              <StepCard step="01" title="Pick a brand" desc="Browse hundreds of brands you already love. Verified PR & marketing emails included." tint="from-pink-400 to-rose-500">
+              <StepCard step="01" title="Find a brand" desc="Browse brand profiles, search by niche and review available contact details and email status." tint="from-pink-400 to-rose-500">
                 <MiniBrandsPreview />
               </StepCard>
             </Reveal>
             {/* Step 2 — Send pitch */}
             <Reveal delay={100}>
-              <StepCard step="02" title="Send a polished pitch" desc="Save templates with dynamic variables. Multi-send to several contacts inside the same brand." tint="from-amber-400 to-orange-500">
+              <StepCard step="02" title="Write and send" desc="Start from a saved template or AI draft, personalize the details, preview it and send from your WeCollably address." tint="from-amber-400 to-orange-500">
                 <MiniTemplatePreview />
               </StepCard>
             </Reveal>
             {/* Step 3 — Follow-ups */}
             <Reveal delay={200}>
-              <StepCard step="03" title="Let follow-ups close it" desc="Set the cadence once. Brand replies? Follow-ups stop automatically." tint="from-violet-400 to-fuchsia-500">
+              <StepCard step="03" title="Keep the thread organized" desc="Track replies in your inbox. Plus and Max include follow-up schedules that stop when a reply arrives." tint="from-violet-400 to-fuchsia-500">
                 <MiniTimelinePreview />
               </StepCard>
             </Reveal>
@@ -848,23 +605,21 @@ function LandingPageDesktop() {
               Everything you need to <span className="gradient-brand-text">go pro</span>
             </h2>
             <p className="mt-4 text-[#615a8a]">
-              Built with creators in mind — beautiful, fast, and finally something that respects your time.
+              Research, writing, sending and follow-up tools live in the same creator workspace.
             </p>
           </Reveal>
 
-          {/* Grid focado nos "essentials" que NÃO têm showcase dedicado abaixo.
-              Verified contacts, AI gen, Auto follow-ups, ONR e Campaigns viram
-              tabs do FeatureShowcase — não duplicamos aqui. */}
-          <div className="mt-14 grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          <div className="mt-14 grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {[
-              { icon: ShieldCheck, title: "Verified contacts",  desc: "Curated database with verified PR & marketing emails — refreshed by delivery signals from every send.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-500" },
-              { icon: Layers,      title: "Reusable templates", desc: "Save your pitches with dynamic variables — name, addresses, social stats — and ship in seconds.", tint: "from-violet-100 to-fuchsia-100", iconBg: "bg-violet-500" },
-              { icon: Send,        title: "Multi-send",         desc: "Pick several contacts inside the same brand and send to all at once — no manual duplication.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
-              { icon: Inbox,       title: "All-in-one inbox",   desc: "Every reply, every thread, organized — no more scrolling through 200 Gmail tabs.", tint: "from-sky-100 to-blue-100", iconBg: "bg-sky-500" },
-              { icon: Activity,    title: "Brand insights",     desc: "Each brand surfaces reply rate, open count, and engagement score — sort by warm leads instead of guessing.", tint: "from-indigo-100 to-violet-100", iconBg: "bg-indigo-500" },
-              { icon: Users,       title: "Creator profile",    desc: "Niche, content style, social stats per platform — auto-injected into every pitch through template variables.", tint: "from-pink-100 to-rose-100", iconBg: "bg-pink-500" },
-              { icon: Eye,         title: "Open tracking",      desc: "See exactly when a brand opens your pitch — every send gets a tracking pixel and the inbox surfaces the timestamp.", tint: "from-purple-100 to-pink-100", iconBg: "bg-purple-500" },
-              { icon: Zap,         title: "Smart cooldowns",    desc: "Brands you've recently pitched are auto-hidden so you don't spam the same inbox. Quotas pace your sends across the month.", tint: "from-rose-100 to-amber-100", iconBg: "bg-rose-500" },
+              { icon: Users, title: "Brand discovery", desc: "Search and filter brand profiles by niche and review contact options and reported reply activity.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-500" },
+              { icon: ShieldCheck, title: "Email status", desc: "Review delivery and bounce signals reported by the email provider. A status is not an inbox-placement guarantee.", tint: "from-indigo-100 to-violet-100", iconBg: "bg-indigo-500" },
+              { icon: Wand2, title: "AI pitch editor", desc: "Generate a starting draft from your brief, personalize profile variables, edit the message and preview formatted email.", tint: "from-pink-100 to-rose-100", iconBg: "bg-pink-500" },
+              { icon: Layers, title: "Templates and drafts", desc: "Save reusable pitches, return to drafts and review your subject and message before sending.", tint: "from-violet-100 to-fuchsia-100", iconBg: "bg-violet-500" },
+              { icon: Send, title: "Multi-send", desc: "Select multiple contacts at the same brand and send a personalized message to each.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
+              { icon: Inbox, title: "Inbox actions", desc: "Search threads, filter messages, manage categories and favorites, use bulk actions, forward and keep replies in context.", tint: "from-sky-100 to-blue-100", iconBg: "bg-sky-500" },
+              { icon: Repeat, title: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact. Replies stop the remaining steps; open-based steps depend on a best-effort pixel signal.", tint: "from-fuchsia-100 to-pink-100", iconBg: "bg-fuchsia-500" },
+              { icon: Calendar, title: "Campaigns · Max", desc: "Set a sending schedule, review the calendar and pause, resume or remove contacts individually.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
+              { icon: Zap, title: "Optional app notifications", desc: "Install the site on supported devices and opt into push alerts for the notification types you choose.", tint: "from-violet-100 to-pink-100", iconBg: "bg-violet-500" },
             ].map((f: any, i) => (
               <Reveal key={f.title} delay={i * 60}>
                 <div className="group relative rounded-3xl border border-[#efe7ff] bg-white p-6 hover:shadow-xl hover:shadow-fuchsia-500/5 hover:-translate-y-1 transition-all duration-300 overflow-hidden">
@@ -958,19 +713,18 @@ function LandingPageDesktop() {
               <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
                 <Reveal>
                   <h3 className="text-2xl sm:text-3xl font-bold tracking-tight leading-tight">
-                    Outreach that runs <span className="gradient-brand-text">while you sleep</span>
+                    Campaigns with <span className="gradient-brand-text">clear controls</span>
                   </h3>
                   <p className="mt-3 text-[#615a8a] text-base">
-                    Pick brands, pick a template, pick a schedule. The engine paces sends across weeks,
-                    handles replies, retires brands that respond, and recycles after the cooldown — all
-                    without you opening the app.
+                    Build a campaign, choose its contacts and schedule, then monitor progress from one page.
+                    Pause, resume or remove individual contacts as your conversations change.
                   </p>
                   <div className="mt-6 space-y-4">
                     {[
-                      { icon: Calendar, title: "Deterministic schedule", desc: "Configure send days, hour window, weekly cap — the preview shows you exactly when each email will fire." },
-                      { icon: Repeat,   title: "Cycle-aware",            desc: "Sent brands enter cooldown. After the configured window, they re-enter the rotation automatically — each cycle marked C2, C3, …" },
-                      { icon: ArrowRightLeft, title: "Smart swap",       desc: "When a brand replies, swap them out 1-for-1 for a new contact without breaking your cap. 3-month anti-spam cooldown applies." },
-                      { icon: Eye,      title: "Reads the signals",      desc: "Opens trigger a different angle (ONR follow-up). Replies cancel pending follow-ups. The engine reacts in real time." },
+                      { icon: Calendar, title: "Plan the cadence", desc: "Choose campaign send days, timing and pacing, then review the schedule before launch." },
+                      { icon: Repeat, title: "Control each contact", desc: "Pause, resume or remove a contact individually while keeping the rest of the campaign organized." },
+                      { icon: Inbox, title: "Keep replies in context", desc: "Replies appear in the creator inbox and stop that contact's pending follow-ups." },
+                      { icon: Eye, title: "Open signal is optional", desc: "When an email client loads the tracking pixel, an open can inform an opened-without-reply step. Image blocking and privacy tools can affect this signal." },
                     ].map((mf, i) => (
                       <div key={i} className="flex items-start gap-3">
                         <div className="h-9 w-9 rounded-xl bg-white border border-[#e9e3ff] text-[#5e51a8] flex items-center justify-center shrink-0 shadow-sm">
@@ -996,7 +750,7 @@ function LandingPageDesktop() {
                       </div>
                       <div className="p-5">
                         <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-3">
-                          Schedule preview · June
+                          Campaign schedule preview
                         </div>
                         <div className="grid grid-cols-7 gap-1.5">
                           {Array.from({ length: 28 }).map((_, i) => {
@@ -1045,14 +799,12 @@ function LandingPageDesktop() {
                     Stop staring at <span className="gradient-brand-text">blank drafts</span>
                   </h3>
                   <p className="mt-3 text-[#615a8a] text-base">
-                    Describe your goal in plain language. Pick a tone, length, format. The AI writes
-                    a complete subject + body using <strong>your</strong> creator profile, social stats,
-                    and the brand's name — already plugged in via template variables.
+                    Describe your goal and choose a tone, length and format. The AI drafts a subject and body for you to review, edit and preview before sending.
                   </p>
                   <div className="mt-6 space-y-4">
                     {[
-                      { icon: Sparkles, title: "Personalized, not generic", desc: "The prompt knows your niche, your style, your numbers — the output sounds like you, not ChatGPT." },
-                      { icon: Layers,   title: "All template types",        desc: "Initial outreach, follow-ups, and opened-but-no-reply re-engagements — each with its own AI brief." },
+                      { icon: Sparkles, title: "Start with your brief", desc: "Use your goal, selected tone and available profile or brand context to shape a first draft." },
+                      { icon: Layers,   title: "Edit before sending", desc: "Save reusable templates or keep a draft. You stay in control of the final message." },
                       { icon: Zap,      title: "Credit-metered",            desc: "1 credit ≈ 100 tokens. Free gets 15/month, Pro 30, Plus 100, Max 300. Renews monthly." },
                     ].map((mf, i) => (
                       <div key={i} className="flex items-start gap-3">
@@ -1141,10 +893,10 @@ function LandingPageDesktop() {
                   </p>
                   <div className="mt-6 space-y-4">
                     {[
-                      { icon: Repeat,   title: "Multi-step auto sequence",   desc: "Up to 5 follow-ups per contact, each with its own template. Cadence is yours — 3 to 30 days between steps." },
-                      { icon: Eye,      title: "Opened-but-no-reply (ONR)",  desc: "When the open pixel detects a read without a reply, fires a different template — a fresh angle, not a nag." },
-                      { icon: Inbox,    title: "Auto-stop on reply",         desc: "Brand replies? Every queued follow-up is cancelled instantly. No 'oops, I already responded' awkwardness." },
-                      { icon: Calendar, title: "Same thread, same subject",  desc: "Follow-ups go inline on the original thread (no 'Re: Re: Re:' chains). Better deliverability, less spammy." },
+                      { icon: Repeat,   title: "Multi-step auto sequence",   desc: "Configure up to 3 follow-ups per contact, with a 3–30 day delay between steps." },
+                      { icon: Eye,      title: "Opened-but-no-reply (ONR)",  desc: "An open signal may select a different follow-up when the recipient's email client loads the tracking pixel." },
+                      { icon: Inbox,    title: "Stop after a reply", desc: "When a reply is registered, the remaining follow-ups for that contact stop." },
+                      { icon: Calendar, title: "Keep the conversation together", desc: "Follow-ups remain connected to the original outreach thread for context." },
                     ].map((mf, i) => (
                       <div key={i} className="flex items-start gap-3">
                         <div className="h-9 w-9 rounded-xl bg-white border border-pink-200 text-[#bf2d99] flex items-center justify-center shrink-0 shadow-sm">
@@ -1216,20 +968,17 @@ function LandingPageDesktop() {
               <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
                 <Reveal>
                   <h3 className="text-2xl sm:text-3xl font-bold tracking-tight leading-tight">
-                    Never pitch a <span className="gradient-brand-text">dead inbox</span>
+                    Understand the <span className="gradient-brand-text">email status</span>
                   </h3>
                   <p className="mt-3 text-[#615a8a] text-base">
-                    Brand contacts go stale — people leave, mailboxes get archived, addresses get
-                    suppressed. We track delivery + bounce signals from every send and surface a
-                    real-time verification badge next to each email, so you always know what's worth
-                    pitching.
+                    Email status is based on events reported by the delivery provider. It can help you spot a reported delivery or bounce, but it cannot guarantee inbox placement or that a person read the message.
                   </p>
                   <div className="mt-6 space-y-4">
                     {[
-                      { icon: MailCheck,     title: "Verified, with a date",   desc: "Green badge means we got a delivery confirmation from the recipient server. Hover (or tap on mobile) to see exactly when." },
-                      { icon: AlertTriangle, title: "Auto-detect bounces",     desc: "Hard bounces and complaints mark the address as invalid. It's hidden from the contact picker so you never waste a send." },
+                      { icon: MailCheck,     title: "Provider-reported status", desc: "See delivery events reported by the email provider, with the event time where available." },
+                      { icon: AlertTriangle, title: "Bounce signals", desc: "Reported bounces and complaints are surfaced so you can avoid contacts the system has marked as invalid." },
                       { icon: HelpCircle,    title: "Honest 'unknown' state",  desc: "Never sent to that contact? You see a neutral badge — no false 'verified' label. We only claim what we can prove." },
-                      { icon: Activity,      title: "Updates with every send", desc: "Webhooks from the email provider keep the data fresh. No manual revalidation, no monthly cron, just live signals." },
+                      { icon: Activity,      title: "Status can change", desc: "Provider events update the status over time. A delivered event is not a guarantee of inbox placement." },
                     ].map((mf, i) => (
                       <div key={i} className="flex items-start gap-3">
                         <div className="h-9 w-9 rounded-xl bg-white border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0 shadow-sm">
@@ -1279,13 +1028,13 @@ function LandingPageDesktop() {
                         </div>
                         <div className="mt-6 ml-2 relative">
                           <div className="w-fit rounded-xl border border-[#e6e8ec] bg-white shadow-xl shadow-black/10 px-3 py-2 max-w-[240px]">
-                            <div className="text-[11px] font-bold text-emerald-700 mb-0.5">Verified</div>
+                            <div className="text-[11px] font-bold text-emerald-700 mb-0.5">Delivered</div>
                             <div className="text-[11px] text-[#64748b] leading-relaxed">Last delivered 3 days ago (Jun 1, 2026)</div>
                             <div className="absolute -top-1.5 left-6 w-3 h-3 bg-white border-l border-t border-[#e6e8ec] rotate-45" />
                           </div>
                         </div>
                         <div className="mt-4 pt-3 border-t border-[#f0f2f6] flex items-center gap-3 flex-wrap text-[10px] text-[#64748b]">
-                          <span className="inline-flex items-center gap-1"><span className="inline-block w-2 h-2 rounded-full bg-emerald-500" />verified</span>
+                          <span className="inline-flex items-center gap-1"><span className="inline-block w-2 h-2 rounded-full bg-emerald-500" />provider reported delivered</span>
                           <span className="inline-flex items-center gap-1"><span className="inline-block w-2 h-2 rounded-full bg-[#cbd5e1]" />not yet verified</span>
                           <span className="inline-flex items-center gap-1"><span className="inline-block w-2 h-2 rounded-full bg-red-500" />bounced (hidden from picker)</span>
                         </div>
@@ -1343,7 +1092,7 @@ function LandingPageDesktop() {
                 <p className="mt-2 text-xs text-[#615a8a]">Try it out, land your first replies.</p>
                 <ul className="mt-5 flex flex-col gap-2 text-xs">
                   {[
-                    "15 contacts / month",
+                    "15 outreach emails / month",
                     "15 AI credits / month",
                     "2 templates",
                     "Standard contacts",
@@ -1390,7 +1139,7 @@ function LandingPageDesktop() {
                       </span>
                     </li>
                     {[
-                      "100 contacts / month",
+                      "100 outreach emails / month",
                       "30 AI credits / month",
                       "5 templates",
                       "All-in-one inbox",
@@ -1439,7 +1188,7 @@ function LandingPageDesktop() {
                       <span><strong>Auto follow-ups</strong> + ONR</span>
                     </li>
                     {[
-                      "300 contacts / month",
+                      "300 outreach emails / month",
                       "100 AI credits / month",
                       "10 templates",
                       "PRO contacts unlocked",
@@ -1489,7 +1238,7 @@ function LandingPageDesktop() {
                       <span><strong>Campaigns</strong> + follow-ups</span>
                     </li>
                     {[
-                      "700 contacts / month",
+                      "700 outreach emails / month",
                       "300 AI credits / month",
                       "25 templates",
                       "PRO contacts unlocked",
@@ -1521,20 +1270,35 @@ function LandingPageDesktop() {
         </div>
       </section>
 
-      {/* ============== TESTIMONIALS — layout asymmetric ============== */}
+      {/* ============== OUTREACH WORKFLOW ============== */}
       <section className="relative py-20 lg:py-28 bg-gradient-to-b from-white to-[#fff0f7] overflow-hidden">
-        <div className="absolute top-10 left-1/2 -translate-x-1/2 text-[300px] lg:text-[500px] leading-none font-bold text-[#fef0f7] select-none pointer-events-none" style={{ fontFamily: "serif" }}>"</div>
-        <div className="relative max-w-7xl mx-auto px-5 lg:px-10">
+        <div className="max-w-7xl mx-auto px-5 lg:px-10">
           <Reveal className="text-center max-w-2xl mx-auto">
             <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-4">
-              <Users size={12} /> Loved by creators
+              <Inbox size={12} /> One workspace
             </Pill>
             <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-              Real creators, <span className="gradient-brand-text">real wins</span>
+              From first search to <span className="gradient-brand-text">the next reply</span>
             </h2>
+            <p className="mt-4 text-[#615a8a]">Keep the practical parts of creator outreach connected, without promising a brand reply.</p>
           </Reveal>
-
-          <TestimonialsCarousel />
+          <div className="mt-12 grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { icon: ShieldCheck, title: "Find the right contact", text: "Browse brand details, contact options and available email-status signals." },
+              { icon: Wand2, title: "Prepare a personal pitch", text: "Use a template or AI draft, then edit and preview the email before sending." },
+              { icon: Inbox, title: "Manage the conversation", text: "Search and organize sent messages and replies in the inbox, with drafts and categories." },
+              { icon: Calendar, title: "Follow up with control", text: "Use plan-based follow-up schedules and campaigns, with contact-level controls." },
+            ].map((item, i) => (
+              <Reveal key={item.title} delay={i * 60}>
+                <div className="h-full rounded-3xl border border-[#efe7ff] bg-white p-6 shadow-sm">
+                  <div className="h-11 w-11 rounded-2xl gradient-brand text-white flex items-center justify-center"><item.icon size={20} /></div>
+                  <h3 className="mt-4 font-bold text-[#2f2b54]">{item.title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-[#615a8a]">{item.text}</p>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+          <p className="mt-5 text-center text-xs text-[#8b83a8]">Optional app installation and push notifications depend on your device, browser and notification settings.</p>
         </div>
       </section>
 
@@ -1559,19 +1323,31 @@ function LandingPageDesktop() {
                 },
                 {
                   q: "Are the contacts really verified?",
-                  a: "Yes. Every PR and marketing email in our directory is verified and refreshed regularly. If one ever stops working, just message us — we'll find you a fresh one.",
+                  a: "The directory shows contact details and email-status signals when available. Status reflects provider-reported events; it is not a guarantee that a message will reach the inbox or be read.",
                 },
                 {
                   q: "How does sending work? Do emails come from my address?",
-                  a: "You get your own creator email at @wecollably.com — brands see a clean, professional sender. Replies route straight back into your WeCollably inbox.",
+                  a: "Messages are sent from your WeCollably platform address, not from a connected Gmail or Outlook account. Replies to supported outreach messages appear in your WeCollably inbox.",
                 },
                 {
                   q: "Can I cancel my paid plan anytime?",
-                  a: "Of course. Cancel in one click from your billing settings. Your account stays active until the end of the period — no questions, no awkward retention emails.",
+                  a: "You can manage an eligible paid subscription from Billing & Payments. Gifted or administrator-granted access may have different controls and does not necessarily have a Stripe customer portal.",
                 },
                 {
                   q: "Will I look spammy with follow-ups?",
-                  a: "Never. Limits are baked in: max 3 follow-ups per contact, minimum 3 days between sends, and follow-ups stop the second a brand replies. Smart, not pushy.",
+                  a: "Follow-up schedules are configurable on eligible plans and stop for a contact when a reply is received. Open-based steps depend on email image loading and can be missed or misreported by email privacy features.",
+                },
+                {
+                  q: "Which plan includes follow-ups and campaigns?",
+                  a: "Plus includes automated follow-ups and opened-without-reply steps. Max includes those features plus campaign scheduling. Features and limits are shown on the current pricing cards and may change.",
+                },
+                {
+                  q: "Can I connect Instagram, TikTok or YouTube now?",
+                  a: "Social handles and profile details can be entered manually. Direct platform connections are not currently available in the creator profile; they will appear when the integrations are ready for use.",
+                },
+                {
+                  q: "Are app notifications required?",
+                  a: "No. App installation and push notifications are optional. Availability depends on your browser and device, and you control notification permission in the device or browser settings.",
                 },
               ].map((f) => (
                 <FAQItem key={f.q} q={f.q} a={f.a} />
@@ -1597,7 +1373,7 @@ function LandingPageDesktop() {
                 Ready to land the collab?
               </h2>
               <p className="mt-4 text-white/85 max-w-xl mx-auto">
-                Create your free account, write your first pitch in 5 minutes, and watch the replies roll in.
+                Set up your profile and prepare a personalized first pitch for a brand you want to contact.
               </p>
               <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
                 <Link

@@ -24,6 +24,7 @@ import { AFFILIATE_COMMISSION_RATE_BPS, backfillAffiliatePaymentCommissions, get
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
 import { buildQuotaUsageCarryoverSet, getBillableEmailUsage } from "../services/emailQuotaUsage.js"
+import { getMailDomain } from "../services/adminEmail.js"
 import { getAdminAffiliateWithdrawalSummary, getAdminUserAffiliateWithdrawals } from "./affiliateWithdrawal.controller.js"
 
 function escapeRegex(s: string) {
@@ -1037,7 +1038,14 @@ export async function listAllUsers(req: Request, res: Response) {
     const filter: any = {}
     if (q) {
       const rx = new RegExp(escapeRegex(q), "i")
-      filter.$or = [{ email: rx }, { name: rx }, { firstName: rx }, { lastName: rx }]
+      const domain = getMailDomain() || "wecollably.com"
+      const usernameQuery = q.toLowerCase().endsWith(`@${domain}`)
+        ? q.slice(0, -(domain.length + 1)).trim()
+        : q
+      filter.$or = [
+        { email: rx }, { name: rx }, { firstName: rx }, { lastName: rx },
+        ...(usernameQuery ? [{ username: new RegExp(escapeRegex(usernameQuery), "i") }] : []),
+      ]
     }
     if (role) filter.role = role
     // "plan" pode ser um plano (free|pro|plus|max) OU "gifted" — esse último
@@ -1052,7 +1060,7 @@ export async function listAllUsers(req: Request, res: Response) {
 
     const [rows, total] = await Promise.all([
       User.find(filter)
-        .select({ email: 1, name: 1, firstName: 1, lastName: 1, role: 1, plan: 1, planExpiresAt: 1, planGrantedAt: 1, emailVerified: 1, createdAt: 1, totalEmailsSent: 1 })
+        .select({ email: 1, username: 1, name: 1, firstName: 1, lastName: 1, role: 1, plan: 1, planExpiresAt: 1, planGrantedAt: 1, emailVerified: 1, createdAt: 1, totalEmailsSent: 1 })
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -1060,10 +1068,13 @@ export async function listAllUsers(req: Request, res: Response) {
       User.countDocuments(filter),
     ])
 
+    const platformDomain = getMailDomain() || "wecollably.com"
     return res.json({
       data: (rows as any[]).map((u) => ({
         id:            String(u._id),
         email:         u.email,
+        username:      u.username || "",
+        platformEmail: u.username ? `${u.username}@${platformDomain}` : "",
         name:          u.name || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email,
         firstName:     u.firstName || "",
         lastName:      u.lastName || "",
@@ -1231,7 +1242,7 @@ export async function getUserDetail(req: Request, res: Response) {
       return +new Date(b.createdAt) - +new Date(a.createdAt)
     })
     const campaignsEnriched = await Promise.all(sortedCampaigns.map(async (c: any) => {
-      const convs = await Conversation.find({ campaignId: c._id, userId: oid })
+      const convs = await Conversation.find({ userId: oid, $or: [{ campaignId: c._id }, { campaignIds: c._id }] })
         .select({ _id: 1, brandId: 1, brandEmail: 1 }).lean() as any[]
       const convMap = new Map<string, any>(convs.map((cv) => [String(cv._id), cv]))
       const convIds = convs.map((cv) => cv._id)
@@ -1441,6 +1452,7 @@ export async function getUserDetail(req: Request, res: Response) {
           state:        a.state || "",
           zipCode:      a.zipCode || "",
           isPrimary:    !!a.isPrimary,
+          showOnProfile: !!a.showOnProfile,
         })) : [],
         birthday:      user.birthday || "",
         status:        user.status || "active",
@@ -1876,6 +1888,9 @@ export async function updateUserByAdmin(req: Request, res: Response) {
     for (const k of allowed) {
       if (k in req.body) $set[k] = req.body[k]
     }
+    if (previousUser.role === "Business" && "role" in req.body) {
+      return res.status(409).json({ error: "business_account_role_managed_by_workspace" })
+    }
     // Valida timezone via Intl. Aceita null/"" pra resetar (cai pro SCHEDULER_TZ).
     if ("timezone" in req.body) {
       const tz = String(req.body.timezone || "").trim()
@@ -1952,6 +1967,7 @@ export async function updateUserByAdmin(req: Request, res: Response) {
           state:        String(a?.state || "").trim().slice(0, 60),
           zipCode:      String(a?.zipCode || "").trim().slice(0, 20),
           isPrimary:    !!a?.isPrimary,
+          showOnProfile: a?.showOnProfile === true,
         }))
         // Pula entries 100% vazias (admin removeu de fato)
         .filter((a) => a.label || a.country || a.city || a.street || a.zipCode)
@@ -2653,7 +2669,7 @@ export async function adminGetCampaignSchedule(req: Request, res: Response) {
     const brandNameById = new Map<string, string>(brands.map((b) => [String(b._id), b.name]))
 
     // Status por (brandId, email) baseado em Conversation — replied > sent > pending
-    const convs = await Conversation.find({ campaignId: oid })
+    const convs = await Conversation.find({ $or: [{ campaignId: oid }, { campaignIds: oid }] })
       .select({ brandId: 1, brandEmail: 1, status: 1 }).lean() as any[]
     const statusMap = new Map<string, string>()
     for (const c of convs) {

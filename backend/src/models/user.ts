@@ -155,6 +155,7 @@ const AddressEntrySchema = new Schema(
     state:        { type: String, default: "" },
     zipCode:      { type: String, default: "" },
     isPrimary:    { type: Boolean, default: false },
+    showOnProfile:{ type: Boolean, default: false },
   },
   { _id: true, timestamps: true },
 )
@@ -221,6 +222,20 @@ const SocialAccountsSchema = new Schema(
     youtube:   { type: SocialAccountSchema, default: () => ({}) },
   },
   { _id: false }
+)
+
+const CreatorFeaturedWorkSchema = new Schema(
+  {
+    url: { type: String, required: true, maxlength: 500 },
+    platform: { type: String, enum: ["youtube", "tiktok", "instagram"], required: true },
+    videoId: { type: String, required: true, maxlength: 64 },
+    visible: { type: Boolean, default: true },
+    // Creator-submitted links are never verified. A future trusted social
+    // connection may set both fields from server-side code only.
+    source: { type: String, enum: ["creator_link", "official_connection"], default: "creator_link" },
+    verified: { type: Boolean, default: false },
+  },
+  { _id: true, timestamps: { createdAt: true, updatedAt: false } },
 )
 
 const userSchema = new Schema({
@@ -370,7 +385,37 @@ const userSchema = new Schema({
     contentStyle: { type: String, default: "" },  // ex: "GRWM, hauls, clean skincare"
     bio:          { type: String, default: "" },  // one-liner compartilhada
     languages:    { type: [String], default: [] }, // ex: ["English", "Portuguese"]
+    featuredWork: { type: [CreatorFeaturedWorkSchema], default: [] },
+    featuredWorkPlatformOrder: { type: [{ type: String, enum: ["youtube", "tiktok", "instagram"] }], default: [] },
+    featuredWorkPlatformVisibility: {
+      youtube: { type: Boolean, default: true },
+      tiktok: { type: Boolean, default: true },
+      instagram: { type: Boolean, default: true },
+    },
   },
+
+  // Every creator has a public profile. Sensitive fields remain excluded from
+  // public endpoint projections; optional profile data has explicit visibility flags.
+  // `published` is retained for old records/API compatibility and stays true.
+  publicProfile: {
+    slug:             { type: String, lowercase: true, trim: true, default: undefined },
+    published:        { type: Boolean, default: true },
+    bannerTheme:      { type: String, enum: ["signature", "sunset", "ocean", "blush", "pro-ember", "plus-prism", "max-gold"], default: "signature" },
+    showLocation:     { type: Boolean, default: false },
+    showBirthday:     { type: Boolean, default: false },
+    showContentStyle: { type: Boolean, default: false },
+    showLanguages:    { type: Boolean, default: false },
+    socialVisibilityConfigured: { type: Boolean, default: false },
+    showInstagram:    { type: Boolean, default: false },
+    showTikTok:       { type: Boolean, default: false },
+    showYouTube:      { type: Boolean, default: false },
+    socialOrder:      { type: [{ type: String, enum: ["instagram", "tiktok", "youtube"] }], default: [] },
+  },
+
+  // Binary stays excluded from normal user reads/serialization. Image delivery
+  // is handled by dedicated authenticated-owner and published-profile routes.
+  profilePhotoData: { type: Buffer, default: undefined, select: false },
+  profilePhotoMime: { type: String, default: null },
 
   // Contas sociais (manual + OAuth) — alimentam variáveis dos templates e selo "Verified"
   socialAccounts: { type: SocialAccountsSchema, default: () => ({}) },
@@ -511,6 +556,11 @@ userSchema.set("toJSON", {
 userSchema.index(
   { affiliateReferralCode: 1 },
   { unique: true, partialFilterExpression: { affiliateReferralCode: { $type: "string" } } },
+)
+
+userSchema.index(
+  { "publicProfile.slug": 1 },
+  { unique: true, sparse: true },
 )
 
 export type UserDoc = InferSchemaType<typeof userSchema> & {

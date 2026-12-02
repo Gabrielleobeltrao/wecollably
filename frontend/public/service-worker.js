@@ -62,20 +62,44 @@ self.addEventListener("push", event => {
   }
 
   const title = String(payload.title || "WeCollably")
+  const receiptUrl = typeof payload.receiptUrl === "string" ? payload.receiptUrl : "/user/push/receipt"
   const options = {
     body: String(payload.body || "You have a new update."),
     icon: "/icons/wecollably-192-white.png",
     badge: "/icons/wecollably-192-white.png",
     tag: payload.notificationId ? `wecollably-${payload.notificationId}` : undefined,
-    data: { url: typeof payload.url === "string" && payload.url.startsWith("/") && !payload.url.startsWith("//") ? payload.url : FALLBACK_URL },
+    data: {
+      url: typeof payload.url === "string" && payload.url.startsWith("/") && !payload.url.startsWith("//") ? payload.url : FALLBACK_URL,
+      notificationId: String(payload.notificationId || ""),
+      receiptUrl,
+    },
   }
-  event.waitUntil(self.registration.showNotification(title, options))
+  event.waitUntil((async () => {
+    await self.registration.showNotification(title, options)
+    const notificationId = String(payload.notificationId || "")
+    if (!/^[a-f\d]{24}$/i.test(notificationId)) return
+    await fetch(receiptUrl, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ notificationId, action: "received" }),
+    }).catch(() => undefined)
+  })())
 })
 
 self.addEventListener("notificationclick", event => {
   event.notification.close()
   const target = event.notification.data?.url || FALLBACK_URL
   event.waitUntil((async () => {
+    const notificationId = String(event.notification.data?.notificationId || "")
+    if (/^[a-f\d]{24}$/i.test(notificationId)) {
+      await fetch(event.notification.data?.receiptUrl || "/user/push/receipt", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notificationId, action: "clicked" }),
+      }).catch(() => undefined)
+    }
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
     for (const client of windows) {
       if (new URL(client.url).origin === self.location.origin) {

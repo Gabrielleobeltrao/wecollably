@@ -10,7 +10,7 @@ import {
   type SystemPopupEventAction,
   type SystemPopupKey,
 } from "../models/systemPopup.js"
-import { WebPushAlert } from "../models/webPush.js"
+import { AppNotificationAudit, WebPushAlert } from "../models/webPush.js"
 
 function catalogItem(value: unknown) {
   return SYSTEM_POPUP_CATALOG.find(item => item.key === String(value || ""))
@@ -59,11 +59,26 @@ export async function recordUserPopupEvent(req: Request, res: Response) {
   if (!["shown", "cta_click", "close", "not_now"].includes(action)) return res.status(400).json({ error: "invalid_popup_action" })
 
   try {
-    await SystemPopupEvent.updateOne(
+    const recorded = await SystemPopupEvent.updateOne(
       { userId, popupKey: item.key, displayId, action },
       { $setOnInsert: { userId, popupKey: item.key, displayId, action } },
       { upsert: true },
     )
+    if (recorded.upsertedCount) {
+      try {
+        await AppNotificationAudit.create({
+          userId,
+          eventType: "in_app_popup",
+          actor: "user",
+          source: "popup",
+          popupKey: item.key,
+          popupAction: action,
+          details: { displayId },
+        })
+      } catch (error: any) {
+        console.warn("[notifications] popup audit write failed:", error?.message || error)
+      }
+    }
   } catch (error: any) {
     if (error?.code !== 11000) throw error
   }

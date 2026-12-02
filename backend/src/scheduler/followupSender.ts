@@ -12,6 +12,7 @@ import { generateCampaignFollowup } from "../services/campaignAiEmail.js"
 import { isCampaignEmailSendingEnabled } from "../services/campaignEmailGate.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
+import { isPlatformEmailAddress } from "../services/internalEmail.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import {
   assertQueuedEmailWithinQuota,
@@ -74,6 +75,12 @@ function slugifyName(first?: string, last?: string): string {
  * O lock é feito pelo runner (claim via findOneAndUpdate).
  */
 async function processOneConversation(conv: any) {
+  if (isPlatformEmailAddress(conv.brandEmail)) {
+    await Conversation.updateOne({ _id: conv._id }, {
+      $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "internal_platform_address" },
+    })
+    return
+  }
   const user = await User.findById(conv.userId).lean() as any
   if (!user) return
 
@@ -414,6 +421,12 @@ async function processOneConversation(conv: any) {
  * (regra: open detectado → cancela outros follow-ups).
  */
 async function processOneOnr(conv: any) {
+  if (isPlatformEmailAddress(conv.brandEmail)) {
+    await Conversation.updateOne({ _id: conv._id }, {
+      $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "internal_platform_address" },
+    })
+    return
+  }
   if (!conv.campaignId) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null } })
     return

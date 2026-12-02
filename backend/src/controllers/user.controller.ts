@@ -2,7 +2,17 @@ import { Request, Response } from "express"
 import { User } from "../models/user.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
+import { ensureCreatorPublicProfileSlug } from "../lib/creatorProfile.js"
+import { parseCreatorFeaturedVideoUrl, resolveCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
 import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
+
+const PROFILE_BANNER_REQUIRED_PLANS: Record<string, "pro" | "plus" | "max"> = {
+  "pro-ember": "pro",
+  "plus-prism": "plus",
+  "max-gold": "max",
+}
+const PROFILE_BANNER_THEMES = ["signature", "sunset", "ocean", "blush", ...Object.keys(PROFILE_BANNER_REQUIRED_PLANS)] as const
+const PROFILE_PLAN_RANK: Record<string, number> = { free: 0, pro: 1, plus: 2, max: 3 }
 
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -39,9 +49,25 @@ export async function getMe(req: Request, res: Response) {
     }
 
     const payload = doc.toJSON() as any
+    let profileSlug = String(doc.publicProfile?.slug || "")
+    if (doc.role === "Creator" && !profileSlug) {
+      try {
+        profileSlug = await ensureCreatorPublicProfileSlug(doc)
+      } catch (error: any) {
+        console.error("[GET /user/me] could not provision creator profile URL:", error?.message || error)
+      }
+    }
+    payload.publicProfile = {
+      ...(payload.publicProfile || {}),
+      slug: profileSlug || null,
+      published: true,
+    }
     // Reconcile the visible quota from sent messages so legacy calendar-month
     // counters don't make the current billing-cycle usage jump or reset.
     payload.monthEmailsSent = await getBillableEmailUsage(doc._id, doc)
+    payload.profilePhotoUrl = doc.profilePhotoMime
+      ? `/user/me/profile-photo?v=${encodeURIComponent(String(doc.updatedAt?.getTime?.() || Date.now()))}`
+      : null
     return res.json(payload)
   } catch (e) {
     console.error("[GET /user/me] error:", e)
@@ -132,6 +158,7 @@ export async function updateMe(req: Request, res: Response) {
         else out[f] = ""
       }
       out.isPrimary = !!entry?.isPrimary
+      out.showOnProfile = entry?.showOnProfile === true
       return out
     })
     // Garante no máximo 1 primary — se mais de uma marcada, fica só a primeira
@@ -149,13 +176,85 @@ export async function updateMe(req: Request, res: Response) {
   // variáveis de template e exibidos como contexto pra brands.
   if (req.body?.creatorProfile && typeof req.body.creatorProfile === "object") {
     const cp = req.body.creatorProfile as any
-    if (typeof cp.niche === "string")        $set["creatorProfile.niche"]        = cp.niche.trim()
-    if (typeof cp.contentStyle === "string") $set["creatorProfile.contentStyle"] = cp.contentStyle.trim()
-    if (typeof cp.bio === "string")          $set["creatorProfile.bio"]          = cp.bio.trim()
+    if (typeof cp.niche === "string")        $set["creatorProfile.niche"]        = cp.niche.trim().slice(0, 120)
+    if (typeof cp.contentStyle === "string") $set["creatorProfile.contentStyle"] = cp.contentStyle.trim().slice(0, 500)
+    if (typeof cp.bio === "string")          $set["creatorProfile.bio"]          = cp.bio.trim().slice(0, 1200)
     if (Array.isArray(cp.languages)) {
       $set["creatorProfile.languages"] = cp.languages
-        .map((l: any) => String(l || "").trim())
+        .slice(0, 12)
+        .map((l: any) => String(l || "").trim().slice(0, 60))
         .filter(Boolean)
+    }
+    const featuredWorkPlatforms = ["youtube", "tiktok", "instagram"] as const
+    if (cp.featuredWorkPlatformOrder !== undefined) {
+      const order = cp.featuredWorkPlatformOrder
+      if (!Array.isArray(order) || order.length > featuredWorkPlatforms.length
+        || order.some((platform: unknown) => typeof platform !== "string" || !featuredWorkPlatforms.includes(platform as typeof featuredWorkPlatforms[number]))
+        || new Set(order).size !== order.length) {
+        return res.status(400).json({ error: "invalid_featured_work_order", message: "Choose a valid order for the social platforms." })
+      }
+      $set["creatorProfile.featuredWorkPlatformOrder"] = [
+        ...order,
+        ...featuredWorkPlatforms.filter((platform) => !order.includes(platform)),
+      ]
+    }
+    if (cp.featuredWorkPlatformVisibility !== undefined) {
+      const visibility = cp.featuredWorkPlatformVisibility
+      if (!visibility || typeof visibility !== "object" || Array.isArray(visibility)
+        || featuredWorkPlatforms.some((platform) => typeof visibility[platform] !== "boolean")) {
+        return res.status(400).json({ error: "invalid_featured_work_visibility", message: "Set visibility for each social platform." })
+      }
+      $set["creatorProfile.featuredWorkPlatformVisibility"] = {
+        youtube: visibility.youtube,
+        tiktok: visibility.tiktok,
+        instagram: visibility.instagram,
+      }
+    }
+    if (cp.featuredWork !== undefined) {
+      if (!Array.isArray(cp.featuredWork) || cp.featuredWork.length > 6) {
+        return res.status(400).json({ error: "invalid_featured_work", message: "Featured Work supports up to 3 TikTok/Instagram links combined and 2 YouTube videos." })
+      }
+      const currentUser = await User.findById(authUser._id).select("creatorProfile.featuredWork").lean() as any
+      const existingFeaturedByUrl = new Map<string, any>()
+      for (const existing of currentUser?.creatorProfile?.featuredWork || []) {
+        const existingParsed = parseCreatorFeaturedVideoUrl(existing?.url)
+        if (existingParsed) existingFeaturedByUrl.set(existingParsed.url, existing)
+      }
+      const featuredWork = []
+      const seenUrls = new Set<string>()
+      for (const entry of cp.featuredWork) {
+        const parsed = await resolveCreatorFeaturedVideoUrl(entry?.url)
+        if (!parsed) {
+          return res.status(400).json({
+            error: "invalid_featured_work_url",
+            message: "Use a public YouTube video, TikTok video/share link, or Instagram post/reel link. TikTok share links must redirect to a public video.",
+          })
+        }
+        if (seenUrls.has(parsed.url)) {
+          return res.status(400).json({ error: "duplicate_featured_work_url", message: "That video is already in your featured work." })
+        }
+        seenUrls.add(parsed.url)
+        const existing = existingFeaturedByUrl.get(parsed.url)
+        const source = existing?.source === "official_connection" ? "official_connection" : "creator_link"
+        featuredWork.push({
+          ...parsed,
+          visible: typeof entry?.visible === "boolean" ? entry.visible : existing?.visible !== false,
+          source,
+          verified: source === "official_connection" && existing?.verified === true,
+        })
+      }
+      const verticalFeaturedWork = featuredWork.filter((item: any) => item.platform === "tiktok" || item.platform === "instagram")
+      const youtubeFeaturedWork = featuredWork.filter((item: any) => item.platform === "youtube")
+      const addsNewFeaturedLink = featuredWork.some((item: any) => !existingFeaturedByUrl.has(item.url))
+      // Allow existing over-limit profiles to reorder, hide, or remove old links,
+      // but prevent any new link from being added above the new per-layout caps.
+      if ((verticalFeaturedWork.length > 3 || youtubeFeaturedWork.length > 2) && addsNewFeaturedLink) {
+        return res.status(400).json({
+          error: "featured_work_platform_limit",
+          message: "Featured Work supports up to 3 TikTok/Instagram links combined and up to 2 YouTube videos.",
+        })
+      }
+      $set["creatorProfile.featuredWork"] = featuredWork
     }
   }
 
@@ -164,6 +263,7 @@ export async function updateMe(req: Request, res: Response) {
   // pelos callbacks de OAuth. Aqui só aceita os números/handles que o
   // creator preenche pra usar nas variáveis de template.
   if (req.body?.socialAccounts && typeof req.body.socialAccounts === "object") {
+    const existingSocials = await User.findById(authUser._id).select("socialAccounts").lean() as any
     const MANUAL_FIELDS = [
       "handle", "followers", "avgViews", "engagementRate",
       "topCountry", "ageRange", "genderSplit", "bio",
@@ -172,6 +272,9 @@ export async function updateMe(req: Request, res: Response) {
     for (const p of platforms) {
       const acc = (req.body.socialAccounts as any)[p]
       if (!acc || typeof acc !== "object") continue
+      // Keep API-sourced fields and verification intact. Manual edits only
+      // apply to accounts that are not currently connected through OAuth.
+      if (existingSocials?.socialAccounts?.[p]?.source === "oauth" && existingSocials?.socialAccounts?.[p]?.connected) continue
       const hasAnyField = MANUAL_FIELDS.some((f) => acc[f] !== undefined)
       if (!hasAnyField) continue
 
@@ -198,6 +301,43 @@ export async function updateMe(req: Request, res: Response) {
         $set[`socialAccounts.${p}.connected`] = handleStr.length > 0
         if (handleStr.length > 0) $set[`socialAccounts.${p}.source`] = "manual"
       }
+    }
+  }
+
+  // Public profile privacy controls only optional field visibility. Every
+  // creator profile stays public; its URL is server-generated and independent
+  // from the creator's @wecollably.com email handle.
+  if (req.body?.publicProfile && typeof req.body.publicProfile === "object") {
+    const input = req.body.publicProfile as Record<string, unknown>
+    const booleanFields = [
+      "showLocation", "showBirthday", "showContentStyle", "showLanguages",
+      "socialVisibilityConfigured", "showInstagram", "showTikTok", "showYouTube",
+    ] as const
+    for (const field of booleanFields) {
+      if (input[field] === undefined) continue
+      if (typeof input[field] !== "boolean") {
+        return res.status(400).json({ error: "invalid_public_profile_setting", field })
+      }
+      $set[`publicProfile.${field}`] = input[field]
+    }
+    if (input.socialOrder !== undefined) {
+      const allowedSocialOrder = ["instagram", "tiktok", "youtube"]
+      if (!Array.isArray(input.socialOrder) || input.socialOrder.length > allowedSocialOrder.length
+        || input.socialOrder.some((platform) => typeof platform !== "string" || !allowedSocialOrder.includes(platform))
+        || new Set(input.socialOrder).size !== input.socialOrder.length) {
+        return res.status(400).json({ error: "invalid_public_profile_social_order" })
+      }
+      $set["publicProfile.socialOrder"] = input.socialOrder
+    }
+    if (input.bannerTheme !== undefined) {
+      if (typeof input.bannerTheme !== "string" || !(PROFILE_BANNER_THEMES as readonly string[]).includes(input.bannerTheme)) {
+        return res.status(400).json({ error: "invalid_public_profile_banner" })
+      }
+      const requiredPlan = PROFILE_BANNER_REQUIRED_PLANS[input.bannerTheme]
+      if (requiredPlan && (PROFILE_PLAN_RANK[String(authUser.plan || "free").toLowerCase()] || 0) < PROFILE_PLAN_RANK[requiredPlan]) {
+        return res.status(403).json({ error: "plan_required_for_banner", requiredPlan })
+      }
+      $set["publicProfile.bannerTheme"] = input.bannerTheme
     }
   }
 

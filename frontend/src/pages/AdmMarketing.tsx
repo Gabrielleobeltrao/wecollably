@@ -9,6 +9,7 @@ import {
   ChevronRight, Smartphone,
 } from "lucide-react"
 import Portal from "../components/Portal"
+import ModalShell from "../components/ModalShell"
 import AccountMultiSelect from "../components/admin/AccountMultiSelect"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
@@ -26,9 +27,10 @@ import {
   listCampaignSends, listTriggerSends,
   listAdminEmailMailboxes, createAdminEmailMailbox, archiveAdminEmailMailbox,
   restoreAdminEmailMailbox, deleteAdminEmailMailbox,
-  listAdminEmailMessages, sendAdminEmailMessage,
+  listAdminEmailMessages, getAdminEmailThread, sendAdminEmailMessage,
+  listAdminUsers,
   downloadAdminEmailAttachment,
-  getAdminPushOverview, sendAdminPushNotification,
+  getAdminPushOverview, sendAdminPushNotification, getAdminNotificationAudit,
   listScheduledPushAlerts, createScheduledPushAlert, cancelScheduledPushAlert, previewScheduledPushAudience,
   getAdminSystemPopups, setAdminSystemPopupEnabled,
   type MarketingCampaign, type EmailTrigger, type MarketingRecipientFilter, type EmailTriggerCondition,
@@ -39,7 +41,9 @@ import {
   type MarketingStatsResponse,
   type PlanName,
   type AdminEmailMailbox, type AdminEmailMessage, type AdminEmailMessageFilters,
+  type AdminUserRow,
   type AdminPushOverview, type AdminScheduledPushAlert, type AdminScheduledPushAudience, type AdminScheduledPushAudiencePreview, type AdminSystemPopupsOverview,
+  type AdminNotificationAuditEvent, type AdminNotificationAuditResponse, type AdminNotificationWindow,
 } from "../lib/api"
 import { Eye, FileCode, Sparkles } from "lucide-react"
 
@@ -359,15 +363,15 @@ export default function AdmMarketing() {
     <main className={`flex w-full flex-col px-4 lg:px-10 ${tab === "inbox" ? "lg:h-full lg:min-h-0 lg:overflow-hidden lg:pb-0" : "pb-10"}`}>
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
 
-      <div className={`w-full ${tab === "inbox" ? "flex min-h-0 flex-1 flex-col py-4 lg:py-5" : "py-8"}`}>
-        <header className={`flex shrink-0 items-start justify-between gap-3 ${tab === "inbox" ? "mb-3" : "mb-6"}`}>
+      <div className={`w-full ${tab === "inbox" ? "flex min-h-0 flex-1 flex-col py-8" : "py-8"}`}>
+        <header className="flex min-h-[64px] shrink-0 items-start justify-between gap-3 mb-6">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl sm:text-2xl font-bold text-[#2f2b54] flex items-center gap-2.5">
               <Mail size={20} className="text-[#5e51a8] shrink-0 sm:hidden" />
               <Mail size={22} className="text-[#5e51a8] shrink-0 hidden sm:inline" />
               Email Center
             </h1>
-            <p className="text-xs text-[#64748b] mt-1">
+            <p className="mt-1 min-h-8 line-clamp-2 text-xs text-[#64748b]">
               {tab === "inbox" ? "Read and reply from your WeCollably addresses."
                 : tab === "senders" ? "Manage the addresses used by the inbox, broadcasts, and automations."
                 : tab === "analytics" ? "Delivery and engagement across broadcasts and automations."
@@ -389,7 +393,7 @@ export default function AdmMarketing() {
           </div>
         </header>
 
-        <nav aria-label="Email Center sections" className={`shrink-0 -mx-4 px-4 lg:mx-0 lg:px-0 overflow-x-auto ${tab === "inbox" ? "mb-4" : "mb-5"}`}>
+        <nav aria-label="Email Center sections" className="mb-5 shrink-0 -mx-4 overflow-x-auto px-4 lg:mx-0 lg:px-0">
           <div className="inline-flex min-w-max items-center gap-1 rounded-2xl border border-[#e6e8ec] bg-white p-1.5 shadow-sm">
             {EMAIL_CENTER_TABS.map((item) => (
               <button
@@ -2941,6 +2945,10 @@ function companyInboxDateBound(day: string, endOfDay = false): string | undefine
   return Number.isFinite(+date) ? date.toISOString() : undefined
 }
 
+function isEmailAddress(value: string): boolean {
+  return /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(value.trim())
+}
+
 // Renderiza o schedule de uma campanha em formato humano. Trata os 2 modos:
 //   absolute   → instante UTC convertido pra local do browser do admin
 //   user_local → date + hour interpretados no TZ DE CADA destinatário,
@@ -3076,18 +3084,20 @@ function UseTemplatePicker({ templates, onPick }: {
 }
 
 export function AdminNotificationsTab({ onError, onSuccess }: { onError: (message: string) => void; onSuccess: (message: string) => void }) {
-  const [section, setSection] = useState<"push" | "triggers" | "scheduled" | "popups">("triggers")
+  const [section, setSection] = useState<"push" | "triggers" | "scheduled" | "popups" | "activity">("triggers")
   return <section className="flex flex-col gap-4 pb-6">
     <nav aria-label="Notification types" className="flex w-full max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-[#e6e8ec] bg-white p-1 shadow-sm sm:w-fit">
       <button type="button" role="tab" aria-selected={section === "push"} onClick={() => setSection("push")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "push" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Smartphone size={14} /> App push</button>
       <button type="button" role="tab" aria-selected={section === "triggers"} onClick={() => setSection("triggers")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "triggers" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><AlertCircle size={14} /> Automatic triggers</button>
       <button type="button" role="tab" aria-selected={section === "scheduled"} onClick={() => setSection("scheduled")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "scheduled" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Clock size={14} /> Scheduled alerts</button>
       <button type="button" role="tab" aria-selected={section === "popups"} onClick={() => setSection("popups")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "popups" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Bell size={14} /> In-app pop-ups</button>
+      <button type="button" role="tab" aria-selected={section === "activity"} onClick={() => setSection("activity")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "activity" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><FileCode size={14} /> Activity log</button>
     </nav>
     {section === "push" ? <AdminPushTab onError={onError} onSuccess={onSuccess} />
       : section === "triggers" ? <AdminPushAutomationTab view="triggers" onError={onError} onSuccess={onSuccess} />
         : section === "scheduled" ? <AdminPushAutomationTab view="scheduled" onError={onError} onSuccess={onSuccess} />
-          : <AdminPopupTab onError={onError} onSuccess={onSuccess} />}
+          : section === "popups" ? <AdminPopupTab onError={onError} onSuccess={onSuccess} />
+            : <AdminNotificationAuditTab onError={onError} />}
   </section>
 }
 
@@ -3537,6 +3547,110 @@ function AdminPopupTab({ onError, onSuccess }: { onError: (message: string) => v
   </section>
 }
 
+function notificationAuditEventTitle(event: AdminNotificationAuditEvent) {
+  if (event.eventType === "push_delivery") return event.title || "App push notification"
+  if (event.eventType === "pwa_install") return event.details?.source === "appinstalled" ? "App installation detected" : "App opened in app mode"
+  if (event.eventType === "push_enabled") return "Push notifications enabled"
+  if (event.eventType === "push_disabled") return "Push notifications disabled"
+  if (event.eventType === "push_endpoint_expired") return "Push device became inactive"
+  if (event.eventType === "push_preferences_changed") return "Notification preferences changed"
+  if (event.eventType === "in_app_popup") return `${event.popupKey || "In-app pop-up"} · ${event.popupAction || "activity"}`
+  return "Notification activity"
+}
+
+function AdminNotificationAuditTab({ onError }: { onError: (message: string) => void }) {
+  const [window, setWindow] = useState<AdminNotificationWindow>("7d")
+  const [type, setType] = useState<"all" | "push" | "account" | "popup">("all")
+  const [page, setPage] = useState(1)
+  const [loading, setLoading] = useState(true)
+  const [activity, setActivity] = useState<AdminNotificationAuditResponse | null>(null)
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    getAdminNotificationAudit({ window, type, page, limit: 30 })
+      .then(result => { if (active) setActivity(result) })
+      .catch((error: any) => { if (active) onError(error?.message || "Could not load notification activity log") })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [onError, page, type, window])
+
+  const metrics = activity?.metrics
+  const pageCount = Math.max(1, Math.ceil((activity?.total || 0) / (activity?.limit || 30)))
+  const eventTypeLabels: Record<AdminNotificationAuditEvent["eventType"], string> = {
+    push_delivery: "Push delivery",
+    pwa_install: "App install",
+    push_enabled: "Push enabled",
+    push_disabled: "Push disabled",
+    push_preferences_changed: "Preferences changed",
+    push_endpoint_expired: "Device inactive",
+    in_app_popup: "In-app pop-up",
+  }
+
+  return <section className="flex flex-col gap-4">
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
+      <div><h2 className="text-sm font-bold text-[#2f2b54]">Notification activity log</h2><p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-[#64748b]">Recipient-level push attempts and service-worker receipts, plus app installation, opt-in, preference, and in-app pop-up events.</p></div>
+      <div className="flex flex-wrap items-center gap-2">
+        <select value={window} onChange={event => { setWindow(event.target.value as AdminNotificationWindow); setPage(1) }} aria-label="Notification log date range" className="h-9 rounded-xl border border-[#e6e8ec] bg-white px-3 text-[11px] font-semibold text-[#475569] outline-none focus:border-[#5e51a8]/50">
+          <option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option>
+        </select>
+        <select value={type} onChange={event => { setType(event.target.value as typeof type); setPage(1) }} aria-label="Notification log event type" className="h-9 rounded-xl border border-[#e6e8ec] bg-white px-3 text-[11px] font-semibold text-[#475569] outline-none focus:border-[#5e51a8]/50">
+          <option value="all">All activity</option><option value="push">Push deliveries</option><option value="account">App &amp; device changes</option><option value="popup">In-app pop-ups</option>
+        </select>
+      </div>
+    </div>
+
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+      {[
+        ["Push attempts", metrics?.pushNotifications ?? 0],
+        ["Provider accepted", metrics?.providerAccepted ?? 0],
+        ["Device receipts", metrics?.deviceReceipts ?? 0],
+        ["Clicks", metrics?.clicks ?? 0],
+        ["Install signals", metrics?.installs ?? 0],
+        ["Push disabled", metrics?.pushDisabled ?? 0],
+      ].map(([label, value]) => <div key={String(label)} className="rounded-xl border border-[#e6e8ec] bg-white p-3">
+        <div className="truncate text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">{label}</div><div className="mt-1 text-lg font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : Number(value).toLocaleString()}</div>
+      </div>)}
+    </div>
+
+    <p className="text-[10px] leading-relaxed text-[#98a2b3]">“Provider accepted” means the push service accepted the send request. “Device receipt” means the service worker processed it and called the notification API; the operating system may still suppress the visual alert. Older records created before this audit was enabled may not have recipient-level delivery details.</p>
+
+    <section className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
+      <div className="flex items-center justify-between gap-3 border-b border-[#e6e8ec] px-4 py-3"><div><h3 className="text-xs font-bold text-[#2f2b54]">Activity records</h3><p className="mt-0.5 text-[10px] text-[#98a2b3]">{activity?.total ?? 0} matching records</p></div><RefreshCw size={13} className={loading ? "animate-spin text-[#5e51a8]" : "text-[#c1c6d0]"} /></div>
+      {loading && !activity ? <div className="px-4 py-9 text-center text-xs text-[#98a2b3]">Loading notification activity…</div>
+        : activity?.events.length ? <div className="divide-y divide-[#f0f2f6]">
+          {activity.events.map(event => {
+            const acceptedStyle = event.deliveryStatus === "accepted" ? "bg-emerald-50 text-emerald-700"
+              : event.deliveryStatus === "partial" ? "bg-amber-50 text-amber-700"
+                : event.deliveryStatus === "failed" ? "bg-red-50 text-red-700" : "bg-[#f0f2f6] text-[#64748b]"
+            const changes = Array.isArray(event.details?.changes) ? event.details.changes.map((change: any) => `${change.category} ${change.to ? "on" : "off"}`).join(" · ") : ""
+            const source = event.eventType === "push_delivery"
+              ? event.source === "admin_broadcast" ? "Admin push" : event.source === "scheduled" ? "Scheduled alert" : `${event.category || "Automatic"} trigger`
+              : event.eventType === "in_app_popup" ? "In-app pop-up" : event.actor === "admin" ? "Admin change" : "Account event"
+            return <article key={event.id} className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
+              <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#f7f3ff] text-[#6f5bc4]">{event.eventType === "push_delivery" || event.eventType === "in_app_popup" ? <Bell size={14} /> : <Smartphone size={14} />}</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2"><span className="text-xs font-bold text-[#2f2b54]">{notificationAuditEventTitle(event)}</span><span className="rounded-full bg-[#f7f3ff] px-2 py-0.5 text-[8px] font-bold text-[#5e51a8]">{eventTypeLabels[event.eventType]}</span>{event.eventType === "push_delivery" && <span className={`rounded-full px-2 py-0.5 text-[8px] font-bold capitalize ${acceptedStyle}`}>{event.deliveryStatus || "recorded"}</span>}</div>
+                {event.eventType === "push_delivery" && event.body && <p className="mt-1 line-clamp-2 text-[10px] leading-relaxed text-[#64748b]">{event.body}</p>}
+                {changes && <p className="mt-1 text-[9px] text-[#64748b]">{changes}</p>}
+                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-[#98a2b3]">
+                  <span className="font-semibold text-[#64748b]">{event.userName}</span><span>{event.userEmail || event.userId}</span><span>{source}</span>{event.platform && <span>{event.platform}</span>}
+                  {event.eventType === "push_delivery" && <span>{event.acceptedDevices}/{event.targetedDevices} accepted · {event.failedDevices} failed</span>}
+                  {event.receivedAt && <span>Device receipt {new Date(event.receivedAt).toLocaleString()}</span>}{event.clickedAt && <span>Clicked {new Date(event.clickedAt).toLocaleString()}</span>}
+                </div>
+              </div>
+              <time className="w-full shrink-0 text-[9px] text-[#98a2b3] sm:w-auto sm:text-right">{new Date(event.createdAt).toLocaleString()}</time>
+            </article>
+          })}
+        </div> : <div className="px-4 py-9 text-center text-xs text-[#98a2b3]">No notification activity matches this filter.</div>}
+      <div className="flex items-center justify-between gap-3 border-t border-[#f0f2f6] px-4 py-3">
+        <span className="text-[10px] text-[#98a2b3]">Page {page} of {pageCount}</span>
+        <div className="flex gap-2"><button type="button" disabled={page <= 1 || loading} onClick={() => setPage(value => Math.max(1, value - 1))} className="h-8 rounded-lg border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#64748b] disabled:opacity-40">Previous</button><button type="button" disabled={page >= pageCount || loading} onClick={() => setPage(value => Math.min(pageCount, value + 1))} className="h-8 rounded-lg border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#64748b] disabled:opacity-40">Next</button></div>
+      </div>
+    </section>
+  </section>
+}
+
 function AdminPushTab({ onError, onSuccess }: { onError: (message: string) => void; onSuccess: (message: string) => void }) {
   const [overview, setOverview] = useState<AdminPushOverview | null>(null)
   const [loading, setLoading] = useState(true)
@@ -3639,8 +3753,10 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   const [messages, setMessages] = useState<AdminEmailMessage[]>([])
   const [reloadKey, setReloadKey] = useState(0)
   const [activeMessage, setActiveMessage] = useState<AdminEmailMessage | null>(null)
-  const readerScrollRef = useRef<HTMLElement | null>(null)
-  const [mobileMessageOpen, setMobileMessageOpen] = useState(false)
+  const [activeThreadMessages, setActiveThreadMessages] = useState<AdminEmailMessage[]>([])
+  const [threadLoading, setThreadLoading] = useState(false)
+  const readerScrollRef = useRef<HTMLDivElement | null>(null)
+  const threadRequestRef = useRef(0)
   const [mobileStage, setMobileStage] = useState<"addresses" | "messages" | "message">("addresses")
   const [searchDraft, setSearchDraft] = useState("")
   const [search, setSearch] = useState("")
@@ -3655,6 +3771,12 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   const [composeOpen, setComposeOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [to, setTo] = useState("")
+  const [toSource, setToSource] = useState("")
+  const [recipientDraft, setRecipientDraft] = useState("")
+  const [recipientError, setRecipientError] = useState("")
+  const [accountSearch, setAccountSearch] = useState("")
+  const [accountMatches, setAccountMatches] = useState<AdminUserRow[]>([])
+  const [accountSearchLoading, setAccountSearchLoading] = useState(false)
   const [subject, setSubject] = useState("")
   const [body, setBody] = useState("")
   const [attachments, setAttachments] = useState<Array<{ filename: string; content: string; contentType: string; size: number }>>([])
@@ -3666,7 +3788,21 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
 
   useEffect(() => {
     readerScrollRef.current?.scrollTo({ top: 0 })
-  }, [activeMessage?.id])
+  }, [activeMessage?.threadId])
+
+  useEffect(() => {
+    if (!composeOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setComposeOpen(false)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener("keydown", onKeyDown)
+    }
+  }, [composeOpen])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(searchDraft.trim()), 250)
@@ -3674,9 +3810,31 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   }, [searchDraft])
 
   useEffect(() => {
+    const query = accountSearch.trim()
+    if (!composeOpen || query.length < 2) {
+      setAccountMatches([])
+      setAccountSearchLoading(false)
+      return
+    }
+    let active = true
+    const timer = window.setTimeout(() => {
+      setAccountSearchLoading(true)
+      listAdminUsers({ q: query, limit: 8, globalLoading: false })
+        .then(result => { if (active) setAccountMatches(result.data) })
+        .catch(() => { if (active) setAccountMatches([]) })
+        .finally(() => { if (active) setAccountSearchLoading(false) })
+    }, 250)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [composeOpen, accountSearch])
+
+  useEffect(() => {
+    threadRequestRef.current += 1
     setSkip(0)
     setActiveMessage(null)
-    setMobileMessageOpen(false)
+    setActiveThreadMessages([])
     setMobileStage(current => current === "addresses" ? "addresses" : "messages")
   }, [search, engagement, dateFrom, dateTo, sort])
 
@@ -3692,6 +3850,8 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   useEffect(() => {
     if (!selected || (isNoReply && folder !== "sent")) return
     let canceled = false
+    threadRequestRef.current += 1
+    setThreadLoading(false)
     setBusy(true)
     listAdminEmailMessages(selected, folder, skip, pageSize, {
       search,
@@ -3704,7 +3864,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
         if (canceled) return
         setMessages(r.data)
         setTotal(r.total)
-        setActiveMessage(r.data[0] || null)
+        // The reader stays closed until the user selects a conversation.
       })
       .catch((e: any) => { if (!canceled) onError(e?.message || "Failed to load messages") })
       .finally(() => { if (!canceled) setBusy(false) })
@@ -3712,19 +3872,69 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   }, [selected, folder, skip, isNoReply, reloadKey, search, engagement, dateFrom, dateTo, sort])
 
   function selectMailbox(local: string) {
+    threadRequestRef.current += 1
     const mailbox = mailboxes.find(m => m.localPart === local)
     setSelected(local)
     setFolder(mailbox?.protected ? "sent" : "inbox")
     setSkip(0)
     setActiveMessage(null)
-    setMobileMessageOpen(false)
+    setActiveThreadMessages([])
     setMobileStage("messages")
     setComposeOpen(false)
   }
 
+  async function selectThread(message: AdminEmailMessage, mailboxLocalPart = selected) {
+    const requestId = ++threadRequestRef.current
+    setActiveMessage(message)
+    setMobileStage("message")
+    setActiveThreadMessages([])
+    setThreadLoading(false)
+    if (!message.threadId || !message.contactEmail) {
+      setActiveThreadMessages([message])
+      return
+    }
+    setThreadLoading(true)
+    try {
+      const thread = await getAdminEmailThread(mailboxLocalPart, message.threadId, message.contactEmail)
+      if (threadRequestRef.current === requestId) setActiveThreadMessages(thread.data.length ? thread.data : [message])
+    } catch (e: any) {
+      if (threadRequestRef.current === requestId) {
+        setActiveThreadMessages([message])
+        onError(e?.message || "Failed to load conversation")
+      }
+    } finally {
+      if (threadRequestRef.current === requestId) setThreadLoading(false)
+    }
+  }
+
+  function commitRecipient(raw = recipientDraft, source = "Manual email") {
+    const address = raw.trim().replace(/[;,]+$/, "").trim().toLowerCase()
+    if (!isEmailAddress(address)) {
+      setRecipientError("Enter a valid email address.")
+      return false
+    }
+    setTo(address)
+    setToSource(source)
+    setRecipientDraft("")
+    setRecipientError("")
+    setAccountSearch("")
+    setAccountMatches([])
+    return true
+  }
+
+  function removeRecipient() {
+    setTo("")
+    setToSource("")
+    setRecipientError("")
+  }
+
   function openReply(message: AdminEmailMessage) {
-    setReplyToId(message.direction === "inbound" ? message.id : "")
+    setReplyToId(message.id)
     setTo(message.direction === "inbound" ? message.fromAddress : message.toAddress)
+    setToSource("Reply address")
+    setRecipientDraft("")
+    setRecipientError("")
+    setAccountSearch("")
     setSubject(/^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}`)
     setBody("")
     setComposeOpen(true)
@@ -3733,12 +3943,20 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   async function submitMessage(e: React.FormEvent) {
     e.preventDefault()
     if (!selected) return
+    const recipient = (to || (isEmailAddress(recipientDraft) ? recipientDraft : "")).trim().toLowerCase()
+    if (!isEmailAddress(recipient)) {
+      setRecipientError("Add one valid recipient email before sending.")
+      return
+    }
+    setTo(recipient)
+    setRecipientDraft("")
+    setRecipientError("")
     setSending(true)
     try {
-      await sendAdminEmailMessage(selected, { to, subject, text: body, replyToId: replyToId || undefined, attachments: attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType })) })
+      await sendAdminEmailMessage(selected, { to: recipient, subject, text: body, replyToId: replyToId || undefined, attachments: attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType })) })
       setComposeOpen(false)
-      setTo(""); setSubject(""); setBody(""); setReplyToId(""); setAttachments([])
-      setFolder("sent"); setSkip(0); setMobileMessageOpen(false)
+      setTo(""); setToSource(""); setRecipientDraft(""); setRecipientError(""); setAccountSearch(""); setSubject(""); setBody(""); setReplyToId(""); setAttachments([])
+      setFolder("sent"); setSkip(0); setActiveMessage(null); setActiveThreadMessages([])
       setMobileStage("messages")
       setReloadKey(k => k + 1)
       onSuccess("Email sent")
@@ -3847,7 +4065,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
 
         <div className="min-w-0 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden">
           <div className={`border-b border-[#e6e8ec] bg-[#fcfbff] px-3 py-2.5 md:hidden ${mobileStage === "message" ? "hidden" : ""}`}>
-            <button type="button" onClick={() => { setMobileStage("addresses"); setMobileMessageOpen(false); setComposeOpen(false) }} className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5e51a8]">
+            <button type="button" onClick={() => { setMobileStage("addresses"); setComposeOpen(false) }} className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5e51a8]">
               <ArrowLeft size={14} /> All addresses
             </button>
             <div className="mt-2 flex min-w-0 items-center gap-2">
@@ -3858,21 +4076,21 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
               </div>
             </div>
           </div>
-          <div className={`shrink-0 px-3 sm:px-4 py-2.5 border-b border-[#e6e8ec] flex flex-wrap items-center gap-2 ${mobileStage === "message" ? "hidden lg:flex" : ""}`}>
+          <div className={`shrink-0 px-3 sm:px-4 py-2.5 border-b border-[#e6e8ec] flex flex-wrap items-center gap-2 ${mobileStage === "message" ? "hidden md:flex" : ""}`}>
             <div className="flex p-1 rounded-full bg-[#f0f2f6]">
               {(["inbox", "sent", "all"] as const).map(value => {
                 const disabled = isNoReply && value !== "sent"
-                return <button key={value} type="button" disabled={disabled} onClick={() => { setFolder(value); setSkip(0); setMobileMessageOpen(false); setMobileStage("messages"); if (value === "inbox") setEngagement("") }} className={`px-3 py-1.5 rounded-full text-[11px] font-bold capitalize transition ${folder === value ? "bg-white text-[#2f2b54] shadow-sm" : "text-[#64748b]"} disabled:opacity-30`}>{value === "all" ? "All" : value === "inbox" ? "Inbox" : "Sent"}</button>
+                return <button key={value} type="button" disabled={disabled} onClick={() => { setFolder(value); setSkip(0); setActiveMessage(null); setActiveThreadMessages([]); setMobileStage("messages"); if (value === "inbox") setEngagement("") }} className={`px-3 py-1.5 rounded-full text-[11px] font-bold capitalize transition ${folder === value ? "bg-white text-[#2f2b54] shadow-sm" : "text-[#64748b]"} disabled:opacity-30`}>{value === "all" ? "All" : value === "inbox" ? "Inbox" : "Sent"}</button>
               })}
             </div>
             <div className="flex-1" />
             <span className="hidden sm:block text-[10px] text-[#98a2b3] truncate">{current?.address || "Select an address"}</span>
             {!isNoReply && current?.isActive && (
-              <button type="button" onClick={() => { setReplyToId(""); setTo(""); setSubject(""); setBody(""); setComposeOpen(true) }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#2f2b54] text-white text-[11px] font-bold"><Plus size={12} /> New email</button>
+              <button type="button" onClick={() => { setReplyToId(""); setTo(""); setToSource(""); setRecipientDraft(""); setRecipientError(""); setAccountSearch(""); setSubject(""); setBody(""); setAttachments([]); setComposeOpen(true) }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#2f2b54] text-white text-[11px] font-bold"><Plus size={12} /> New email</button>
             )}
           </div>
 
-          {!composeOpen && <div className={`shrink-0 border-b border-[#e6e8ec] px-3 py-2.5 ${mobileStage === "message" ? "hidden lg:block" : ""}`}>
+          <div className={`shrink-0 border-b border-[#e6e8ec] px-3 py-2.5 ${mobileStage === "message" ? "hidden md:block" : ""}`}>
             <div className="flex flex-wrap items-center gap-2">
               <label className="relative min-w-[180px] flex-1">
                 <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
@@ -3904,12 +4122,150 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
               <button type="button" onClick={() => { setEngagement(""); setDateFrom(""); setDateTo(""); setSort("newest") }} className="text-left text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] sm:col-span-2 xl:col-span-4">Clear filters</button>
               <p className="text-[10px] text-[#98a2b3] sm:col-span-2 xl:col-span-4">Open and click indicators are shown for messages sent by this address. Open tracking depends on the recipient's email client loading images.</p>
             </div>}
-          </div>}
+          </div>
 
-          {composeOpen ? (
-            <form onSubmit={submitMessage} className="p-4 flex flex-col gap-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-              <div className="flex items-center justify-between"><h3 className="text-sm font-bold text-[#2f2b54]">{replyToId ? "Reply" : "New email"} · {current?.address}</h3><button type="button" onClick={() => setComposeOpen(false)} className="text-xs font-semibold text-[#64748b]">Cancel</button></div>
-              <input required type="email" value={to} onChange={e => setTo(e.target.value)} placeholder="To" className="h-10 px-3 rounded-xl border border-[#e6e8ec] text-sm outline-none" />
+          <div className={`grid min-h-0 min-w-0 flex-1 ${activeMessage ? "md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]" : "md:grid-cols-1"}`}>
+            <div className={`${mobileStage === "message" ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col overflow-hidden border-r border-[#e6e8ec]`}>
+              <div className="min-h-0 flex-1 divide-y divide-[#f0f2f6] overflow-y-auto">
+                {busy ? <p className="p-6 text-center text-xs text-[#64748b]">Loading messages…</p>
+                  : messages.length === 0 ? <div className="p-8 text-center"><Mail size={22} className="mx-auto mb-2 text-[#cbd5e1]" /><p className="text-xs text-[#98a2b3]">No messages in this view.</p></div>
+                  : messages.map(message => <button key={message.threadId || message.id} type="button" onClick={() => { void selectThread(message) }} className={`w-full text-left px-3 py-3.5 hover:bg-[#fafbfc] ${activeMessage?.threadId === message.threadId ? "bg-[#f7f3ff]" : ""}`}>
+                      <div className="flex items-center gap-2"><span className="flex-1 min-w-0 text-xs font-bold text-[#2f2b54] truncate">{message.direction === "inbound" ? (message.fromName || message.fromAddress) : message.toAddress}</span><span className="text-[9px] text-[#98a2b3] shrink-0">{message.date ? new Date(message.date).toLocaleDateString() : ""}</span></div>
+                      <div className="mt-1 text-[11px] font-semibold text-[#475569] truncate">{message.subject || "(no subject)"}</div>
+                      <div className="mt-1 flex items-center gap-2 text-[10px] text-[#98a2b3]"><span className="min-w-0 flex-1 truncate">{message.source !== "inbox" ? message.source : message.text || ""}</span><span className="shrink-0">{message.threadMessageCount} {message.threadMessageCount === 1 ? "message" : "messages"}</span></div>
+                      {message.direction === "outbound" && message.status === "sent" && message.trackingEnabled && <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <span title={message.firstOpenAt ? `Opened ${new Date(message.firstOpenAt).toLocaleString()}` : "No open detected; the recipient's email client may block images"} className={`inline-flex items-center gap-1 text-[9px] font-semibold ${message.firstOpenAt ? "text-emerald-700" : "text-[#98a2b3]"}`}><Eye size={10} /> {message.firstOpenAt ? "Opened" : "No open yet"}</span>
+                        <span title={message.firstClickAt ? `First link click ${new Date(message.firstClickAt).toLocaleString()}` : "No link click detected"} className={`inline-flex items-center gap-1 text-[9px] font-semibold ${message.clickCount > 0 ? "text-[#bf2d99]" : "text-[#98a2b3]"}`}><MousePointerClick size={10} /> {message.clickCount} {message.clickCount === 1 ? "click" : "clicks"}</span>
+                      </div>}
+                    </button>)}
+              </div>
+              <div className="shrink-0 px-3 py-2 border-t border-[#e6e8ec] flex items-center justify-between text-[10px] text-[#98a2b3]">
+                <span>{total ? `${skip + 1}–${Math.min(skip + pageSize, total)} of ${total} conversations` : "0 conversations"}</span>
+                <div className="flex gap-1"><button type="button" disabled={skip === 0 || busy} onClick={() => setSkip(Math.max(0, skip - pageSize))} className="px-2 py-1 rounded disabled:opacity-30 hover:bg-[#f0f2f6]">Prev</button><button type="button" disabled={skip + pageSize >= total || busy} onClick={() => setSkip(skip + pageSize)} className="px-2 py-1 rounded disabled:opacity-30 hover:bg-[#f0f2f6]">Next</button></div>
+              </div>
+            </div>
+
+            {activeMessage && <section className={`${mobileStage === "message" ? "flex" : "hidden md:flex"} min-h-[55vh] min-w-0 flex-col overflow-hidden md:min-h-0`}>
+              <div className="shrink-0 border-b border-[#e6e8ec] bg-white px-3 py-3 md:px-4">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <button type="button" onClick={() => { setActiveMessage(null); setActiveThreadMessages([]); setThreadLoading(false); setMobileStage("messages") }} aria-label="Back to conversations" title="Close conversation" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full text-[11px] font-bold text-[#5e51a8] hover:bg-[#f7f3ff] md:w-8 md:justify-center md:gap-0">
+                    <ArrowLeft size={15} /><span className="md:hidden">Back to conversations</span>
+                  </button>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-bold text-[#2f2b54]">{activeMessage.contactEmail || activeMessage.fromAddress}</div>
+                    <div className="mt-1 truncate text-[11px] text-[#64748b]">{activeMessage.subject || "(no subject)"}</div>
+                    <div className="mt-1 text-[10px] text-[#98a2b3]">{activeThreadMessages.length || activeMessage.threadMessageCount} messages</div>
+                  </div>
+                  {activeThreadMessages.length > 0 && !isNoReply && current?.isActive && <button type="button" onClick={() => openReply(activeThreadMessages[activeThreadMessages.length - 1])} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-[#e6e8ec] px-3 text-[11px] font-bold text-[#5e51a8] hover:bg-[#f7f3ff]"><ArrowUpRight size={13} /> Reply</button>}
+                </div>
+              </div>
+              <div ref={readerScrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#f8f9fb] p-3 sm:p-4">
+                {threadLoading ? <div className="grid min-h-[220px] place-items-center text-xs text-[#64748b]">Loading conversation…</div>
+                  : activeThreadMessages.map(message => <article key={message.id} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white shadow-sm">
+                    <div className="border-b border-[#f0f2f6] px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><span className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${message.direction === "outbound" ? "bg-[#f2eeff] text-[#5e51a8]" : "bg-pink-50 text-[#bf2d99]"}`}>{message.direction === "outbound" ? "Sent" : "Received"}</span><span className="text-[10px] text-[#98a2b3]">{message.date ? new Date(message.date).toLocaleString() : ""}</span></div><span className="text-[9px] capitalize text-[#98a2b3]">{message.status}</span></div>
+                      <div className="mt-2 break-all text-[10px] leading-5 text-[#64748b]">From <strong className="text-[#2f2b54]">{message.fromName ? `${message.fromName} <${message.fromAddress}>` : message.fromAddress}</strong><br />To <strong className="text-[#2f2b54]">{message.toAddress}</strong></div>
+                      {message.direction === "outbound" && message.status === "sent" && <div className="mt-2 flex flex-wrap gap-2">
+                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-semibold ${message.firstOpenAt ? "bg-emerald-50 text-emerald-700" : "bg-[#f0f2f6] text-[#64748b]"}`} title={message.firstOpenAt ? `Opened ${new Date(message.firstOpenAt).toLocaleString()}` : "No open detected; the recipient may block images"}><Eye size={10} /> {message.trackingEnabled ? (message.firstOpenAt ? "Opened" : "No open") : "Open tracking unavailable"}</span>
+                        {message.trackingEnabled && <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-semibold ${message.clickCount ? "bg-pink-50 text-[#bf2d99]" : "bg-[#f0f2f6] text-[#64748b]"}`}><MousePointerClick size={10} /> {message.clickCount} {message.clickCount === 1 ? "click" : "clicks"}</span>}
+                      </div>}
+                    </div>
+                    <div className="px-4 py-4">{message.html ? <iframe title={`Email content from ${message.fromAddress}`} sandbox="" srcDoc={message.html} className="min-h-[220px] w-full border-0" /> : <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-[#334155]">{message.text || "(empty message)"}</pre>}</div>
+                    {!!message.clicks?.length && <div className="border-t border-[#f0f2f6] px-4 py-3"><div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#bf2d99]">Clicked links</div><div className="space-y-1.5">{message.clicks.slice().reverse().slice(0, 5).map((click, index) => <div key={`${click.at}-${index}`} className="flex min-w-0 justify-between gap-3 text-[9px]"><span className="min-w-0 break-all text-[#475569]">{click.url}</span><span className="shrink-0 text-[#98a2b3]">{new Date(click.at).toLocaleString()}</span></div>)}</div></div>}
+                    {!!message.attachments?.length && <div className="border-t border-[#e6e8ec] px-4 py-3"><div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Attachments</div><div className="flex flex-wrap gap-2">{message.attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" disabled={!attachment.downloadable} onClick={() => downloadAttachment(message, index)} className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#e6e8ec] px-3 py-2 text-[10px] font-semibold text-[#5e51a8] disabled:opacity-40"><span className="truncate">{attachment.filename}</span><span className="shrink-0 text-[#98a2b3]">{attachment.size ? `${Math.ceil(attachment.size / 1024)} KB` : ""}</span></button>)}</div></div>}
+                    {message.status === "failed" && <p className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-600">{message.error || "Message failed to send."}</p>}
+                  </article>)}
+              </div>
+            </section>}
+          </div>
+        </div>
+      </div>
+      {composeOpen && <ModalShell
+        icon={<span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#f7f3ff] text-[#5e51a8]"><Mail size={15} /></span>}
+        title={replyToId ? "Reply" : "New email"}
+        subtitle={current?.address || "Company email"}
+        className="h-[95dvh] max-h-[95dvh] sm:h-[min(90vh,900px)] sm:max-h-[90vh]"
+        onClose={() => setComposeOpen(false)}
+      >
+            <form onSubmit={submitMessage} className="min-h-0 flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+              <div className="rounded-xl border border-[#e6e8ec] bg-white px-3 py-2.5 focus-within:border-[#5e51a8]/50">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="pt-1 text-xs font-bold text-[#64748b]">To</span>
+                  <div className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-2">
+                    {to ? (
+                      <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-[#ddd5f0] bg-[#f7f3ff] py-1 pl-2.5 pr-1.5 text-[11px] font-semibold text-[#4c4277]">
+                        <span className="max-w-[min(56vw,360px)] truncate">{to}</span>
+                        {toSource && <span className="hidden shrink-0 rounded-full bg-white/80 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-[#8b81aa] sm:inline">{toSource}</span>}
+                        <button type="button" onClick={removeRecipient} aria-label="Remove recipient" title="Remove recipient" className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-[#83799e] transition hover:bg-white hover:text-[#bf2d99]"><X size={12} /></button>
+                      </span>
+                    ) : (
+                      <input
+                        type="text"
+                        inputMode="email"
+                        autoComplete="email"
+                        value={recipientDraft}
+                        onChange={event => { setRecipientDraft(event.target.value); setRecipientError("") }}
+                        onKeyDown={event => {
+                          if (event.key === "Enter" || event.key === "," || event.key === ";") {
+                            event.preventDefault()
+                            commitRecipient()
+                          }
+                        }}
+                        placeholder="Type an email and press Enter"
+                        aria-label="Type a recipient email address"
+                        className="h-7 min-w-[180px] flex-1 bg-transparent text-sm text-[#2f2b54] outline-none placeholder:text-[#a4a0af]"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {!to && <div className="mt-2 border-t border-[#f0edf5] pt-2.5">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold text-[#514777]">Choose a WeCollably account</span>
+                    <span className="text-[9px] text-[#98a2b3]">One recipient per email</span>
+                  </div>
+                  <label className="relative block">
+                    <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
+                    <input
+                      value={accountSearch}
+                      onChange={event => setAccountSearch(event.target.value)}
+                      placeholder="Search by name or email…"
+                      aria-label="Search WeCollably accounts by name or email"
+                      autoComplete="off"
+                      className="h-9 w-full rounded-lg border border-[#e6e8ec] bg-[#fcfbff] pl-9 pr-3 text-xs text-[#2f2b54] outline-none placeholder:text-[#a4a0af] focus:border-[#5e51a8]/50 focus:bg-white"
+                    />
+                  </label>
+                  {accountSearch.trim().length >= 2 && <div className="mt-1.5 max-h-48 overflow-y-auto rounded-xl border border-[#e6e8ec] bg-white shadow-sm" aria-label="Matching WeCollably account email addresses">
+                    {accountSearchLoading ? <div className="px-3 py-3 text-center text-[10px] text-[#98a2b3]">Searching accounts…</div>
+                      : accountMatches.length === 0 ? <div className="px-3 py-3 text-center text-[10px] text-[#98a2b3]">No matching accounts found.</div>
+                      : accountMatches.map(account => (
+                        <div key={account.id} className="border-b border-[#f1eef5] p-2.5 last:border-b-0">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#f2eeff] text-[10px] font-bold text-[#5e51a8]">{(account.name || account.email || "?").trim().slice(0, 1).toUpperCase()}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[11px] font-bold text-[#2f2b54]">{account.name}</span>
+                              <span className="block text-[9px] capitalize text-[#98a2b3]">{account.role} · {account.plan}</span>
+                            </span>
+                          </div>
+                          <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                            {account.platformEmail && <button type="button" aria-label={`Use ${account.platformEmail} WeCollably address`} onClick={() => commitRecipient(account.platformEmail || "", "WeCollably address")} className="flex min-w-0 items-center gap-2 rounded-lg border border-[#e9e3f5] bg-[#faf8ff] px-2.5 py-2 text-left transition hover:border-[#cfc5f4] hover:bg-[#f4efff]">
+                              <Mail size={12} className="shrink-0 text-[#725aa5]" />
+                              <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-[#4c4277]">{account.platformEmail}</span>
+                              <span className="shrink-0 text-[8px] font-bold uppercase tracking-wide text-[#8b81aa]">WeCollably</span>
+                            </button>}
+                            {account.email && <button type="button" aria-label={`Use ${account.email} account email`} onClick={() => commitRecipient(account.email, "Account email")} className="flex min-w-0 items-center gap-2 rounded-lg border border-[#e6e8ec] bg-white px-2.5 py-2 text-left transition hover:border-[#cfc5f4] hover:bg-[#fcfbff]">
+                              <Mail size={12} className="shrink-0 text-[#8b849f]" />
+                              <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-[#475569]">{account.email}</span>
+                              <span className="shrink-0 text-[8px] font-bold uppercase tracking-wide text-[#98a2b3]">Account</span>
+                            </button>}
+                          </div>
+                        </div>
+                      ))}
+                  </div>}
+                  {recipientError && <p className="mt-1.5 text-[10px] font-semibold text-red-600">{recipientError}</p>}
+                </div>}
+                {to && recipientError && <p className="mt-1.5 pl-7 text-[10px] font-semibold text-red-600">{recipientError}</p>}
+              </div>
               <input required value={subject} onChange={e => setSubject(e.target.value)} placeholder="Subject" className="h-10 px-3 rounded-xl border border-[#e6e8ec] text-sm outline-none" />
               <textarea required value={body} onChange={e => setBody(e.target.value)} placeholder="Write your message…" rows={9} className="w-full p-3 rounded-xl border border-[#e6e8ec] text-sm outline-none resize-y" />
               <div className="flex flex-wrap items-center gap-2">
@@ -3925,57 +4281,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
                 <button disabled={sending} type="submit" className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-xs font-bold disabled:opacity-50">{sending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />} Send</button>
               </div>
             </form>
-          ) : (
-            <div className="grid min-w-0 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.2fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
-              <div className={`min-w-0 border-b border-[#e6e8ec] lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden lg:border-b-0 lg:border-r ${mobileStage === "message" || mobileMessageOpen ? "hidden lg:flex" : "block"}`}>
-                <div className="divide-y divide-[#f0f2f6] lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-                  {busy ? <p className="p-6 text-center text-xs text-[#64748b]">Loading messages…</p>
-                    : messages.length === 0 ? <div className="p-8 text-center"><Mail size={22} className="mx-auto mb-2 text-[#cbd5e1]" /><p className="text-xs text-[#98a2b3]">No messages in this view.</p></div>
-                    : messages.map(message => <button key={message.id} type="button" onClick={() => { setActiveMessage(message); setMobileMessageOpen(true); setMobileStage("message") }} className={`w-full text-left px-3 py-3.5 hover:bg-[#fafbfc] ${activeMessage?.id === message.id ? "bg-[#f7f3ff]" : ""}`}>
-                        <div className="flex items-center gap-2"><span className="flex-1 min-w-0 text-xs font-bold text-[#2f2b54] truncate">{message.direction === "inbound" ? (message.fromName || message.fromAddress) : message.toAddress}</span><span className="text-[9px] text-[#98a2b3] shrink-0">{message.date ? new Date(message.date).toLocaleDateString() : ""}</span></div>
-                        <div className="mt-1 text-[11px] font-semibold text-[#475569] truncate">{message.subject || "(no subject)"}</div>
-                        <div className="mt-1 text-[10px] text-[#98a2b3] truncate">{message.source !== "inbox" ? message.source : message.text || ""}</div>
-                        {message.direction === "outbound" && message.status === "sent" && message.trackingEnabled && <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span title={message.firstOpenAt ? `Opened ${new Date(message.firstOpenAt).toLocaleString()}` : "No open detected; the recipient's email client may block images"} className={`inline-flex items-center gap-1 text-[9px] font-semibold ${message.firstOpenAt ? "text-emerald-700" : "text-[#98a2b3]"}`}><Eye size={10} /> {message.firstOpenAt ? "Opened" : "No open yet"}</span>
-                          <span title={message.firstClickAt ? `First link click ${new Date(message.firstClickAt).toLocaleString()}` : "No link click detected"} className={`inline-flex items-center gap-1 text-[9px] font-semibold ${message.clickCount > 0 ? "text-[#bf2d99]" : "text-[#98a2b3]"}`}><MousePointerClick size={10} /> {message.clickCount} {message.clickCount === 1 ? "click" : "clicks"}</span>
-                        </div>}
-                      </button>)}
-                </div>
-                <div className="shrink-0 px-3 py-2 border-t border-[#e6e8ec] flex items-center justify-between text-[10px] text-[#98a2b3]">
-                  <span>{total ? `${skip + 1}–${Math.min(skip + pageSize, total)} of ${total}` : "0 messages"}</span>
-                  <div className="flex gap-1"><button type="button" disabled={skip === 0 || busy} onClick={() => setSkip(Math.max(0, skip - pageSize))} className="px-2 py-1 rounded disabled:opacity-30 hover:bg-[#f0f2f6]">Prev</button><button type="button" disabled={skip + pageSize >= total || busy} onClick={() => setSkip(skip + pageSize)} className="px-2 py-1 rounded disabled:opacity-30 hover:bg-[#f0f2f6]">Next</button></div>
-                </div>
-              </div>
-              <article ref={readerScrollRef} className={`min-w-0 p-4 sm:p-5 ${mobileStage === "message" || mobileMessageOpen ? "flex flex-col" : "hidden lg:flex lg:flex-col"} lg:min-h-0 lg:overflow-y-auto`}>
-                {activeMessage ? <>
-                  <button type="button" onClick={() => { setMobileMessageOpen(false); setMobileStage("messages") }} className="sticky top-0 z-10 mb-3 inline-flex h-9 w-fit items-center gap-1.5 rounded-full border border-[#e6e8ec] bg-white/95 px-3 text-[11px] font-bold text-[#5e51a8] shadow-sm backdrop-blur hover:bg-[#f7f3ff] lg:hidden"><ArrowLeft size={14} /> Back to messages</button>
-                  <div className="border-b border-[#e6e8ec] pb-3 mb-4">
-                    <div className="flex items-start gap-3"><h3 className="flex-1 text-base font-bold text-[#2f2b54] break-words">{activeMessage.subject || "(no subject)"}</h3><span className="text-[10px] text-[#98a2b3] shrink-0">{activeMessage.date ? new Date(activeMessage.date).toLocaleString() : ""}</span></div>
-                    <div className="mt-2 text-[11px] text-[#64748b] break-all">From <strong className="text-[#2f2b54]">{activeMessage.fromName ? `${activeMessage.fromName} <${activeMessage.fromAddress}>` : activeMessage.fromAddress}</strong></div>
-                    <div className="mt-1 text-[11px] text-[#64748b] break-all">To <strong className="text-[#2f2b54]">{activeMessage.toAddress}</strong></div>
-                    {activeMessage.direction === "outbound" && activeMessage.status === "sent" && <div className="mt-3 flex flex-wrap gap-2">
-                      {activeMessage.trackingEnabled ? <>
-                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold ${activeMessage.firstOpenAt ? "bg-emerald-50 text-emerald-700" : "bg-[#f0f2f6] text-[#64748b]"}`} title={activeMessage.firstOpenAt ? `First open detected ${new Date(activeMessage.firstOpenAt).toLocaleString()}` : "No open detected; images may be blocked by the recipient's email client"}><Eye size={11} /> {activeMessage.firstOpenAt ? "Opened" : "No open detected"}</span>
-                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold ${activeMessage.clickCount > 0 ? "bg-pink-50 text-[#bf2d99]" : "bg-[#f0f2f6] text-[#64748b]"}`} title={activeMessage.firstClickAt ? `First click ${new Date(activeMessage.firstClickAt).toLocaleString()}` : "No link click detected"}><MousePointerClick size={11} /> {activeMessage.clickCount} {activeMessage.clickCount === 1 ? "click" : "clicks"}</span>
-                      </> : <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[10px] font-semibold text-[#98a2b3]">Tracking unavailable for this message</span>}
-                    </div>}
-                  </div>
-                  {!!activeMessage.clicks?.length && <div className="mb-4 rounded-xl border border-pink-100 bg-pink-50/50 p-3">
-                    <div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#bf2d99]">Clicked links</div>
-                    <div className="space-y-1.5">{activeMessage.clicks.slice().reverse().slice(0, 5).map((click, index) => <div key={`${click.at}-${index}`} className="flex min-w-0 items-start justify-between gap-3 text-[10px]">
-                      <span className="min-w-0 break-all text-[#475569]">{click.url}</span><span className="shrink-0 text-[#98a2b3]">{new Date(click.at).toLocaleString()}</span>
-                    </div>)}</div>
-                  </div>}
-                  {activeMessage.html ? <iframe title="Email content" sandbox="" srcDoc={activeMessage.html} className="w-full min-h-[280px] border-0" /> : <pre className="whitespace-pre-wrap break-words font-sans text-sm text-[#334155]">{activeMessage.text || "(empty message)"}</pre>}
-                  {!!activeMessage.attachments?.length && <div className="mt-4 border-t border-[#e6e8ec] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Attachments</div><div className="flex flex-wrap gap-2">{activeMessage.attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" disabled={!attachment.downloadable} onClick={() => downloadAttachment(activeMessage, index)} className="inline-flex items-center gap-1.5 max-w-full px-3 py-2 rounded-xl border border-[#e6e8ec] text-[11px] font-semibold text-[#5e51a8] disabled:opacity-40"><span className="truncate">{attachment.filename}</span><span className="text-[#98a2b3] shrink-0">{attachment.size ? `${Math.ceil(attachment.size / 1024)} KB` : ""}</span></button>)}</div></div>}
-                  {activeMessage.direction === "inbound" && !isNoReply && current?.isActive && <button type="button" onClick={() => openReply(activeMessage)} className="mt-5 inline-flex h-9 w-fit shrink-0 self-start items-center gap-2 rounded-full border border-[#e6e8ec] px-4 text-xs font-bold text-[#5e51a8] hover:bg-[#f7f3ff]"><ArrowUpRight size={13} /> Reply</button>}
-                  {activeMessage.status === "failed" && <p className="mt-3 text-xs text-red-600">{activeMessage.error || "Message failed to send."}</p>}
-                </> : <div className="h-full min-h-[250px] grid place-items-center text-xs text-[#98a2b3]">Select a message to read it.</div>}
-              </article>
-            </div>
-          )}
-        </div>
-      </div>
+      </ModalShell>}
       <EmailHtmlPreview
         open={previewOpen}
         onClose={() => setPreviewOpen(false)}
