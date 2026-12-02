@@ -1,7 +1,7 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
-import { getOverview, listAllUsers, getUserDetail, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, listAiUsageLogs, getAiUsageLogDetail, adminGetCampaignSchedule, adminCampaignAction, adminUpdateCampaignSettings, adminClearBrandEmailBounce, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
+import { getOverview, listAllUsers, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, listAiUsageLogs, getAiUsageLogDetail, adminGetCampaignSchedule, adminCampaignAction, adminUpdateCampaignSettings, adminClearBrandEmailBounce, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
 import { adminUpdateUserPushPreferences, getAdminNotificationAudit, getAdminPushOverview, getAdminUserNotificationAudit, sendAdminPush } from "../controllers/webPush.controller.js"
 import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/systemPopup.controller.js"
 import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
@@ -25,6 +25,7 @@ router.patch("/admin/affiliate/withdrawals/settings", requireAuth, requireAdm, a
 router.patch("/admin/affiliate/withdrawals/:id", requireAuth, requireAdm, adminAffiliateWithdrawalDecision)
 router.post("/admin/affiliate/withdrawals/:id/retry-notification", requireAuth, requireAdm, adminRetryAffiliateWithdrawalNotificationById)
 router.get("/admin/users",      requireAuth, requireAdm, listAllUsers)
+router.get("/admin/users/:id/profile-photo", requireAuth, requireAdm, getAdminUserProfilePhoto)
 router.get("/admin/users/:id/activity", requireAuth, requireAdm, getAdminUserActivity)
 router.get("/admin/users/:id/notification-history", requireAuth, requireAdm, getAdminUserNotificationAudit)
 router.get("/admin/users/:id",  requireAuth, requireAdm, getUserDetail)

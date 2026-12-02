@@ -376,10 +376,9 @@ export default function AdmUsers() {
                   onClick={() => setOpenId(u.id)}
                   className="w-full flex items-center gap-3 px-5 py-3 text-left hover:bg-[#f8f9fb] transition"
                 >
-                  <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-xs font-bold shrink-0 overflow-hidden">
-                    {u.profilePhotoUrl
-                      ? <img src={toPublicUrl(u.profilePhotoUrl)} alt="" className="h-full w-full object-cover" />
-                      : (u.name || u.email).charAt(0).toUpperCase()}
+                  <div className="relative w-9 h-9 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-xs font-bold shrink-0 overflow-hidden">
+                    <span className="absolute inset-0 flex items-center justify-center">{(u.name || u.email).charAt(0).toUpperCase()}</span>
+                    {u.profilePhotoUrl && <img src={toPublicUrl(u.profilePhotoUrl)} alt="" onError={(event) => { event.currentTarget.style.display = "none" }} className="absolute inset-0 h-full w-full object-cover" />}
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -501,10 +500,9 @@ export default function AdmUsers() {
               {/* Header */}
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-sm font-bold shrink-0 overflow-hidden">
-                    {detail?.user.profilePhotoUrl
-                      ? <img src={toPublicUrl(detail.user.profilePhotoUrl)} alt="" className="h-full w-full object-cover" />
-                      : ((detail?.user.name || detail?.user.email) ?? "?").charAt(0).toUpperCase()}
+                  <div className="relative w-10 h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center text-white text-sm font-bold shrink-0 overflow-hidden">
+                    <span className="absolute inset-0 flex items-center justify-center">{((detail?.user.name || detail?.user.email) ?? "?").charAt(0).toUpperCase()}</span>
+                    {detail?.user.profilePhotoUrl && <img src={toPublicUrl(detail.user.profilePhotoUrl)} alt="" onError={(event) => { event.currentTarget.style.display = "none" }} className="absolute inset-0 h-full w-full object-cover" />}
                   </div>
                   <div className="min-w-0">
                     <h2 className="text-base font-bold text-[#2f2b54] truncate">{detail?.user.name || "…"}</h2>
