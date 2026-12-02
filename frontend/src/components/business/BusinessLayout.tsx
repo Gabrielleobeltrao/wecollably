@@ -31,13 +31,12 @@ function BusinessNav({ role, name }: { role: string; name: string }) {
   const navItem = (item: typeof NAV_ITEMS[number], mobile = false) => {
     const Icon = item.icon
     const active = location.pathname === item.path
-    if (mobile) return <Link key={item.path} to={item.path} aria-label={item.label} title={item.label} className={`flex h-10 min-w-0 flex-1 flex-col items-center justify-center gap-px text-white ${active ? "rounded-[12px] bg-white/15" : ""}`}>
-      <div className="[&_svg]:h-5 [&_svg]:w-5"><Icon {...NAV_ICON_PROPS} /></div>
-      <span className="max-w-full truncate text-center text-[8px] font-semibold leading-[9px] tracking-[-.01em] text-white/90">{item.label}</span>
+    if (mobile) return <Link key={item.path} to={item.path} aria-label={item.label} title={item.label} className={`flex h-10 w-10 items-center justify-center text-white ${active ? "rounded-full bg-white/15" : ""}`}>
+      <div className="[&_svg]:h-6 [&_svg]:w-6"><Icon {...NAV_ICON_PROPS} /></div>
     </Link>
-    return <Link key={item.path} to={item.path} aria-label={item.label} title={item.label} className="relative flex h-[54px] w-full flex-col items-center justify-center gap-[3px] px-[5px] text-white">
+    return <Link key={item.path} to={item.path} aria-label={item.label} title={item.label} className="relative flex h-[48px] w-full flex-col items-center justify-center gap-[2px] px-[5px] text-white">
       <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5"><Icon {...NAV_ICON_PROPS} /></span>
-      <span className="max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{item.label}</span>
+      <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{item.label}</span>
       <span className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${active ? "bg-white" : "bg-opacity-0"}`} />
     </Link>
   }
@@ -50,11 +49,11 @@ function BusinessNav({ role, name }: { role: string; name: string }) {
           <Link to="/business/home" aria-label="Business home" className="flex h-10 items-center justify-center">
             <img src="/wecollably-white.svg" alt="WeCollably" className="h-9 w-auto" />
           </Link>
-          <nav aria-label="Business navigation" className="mt-7 flex w-full flex-col gap-1">
+          <nav aria-label="Business navigation" className="mt-6 flex w-full flex-col gap-0.5">
             {NAV_ITEMS.map((item) => navItem(item))}
           </nav>
         </div>
-        <Link to="/business/profile" aria-label="Business profile and settings" title={`${name} · ${role}`} className="relative flex h-[54px] w-full flex-col items-center justify-center gap-[3px] px-[5px] text-white">
+        <Link to="/business/profile" aria-label="Business profile and settings" title={`${name} · ${role}`} className="relative flex h-[48px] w-full flex-col items-center justify-center gap-[2px] px-[5px] text-white">
           <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5"><Building2 {...NAV_ICON_PROPS} /></span>
           <span className="max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">Profile</span>
           <span className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${profileActive ? "bg-white" : "bg-opacity-0"}`} />
@@ -65,7 +64,7 @@ function BusinessNav({ role, name }: { role: string; name: string }) {
       <div className="mx-auto max-w-[420px] px-3 pb-2 pt-2">
         <div className="flex items-center justify-around rounded-[18px] gradient-brand px-3 py-1.5 text-white shadow-xl">
           {NAV_ITEMS.map((item) => navItem(item, true))}
-          <Link to="/business/profile" aria-label="Business profile and settings" title="Profile" className="flex h-10 min-w-0 flex-1 flex-col items-center justify-center gap-px text-white"><div className="[&_svg]:h-5 [&_svg]:w-5"><Building2 {...NAV_ICON_PROPS} /></div><span className="max-w-full truncate text-center text-[8px] font-semibold leading-[9px] tracking-[-.01em] text-white/90">Profile</span></Link>
+          <Link to="/business/profile" aria-label="Business profile and settings" title="Profile" className="flex h-10 w-10 items-center justify-center text-white"><div className="[&_svg]:h-6 [&_svg]:w-6"><Building2 {...NAV_ICON_PROPS} /></div></Link>
         </div>
       </div>
     </nav>
