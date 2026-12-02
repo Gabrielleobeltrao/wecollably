@@ -185,6 +185,221 @@ export async function getAffiliateTierStats(req: Request, res: Response) {
   }
 }
 
+type AffiliateReferralStatus = "Active" | "Pending" | "Cancelled"
+
+/**
+ * Returns the current referral roster and an append-only activity view for one
+ * affiliate. Attribution is mutable when a creator changes their support code,
+ * while AffiliatePayment is immutable and records who earned each paid cycle.
+ * Keeping those sources separate lets an old creator remain Active for their
+ * paid 30-day cycle while the newly selected creator appears Pending.
+ */
+export async function listAffiliateReferrals(req: Request, res: Response) {
+  const userId = String((req as any).user?._id || "")
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  const page = Math.max(1, Number.parseInt(String(req.query.page || "1"), 10) || 1)
+  const limit = Math.min(50, Math.max(1, Number.parseInt(String(req.query.limit || "10"), 10) || 10))
+  const requestedStatus = String(req.query.status || "All")
+  const validStatuses = ["All", "Active", "Pending", "Cancelled"] as const
+  const status = validStatuses.includes(requestedStatus as any) ? requestedStatus as typeof validStatuses[number] : "All"
+
+  try {
+    const owner = await User.findById(userId).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1, affiliateCommissionRateBps: 1 }).lean() as any
+    if (!owner) return res.status(404).json({ error: "user_not_found" })
+    if (!isAffiliateAccessEnabled(owner)) return res.status(403).json({ error: "affiliate_program_disabled" })
+
+    const [attributions, paymentSummaries, recentPayments] = await Promise.all([
+      AffiliateAttribution.find({
+        referredUserId: { $type: "string" },
+        $or: [
+          { referrerUserId: userId },
+          { history: { $elemMatch: { $or: [{ fromReferrerUserId: userId }, { toReferrerUserId: userId }] } } },
+        ],
+      }).select({ referrerUserId: 1, referralCode: 1, referredUserId: 1, claimedAt: 1, clickedAt: 1, source: 1, status: 1, history: 1 }).lean().exec(),
+      AffiliatePayment.aggregate([
+        { $match: { referrerUserId: userId, amountPaidCents: { $gt: 0 } } },
+        { $sort: { paidAt: -1, _id: -1 } },
+        { $group: {
+          _id: "$referredUserId",
+          latestPayment: { $first: "$$ROOT" },
+          firstPaidAt: { $min: "$paidAt" },
+          paymentCount: { $sum: 1 },
+          totalCommissionCents: { $sum: { $ifNull: ["$commissionAmountCents", 0] } },
+        } },
+      ]),
+      AffiliatePayment.find({ referrerUserId: userId, amountPaidCents: { $gt: 0 } })
+        .sort({ paidAt: -1, _id: -1 }).limit(50)
+        .select({ referredUserId: 1, amountPaidCents: 1, commissionAmountCents: 1, currency: 1, paidAt: 1, referralCode: 1 }).lean().exec(),
+    ])
+
+    const attributionByReferredId = new Map<string, any>()
+    const referredIds = new Set<string>()
+    for (const attribution of attributions) {
+      const referredId = String(attribution.referredUserId || "")
+      if (!referredId) continue
+      referredIds.add(referredId)
+      attributionByReferredId.set(referredId, attribution)
+    }
+    const paymentByReferredId = new Map<string, any>()
+    for (const summary of paymentSummaries) {
+      const referredId = String(summary._id)
+      referredIds.add(referredId)
+      paymentByReferredId.set(referredId, summary)
+    }
+
+    const referredUsers = referredIds.size
+      ? await User.find({ _id: { $in: [...referredIds] } })
+        .select({ name: 1, firstName: 1, lastName: 1, email: 1, plan: 1, stripe: 1 }).lean() as any[]
+      : []
+    const usersById = new Map(referredUsers.map((referred: any) => [String(referred._id), referred]))
+
+    const now = Date.now()
+    const activeCycleMs = 30 * 24 * 60 * 60 * 1000
+    const referrals = [...referredIds].map((referredUserId) => {
+      const attribution = attributionByReferredId.get(referredUserId)
+      const paymentSummary = paymentByReferredId.get(referredUserId)
+      const referred = usersById.get(referredUserId) as any
+      const history = Array.isArray(attribution?.history) ? attribution.history : []
+      const assignmentsForOwner = history
+        .filter((event: any) => String(event.toReferrerUserId || "") === userId && event.toReferralCode)
+        .sort((a: any, b: any) => new Date(a.at).getTime() - new Date(b.at).getTime())
+      const latestAssignment = assignmentsForOwner.at(-1)
+      const firstAssignment = assignmentsForOwner[0]
+      const currentlyAssigned = attribution?.status === "active" && String(attribution.referrerUserId) === userId
+      const assignedAt = latestAssignment?.at || (currentlyAssigned ? attribution?.claimedAt || attribution?.clickedAt : null)
+      const lastPaidAt = paymentSummary?.latestPayment?.paidAt ? new Date(paymentSummary.latestPayment.paidAt) : null
+      const paidInCurrentRelationship = !!lastPaidAt && (!assignedAt || lastPaidAt.getTime() >= new Date(assignedAt).getTime())
+      const paymentAgeMs = lastPaidAt ? now - lastPaidAt.getTime() : null
+      const paidInCycle = paymentAgeMs != null && paymentAgeMs >= 0 && paymentAgeMs <= activeCycleMs
+      const subscriptionCancelled = referred?.stripe?.status === "canceled" || referred?.stripe?.cancelAtPeriodEnd === true
+      const explicitlyCancelledForOwner = attribution?.status === "cancelled"
+        && String(attribution.referrerUserId) === userId
+      let referralStatus: AffiliateReferralStatus
+      if (subscriptionCancelled || explicitlyCancelledForOwner) referralStatus = "Cancelled"
+      else if (paidInCycle && (!currentlyAssigned || paidInCurrentRelationship)) referralStatus = "Active"
+      else if (currentlyAssigned && (!paidInCurrentRelationship || !paidInCycle)) referralStatus = "Pending"
+      else referralStatus = "Cancelled"
+
+      const name = referred
+        ? referred.name || [referred.firstName, referred.lastName].filter(Boolean).join(" ").trim() || "Creator"
+        : "Account unavailable"
+      const latestPayment = paymentSummary?.latestPayment
+      const commissionRateBps = getAffiliateCommissionRateBps(owner)
+      const lastCommissionCents = latestPayment
+        ? latestPayment.commissionAmountCents ?? calculateAffiliateCommissionCents(Number(latestPayment.amountPaidCents || 0), commissionRateBps)
+        : 0
+      const joinedAt = firstAssignment?.at || attribution?.claimedAt || attribution?.clickedAt || paymentSummary?.firstPaidAt || null
+      return {
+        id: referredUserId,
+        name,
+        email: maskEmail(referred?.email),
+        joinedAt,
+        status: referralStatus,
+        plan: referred?.plan ? String(referred.plan).replace(/^./, (char: string) => char.toUpperCase()) : "Free",
+        source: firstAssignment?.action === "linked" ? "link" : attribution?.source || "link",
+        lastPaymentAt: lastPaidAt,
+        lastPaymentCents: Number(latestPayment?.amountPaidCents || 0),
+        lastCommissionCents,
+        currency: String(latestPayment?.currency || "usd"),
+        paymentCount: Number(paymentSummary?.paymentCount || 0),
+        totalCommissionCents: Number(paymentSummary?.totalCommissionCents || 0),
+      }
+    }).sort((a, b) => new Date(b.joinedAt || 0).getTime() - new Date(a.joinedAt || 0).getTime())
+
+    const counts = {
+      All: referrals.length,
+      Active: referrals.filter((referral) => referral.status === "Active").length,
+      Pending: referrals.filter((referral) => referral.status === "Pending").length,
+      Cancelled: referrals.filter((referral) => referral.status === "Cancelled").length,
+    }
+    const filteredReferrals = status === "All" ? referrals : referrals.filter((referral) => referral.status === status)
+    const total = filteredReferrals.length
+    const pageItems = filteredReferrals.slice((page - 1) * limit, page * limit)
+
+    const nameById = new Map(referrals.map((referral) => [referral.id, referral]))
+    const activity: any[] = []
+    for (const attribution of attributions) {
+      const referredUserId = String(attribution.referredUserId || "")
+      const referral = nameById.get(referredUserId)
+      if (!referral) continue
+      const history = Array.isArray(attribution.history) ? attribution.history : []
+      history.forEach((event: any, index: number) => {
+        const fromOwner = String(event.fromReferrerUserId || "") === userId
+        const toOwner = String(event.toReferrerUserId || "") === userId
+        if (!fromOwner && !toOwner) return
+        let action = "support_changed"
+        let title = "Changed creator support"
+        if (event.action === "cancelled" && fromOwner) {
+          action = "cancelled"
+          title = "Cancelled creator support"
+        } else if (toOwner && fromOwner) {
+          action = "code_updated"
+          title = "Updated supporter code"
+        } else if (toOwner && event.action === "linked") {
+          action = "joined"
+          title = "Joined through your referral link"
+        } else if (toOwner && event.action === "code_assigned") {
+          action = "joined"
+          title = "Selected your supporter code"
+        } else if (toOwner && event.action === "admin_assigned") {
+          action = "joined"
+          title = "Added as your referral"
+        } else if (toOwner) {
+          action = "returned"
+          title = "Switched support to you"
+        } else if (fromOwner && event.toReferrerUserId) {
+          action = "support_changed"
+          title = "Switched to another creator"
+        }
+        activity.push({
+          id: `attribution-${String(attribution._id)}-${index}`,
+          referredUserId,
+          name: referral.name,
+          email: referral.email,
+          action,
+          title,
+          at: event.at,
+          code: toOwner ? event.toReferralCode || null : event.fromReferralCode || null,
+        })
+      })
+    }
+    for (const payment of recentPayments) {
+      const referredUserId = String(payment.referredUserId)
+      const referral = nameById.get(referredUserId)
+      if (!referral) continue
+      const commissionRateBps = getAffiliateCommissionRateBps(owner)
+      const commissionAmountCents = payment.commissionAmountCents ?? calculateAffiliateCommissionCents(Number(payment.amountPaidCents || 0), commissionRateBps)
+      activity.push({
+        id: `payment-${String(payment._id)}`,
+        referredUserId,
+        name: referral.name,
+        email: referral.email,
+        action: "payment_confirmed",
+        title: "Payment confirmed",
+        at: payment.paidAt,
+        amountPaidCents: Number(payment.amountPaidCents || 0),
+        commissionAmountCents,
+        currency: String(payment.currency || "usd"),
+      })
+    }
+    activity.sort((a, b) => new Date(b.at || 0).getTime() - new Date(a.at || 0).getTime())
+
+    return res.json({
+      referrals: pageItems,
+      activity: activity.slice(0, 30),
+      counts,
+      page,
+      limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    })
+  } catch (error) {
+    console.error("[affiliate] could not list referrals:", error)
+    return res.status(500).json({ error: "failed_to_list_affiliate_referrals" })
+  }
+}
+
 async function findActiveSupportCode(rawCode: unknown) {
   const code = normalizeAffiliateSupportCode(rawCode)
   if (!code) return null

@@ -16,6 +16,7 @@ import {
   getAffiliateLink,
   getAffiliateCodes,
   getAffiliateTierStats,
+  getAffiliateReferrals,
   getAffiliateSupport,
   applyAffiliateSupportCode,
   getAffiliatePayments,
@@ -29,6 +30,8 @@ import {
   type TourKey,
   type AffiliatePaymentEntry,
   type AffiliateTierStats,
+  type AffiliateReferralsResponse,
+  type AffiliateReferralActivity,
   type AffiliateSupportState,
   type MyAffiliateWithdrawals,
   type AffiliateWithdrawalEntry,
@@ -42,6 +45,7 @@ import ModalShell from "../components/ModalShell"
 import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
 import { CreatorProfileOwnerView } from "./CreatorPublicProfile"
 import { CREATOR_PROFILE_BANNERS, creatorProfileBannerPlanLabel, hasCreatorProfileBannerAccess, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
+import { normalizeCreatorProfilePhoto } from "../lib/creatorProfilePhoto"
 
 const MAIL_DOMAIN = "wecollably.com"
 
@@ -111,6 +115,7 @@ type User = {
 type Tab = "profile" | "affiliate" | "settings"
 type AffiliateReferralStatus = "Active" | "Pending" | "Cancelled"
 type AffiliateReferral = {
+  id?: string
   name: string
   email: string
   joined: string
@@ -119,6 +124,7 @@ type AffiliateReferral = {
   plan: string
   monthlyPriceCents: number
   monthlyCommissionCents: number
+  currency?: string
 }
 
 const AFFILIATE_REFERRALS: AffiliateReferral[] = [
@@ -263,6 +269,11 @@ export default function InfluencerProfile() {
   const [affiliateSupportError, setAffiliateSupportError] = useState<string | null>(null)
   const [affiliateSupportChangeOpen, setAffiliateSupportChangeOpen] = useState(false)
   const [affiliateListOpen, setAffiliateListOpen] = useState(false)
+  const [affiliateReferralResponse, setAffiliateReferralResponse] = useState<AffiliateReferralsResponse | null>(null)
+  const [affiliateReferralsLoading, setAffiliateReferralsLoading] = useState(false)
+  const [affiliateReferralsLoaded, setAffiliateReferralsLoaded] = useState(false)
+  const [affiliateReferralsError, setAffiliateReferralsError] = useState<string | null>(null)
+  const [affiliateReferralPage, setAffiliateReferralPage] = useState(1)
   const [affiliatePaymentsListOpen, setAffiliatePaymentsListOpen] = useState(false)
   const [affiliateHelpOpen, setAffiliateHelpOpen] = useState(false)
   const [affiliateStatusFilter, setAffiliateStatusFilter] = useState<"All" | AffiliateReferralStatus>("All")
@@ -506,14 +517,10 @@ export default function InfluencerProfile() {
 
   async function saveHeaderPhoto(file?: File) {
     if (!file) return
-    if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 5 * 1024 * 1024) {
-      setToast({ type: "error", message: "Choose a JPG, PNG or WebP image up to 5 MB." })
-      if (headerPhotoInput.current) headerPhotoInput.current.value = ""
-      return
-    }
     setHeaderPhotoSaving(true)
     try {
-      await uploadMyCreatorProfilePhoto(file)
+      const normalizedPhoto = await normalizeCreatorProfilePhoto(file)
+      await uploadMyCreatorProfilePhoto(normalizedPhoto)
       const fresh = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
       if (!fresh) throw new Error("Photo uploaded, but the account could not refresh.")
       localStorage.setItem("user", JSON.stringify(fresh))
@@ -699,6 +706,43 @@ export default function InfluencerProfile() {
   }, [tab, affiliateAccessEnabled])
 
   useEffect(() => {
+    if (tab !== "affiliate" || affiliateAccessEnabled !== true) return
+    let active = true
+    let inFlight = false
+    const refresh = (showLoading: boolean) => {
+      if (inFlight) return
+      inFlight = true
+      if (showLoading) setAffiliateReferralsLoading(true)
+      getAffiliateReferrals(affiliateReferralPage, 10, affiliateStatusFilter)
+        .then((response) => {
+          if (!active) return
+          setAffiliateReferralResponse(response)
+          setAffiliateReferralsError(null)
+        })
+        .catch((error: any) => {
+          if (!active) return
+          setAffiliateReferralsError(error?.message || "Could not load affiliate referrals.")
+          setAffiliateReferralResponse(null)
+        })
+        .finally(() => {
+          inFlight = false
+          if (!active) return
+          setAffiliateReferralsLoaded(true)
+          if (showLoading) setAffiliateReferralsLoading(false)
+        })
+    }
+    refresh(true)
+    const timer = window.setInterval(() => refresh(false), 60_000)
+    const handleFocus = () => refresh(false)
+    window.addEventListener("focus", handleFocus)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener("focus", handleFocus)
+    }
+  }, [tab, affiliateAccessEnabled, affiliateReferralPage, affiliateStatusFilter])
+
+  useEffect(() => {
     if (tab !== "affiliate" || affiliateAccessEnabled !== true || affiliateLink || affiliateLinkError || affiliateLinkRequestRef.current) return
     affiliateLinkRequestRef.current = true
     setAffiliateLinkLoading(true)
@@ -755,9 +799,54 @@ export default function InfluencerProfile() {
   }, [tab, affiliateAccessEnabled, searchParams])
 
   const showLocalAffiliatePreview = isLocalAffiliateDemo
+    && affiliateReferralsLoaded
+    && !affiliateReferralsError
+    && (affiliateReferralResponse?.counts.All || 0) === 0
     && affiliatePaymentsTotal === 0
     && (affiliateTierStats?.activePaidAffiliates || 0) === 0
-  const visibleAffiliateReferrals = showLocalAffiliatePreview ? AFFILIATE_REFERRALS : []
+  const localFilteredAffiliateReferrals = affiliateStatusFilter === "All"
+    ? AFFILIATE_REFERRALS
+    : AFFILIATE_REFERRALS.filter((referral) => referral.status === affiliateStatusFilter)
+  const visibleAffiliateReferrals: AffiliateReferral[] = showLocalAffiliatePreview
+    ? localFilteredAffiliateReferrals.slice((affiliateReferralPage - 1) * 10, affiliateReferralPage * 10)
+    : (affiliateReferralResponse?.referrals || []).map((referral) => ({
+        id: referral.id,
+        name: referral.name,
+        email: referral.email,
+        joined: fmtDate(referral.joinedAt),
+        status: referral.status,
+        amount: referral.paymentCount > 0
+          ? `${formatAffiliateCurrency(referral.lastCommissionCents, referral.currency)} commission`
+          : "No payment yet",
+        plan: referral.plan,
+        monthlyPriceCents: referral.lastPaymentCents,
+        monthlyCommissionCents: referral.lastCommissionCents,
+        currency: referral.currency,
+      }))
+  const previewActivity: AffiliateReferralActivity[] = [
+    ...AFFILIATE_REFERRALS.map((referral, index) => ({
+      id: `preview-join-${index}`,
+      referredUserId: `dev-preview-referral-${index + 1}`,
+      name: referral.name,
+      email: referral.email,
+      action: "joined" as const,
+      title: "Joined through your referral link",
+      at: new Date(referral.joined).toISOString(),
+    })),
+    ...DEMO_AFFILIATE_PAYMENTS.map((payment, index) => ({
+      id: `preview-payment-${index}`,
+      referredUserId: payment.referredUserId,
+      name: payment.referredName,
+      email: payment.referredEmail,
+      action: "payment_confirmed" as const,
+      title: "Payment confirmed",
+      at: payment.paidAt,
+      amountPaidCents: payment.amountPaidCents,
+      commissionAmountCents: payment.commissionAmountCents || 0,
+      currency: payment.currency,
+    })),
+  ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+  const visibleAffiliateActivity = showLocalAffiliatePreview ? previewActivity : affiliateReferralResponse?.activity || []
   const visibleAffiliatePayments = showLocalAffiliatePreview
     ? DEMO_AFFILIATE_PAYMENTS.slice((affiliatePaymentsPage - 1) * 50, affiliatePaymentsPage * 50)
     : affiliatePayments
@@ -782,15 +871,18 @@ export default function InfluencerProfile() {
     : affiliateTierStats
   const visiblePendingCodeSupporters = visibleAffiliateTierStats?.pendingCodeSupporters || []
   const pendingCodeSupporterCount = visibleAffiliateTierStats?.pendingCodeSupporterCount || 0
-  const filteredAffiliateReferrals = affiliateStatusFilter === "All"
-    ? visibleAffiliateReferrals
-    : visibleAffiliateReferrals.filter((referral) => referral.status === affiliateStatusFilter)
-  const affiliateStatusCounts = {
-    All: visibleAffiliateReferrals.length,
-    Active: visibleAffiliateReferrals.filter((referral) => referral.status === "Active").length,
-    Pending: visibleAffiliateReferrals.filter((referral) => referral.status === "Pending").length,
-    Cancelled: visibleAffiliateReferrals.filter((referral) => referral.status === "Cancelled").length,
-  }
+  const filteredAffiliateReferrals = visibleAffiliateReferrals
+  const affiliateStatusCounts = showLocalAffiliatePreview
+    ? {
+        All: AFFILIATE_REFERRALS.length,
+        Active: AFFILIATE_REFERRALS.filter((referral) => referral.status === "Active").length,
+        Pending: AFFILIATE_REFERRALS.filter((referral) => referral.status === "Pending").length,
+        Cancelled: AFFILIATE_REFERRALS.filter((referral) => referral.status === "Cancelled").length,
+      }
+    : affiliateReferralResponse?.counts || { All: 0, Active: 0, Pending: 0, Cancelled: 0 }
+  const visibleAffiliateReferralTotalPages = showLocalAffiliatePreview
+    ? Math.max(1, Math.ceil(localFilteredAffiliateReferrals.length / 10))
+    : affiliateReferralResponse?.totalPages || 1
 
   async function reloadAffiliateWithdrawals() {
     const summary = await getMyAffiliateWithdrawals()
@@ -880,7 +972,9 @@ export default function InfluencerProfile() {
   // Pra display de badge usamos o plano específico via planLabel.
   const isPro = hasFollowups(user?.plan)
   const isFree = (user?.plan || "free") === "free"
-  const activeAffiliateCount = visibleAffiliateTierStats?.activePaidAffiliates || 0
+  const activeAffiliateCount = showLocalAffiliatePreview
+    ? visibleAffiliateTierStats?.activePaidAffiliates || 0
+    : affiliateReferralResponse?.counts.Active || 0
   const commissionTotalLabels = visibleAffiliateCommissionTotals.map((item) => formatAffiliateCurrency(item.amountCents, item.currency))
   const earnedTotalLabel = commissionTotalLabels.length ? commissionTotalLabels.join(" · ") : formatAffiliateCurrency(0, "usd")
   const paidOutTotalLabel = commissionTotalLabels.length
@@ -911,7 +1005,7 @@ export default function InfluencerProfile() {
               <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-[19px] text-2xl font-black text-[#5e51a8] sm:text-3xl">
                 {avatarSrc ? <img src={avatarSrc} alt={fullName} className="h-full w-full object-cover" /> : initial}
               </div>
-              <input ref={headerPhotoInput} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(event) => void saveHeaderPhoto(event.target.files?.[0])} />
+              <input ref={headerPhotoInput} type="file" accept="image/*" className="hidden" onChange={(event) => void saveHeaderPhoto(event.target.files?.[0])} />
               <button type="button" onClick={() => headerPhotoInput.current?.click()} disabled={headerPhotoSaving} title="Edit profile photo" aria-label="Edit profile photo" className="absolute -bottom-2 -right-2 inline-flex h-8 w-8 items-center justify-center rounded-full border-[3px] border-white bg-gradient-to-br from-[#2f2b54] to-[#bf2d99] text-white shadow-md transition hover:scale-105 disabled:opacity-60">
                 {headerPhotoSaving ? <LoaderCircle size={14} className="animate-spin" /> : <Camera size={14} />}
               </button>
@@ -960,7 +1054,7 @@ export default function InfluencerProfile() {
       {tab === "settings" && (
         <div className="mt-4 flex flex-col gap-4">
 
-          <SectionCard icon={<UserIcon size={14} />} title="Login & contact" subtitle="Private details used for your account and support." actions={<AutoSaveIndicator state={settingsContactAutoState} />}>
+          <SectionCard className="order-1" icon={<UserIcon size={14} />} title="Login & contact" subtitle="Private details used for your account and support." actions={<AutoSaveIndicator state={settingsContactAutoState} />}>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="Login email" icon={<Mail size={12} />} hint="Private account email">
                 <div className="flex h-10 items-center rounded-full border border-[#e6e8ec] bg-[#f8f9fb] px-4 text-sm text-[#64748b]">{form.email || user?.email || "—"}</div>
@@ -972,6 +1066,7 @@ export default function InfluencerProfile() {
           </SectionCard>
 
           <SectionCard
+            className="order-3"
             icon={<MapPin size={14} />}
             title="Addresses"
             subtitle="Manage shipping addresses and choose whether each address’s city and country appear on your public profile. Street and delivery details stay private."
@@ -999,6 +1094,7 @@ export default function InfluencerProfile() {
 
           {tab === "settings" && (
           <SectionCard
+            className="order-2"
             icon={<Mail size={14} />}
             title="Email handle"
             subtitle="Brands receive your emails from this address — and replies route back here."
@@ -1069,6 +1165,7 @@ export default function InfluencerProfile() {
 
           {tab === "settings" && (
           <SectionCard
+            className="order-4"
             icon={<Heart size={14} />}
             title="Creator support"
             subtitle="See which creator you support and choose another one for future subscription payments."
@@ -1245,9 +1342,9 @@ export default function InfluencerProfile() {
                 <AffiliateMetric icon={<Wallet size={15} />} label="Paid out" value={affiliateWithdrawals ? formatAffiliateCurrency(affiliateWithdrawals.paidOutCents, "usd") : paidOutTotalLabel} note={`${affiliateWithdrawals?.paidCount || 0} confirmed withdrawals`} tone="green" />
                 <AffiliateMetric
                   icon={<UsersRound size={15} />}
-                  label="Active this cycle"
-                  value={visibleAffiliateTierStats ? String(activeAffiliateCount) : "—"}
-                  note="Unique people with a confirmed payment in the last 30 days"
+                  label="Active"
+                  value={affiliateReferralsLoaded || showLocalAffiliatePreview ? String(activeAffiliateCount) : "—"}
+                  note="People with a confirmed payment in their current 30-day cycle"
                   tone="pink"
                 />
                 <AffiliateMetric
@@ -1261,50 +1358,45 @@ export default function InfluencerProfile() {
 
               <SectionCard
                 icon={<UsersRound size={14} />}
-                title="Recent referrals"
-                subtitle="The latest people who joined through your link and their commission status."
+                title="Referral activity"
+                subtitle="Signups, confirmed payments and support changes stay in this running history."
                 className="order-2 min-w-0"
                 paddingClassName="p-5 lg:p-4"
                 actions={
-                  <button type="button" onClick={() => setAffiliateListOpen(true)} className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8] transition hover:text-[#bf2d99]">
-                    View all referrals <ArrowUpRight size={12} />
-                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button type="button" onClick={() => { setAffiliateStatusFilter("Pending"); setAffiliateReferralPage(1); setAffiliateListOpen(true) }} className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[9px] font-bold text-amber-800 transition hover:bg-amber-100">
+                      Pending <span className="tabular-nums">{showLocalAffiliatePreview ? affiliateStatusCounts.Pending : affiliateReferralResponse?.counts.Pending ?? "—"}</span>
+                    </button>
+                    <button type="button" onClick={() => { setAffiliateStatusFilter("All"); setAffiliateReferralPage(1); setAffiliateListOpen(true) }} className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8] transition hover:text-[#bf2d99]">
+                      View all <ArrowUpRight size={12} />
+                    </button>
+                  </div>
                 }
               >
-                {visibleAffiliateReferrals.length ? <>
-                <div className="space-y-2 md:hidden">
-                  {visibleAffiliateReferrals.slice(0, 4).map((referral) => (
-                    <div key={referral.email} className="rounded-xl border border-[#edf0f3] bg-[#fafbfc] p-3">
-                      <div className="flex min-w-0 items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-semibold text-[#2f2b54]">{referral.name}</div>
-                          <div className="truncate text-[10px] text-[#98a2b3]">{referral.email}</div>
-                          <div className="mt-0.5 truncate text-[9px] font-medium text-[#8175a8]">{referral.plan} · {referral.monthlyPriceCents ? formatAffiliateCurrency(referral.monthlyPriceCents, "usd") + "/mo" : "no paid plan"}</div>
+                {affiliateReferralsLoading && !affiliateReferralResponse && !showLocalAffiliatePreview ? (
+                  <div className="rounded-xl bg-[#f8f9fb] px-4 py-8 text-center text-xs text-[#98a2b3]">Loading referral activity…</div>
+                ) : affiliateReferralsError && !showLocalAffiliatePreview ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-5 text-center text-xs text-amber-800">{affiliateReferralsError}</div>
+                ) : visibleAffiliateActivity.length ? (
+                  <div className="divide-y divide-[#f0f2f6]">
+                    {visibleAffiliateActivity.slice(0, 4).map((event) => (
+                      <div key={event.id} className="flex min-w-0 items-center gap-3 py-3 first:pt-0 last:pb-0">
+                        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${event.action === "payment_confirmed" ? "bg-emerald-50 text-emerald-700" : event.action === "cancelled" ? "bg-[#f0f2f6] text-[#64748b]" : "bg-[#f0eaff] text-[#6f4b9d]"}`}>
+                          {event.action === "payment_confirmed" ? <CheckCircle2 size={14} /> : event.action === "cancelled" ? <XCircle size={14} /> : <UsersRound size={14} />}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px]">
+                            <span className="max-w-[150px] truncate font-bold text-[#2f2b54]">{event.name}</span>
+                            <span className="text-[#64748b]">{event.title.toLowerCase()}</span>
+                          </div>
+                          <div className="mt-0.5 truncate text-[9px] text-[#98a2b3]">{event.email || ""}{event.email ? " · " : ""}{fmtDate(event.at)}</div>
                         </div>
-                        <span className="shrink-0 rounded-full bg-[#f0f2f6] px-2 py-1 text-[9px] font-bold text-[#64748b]">{referral.status}</span>
+                        {event.commissionAmountCents != null && <span className="shrink-0 text-[9px] font-bold tabular-nums text-[#2f2b54]">+{formatAffiliateCurrency(event.commissionAmountCents, event.currency || "usd")}</span>}
                       </div>
-                      <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#edf0f3] pt-2 text-[10px]">
-                        <span className="text-[#98a2b3]">Joined {referral.joined}</span>
-                        <span className="font-bold tabular-nums text-[#2f2b54]">{referral.amount}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full min-w-[520px] border-collapse text-left">
-                    <thead>
-                      <tr className="border-b border-[#f0f2f6] text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
-                        <th className="px-2 py-2.5">Creator</th>
-                        <th className="px-2 py-2.5">Joined</th>
-                        <th className="px-2 py-2.5">Status</th>
-                        <th className="px-2 py-2.5 text-right">Commission</th>
-                      </tr>
-                    </thead>
-                    <tbody>{visibleAffiliateReferrals.slice(0, 4).map((referral) => <AffiliateReferralRow key={referral.email} {...referral} />)}</tbody>
-                  </table>
-                </div>
-                </> : (
-                  <div className="rounded-xl border border-dashed border-[#e6e8ec] bg-[#fafbfc] px-4 py-8 text-center text-xs text-[#98a2b3]">Referral details will appear here when available.</div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-[#e6e8ec] bg-[#fafbfc] px-4 py-8 text-center text-xs text-[#98a2b3]">No referral activity yet. New signups and confirmed payments will appear here.</div>
                 )}
               </SectionCard>
             </div>
@@ -1500,7 +1592,7 @@ export default function InfluencerProfile() {
               icon={<UsersRound size={17} className="text-[#6f4b9d]" />}
               title="All referrals"
               subtitle="Review every creator attributed to your affiliate link and filter by their current status."
-              badges={<span className="rounded-full bg-[#f0eaff] px-2 py-1 text-[9px] font-bold text-[#6f4b9d]">{visibleAffiliateReferrals.length} total</span>}
+              badges={<span className="rounded-full bg-[#f0eaff] px-2 py-1 text-[9px] font-bold text-[#6f4b9d]">{affiliateStatusCounts.All} total</span>}
               onClose={() => setAffiliateListOpen(false)}
             >
               <div className="flex min-h-0 flex-1 flex-col">
@@ -1509,7 +1601,7 @@ export default function InfluencerProfile() {
                     <button
                       key={status}
                       type="button"
-                      onClick={() => setAffiliateStatusFilter(status)}
+                      onClick={() => { setAffiliateStatusFilter(status); setAffiliateReferralPage(1) }}
                       className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[10px] font-bold transition ${affiliateStatusFilter === status ? "bg-gradient-to-r from-[#2f2b54] to-[#6f4b9d] text-white shadow-sm" : "border border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#f8f9fb]"}`}
                     >
                       {status}<span className={affiliateStatusFilter === status ? "text-white/70" : "text-[#98a2b3]"}>{affiliateStatusCounts[status]}</span>
@@ -1517,7 +1609,11 @@ export default function InfluencerProfile() {
                   ))}
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto px-5 py-2">
-                  {filteredAffiliateReferrals.length > 0 ? (
+                  {affiliateReferralsLoading ? (
+                    <div className="flex min-h-40 items-center justify-center text-xs text-[#98a2b3]">Loading referrals…</div>
+                  ) : affiliateReferralsError && !showLocalAffiliatePreview ? (
+                    <div className="m-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-5 text-center text-xs text-amber-800">{affiliateReferralsError}</div>
+                  ) : filteredAffiliateReferrals.length > 0 ? (
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[560px] border-collapse text-left">
                         <thead className="sticky top-0 bg-white">
@@ -1528,7 +1624,7 @@ export default function InfluencerProfile() {
                             <th className="px-2 py-3 text-right">Commission</th>
                           </tr>
                         </thead>
-                        <tbody>{filteredAffiliateReferrals.map((referral) => <AffiliateReferralRow key={referral.email} {...referral} />)}</tbody>
+                        <tbody>{filteredAffiliateReferrals.map((referral) => <AffiliateReferralRow key={referral.id || referral.email} {...referral} />)}</tbody>
                       </table>
                     </div>
                   ) : (
@@ -1538,8 +1634,17 @@ export default function InfluencerProfile() {
                     </div>
                   )}
                 </div>
+                {affiliateStatusCounts[affiliateStatusFilter] > 0 && (
+                  <div className="flex shrink-0 items-center justify-between border-t border-[#e6e8ec] bg-white px-5 py-2.5 text-[10px] text-[#64748b]">
+                    <span>Page {affiliateReferralPage} of {visibleAffiliateReferralTotalPages}</span>
+                    <div className="flex items-center gap-2">
+                      <button type="button" disabled={affiliateReferralPage <= 1 || affiliateReferralsLoading} onClick={() => setAffiliateReferralPage((current) => Math.max(1, current - 1))} className="rounded-lg border border-[#e6e8ec] px-2.5 py-1.5 font-semibold disabled:opacity-40">Previous</button>
+                      <button type="button" disabled={affiliateReferralPage >= visibleAffiliateReferralTotalPages || affiliateReferralsLoading} onClick={() => setAffiliateReferralPage((current) => Math.min(visibleAffiliateReferralTotalPages, current + 1))} className="rounded-lg border border-[#e6e8ec] px-2.5 py-1.5 font-semibold disabled:opacity-40">Next</button>
+                    </div>
+                  </div>
+                )}
                 <div className="shrink-0 border-t border-[#e6e8ec] bg-[#fafbfc] px-5 py-3 text-[10px] text-[#98a2b3]">
-                  {showLocalAffiliatePreview ? "Local development preview only. These sample referrals are not saved to the database." : "Referral details are not available for this account yet."}
+                  {showLocalAffiliatePreview ? "Local development preview only. These sample referrals are not saved to the database." : "A referral stays Pending until a payment is confirmed for you. A paid referral remains Active for its 30-day cycle, even if they later change creator support."}
                 </div>
               </div>
             </ModalShell>
@@ -2300,8 +2405,9 @@ function AffiliateMetric({
 }
 
 function AffiliateReferralRow({
-  name, email, joined, status, amount, plan, monthlyPriceCents,
+  name, email, joined, status, amount, plan, monthlyPriceCents, monthlyCommissionCents, currency = "usd",
 }: {
+  id?: string
   name: string
   email: string
   joined: string
@@ -2309,6 +2415,8 @@ function AffiliateReferralRow({
   amount: string
   plan: string
   monthlyPriceCents: number
+  monthlyCommissionCents?: number
+  currency?: string
 }) {
   const statusClasses = status === "Active"
     ? "bg-emerald-50 text-emerald-700"
@@ -2320,7 +2428,7 @@ function AffiliateReferralRow({
       <td className="px-2 py-3">
         <div className="text-xs font-semibold text-[#2f2b54]">{name}</div>
         <div className="mt-0.5 text-[10px] text-[#98a2b3]">{email}</div>
-        <div className="mt-0.5 text-[9px] font-medium text-[#8175a8]">{plan} · {monthlyPriceCents ? formatAffiliateCurrency(monthlyPriceCents, "usd") + "/mo" : "no paid plan"}</div>
+        <div className="mt-0.5 text-[9px] font-medium text-[#8175a8]">{plan} · {monthlyPriceCents ? `last payment ${formatAffiliateCurrency(monthlyPriceCents, currency)}` : status === "Pending" ? "awaiting first payment" : "no paid invoice"}</div>
       </td>
       <td className="px-2 py-3 text-[11px] text-[#64748b]">{joined}</td>
       <td className="px-2 py-3">
@@ -2328,7 +2436,7 @@ function AffiliateReferralRow({
           {status}
         </span>
       </td>
-      <td className="px-2 py-3 text-right text-xs font-bold tabular-nums text-[#2f2b54]">{amount}</td>
+      <td className="px-2 py-3 text-right text-xs font-bold tabular-nums text-[#2f2b54]">{monthlyCommissionCents != null && monthlyCommissionCents > 0 ? `${formatAffiliateCurrency(monthlyCommissionCents, currency)} earned` : amount}</td>
     </tr>
   )
 }

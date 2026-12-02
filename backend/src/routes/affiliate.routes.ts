@@ -1,6 +1,6 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
-import { getAffiliateLink, getAffiliateCodes, getAffiliateTierStats, getAffiliateSupport, applyAffiliateSupportCode, listAffiliatePayments, trackAffiliateClick, trackAffiliateSupportCode } from "../controllers/affiliate.controller.js"
+import { getAffiliateLink, getAffiliateCodes, getAffiliateTierStats, listAffiliateReferrals, getAffiliateSupport, applyAffiliateSupportCode, listAffiliatePayments, trackAffiliateClick, trackAffiliateSupportCode } from "../controllers/affiliate.controller.js"
 import { createAffiliatePayoutOnboardingLink, getMyAffiliateWithdrawals, requestAffiliateWithdrawal } from "../controllers/affiliateWithdrawal.controller.js"
 import { requireAuth } from "../middleware/requireAuth.js"
 
@@ -16,6 +16,7 @@ const affiliateClickLimiter = rateLimit({
 router.get("/affiliate/link", requireAuth, getAffiliateLink)
 router.get("/affiliate/codes", requireAuth, getAffiliateCodes)
 router.get("/affiliate/tiers", requireAuth, getAffiliateTierStats)
+router.get("/affiliate/referrals", requireAuth, listAffiliateReferrals)
 router.get("/affiliate/support", requireAuth, getAffiliateSupport)
 router.post("/affiliate/support", requireAuth, applyAffiliateSupportCode)
 router.get("/affiliate/payments", requireAuth, listAffiliatePayments)

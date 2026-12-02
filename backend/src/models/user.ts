@@ -224,6 +224,20 @@ const SocialAccountsSchema = new Schema(
   { _id: false }
 )
 
+const CreatorFeaturedWorkSchema = new Schema(
+  {
+    url: { type: String, required: true, maxlength: 500 },
+    platform: { type: String, enum: ["youtube", "tiktok", "instagram"], required: true },
+    videoId: { type: String, required: true, maxlength: 64 },
+    visible: { type: Boolean, default: true },
+    // Creator-submitted links are never verified. A future trusted social
+    // connection may set both fields from server-side code only.
+    source: { type: String, enum: ["creator_link", "official_connection"], default: "creator_link" },
+    verified: { type: Boolean, default: false },
+  },
+  { _id: true, timestamps: { createdAt: true, updatedAt: false } },
+)
+
 const userSchema = new Schema({
   firstName: { type: String, minlength: 2 },
   lastName:  { type: String, minlength: 2 },
@@ -371,6 +385,13 @@ const userSchema = new Schema({
     contentStyle: { type: String, default: "" },  // ex: "GRWM, hauls, clean skincare"
     bio:          { type: String, default: "" },  // one-liner compartilhada
     languages:    { type: [String], default: [] }, // ex: ["English", "Portuguese"]
+    featuredWork: { type: [CreatorFeaturedWorkSchema], default: [] },
+    featuredWorkPlatformOrder: { type: [{ type: String, enum: ["youtube", "tiktok", "instagram"] }], default: [] },
+    featuredWorkPlatformVisibility: {
+      youtube: { type: Boolean, default: true },
+      tiktok: { type: Boolean, default: true },
+      instagram: { type: Boolean, default: true },
+    },
   },
 
   // Every creator has a public profile. Sensitive fields remain excluded from

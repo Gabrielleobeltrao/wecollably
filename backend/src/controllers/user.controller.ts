@@ -3,6 +3,7 @@ import { User } from "../models/user.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
 import { ensureCreatorPublicProfileSlug } from "../lib/creatorProfile.js"
+import { parseCreatorFeaturedVideoUrl, resolveCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
 import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 
 const PROFILE_BANNER_REQUIRED_PLANS: Record<string, "pro" | "plus" | "max"> = {
@@ -183,6 +184,77 @@ export async function updateMe(req: Request, res: Response) {
         .slice(0, 12)
         .map((l: any) => String(l || "").trim().slice(0, 60))
         .filter(Boolean)
+    }
+    const featuredWorkPlatforms = ["youtube", "tiktok", "instagram"] as const
+    if (cp.featuredWorkPlatformOrder !== undefined) {
+      const order = cp.featuredWorkPlatformOrder
+      if (!Array.isArray(order) || order.length > featuredWorkPlatforms.length
+        || order.some((platform: unknown) => typeof platform !== "string" || !featuredWorkPlatforms.includes(platform as typeof featuredWorkPlatforms[number]))
+        || new Set(order).size !== order.length) {
+        return res.status(400).json({ error: "invalid_featured_work_order", message: "Choose a valid order for the social platforms." })
+      }
+      $set["creatorProfile.featuredWorkPlatformOrder"] = [
+        ...order,
+        ...featuredWorkPlatforms.filter((platform) => !order.includes(platform)),
+      ]
+    }
+    if (cp.featuredWorkPlatformVisibility !== undefined) {
+      const visibility = cp.featuredWorkPlatformVisibility
+      if (!visibility || typeof visibility !== "object" || Array.isArray(visibility)
+        || featuredWorkPlatforms.some((platform) => typeof visibility[platform] !== "boolean")) {
+        return res.status(400).json({ error: "invalid_featured_work_visibility", message: "Set visibility for each social platform." })
+      }
+      $set["creatorProfile.featuredWorkPlatformVisibility"] = {
+        youtube: visibility.youtube,
+        tiktok: visibility.tiktok,
+        instagram: visibility.instagram,
+      }
+    }
+    if (cp.featuredWork !== undefined) {
+      if (!Array.isArray(cp.featuredWork) || cp.featuredWork.length > 6) {
+        return res.status(400).json({ error: "invalid_featured_work", message: "Featured Work supports up to 3 TikTok/Instagram links combined and 2 YouTube videos." })
+      }
+      const currentUser = await User.findById(authUser._id).select("creatorProfile.featuredWork").lean() as any
+      const existingFeaturedByUrl = new Map<string, any>()
+      for (const existing of currentUser?.creatorProfile?.featuredWork || []) {
+        const existingParsed = parseCreatorFeaturedVideoUrl(existing?.url)
+        if (existingParsed) existingFeaturedByUrl.set(existingParsed.url, existing)
+      }
+      const featuredWork = []
+      const seenUrls = new Set<string>()
+      for (const entry of cp.featuredWork) {
+        const parsed = await resolveCreatorFeaturedVideoUrl(entry?.url)
+        if (!parsed) {
+          return res.status(400).json({
+            error: "invalid_featured_work_url",
+            message: "Use a public YouTube video, TikTok video/share link, or Instagram post/reel link. TikTok share links must redirect to a public video.",
+          })
+        }
+        if (seenUrls.has(parsed.url)) {
+          return res.status(400).json({ error: "duplicate_featured_work_url", message: "That video is already in your featured work." })
+        }
+        seenUrls.add(parsed.url)
+        const existing = existingFeaturedByUrl.get(parsed.url)
+        const source = existing?.source === "official_connection" ? "official_connection" : "creator_link"
+        featuredWork.push({
+          ...parsed,
+          visible: typeof entry?.visible === "boolean" ? entry.visible : existing?.visible !== false,
+          source,
+          verified: source === "official_connection" && existing?.verified === true,
+        })
+      }
+      const verticalFeaturedWork = featuredWork.filter((item: any) => item.platform === "tiktok" || item.platform === "instagram")
+      const youtubeFeaturedWork = featuredWork.filter((item: any) => item.platform === "youtube")
+      const addsNewFeaturedLink = featuredWork.some((item: any) => !existingFeaturedByUrl.has(item.url))
+      // Allow existing over-limit profiles to reorder, hide, or remove old links,
+      // but prevent any new link from being added above the new per-layout caps.
+      if ((verticalFeaturedWork.length > 3 || youtubeFeaturedWork.length > 2) && addsNewFeaturedLink) {
+        return res.status(400).json({
+          error: "featured_work_platform_limit",
+          message: "Featured Work supports up to 3 TikTok/Instagram links combined and up to 2 YouTube videos.",
+        })
+      }
+      $set["creatorProfile.featuredWork"] = featuredWork
     }
   }
 

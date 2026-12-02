@@ -2,6 +2,7 @@ import { Request, Response } from "express"
 import multer from "multer"
 import sharp from "sharp"
 import { User } from "../models/user.js"
+import { parseCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
 
 const PROFILE_PHOTO_MIMES = new Set(["image/jpeg", "image/png", "image/webp"])
 const PROFILE_BANNER_REQUIRED_PLANS: Record<string, "pro" | "plus" | "max"> = {
@@ -48,7 +49,30 @@ export function serializePublicCreatorProfile(user: any) {
   const settings = user.publicProfile || {}
   const socials: Record<string, PublicSocialAccount> = {}
   const platforms = ["instagram", "tiktok", "youtube"] as const
+  const featuredWorkPlatforms = ["youtube", "tiktok", "instagram"] as const
+  const savedFeaturedWorkOrder = Array.isArray(user.creatorProfile?.featuredWorkPlatformOrder)
+    ? user.creatorProfile.featuredWorkPlatformOrder.filter((platform: unknown) => featuredWorkPlatforms.includes(platform as typeof featuredWorkPlatforms[number]))
+    : []
+  const featuredWorkPlatformOrder = [...new Set(savedFeaturedWorkOrder)]
+  for (const platform of featuredWorkPlatforms) {
+    if (!featuredWorkPlatformOrder.includes(platform)) featuredWorkPlatformOrder.push(platform)
+  }
+  const featuredWorkPlatformVisibility = Object.fromEntries(featuredWorkPlatforms.map((platform) => [
+    platform,
+    user.creatorProfile?.featuredWorkPlatformVisibility?.[platform] !== false,
+  ])) as Record<typeof featuredWorkPlatforms[number], boolean>
   const savedAddresses = Array.isArray(user.addresses) ? user.addresses : []
+  const featuredWork = Array.isArray(user.creatorProfile?.featuredWork)
+    ? user.creatorProfile.featuredWork.slice(0, 6).flatMap((item: any) => {
+      const parsed = parseCreatorFeaturedVideoUrl(item?.url)
+      if (!parsed || item?.visible === false || featuredWorkPlatformVisibility[parsed.platform] !== true) return []
+      return [{
+        ...parsed,
+        visible: true,
+        verified: item?.source === "official_connection" && item?.verified === true,
+      }]
+    })
+    : []
   const slug = String(settings.slug || user.username || "").trim().toLowerCase()
 
   for (const platform of platforms) {
@@ -100,6 +124,9 @@ export function serializePublicCreatorProfile(user: any) {
     languages: Array.isArray(user.creatorProfile?.languages)
       ? user.creatorProfile.languages.map((language: unknown) => String(language || "").trim().slice(0, 60)).filter(Boolean).slice(0, 12)
       : [],
+    featuredWork,
+    featuredWorkPlatformOrder,
+    featuredWorkPlatformVisibility,
     // Once separate addresses exist, their per-entry visibility controls the
     // public location too, so hiding an address cannot be bypassed by the
     // legacy city/country fields.
@@ -150,6 +177,7 @@ export async function getPublicCreatorProfile(req: Request, res: Response) {
     const user = await User.findOne({ role: { $in: [...PUBLIC_CREATOR_ROLES] }, $or: [{ "publicProfile.slug": slug }, { username: slug }] })
       .select([
         "firstName", "lastName", "username", "birthday", "creatorProfile.niche", "creatorProfile.bio",
+        "creatorProfile.featuredWork", "creatorProfile.featuredWorkPlatformOrder", "creatorProfile.featuredWorkPlatformVisibility",
         "creatorProfile.contentStyle", "creatorProfile.languages", "publicProfile", "plan",
         "socialAccounts.instagram.handle", "socialAccounts.instagram.followers",
         "socialAccounts.instagram.avgViews", "socialAccounts.instagram.engagementRate",

@@ -386,6 +386,82 @@ export type AdminPushLog = {
 
 export type AdminNotificationWindow = "24h" | "7d" | "30d" | "all"
 
+export type AdminNotificationAuditEvent = {
+  id: string
+  userId: string
+  userName: string
+  userEmail: string
+  eventType: "push_delivery" | "pwa_install" | "push_enabled" | "push_disabled" | "push_preferences_changed" | "push_endpoint_expired" | "in_app_popup"
+  actor: "user" | "admin" | "system"
+  actorUserId: string
+  source: string
+  category: string
+  title: string
+  body: string
+  url: string
+  deliveryStatus: "sending" | "accepted" | "partial" | "failed" | ""
+  targetedDevices: number
+  acceptedDevices: number
+  failedDevices: number
+  sentAt: string | null
+  receivedAt: string | null
+  clickedAt: string | null
+  platform: string
+  popupKey: string
+  popupAction: string
+  details: any
+  createdAt: string
+}
+
+export type AdminNotificationAuditMetrics = {
+  events: number
+  pushNotifications: number
+  providerAccepted: number
+  deviceReceipts: number
+  clicks: number
+  failedNotifications: number
+  installs: number
+  pushEnabled: number
+  pushDisabled: number
+  popupShown: number
+  popupActions: number
+}
+
+export type AdminNotificationAuditResponse = {
+  window?: AdminNotificationWindow
+  type?: "all" | "push" | "account" | "popup"
+  page: number
+  limit: number
+  total: number
+  metrics: AdminNotificationAuditMetrics
+  events: AdminNotificationAuditEvent[]
+}
+
+export async function getAdminNotificationAudit(options: {
+  window?: AdminNotificationWindow
+  type?: "all" | "push" | "account" | "popup"
+  page?: number
+  limit?: number
+} = {}): Promise<AdminNotificationAuditResponse> {
+  const query = new URLSearchParams()
+  if (options.window) query.set("window", options.window)
+  if (options.type) query.set("type", options.type)
+  if (options.page) query.set("page", String(options.page))
+  if (options.limit) query.set("limit", String(options.limit))
+  const res = await apiFetch(`${BASE_URL}/admin/notifications/activity?${query}`)
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load notification activity")
+  return data as AdminNotificationAuditResponse
+}
+
+export async function getAdminUserNotificationHistory(userId: string, page = 1, limit = 20): Promise<AdminNotificationAuditResponse> {
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) })
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/notification-history?${query}`, { globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load user notification history")
+  return data as AdminNotificationAuditResponse
+}
+
 export type AdminPushOverview = {
   window?: AdminNotificationWindow
   configured: boolean
@@ -605,6 +681,15 @@ export type PublicCreatorProfile = {
   published: boolean
   addresses: Array<{ city: string; country: string }>
   socialOrder?: Array<"instagram" | "tiktok" | "youtube">
+  featuredWork?: Array<{
+    url: string
+    platform: "youtube" | "tiktok" | "instagram"
+    videoId: string
+    visible: boolean
+    verified: boolean
+  }>
+  featuredWorkPlatformOrder?: Array<"youtube" | "tiktok" | "instagram">
+  featuredWorkPlatformVisibility?: Record<"youtube" | "tiktok" | "instagram", boolean>
   socialAccounts: Partial<Record<"instagram" | "tiktok" | "youtube", {
     handle: string
     followers: number
@@ -707,6 +792,7 @@ export type BusinessMessage = {
   status: string
   sentAt: string
   messageId: string | null
+  attachments?: Array<{ filename: string; size: number; contentType: string; downloadIndex: number; downloadable: boolean }>
 }
 
 async function businessRequest<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -857,6 +943,16 @@ export function sendBusinessEmail(payload: {
 
 export function replyBusinessConversation(conversationId: string, payload: { text: string; idempotencyKey: string }) {
   return businessRequest<{ ok: true; conversationId: string; message: BusinessMessage }>(`/business/me/inbox/conversations/${encodeURIComponent(conversationId)}/reply`, "POST", payload)
+}
+
+export async function downloadBusinessMessageAttachment(messageId: string, index: number): Promise<{ blob: Blob; filename: string }> {
+  const res = await apiFetch(`${BASE_URL}/business/me/inbox/messages/${encodeURIComponent(messageId)}/attachments/${index}`, { globalLoading: false })
+  if (!res.ok) throw new Error("Failed to download attachment")
+  const disposition = res.headers.get("content-disposition") || ""
+  const encoded = disposition.match(/filename="?([^";]+)"?/i)?.[1] || "attachment"
+  let filename = encoded
+  try { filename = decodeURIComponent(encoded) } catch {}
+  return { blob: await res.blob(), filename }
 }
 
 export function updateBusinessConversation(conversationId: string, patch: { status?: "open" | "archived" | "trash"; read?: boolean; categoryId?: string | null }) {
@@ -1585,6 +1681,7 @@ export type AdminUserRow = {
   firstName: string
   lastName: string
   username?: string             // local-part do email da plataforma (<username>@wecollably.com)
+  platformEmail?: string        // endereço WeCollably completo para seleção no Email Center
   role: "Creator" | "Adm" | "Business"
   plan: PlanName
   planExpiresAt: string | null  // ISO — quando setado, plan expira nessa data
@@ -2871,6 +2968,58 @@ export async function getAffiliateTierStats(): Promise<AffiliateTierStats> {
   return data as AffiliateTierStats
 }
 
+export type AffiliateReferralRecord = {
+  id: string
+  name: string
+  email: string
+  joinedAt: string | null
+  status: "Active" | "Pending" | "Cancelled"
+  plan: string
+  source: "link" | "code" | "admin"
+  lastPaymentAt: string | null
+  lastPaymentCents: number
+  lastCommissionCents: number
+  currency: string
+  paymentCount: number
+  totalCommissionCents: number
+}
+
+export type AffiliateReferralActivity = {
+  id: string
+  referredUserId: string
+  name: string
+  email: string
+  action: "joined" | "payment_confirmed" | "cancelled" | "support_changed" | "returned" | "code_updated"
+  title: string
+  at: string
+  code?: string | null
+  amountPaidCents?: number
+  commissionAmountCents?: number
+  currency?: string
+}
+
+export type AffiliateReferralsResponse = {
+  referrals: AffiliateReferralRecord[]
+  activity: AffiliateReferralActivity[]
+  counts: { All: number; Active: number; Pending: number; Cancelled: number }
+  page: number
+  limit: number
+  total: number
+  totalPages: number
+}
+
+export async function getAffiliateReferrals(
+  page = 1,
+  limit = 10,
+  status: "All" | "Active" | "Pending" | "Cancelled" = "All",
+): Promise<AffiliateReferralsResponse> {
+  const qs = new URLSearchParams({ page: String(page), limit: String(limit), status })
+  const res = await apiFetch(`${API_ORIGIN}/affiliate/referrals?${qs.toString()}`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load affiliate referrals")
+  return data as AffiliateReferralsResponse
+}
+
 export type AffiliateSupportState = {
   canChange: boolean
   pendingSince: string | null
@@ -3629,6 +3778,9 @@ export type AdminEmailMailbox = {
 
 export type AdminEmailMessage = {
   id: string
+  threadId: string | null
+  contactEmail: string
+  threadMessageCount: number
   direction: "inbound" | "outbound"
   fromAddress: string
   fromName: string
@@ -3700,6 +3852,14 @@ export async function listAdminEmailMessages(localPart: string, folder: "inbox" 
   const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/${encodeURIComponent(localPart)}/messages?${query}`)
   const d = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(d?.error || "Failed to load messages")
+  return { data: d.data || [], total: Number(d.total || 0) }
+}
+
+export async function getAdminEmailThread(localPart: string, threadId: string, contactEmail: string): Promise<{ data: AdminEmailMessage[]; total: number }> {
+  const query = new URLSearchParams({ contactEmail })
+  const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/${encodeURIComponent(localPart)}/messages/threads/${encodeURIComponent(threadId)}?${query}`)
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(d?.error || "Failed to load email conversation")
   return { data: d.data || [], total: Number(d.total || 0) }
 }
 
