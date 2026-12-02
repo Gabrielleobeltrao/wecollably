@@ -536,12 +536,12 @@ function CreatorProfileCanvas({
           </>}
 
           {(owner || hasAboutContent || hasCreatorDetails) && <section className={`${showIdentityHero ? "mt-7" : "mt-0"} relative min-w-0 rounded-3xl border border-[#eeeaf5] bg-[#fcfbff] p-5 sm:p-6`}>
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+            <div className="flex flex-wrap items-start gap-3">
+              <div className="w-full min-w-0 sm:flex-1">
                 <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8a7db5]"><Sparkles size={13} /> About &amp; creator details</div>
                 <p className="mt-1 text-xs leading-5 text-[#9891aa]">Give brands a quick sense of your content, style, and audience.</p>
               </div>
-              {owner && <button type="button" onClick={() => onEdit("about")} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3.5 text-[10px] font-bold text-[#5e51a8] shadow-sm transition hover:border-[#cfc6e2] hover:bg-[#f8f5ff]"><Pencil size={12} /> Edit About</button>}
+              {owner && <button type="button" onClick={() => onEdit("about")} className="ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3.5 text-[10px] font-bold text-[#5e51a8] shadow-sm transition hover:border-[#cfc6e2] hover:bg-[#f8f5ff]"><Pencil size={12} /> Edit About</button>}
             </div>
             <div className={`mt-4 grid gap-6 ${owner || (hasAboutContent && hasCreatorDetails) ? "lg:grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)]" : "grid-cols-1"}`}>
               {(owner || hasAboutContent) && <div className="min-w-0 space-y-4">
@@ -570,12 +570,12 @@ function CreatorProfileCanvas({
           </section>}
 
           {(owner || visibleFeaturedWorkCount > 0) && <section className="relative mt-4 overflow-visible rounded-3xl border border-[#e9e4f1] bg-white p-5 shadow-[0_8px_24px_rgba(47,43,84,0.04)] sm:p-6">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+            <div className="flex flex-wrap items-start gap-3">
+              <div className="w-full min-w-0 sm:flex-1">
                 <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8a7db5]"><Video size={14} /> Featured work{owner && <button type="button" onClick={() => setFeaturedWorkHelpOpen(true)} aria-label="How Featured Work works" title="How Featured Work works" className="grid h-6 w-6 place-items-center rounded-full border border-[#e7e1f0] bg-white text-[#7666a6] transition hover:border-[#cfc3e4] hover:bg-[#f8f5ff]"><CircleHelp size={14} /></button>}</div>
                 <p className="mt-1 max-w-2xl text-xs leading-5 text-[#9891aa]">TikTok and Instagram stay separately labeled in one row, divided by your chosen order. They share three vertical slots; YouTube has two side-by-side slots.</p>
               </div>
-              {owner && <button type="button" onClick={onEditFeaturedWork} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3.5 text-[10px] font-bold text-[#5e51a8] shadow-sm transition hover:bg-[#f8f5ff]"><Plus size={13} /> {profile.featuredWork.length ? "Manage videos" : "Add video"}</button>}
+              {owner && <button type="button" onClick={onEditFeaturedWork} className="ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3.5 text-[10px] font-bold text-[#5e51a8] shadow-sm transition hover:bg-[#f8f5ff]"><Plus size={13} /> {profile.featuredWork.length ? "Videos / Posts" : "Add video"}</button>}
             </div>
             {visibleFeaturedWorkCount > 0 ? <div className="mt-5 space-y-7">
               {featuredWorkGroups.map(({ key, label, items }) => key === "vertical" ? <div key={key} className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-5 border-t border-[#f0edf5] pt-5 first:border-0 first:pt-0 lg:grid-cols-3">
@@ -620,12 +620,12 @@ function CreatorProfileCanvas({
           </section>}
 
           {(owner || socials.length > 0) && <section className="relative mt-4 overflow-visible rounded-3xl border border-[#e9e4f1] bg-white p-5 shadow-[0_8px_24px_rgba(47,43,84,0.04)] sm:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="w-full min-w-0 sm:flex-1">
                 <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8a7db5]"><UsersRound size={13} /> Social accounts</div>
                 <p className="mt-1 text-xs text-[#9891aa]">Add your handles and audience details manually. Direct account connections are coming soon.</p>
               </div>
-              {owner && <button type="button" onClick={onToggleArrangeSocials} className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-[10px] font-bold transition ${arrangingSocials ? "border-[#6f62a2] bg-[#f3effb] text-[#5e51a8]" : "border-[#e8e4f5] bg-white text-[#5e51a8] hover:bg-[#f8f5ff]"}`}><ArrowUpDown size={12} /> {arrangingSocials ? "Done arranging" : "Arrange order"}</button>}
+              {owner && <button type="button" onClick={onToggleArrangeSocials} className={`ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-[10px] font-bold transition ${arrangingSocials ? "border-[#6f62a2] bg-[#f3effb] text-[#5e51a8]" : "border-[#e8e4f5] bg-white text-[#5e51a8] hover:bg-[#f8f5ff]"}`}><ArrowUpDown size={12} /> {arrangingSocials ? "Done arranging" : "Arrange order"}</button>}
             </div>
             {socials.length ? (
               <div className="mt-5 grid gap-4 lg:grid-cols-3">
