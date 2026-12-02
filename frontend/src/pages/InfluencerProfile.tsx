@@ -520,11 +520,18 @@ export default function InfluencerProfile() {
     setHeaderPhotoSaving(true)
     try {
       const normalizedPhoto = await normalizeCreatorProfilePhoto(file)
-      await uploadMyCreatorProfilePhoto(normalizedPhoto)
-      const fresh = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
-      if (!fresh) throw new Error("Photo uploaded, but the account could not refresh.")
-      localStorage.setItem("user", JSON.stringify(fresh))
-      syncProfileUser(fresh)
+      const uploaded = await uploadMyCreatorProfilePhoto(normalizedPhoto)
+      if (!uploaded.photoUrl) throw new Error("Photo uploaded, but the server did not return its image URL.")
+      // Use the versioned URL returned by the upload itself. A follow-up /me
+      // request can be served with stale profile metadata briefly, which made
+      // the new avatar disappear until the page was refreshed.
+      const updated = {
+        ...(user || {}),
+        profilePhotoUrl: uploaded.photoUrl,
+        profilePhotoMime: "image/webp",
+      }
+      localStorage.setItem("user", JSON.stringify(updated))
+      syncProfileUser(updated)
       setToast({ type: "success", message: "Profile photo updated." })
     } catch (error: any) {
       setToast({ type: "error", message: error?.message || "Could not update your profile photo." })
@@ -2046,22 +2053,26 @@ export default function InfluencerProfile() {
           title="Choose your profile banner"
           subtitle="Choose a ready-made design. Paid plans unlock their own banners and all banners from lower tiers."
           size="md"
+          className="max-h-[88dvh] sm:max-h-[88vh]"
           onClose={() => { if (!bannerSaving) setBannerPickerOpen(false) }}
         >
-          <div className="grid gap-3 overflow-y-auto p-4 sm:grid-cols-2">
+          <div className="grid min-h-0 flex-1 auto-rows-max gap-3 overflow-y-auto overscroll-contain p-4 sm:grid-cols-2 sm:gap-4 sm:p-5">
             {CREATOR_PROFILE_BANNERS.map((option) => {
               const locked = !hasCreatorProfileBannerAccess(option.id, user?.plan)
               const selected = activeBannerTheme === option.id
               return (
-                <button key={option.id} type="button" disabled={locked || bannerSaving} onClick={() => void selectProfileBanner(option.id)} className={`group min-w-0 overflow-hidden rounded-2xl border text-left transition ${selected ? "border-[#7665ae] ring-2 ring-[#7665ae]/15" : "border-[#e6e8ec] hover:border-[#cfc5e7]"} disabled:cursor-not-allowed disabled:opacity-65`}>
-                  <div className={`relative h-16 ${option.gradient}`}>
+                <button key={option.id} type="button" disabled={locked || bannerSaving} onClick={() => void selectProfileBanner(option.id)} className={`group flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-white text-left transition ${selected ? "border-[#7665ae] ring-2 ring-[#7665ae]/15" : "border-[#e6e8ec] hover:border-[#cfc5e7] hover:shadow-md"} disabled:cursor-not-allowed disabled:opacity-65`}>
+                  <div className={`relative h-20 shrink-0 ${option.gradient}`}>
                     <CreatorProfileBannerArtwork theme={option.id} />
                     {selected && <span className="absolute right-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-emerald-600 shadow-sm"><Check size={14} /></span>}
                     {locked && <span className="absolute right-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#211b35]/65 text-white"><LockKeyhole size={12} /></span>}
                   </div>
-                  <span className="block p-3.5">
-                    <span className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#2f2b54]">{option.name}{option.requiredPlan && <span className="shrink-0 rounded-full bg-amber-50 px-2 py-1 text-[8px] font-extrabold uppercase tracking-wide text-amber-700">{creatorProfileBannerPlanLabel(option.requiredPlan)} tier</span>}</span>
-                    <span className="mt-1 block text-[10px] leading-4 text-[#817a95]">{locked ? `Upgrade to ${creatorProfileBannerPlanLabel(option.requiredPlan!)} to unlock this banner.` : option.description}</span>
+                  <span className="flex min-h-[112px] flex-1 flex-col p-4">
+                    <span className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1.5">
+                      <span className="min-w-0 break-words text-sm font-extrabold leading-5 text-[#2f2b54]">{option.name}</span>
+                      {option.requiredPlan && <span className="shrink-0 rounded-full bg-amber-50 px-2 py-1 text-[8px] font-extrabold uppercase tracking-wide text-amber-700">{creatorProfileBannerPlanLabel(option.requiredPlan)} tier</span>}
+                    </span>
+                    <span className="mt-2 block whitespace-normal break-words text-xs leading-5 text-[#817a95]">{locked ? `Upgrade to ${creatorProfileBannerPlanLabel(option.requiredPlan!)} to unlock this banner.` : option.description}</span>
                   </span>
                 </button>
               )

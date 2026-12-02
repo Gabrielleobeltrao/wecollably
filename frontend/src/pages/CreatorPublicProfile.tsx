@@ -1361,12 +1361,15 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
     setPhotoBusy(true)
     try {
       const normalizedPhoto = await normalizeCreatorProfilePhoto(file)
-      await uploadMyCreatorProfilePhoto(normalizedPhoto)
-      const fresh = await fetchCurrentUser({ globalLoading: false })
-      if (!fresh) throw new Error("Photo uploaded, but the profile could not refresh.")
-      setUser(fresh)
-      setProfile(fromOwner(fresh))
-      onSaved?.(fresh)
+      const uploaded = await uploadMyCreatorProfilePhoto(normalizedPhoto)
+      if (!uploaded.photoUrl) throw new Error("Photo uploaded, but the server did not return its image URL.")
+      // The upload response carries the fresh versioned URL. Keep it as the
+      // source of truth immediately instead of replacing it with a possibly
+      // stale follow-up /me response.
+      const updated = { ...(user || {}), profilePhotoUrl: uploaded.photoUrl, profilePhotoMime: "image/webp" }
+      setUser(updated)
+      setProfile({ ...fromOwner(updated), photoUrl: assetUrl(uploaded.photoUrl) })
+      onSaved?.(updated)
       setPhotoVersion(Date.now())
       setEditor(null)
       setToast({ type: "success", message: "Profile photo updated." })
@@ -1382,11 +1385,10 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
     setPhotoBusy(true)
     try {
       await deleteMyCreatorProfilePhoto()
-      const fresh = await fetchCurrentUser({ globalLoading: false })
-      if (!fresh) throw new Error("Photo removed, but the profile could not refresh.")
-      setUser(fresh)
-      setProfile(fromOwner(fresh))
-      onSaved?.(fresh)
+      const updated = { ...(user || {}), profilePhotoUrl: null, profilePhotoMime: null }
+      setUser(updated)
+      setProfile({ ...fromOwner(updated), photoUrl: null })
+      onSaved?.(updated)
       setPhotoVersion(Date.now())
       setEditor(null)
       setToast({ type: "success", message: "Profile photo removed." })
