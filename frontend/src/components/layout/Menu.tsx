@@ -120,10 +120,7 @@ export default function Menu() {
   // =========================================================
   function SidebarDesktop() {
     const pages = isAdminRoute
-      // Keep the five desktop nav slots stable between creator and admin.
-      // Overview replaces Home, Brands stays in its shared slot, and the
-      // remaining admin links line up with Templates and Campaigns.
-      ? [pageAdmDashboard, null, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
+      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
       : [pageHome, pageInbox, pageBrands, pageTemplate, pageCampaigns]
 
     return (
@@ -135,26 +132,24 @@ export default function Menu() {
             </Link>
             <div className="mt-[24px] flex shrink-0 flex-col w-full gap-[2px]">
               {(role === "Creator" || role === "Adm") && (
-                pages.map((page, index) => page ? (
-                    <Link
-                      key={page.key}
-                      to={page.path}
-                      data-tour-desktop={!isAdminRoute ? `nav-${page.key}` : undefined}
-                      aria-label={page.label}
-                      title={page.label}
-                      className="relative flex h-[48px] w-full shrink-0 flex-col items-center justify-center gap-[2px] px-[5px] text-white"
-                    >
-                      <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{page.icon}</span>
-                      <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{page.label}</span>
-                      <span
-                        className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
-                          location.pathname === page.path ? "bg-white" : "bg-opacity-0"
-                        }`}
-                      />
-                    </Link>
-                  ) : (
-                    <div key={`desktop-nav-spacer-${index}`} aria-hidden="true" className="h-[48px] w-full shrink-0" />
-                  ))
+                pages.map(page => (
+                  <Link
+                    key={page.key}
+                    to={page.path}
+                    data-tour-desktop={!isAdminRoute ? `nav-${page.key}` : undefined}
+                    aria-label={page.label}
+                    title={page.label}
+                    className="relative flex h-[48px] w-full shrink-0 flex-col items-center justify-center gap-[2px] px-[5px] text-white"
+                  >
+                    <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{page.icon}</span>
+                    <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{page.label}</span>
+                    <span
+                      className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
+                        location.pathname === page.path ? "bg-white" : "bg-opacity-0"
+                      }`}
+                    />
+                  </Link>
+                ))
               )}
             </div>
           </div>
