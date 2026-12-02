@@ -1060,7 +1060,7 @@ export async function listAllUsers(req: Request, res: Response) {
 
     const [rows, total] = await Promise.all([
       User.find(filter)
-        .select({ email: 1, username: 1, name: 1, firstName: 1, lastName: 1, role: 1, plan: 1, planExpiresAt: 1, planGrantedAt: 1, emailVerified: 1, createdAt: 1, totalEmailsSent: 1 })
+        .select({ email: 1, username: 1, name: 1, firstName: 1, lastName: 1, role: 1, plan: 1, planExpiresAt: 1, planGrantedAt: 1, emailVerified: 1, createdAt: 1, updatedAt: 1, totalEmailsSent: 1, profilePhotoMime: 1, "publicProfile.slug": 1 })
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -1075,6 +1075,9 @@ export async function listAllUsers(req: Request, res: Response) {
         email:         u.email,
         username:      u.username || "",
         platformEmail: u.username ? `${u.username}@${platformDomain}` : "",
+        profilePhotoUrl: u.profilePhotoMime && (u.publicProfile?.slug || u.username)
+          ? `/user/public-profile/${encodeURIComponent(String(u.publicProfile?.slug || u.username))}/photo?v=${encodeURIComponent(String(u.updatedAt?.getTime?.() || ""))}`
+          : null,
         name:          u.name || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email,
         firstName:     u.firstName || "",
         lastName:      u.lastName || "",
@@ -1418,6 +1421,9 @@ export async function getUserDetail(req: Request, res: Response) {
         id:            String(user._id),
         email:         user.email,
         username:      user.username || "",
+        profilePhotoUrl: user.profilePhotoMime && (user.publicProfile?.slug || user.username)
+          ? `/user/public-profile/${encodeURIComponent(String(user.publicProfile?.slug || user.username))}/photo?v=${encodeURIComponent(String(user.updatedAt?.getTime?.() || ""))}`
+          : null,
         name:          user.name || [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.email,
         firstName:     user.firstName || "",
         lastName:      user.lastName || "",

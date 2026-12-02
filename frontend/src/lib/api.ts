@@ -1682,6 +1682,7 @@ export type AdminUserRow = {
   lastName: string
   username?: string             // local-part do email da plataforma (<username>@wecollably.com)
   platformEmail?: string        // endereço WeCollably completo para seleção no Email Center
+  profilePhotoUrl?: string | null
   role: "Creator" | "Adm" | "Business"
   plan: PlanName
   planExpiresAt: string | null  // ISO — quando setado, plan expira nessa data
