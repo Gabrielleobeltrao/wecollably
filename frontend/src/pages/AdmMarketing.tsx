@@ -4,7 +4,7 @@ import {
   Megaphone, Mail, Plus, Send, Clock, CheckCircle2, X, Trash2, Edit3,
   Play, Pause, RefreshCw, Users, AlertCircle, Calendar, ChevronDown,
   MousePointerClick, ExternalLink, BarChart3, Globe, RotateCcw,
-  Inbox as InboxIcon, Archive, ArrowUpRight, ArrowLeft, Settings2,
+  Inbox as InboxIcon, Archive, ArrowLeft, Settings2, Paperclip,
   Filter as FilterIcon, Search, Bell,
   ChevronRight, Smartphone,
 } from "lucide-react"
@@ -45,7 +45,7 @@ import {
   type AdminPushOverview, type AdminScheduledPushAlert, type AdminScheduledPushAudience, type AdminScheduledPushAudiencePreview, type AdminSystemPopupsOverview,
   type AdminNotificationAuditEvent, type AdminNotificationAuditResponse, type AdminNotificationWindow,
 } from "../lib/api"
-import { Eye, FileCode, Sparkles } from "lucide-react"
+import { Eye, FileCode, Sparkles, Type } from "lucide-react"
 
 const PLAN_OPTIONS: PlanName[] = ["free", "pro", "plus", "max"]
 
@@ -73,6 +73,28 @@ function campaignDispatchFeedback(result: MarketingCampaignDispatchResult) {
 }
 
 type Tab = "inbox" | "campaigns" | "triggers" | "templates" | "analytics" | "senders"
+
+function emailHtmlToPlainText(html: string) {
+  if (!html.trim()) return ""
+  const documentHtml = html.replace(/<\/(?:p|div|li|h[1-6]|tr|section|article)>/gi, "$&<br>")
+  const parsed = new DOMParser().parseFromString(documentHtml, "text/html")
+  parsed.querySelectorAll("script, style, head").forEach(node => node.remove())
+  return (parsed.body.innerText || parsed.body.textContent || "")
+    .replace(/\u00a0/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
+function plainTextToEmailBody(text: string) {
+  const escaped = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+  return `<p style="margin:0;white-space:pre-wrap">${escaped.replace(/\n/g, "<br/>")}</p>`
+}
 
 const EMAIL_CENTER_TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
   { id: "inbox", label: "Inbox", icon: <InboxIcon size={14} /> },
@@ -360,10 +382,10 @@ export default function AdmMarketing() {
   }
 
   return (
-    <main className={`flex w-full flex-col px-4 lg:px-10 ${tab === "inbox" ? "lg:h-full lg:min-h-0 lg:overflow-hidden lg:pb-0" : "pb-10"}`}>
+    <main className={`flex w-full flex-col px-4 pb-10 lg:px-10 ${tab === "inbox" ? "lg:pb-0" : ""}`}>
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
 
-      <div className={`w-full ${tab === "inbox" ? "flex min-h-0 flex-1 flex-col py-8" : "py-8"}`}>
+      <div className={`w-full py-8 ${tab === "inbox" ? "lg:pb-0" : ""}`}>
         <header className="flex min-h-[64px] shrink-0 items-start justify-between gap-3 mb-6">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl sm:text-2xl font-bold text-[#2f2b54] flex items-center gap-2.5">
@@ -3755,7 +3777,6 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   const [activeMessage, setActiveMessage] = useState<AdminEmailMessage | null>(null)
   const [activeThreadMessages, setActiveThreadMessages] = useState<AdminEmailMessage[]>([])
   const [threadLoading, setThreadLoading] = useState(false)
-  const readerScrollRef = useRef<HTMLDivElement | null>(null)
   const threadRequestRef = useRef(0)
   const [mobileStage, setMobileStage] = useState<"addresses" | "messages" | "message">("addresses")
   const [searchDraft, setSearchDraft] = useState("")
@@ -3769,7 +3790,6 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   const [skip, setSkip] = useState(0)
   const [busy, setBusy] = useState(false)
   const [composeOpen, setComposeOpen] = useState(false)
-  const [previewOpen, setPreviewOpen] = useState(false)
   const [to, setTo] = useState("")
   const [toSource, setToSource] = useState("")
   const [recipientDraft, setRecipientDraft] = useState("")
@@ -3782,13 +3802,22 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   const [attachments, setAttachments] = useState<Array<{ filename: string; content: string; contentType: string; size: number }>>([])
   const [replyToId, setReplyToId] = useState("")
   const [sending, setSending] = useState(false)
+  const [replyText, setReplyText] = useState("")
+  const [replyBody, setReplyBody] = useState("")
+  const [replyComposerMode, setReplyComposerMode] = useState<"text" | "rich">("text")
+  const [replyPreviewOpen, setReplyPreviewOpen] = useState(false)
+  const [replyAttachments, setReplyAttachments] = useState<Array<{ filename: string; content: string; contentType: string; size: number }>>([])
+  const [replySending, setReplySending] = useState(false)
+  const replyFormRef = useRef<HTMLFormElement | null>(null)
   const pageSize = 30
   const current = mailboxes.find(m => m.localPart === selected)
   const isNoReply = current?.protected === true
-
-  useEffect(() => {
-    readerScrollRef.current?.scrollTo({ top: 0 })
-  }, [activeMessage?.threadId])
+  const latestReplyMessage = activeThreadMessages[activeThreadMessages.length - 1] || null
+  const latestReplyRecipient = latestReplyMessage ? (latestReplyMessage.direction === "inbound" ? latestReplyMessage.fromAddress : latestReplyMessage.toAddress) : ""
+  const latestReplySubject = latestReplyMessage
+    ? (/^re:/i.test(latestReplyMessage.subject || "") ? latestReplyMessage.subject : `Re: ${latestReplyMessage.subject || "(no subject)"}`)
+    : ""
+  const replyContentText = replyComposerMode === "rich" ? emailHtmlToPlainText(replyBody) : replyText.trim()
 
   useEffect(() => {
     if (!composeOpen) return
@@ -3879,6 +3908,11 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
     setSkip(0)
     setActiveMessage(null)
     setActiveThreadMessages([])
+    setReplyText("")
+    setReplyBody("")
+    setReplyComposerMode("text")
+    setReplyAttachments([])
+    setReplyPreviewOpen(false)
     setMobileStage("messages")
     setComposeOpen(false)
   }
@@ -3889,6 +3923,11 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
     setMobileStage("message")
     setActiveThreadMessages([])
     setThreadLoading(false)
+    setReplyText("")
+    setReplyBody("")
+    setReplyComposerMode("text")
+    setReplyAttachments([])
+    setReplyPreviewOpen(false)
     if (!message.threadId || !message.contactEmail) {
       setActiveThreadMessages([message])
       return
@@ -3928,21 +3967,14 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
     setRecipientError("")
   }
 
-  function openReply(message: AdminEmailMessage) {
-    setReplyToId(message.id)
-    setTo(message.direction === "inbound" ? message.fromAddress : message.toAddress)
-    setToSource("Reply address")
-    setRecipientDraft("")
-    setRecipientError("")
-    setAccountSearch("")
-    setSubject(/^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}`)
-    setBody("")
-    setComposeOpen(true)
-  }
-
   async function submitMessage(e: React.FormEvent) {
     e.preventDefault()
     if (!selected) return
+    const text = emailHtmlToPlainText(body)
+    if (!text) {
+      onError("Add email content before sending.")
+      return
+    }
     const recipient = (to || (isEmailAddress(recipientDraft) ? recipientDraft : "")).trim().toLowerCase()
     if (!isEmailAddress(recipient)) {
       setRecipientError("Add one valid recipient email before sending.")
@@ -3953,7 +3985,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
     setRecipientError("")
     setSending(true)
     try {
-      await sendAdminEmailMessage(selected, { to: recipient, subject, text: body, replyToId: replyToId || undefined, attachments: attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType })) })
+      await sendAdminEmailMessage(selected, { to: recipient, subject, html: body, text, replyToId: replyToId || undefined, attachments: attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType })) })
       setComposeOpen(false)
       setTo(""); setToSource(""); setRecipientDraft(""); setRecipientError(""); setAccountSearch(""); setSubject(""); setBody(""); setReplyToId(""); setAttachments([])
       setFolder("sent"); setSkip(0); setActiveMessage(null); setActiveThreadMessages([])
@@ -3984,6 +4016,84 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
     } catch (e: any) { onError(e?.message || "Could not read attachments") }
   }
 
+  async function addReplyAttachments(files: FileList | null) {
+    if (!files?.length) return
+    const currentSize = replyAttachments.reduce((sum, item) => sum + item.size, 0)
+    const picked = Array.from(files)
+    if (replyAttachments.length + picked.length > 5) return onError("You can attach up to 5 files.")
+    if (picked.some(file => file.size > 5 * 1024 * 1024) || currentSize + picked.reduce((sum, file) => sum + file.size, 0) > 10 * 1024 * 1024) {
+      return onError("Attachments are limited to 5 MB per file and 10 MB total.")
+    }
+    try {
+      const encoded = await Promise.all(picked.map(file => new Promise<{ filename: string; content: string; contentType: string; size: number }>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve({ filename: file.name, content: String(reader.result || ""), contentType: file.type || "application/octet-stream", size: file.size })
+        reader.onerror = () => reject(new Error("Could not read an attachment"))
+        reader.readAsDataURL(file)
+      })))
+      setReplyAttachments(current => [...current, ...encoded])
+    } catch (e: any) { onError(e?.message || "Could not read attachments") }
+  }
+
+  async function submitReply(e: React.FormEvent) {
+    e.preventDefault()
+    const latest = activeThreadMessages[activeThreadMessages.length - 1]
+    if (!selected || !latest) return
+    const recipient = (latest.direction === "inbound" ? latest.fromAddress : latest.toAddress).trim().toLowerCase()
+    if (!isEmailAddress(recipient)) {
+      onError("This conversation does not have a valid reply address.")
+      return
+    }
+    const isRich = replyComposerMode === "rich"
+    const text = isRich ? emailHtmlToPlainText(replyBody) : replyText.trim()
+    if (!text) {
+      onError("Add your reply before sending.")
+      return
+    }
+    const baseSubject = (latest.subject || activeMessage?.subject || "").trim() || "(no subject)"
+    const replySubject = /^re:/i.test(baseSubject) ? baseSubject : `Re: ${baseSubject}`
+    const mailboxLocalPart = selected
+    const threadId = latest.threadId || activeMessage?.threadId || ""
+    const requestAtSend = threadRequestRef.current
+    setReplySending(true)
+    try {
+      const sent = await sendAdminEmailMessage(mailboxLocalPart, {
+        to: recipient,
+        subject: replySubject,
+        html: isRich ? replyBody : plainTextToEmailBody(replyText),
+        text,
+        replyToId: latest.id,
+        attachments: replyAttachments.map(({ filename, content, contentType }) => ({ filename, content, contentType })),
+      })
+      setReplyText("")
+      setReplyBody("")
+      setReplyAttachments([])
+      setReloadKey(key => key + 1)
+      onSuccess("Reply sent")
+
+      if (threadRequestRef.current !== requestAtSend) return
+      setActiveThreadMessages(current => [...current, sent])
+      setActiveMessage(sent)
+      const refreshedThreadId = sent.threadId || threadId
+      if (!refreshedThreadId) return
+      const refreshRequestId = ++threadRequestRef.current
+      try {
+        const thread = await getAdminEmailThread(mailboxLocalPart, refreshedThreadId, latest.contactEmail || recipient)
+        if (threadRequestRef.current === refreshRequestId) {
+          const updatedMessages = thread.data.length ? thread.data : [...activeThreadMessages, sent]
+          setActiveThreadMessages(updatedMessages)
+          setActiveMessage(updatedMessages[updatedMessages.length - 1] || sent)
+        }
+      } catch (error: any) {
+        if (threadRequestRef.current === refreshRequestId) onError(error?.message || "Reply sent, but the conversation could not be refreshed.")
+      }
+    } catch (error: any) {
+      onError(error?.message || "Failed to send reply")
+    } finally {
+      setReplySending(false)
+    }
+  }
+
   async function downloadAttachment(message: AdminEmailMessage, index: number) {
     try {
       const result = await downloadAdminEmailAttachment(message.id, index)
@@ -3997,7 +4107,7 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   }
 
   return (
-    <section className="w-full lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:overflow-hidden">
+    <section className="w-full lg:flex lg:h-dvh lg:min-h-0 lg:shrink-0 lg:flex-col lg:overflow-hidden">
       <div className="hidden shrink-0 px-4 sm:px-5 py-3 border-b border-[#e6e8ec] md:flex md:flex-wrap md:items-center md:gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2"><InboxIcon size={17} className="text-[#5e51a8]" /> Inbox</h2>
@@ -4044,8 +4154,8 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
         </div>
       </div>}
 
-      <div className={`w-full ${mobileStage === "addresses" ? "hidden md:grid" : "grid"} md:grid-cols-[220px_minmax(0,1fr)] lg:min-h-0 lg:flex-1 lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden`}>
-        <aside className="hidden border-r border-[#e6e8ec] p-3 md:block md:min-h-0 md:overflow-y-auto">
+      <div className={`w-full ${mobileStage === "addresses" ? "hidden md:grid" : "grid"} md:grid-cols-[220px_minmax(0,1fr)] lg:min-h-0 lg:flex-1 lg:overflow-hidden`}>
+        <aside className="hidden border-r border-[#e6e8ec] p-3 md:block lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain">
           <div className="hidden px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] md:block">Addresses ({mailboxes.length})</div>
           {mailboxes.map(mailbox => (
             <div key={mailbox.id} className={`group flex shrink-0 items-center gap-1 rounded-xl md:w-full ${selected === mailbox.localPart ? "bg-[#f7f3ff]" : "hover:bg-[#fafbfc]"}`}>
@@ -4090,53 +4200,59 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
             )}
           </div>
 
-          <div className={`shrink-0 border-b border-[#e6e8ec] px-3 py-2.5 ${mobileStage === "message" ? "hidden md:block" : ""}`}>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="relative min-w-[180px] flex-1">
-                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
-                <input value={searchDraft} onChange={event => setSearchDraft(event.target.value)} placeholder="Search sender, recipient, subject, or message" className="h-9 w-full rounded-xl border border-[#e6e8ec] bg-white pl-9 pr-9 text-xs text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" />
-                {!!searchDraft && <button type="button" onClick={() => setSearchDraft("")} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#98a2b3] hover:bg-[#f0f2f6] hover:text-[#475569]"><X size={13} /></button>}
-              </label>
-              <button type="button" onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen} className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${filtersOpen || engagement || dateFrom || dateTo || sort !== "newest" ? "border-[#5e51a8]/30 bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#fafbfc]"}`}>
-                <FilterIcon size={13} /> Filters
-                {(engagement || dateFrom || dateTo || sort !== "newest") && <span className="h-1.5 w-1.5 rounded-full bg-[#bf2d99]" />}
-              </button>
-            </div>
-            {filtersOpen && <div className="mt-2 grid grid-cols-1 gap-2 rounded-xl bg-[#f8f9fb] p-3 sm:grid-cols-2 xl:grid-cols-4">
-              <label className="text-[10px] font-semibold text-[#64748b]">Engagement
-                <select value={engagement} disabled={folder === "inbox"} onChange={event => setEngagement(event.target.value as typeof engagement)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none disabled:bg-[#f0f2f6] disabled:text-[#98a2b3]">
-                  <option value="">Any activity</option><option value="opened">Opened</option><option value="clicked">Clicked a link</option><option value="not-opened">Not opened</option><option value="not-clicked">No link click</option>
-                </select>
-              </label>
-              <label className="text-[10px] font-semibold text-[#64748b]">From date
-                <input type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none" />
-              </label>
-              <label className="text-[10px] font-semibold text-[#64748b]">To date
-                <input type="date" value={dateTo} min={dateFrom || undefined} onChange={event => setDateTo(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none" />
-              </label>
-              <label className="text-[10px] font-semibold text-[#64748b]">Order
-                <select value={sort} onChange={event => setSort(event.target.value as typeof sort)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none">
-                  <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
-                </select>
-              </label>
-              <button type="button" onClick={() => { setEngagement(""); setDateFrom(""); setDateTo(""); setSort("newest") }} className="text-left text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] sm:col-span-2 xl:col-span-4">Clear filters</button>
-              <p className="text-[10px] text-[#98a2b3] sm:col-span-2 xl:col-span-4">Open and click indicators are shown for messages sent by this address. Open tracking depends on the recipient's email client loading images.</p>
-            </div>}
-          </div>
-
-          <div className={`grid min-h-0 min-w-0 flex-1 ${activeMessage ? "md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]" : "md:grid-cols-1"}`}>
-            <div className={`${mobileStage === "message" ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col overflow-hidden border-r border-[#e6e8ec]`}>
-              <div className="min-h-0 flex-1 divide-y divide-[#f0f2f6] overflow-y-auto">
+          <div className={`grid min-w-0 ${activeMessage ? "md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]" : "md:grid-cols-1"} lg:min-h-0 lg:flex-1 lg:overflow-hidden`}>
+            <div className={`${mobileStage === "message" ? "hidden md:flex" : "flex"} min-w-0 flex-col border-r border-[#e6e8ec] lg:min-h-0 lg:overflow-hidden`}>
+              <div className={`shrink-0 border-b border-[#e6e8ec] px-3 py-2.5 ${mobileStage === "message" ? "hidden md:block" : ""}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="relative min-w-[180px] flex-1">
+                    <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
+                    <input value={searchDraft} onChange={event => setSearchDraft(event.target.value)} placeholder="Search sender, recipient, subject, or message" className="h-9 w-full rounded-xl border border-[#e6e8ec] bg-white pl-9 pr-9 text-xs text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" />
+                    {!!searchDraft && <button type="button" onClick={() => setSearchDraft("")} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#98a2b3] hover:bg-[#f0f2f6] hover:text-[#475569]"><X size={13} /></button>}
+                  </label>
+                  <button type="button" onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen} className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${filtersOpen || engagement || dateFrom || dateTo || sort !== "newest" ? "border-[#5e51a8]/30 bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#fafbfc]"}`}>
+                    <FilterIcon size={13} /> Filters
+                    {(engagement || dateFrom || dateTo || sort !== "newest") && <span className="h-1.5 w-1.5 rounded-full bg-[#bf2d99]" />}
+                  </button>
+                </div>
+                {filtersOpen && <div className="mt-2 grid grid-cols-1 gap-2 rounded-xl bg-[#f8f9fb] p-3 sm:grid-cols-2">
+                  <label className="text-[10px] font-semibold text-[#64748b]">Engagement
+                    <select value={engagement} disabled={folder === "inbox"} onChange={event => setEngagement(event.target.value as typeof engagement)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none disabled:bg-[#f0f2f6] disabled:text-[#98a2b3]">
+                      <option value="">Any activity</option><option value="opened">Opened</option><option value="clicked">Clicked a link</option><option value="not-opened">Not opened</option><option value="not-clicked">No link click</option>
+                    </select>
+                  </label>
+                  <label className="text-[10px] font-semibold text-[#64748b]">From date
+                    <input type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none" />
+                  </label>
+                  <label className="text-[10px] font-semibold text-[#64748b]">To date
+                    <input type="date" value={dateTo} min={dateFrom || undefined} onChange={event => setDateTo(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none" />
+                  </label>
+                  <label className="text-[10px] font-semibold text-[#64748b]">Order
+                    <select value={sort} onChange={event => setSort(event.target.value as typeof sort)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] bg-white px-2 text-xs text-[#2f2b54] outline-none">
+                      <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+                    </select>
+                  </label>
+                  <button type="button" onClick={() => { setEngagement(""); setDateFrom(""); setDateTo(""); setSort("newest") }} className="text-left text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] sm:col-span-2">Clear filters</button>
+                  <p className="text-[10px] text-[#98a2b3] sm:col-span-2">Open and click indicators are shown for messages sent by this address. Open tracking depends on the recipient's email client loading images.</p>
+                </div>}
+              </div>
+              <div className="divide-y divide-[#f0f2f6] lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
                 {busy ? <p className="p-6 text-center text-xs text-[#64748b]">Loading messages…</p>
                   : messages.length === 0 ? <div className="p-8 text-center"><Mail size={22} className="mx-auto mb-2 text-[#cbd5e1]" /><p className="text-xs text-[#98a2b3]">No messages in this view.</p></div>
                   : messages.map(message => <button key={message.threadId || message.id} type="button" onClick={() => { void selectThread(message) }} className={`w-full text-left px-3 py-3.5 hover:bg-[#fafbfc] ${activeMessage?.threadId === message.threadId ? "bg-[#f7f3ff]" : ""}`}>
                       <div className="flex items-center gap-2"><span className="flex-1 min-w-0 text-xs font-bold text-[#2f2b54] truncate">{message.direction === "inbound" ? (message.fromName || message.fromAddress) : message.toAddress}</span><span className="text-[9px] text-[#98a2b3] shrink-0">{message.date ? new Date(message.date).toLocaleDateString() : ""}</span></div>
                       <div className="mt-1 text-[11px] font-semibold text-[#475569] truncate">{message.subject || "(no subject)"}</div>
                       <div className="mt-1 flex items-center gap-2 text-[10px] text-[#98a2b3]"><span className="min-w-0 flex-1 truncate">{message.source !== "inbox" ? message.source : message.text || ""}</span><span className="shrink-0">{message.threadMessageCount} {message.threadMessageCount === 1 ? "message" : "messages"}</span></div>
-                      {message.direction === "outbound" && message.status === "sent" && message.trackingEnabled && <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                        <span title={message.firstOpenAt ? `Opened ${new Date(message.firstOpenAt).toLocaleString()}` : "No open detected; the recipient's email client may block images"} className={`inline-flex items-center gap-1 text-[9px] font-semibold ${message.firstOpenAt ? "text-emerald-700" : "text-[#98a2b3]"}`}><Eye size={10} /> {message.firstOpenAt ? "Opened" : "No open yet"}</span>
-                        <span title={message.firstClickAt ? `First link click ${new Date(message.firstClickAt).toLocaleString()}` : "No link click detected"} className={`inline-flex items-center gap-1 text-[9px] font-semibold ${message.clickCount > 0 ? "text-[#bf2d99]" : "text-[#98a2b3]"}`}><MousePointerClick size={10} /> {message.clickCount} {message.clickCount === 1 ? "click" : "clicks"}</span>
-                      </div>}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {message.direction === "inbound" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-pink-50 px-2 py-0.5 text-[9px] font-bold text-[#bf2d99]"><InboxIcon size={10} /> Received</span>
+                        ) : (
+                          <>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#f2eeff] px-2 py-0.5 text-[9px] font-bold text-[#5e51a8]"><Send size={10} /> Sent</span>
+                            {message.status === "sent" && <span title={message.firstOpenAt ? `Opened ${new Date(message.firstOpenAt).toLocaleString()}` : message.trackingEnabled ? "No open detected; the recipient's email client may block images" : "Open tracking is unavailable for this message"} className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-semibold ${message.firstOpenAt ? "bg-emerald-50 text-emerald-700" : "bg-[#f0f2f6] text-[#64748b]"}`}><Eye size={10} />{message.firstOpenAt ? "Opened" : message.trackingEnabled ? "No open detected" : "Open tracking unavailable"}</span>}
+                            {message.trackingEnabled && <span title={message.firstClickAt ? `First link click ${new Date(message.firstClickAt).toLocaleString()}` : "No link click detected"} className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-semibold ${message.clickCount > 0 ? "bg-pink-50 text-[#bf2d99]" : "bg-[#f0f2f6] text-[#64748b]"}`}><MousePointerClick size={10} />{message.clickCount} {message.clickCount === 1 ? "click" : "clicks"}</span>}
+                          </>
+                        )}
+                      </div>
                     </button>)}
               </div>
               <div className="shrink-0 px-3 py-2 border-t border-[#e6e8ec] flex items-center justify-between text-[10px] text-[#98a2b3]">
@@ -4145,21 +4261,23 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
               </div>
             </div>
 
-            {activeMessage && <section className={`${mobileStage === "message" ? "flex" : "hidden md:flex"} min-h-[55vh] min-w-0 flex-col overflow-hidden md:min-h-0`}>
+            {activeMessage && <section className={`${mobileStage === "message" ? "flex" : "hidden md:flex"} min-w-0 flex-col lg:min-h-0 lg:overflow-hidden`}>
               <div className="shrink-0 border-b border-[#e6e8ec] bg-white px-3 py-3 md:px-4">
-                <div className="flex min-w-0 items-start gap-2.5">
-                  <button type="button" onClick={() => { setActiveMessage(null); setActiveThreadMessages([]); setThreadLoading(false); setMobileStage("messages") }} aria-label="Back to conversations" title="Close conversation" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full text-[11px] font-bold text-[#5e51a8] hover:bg-[#f7f3ff] md:w-8 md:justify-center md:gap-0">
-                    <ArrowLeft size={15} /><span className="md:hidden">Back to conversations</span>
+                <div className="flex min-w-0 flex-col items-start gap-2.5">
+                  <button type="button" onClick={() => { setActiveMessage(null); setActiveThreadMessages([]); setThreadLoading(false); setReplyBody(""); setReplyAttachments([]); setMobileStage("messages") }} aria-label="Back to conversations" title="Back to conversations" className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full pr-2 text-[11px] font-bold text-[#5e51a8] transition hover:bg-[#f7f3ff]">
+                    <ArrowLeft size={15} /> Back to conversations
                   </button>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-bold text-[#2f2b54]">{activeMessage.contactEmail || activeMessage.fromAddress}</div>
-                    <div className="mt-1 truncate text-[11px] text-[#64748b]">{activeMessage.subject || "(no subject)"}</div>
+                  <div className="w-full min-w-0">
+                    <h2 className="break-words text-sm font-bold leading-snug text-[#2f2b54] sm:text-base">{activeMessage.subject || "(no subject)"}</h2>
+                    <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[10px] text-[#64748b] sm:text-[11px]">
+                      <span className="shrink-0 font-semibold text-[#98a2b3]">Conversation with</span>
+                      <span className="break-all font-medium text-[#475569]">{activeMessage.contactEmail || activeMessage.fromAddress}</span>
+                    </div>
                     <div className="mt-1 text-[10px] text-[#98a2b3]">{activeThreadMessages.length || activeMessage.threadMessageCount} messages</div>
                   </div>
-                  {activeThreadMessages.length > 0 && !isNoReply && current?.isActive && <button type="button" onClick={() => openReply(activeThreadMessages[activeThreadMessages.length - 1])} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-[#e6e8ec] px-3 text-[11px] font-bold text-[#5e51a8] hover:bg-[#f7f3ff]"><ArrowUpRight size={13} /> Reply</button>}
                 </div>
               </div>
-              <div ref={readerScrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#f8f9fb] p-3 sm:p-4">
+              <div className="space-y-4 bg-[#f8f9fb] p-3 sm:p-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
                 {threadLoading ? <div className="grid min-h-[220px] place-items-center text-xs text-[#64748b]">Loading conversation…</div>
                   : activeThreadMessages.map(message => <article key={message.id} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white shadow-sm">
                     <div className="border-b border-[#f0f2f6] px-4 py-3">
@@ -4175,6 +4293,58 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
                     {!!message.attachments?.length && <div className="border-t border-[#e6e8ec] px-4 py-3"><div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Attachments</div><div className="flex flex-wrap gap-2">{message.attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" disabled={!attachment.downloadable} onClick={() => downloadAttachment(message, index)} className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#e6e8ec] px-3 py-2 text-[10px] font-semibold text-[#5e51a8] disabled:opacity-40"><span className="truncate">{attachment.filename}</span><span className="shrink-0 text-[#98a2b3]">{attachment.size ? `${Math.ceil(attachment.size / 1024)} KB` : ""}</span></button>)}</div></div>}
                     {message.status === "failed" && <p className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-600">{message.error || "Message failed to send."}</p>}
                   </article>)}
+                {!threadLoading && latestReplyMessage && !isNoReply && current?.isActive && <section className="mt-2">
+                  <div className="mb-3 flex min-w-0 items-center gap-2 px-1">
+                    <Send size={14} className="shrink-0 text-[#5e51a8]" />
+                    <h2 className="min-w-0 truncate text-sm font-bold text-[#2f2b54]">
+                      Reply to <span className="font-mono font-normal text-[#98a2b3]">{latestReplyRecipient}</span>
+                    </h2>
+                  </div>
+                  <form ref={replyFormRef} onSubmit={submitReply} className="rounded-2xl border border-[#e6e8ec] bg-white p-5">
+                    {replyAttachments.length > 0 && <div className="mb-3 flex flex-wrap gap-2">
+                      {replyAttachments.map((attachment, index) => <div key={`${attachment.filename}-${index}`} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#e6e8ec] bg-[#f0f2f6] py-1 pl-2.5 pr-1 text-xs">
+                        <Paperclip size={12} className="shrink-0 text-[#6f6aa1]" />
+                        <span className="max-w-[180px] truncate font-semibold text-[#2f2b54]">{attachment.filename}</span>
+                        <span className="shrink-0 tabular-nums text-[#98a2b3]">{Math.ceil(attachment.size / 1024)} KB</span>
+                        <button type="button" onClick={() => setReplyAttachments(items => items.filter((_, itemIndex) => itemIndex !== index))} aria-label={`Remove ${attachment.filename}`} className="flex h-5 w-5 items-center justify-center rounded-full text-[#64748b] hover:bg-white"><X size={11} /></button>
+                      </div>)}
+                    </div>}
+                    {replyComposerMode === "rich" ? (
+                      <SimpleEmailEditor value={replyBody} subject={latestReplySubject} onChange={setReplyBody} />
+                    ) : (
+                      <textarea
+                        value={replyText}
+                        onChange={event => setReplyText(event.target.value)}
+                        rows={5}
+                        placeholder="Type your reply…"
+                        disabled={replySending}
+                        className="w-full resize-none rounded-xl border border-[#e6e8ec] bg-white px-4 py-3 text-sm focus:border-[#2f2b54]/40 focus:outline-none disabled:bg-[#f8f9fb] disabled:text-[#98a2b3]"
+                        onKeyDown={event => {
+                          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                            event.preventDefault()
+                            replyFormRef.current?.requestSubmit()
+                          }
+                        }}
+                      />
+                    )}
+                    <div className="mt-3 flex items-center gap-1.5">
+                      <button type="button" onClick={() => setReplyComposerMode(mode => mode === "rich" ? "text" : "rich")} className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-bold transition ${replyComposerMode === "rich" ? "bg-[#2f2b54] text-white" : "text-[#64748b] hover:bg-[#f0f2f6]"}`} title={replyComposerMode === "rich" ? "Switch to plain text" : "Switch to rich editor"}>
+                        <Type size={13} /><span className="hidden sm:inline">Format</span>
+                      </button>
+                      <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold text-[#64748b] hover:bg-[#f0f2f6]">
+                        <Paperclip size={13} /><span className="hidden sm:inline">Attach</span>
+                        <input type="file" multiple className="hidden" onChange={event => { void addReplyAttachments(event.target.files); event.currentTarget.value = "" }} />
+                      </label>
+                      {replyComposerMode === "text" && <button type="button" onClick={() => setReplyPreviewOpen(true)} disabled={!replyText.trim()} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-[#5e51a8] transition hover:bg-[#f7f3ff] disabled:cursor-not-allowed disabled:opacity-40" title={replyText.trim() ? "Preview your reply" : "Write a reply to preview it"}>
+                        <Eye size={13} /><span className="hidden sm:inline">Preview</span>
+                      </button>}
+                      <span className="flex-1" />
+                      <button type="submit" disabled={replySending || threadLoading || !replyContentText} className="gradient-brand flex h-9 items-center gap-2 rounded-full px-5 text-sm font-bold text-white shadow-sm shadow-fuchsia-500/20 transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+                        <Send size={14} />{replySending ? "Sending…" : "Send"}
+                      </button>
+                    </div>
+                  </form>
+                </section>}
               </div>
             </section>}
           </div>
@@ -4267,7 +4437,9 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
                 {to && recipientError && <p className="mt-1.5 pl-7 text-[10px] font-semibold text-red-600">{recipientError}</p>}
               </div>
               <input required value={subject} onChange={e => setSubject(e.target.value)} placeholder="Subject" className="h-10 px-3 rounded-xl border border-[#e6e8ec] text-sm outline-none" />
-              <textarea required value={body} onChange={e => setBody(e.target.value)} placeholder="Write your message…" rows={9} className="w-full p-3 rounded-xl border border-[#e6e8ec] text-sm outline-none resize-y" />
+              <div className="overflow-hidden rounded-xl border border-[#e6e8ec] bg-white">
+                <SimpleEmailEditor value={body} onChange={setBody} subject={subject} />
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[#e6e8ec] text-[11px] font-bold text-[#64748b] cursor-pointer hover:bg-[#fafbfc]">
                   <Plus size={12} /> Attach files
@@ -4277,18 +4449,12 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
                 {attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" onClick={() => setAttachments(current => current.filter((_, i) => i !== index))} className="max-w-full truncate px-2.5 py-1 rounded-full bg-[#f7f3ff] text-[10px] font-semibold text-[#5e51a8]">{attachment.filename} ×</button>)}
               </div>
               <div className="flex items-center justify-between gap-3">
-                <button type="button" onClick={() => setPreviewOpen(true)} disabled={!body.trim()} className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-bold text-[#5e51a8] hover:bg-[#f7f3ff] disabled:opacity-40 disabled:cursor-not-allowed"><Eye size={13} /> Preview</button>
+                <span className="text-[10px] text-[#98a2b3]">Format the message or switch to raw HTML in the editor.</span>
                 <button disabled={sending} type="submit" className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-xs font-bold disabled:opacity-50">{sending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />} Send</button>
               </div>
             </form>
       </ModalShell>}
-      <EmailHtmlPreview
-        open={previewOpen}
-        onClose={() => setPreviewOpen(false)}
-        html={plainTextToEmailHtml(body)}
-        subject={subject}
-        title="Company email preview"
-      />
+      <EmailHtmlPreview open={replyPreviewOpen} onClose={() => setReplyPreviewOpen(false)} html={plainTextToEmailHtml(replyText)} subject={latestReplySubject} title="Reply preview" />
     </section>
   )
 }
