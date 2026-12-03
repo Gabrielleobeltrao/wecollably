@@ -439,6 +439,7 @@ function CreatorProfileCanvas({
   onEditFeaturedWork,
   showIdentityHero = true,
   showBrandFooter = true,
+  identityInset = false,
 }: {
   profile: CreatorView
   owner: boolean
@@ -455,6 +456,7 @@ function CreatorProfileCanvas({
   onSyncSocial?: (platform: Platform) => void
   showIdentityHero?: boolean
   showBrandFooter?: boolean
+  identityInset?: boolean
 }) {
   const [featuredWorkHelpOpen, setFeaturedWorkHelpOpen] = useState(false)
   const platformKeys = normalizeSocialOrder(profile.socialOrder)
@@ -492,7 +494,7 @@ function CreatorProfileCanvas({
 
         <div className="relative">
           {showIdentityHero && <>
-          <div className="-mt-14 flex flex-col gap-4 sm:-mt-[74px] sm:flex-row sm:items-end sm:gap-6">
+          <div className={`-mt-14 flex flex-col gap-4 sm:-mt-[74px] sm:flex-row sm:items-end sm:gap-6 ${identityInset ? "px-3 sm:px-4" : ""}`}>
             <div className="relative h-28 w-28 shrink-0 sm:h-36 sm:w-36">
               <div className="h-full w-full overflow-hidden rounded-[30px] border-[5px] border-white bg-gradient-to-br from-[#fff1cd] via-[#f5d8ee] to-[#c8bcf4] shadow-lg">
                 {profile.photoUrl ? (
@@ -707,7 +709,7 @@ function CreatorProfileCanvas({
 
 /** Shared read-only creator profile used by both the profile route and Business directory preview. */
 export function CreatorProfilePreview({ profile, showBrandFooter = true }: { profile: PublicCreatorProfile; showBrandFooter?: boolean }) {
-  return <CreatorProfileCanvas profile={fromPublic(profile)} owner={false} onEdit={() => {}} showBrandFooter={showBrandFooter} />
+  return <CreatorProfileCanvas profile={fromPublic(profile)} owner={false} onEdit={() => {}} showBrandFooter={showBrandFooter} identityInset />
 }
 
 function FeaturedWorkHelpModal({ onClose }: { onClose: () => void }) {
