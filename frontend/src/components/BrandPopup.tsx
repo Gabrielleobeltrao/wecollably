@@ -763,9 +763,11 @@ function BrandPopupContent({
                 <X size={18} strokeWidth={2.5} />
               </button>
 
+              {brand.isWeCollabBusinessBrand && <span className="absolute left-4 top-4 grid h-11 w-11 place-items-center rounded-full border border-white/90 bg-white/95 shadow-lg backdrop-blur" title="Official WeCollab Business brand"><WeCollabVerifiedBadge iconOnly size={25} title="Official WeCollab Business brand" /></span>}
+
               {/* Brand identity sobreposto */}
               <div className="absolute bottom-0 left-0 right-0 p-6 text-white">
-                <div className="flex flex-wrap items-center gap-2"><h2 className="text-2xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>{brand.isWeCollabBusinessBrand && <WeCollabVerifiedBadge label="WeCollab Business" variant="overlay" title="Official WeCollab for Business brand" />}</div>
+                <h2 className="text-2xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>
                 {tags.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mt-2.5">
                     {tags.map(t => (
@@ -831,8 +833,7 @@ function BrandPopupContent({
                   )}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-base font-bold text-[#2f2b54] truncate">{brand.name}</div>
-                  {brand.isWeCollabBusinessBrand && <WeCollabVerifiedBadge label="WeCollab Business" title="Official WeCollab for Business brand" />}
+                  <div className="flex min-w-0 items-center gap-1.5"><div className="truncate text-base font-bold text-[#2f2b54]">{brand.name}</div>{brand.isWeCollabBusinessBrand && <WeCollabVerifiedBadge iconOnly size={16} title="Official WeCollab Business brand" />}</div>
                   <div className="text-xs text-[#64748b]">New outreach</div>
                 </div>
               </div>
@@ -1423,7 +1424,7 @@ function BrandDetailsStats({
 
   // Se não tem nada útil pra mostrar, esconde o bloco inteiro (brand nova
   // sem atividade nenhuma + sem contatos).
-  if (!isPopular && replyRate === null && contactCount === 0) return null
+  if (!isPopular && replyRate === null && contactCount === 0 && !brand.isWeCollabBusinessBrand) return null
 
   const rateColor = replyRate === null
     ? "text-[#98a2b3]"
@@ -1435,6 +1436,7 @@ function BrandDetailsStats({
 
   return (
     <div className="flex flex-col gap-3">
+      {brand.isWeCollabBusinessBrand && <p className="text-[11px] font-semibold text-[#6c5d9e]">Official WeCollab brand · verified and created through WeCollab Business</p>}
       {isPopular && (
         <div className="self-start">
           <PopularBadge variant="inline" />
