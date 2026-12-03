@@ -87,14 +87,17 @@ export async function deliverInternalEmail(input: InternalEmailInput): Promise<I
     return { handled: true, delivered: false, error: "internal_address_send_only" }
   }
 
-  const [creators, adminMailbox, businessMailbox] = await Promise.all([
-    User.find({ $or: [{ username: localPart }, { email: toAddress }] }).select({ _id: 1, username: 1, email: 1 }).lean() as any,
+  const [matchingUsers, adminMailbox, businessMailbox] = await Promise.all([
+    User.find({ $or: [{ username: localPart }, { email: toAddress }] }).select({ _id: 1, username: 1, email: 1, role: 1 }).lean() as any,
     AdminEmailMailbox.findOne({ localPart, isActive: true }).select({ _id: 1, localPart: 1 }).lean() as any,
     BusinessMailbox.findOne({ address: toAddress, isActive: true }).select({ _id: 1, workspaceId: 1, address: 1 }).lean() as any,
   ])
   const businessWorkspace = businessMailbox
     ? await BusinessWorkspace.findOne({ _id: businessMailbox.workspaceId, status: "active" }).select({ _id: 1, name: 1, ownerUserId: 1 }).lean() as any
     : null
+  // Business platform accounts receive internal mail through their workspace
+  // mailbox, not through the Creator inbox associated with ordinary users.
+  const creators = matchingUsers.filter((user: any) => user.role !== "Business")
   const creatorOwnerOfBusinessMailbox = Boolean(
     businessWorkspace && creators.some((creator: any) => String(creator._id) === String(businessWorkspace.ownerUserId)),
   )

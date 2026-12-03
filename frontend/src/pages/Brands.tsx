@@ -5,6 +5,7 @@ import BrandsFilter from "../components/BrandsFilter"
 import Search from "../components/Search"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
+import WeCollabVerifiedBadge from "../components/WeCollabVerifiedBadge"
 import Portal from "../components/Portal"
 import { getBrand, listBrands, listEmailDrafts, toPublicUrl, type Brand, type EmailDraft, type ListBrandsParams, type ListBrandsResponse } from "../lib/api"
 
@@ -472,8 +473,8 @@ export default function Brands() {
                 >
                   {/* Avatar */}
                   <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center shrink-0 overflow-hidden">
-                    {b.imageUrl ? (
-                      <img src={toPublicUrl(b.imageUrl)} alt={b.name} loading="lazy" className="w-full h-full object-cover" />
+                    {(b.bannerUrl || b.imageUrl) ? (
+                      <img src={toPublicUrl(b.bannerUrl || b.imageUrl)} alt={b.name} loading="lazy" className="w-full h-full object-cover" />
                     ) : (
                       <span className="text-white text-base font-bold">{b.name.charAt(0)}</span>
                     )}
@@ -483,6 +484,7 @@ export default function Brands() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</span>
+                      {b.isWeCollabBusinessBrand && <WeCollabVerifiedBadge label="WeCollab Business" title="Official WeCollab for Business brand" />}
                       {tags.slice(0, 2).map(t => (
                         <span key={t} className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f0f2f6] text-[#64748b]">{t}</span>
                       ))}

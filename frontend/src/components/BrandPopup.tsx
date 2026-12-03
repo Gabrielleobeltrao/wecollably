@@ -13,6 +13,7 @@ import Portal from "./Portal"
 import Toast from "./Toast"
 import CountdownPill from "./CountdownPill"
 import EmailVerifiedBadge from "./EmailVerifiedBadge"
+import WeCollabVerifiedBadge from "./WeCollabVerifiedBadge"
 import { getBrandReplyRate } from "../lib/brandStats"
 
 type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
@@ -38,6 +39,8 @@ export type Brand = {
   tags: string[]
   emailList: BrandEmail[] | string[] // tolera legado
   imageUrl?: string
+  bannerUrl?: string
+  isWeCollabBusinessBrand?: boolean
   // Stats pré-computadas — opcional pq nem todo caller passa (criar/edit forms).
   stats?: {
     conversationCount: number
@@ -61,6 +64,10 @@ type Props = {
   popularThreshold?: number
   outreachDraft?: EmailDraft | null
   onOutreachDraftConsumed?: () => void
+  /** Read-only version used inside the Business profile preview. */
+  previewOnly?: boolean
+  /** Constrain the read-only preview overlay to its parent panel instead of the viewport. */
+  containedPreview?: boolean
 }
 
 export default function BrandPopup(props: Props) {
@@ -79,6 +86,8 @@ function BrandPopupContent({
   popularThreshold,
   outreachDraft = null,
   onOutreachDraftConsumed,
+  previewOnly = false,
+  containedPreview = false,
 }: Omit<Props, "brand"> & { brand: Brand }) {
   // normalize emailList para BrandEmail[] e mostrar apenas o email
   const options = useMemo<BrandEmail[]>(() => {
@@ -162,6 +171,7 @@ function BrandPopupContent({
 
   // Sincroniza pro localStorage sempre que algo muda (debounced trivial — useEffect já é assíncrono)
   useEffect(() => {
+    if (previewOnly) return
     try {
       localStorage.setItem(FU_LS_KEY, JSON.stringify({
         enabled: fuEnabled,
@@ -169,15 +179,16 @@ function BrandPopupContent({
         templateIds: fuTemplateIds.filter(Boolean),
       }))
     } catch { /* quota / private mode */ }
-  }, [fuEnabled, fuDelayDays, fuTemplateIds])
+  }, [fuEnabled, fuDelayDays, fuTemplateIds, previewOnly])
 
   useEffect(() => {
+    if (previewOnly) return
     try {
       localStorage.setItem(ONR_LS_KEY, JSON.stringify({
         enabled: onrEnabled, templateId: onrTemplateId, delayDays: onrDelayDays,
       }))
     } catch { /* quota / private mode */ }
-  }, [onrEnabled, onrTemplateId, onrDelayDays])
+  }, [onrEnabled, onrTemplateId, onrDelayDays, previewOnly])
 
   // Separa templates por tipo — initial vai no seletor principal, followup
   // alimenta os slots da seção Auto follow-up. opened_noreply é o novo tipo
@@ -230,13 +241,14 @@ function BrandPopupContent({
 
   // Sync pra localStorage em toda mudança (sobrevive reload sem precisar do backend).
   useEffect(() => {
+    if (previewOnly) return
     try {
       localStorage.setItem("wecollably.aiGeneratorDefaults", JSON.stringify({
         tone: aiTone, length: aiLength, goal: aiGoal,
         language: aiLanguage, format: aiFormat, emoji: aiEmoji,
       }))
     } catch {}
-  }, [aiTone, aiLength, aiGoal, aiLanguage, aiFormat, aiEmoji])
+  }, [aiTone, aiLength, aiGoal, aiLanguage, aiFormat, aiEmoji, previewOnly])
 
   // Anexos manuais + ref pro input file
   const [extraAttachments, setExtraAttachments] = useState<TemplateAttachment[]>([])
@@ -279,7 +291,7 @@ function BrandPopupContent({
 
   // Fetch cooldown sempre que o painel de contato abrir (ou trocar de brand)
   useEffect(() => {
-    if (!contactOpen) return
+    if (previewOnly || !contactOpen) return
     const emails = options.map(o => o.email)
     if (emails.length === 0) return
     let alive = true
@@ -295,7 +307,7 @@ function BrandPopupContent({
       }))
     }).catch(() => {})
     return () => { alive = false }
-  }, [contactOpen, options])
+  }, [contactOpen, options, previewOnly])
 
   useEffect(() => {
     const raw = localStorage.getItem("user")
@@ -381,7 +393,7 @@ function BrandPopupContent({
   // template selecionado, persiste o ESTADO EDITADO (selectedTemplate.title/body)
   // pra não perder edições. Drafts vazios/default são REMOVIDOS — evita lixo.
   useEffect(() => {
-    if (!brand?._id) return
+    if (previewOnly || !brand?._id) return
     const id = brand._id
     const t = setTimeout(() => {
       const title = (selectedTemplate?.title ?? draftTitle) || ""
@@ -398,10 +410,10 @@ function BrandPopupContent({
       }
     }, 400)
     return () => clearTimeout(t)
-  }, [brand?._id, selectedTemplate, draftTitle, draftBody, selectedEmails, savedBrandDraftId])
+  }, [brand?._id, selectedTemplate, draftTitle, draftBody, selectedEmails, savedBrandDraftId, previewOnly])
 
   async function saveBrandDraftNow() {
-    if (!brand?._id || savingDraft) return
+    if (previewOnly || !brand?._id || savingDraft) return
     const title = (selectedTemplate?.title ?? draftTitle) || ""
     const body = (selectedTemplate?.body ?? draftBody) || ""
     if (!title.trim() && !isBodyFilled(body) && selectedEmails.length === 0) return
@@ -437,7 +449,7 @@ function BrandPopupContent({
   }
 
   function toggleSelectionGuarded(email: string, isPro?: boolean) {
-    if (isPro && !hasProContacts(user?.plan)) {
+    if (!previewOnly && isPro && !hasProContacts(user?.plan)) {
       setShowUpgrade(true)
       return
     }
@@ -446,7 +458,7 @@ function BrandPopupContent({
     setSelectedEmails(prev =>
       prev.includes(email) ? prev.filter(x => x !== email) : [...prev, email]
     )
-    if (!selectedEmails.includes(email)) {
+    if (!previewOnly && !selectedEmails.includes(email)) {
       window.dispatchEvent(new Event("first-pitch:recipient-selected"))
     }
   }
@@ -475,7 +487,7 @@ function BrandPopupContent({
   }, [])
 
   async function runAiGenerate() {
-    if (!brand) return
+    if (!brand || previewOnly) return
     const prompt = aiPrompt.trim()
     // Prompt opcional quando goal foi escolhido — goal + brandId já dão contexto
     // suficiente. Se nenhum dos dois, exige texto mínimo.
@@ -567,7 +579,7 @@ function BrandPopupContent({
 
   // 👇 novo: envio chamando a API do backend
   async function handleSend() {
-    if (!brand) return
+    if (!brand || previewOnly) return
     if (sending) return // evita clique duplo
     if (!hasProContacts(user?.plan) && selectedEmails.some(e => options.find(o => o.email === e && o.pro))) {
       setShowUpgrade(true)
@@ -707,15 +719,21 @@ function BrandPopupContent({
   // contactOpen tem precedência (substitui details mesmo se detailsOpen=true)
   const view: "contact" | "details" | null = contactOpen ? "contact" : detailsOpen ? "details" : null
 
-  return (
-    <Portal>
-    <section
-      className="fixed inset-0 z-[1000] bg-black/50 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4 lg:p-8"
+  const popup = <section
+      className={`${containedPreview && previewOnly
+        ? "absolute inset-0 z-[20] flex items-center justify-center bg-black/45 p-2 backdrop-blur-sm sm:p-4"
+        : `fixed inset-0 flex items-center justify-center ${previewOnly
+          ? "z-[1300] bg-black/40 p-3 backdrop-blur-sm sm:p-6"
+          : "z-[1000] bg-black/50 p-0 sm:p-4 lg:p-8 sm:backdrop-blur-sm"}`}`}
       onClick={onDismissAll}
     >
       <div
         onClick={e => e.stopPropagation()}
-        className="relative flex flex-col w-full h-full sm:h-auto max-w-2xl lg:max-w-4xl sm:max-h-[90vh] bg-white rounded-none sm:rounded-[24px] overflow-hidden shadow-2xl"
+        className={`relative flex flex-col overflow-hidden bg-white shadow-2xl ${previewOnly
+          ? containedPreview
+            ? "h-full w-full max-w-[64rem] rounded-[20px] sm:rounded-[24px]"
+            : "h-[min(84dvh,50rem)] w-[min(92vw,64rem)] rounded-[24px]"
+          : "h-full w-full max-w-2xl rounded-none sm:h-auto sm:max-h-[90vh] sm:rounded-[24px] lg:max-w-4xl"}`}
       >
 
         {/* ===================== DETAILS VIEW ===================== */}
@@ -723,9 +741,9 @@ function BrandPopupContent({
           <>
             {/* HERO image — full-width, same vibe do card */}
             <div className="relative h-[260px] shrink-0 overflow-hidden bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
-              {brand.imageUrl ? (
+              {(brand.bannerUrl || brand.imageUrl) ? (
                 <img
-                  src={toPublicUrl(brand.imageUrl)}
+                  src={toPublicUrl(brand.bannerUrl || brand.imageUrl)}
                   alt={brand.name}
                   className="absolute inset-0 w-full h-full min-w-full min-h-full object-cover object-center"
                 />
@@ -747,7 +765,7 @@ function BrandPopupContent({
 
               {/* Brand identity sobreposto */}
               <div className="absolute bottom-0 left-0 right-0 p-6 text-white">
-                <h2 className="text-2xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>
+                <div className="flex flex-wrap items-center gap-2"><h2 className="text-2xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>{brand.isWeCollabBusinessBrand && <WeCollabVerifiedBadge label="WeCollab Business" variant="overlay" title="Official WeCollab for Business brand" />}</div>
                 {tags.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mt-2.5">
                     {tags.map(t => (
@@ -776,7 +794,9 @@ function BrandPopupContent({
               <button
                 onClick={() => {
                   onOpenContact()
-                  window.dispatchEvent(new CustomEvent("first-pitch:contact-opened", { detail: { brandId: brand._id } }))
+                  if (!previewOnly) {
+                    window.dispatchEvent(new CustomEvent("first-pitch:contact-opened", { detail: { brandId: brand._id } }))
+                  }
                 }}
                 data-tour="brand-details-contact-btn"
                 className="flex w-full items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition"
@@ -812,6 +832,7 @@ function BrandPopupContent({
                 </div>
                 <div className="min-w-0">
                   <div className="text-base font-bold text-[#2f2b54] truncate">{brand.name}</div>
+                  {brand.isWeCollabBusinessBrand && <WeCollabVerifiedBadge label="WeCollab Business" title="Official WeCollab for Business brand" />}
                   <div className="text-xs text-[#64748b]">New outreach</div>
                 </div>
               </div>
@@ -824,6 +845,42 @@ function BrandPopupContent({
               </button>
             </div>
 
+            {previewOnly ? (
+              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5">
+                <div>
+                  <label className="mb-2 block text-xs font-bold uppercase tracking-wide text-[#2f2b54]">Recipients</label>
+                  <p className="mb-3 text-xs leading-relaxed text-[#64748b]">PRO labels mark premium contacts; contacts without a PRO label are free. Select an address to preview its selected state. Sending is disabled here.</p>
+                </div>
+                {options.length === 0 ? (
+                  <p className="text-sm text-[#64748b]">No email available for this brand.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {options.map((option, index) => {
+                      const active = selectedEmails.includes(option.email)
+                      return <button
+                        key={`${option.email}-${index}`}
+                        type="button"
+                        onClick={() => toggleSelectionGuarded(option.email, option.pro)}
+                        className={`flex items-center gap-2 rounded-full border-2 px-3 py-1.5 text-sm font-semibold transition ${active
+                          ? "border-[#2f2b54] bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white"
+                          : "border-[#e6e8ec] bg-white text-[#2f2b54]"}`}
+                      >
+                        {option.pro && (
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${active ? "bg-white/25" : "gradient-brand text-white"}`}>PRO</span>
+                        )}
+                        {maskEmail(option.email)}
+                        <EmailVerifiedBadge
+                          lastDeliveredAt={(option as any).lastDeliveredAt}
+                          bouncedAt={(option as any).bouncedAt}
+                          bounceReason={(option as any).bounceReason}
+                          size={16}
+                        />
+                      </button>
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : <>
             {/* FORM body — scrollable */}
             <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 flex flex-col gap-5">
               {/* Recipients */}
@@ -1288,6 +1345,7 @@ function BrandPopupContent({
                 })()}
               </div>
             </div>
+            </>}
           </>
         )}
       </div>
@@ -1304,14 +1362,16 @@ function BrandPopupContent({
         defaultPlan="pro"
       />
     </section>
+
+  return <>
+    {containedPreview && previewOnly ? popup : <Portal>{popup}</Portal>}
     <Toast
       open={!!toast}
       type={toast?.type}
       message={toast?.message || ""}
       onClose={() => setToast(null)}
     />
-    </Portal>
-  )
+  </>
 }
 
 function fileToBase64(file: File): Promise<string> {

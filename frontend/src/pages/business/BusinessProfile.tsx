@@ -1,29 +1,21 @@
 import { useEffect, useState, type FormEvent } from "react"
-import { Building2, Copy, ImagePlus, Mail, MapPin, Plus, Save, Settings2, Trash2, UsersRound } from "lucide-react"
+import { Building2, Eye, EyeOff, ImagePlus, Mail, MapPin, Plus, Save, Settings2, Trash2, UsersRound } from "lucide-react"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
+import BusinessBrandPreviewModal from "../../components/business/BusinessBrandPreviewModal"
 import {
   createBusinessMailbox,
   deleteBusinessMailbox,
-  inviteBusinessMember,
-  removeBusinessMember,
-  revokeBusinessInvitation,
-  updateBusinessMemberRole,
   updateBusinessWorkspace,
   toPublicUrl,
   uploadBusinessWorkspaceLogo,
   uploadBusinessWorkspaceBanner,
-  type BusinessRole,
+  BUSINESS_CATEGORIES,
+  updateBusinessMemberCreatorVisibility,
   type BusinessWorkspaceOverview,
 } from "../../lib/api"
 
 type ProfileDraft = BusinessWorkspaceOverview["workspace"]
 type Tab = "profile" | "settings"
-const ROLE_OPTIONS: Array<{ value: Exclude<BusinessRole, "owner">; label: string; description: string }> = [
-  { value: "admin", label: "Admin", description: "Manage the profile, addresses and team." },
-  { value: "sender", label: "Sender", description: "Read, send and reply to business email." },
-  { value: "viewer", label: "Viewer", description: "Read the shared inbox and creator directory." },
-]
-
 export default function BusinessProfile() {
   const { overview, refresh, setOverview } = useBusinessWorkspace()
   const [tab, setTab] = useState<Tab>("profile")
@@ -35,13 +27,38 @@ export default function BusinessProfile() {
   const [error, setError] = useState("")
   const [aliasLocalPart, setAliasLocalPart] = useState("")
   const [aliasName, setAliasName] = useState("")
-  const [inviteEmail, setInviteEmail] = useState("")
-  const [inviteRole, setInviteRole] = useState<Exclude<BusinessRole, "owner">>("sender")
-  const [inviteLink, setInviteLink] = useState("")
   const [busyId, setBusyId] = useState("")
+  const [previewOpen, setPreviewOpen] = useState(false)
 
   useEffect(() => setDraft(overview.workspace), [overview.workspace])
   const canManage = overview.membership.role === "owner" || overview.membership.role === "admin"
+  const teamContacts = canManage
+    ? overview.team.filter((member) => member.role !== "owner" && Boolean(member.platformEmail))
+    : []
+  const previewEmailList = [
+    ...(draft.contactEmail && draft.contactEmailVisible !== false ? [{ email: draft.contactEmail, pro: false }] : []),
+    ...draft.contacts.filter((contact) => contact.visible !== false).map((contact) => ({
+      email: contact.email,
+      firstname: contact.name.trim().split(/\s+/)[0] || "",
+      pro: true,
+    })),
+  ]
+  const previewEmailSet = new Set(previewEmailList.map((entry) => entry.email.toLowerCase()))
+  for (const member of teamContacts) {
+    if (!member.showEmailToCreators || previewEmailSet.has(member.platformEmail.toLowerCase())) continue
+    previewEmailSet.add(member.platformEmail.toLowerCase())
+    previewEmailList.push({ email: member.platformEmail, firstname: member.name.trim().split(/\s+/)[0] || "", pro: true })
+  }
+  const previewBrand = {
+    _id: draft.id,
+    name: draft.name || "Business name",
+    description: draft.description || "",
+    tags: [...new Set([...(draft.categories?.length ? draft.categories : [draft.category]), ...draft.tags].filter(Boolean))],
+    emailList: previewEmailList,
+    imageUrl: draft.logoUrl,
+    bannerUrl: draft.bannerUrl,
+    isWeCollabBusinessBrand: true,
+  }
 
   function setField<K extends keyof ProfileDraft>(key: K, value: ProfileDraft[K]) {
     setDraft((current) => ({ ...current, [key]: value }))
@@ -53,8 +70,9 @@ export default function BusinessProfile() {
     setSaving(true); setError(""); setNotice("")
     try {
       const fresh = await updateBusinessWorkspace({
-        name: draft.name, description: draft.description, category: draft.category, tags: draft.tags,
-        website: draft.website, contactEmail: draft.contactEmail, contactPhone: draft.contactPhone,
+        name: draft.name, description: draft.description, categories: draft.categories, tags: draft.tags,
+        website: draft.website, contactEmail: draft.contactEmail,
+        contactEmailVisible: draft.contactEmailVisible !== false,
         city: draft.city, country: draft.country,
         contacts: draft.contacts,
       })
@@ -124,45 +142,22 @@ export default function BusinessProfile() {
     finally { setBusyId("") }
   }
 
-  async function addTeamMember(event: FormEvent) {
-    event.preventDefault()
-    if (!canManage || busyId) return
-    setBusyId("invite"); setError(""); setNotice(""); setInviteLink("")
-    try {
-      const result = await inviteBusinessMember({ email: inviteEmail.trim(), role: inviteRole })
-      await refresh()
-      setInviteEmail(""); setInviteLink(result.inviteUrl)
-      setNotice(result.emailSent ? "Invitation sent. Share the link with your teammate if needed." : "Invitation created, but the email could not be sent. Copy and share the link below.")
-    } catch (cause: any) { setError(String(cause?.message || "Could not invite teammate.")) }
-    finally { setBusyId("") }
-  }
-
-  async function changeRole(userId: string, role: Exclude<BusinessRole, "owner">) {
-    setBusyId(userId); setError("")
-    try { await updateBusinessMemberRole(userId, role); await refresh() }
-    catch (cause: any) { setError(String(cause?.message || "Could not update role.")) }
-    finally { setBusyId("") }
-  }
-
-  async function removeMember(userId: string) {
-    if (!window.confirm("Remove this teammate from the business workspace?")) return
-    setBusyId(userId); setError("")
-    try { await removeBusinessMember(userId); await refresh() }
-    catch (cause: any) { setError(String(cause?.message || "Could not remove teammate.")) }
-    finally { setBusyId("") }
-  }
-
-  async function cancelInvite(id: string) {
-    setBusyId(id); setError("")
-    try { await revokeBusinessInvitation(id); await refresh() }
-    catch (cause: any) { setError(String(cause?.message || "Could not cancel invitation.")) }
-    finally { setBusyId("") }
-  }
-
-  function updateContact(index: number, key: "name" | "title" | "email" | "phone", value: string) {
+  function updateContact(index: number, key: "name" | "email", value: string) {
     const contacts = [...draft.contacts]
     contacts[index] = { ...contacts[index], [key]: value }
     setField("contacts", contacts)
+  }
+
+  async function setTeamContactVisibility(userId: string, visible: boolean) {
+    if (!canManage || busyId) return
+    setBusyId(userId); setError(""); setNotice("")
+    try {
+      await updateBusinessMemberCreatorVisibility(userId, visible)
+      await refresh()
+      setNotice(visible ? "Team email is now visible in the Creator Brands directory." : "Team email is hidden from new creators.")
+    } catch (cause: any) {
+      setError(String(cause?.message || "Could not update team email visibility."))
+    } finally { setBusyId("") }
   }
 
   return <section className="mx-auto min-h-full max-w-7xl px-4 py-5 sm:px-7 sm:py-8 lg:px-10">
@@ -187,11 +182,11 @@ export default function BusinessProfile() {
               <h1 className="mt-1 truncate text-xl font-black tracking-tight text-[#2f2b54] sm:text-2xl">{draft.name || "Business name"}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-[11px] font-semibold text-[#5e5874] sm:text-xs">{overview.platformEmail || "Platform address is being set up"}</span>
-                {draft.category && <span className="rounded-full bg-[#f3effb] px-2.5 py-1 text-[9px] font-bold text-[#6f629f]">{draft.category}</span>}
+                {(draft.categories?.length ? draft.categories : [draft.category]).filter(Boolean).map((category) => <span key={category} className="rounded-full bg-[#f3effb] px-2.5 py-1 text-[9px] font-bold text-[#6f629f]">{category}</span>)}
               </div>
             </div>
           </div>
-          {draft.website && <a href={draft.website} target="_blank" rel="noreferrer" className="max-w-full truncate rounded-full border border-[#e5e0ef] px-3 py-2 text-[10px] font-bold text-[#655393] hover:bg-[#faf8ff]">{draft.website.replace(/^https?:\/\//, "")}</a>}
+          <button type="button" onClick={() => setPreviewOpen(true)} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-[#e5e0ef] bg-white px-4 text-[11px] font-bold text-[#655393] shadow-sm transition hover:border-[#b8acd7] hover:bg-[#faf8ff]"><Eye size={14} /> Preview</button>
         </div>
       </div>
     </section>
@@ -204,19 +199,36 @@ export default function BusinessProfile() {
     {notice && <div role="status" className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">{notice}</div>}{error && <div role="alert" className="mt-4 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">{error}</div>}
 
     {tab === "profile" ? <form onSubmit={saveProfile} className="mt-4 space-y-5">
-      <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7"><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><Building2 size={17} className="text-[#7b6ca8]" /> Business details</div><p className="mt-1 text-xs leading-5 text-[#89839a]">The square logo appears in the inbox avatar. The wide banner is the business profile cover and can also be used on business cards.</p><div className="mt-5 grid gap-4 md:grid-cols-2"><FormInput label="Business name" value={draft.name} onChange={(value) => setField("name", value)} disabled={!canManage} required /><FormInput label="Category" value={draft.category} onChange={(value) => setField("category", value)} disabled={!canManage} placeholder="Beauty, fashion, food…" /><FormInput label="Website" value={draft.website} onChange={(value) => setField("website", value)} disabled={!canManage} placeholder="https://yourbrand.com" /><label className="block md:col-span-2"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Description</span><textarea value={draft.description} onChange={(event) => setField("description", event.target.value)} disabled={!canManage} rows={4} placeholder="Tell creators about your business and the partnerships you are looking for." className="w-full resize-y rounded-2xl border border-[#e7e2ef] px-4 py-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc]" /></label><FormInput label="Tags (comma separated, up to 5)" value={draft.tags.join(", ")} onChange={(value) => setField("tags", [...new Set(value.split(",").map((tag) => tag.trim()).filter(Boolean))].slice(0, 5))} disabled={!canManage} placeholder="Skincare, Clean beauty" /><FormInput label="Business contact email" icon={<Mail size={14} />} type="email" value={draft.contactEmail} onChange={(value) => setField("contactEmail", value)} disabled={!canManage} required /><FormInput label="Business phone" value={draft.contactPhone} onChange={(value) => setField("contactPhone", value)} disabled={!canManage} /><div className="grid grid-cols-2 gap-3"><FormInput label="City" icon={<MapPin size={14} />} value={draft.city} onChange={(value) => setField("city", value)} disabled={!canManage} /><FormInput label="Country" value={draft.country} onChange={(value) => setField("country", value)} disabled={!canManage} /></div></div></section>
+      <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7">
+        <div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><Building2 size={17} className="text-[#7b6ca8]" /> Business details</div>
+        <p className="mt-1 text-xs leading-5 text-[#89839a]">Your profile appears in the Creator Brands directory. The square logo is used as the brand avatar; the banner is the profile cover.</p>
+        <div className="mt-5 grid gap-4 md:grid-cols-2">
+          <FormInput label="Business name" value={draft.name} onChange={(value) => setField("name", value)} disabled={!canManage} required />
+          <div className="min-w-0 md:col-span-2"><div className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Categories · choose 2</div><div className="grid gap-3 sm:grid-cols-2"><label className="block min-w-0"><span className="sr-only">First category</span><select value={draft.categories?.[0] || (BUSINESS_CATEGORIES.includes(draft.category as typeof BUSINESS_CATEGORIES[number]) ? draft.category : "")} onChange={(event) => setField("categories", [event.target.value, ...(draft.categories?.slice(1) || [])])} disabled={!canManage} required className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-xs text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc]"><option value="" disabled>Select a category</option>{BUSINESS_CATEGORIES.map((category) => <option key={category} value={category} disabled={draft.categories?.[1] === category}>{category}</option>)}</select></label><label className="block min-w-0"><span className="sr-only">Second category</span><select value={draft.categories?.[1] || ""} onChange={(event) => setField("categories", [draft.categories?.[0] || (BUSINESS_CATEGORIES.includes(draft.category as typeof BUSINESS_CATEGORIES[number]) ? draft.category : "Other"), event.target.value])} disabled={!canManage} required className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-xs text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc]"><option value="" disabled>Select a second category</option>{BUSINESS_CATEGORIES.map((category) => <option key={category} value={category} disabled={(draft.categories?.[0] || draft.category) === category}>{category}</option>)}</select></label></div><p className="mt-1.5 text-[10px] text-[#89839a]">Choose two distinct categories, like Creator Brands.</p></div>
+          <FormInput label="Website" value={draft.website} onChange={(value) => setField("website", value)} disabled={!canManage} placeholder="https://yourbrand.com" />
+          <div className="min-w-0"><FormInput label="WeCollab contact email · Free" icon={<Mail size={14} />} type="email" value={draft.contactEmail} onChange={(value) => setField("contactEmail", value)} disabled={!canManage} required /><div className="mt-1.5 flex justify-end"><VisibilityToggle visible={draft.contactEmailVisible !== false} onClick={() => setField("contactEmailVisible", draft.contactEmailVisible === false)} disabled={!canManage} /></div></div>
+          <label className="block md:col-span-2"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Description</span><textarea value={draft.description} onChange={(event) => setField("description", event.target.value)} disabled={!canManage} rows={4} placeholder="Tell creators about your business and the partnerships you are looking for." className="w-full resize-y rounded-2xl border border-[#e7e2ef] px-4 py-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc]" /></label>
+          <FormInput label="Tags (comma separated, up to 5)" value={draft.tags.join(", ")} onChange={(value) => setField("tags", [...new Set(value.split(",").map((tag) => tag.trim()).filter(Boolean))].slice(0, 5))} disabled={!canManage} placeholder="Skincare, Clean beauty" />
+          <div className="grid grid-cols-2 gap-3"><FormInput label="City" icon={<MapPin size={14} />} value={draft.city} onChange={(value) => setField("city", value)} disabled={!canManage} /><FormInput label="Country" value={draft.country} onChange={(value) => setField("country", value)} disabled={!canManage} /></div>
+        </div>
+      </section>
 
-      <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7"><div className="flex items-center justify-between gap-3"><div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><UsersRound size={17} className="text-[#7b6ca8]" /> Business contacts</div><p className="mt-1 text-xs text-[#89839a]">Add the people creators can contact about a partnership.</p></div>{canManage && <button type="button" onClick={() => setField("contacts", [...draft.contacts, { id: `new-${Date.now()}`, name: "", title: "", email: "", phone: "" }])} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#e4ddef] px-3 text-xs font-bold text-[#655393] hover:bg-[#faf8ff]"><Plus size={14} /> Add contact</button>}</div><div className="mt-4 space-y-3">{draft.contacts.length === 0 ? <p className="rounded-2xl border border-dashed border-[#e5dfed] bg-[#fcfbfe] px-4 py-5 text-center text-xs text-[#9690a4]">No business contacts added yet.</p> : draft.contacts.map((contact, index) => <div key={contact.id || index} className="rounded-2xl border border-[#eeeaf5] bg-[#fdfcff] p-4"><div className="grid gap-3 sm:grid-cols-2"><FormInput label="Name" value={contact.name} onChange={(value) => updateContact(index, "name", value)} disabled={!canManage} required /><FormInput label="Title" value={contact.title} onChange={(value) => updateContact(index, "title", value)} disabled={!canManage} placeholder="Partnerships" /><FormInput label="Email" icon={<Mail size={14} />} type="email" value={contact.email} onChange={(value) => updateContact(index, "email", value)} disabled={!canManage} required /><div className="flex items-end gap-2"><FormInput label="Phone" value={contact.phone} onChange={(value) => updateContact(index, "phone", value)} disabled={!canManage} /><button type="button" disabled={!canManage} onClick={() => setField("contacts", draft.contacts.filter((_, itemIndex) => itemIndex !== index))} aria-label="Remove contact" className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#eeeaf5] text-[#a47a8e] hover:bg-red-50 disabled:hidden"><Trash2 size={15} /></button></div></div></div>)}</div></section>
+      <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7">
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><UsersRound size={17} className="text-[#7b6ca8]" /> WeCollab contacts</div><p className="mt-1 max-w-2xl text-xs leading-5 text-[#89839a]">The Free address and optional Pro addresses appear in the Creator Brands directory when visible. Hiding an address stops new creators from finding it; existing conversations stay in the inbox.</p></div>{canManage && <button type="button" onClick={() => setField("contacts", [...draft.contacts, { id: `new-${Date.now()}`, name: "", email: "", visible: true }])} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#e4ddef] px-3 text-xs font-bold text-[#655393] hover:bg-[#faf8ff]"><Plus size={14} /> Add Pro contact</button>}</div>
+        <div className="mt-4 space-y-3">
+          {draft.contacts.length === 0 && teamContacts.length === 0 && <p className="rounded-2xl border border-dashed border-[#e5dfed] bg-[#fcfbfe] px-4 py-5 text-center text-xs text-[#9690a4]">No additional WeCollab contacts added yet.</p>}
+          {draft.contacts.map((contact, index) => <div key={contact.id || index} className="rounded-2xl border border-[#eeeaf5] bg-[#fdfcff] p-4"><div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]"><FormInput label="Name" value={contact.name} onChange={(value) => updateContact(index, "name", value)} disabled={!canManage} required /><FormInput label="Email" icon={<Mail size={14} />} type="email" value={contact.email} onChange={(value) => updateContact(index, "email", value)} disabled={!canManage} required /><div className="flex items-center gap-2"><span className="rounded-full bg-amber-50 px-2.5 py-1.5 text-[9px] font-bold text-amber-800">PRO</span><VisibilityToggle visible={contact.visible !== false} onClick={() => setField("contacts", draft.contacts.map((item, itemIndex) => itemIndex === index ? { ...item, visible: item.visible === false } : item))} disabled={!canManage} compact /><button type="button" disabled={!canManage} onClick={() => setField("contacts", draft.contacts.filter((_, itemIndex) => itemIndex !== index))} aria-label="Remove contact" title="Remove contact" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#eeeaf5] text-[#a47a8e] hover:bg-red-50 disabled:hidden"><Trash2 size={14} /></button></div></div></div>)}
+          {teamContacts.map((member) => <div key={member.userId} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#eeeaf5] bg-[#fdfcff] p-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f3effb] text-[#6d5da2]"><Mail size={16} /></span><div className="min-w-0 flex-1"><div className="truncate text-xs font-bold text-[#3b3655]">{member.name}<span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold text-amber-800">TEAM · PRO</span></div><div className="mt-1 truncate text-[11px] text-[#89839a]">{member.platformEmail}</div></div><VisibilityToggle visible={member.showEmailToCreators} onClick={() => void setTeamContactVisibility(member.userId, !member.showEmailToCreators)} disabled={!canManage || Boolean(busyId)} compact /></div>)}
+        </div>
+      </section>
 
       {canManage && <div className="flex justify-end"><button type="submit" disabled={saving} className="inline-flex h-11 items-center gap-2 rounded-full gradient-brand px-6 text-sm font-bold text-white shadow-md disabled:opacity-55">{saving ? "Saving…" : <><Save size={15} /> Save business profile</>}</button></div>}
     </form> : <div className="mt-4 space-y-5">
       <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7"><div className="flex items-start justify-between gap-4"><div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><Mail size={17} className="text-[#7b6ca8]" /> Business email addresses</div><p className="mt-1 max-w-2xl text-xs leading-5 text-[#89839a]">The primary address uses your WeCollably username. Additional addresses are shared by this workspace and route replies into its inbox.</p></div></div><div className="mt-4 space-y-2">{overview.mailboxes.map((mailbox) => <div key={mailbox.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#eeeaf5] px-4 py-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f4effb] text-[#6d5da2]"><Mail size={16} /></span><div className="min-w-0 flex-1"><div className="truncate text-sm font-bold text-[#3b3655]">{mailbox.address}</div><div className="mt-0.5 text-[10px] text-[#928ba1]">{mailbox.displayName}{mailbox.isPrimary ? " · Primary platform address" : " · Shared business address"}</div></div>{mailbox.isPrimary ? <span className="rounded-full bg-[#f3effb] px-2.5 py-1 text-[9px] font-bold text-[#6c5d9e]">Primary</span> : canManage && <button type="button" disabled={busyId === mailbox.id} onClick={() => void archiveMailbox(mailbox.id)} className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[10px] font-bold text-[#8d6677] hover:bg-red-50 disabled:opacity-50"><Trash2 size={12} /> Remove</button>}</div>)}</div>{canManage && <form onSubmit={addMailbox} className="mt-5 rounded-2xl bg-[#faf9fc] p-4"><div className="text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Create an additional WeCollably address</div><div className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto]"><label><span className="mb-1 block text-[9px] font-bold text-[#8b849a]">Address name</span><div className="flex h-10 items-center overflow-hidden rounded-xl border border-[#e7e2ef] bg-white"><input value={aliasLocalPart} onChange={(event) => setAliasLocalPart(event.target.value)} placeholder="first.business" className="h-full min-w-0 flex-1 px-3 text-xs outline-none" required /><span className="shrink-0 border-l border-[#eeeaf5] bg-[#faf9fc] px-2 text-[10px] text-[#8a8497]">@{overview.mailDomain}</span></div></label><label><span className="mb-1 block text-[9px] font-bold text-[#8b849a]">Display name</span><input value={aliasName} onChange={(event) => setAliasName(event.target.value)} placeholder={overview.workspace.name} className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-xs outline-none focus:border-[#8e80bf]" /></label><button disabled={busyId === "mailbox"} className="self-end rounded-full gradient-brand px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">{busyId === "mailbox" ? "Adding…" : "Add address"}</button></div></form>}</section>
 
-      <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7"><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><UsersRound size={17} className="text-[#7b6ca8]" /> Team access</div><p className="mt-1 text-xs leading-5 text-[#89839a]">Invite teammates to share the business inbox. Owners and admins manage access; senders can email and reply; viewers can read.</p>{canManage && <form onSubmit={addTeamMember} className="mt-4 grid gap-3 rounded-2xl bg-[#faf9fc] p-4 sm:grid-cols-[1fr_160px_auto]"><label><span className="mb-1 block text-[9px] font-bold text-[#8b849a]">Teammate email</span><input type="email" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@company.com" required className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-xs outline-none focus:border-[#8e80bf]" /></label><label><span className="mb-1 block text-[9px] font-bold text-[#8b849a]">Role</span><select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as typeof inviteRole)} className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-xs outline-none"><option value="sender">Sender</option><option value="admin">Admin</option><option value="viewer">Viewer</option></select></label><button disabled={busyId === "invite"} className="self-end rounded-full gradient-brand px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50">{busyId === "invite" ? "Inviting…" : "Invite teammate"}</button></form>}
-        {inviteLink && <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-100 bg-amber-50 px-3 py-2.5 text-xs text-amber-900"><span className="min-w-0 flex-1 break-all">{inviteLink}</span><button type="button" onClick={() => void navigator.clipboard?.writeText(inviteLink)} className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-3 font-bold"><Copy size={12} /> Copy invite</button></div>}
-        <div className="mt-4 divide-y divide-[#f0edf5]">{overview.team.map((member) => <div key={member.userId} className="flex flex-wrap items-center gap-3 py-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f3effb] text-xs font-black text-[#6d5da2]">{member.name.slice(0, 1).toUpperCase()}</span><div className="min-w-0 flex-1"><div className="truncate text-xs font-bold text-[#3b3655]">{member.name}{member.userId === overview.membership.userId && <span className="ml-2 text-[9px] font-semibold text-[#a19ab4]">You</span>}</div><div className="truncate text-[10px] text-[#9690a4]">{member.email} {member.platformEmail ? `· ${member.platformEmail}` : ""}</div></div>{member.role === "owner" ? <span className="rounded-full bg-[#f3effb] px-3 py-1.5 text-[10px] font-bold capitalize text-[#6d5da2]">Owner</span> : canManage ? <><select aria-label={`Role for ${member.name}`} value={member.role} disabled={busyId === member.userId} onChange={(event) => void changeRole(member.userId, event.target.value as Exclude<BusinessRole, "owner">)} className="h-8 rounded-lg border border-[#e7e2ef] bg-white px-2 text-[10px] font-semibold capitalize">{ROLE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><button type="button" onClick={() => void removeMember(member.userId)} disabled={busyId === member.userId} aria-label={`Remove ${member.name}`} className="flex h-8 w-8 items-center justify-center rounded-full text-[#a47a8e] hover:bg-red-50 disabled:opacity-50"><Trash2 size={13} /></button></> : <span className="rounded-full bg-[#f8f6fb] px-3 py-1.5 text-[10px] font-bold capitalize text-[#77718f]">{member.role}</span>}</div>)}{overview.invitations.map((invitation) => <div key={invitation.id} className="flex flex-wrap items-center gap-3 py-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-700"><Mail size={15} /></span><div className="min-w-0 flex-1"><div className="truncate text-xs font-bold text-[#3b3655]">{invitation.email}</div><div className="text-[10px] text-[#9690a4]">Invitation pending · {invitation.role}</div></div><span className="rounded-full bg-amber-50 px-3 py-1.5 text-[10px] font-bold text-amber-800">Pending</span>{canManage && <button type="button" onClick={() => void cancelInvite(invitation.id)} disabled={busyId === invitation.id} className="rounded-full px-3 py-1.5 text-[10px] font-bold text-[#8d6677] hover:bg-red-50">Cancel</button>}</div>)}</div>
-      </section>
+
     </div>}
+    {previewOpen && <BusinessBrandPreviewModal brand={previewBrand} onClose={() => setPreviewOpen(false)} />}
   </section>
 }
 
@@ -224,6 +236,12 @@ function FormInput({ label, value, onChange, placeholder = "", disabled = false,
   label: string; value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; required?: boolean; type?: string; icon?: React.ReactNode
 }) {
   return <label className="block min-w-0"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">{label}</span><span className="relative block">{icon && <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#aaa4b8]">{icon}</span>}<input type={type} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} disabled={disabled} required={required} className={`h-10 w-full rounded-xl border border-[#e7e2ef] bg-white pr-3 text-xs text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc] disabled:text-[#77718f] ${icon ? "pl-9" : "pl-3"}`} /></span></label>
+}
+
+function VisibilityToggle({ visible, onClick, disabled = false, compact = false }: { visible: boolean; onClick: () => void; disabled?: boolean; compact?: boolean }) {
+  const Icon = visible ? Eye : EyeOff
+  const action = visible ? "Hide from creators" : "Show to creators"
+  return <button type="button" onClick={onClick} disabled={disabled} aria-pressed={visible} aria-label={action} title={action} className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border transition disabled:cursor-not-allowed disabled:opacity-50 ${visible ? "border-[#e7e2ef] text-[#72669b] hover:bg-[#f7f4fc]" : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"} ${compact ? "w-9" : "px-2.5 text-[10px] font-bold"}`}><Icon size={14} />{!compact && (visible ? "Visible to creators" : "Hidden from creators")}</button>
 }
 
 function BusinessTabButton({ active, onClick, icon, children }: {

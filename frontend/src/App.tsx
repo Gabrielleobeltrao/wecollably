@@ -37,6 +37,7 @@ import BusinessHome from './pages/business/BusinessHome'
 import BusinessInbox from './pages/business/BusinessInbox'
 import BusinessCreators from './pages/business/BusinessCreators'
 import BusinessProfile from './pages/business/BusinessProfile'
+import BusinessManage from './pages/business/BusinessManage'
 import { fetchCurrentUser } from './lib/api'
 import BrandLoadingLogo from './components/BrandLoadingLogo'
 import { BUSINESS_FEATURE_ENABLED, BUSINESS_SIGNUP_ENABLED } from './lib/businessFeature'
@@ -47,7 +48,8 @@ function BusinessFeatureRoute() {
 }
 
 function BusinessSignupRoute() {
-  if (!BUSINESS_SIGNUP_ENABLED) return <Navigate to="/for-business?signup=coming-soon" replace />
+  const hasWorkspaceInvitation = new URLSearchParams(window.location.search).has("invite")
+  if (!BUSINESS_SIGNUP_ENABLED && !hasWorkspaceInvitation) return <Navigate to="/for-business?signup=coming-soon" replace />
   return <BusinessAuth mode="register" />
 }
 
@@ -166,6 +168,7 @@ function App() {
               <Route path="home" element={<BusinessHome />} />
               <Route path="inbox" element={<BusinessInbox />} />
               <Route path="creators" element={<BusinessCreators />} />
+              <Route path="manage" element={<BusinessManage />} />
               <Route path="profile" element={<BusinessProfile />} />
             </Route>
           </Route>

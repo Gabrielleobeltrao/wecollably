@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { MailCheck, AlertTriangle, HelpCircle } from "lucide-react"
+import { AlertTriangle, HelpCircle } from "lucide-react"
 import Portal from "./Portal"
+import WeCollabVerifiedBadge from "./WeCollabVerifiedBadge"
 
 type Props = {
   /** ISO string da última delivered event do Resend pra esse email. */
@@ -29,7 +30,7 @@ function relativeDays(iso: string): string {
 }
 
 /**
- * Pílula de status do email: verde (verified), amarelo (sem dados), vermelho (bounced).
+ * Pílula de status do email: roxo (WeCollab verified), cinza (sem dados), vermelho (bounced).
  * Hover (desktop) OU tap (mobile) → popover com data de "Last verified".
  *
  * Popover é renderizado via Portal pra escapar de overflow:hidden de
@@ -99,8 +100,8 @@ export default function EmailVerifiedBadge({
       icon: <AlertTriangle size={size * 0.6} strokeWidth={2.5} />,
     },
     verified: {
-      wrap: "bg-emerald-100 text-emerald-700 ring-emerald-200 hover:bg-emerald-200",
-      icon: <MailCheck size={size * 0.6} strokeWidth={2.25} />,
+      wrap: "bg-[#f4effb] text-[#5e51a8] ring-[#e9e3ff] hover:bg-[#ebe4f8]",
+      icon: <WeCollabVerifiedBadge iconOnly size={size * 0.7} title="Email confirmed by WeCollab delivery history" />,
     },
     unknown: {
       wrap: "bg-[#f0f2f6] text-[#98a2b3] ring-[#e6e8ec] hover:bg-[#e6e8ec]",
@@ -117,7 +118,7 @@ export default function EmailVerifiedBadge({
       ? `${bounceReason} · ${fmtDate(bouncedAt!)}`
       : `Marked invalid ${relativeDays(bouncedAt!)} (${fmtDate(bouncedAt!)})`
   } else if (state === "verified") {
-    title = "Verified"
+    title = "WeCollab verified email"
     line = `Last delivered ${relativeDays(lastDeliveredAt!)} (${fmtDate(lastDeliveredAt!)})`
   } else {
     title = "Not yet verified"
@@ -125,7 +126,7 @@ export default function EmailVerifiedBadge({
   }
 
   const titleColor = state === "bounced" ? "text-red-600"
-    : state === "verified" ? "text-emerald-700"
+    : state === "verified" ? "text-[#5e51a8]"
     : "text-[#64748b]"
 
   return (

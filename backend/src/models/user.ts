@@ -242,6 +242,7 @@ const userSchema = new Schema({
   firstName: { type: String, minlength: 2 },
   lastName:  { type: String, minlength: 2 },
   email:     { type: String, required: true, unique: true, lowercase: true, trim: true },
+  recoveryEmail: { type: String, default: null, lowercase: true, trim: true, select: false },
   emailVerified: { type: Boolean, default: false },
   // Onboarding product tours — mapa por chave de tour (home/brands/templates/
   // inbox). Cada tour dispara só uma vez por user (Date setado quando termina

@@ -2,6 +2,7 @@ import { Request, Response } from "express"
 import { Brand } from "../models/brand.js"
 import { getBrandAiContext, fetchBrandSummary } from "../services/brandAiContext.js"
 import { imageUploadMiddleware, processImageUpload } from "../services/imageUpload.js"
+import { syncBusinessBrandListings } from "../services/businessBrandSync.js"
 
 // Shared memory-based image upload handling for both brand and business profile images.
 export const uploadBrandImageMiddleware = imageUploadMiddleware
@@ -52,7 +53,11 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
   return {
     ...rest,
     emailList,
+    isWeCollabBusinessBrand: Boolean(doc.sourceWorkspaceId),
     imageUrl: hasImage ? `/brands/${doc._id.toString()}/image/file` : undefined,
+    bannerUrl: doc.sourceWorkspaceHasBanner && doc.sourceWorkspaceId
+      ? `/business/public/workspaces/${doc.sourceWorkspaceId.toString()}/banner?v=${encodeURIComponent(String(doc.sourceWorkspaceUpdatedAt?.getTime?.() || Date.now()))}`
+      : undefined,
   }
 }
 
@@ -61,6 +66,7 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
 // ============================
 export async function listBrands(req: Request, res: Response) {
   try {
+    await syncBusinessBrandListings()
     const {
       q,
       tags: tagsParam,
@@ -264,6 +270,10 @@ export async function createBrand(req: Request, res: Response) {
 // ============================
 export async function updateBrand(req: Request, res: Response) {
   try {
+    const existingBrand = await Brand.findById(req.params.id).select("sourceWorkspaceId").lean()
+    if (existingBrand?.sourceWorkspaceId) {
+      return res.status(409).json({ error: "business_brand_managed_in_workspace" })
+    }
     const { name, description, tags, emailList } = req.body as {
       name?: string
       description?: string
@@ -316,6 +326,10 @@ export async function updateBrand(req: Request, res: Response) {
 // ============================
 export async function deleteBrand(req: Request, res: Response) {
   try {
+    const existingBrand = await Brand.findById(req.params.id).select("sourceWorkspaceId").lean()
+    if (existingBrand?.sourceWorkspaceId) {
+      return res.status(409).json({ error: "business_brand_managed_in_workspace" })
+    }
     const removed = await Brand.findByIdAndDelete(req.params.id).lean()
     if (!removed) {
       return res.status(404).json({ error: "Brand not found" })
@@ -385,6 +399,11 @@ export async function uploadBrandImage(req: Request, res: Response) {
   try {
     const { id } = req.params
     const file = req.file
+
+    const existingBrand = await Brand.findById(id).select("sourceWorkspaceId").lean()
+    if (existingBrand?.sourceWorkspaceId) {
+      return res.status(409).json({ error: "business_brand_managed_in_workspace" })
+    }
 
     if (!file) {
       return res.status(400).json({ error: "No image uploaded" })

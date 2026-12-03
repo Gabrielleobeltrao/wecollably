@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react"
 import { Link, useParams } from "react-router-dom"
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight, BadgeCheck, CalendarDays, Camera, Check, CheckCircle2, ChevronDown, CircleAlert, CircleHelp,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight, CalendarDays, Camera, Check, CheckCircle2, ChevronDown, CircleAlert, CircleHelp,
   ExternalLink, Eye, EyeOff, Globe2, Instagram, LoaderCircle, MapPin, Music2,
   Pencil, Play, Plus, Sparkles, Trash2, UserRound, UsersRound, Video, X, Youtube,
 } from "lucide-react"
@@ -9,6 +9,7 @@ import ModalShell from "../components/ModalShell"
 import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
 import Toast from "../components/Toast"
 import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
+import WeCollabVerifiedBadge from "../components/WeCollabVerifiedBadge"
 import { CREATOR_PROFILE_BANNERS, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 import { normalizeCreatorProfilePhoto } from "../lib/creatorProfilePhoto"
 import { parseFeaturedVideoLink, parseTikTokShareLink, type FeaturedVideoPlatform } from "../lib/creatorFeaturedWork"
@@ -251,18 +252,6 @@ function compactNumber(value: number) {
   return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value)
 }
 
-function WeCollabVerifiedBadge() {
-  return (
-    <span
-      title="Profile data confirmed by WeCollab through an official account connection"
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#f4effb] px-1.5 py-0.5 text-[8px] font-bold text-[#5e51a8]"
-    >
-      <BadgeCheck size={12} strokeWidth={2.5} className="text-[#bf2d99]" />
-      WeCollab Verified
-    </span>
-  )
-}
-
 function platformLabel(platform: Platform) {
   if (platform === "instagram") return "Instagram"
   if (platform === "tiktok") return "TikTok"
@@ -381,7 +370,7 @@ function InstagramPostEmbed({ url, verified }: { url: string; verified: boolean 
         </blockquote>
       </div>
     </div>
-    {verified && <span title="WeCollab Verified" className="pointer-events-none absolute right-1.5 top-1.5 z-20 inline-flex items-center gap-1 rounded-full border border-white/80 bg-white/95 px-2 py-1 text-[9px] font-bold text-[#5e51a8] shadow-sm"><BadgeCheck size={12} className="text-[#bf2d99]" /> Verified</span>}
+    {verified && <WeCollabVerifiedBadge label="Verified" variant="overlay" className="pointer-events-none absolute right-1.5 top-1.5 z-20 px-2 py-1 text-[9px]" />}
   </div>
 }
 
@@ -431,7 +420,7 @@ function FeaturedWorkCard({ work }: { work: CreatorFeaturedWork }) {
   return <div className={`relative mx-auto w-full min-w-0 ${cardWidth}`}>
     {work.platform === "instagram" ? <InstagramPostEmbed url={work.url} verified={work.verified} /> : <>
       {videoFrame}
-      {work.verified && <span title="WeCollab Verified" className="pointer-events-none absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded-full border border-white/80 bg-white/95 px-2 py-1 text-[9px] font-bold text-[#5e51a8] shadow-sm"><BadgeCheck size={12} className="text-[#bf2d99]" /> Verified</span>}
+      {work.verified && <WeCollabVerifiedBadge label="Verified" variant="overlay" className="pointer-events-none absolute right-2 top-2 z-20 px-2 py-1 text-[9px]" />}
     </>}
   </div>
 }
@@ -449,6 +438,7 @@ function CreatorProfileCanvas({
   onToggleSocialVisibility,
   onEditFeaturedWork,
   showIdentityHero = true,
+  showBrandFooter = true,
 }: {
   profile: CreatorView
   owner: boolean
@@ -464,6 +454,7 @@ function CreatorProfileCanvas({
   onConnectSocial?: (platform: Platform) => void
   onSyncSocial?: (platform: Platform) => void
   showIdentityHero?: boolean
+  showBrandFooter?: boolean
 }) {
   const [featuredWorkHelpOpen, setFeaturedWorkHelpOpen] = useState(false)
   const platformKeys = normalizeSocialOrder(profile.socialOrder)
@@ -518,7 +509,7 @@ function CreatorProfileCanvas({
                 </button>
               )}
             </div>
-            <div className="min-w-0 flex-1 pb-1">
+            <div className="min-w-0 flex-1 pb-1 sm:translate-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -657,7 +648,7 @@ function CreatorProfileCanvas({
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold leading-3 text-[#2f2b54]">
                               {platformLabel(platform)}
-                              {account?.verified && <WeCollabVerifiedBadge />}
+                              {account?.verified && <WeCollabVerifiedBadge title="Profile data confirmed by WeCollab through an official account connection" />}
                               {account?.platformVerified && <span title="This account has the platform's verified badge" className="inline-flex items-center gap-0.5 rounded-full bg-sky-50 px-1.5 py-0.5 text-[8px] font-bold text-sky-700"><CheckCircle2 size={10} /> Platform</span>}
                             </div>
                             {account?.handle ? <a href={platformHref(platform, account.handle)} target="_blank" rel="noreferrer" className="mt-1 block max-w-full truncate text-[11px] font-semibold leading-4 text-[#77718f] hover:text-[#5e51a8]">@{account.handle.replace(/^@/, "")} <ExternalLink size={10} className="inline shrink-0" /></a> : <span className="mt-1 block text-[10px] leading-4 text-[#a19ab4]">Not connected</span>}
@@ -709,9 +700,14 @@ function CreatorProfileCanvas({
         </div>
       </div>
 
-      {!owner && <div className="mt-7 text-center text-xs text-[#a09ab0]">Creator profile · <Link to="/" className="font-bold text-[#6f62a2] hover:text-[#bf2d99]">WeCollably</Link></div>}
+      {!owner && showBrandFooter && <div className="mt-7 text-center text-xs text-[#a09ab0]">Creator profile · <Link to="/" className="font-bold text-[#6f62a2] hover:text-[#bf2d99]">WeCollably</Link></div>}
     </div>
   )
+}
+
+/** Shared read-only creator profile used by both the profile route and Business directory preview. */
+export function CreatorProfilePreview({ profile, showBrandFooter = true }: { profile: PublicCreatorProfile; showBrandFooter?: boolean }) {
+  return <CreatorProfileCanvas profile={fromPublic(profile)} owner={false} onEdit={() => {}} showBrandFooter={showBrandFooter} />
 }
 
 function FeaturedWorkHelpModal({ onClose }: { onClose: () => void }) {
@@ -1461,7 +1457,7 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
 
 export default function PublicCreatorProfilePage() {
   const { slug = "" } = useParams()
-  const [profile, setProfile] = useState<CreatorView | null>(null)
+  const [profile, setProfile] = useState<PublicCreatorProfile | null>(null)
   const [loading, setLoading] = useState(true)
   const [missing, setMissing] = useState(false)
 
@@ -1470,7 +1466,7 @@ export default function PublicCreatorProfilePage() {
     setLoading(true)
     setMissing(false)
     getPublicCreatorProfile(slug)
-      .then((data) => { if (active) setProfile(fromPublic(data)) })
+      .then((data) => { if (active) setProfile(data) })
       .catch(() => { if (active) setMissing(true) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
@@ -1480,7 +1476,7 @@ export default function PublicCreatorProfilePage() {
     <main className="app-canvas min-h-screen py-8 sm:py-12">
       {loading ? <div className="mx-auto max-w-5xl px-4 sm:px-7"><div className="rounded-3xl border border-[#e7e2f1] bg-white p-10 text-center text-sm text-[#716a88]"><LoaderCircle size={19} className="mx-auto mb-3 animate-spin text-[#6f62a2]" />Loading creator profile…</div></div>
         : missing || !profile ? <div className="mx-auto max-w-lg px-4 text-center"><div className="rounded-[28px] border border-[#e7e2f1] bg-white px-7 py-10 shadow-sm"><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f3effb] text-[#7163a3]"><UserRound size={25} /></span><h1 className="mt-4 text-xl font-bold text-[#2f2b54]">Profile unavailable</h1><p className="mt-2 text-sm leading-6 text-[#77718f]">This creator page may be private or the link may no longer be active.</p><Link to="/" className="mt-5 inline-flex h-10 items-center rounded-full bg-gradient-to-r from-[#2f2b54] to-[#bf2d99] px-5 text-xs font-bold text-white">Explore WeCollably</Link></div></div>
-        : <CreatorProfileCanvas profile={profile} owner={false} onEdit={() => {}} />}
+        : <CreatorProfilePreview profile={profile} />}
     </main>
   )
 }
