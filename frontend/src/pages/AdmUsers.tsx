@@ -2451,7 +2451,7 @@ function ActivitySummary({
   templates: number
   compact?: boolean
 }) {
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(false)
   const value = (key: keyof Pick<AdminUserActivity, "conversations" | "outbound" | "replies" | "followups" | "inbound">) =>
     loading && !activity ? "…" : activity?.[key] ?? 0
   return (

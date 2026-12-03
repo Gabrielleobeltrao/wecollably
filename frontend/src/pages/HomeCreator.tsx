@@ -7,6 +7,7 @@ import { apiFetch, fetchCurrentUser, getUserPushSettings, saveUserPushSubscripti
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import SuggestBrandModal from "../components/SuggestBrandModal"
+import Portal from "../components/Portal"
 import { usePwaInstall } from "../components/PwaInstallProvider"
 
 import type { Brand as ApiBrand } from "../lib/api"
@@ -658,8 +659,11 @@ export default function Home() {
         <section className="lg:col-span-1 flex flex-col">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-bold text-[#2f2b54]">Featured for you</h2>
-            <Link to="/brands" className="text-xs font-semibold text-[#6f6aa1] hover:underline flex items-center gap-1">
-              More <ArrowRight size={12} />
+            <Link
+              to="/brands"
+              className="inline-flex h-9 items-center gap-2 rounded-full border border-[#ddd8ee] bg-[#f5f3fb] px-3.5 text-xs font-bold text-[#2f2b54] transition hover:border-[#bdb5df] hover:bg-[#ece9f7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6f6aa1]/40"
+            >
+              View all brands <ArrowRight size={14} />
             </Link>
           </div>
 
@@ -967,7 +971,7 @@ function NotificationNudge({ userId }: { userId: string }) {
   const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
   const needsInstall = ios && !isInstalled
 
-  return <aside role="dialog" aria-label="WeCollably notifications" className="fixed bottom-5 right-5 z-[850] w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[#e9e3ff] bg-white shadow-[0_18px_60px_rgba(47,43,84,0.22)]">
+  return <Portal><aside role="dialog" aria-label="WeCollably notifications" className="fixed bottom-[calc(5.25rem_+_env(safe-area-inset-bottom))] right-3 z-[300] w-[min(380px,calc(100vw_-_1.5rem))] overflow-hidden rounded-2xl border border-[#e9e3ff] bg-white shadow-[0_18px_60px_rgba(47,43,84,0.22)] lg:bottom-5 lg:right-5 lg:w-[min(380px,calc(100vw_-_2rem))]">
     <div className="h-1 bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7]" />
     <div className="p-4">
       <div className="flex items-start gap-3">
@@ -986,7 +990,7 @@ function NotificationNudge({ userId }: { userId: string }) {
           : <button type="button" disabled={activating} onClick={() => void enablePushFromPopup()} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-3 text-[10px] font-bold text-white hover:opacity-90 disabled:cursor-wait disabled:opacity-60">{activating ? "Enabling…" : "Enable notifications"}<ArrowRight size={12} /></button>}
       </div>
     </div>
-  </aside>
+  </aside></Portal>
 }
 
 // Mostra <username>@wecollably.com bem visível na home — esse é o endereço que
