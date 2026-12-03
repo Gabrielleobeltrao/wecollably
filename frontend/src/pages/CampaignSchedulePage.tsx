@@ -22,7 +22,7 @@ function maskEmail(email: string): string {
   if (typeof email !== "string" || !email.includes("@")) return "***"
   const [local, domain] = email.split("@")
   if (!local || !domain) return "***"
-  const visible = local.length > 2 ? local.slice(0, 2) : local.slice(0, 1)
+  const visible = local.slice(0, 3)
   return `${visible}***@${domain}`
 }
 
