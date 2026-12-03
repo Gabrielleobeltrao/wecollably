@@ -263,9 +263,11 @@ async function businessOverview(req: Request) {
   const domain = getMailDomain()
   const permissions = resolveBusinessAccessPermissions(membership)
   const mayManage = ["owner", "admin"].includes(String(membership.role))
-  const visibleMailboxes = mayManage || permissions.mailboxIds === null
+  const visibleMailboxes = mayManage || (permissions.canReadInbox && permissions.mailboxIds === null)
     ? mailboxes
-    : mailboxes.filter((item: any) => permissions.mailboxIds?.includes(String(item._id)))
+    : permissions.canReadInbox
+      ? mailboxes.filter((item: any) => permissions.mailboxIds?.includes(String(item._id)))
+      : []
 
   return {
     workspace: serializeWorkspace(workspace),
@@ -1423,7 +1425,7 @@ export async function downloadBusinessAttachment(req: Request, res: Response) {
   if (!mongoose.isValidObjectId(req.params.messageId)) return res.status(400).json({ error: "business_message_id_invalid" })
   const index = Number(req.params.index)
   if (!Number.isInteger(index) || index < 0) return res.status(400).json({ error: "business_attachment_index_invalid" })
-  const message: any = await BusinessMessage.findOne({ _id: req.params.messageId, workspaceId }).select({ attachments: 1 }).lean()
+  const message: any = await BusinessMessage.findOne({ _id: req.params.messageId, workspaceId }).select({ attachments: 1, mailboxId: 1 }).lean()
   if (message && !businessCanAccessMailbox(req, String(message.mailboxId))) return res.status(404).json({ error: "business_attachment_not_found" })
   const attachment = message?.attachments?.[index]
   if (!attachment?.gridfsId) return res.status(404).json({ error: "business_attachment_not_found" })
@@ -1457,6 +1459,9 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
   if (!/^[a-zA-Z0-9_-]{12,100}$/.test(idempotencyKey)) return res.status(400).json({ error: "business_email_idempotency_key_required" })
 
   const existing = await BusinessMessage.findOne({ workspaceId, idempotencyKey })
+  if (existing && String(existing.mailboxId) !== String(mailbox._id)) {
+    return res.status(409).json({ error: "business_email_idempotency_key_conflict" })
+  }
   if (existing?.status === "sent" || existing?.status === "delivered") {
     return res.json({ ok: true, conversationId: String(existing.conversationId), message: serializeBusinessMessage(existing) })
   }
@@ -1593,6 +1598,7 @@ export async function replyBusinessConversation(req: Request, res: Response) {
   if (!mongoose.isValidObjectId(conversationId)) return res.status(400).json({ error: "business_conversation_id_invalid" })
   const conversation: any = await BusinessConversation.findOne({ _id: conversationId, workspaceId: req.businessWorkspace?._id, status: { $ne: "trash" } })
   if (!conversation) return res.status(404).json({ error: "business_conversation_not_found" })
+  if (!businessCanAccessMailbox(req, String(conversation.mailboxId))) return res.status(404).json({ error: "business_conversation_not_found" })
   return sendBusinessMessage(req, res, conversation)
 }
 

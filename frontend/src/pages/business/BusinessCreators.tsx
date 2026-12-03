@@ -170,7 +170,7 @@ function CreatorCard({ creator, highlights, onSelect }: { creator: PublicCreator
 
       <div className="flex min-w-0 flex-1 flex-col px-4 pb-4">
         <div className="relative -mt-[26px] flex min-w-0 items-end gap-3">
-          <div className="relative z-10 flex h-[78px] w-[78px] shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-gradient-to-br from-[#f3bf3f] via-[#bf2d99] to-[#5e51a8] text-lg font-black text-white shadow-md">
+          <div className="relative z-10 flex h-[78px] w-[78px] shrink-0 items-center justify-center overflow-hidden rounded-[22px] border-4 border-white bg-gradient-to-br from-[#f3bf3f] via-[#bf2d99] to-[#5e51a8] text-lg font-black text-white shadow-md">
             {creator.photoUrl
               ? <img src={toPublicUrl(creator.photoUrl)} alt="" loading="lazy" className="h-full w-full object-cover" />
               : initials}
@@ -251,14 +251,14 @@ function CreatorProfileDialog({ creator, onClose }: { creator: PublicCreatorProf
   >
     {loading ? <div role="status" className="grid min-h-[55vh] flex-1 place-items-center text-sm text-[#716a88]"><span><LoaderCircle size={20} className="mx-auto mb-3 animate-spin text-[#6f62a2]" />Loading creator profile…</span></div>
       : error || !profile ? <div role="alert" className="grid min-h-[55vh] flex-1 place-items-center px-5 text-center"><div><span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#f3effb] text-[#7163a3]"><UsersRound size={20} /></span><p className="mt-3 text-sm font-semibold text-[#514a68]">{error || "Could not load this creator profile."}</p><button type="button" onClick={() => setRetryCount((current) => current + 1)} className="mt-4 rounded-full border border-[#e6e2ec] px-4 py-2 text-xs font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Try again</button></div></div>
-        : <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><CreatorProfilePreview profile={profile} showBrandFooter={false} /></div>}
+        : <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 sm:pt-4"><CreatorProfilePreview profile={profile} showBrandFooter={false} /></div>}
   </ModalShell>
 }
 
 function CreatorCardSkeleton() {
   return <div className="overflow-hidden rounded-2xl border border-[#e6e2ec] bg-white">
     <div className="h-[92px] animate-pulse bg-[#eeeaf4]" />
-    <div className="px-4 pb-4"><div className="-mt-[26px] flex items-end gap-3"><div className="h-[78px] w-[78px] animate-pulse rounded-full border-4 border-white bg-[#e7e1ef]" /><div className="flex-1 pb-0.5"><div className="h-4 w-32 animate-pulse rounded bg-[#eeeaf4]" /><div className="mt-2 h-4 w-24 animate-pulse rounded-full bg-[#f4f1f7]" /></div></div>
+    <div className="px-4 pb-4"><div className="-mt-[26px] flex items-end gap-3"><div className="h-[78px] w-[78px] animate-pulse rounded-[22px] border-4 border-white bg-[#e7e1ef]" /><div className="flex-1 pb-0.5"><div className="h-4 w-32 animate-pulse rounded bg-[#eeeaf4]" /><div className="mt-2 h-4 w-24 animate-pulse rounded-full bg-[#f4f1f7]" /></div></div>
       <div className="mt-3 h-[60px] animate-pulse rounded bg-[#faf9fc]" />
       <div className="mt-4 grid grid-cols-3 gap-2"><div className="h-[82px] animate-pulse rounded-xl bg-[#faf9fc]" /><div className="h-[82px] animate-pulse rounded-xl bg-[#faf9fc]" /><div className="h-[82px] animate-pulse rounded-xl bg-[#faf9fc]" /></div>
     </div>

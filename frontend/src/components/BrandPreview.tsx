@@ -59,11 +59,10 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
         {/* Gradient bottom-to-top pra legibilidade do texto sobreposto */}
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
 
-        {/* Popular badge — top-left, sobreposto na imagem. Hover/click no
-           badge mostra popover explicando o critério (mesmo em todas as brands). */}
-        {isPopular(brand, popularThreshold) && (
-          <div className="absolute top-3 left-3 z-10">
-            <PopularBadge variant="overlay" />
+        {(brand.isWeCollabBusinessBrand || isPopular(brand, popularThreshold)) && (
+          <div className="absolute left-3 top-3 z-10 flex flex-col items-start gap-2">
+            {brand.isWeCollabBusinessBrand && <span className="grid h-10 w-10 place-items-center rounded-full border border-white/90 bg-white/95 shadow-lg backdrop-blur" title="Official WeCollab Business brand"><WeCollabVerifiedBadge iconOnly size={23} title="Official WeCollab Business brand" /></span>}
+            {isPopular(brand, popularThreshold) && <PopularBadge variant="overlay" />}
           </div>
         )}
 
@@ -74,10 +73,7 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
 
         {/* Conteúdo sobreposto no bottom da imagem */}
         <div className="absolute bottom-0 left-0 right-0 p-5 text-white">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>
-            {brand.isWeCollabBusinessBrand && <WeCollabVerifiedBadge label="WeCollab Business" variant="overlay" title="Official WeCollab for Business brand" />}
-          </div>
+          <h2 className="text-xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>
           {tags.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-2">
               {tags.slice(0, 3).map(t => (
@@ -139,7 +135,7 @@ function BrandStatsRow({ brand }: { brand: ApiBrand }) {
   const replyRate = getBrandReplyRate(brand.stats)
   const { total: contactCount, pro: proCount } = getContactCounts(brand)
 
-  if (replyRate === null && contactCount === 0) return null
+  if (replyRate === null && contactCount === 0 && !brand.isWeCollabBusinessBrand) return null
 
   const rateColor = replyRate === null
     ? "text-[#98a2b3]"
@@ -169,6 +165,12 @@ function BrandStatsRow({ brand }: { brand: ApiBrand }) {
               <span className="text-amber-700">{proCount} PRO</span>
             </>
           )}
+        </span>
+      )}
+      {brand.isWeCollabBusinessBrand && (
+        <span className="inline-flex items-center gap-1 text-[#6c5d9e]">
+          {(replyRate !== null || contactCount > 0) && <span className="text-[#cbd5e1]">·</span>}
+          Official WeCollab brand
         </span>
       )}
     </div>

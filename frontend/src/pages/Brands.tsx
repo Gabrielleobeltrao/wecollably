@@ -472,24 +472,27 @@ export default function Brands() {
                   className="group flex items-center gap-4 px-4 py-3 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:bg-[#f8f9fb] transition cursor-pointer"
                 >
                   {/* Avatar */}
-                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center shrink-0 overflow-hidden">
-                    {(b.bannerUrl || b.imageUrl) ? (
-                      <img src={toPublicUrl(b.bannerUrl || b.imageUrl)} alt={b.name} loading="lazy" className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="text-white text-base font-bold">{b.name.charAt(0)}</span>
-                    )}
+                  <div className="relative h-12 w-12 shrink-0">
+                    <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
+                      {(b.bannerUrl || b.imageUrl) ? (
+                        <img src={toPublicUrl(b.bannerUrl || b.imageUrl)} alt={b.name} loading="lazy" className="h-full w-full object-cover" />
+                      ) : (
+                        <span className="text-base font-bold text-white">{b.name.charAt(0)}</span>
+                      )}
+                    </div>
+                    {b.isWeCollabBusinessBrand && <span className="absolute -left-1 -top-1 grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-white shadow-md" title="Official WeCollab Business brand"><WeCollabVerifiedBadge iconOnly size={16} title="Official WeCollab Business brand" /></span>}
                   </div>
 
                   {/* Name + tags */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</span>
-                      {b.isWeCollabBusinessBrand && <WeCollabVerifiedBadge label="WeCollab Business" title="Official WeCollab for Business brand" />}
                       {tags.slice(0, 2).map(t => (
                         <span key={t} className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f0f2f6] text-[#64748b]">{t}</span>
                       ))}
                     </div>
                     <p className="text-xs text-[#64748b] truncate mt-0.5">{b.description}</p>
+                    {b.isWeCollabBusinessBrand && <p className="mt-0.5 text-[10px] font-semibold text-[#6c5d9e]">Official WeCollab brand</p>}
                   </div>
 
                   {/* Contact CTA */}

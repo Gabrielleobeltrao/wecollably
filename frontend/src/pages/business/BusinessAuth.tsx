@@ -3,6 +3,7 @@ import { AlertCircle, ArrowRight, Building2, Lock, Mail, UserRound } from "lucid
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { authClient } from "../../lib/authClient"
 import { acceptBusinessInvitation, createBusinessWorkspace, getBusinessInvitation, getMyBusinessWorkspace } from "../../lib/api"
+import { getBusinessLandingPath } from "../../lib/businessAccess"
 
 type Mode = "login" | "register"
 
@@ -55,8 +56,8 @@ export default function BusinessAuth({ mode }: { mode: Mode }) {
         if (result.error) throw new Error(result.error.message || "Business sign in failed.")
         await authClient.getSession()
         if (inviteToken) await acceptBusinessInvitation(inviteToken)
-        else await getMyBusinessWorkspace()
-        navigate("/business/inbox", { replace: true })
+        const workspace = await getMyBusinessWorkspace()
+        navigate(getBusinessLandingPath(workspace), { replace: true })
         return
       }
 
@@ -81,9 +82,14 @@ export default function BusinessAuth({ mode }: { mode: Mode }) {
       const signIn = await authClient.signIn.email({ email: normalizedEmail, password, rememberMe: true })
       if (signIn.error) throw new Error(signIn.error.message || "Business sign in failed after account creation.")
       await authClient.getSession()
-      if (inviteToken) await acceptBusinessInvitation(inviteToken)
-      else await createBusinessWorkspace({ name: businessName.trim(), contactEmail: contactEmail.trim() })
-      navigate("/business/inbox", { replace: true })
+      let workspace
+      if (inviteToken) {
+        await acceptBusinessInvitation(inviteToken)
+        workspace = await getMyBusinessWorkspace()
+      } else {
+        workspace = await createBusinessWorkspace({ name: businessName.trim(), contactEmail: contactEmail.trim() })
+      }
+      navigate(getBusinessLandingPath(workspace), { replace: true })
     } catch (cause: any) {
       const message = String(cause?.message || "Could not open your business workspace.")
       if (message === "business_workspace_not_found") {
