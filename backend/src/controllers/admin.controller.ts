@@ -2791,3 +2791,189 @@ export async function adminClearBrandEmailBounce(req: Request, res: Response) {
     return res.status(500).json({ error: "failed_to_clear_bounce" })
   }
 }
+
+const BRAND_ACTIVITY_SENT_STATUSES = ["sent", "delivered", "bounced"]
+
+/**
+ * Retorna o escopo de conversas de uma brand. Conversas novas guardam brandId;
+ * as antigas criadas pelo envio manual podem não ter o id, então associamos
+ * pelo endereço da brand quando ele aparece em uma única brand.
+ */
+async function getBrandActivityScope(brandId: mongoose.Types.ObjectId) {
+  const brand = await Brand.findById(brandId).select({ _id: 1, emailList: 1 }).lean() as any
+  if (!brand) return null
+
+  const emails: string[] = [...new Set<string>((brand.emailList || [])
+    .map((row: any) => String(typeof row === "string" ? row : row?.email || "").trim().toLowerCase())
+    .filter(Boolean))]
+  const emailOwners = new Map<string, Set<string>>(emails.map((email) => [email, new Set([String(brand._id)])]))
+  if (emails.length) {
+    const otherBrands = await Brand.find({ _id: { $ne: brand._id }, "emailList.email": { $in: emails } })
+      .select({ _id: 1, emailList: 1 })
+      .lean() as any[]
+    for (const otherBrand of otherBrands) {
+      for (const row of otherBrand.emailList || []) {
+        const email = String(typeof row === "string" ? row : row?.email || "").trim().toLowerCase()
+        if (!emails.includes(email)) continue
+        emailOwners.get(email)?.add(String(otherBrand._id))
+      }
+    }
+  }
+  const uniqueEmails = emails.filter((email) => emailOwners.get(email)?.size === 1)
+  const conversations = await Conversation.find({
+    $or: [
+      { brandId: brand._id },
+      ...(uniqueEmails.length ? [{ brandId: null, brandEmail: { $in: uniqueEmails } }] : []),
+    ],
+  }).select({ _id: 1 }).lean()
+
+  return { brand, conversationIds: conversations.map((row: any) => row._id as mongoose.Types.ObjectId) }
+}
+
+function isBrandActivityMessageMatch() {
+  return {
+    $or: [
+      { direction: "inbound" },
+      { direction: "outbound", status: { $in: BRAND_ACTIVITY_SENT_STATUSES } },
+    ],
+  }
+}
+
+/** GET /admin/brands/email-activity-summary?ids=id1,id2 — totals for the visible admin page. */
+export async function getAdminBrandEmailActivitySummary(req: Request, res: Response) {
+  try {
+    const rawIds = String(req.query.ids || "").split(",").map((id) => id.trim()).filter(Boolean)
+    const ids = [...new Set(rawIds)].filter((id) => mongoose.Types.ObjectId.isValid(id)).slice(0, 100)
+    if (!ids.length) return res.json({ data: {} })
+
+    const objectIds = ids.map((id) => new mongoose.Types.ObjectId(id))
+    const brands = await Brand.find({ _id: { $in: objectIds } }).select({ _id: 1, emailList: 1 }).lean() as any[]
+    const summaries: Record<string, { sentCount: number; replyCount: number }> = {}
+    const brandById = new Map<string, string>()
+    const emailOwners = new Map<string, Set<string>>()
+    for (const id of ids) summaries[id] = { sentCount: 0, replyCount: 0 }
+    for (const brand of brands) {
+      const brandId = String(brand._id)
+      brandById.set(brandId, brandId)
+      for (const row of brand.emailList || []) {
+        const email = String(typeof row === "string" ? row : row?.email || "").trim().toLowerCase()
+        if (!email) continue
+        const owners = emailOwners.get(email) || new Set<string>()
+        owners.add(brandId)
+        emailOwners.set(email, owners)
+      }
+    }
+
+    const uniqueEmails = [...emailOwners.entries()].filter(([, owners]) => owners.size === 1).map(([email]) => email)
+    const conversations = await Conversation.find({
+      $or: [
+        { brandId: { $in: objectIds } },
+        ...(uniqueEmails.length ? [{ brandId: null, brandEmail: { $in: uniqueEmails } }] : []),
+      ],
+    }).select({ _id: 1, brandId: 1, brandEmail: 1 }).lean() as any[]
+
+    const conversationBrand = new Map<string, string>()
+    for (const conversation of conversations) {
+      const explicitBrandId = conversation.brandId ? String(conversation.brandId) : ""
+      const resolvedBrandId = explicitBrandId && brandById.has(explicitBrandId)
+        ? explicitBrandId
+        : emailOwners.get(String(conversation.brandEmail || "").toLowerCase())?.size === 1
+          ? [...(emailOwners.get(String(conversation.brandEmail || "").toLowerCase()) || [])][0]
+          : ""
+      if (resolvedBrandId) conversationBrand.set(String(conversation._id), resolvedBrandId)
+    }
+
+    const conversationIds = [...conversationBrand.keys()].map((id) => new mongoose.Types.ObjectId(id))
+    if (conversationIds.length) {
+      const grouped = await Message.aggregate([
+        { $match: { conversationId: { $in: conversationIds }, ...isBrandActivityMessageMatch() } },
+        { $group: { _id: { conversationId: "$conversationId", direction: "$direction" }, count: { $sum: 1 } } },
+      ])
+      for (const row of grouped) {
+        const brandId = conversationBrand.get(String(row._id.conversationId))
+        if (!brandId) continue
+        if (row._id.direction === "outbound") summaries[brandId].sentCount += Number(row.count || 0)
+        else if (row._id.direction === "inbound") summaries[brandId].replyCount += Number(row.count || 0)
+      }
+    }
+
+    return res.json({ data: summaries })
+  } catch (err) {
+    console.error("[admin/brands:activity-summary] error:", err)
+    return res.status(500).json({ error: "failed_to_load_brand_activity" })
+  }
+}
+
+/** GET /admin/brands/:id/email-activity — all-time totals plus paginated message log. */
+export async function getAdminBrandEmailActivity(req: Request, res: Response) {
+  try {
+    const id = String(req.params.id || "")
+    if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ error: "invalid_brand_id" })
+    const scope = await getBrandActivityScope(new mongoose.Types.ObjectId(id))
+    if (!scope) return res.status(404).json({ error: "brand_not_found" })
+
+    const page = Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page || "1"), 10) || 1))
+    const limit = Math.max(1, Math.min(50, Number.parseInt(String(req.query.limit || "10"), 10) || 10))
+    const conversationIds = scope.conversationIds
+    const match = { conversationId: { $in: conversationIds }, ...isBrandActivityMessageMatch() }
+
+    const [counts, total, messages] = await Promise.all([
+      conversationIds.length
+        ? Message.aggregate([
+            { $match: match },
+            { $group: { _id: "$direction", count: { $sum: 1 } } },
+          ])
+        : Promise.resolve([]),
+      conversationIds.length ? Message.countDocuments(match) : Promise.resolve(0),
+      conversationIds.length
+        ? Message.find(match)
+            .sort({ createdAt: -1, _id: -1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .select({ conversationId: 1, userId: 1, direction: 1, fromAddress: 1, fromName: 1, toAddress: 1, subject: 1, status: 1, isFollowup: 1, createdAt: 1 })
+            .lean()
+        : Promise.resolve([]),
+    ])
+
+    const countByDirection = new Map<string, number>(counts.map((row: any) => [String(row._id), Number(row.count || 0)]))
+    const userIds = [...new Set((messages as any[]).map((message) => String(message.userId)).filter(Boolean))]
+    const users = userIds.length
+      ? await User.find({ _id: { $in: userIds.map((userId) => new mongoose.Types.ObjectId(userId)) } })
+          .select({ _id: 1, firstName: 1, lastName: 1, username: 1, email: 1 })
+          .lean() as any[]
+      : []
+    const userById = new Map(users.map((user: any) => [String(user._id), user]))
+    const data = (messages as any[]).map((message) => {
+      const user = userById.get(String(message.userId))
+      const creatorName = [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim()
+      return {
+        id: String(message._id),
+        conversationId: String(message.conversationId),
+        direction: message.direction,
+        fromAddress: message.fromAddress,
+        fromName: message.fromName || "",
+        toAddress: message.toAddress,
+        subject: message.subject || "",
+        status: message.status,
+        isFollowup: !!message.isFollowup,
+        createdAt: message.createdAt,
+        creatorName: creatorName || user?.username || user?.email || "Unknown creator",
+        creatorEmail: user?.email || "",
+      }
+    })
+
+    return res.json({
+      brandId: id,
+      sentCount: countByDirection.get("outbound") || 0,
+      replyCount: countByDirection.get("inbound") || 0,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      data,
+    })
+  } catch (err) {
+    console.error("[admin/brands:activity] error:", err)
+    return res.status(500).json({ error: "failed_to_load_brand_activity" })
+  }
+}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, CheckCircle2, AlertTriangle, HelpCircle, Loader2, RotateCcw } from "lucide-react"
+import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, AlertTriangle, HelpCircle, Loader2, RotateCcw, Send, Reply, Clock3 } from "lucide-react"
 import EmailVerifiedBadge from "../components/EmailVerifiedBadge"
+import WeCollabVerifiedBadge from "../components/WeCollabVerifiedBadge"
 import InputText from "../components/InputText"
 import BrandsSearch from "../components/Search"
 import BrandsFilter from "../components/BrandsFilter"
@@ -20,7 +21,11 @@ import {
   refreshBrandAiContext,
   previewBrandAiContext,
   adminClearBrandEmailBounce,
+  getAdminBrandEmailActivity,
+  getAdminBrandEmailActivitySummaries,
   toPublicUrl,
+  type AdminBrandEmailActivityResponse,
+  type AdminBrandEmailActivitySummary,
 } from "../lib/api"
 
 type ViewMode = "grid" | "list"
@@ -75,6 +80,15 @@ export default function AdmBrands() {
   const [pageBrands, setPageBrands] = useState<ApiBrand[]>([])
   const [selectedBrand, setSelectedBrand] = useState<BrandForm | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [emailActivityByBrand, setEmailActivityByBrand] = useState<Record<string, AdminBrandEmailActivitySummary>>({})
+  const [emailActivityLoading, setEmailActivityLoading] = useState(false)
+  const [emailActivityError, setEmailActivityError] = useState<string | null>(null)
+  const [activityFilter, setActivityFilter] = useState<"all" | "sent" | "replies">("all")
+  const [editorTab, setEditorTab] = useState<"details" | "activity">("details")
+  const [activityPage, setActivityPage] = useState(1)
+  const [brandActivity, setBrandActivity] = useState<AdminBrandEmailActivityResponse | null>(null)
+  const [brandActivityLoading, setBrandActivityLoading] = useState(false)
+  const [brandActivityError, setBrandActivityError] = useState<string | null>(null)
 
   // upload de imagem
   const fileRef = useRef<HTMLInputElement>(null)
@@ -152,6 +166,38 @@ export default function AdmBrands() {
     return () => { alive = false }
   }, [page, debouncedQ, selectedTags, perPage, refreshKey])
 
+  // Totais reais (mensagens enviadas e respostas) para as brands da página atual.
+  useEffect(() => {
+    let alive = true
+    const ids = pageBrands.map((brand) => brand._id)
+    if (!ids.length) {
+      setEmailActivityByBrand({})
+      setEmailActivityError(null)
+      setEmailActivityLoading(false)
+      return
+    }
+    setEmailActivityLoading(true)
+    setEmailActivityError(null)
+    getAdminBrandEmailActivitySummaries(ids)
+      .then((data) => { if (alive) setEmailActivityByBrand(data) })
+      .catch((error: any) => { if (alive) { setEmailActivityByBrand({}); setEmailActivityError(error?.message || "Unable to load brand email activity.") } })
+      .finally(() => { if (alive) setEmailActivityLoading(false) })
+    return () => { alive = false }
+  }, [pageBrands])
+
+  // Carrega o log completo apenas quando a aba da brand é aberta.
+  useEffect(() => {
+    let alive = true
+    if (!selectedBrand?._id || editorTab !== "activity") return
+    setBrandActivityLoading(true)
+    setBrandActivityError(null)
+    getAdminBrandEmailActivity(selectedBrand._id, { page: activityPage, limit: 10 })
+      .then((data) => { if (alive) setBrandActivity(data) })
+      .catch((error: any) => { if (alive) setBrandActivityError(error?.message || "Unable to load this brand's email activity.") })
+      .finally(() => { if (alive) setBrandActivityLoading(false) })
+    return () => { alive = false }
+  }, [selectedBrand?._id, editorTab, activityPage])
+
   // rolar lista para o topo quando paginar
   useEffect(() => {
     if (listRef.current) {
@@ -184,6 +230,10 @@ export default function AdmBrands() {
       imageUrl: b.imageUrl,
       aiContext: b.aiContext,
     })
+    setEditorTab("details")
+    setActivityPage(1)
+    setBrandActivity(null)
+    setBrandActivityError(null)
     if (previewUrl) URL.revokeObjectURL(previewUrl)
     setPreviewUrl(null)
     if (fileRef.current) fileRef.current.value = ""
@@ -198,6 +248,13 @@ export default function AdmBrands() {
       emailList: [{ email: "", firstname: "", pro: false }],
       imageUrl: undefined,
     }
+  }
+
+  function openNewBrand() {
+    setSelectedBrand(newEmptyBrand())
+    setEditorTab("details")
+    setActivityPage(1)
+    setBrandActivity(null)
   }
 
   // Setters
@@ -234,6 +291,14 @@ export default function AdmBrands() {
       return { ...prev, emailList: list }
     })
   }
+
+  const visiblePageBrands = pageBrands.filter((brand) => {
+    if (activityFilter === "all") return true
+    const stats = emailActivityByBrand[brand._id]
+    // Keep the list stable while counts are being fetched.
+    if ((!stats && emailActivityLoading) || emailActivityError) return true
+    return activityFilter === "sent" ? (stats?.sentCount || 0) > 0 : (stats?.replyCount || 0) > 0
+  })
 
   // Map de índice da row → "unbouncing" pra mostrar loader só naquela linha
   const [unbouncing, setUnbouncing] = useState<number | null>(null)
@@ -401,7 +466,7 @@ export default function AdmBrands() {
           </span>
         </div>
         <button
-          onClick={() => setSelectedBrand(newEmptyBrand())}
+          onClick={openNewBrand}
           className="flex items-center gap-2 h-[40px] px-4 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
         >
           <Plus size={16} strokeWidth={2.5} />
@@ -467,9 +532,9 @@ export default function AdmBrands() {
           >
             <SlidersHorizontal size={16} />
             <span className="hidden sm:inline">Filters</span>
-            {selectedTags.length > 0 && (
+            {(selectedTags.length > 0 || activityFilter !== "all") && (
               <span className="absolute -top-1 -right-1 sm:static text-[10px] sm:text-xs min-w-[18px] h-[18px] sm:h-auto px-1 sm:px-2 sm:py-0.5 rounded-full bg-[#2f2b54] text-white font-bold flex items-center justify-center">
-                {selectedTags.length}
+                {selectedTags.length + (activityFilter !== "all" ? 1 : 0)}
               </span>
             )}
           </button>
@@ -491,9 +556,9 @@ export default function AdmBrands() {
                 <div className="flex items-center gap-2">
                   <SlidersHorizontal size={18} className="text-[#2f2b54]" />
                   <h2 className="text-base font-bold text-[#2f2b54]">Filters</h2>
-                  {selectedTags.length > 0 && (
+                  {(selectedTags.length > 0 || activityFilter !== "all") && (
                     <span className="text-xs px-2 py-0.5 rounded-full bg-[#2f2b54] text-white font-bold">
-                      {selectedTags.length}
+                      {selectedTags.length + (activityFilter !== "all" ? 1 : 0)}
                     </span>
                   )}
                 </div>
@@ -516,11 +581,37 @@ export default function AdmBrands() {
                   }
                   onClear={() => setSelectedTags([])}
                 />
+                <div className="mt-6 pt-5 border-t border-[#e6e8ec]">
+                  <div className="flex items-center justify-between gap-3 mb-1">
+                    <h3 className="text-sm font-bold text-[#2f2b54]">Email activity</h3>
+                    {emailActivityLoading && <Loader2 size={14} className="animate-spin text-[#64748b]" />}
+                  </div>
+                  <p className="text-xs text-[#64748b] mb-3">Filter brands on this page by all-time message activity.</p>
+                  {emailActivityError && <p className="text-xs text-red-600 mb-3">{emailActivityError}</p>}
+                  <div className="flex flex-col gap-2">
+                    {([
+                      ["all", "All brands"],
+                      ["sent", "At least one email sent"],
+                      ["replies", "At least one reply"],
+                    ] as const).map(([value, label]) => (
+                      <label key={value} className="flex items-center gap-2.5 text-sm text-[#2f2b54] cursor-pointer">
+                        <input
+                          type="radio"
+                          name="brand-email-activity-filter"
+                          checked={activityFilter === value}
+                          onChange={() => setActivityFilter(value)}
+                          className="h-4 w-4 accent-[#2f2b54]"
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
               </div>
               <div className="border-t border-[#e6e8ec] px-5 py-3 flex justify-end gap-2">
-                {selectedTags.length > 0 && (
+                {(selectedTags.length > 0 || activityFilter !== "all") && (
                   <button
-                    onClick={() => setSelectedTags([])}
+                    onClick={() => { setSelectedTags([]); setActivityFilter("all") }}
                     className="px-4 py-2 text-sm font-semibold text-[#64748b] hover:text-[#2f2b54] transition"
                   >
                     Clear all
@@ -564,11 +655,19 @@ export default function AdmBrands() {
           </div>
         )}
 
-        {pageBrands.length > 0 && viewMode === "grid" && (
+        {visiblePageBrands.length === 0 && pageBrands.length > 0 && (
+          <div className="rounded-2xl border border-[#e6e8ec] bg-white py-12 px-5 text-center">
+            <h2 className="text-base font-bold text-[#2f2b54]">No email activity matches this filter</h2>
+            <p className="text-sm text-[#64748b] mt-1">Try another activity filter or move to a different brand page.</p>
+          </div>
+        )}
+
+        {visiblePageBrands.length > 0 && viewMode === "grid" && (
           <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-            {pageBrands.map((brand) => {
+            {visiblePageBrands.map((brand) => {
               const tags = Array.isArray(brand.tags) ? brand.tags.filter(t => t && t.trim()) : []
               const allEmails = Array.isArray(brand.emailList) ? brand.emailList : []
+              const activity = emailActivityByBrand[brand._id]
               const verifiedCount = allEmails.filter((e: any) => e?.lastDeliveredAt && !e?.bouncedAt).length
               const bouncedCount  = allEmails.filter((e: any) => e?.bouncedAt).length
               const unknownCount  = allEmails.length - verifiedCount - bouncedCount
@@ -596,8 +695,8 @@ export default function AdmBrands() {
                     </div>
                     <div className="text-[11px] mt-1.5 flex items-center gap-2 flex-wrap">
                       {verifiedCount > 0 && (
-                        <span className="inline-flex items-center gap-1 text-emerald-700" title={`${verifiedCount} verified`}>
-                          <CheckCircle2 size={11} /> {verifiedCount}
+                        <span className="inline-flex items-center gap-1 text-[#5e51a8]" title={`${verifiedCount} verified`}>
+                          <WeCollabVerifiedBadge iconOnly size={11} title="Email verified by WeCollab" /> {verifiedCount}
                         </span>
                       )}
                       {unknownCount > 0 && (
@@ -614,6 +713,14 @@ export default function AdmBrands() {
                         </span>
                       )}
                     </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-[#64748b]">
+                      <span className="inline-flex items-center gap-1" title="All-time emails sent to this brand">
+                        <Send size={11} className="text-[#6f6aa1]" /> {emailActivityLoading && !activity ? "…" : activity?.sentCount ?? 0} sent
+                      </span>
+                      <span className="inline-flex items-center gap-1" title="All-time replies received from this brand">
+                        <Reply size={11} className="text-emerald-700" /> {emailActivityLoading && !activity ? "…" : activity?.replyCount ?? 0} replies
+                      </span>
+                    </div>
                   </div>
                 </button>
               )
@@ -621,11 +728,12 @@ export default function AdmBrands() {
           </div>
         )}
 
-        {pageBrands.length > 0 && viewMode === "list" && (
+        {visiblePageBrands.length > 0 && viewMode === "list" && (
           <div className="flex flex-col gap-2">
-            {pageBrands.map((brand) => {
+            {visiblePageBrands.map((brand) => {
               const tags = Array.isArray(brand.tags) ? brand.tags.filter(t => t && t.trim()) : []
               const allEmails = Array.isArray(brand.emailList) ? brand.emailList : []
+              const activity = emailActivityByBrand[brand._id]
               const verifiedCount = allEmails.filter((e: any) => e?.lastDeliveredAt && !e?.bouncedAt).length
               const bouncedCount  = allEmails.filter((e: any) => e?.bouncedAt).length
               const unknownCount  = allEmails.length - verifiedCount - bouncedCount
@@ -650,11 +758,19 @@ export default function AdmBrands() {
                       ))}
                     </div>
                     <div className="text-xs text-[#64748b] truncate mt-0.5">{brand.description}</div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-[#64748b]">
+                      <span className="inline-flex items-center gap-1" title="All-time emails sent to this brand">
+                        <Send size={11} className="text-[#6f6aa1]" /> {emailActivityLoading && !activity ? "…" : activity?.sentCount ?? 0} sent
+                      </span>
+                      <span className="inline-flex items-center gap-1" title="All-time replies received from this brand">
+                        <Reply size={11} className="text-emerald-700" /> {emailActivityLoading && !activity ? "…" : activity?.replyCount ?? 0} replies
+                      </span>
+                    </div>
                   </div>
                   <div className="shrink-0 hidden sm:flex items-center gap-2 text-[11px]">
                     {verifiedCount > 0 && (
-                      <span className="inline-flex items-center gap-1 text-emerald-700" title={`${verifiedCount} verified`}>
-                        <CheckCircle2 size={11} /> {verifiedCount}
+                      <span className="inline-flex items-center gap-1 text-[#5e51a8]" title={`${verifiedCount} verified`}>
+                        <WeCollabVerifiedBadge iconOnly size={11} title="Email verified by WeCollab" /> {verifiedCount}
                       </span>
                     )}
                     {unknownCount > 0 && (
@@ -726,8 +842,40 @@ export default function AdmBrands() {
                 </button>
               </div>
 
+              {selectedBrand._id && (
+                <div className="shrink-0 px-5 pt-3 border-b border-[#e6e8ec] flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditorTab("details")}
+                    className={`px-4 py-2.5 text-sm font-bold border-b-2 transition ${editorTab === "details" ? "text-[#2f2b54] border-[#2f2b54]" : "text-[#64748b] border-transparent hover:text-[#2f2b54]"}`}
+                  >
+                    Brand details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setEditorTab("activity"); setActivityPage(1) }}
+                    className={`px-4 py-2.5 text-sm font-bold border-b-2 transition ${editorTab === "activity" ? "text-[#2f2b54] border-[#2f2b54]" : "text-[#64748b] border-transparent hover:text-[#2f2b54]"}`}
+                  >
+                    Email activity
+                    <span className="ml-2 text-[10px] font-bold text-[#64748b]">
+                      {emailActivityByBrand[selectedBrand._id]?.sentCount ?? brandActivity?.sentCount ?? 0} sent · {emailActivityByBrand[selectedBrand._id]?.replyCount ?? brandActivity?.replyCount ?? 0} replies
+                    </span>
+                  </button>
+                </div>
+              )}
+
               {/* Form body */}
               <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 flex flex-col gap-5">
+                {editorTab === "activity" && selectedBrand._id ? (
+                  <BrandEmailActivityPanel
+                    activity={brandActivity}
+                    loading={brandActivityLoading}
+                    error={brandActivityError}
+                    page={activityPage}
+                    onPageChange={setActivityPage}
+                  />
+                ) : (
+                  <>
                 {/* Name */}
                 <div>
                   <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Brand name *</label>
@@ -920,6 +1068,8 @@ export default function AdmBrands() {
                     })}
                   </div>
                 </div>
+                  </>
+                )}
               </div>
 
               {/* Footer */}
@@ -960,5 +1110,116 @@ export default function AdmBrands() {
         onClose={() => setToast(null)}
       />
     </main>
+  )
+}
+
+function BrandEmailActivityPanel({
+  activity,
+  loading,
+  error,
+  page,
+  onPageChange,
+}: {
+  activity: AdminBrandEmailActivityResponse | null
+  loading: boolean
+  error: string | null
+  page: number
+  onPageChange: (page: number) => void
+}) {
+  const sentCount = activity?.sentCount ?? 0
+  const replyCount = activity?.replyCount ?? 0
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-2xl border border-[#e6e8ec] bg-[#f8f9fb] p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#64748b]"><Send size={14} className="text-[#6f6aa1]" /> Emails sent</div>
+          <div className="mt-2 text-2xl font-bold text-[#2f2b54]">{loading && !activity ? "—" : sentCount}</div>
+          <div className="mt-1 text-[11px] text-[#98a2b3]">All time · excludes queued and failed sends</div>
+        </div>
+        <div className="rounded-2xl border border-[#e6e8ec] bg-[#f8f9fb] p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#64748b]"><Reply size={14} className="text-emerald-700" /> Replies received</div>
+          <div className="mt-2 text-2xl font-bold text-[#2f2b54]">{loading && !activity ? "—" : replyCount}</div>
+          <div className="mt-1 text-[11px] text-[#98a2b3]">All inbound messages in brand conversations</div>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-[#2f2b54]">Email log</h3>
+          <p className="text-xs text-[#64748b] mt-0.5">Shows the creator, recipient, status, and time for each message.</p>
+        </div>
+        {loading && <Loader2 size={16} className="animate-spin text-[#64748b] shrink-0" />}
+      </div>
+
+      {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+
+      {!loading && !error && (!activity || activity.data.length === 0) && (
+        <div className="rounded-2xl border border-dashed border-[#d9dde5] px-5 py-12 text-center">
+          <div className="mx-auto w-10 h-10 rounded-full bg-[#f0f2f6] text-[#64748b] flex items-center justify-center"><Send size={17} /></div>
+          <p className="mt-3 text-sm font-semibold text-[#2f2b54]">No email activity yet</p>
+          <p className="mt-1 text-xs text-[#64748b]">Sent emails and replies for this brand will appear here.</p>
+        </div>
+      )}
+
+      {!!activity?.data.length && (
+        <div className="flex flex-col gap-2">
+          {activity.data.map((event) => {
+            const isSent = event.direction === "outbound"
+            const date = new Date(event.createdAt)
+            const validDate = Number.isFinite(date.getTime())
+            const dateLabel = validDate
+              ? date.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })
+              : event.createdAt
+            return (
+              <div key={event.id} className="rounded-2xl border border-[#e6e8ec] bg-white p-3 sm:p-4 flex items-start gap-3">
+                <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${isSent ? "bg-[#f0eef8] text-[#6f6aa1]" : "bg-emerald-50 text-emerald-700"}`}>
+                  {isSent ? <Send size={15} /> : <Reply size={15} />}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-[#2f2b54]">{isSent ? "Email sent" : "Reply received"}</span>
+                    {event.isFollowup && <span className="rounded-full bg-[#f0f2f6] px-2 py-0.5 text-[10px] font-bold text-[#64748b]">Follow-up</span>}
+                    <span className="rounded-full bg-[#f8f9fb] px-2 py-0.5 text-[10px] font-semibold capitalize text-[#64748b]">{event.status}</span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#64748b]">
+                    {isSent
+                      ? <>Sent by <span className="font-semibold text-[#2f2b54]">{event.creatorName}</span>{event.creatorEmail ? ` (${event.creatorEmail})` : ""}</>
+                      : <>Reply from <span className="font-semibold text-[#2f2b54]">{event.fromName || event.fromAddress}</span> · creator: {event.creatorName}</>}
+                  </p>
+                  <p className="mt-1 text-xs text-[#64748b] break-all">{isSent ? `To: ${event.toAddress}` : `From: ${event.fromAddress}`}</p>
+                  {event.subject && <p className="mt-1 text-xs font-semibold text-[#2f2b54] truncate">Subject: {event.subject}</p>}
+                </div>
+                <div className="shrink-0 inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-[#98a2b3]">
+                  <Clock3 size={12} />
+                  <span className="hidden sm:inline">{dateLabel}</span>
+                  <span className="sm:hidden">{validDate ? date.toLocaleDateString() : ""}</span>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {activity && activity.totalPages > 1 && (
+        <div className="flex items-center justify-center gap-3 pt-1">
+          <button
+            type="button"
+            disabled={page <= 1 || loading}
+            onClick={() => onPageChange(Math.max(1, page - 1))}
+            className="w-9 h-9 rounded-full border border-[#e6e8ec] flex items-center justify-center hover:bg-[#f0f2f6] disabled:opacity-40 disabled:cursor-not-allowed transition"
+            aria-label="Previous activity page"
+          ><ChevronLeft size={16} /></button>
+          <span className="text-xs text-[#64748b]">Page <b className="text-[#2f2b54]">{activity.page}</b> / {activity.totalPages}</span>
+          <button
+            type="button"
+            disabled={page >= activity.totalPages || loading}
+            onClick={() => onPageChange(Math.min(activity.totalPages, page + 1))}
+            className="w-9 h-9 rounded-full border border-[#e6e8ec] flex items-center justify-center hover:bg-[#f0f2f6] disabled:opacity-40 disabled:cursor-not-allowed transition"
+            aria-label="Next activity page"
+          ><ChevronRight size={16} /></button>
+        </div>
+      )}
+    </div>
   )
 }
