@@ -32,12 +32,14 @@ export function resolveBusinessAccessPermissions(member: any): BusinessAccessPer
     canSendEmail: role === "sender",
     canSearchCreators: true,
   }
+  const canReadInbox = stored?.canReadInbox ?? defaults.canReadInbox
+  const mailboxIds = Array.isArray(stored?.mailboxIds) ? stored.mailboxIds.map(String) : null
   return {
-    canReadInbox: stored?.canReadInbox ?? defaults.canReadInbox,
-    canManageInbox: stored?.canManageInbox ?? defaults.canManageInbox,
-    canSendEmail: stored?.canSendEmail ?? defaults.canSendEmail,
+    canReadInbox,
+    canManageInbox: canReadInbox && (stored?.canManageInbox ?? defaults.canManageInbox),
+    canSendEmail: canReadInbox && (stored?.canSendEmail ?? defaults.canSendEmail),
     canSearchCreators: stored?.canSearchCreators ?? defaults.canSearchCreators,
-    mailboxIds: Array.isArray(stored?.mailboxIds) ? stored.mailboxIds.map(String) : null,
+    mailboxIds: canReadInbox ? mailboxIds : [],
   }
 }
 

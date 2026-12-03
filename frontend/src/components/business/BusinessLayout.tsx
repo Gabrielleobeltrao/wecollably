@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom"
+import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { Building2, ContactRound, Home, Inbox, UsersRound } from "lucide-react"
 import BrandLoadingLogo from "../BrandLoadingLogo"
 import GlobalLoadingOverlay from "../GlobalLoadingOverlay"
 import { getMyBusinessWorkspace, type BusinessWorkspaceOverview } from "../../lib/api"
+import { canOpenBusinessInbox, canOpenBusinessPath, getBusinessLandingPath } from "../../lib/businessAccess"
 
 type BusinessContextValue = {
   overview: BusinessWorkspaceOverview
@@ -31,7 +32,7 @@ function BusinessNav({ overview }: { overview: BusinessWorkspaceOverview }) {
   const location = useLocation()
   const isManager = ["owner", "admin"].includes(overview.membership.role)
   const navItems = NAV_ITEMS.filter((item) => {
-    if (item.path === "/business/inbox") return overview.membership.permissions.canReadInbox
+    if (item.path === "/business/inbox") return canOpenBusinessInbox(overview)
     if (item.path === "/business/creators") return overview.membership.permissions.canSearchCreators
     if (item.path === "/business/manage") return isManager
     return true
@@ -81,6 +82,7 @@ function BusinessNav({ overview }: { overview: BusinessWorkspaceOverview }) {
 
 export default function BusinessLayout({ children }: { children?: ReactNode }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const [overview, setOverview] = useState<BusinessWorkspaceOverview | null>(null)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
@@ -112,6 +114,7 @@ export default function BusinessLayout({ children }: { children?: ReactNode }) {
   if (loading) return <main role="status" aria-label="Loading business workspace" className="app-canvas fixed inset-0 z-[20000] flex items-center justify-center"><BrandLoadingLogo className="h-16 w-16" /></main>
   if (error) return <main className="app-canvas flex min-h-dvh items-center justify-center px-5"><div className="max-w-md rounded-3xl border border-[#e8e4f0] bg-white p-7 text-center shadow-sm"><div className="text-sm font-bold text-[#2f2b54]">Could not open your workspace</div><p className="mt-2 text-xs leading-5 text-[#77718f]">{error}</p><button type="button" onClick={() => { setLoading(true); setError(""); void refresh().catch((cause: any) => setError(cause?.message || "Could not load the business workspace.")).finally(() => setLoading(false)) }} className="mt-4 h-9 rounded-full gradient-brand px-4 text-xs font-bold text-white">Try again</button></div></main>
   if (!overview) return null
+  if (!canOpenBusinessPath(location.pathname, overview)) return <Navigate to={getBusinessLandingPath(overview)} replace />
 
   return <BusinessContext.Provider value={{ overview, refresh, setOverview }}>
     <main className="app-canvas relative flex h-dvh overflow-hidden text-[#0f172a]">

@@ -60,12 +60,16 @@ export type BusinessPermissionKey = Exclude<keyof BusinessAccessPermissions, "ma
 
 export function businessHasPermission(req: Request, permission: BusinessPermissionKey) {
   if (["owner", "admin"].includes(String(req.businessMembership?.role))) return true
-  return resolveBusinessAccessPermissions(req.businessMembership)[permission] === true
+  const permissions = resolveBusinessAccessPermissions(req.businessMembership)
+  if ((permission === "canManageInbox" || permission === "canSendEmail") && !permissions.canReadInbox) return false
+  return permissions[permission] === true
 }
 
 export function businessCanAccessMailbox(req: Request, mailboxId: string) {
   if (["owner", "admin"].includes(String(req.businessMembership?.role))) return true
-  const allowed = resolveBusinessAccessPermissions(req.businessMembership).mailboxIds
+  const permissions = resolveBusinessAccessPermissions(req.businessMembership)
+  if (!permissions.canReadInbox) return false
+  const allowed = permissions.mailboxIds
   return allowed === null || allowed.includes(String(mailboxId))
 }
 
