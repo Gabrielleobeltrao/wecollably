@@ -42,13 +42,13 @@ function formatHour12(h: number): string {
   return `${hr} ${suffix}`
 }
 
-// Mascara emails na UI (mantém primeiras 2 letras + *** + domínio) pra não
-// expor contatos. Ex: john.doe@gmail.com → jo***@gmail.com
+// Mascara emails na UI seguindo o mesmo padrão de Brands/Inbox. O endereço
+// completo continua sendo usado internamente para seleção e envio.
 function maskEmail(email: string): string {
   if (typeof email !== "string" || !email.includes("@")) return "***"
   const [local, domain] = email.split("@")
   if (!local || !domain) return "***"
-  const visible = local.length > 2 ? local.slice(0, 2) : local.slice(0, 1)
+  const visible = local.slice(0, 3)
   return `${visible}***@${domain}`
 }
 
@@ -1274,7 +1274,7 @@ function CampaignAddContactsModal({ campaign, onClose, onSave, busy }: {
               return <label key={key} className={`flex min-w-0 items-center gap-3 rounded-xl border px-3 py-3 text-xs ${alreadyAdded ? "border-[#e6e8ec] bg-[#fafbfc] text-[#98a2b3]" : checked ? "cursor-pointer border-[#c9bdf5] bg-[#f7f3ff] text-[#2f2b54]" : "cursor-pointer border-[#e6e8ec] bg-white text-[#64748b] hover:border-[#5e51a8]/40"}`}>
                 <input type="checkbox" checked={checked} disabled={alreadyAdded} onChange={() => toggle(selectedBrand._id, item.email)} className="h-4 w-4 accent-[#5e51a8]" />
                 <Mail size={14} className="shrink-0 text-[#98a2b3]" />
-                <span className="min-w-0 flex-1 break-all">{item.email}</span>
+                <span className="min-w-0 flex-1 break-all">{maskEmail(item.email)}</span>
                 {alreadyAdded && <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide">Added</span>}
               </label>
             })}
