@@ -6,6 +6,7 @@ import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, S
 import ComposeEmailModal from "../components/ComposeEmailModal"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
+import { scrollElementToTopOfContainer } from "../lib/scrollToLatestMessage"
 import {
   listConversations,
   listEmailDrafts,
@@ -905,7 +906,8 @@ export default function Inbox() {
   const [forwardError, setForwardError] = useState<string | null>(null)
   const [forwardSent, setForwardSent] = useState(false)
   const [forwardedConversationId, setForwardedConversationId] = useState<string | null>(null)
-  const threadEndRef = useRef<HTMLDivElement | null>(null)
+  const latestMessageRef = useRef<HTMLDivElement | null>(null)
+  const conversationScrollRef = useRef<HTMLDivElement | null>(null)
   const listScrollRef = useRef<HTMLDivElement | null>(null)
   const detailRequestLock = useRef(false)
 
@@ -1171,10 +1173,15 @@ export default function Inbox() {
     return () => { alive = false }
   }, [activeId])
 
-  // Scroll to bottom when messages change
+  // Ao abrir/atualizar uma conversa, posiciona a mensagem mais recente no topo
+  // da área de leitura; mensagens antigas continuam acessíveis acima dela.
   useEffect(() => {
-    threadEndRef.current?.scrollIntoView({ block: "end" })
-  }, [messages.length])
+    if (!activeId || loadingDetail || messages.length === 0) return
+    const frame = window.requestAnimationFrame(() => {
+      scrollElementToTopOfContainer(conversationScrollRef.current, latestMessageRef.current)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [activeId, loadingDetail, messages])
 
   const filtered = useMemo(() => {
     // Parse search: suporta `from:email.com nike` (filtra POR EMAIL + texto livre).
@@ -1788,7 +1795,7 @@ export default function Inbox() {
 
       {/* ===== Body: list full-width OR email view full-width ===== */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        <aside className="hidden lg:flex lg:w-[160px] xl:w-[180px] shrink-0 min-h-0 flex-col border-r border-[#e6e8ec] px-2 pt-3 pb-7 overflow-hidden">
+        <aside className={`${activeId ? "hidden" : "hidden lg:flex lg:w-[160px] xl:w-[180px]"} shrink-0 min-h-0 flex-col border-r border-[#e6e8ec] px-2 pt-3 pb-7 overflow-hidden`}>
           <div className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-4 pb-3">
           <div data-tour-desktop="inbox-tabs">
             <p className="px-2 mb-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Mailboxes</p>
@@ -1875,10 +1882,10 @@ export default function Inbox() {
 
         <div className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
           <div className="flex flex-col lg:flex-row flex-1 min-h-0 overflow-hidden">
-      <section className={`${activeId ? "hidden lg:flex lg:flex-none lg:w-[400px] xl:w-[460px]" : "flex lg:flex-1"} flex-col flex-1 min-w-0 overflow-hidden lg:border-r lg:border-[#e6e8ec]`}>
+      <section className={`${activeId ? "hidden" : "flex lg:flex-1"} flex-col flex-1 min-w-0 overflow-hidden lg:border-r lg:border-[#e6e8ec]`}>
         <div
           data-tour="inbox-filters"
-          className={`${activeId ? "hidden lg:flex" : "flex"} items-center gap-2 px-3 sm:px-4 lg:px-3 py-2 border-b border-[#e6e8ec] shrink-0`}
+          className={`${activeId ? "hidden" : "flex"} items-center gap-2 px-3 sm:px-4 lg:px-3 py-2 border-b border-[#e6e8ec] shrink-0`}
         >
           <div className="relative flex-1 min-w-0">
             <SearchIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
@@ -2036,9 +2043,9 @@ export default function Inbox() {
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <button
                 onClick={() => setActiveId(null)}
-                aria-label="Back to inbox"
+                aria-label="Back to conversations"
                 className="w-8 h-8 rounded-lg hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] shrink-0"
-                title="Back to inbox"
+                title="Back to conversations"
               >
                 <ArrowLeft size={18} />
               </button>
@@ -2157,7 +2164,7 @@ export default function Inbox() {
         </div>
 
         {/* Scrollable: subject + main email + reply (inline, não sticky) */}
-        <div className="flex-1 overflow-y-auto">
+        <div ref={conversationScrollRef} className="flex-1 overflow-y-auto overscroll-contain">
           <div className="px-4 lg:px-6 py-4 flex flex-col gap-4">
             {detailErr && <p className="text-sm text-red-600">{detailErr}</p>}
 
@@ -2182,7 +2189,7 @@ export default function Inbox() {
                   className={`rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden ${isFirst ? "" : "mt-1"}`}
                 >
                   {/* Meta strip — direção + data + chips. Sem avatar/nome. */}
-                  <div className="flex items-center gap-2.5 px-4 py-2.5 border-b border-[#f0f2f6] text-[10px] flex-wrap">
+                  <div ref={i === messages.length - 1 ? latestMessageRef : undefined} className="flex items-center gap-2.5 px-4 py-2.5 border-b border-[#f0f2f6] text-[10px] flex-wrap">
                     <span className={`font-bold uppercase tracking-wider ${isOut ? "text-[#5e51a8]" : "text-[#bf2d99]"}`}>
                       {isOut ? "Sent" : "Received"}
                     </span>
@@ -2410,7 +2417,6 @@ export default function Inbox() {
               </section>
             )}
 
-            <div ref={threadEndRef} />
           </div>
         </div>
       </section>

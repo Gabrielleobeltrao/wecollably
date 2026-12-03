@@ -13,6 +13,7 @@ import ModalShell from "../components/ModalShell"
 import AccountMultiSelect from "../components/admin/AccountMultiSelect"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
+import { scrollElementToTopOfContainer } from "../lib/scrollToLatestMessage"
 import Toast from "../components/Toast"
 import {
   isAdmin,
@@ -3778,7 +3779,8 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   const [activeThreadMessages, setActiveThreadMessages] = useState<AdminEmailMessage[]>([])
   const [threadLoading, setThreadLoading] = useState(false)
   const threadRequestRef = useRef(0)
-  const latestCompanyMessageRef = useRef<HTMLElement | null>(null)
+  const latestCompanyMessageRef = useRef<HTMLDivElement | null>(null)
+  const companyThreadScrollRef = useRef<HTMLDivElement | null>(null)
   const [mobileStage, setMobileStage] = useState<"addresses" | "messages" | "message">("addresses")
   const [searchDraft, setSearchDraft] = useState("")
   const [search, setSearch] = useState("")
@@ -3822,7 +3824,10 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
 
   useEffect(() => {
     if (!activeMessage || threadLoading || activeThreadMessages.length === 0) return
-    latestCompanyMessageRef.current?.scrollIntoView({ block: "start" })
+    const frame = window.requestAnimationFrame(() => {
+      scrollElementToTopOfContainer(companyThreadScrollRef.current, latestCompanyMessageRef.current)
+    })
+    return () => window.cancelAnimationFrame(frame)
   }, [activeMessage, activeThreadMessages, threadLoading])
 
   useEffect(() => {
@@ -4283,10 +4288,10 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
                   </div>
                 </div>
               </div>
-              <div className="space-y-4 bg-[#f8f9fb] p-3 sm:p-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
+              <div ref={companyThreadScrollRef} className="space-y-4 bg-[#f8f9fb] p-3 sm:p-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
                 {threadLoading ? <div className="grid min-h-[220px] place-items-center text-xs text-[#64748b]">Loading conversation…</div>
-                  : activeThreadMessages.map((message, index) => <article key={message.id} ref={index === activeThreadMessages.length - 1 ? latestCompanyMessageRef : undefined} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white shadow-sm">
-                    <div className="border-b border-[#f0f2f6] px-4 py-3">
+                  : activeThreadMessages.map((message, index) => <article key={message.id} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white shadow-sm">
+                    <div ref={index === activeThreadMessages.length - 1 ? latestCompanyMessageRef : undefined} className="border-b border-[#f0f2f6] px-4 py-3">
                       <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><span className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${message.direction === "outbound" ? "bg-[#f2eeff] text-[#5e51a8]" : "bg-pink-50 text-[#bf2d99]"}`}>{message.direction === "outbound" ? "Sent" : "Received"}</span><span className="text-[10px] text-[#98a2b3]">{message.date ? new Date(message.date).toLocaleString() : ""}</span></div><span className="text-[9px] capitalize text-[#98a2b3]">{message.status}</span></div>
                       <div className="mt-2 break-all text-[10px] leading-5 text-[#64748b]">From <strong className="text-[#2f2b54]">{message.fromName ? `${message.fromName} <${message.fromAddress}>` : message.fromAddress}</strong><br />To <strong className="text-[#2f2b54]">{message.toAddress}</strong></div>
                       {message.direction === "outbound" && message.status === "sent" && <div className="mt-2 flex flex-wrap gap-2">
