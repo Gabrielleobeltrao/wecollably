@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react"
-import { Link } from "react-router-dom"
 import {
   ArrowUpRight,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Filter,
   Instagram,
+  LoaderCircle,
   MapPin,
   Music2,
   Search,
@@ -16,15 +15,19 @@ import {
   Youtube,
   type LucideIcon,
 } from "lucide-react"
+import WeCollabVerifiedBadge from "../../components/WeCollabVerifiedBadge"
 import {
+  getPublicCreatorProfile,
   listBusinessCreators,
   toPublicUrl,
   type BusinessCreatorDirectoryFilters,
+  type BusinessCreatorDirectoryMetric,
   type BusinessCreatorDirectoryResponse,
   type PublicCreatorProfile,
 } from "../../lib/api"
 import CreatorProfileBannerArtwork from "../../components/CreatorProfileBannerArtwork"
 import ModalShell from "../../components/ModalShell"
+import { CreatorProfilePreview } from "../CreatorPublicProfile"
 import { CREATOR_PROFILE_BANNERS } from "../../lib/creatorProfileThemes"
 
 const PAGE_SIZE = 16
@@ -33,17 +36,26 @@ type FilterState = {
   niches: string[]
   region: string
   platform: "all" | Platform
-  minFollowers: string
-  maxFollowers: string
+  metric: BusinessCreatorDirectoryMetric
+  minMetric: string
+  maxMetric: string
 }
 
-const EMPTY_FILTERS: FilterState = { niches: [], region: "", platform: "all", minFollowers: "", maxFollowers: "" }
+const EMPTY_FILTERS: FilterState = { niches: [], region: "", platform: "all", metric: "audience", minMetric: "", maxMetric: "" }
 const PLATFORMS: Record<Platform, { label: string; icon: LucideIcon }> = {
   instagram: { label: "Instagram", icon: Instagram },
   tiktok: { label: "TikTok", icon: Music2 },
   youtube: { label: "YouTube", icon: Youtube },
 }
 const PLATFORM_ORDER: Platform[] = ["instagram", "tiktok", "youtube"]
+const DIRECTORY_FILTER_METRICS: Array<{ key: BusinessCreatorDirectoryMetric; label: string }> = [
+  { key: "audience", label: "Followers / subscribers" },
+  { key: "mediaCount", label: "Posts / videos" },
+  { key: "avgViews", label: "Average views" },
+  { key: "engagementRate", label: "Engagement rate" },
+  { key: "avgLikes", label: "Average likes" },
+  { key: "avgComments", label: "Average comments" },
+]
 const HIGHLIGHT_LIMIT = 6
 type CreatorMetricKey = "audience" | "avgViews" | "engagementRate" | "mediaCount" | "avgLikes" | "avgComments"
 type CreatorHighlightKey = `${Platform}:${CreatorMetricKey}`
@@ -91,6 +103,15 @@ function compactNumber(value: number) {
   return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value || 0)
 }
 
+function directoryMetricLabel(metric: BusinessCreatorDirectoryMetric, platform: FilterState["platform"]) {
+  if (metric === "audience") return platform === "youtube" ? "subscribers" : platform === "all" ? "followers / subscribers" : "followers"
+  if (metric === "mediaCount") return platform === "instagram" ? "posts" : platform === "all" ? "posts / videos" : "videos"
+  if (metric === "avgViews") return "average views per post / video"
+  if (metric === "engagementRate") return "engagement rate (%)"
+  if (metric === "avgLikes") return "average likes per post / video"
+  return "average comments per post / video"
+}
+
 type CreatorSocialCard = {
   platform: Platform
   account: NonNullable<PublicCreatorProfile["socialAccounts"][Platform]>
@@ -120,7 +141,7 @@ function getHighlightValue(socials: CreatorSocialCard[], key: CreatorHighlightKe
   }
 }
 
-function CreatorCard({ creator, highlights }: { creator: PublicCreatorProfile; highlights: CreatorHighlightKey[] }) {
+function CreatorCard({ creator, highlights, onSelect }: { creator: PublicCreatorProfile; highlights: CreatorHighlightKey[]; onSelect: (creator: PublicCreatorProfile) => void }) {
   const socials = PLATFORM_ORDER
     .map((platform) => ({ platform, account: creator.socialAccounts[platform] }))
     .filter((item): item is CreatorSocialCard => Boolean(item.account?.handle))
@@ -136,10 +157,12 @@ function CreatorCard({ creator, highlights }: { creator: PublicCreatorProfile; h
   const initials = creator.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "C"
 
   return (
-    <Link
-      to={"/creator/" + encodeURIComponent(creator.slug)}
-      aria-label={"View " + creator.name + "'s public profile"}
-      className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e6e2ec] bg-white shadow-[0_2px_12px_rgba(47,43,84,0.035)] transition duration-200 hover:-translate-y-0.5 hover:border-[#cfc6e2] hover:shadow-[0_10px_26px_rgba(47,43,84,0.1)]"
+    <button
+      type="button"
+      onClick={() => onSelect(creator)}
+      aria-label={"View " + creator.name + "'s creator profile"}
+      aria-haspopup="dialog"
+      className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e6e2ec] bg-white text-left shadow-[0_2px_12px_rgba(47,43,84,0.035)] transition duration-200 hover:-translate-y-0.5 hover:border-[#cfc6e2] hover:shadow-[0_10px_26px_rgba(47,43,84,0.1)]"
     >
       <div className={["relative h-[92px] overflow-hidden", banner.gradient].join(" ")}>
         <CreatorProfileBannerArtwork theme={banner.id} />
@@ -155,7 +178,7 @@ function CreatorCard({ creator, highlights }: { creator: PublicCreatorProfile; h
           <div className="min-w-0 flex-1 pb-0.5">
             <div className="flex min-w-0 items-center gap-1.5">
               <h2 className="truncate text-[16px] font-extrabold leading-5 text-[#2f2b54]">{creator.name}</h2>
-              {verified && <span className="shrink-0 text-[#5e51a8]" title="WeCollably verified social account" aria-label="WeCollably verified social account"><CheckCircle2 size={14} /></span>}
+              {verified && <WeCollabVerifiedBadge iconOnly size={14} title="Creator social account verified by WeCollab" />}
             </div>
             {allNiches.length > 0 && <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
               {niches.map((niche) => <span key={niche} className="max-w-full truncate rounded-full bg-[#f3effb] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{niche}</span>)}
@@ -190,8 +213,46 @@ function CreatorCard({ creator, highlights }: { creator: PublicCreatorProfile; h
           <ArrowUpRight size={15} className="transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
         </div>
       </div>
-    </Link>
+    </button>
   )
+}
+
+function CreatorProfileDialog({ creator, onClose }: { creator: PublicCreatorProfile; onClose: () => void }) {
+  const [profile, setProfile] = useState<PublicCreatorProfile | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+  const [retryCount, setRetryCount] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError("")
+    getPublicCreatorProfile(creator.slug)
+      .then((freshProfile) => { if (active) setProfile(freshProfile) })
+      .catch((cause: any) => { if (active) setError(cause?.message || "Could not load this creator profile.") })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [creator.slug, retryCount])
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose()
+    }
+    document.addEventListener("keydown", closeOnEscape)
+    return () => document.removeEventListener("keydown", closeOnEscape)
+  }, [onClose])
+
+  return <ModalShell
+    icon={<UsersRound size={16} className="text-[#7666a6]" />}
+    title="Creator profile"
+    subtitle={creator.name}
+    size="lg"
+    onClose={onClose}
+  >
+    {loading ? <div role="status" className="grid min-h-[55vh] flex-1 place-items-center text-sm text-[#716a88]"><span><LoaderCircle size={20} className="mx-auto mb-3 animate-spin text-[#6f62a2]" />Loading creator profile…</span></div>
+      : error || !profile ? <div role="alert" className="grid min-h-[55vh] flex-1 place-items-center px-5 text-center"><div><span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#f3effb] text-[#7163a3]"><UsersRound size={20} /></span><p className="mt-3 text-sm font-semibold text-[#514a68]">{error || "Could not load this creator profile."}</p><button type="button" onClick={() => setRetryCount((current) => current + 1)} className="mt-4 rounded-full border border-[#e6e2ec] px-4 py-2 text-xs font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Try again</button></div></div>
+        : <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><CreatorProfilePreview profile={profile} showBrandFooter={false} /></div>}
+  </ModalShell>
 }
 
 function CreatorCardSkeleton() {
@@ -232,7 +293,7 @@ function CreatorFiltersDialog({
   return <ModalShell
     icon={<Filter size={16} className="text-[#5e51a8]" />}
     title="Creator filters"
-    subtitle="Narrow the directory by audience and public profile details."
+    subtitle="Filter by niche, location, social network, audience, and content performance."
     size="md"
     className="max-h-[92dvh]"
     onClose={onClose}
@@ -254,16 +315,20 @@ function CreatorFiltersDialog({
         {(Object.entries(PLATFORMS) as Array<[Platform, typeof PLATFORMS[Platform]]>).map(([id, item]) => { const Icon = item.icon; return <button key={id} type="button" aria-pressed={value.platform === id} onClick={() => onChange({ ...value, platform: id })} className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border text-[10px] font-bold transition ${value.platform === id ? "border-[#c7afe5] bg-[#f3effb] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#f8f7fb]"}`}><Icon size={13} />{item.label}</button> })}
       </div></fieldset>
 
-      <fieldset><legend className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-[#64748b]">Followers on {value.platform === "all" ? "any network" : PLATFORMS[value.platform].label}</legend><div className="grid grid-cols-2 gap-3">
-        <label><span className="mb-1 block text-[9px] font-semibold text-[#64748b]">Minimum</span><input type="number" min="0" value={value.minFollowers} onChange={(event) => onChange({ ...value, minFollowers: event.target.value })} placeholder="No minimum" className="no-spinner h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] placeholder:text-[#98a2b3] outline-none focus:border-[#8a7db5]" /></label>
-        <label><span className="mb-1 block text-[9px] font-semibold text-[#64748b]">Maximum</span><input type="number" min="0" value={value.maxFollowers} onChange={(event) => onChange({ ...value, maxFollowers: event.target.value })} placeholder="No maximum" className="no-spinner h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] placeholder:text-[#98a2b3] outline-none focus:border-[#8a7db5]" /></label>
-      </div><p className="mt-1 text-[9px] text-[#64748b]">With “Any platform,” a Creator matches when at least one public account is within this range.</p></fieldset>
+      <fieldset><legend className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-[#64748b]">Performance metrics</legend>
+        <label className="block"><span className="mb-1.5 block text-[9px] font-semibold text-[#64748b]">Metric</span><select value={value.metric} onChange={(event) => onChange({ ...value, metric: event.target.value as BusinessCreatorDirectoryMetric })} className="h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] outline-none focus:border-[#8a7db5]">{DIRECTORY_FILTER_METRICS.map((metric) => <option key={metric.key} value={metric.key}>{metric.label}</option>)}</select></label>
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <label><span className="mb-1 block text-[9px] font-semibold text-[#64748b]">Minimum {directoryMetricLabel(value.metric, value.platform)}</span><input type="number" min="0" step={value.metric === "engagementRate" ? "0.1" : "1"} value={value.minMetric} onChange={(event) => onChange({ ...value, minMetric: event.target.value })} placeholder="No minimum" className="no-spinner h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] placeholder:text-[#98a2b3] outline-none focus:border-[#8a7db5]" /></label>
+          <label><span className="mb-1 block text-[9px] font-semibold text-[#64748b]">Maximum {directoryMetricLabel(value.metric, value.platform)}</span><input type="number" min="0" step={value.metric === "engagementRate" ? "0.1" : "1"} value={value.maxMetric} onChange={(event) => onChange({ ...value, maxMetric: event.target.value })} placeholder="No maximum" className="no-spinner h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] placeholder:text-[#98a2b3] outline-none focus:border-[#8a7db5]" /></label>
+        </div>
+        <p className="mt-1 text-[9px] text-[#64748b]">With “Any platform,” a creator matches if one public network falls in this range. Metrics use the data available on each profile.</p>
+      </fieldset>
     </div>
   </ModalShell>
 }
 
 function filterCount(filters: FilterState) {
-  return filters.niches.length + Number(Boolean(filters.region.trim())) + Number(filters.platform !== "all") + Number(Boolean(filters.minFollowers)) + Number(Boolean(filters.maxFollowers))
+  return filters.niches.length + Number(Boolean(filters.region.trim())) + Number(filters.platform !== "all") + Number(Boolean(filters.minMetric)) + Number(Boolean(filters.maxMetric))
 }
 
 function CreatorHighlightsDialog({
@@ -359,13 +424,14 @@ function CreatorHighlightsDialog({
   </ModalShell>
 }
 
-function toApiFilters(filters: FilterState): Pick<BusinessCreatorDirectoryFilters, "niches" | "region" | "platform" | "minFollowers" | "maxFollowers"> {
+function toApiFilters(filters: FilterState): Pick<BusinessCreatorDirectoryFilters, "niches" | "region" | "platform" | "metric" | "minMetric" | "maxMetric"> {
   return {
     niches: filters.niches,
     region: filters.region.trim(),
     platform: filters.platform,
-    ...(filters.minFollowers.trim() ? { minFollowers: Number(filters.minFollowers) } : {}),
-    ...(filters.maxFollowers.trim() ? { maxFollowers: Number(filters.maxFollowers) } : {}),
+    metric: filters.metric,
+    ...(filters.minMetric.trim() ? { minMetric: Number(filters.minMetric) } : {}),
+    ...(filters.maxMetric.trim() ? { maxMetric: Number(filters.maxMetric) } : {}),
   }
 }
 
@@ -383,6 +449,7 @@ export default function BusinessCreators() {
   const [filterError, setFilterError] = useState("")
   const [highlightsOpen, setHighlightsOpen] = useState(false)
   const [cardHighlights, setCardHighlights] = useState<CreatorHighlightKey[]>(readCardHighlights)
+  const [selectedCreator, setSelectedCreator] = useState<PublicCreatorProfile | null>(null)
 
   useEffect(() => {
     try { localStorage.setItem(HIGHLIGHT_STORAGE_KEY, JSON.stringify(cardHighlights)) } catch { /* preference remains active for this visit */ }
@@ -425,14 +492,14 @@ export default function BusinessCreators() {
   }
 
   function applyFilters() {
-    const min = draftFilters.minFollowers.trim() ? Number(draftFilters.minFollowers) : null
-    const max = draftFilters.maxFollowers.trim() ? Number(draftFilters.maxFollowers) : null
+    const min = draftFilters.minMetric.trim() ? Number(draftFilters.minMetric) : null
+    const max = draftFilters.maxMetric.trim() ? Number(draftFilters.maxMetric) : null
     if ((min !== null && (!Number.isFinite(min) || min < 0)) || (max !== null && (!Number.isFinite(max) || max < 0))) {
-      setFilterError("Enter a valid follower range.")
+      setFilterError("Enter a valid metric range.")
       return
     }
     if (min !== null && max !== null && max < min) {
-      setFilterError("Maximum followers must be greater than or equal to the minimum.")
+      setFilterError("The maximum must be greater than or equal to the minimum.")
       return
     }
     setFilters({ ...draftFilters, region: draftFilters.region.trim() })
@@ -451,7 +518,7 @@ export default function BusinessCreators() {
     ...filters.niches,
     ...(filters.region ? [filters.region] : []),
     ...(filters.platform !== "all" ? [PLATFORMS[filters.platform].label] : []),
-    ...(filters.minFollowers || filters.maxFollowers ? [`${filters.minFollowers || "0"}–${filters.maxFollowers || "∞"} followers`] : []),
+    ...(filters.minMetric || filters.maxMetric ? [`${filters.minMetric || "0"}–${filters.maxMetric || "∞"} ${directoryMetricLabel(filters.metric, filters.platform)}`] : []),
   ]
 
   return <section className="mx-auto min-h-full max-w-7xl px-4 py-5 sm:px-7 sm:py-8 lg:px-10">
@@ -459,7 +526,7 @@ export default function BusinessCreators() {
       <div className="flex flex-col gap-4">
         <div>
           <h1 className="text-2xl font-black tracking-tight text-[#2f2b54]">Creators</h1>
-          <p className="mt-1 text-sm text-[#77718f]">Find creators by niche, location, network, and audience size.</p>
+          <p className="mt-1 text-sm text-[#77718f]">Find creators by niche, location, social network, and performance metrics.</p>
         </div>
         <div className="flex w-full gap-2">
           <label className="relative min-w-0 flex-1"><span className="sr-only">Search creators</span><Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9a91aa]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or handle" className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white pl-10 pr-3 text-xs outline-none focus:border-[#8e80bf]" /></label>
@@ -479,7 +546,7 @@ export default function BusinessCreators() {
 
     {loading ? <div className="mt-4 grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3">{Array.from({ length: 6 }, (_, index) => <CreatorCardSkeleton key={index} />)}</div>
       : !error && creators.length === 0 ? <div role="status" className="mt-5 rounded-3xl border border-dashed border-[#e1dbea] bg-white px-5 py-12 text-center"><span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f3effb] text-[#6b5da2]"><UsersRound size={21} /></span><h2 className="mt-4 text-sm font-extrabold text-[#383254]">{debouncedSearch || activeFilters ? "No creators match these filters" : "No creator profiles yet"}</h2><p className="mx-auto mt-2 max-w-sm text-xs leading-5 text-[#888198]">{debouncedSearch || activeFilters ? "Change or clear your search and filters to see more creators." : "Creator accounts will appear here as they join WeCollably."}</p>{activeFilters > 0 && <button type="button" onClick={() => { setFilters(EMPTY_FILTERS); setPage(1) }} className="mt-4 rounded-full border border-[#e6e2ec] px-4 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Clear filters</button>}</div>
-      : !error && <div className="mt-4 grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3">{creators.map((creator) => <CreatorCard key={creator.slug || creator.name} creator={creator} highlights={cardHighlights} />)}</div>}
+      : !error && <div className="mt-4 grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3">{creators.map((creator) => <CreatorCard key={creator.slug || creator.name} creator={creator} highlights={cardHighlights} onSelect={setSelectedCreator} />)}</div>}
 
     {!loading && !error && directory && directory.pages > 1 && <nav aria-label="Creator directory pages" className="mb-8 mt-6 flex items-center justify-center gap-3">
       <button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1} className="inline-flex h-9 items-center gap-1 rounded-full border border-[#e6e2ec] bg-white px-4 text-xs font-bold text-[#5e51a8] transition hover:bg-[#f8f6fb] disabled:cursor-not-allowed disabled:opacity-40"><ChevronLeft size={14} /> Previous</button>
@@ -489,5 +556,6 @@ export default function BusinessCreators() {
 
     <CreatorFiltersDialog open={filtersOpen} value={draftFilters} niches={directory?.niches || []} error={filterError} onChange={(next) => { setDraftFilters(next); setFilterError("") }} onClose={() => setFiltersOpen(false)} onApply={applyFilters} onClear={clearDraftFilters} />
     <CreatorHighlightsDialog open={highlightsOpen} value={cardHighlights} onChange={setCardHighlights} onClose={() => setHighlightsOpen(false)} onReset={() => setCardHighlights(DEFAULT_HIGHLIGHTS)} />
+    {selectedCreator && <CreatorProfileDialog creator={selectedCreator} onClose={() => setSelectedCreator(null)} />}
   </section>
 }

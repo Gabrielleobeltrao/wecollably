@@ -49,6 +49,12 @@ export interface BrandDocument extends Document {
   description: string
   tags: string[]
   emailList: BrandEmail[]
+  /** Set when the record is a synchronized business workspace brand listing. */
+  sourceWorkspaceId?: mongoose.Types.ObjectId | null
+  /** Workspace version last copied into this directory record. */
+  sourceWorkspaceUpdatedAt?: Date | null
+  /** A business workspace cover image is distinct from its inbox/avatar logo. */
+  sourceWorkspaceHasBanner?: boolean
 
   // campo que você já tinha (mas agora vai ser calculado antes de mandar pro front)
   imageUrl?: string
@@ -90,8 +96,11 @@ const brandSchema = new Schema<BrandDocument>(
   {
     name: { type: String, required: true, trim: true },
     nameLower: { type: String, index: true },
+    sourceWorkspaceId: { type: Schema.Types.ObjectId, ref: "BusinessWorkspace", default: null, index: true },
+    sourceWorkspaceUpdatedAt: { type: Date, default: null },
+    sourceWorkspaceHasBanner: { type: Boolean, default: false },
     description: { type: String, required: true },
-    tags: { type: [String], validate: (v: string[]) => v.length === 2 },
+    tags: { type: [String], validate: (v: string[]) => v.length >= 1 && v.length <= 6 },
     emailList: { type: [emailSchema], default: [] },
 
     // você pode manter imageUrl no schema (string)

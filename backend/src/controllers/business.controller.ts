@@ -1,16 +1,19 @@
 import type { Request, Response } from "express"
-import { createHash, randomBytes } from "node:crypto"
+import { randomBytes } from "node:crypto"
 import mongoose from "mongoose"
 import { User } from "../models/user.js"
+import { auth } from "../lib/auth.js"
 import { AdminEmailMailbox } from "../models/adminEmail.js"
 import { BusinessConversation } from "../models/businessConversation.js"
 import { BusinessInboxCategory } from "../models/businessInboxCategory.js"
 import { BusinessInvitation } from "../models/businessInvitation.js"
-import { BUSINESS_MEMBER_ROLES, BusinessMembership } from "../models/businessMembership.js"
+import { BusinessMembership, resolveBusinessAccessPermissions, type BusinessAccessPermissions } from "../models/businessMembership.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessMessage } from "../models/businessMessage.js"
-import { BusinessWorkspace } from "../models/businessWorkspace.js"
-import { ensurePlatformEmailUsername } from "../lib/username.js"
+import { BUSINESS_CATEGORIES, BusinessWorkspace } from "../models/businessWorkspace.js"
+import { Brand } from "../models/brand.js"
+import { ensurePlatformEmailUsername, makeUniqueUsername, slugifyToUsername } from "../lib/username.js"
+import { hashBusinessInvitationToken } from "../lib/businessInvitation.js"
 import { getMailDomain } from "../services/adminEmail.js"
 import { getMailer } from "../services/mailer/index.js"
 import { sendSystemEmail } from "../services/mailer/system.js"
@@ -18,6 +21,8 @@ import { deliverInternalEmail, isPlatformEmailAddress } from "../services/intern
 import { getAttachmentInfo, openDownloadStream } from "../services/attachmentStorage.js"
 import { processImageUpload } from "../services/imageUpload.js"
 import { PUBLIC_CREATOR_ROLES, serializePublicCreatorProfile } from "./creatorProfile.controller.js"
+import { businessCanAccessMailbox } from "../middleware/requireBusiness.js"
+import { syncWorkspaceBrand } from "../services/businessBrandSync.js"
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const INVITABLE_ROLES = ["admin", "sender", "viewer"] as const
@@ -34,16 +39,75 @@ function currentUserId(req: Request) {
   return String(req.user?._id || "")
 }
 
-function hashToken(token: string) {
-  return createHash("sha256").update(token).digest("hex")
-}
-
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char] || char))
 }
 
 function normalizeEmail(value: unknown) {
   return String(value || "").trim().toLowerCase()
+}
+
+function emailNamePart(value: unknown, maxLength: number) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, maxLength)
+}
+
+function businessLoginCandidates(firstName: string, lastName: string, businessName: string) {
+  const first = emailNamePart(firstName, 16)
+  const last = emailNamePart(lastName, 15)
+  const business = emailNamePart(businessName, 24)
+  if (!first || !last || !business) throw new Error("business_member_name_invalid")
+
+  const candidates = [`${first}.${business}`, `${first}.${last}.${business}`, `${first}${last[0]}.${business}`]
+  for (let suffix = 2; suffix <= 100; suffix += 1) {
+    candidates.push(`${first}${suffix}.${last}.${business}`)
+  }
+  return [...new Set(candidates)]
+}
+
+async function businessLoginCandidateAvailability(localParts: string[], domain: string) {
+  const addresses = localParts.map((localPart) => `${localPart}@${domain}`)
+  const [users, pendingInvites, adminMailboxes, businessMailboxes] = await Promise.all([
+    User.find({ $or: [{ email: { $in: addresses } }, { username: { $in: localParts } }] }).select("email username").lean() as any,
+    BusinessInvitation.distinct("email", { email: { $in: addresses }, status: "pending", expiresAt: { $gt: new Date() } }),
+    AdminEmailMailbox.distinct("localPart", { localPart: { $in: localParts } }),
+    BusinessMailbox.distinct("address", { address: { $in: addresses } }),
+  ])
+  const usedAddresses = new Set<string>([
+    ...users.map((user: any) => normalizeEmail(user.email)),
+    ...pendingInvites.map((email: unknown) => normalizeEmail(email)),
+    ...businessMailboxes.map((email: unknown) => normalizeEmail(email)),
+  ])
+  const usedLocalParts = new Set<string>([
+    ...users.map((user: any) => String(user.username || "").toLowerCase()),
+    ...adminMailboxes.map((localPart: unknown) => String(localPart || "").toLowerCase()),
+  ])
+  return new Map(localParts.map((localPart, index) => [localPart, !usedAddresses.has(addresses[index]) && !usedLocalParts.has(localPart)]))
+}
+
+async function listAvailableBusinessLoginEmails(firstName: string, lastName: string, businessName: string, domain: string) {
+  const candidates = businessLoginCandidates(firstName, lastName, businessName)
+  const available = await businessLoginCandidateAvailability(candidates, domain)
+  return candidates.filter((localPart) => available.get(localPart)).slice(0, 4).map((localPart) => `${localPart}@${domain}`)
+}
+
+async function allocateBusinessLoginEmail(firstName: string, lastName: string, businessName: string, domain: string, requestedEmail?: unknown) {
+  const candidates = businessLoginCandidates(firstName, lastName, businessName)
+  if (requestedEmail !== undefined) {
+    const email = normalizeEmail(requestedEmail)
+    const localPart = email.endsWith(`@${domain}`) ? email.slice(0, -(domain.length + 1)) : ""
+    if (!localPart || !candidates.includes(localPart)) throw new Error("business_member_login_email_invalid")
+    const availability = await businessLoginCandidateAvailability([localPart], domain)
+    if (!availability.get(localPart)) throw new Error("business_member_login_email_unavailable")
+    return email
+  }
+  const available = await listAvailableBusinessLoginEmails(firstName, lastName, businessName, domain)
+  if (!available.length) throw new Error("business_member_login_email_unavailable")
+  return available[0]
 }
 
 function escapeRegex(value: string) {
@@ -56,7 +120,8 @@ function safeTextHtml(value: string) {
 
 function publicCreatorPlatformQuery(
   platform: typeof CREATOR_DIRECTORY_PLATFORMS[number]["id"],
-  followerRange: Record<string, number> = {},
+  metricField: string,
+  metricRange: Record<string, number> = {},
 ) {
   const visibilityKey = CREATOR_DIRECTORY_PLATFORMS.find((item) => item.id === platform)!.visibilityKey
   const clauses: any[] = [
@@ -66,7 +131,7 @@ function publicCreatorPlatformQuery(
       { [`publicProfile.${visibilityKey}`]: true },
     ] },
   ]
-  if (Object.keys(followerRange).length) clauses.push({ [`socialAccounts.${platform}.followers`]: followerRange })
+  if (Object.keys(metricRange).length) clauses.push({ [`socialAccounts.${platform}.${metricField}`]: metricRange })
   return { $and: clauses }
 }
 
@@ -149,18 +214,20 @@ function serializeWorkspace(workspace: any) {
     name: workspace.name,
     slug: workspace.slug,
     description: workspace.description || "",
-    category: workspace.category || "",
+    category: BUSINESS_CATEGORIES.includes(workspace.category) ? workspace.category : "Other",
+    categories: Array.isArray(workspace.categories)
+      ? [...new Set(workspace.categories.filter((value: unknown): value is string => typeof value === "string" && (BUSINESS_CATEGORIES as readonly string[]).includes(value)))].slice(0, 2)
+      : [],
     tags: Array.isArray(workspace.tags) ? workspace.tags : [],
     website: workspace.website || "",
     contactEmail: workspace.contactEmail || "",
-    contactPhone: workspace.contactPhone || "",
+    contactEmailVisible: workspace.contactEmailVisible !== false,
     city: workspace.city || "",
     country: workspace.country || "",
     bannerUrl: workspace.hasBanner ? `/business/public/workspaces/${workspaceId}/banner?v=${version}` : "",
     logoUrl: workspace.hasLogo ? `/business/public/workspaces/${workspaceId}/logo?v=${version}` : workspace.logoUrl || "",
     contacts: (workspace.contacts || []).map((contact: any) => ({
-      id: String(contact._id), name: contact.name || "", title: contact.title || "",
-      email: contact.email || "", phone: contact.phone || "",
+      id: String(contact._id), name: contact.name || "", email: contact.email || "", visible: contact.visible !== false,
     })),
     createdAt: workspace.createdAt,
     updatedAt: workspace.updatedAt,
@@ -175,6 +242,11 @@ function serializeMailbox(mailbox: any) {
   }
 }
 
+function memberMailboxIds(req: Request): string[] | null {
+  if (["owner", "admin"].includes(String(req.businessMembership?.role))) return null
+  return resolveBusinessAccessPermissions(req.businessMembership).mailboxIds
+}
+
 async function businessOverview(req: Request) {
   const workspace: any = req.businessWorkspace
   const membership: any = req.businessMembership
@@ -185,43 +257,276 @@ async function businessOverview(req: Request) {
     BusinessMailbox.find({ workspaceId: workspace._id }).sort({ isActive: -1, isPrimary: -1, createdAt: 1 }).lean(),
   ])
   const users = await User.find({ _id: { $in: memberships.map((item: any) => item.userId) } })
-    .select("firstName lastName name email username").lean() as any[]
+    .select("firstName lastName name email username role").lean() as any[]
   const userById = new Map(users.map((user: any) => [String(user._id), user]))
   const fromUser = req.user as any
   const domain = getMailDomain()
+  const permissions = resolveBusinessAccessPermissions(membership)
+  const mayManage = ["owner", "admin"].includes(String(membership.role))
+  const visibleMailboxes = mayManage || permissions.mailboxIds === null
+    ? mailboxes
+    : mailboxes.filter((item: any) => permissions.mailboxIds?.includes(String(item._id)))
 
   return {
     workspace: serializeWorkspace(workspace),
-    membership: { userId: currentUserId(req), role: membership.role },
-    team: memberships.map((item: any) => {
+    membership: {
+      userId: currentUserId(req), role: membership.role, permissions,
+      firstName: String(fromUser?.firstName || fromUser?.name || "").trim().split(/\s+/)[0] || "",
+    },
+    team: mayManage ? memberships.map((item: any) => {
       const user = userById.get(String(item.userId)) || {}
+      // The workspace creator remains Owner even if an older/manual membership
+      // record has a stale role. This matches the authority enforced in the
+      // business middleware and keeps the UI consistent with backend access.
+      const role = String(item.userId) === String(workspace.ownerUserId) ? "owner" : item.role
       return {
-        userId: String(item.userId), role: item.role, status: item.status,
+        userId: String(item.userId), role, permissions: resolveBusinessAccessPermissions({ ...item, role }), status: item.status,
+        showEmailToCreators: item.showEmailToCreators === true,
         name: [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.name || "Business team member",
-        email: user.email || "", platformEmail: user.username && domain ? `${user.username}@${domain}` : "",
+        email: user.email || "", platformEmail: user.role === "Business" && domain && String(user.email || "").toLowerCase().endsWith(`@${domain}`)
+          ? user.email
+          : user.username && domain ? `${user.username}@${domain}` : "",
         joinedAt: item.joinedAt || item.createdAt,
       }
-    }),
-    invitations: invitations.map((item: any) => ({
-      id: String(item._id), email: item.email, role: item.role, expiresAt: item.expiresAt, createdAt: item.createdAt,
-    })),
-    mailboxes: mailboxes.map(serializeMailbox),
-    platformEmail: fromUser?.username && domain ? `${fromUser.username}@${domain}` : "",
+    }) : [],
+    invitations: mayManage ? invitations.map((item: any) => ({
+      id: String(item._id), email: item.email, recoveryEmail: item.recoveryEmail || "",
+      firstName: item.firstName || "", lastName: item.lastName || "", role: item.role,
+      permissions: resolveBusinessAccessPermissions({ role: item.role, permissions: item.permissions }),
+      showEmailToCreators: item.showEmailToCreators === true,
+      expiresAt: item.expiresAt, createdAt: item.createdAt,
+    })) : [],
+    mailboxes: visibleMailboxes.map(serializeMailbox),
+    platformEmail: fromUser?.role === "Business" && domain && normalizeEmail(fromUser?.email).endsWith(`@${domain}`)
+      ? normalizeEmail(fromUser.email)
+      : fromUser?.username && domain ? `${fromUser.username}@${domain}` : "",
     mailDomain: domain,
   }
 }
 
-function normalizeContacts(raw: unknown) {
+function normalizeContacts(raw: unknown, primaryEmail: unknown) {
   if (raw === undefined) return undefined
   if (!Array.isArray(raw) || raw.length > 30) throw new Error("contacts_invalid")
-  return raw.map((item: any) => {
+  const seen = new Set([normalizeEmail(primaryEmail)])
+  const contacts: Array<{ name: string; email: string; visible: boolean }> = []
+  for (const item of raw as any[]) {
     const name = String(item?.name || "").trim().slice(0, 120)
     const email = normalizeEmail(item?.email)
-    const title = String(item?.title || "").trim().slice(0, 120)
-    const phone = String(item?.phone || "").trim().slice(0, 40)
     if (!name || !EMAIL_PATTERN.test(email)) throw new Error("contact_invalid")
-    return { name, email, title, phone }
+    if (seen.has(email)) continue
+    seen.add(email)
+    contacts.push({ name, email, visible: item?.visible !== false })
+  }
+  return contacts
+}
+
+function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unknown): BusinessAccessPermissions {
+  if (!raw || typeof raw !== "object") throw new Error("business_permissions_required")
+  const canReadInbox = raw.canReadInbox === true
+  const canManageInbox = raw.canManageInbox === true
+  const canSendEmail = raw.canSendEmail === true
+  const canSearchCreators = raw.canSearchCreators === true
+  if ((canManageInbox || canSendEmail) && !canReadInbox) throw new Error("inbox_read_required_for_manage_or_send")
+  let mailboxIds: string[] | null
+  if (raw.mailboxIds === null) mailboxIds = null
+  else if (Array.isArray(raw.mailboxIds) && raw.mailboxIds.length <= 100) {
+    mailboxIds = [...new Set<string>((raw.mailboxIds as unknown[]).map((id) => String(id)))]
+    if (mailboxIds.some((id) => !mongoose.isValidObjectId(id))) throw new Error("business_mailbox_id_invalid")
+  } else throw new Error("business_mailbox_access_invalid")
+  if (!canReadInbox) mailboxIds = []
+  if (role === "admin") return { canReadInbox: true, canManageInbox: true, canSendEmail: true, canSearchCreators: true, mailboxIds: null }
+  return { canReadInbox, canManageInbox, canSendEmail, canSearchCreators, mailboxIds }
+}
+
+async function validateWorkspaceMailboxIds(workspaceId: unknown, mailboxIds: string[] | null) {
+  if (mailboxIds === null || mailboxIds.length === 0) return true
+  const count = await BusinessMailbox.countDocuments({ workspaceId, _id: { $in: mailboxIds } })
+  return count === mailboxIds.length
+}
+
+async function ensureBusinessTeamMailbox(workspace: any, memberUserId: string, createdByUserId: string) {
+  const user: any = await User.findById(memberUserId).select("email firstName lastName").lean()
+  if (!user) throw new Error("business_member_not_found")
+  const domain = getMailDomain() || "wecollably.com"
+  const address = normalizeEmail(user.email)
+  if (!EMAIL_PATTERN.test(address) || !address.endsWith(`@${domain}`)) {
+    throw new Error("business_member_platform_email_required")
+  }
+  const localPart = address.slice(0, address.lastIndexOf("@"))
+  const existing: any = await BusinessMailbox.findOne({ address }).lean()
+  if (existing) {
+    if (String(existing.workspaceId) !== String(workspace._id)) throw new Error("business_member_mailbox_conflict")
+    if (existing.isActive) return existing
+    const reactivated = await BusinessMailbox.findOneAndUpdate(
+      { _id: existing._id, workspaceId: workspace._id },
+      { $set: { isActive: true } },
+      { new: true },
+    )
+    if (reactivated) return reactivated
+  }
+
+  try {
+    return await BusinessMailbox.create({
+      workspaceId: workspace._id,
+      localPart,
+      address,
+      displayName: [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || workspace.name,
+      isPrimary: false,
+      isActive: true,
+      createdByUserId,
+    })
+  } catch (error: any) {
+    if (error?.code !== 11000) throw error
+    const raced: any = await BusinessMailbox.findOne({ address }).lean()
+    if (raced && String(raced.workspaceId) === String(workspace._id)) {
+      if (raced.isActive) return raced
+      const reactivated = await BusinessMailbox.findOneAndUpdate(
+        { _id: raced._id, workspaceId: workspace._id },
+        { $set: { isActive: true } },
+        { new: true },
+      )
+      if (reactivated) return reactivated
+    }
+    throw new Error("business_member_mailbox_conflict")
+  }
+}
+
+async function sendBusinessTeamPasswordSetup(userEmail: string) {
+  const result = await auth.api.requestPasswordReset({
+    body: { email: userEmail, redirectTo: `${String(process.env.FRONT_BASE_URL || "http://localhost:5180").replace(/\/+$/, "")}/reset-password?business=1` },
+    headers: { origin: String(process.env.FRONT_BASE_URL || "http://localhost:5180").replace(/\/+$/, "") },
   })
+  return result.status === true
+}
+
+export async function createBusinessTeamMember(req: Request, res: Response) {
+  const workspace: any = req.businessWorkspace
+  const creatorId = currentUserId(req)
+  const firstName = String(req.body?.firstName || "").trim().slice(0, 80)
+  const lastName = String(req.body?.lastName || "").trim().slice(0, 80)
+  const recoveryEmail = normalizeEmail(req.body?.recoveryEmail)
+  const role = String(req.body?.role || "sender")
+  const showEmailToCreators = req.body?.showEmailToCreators === true
+
+  if (firstName.length < 2 || lastName.length < 2) return res.status(400).json({ error: "business_member_first_and_last_name_required" })
+  if (req.body?.showEmailToCreators !== undefined && typeof req.body.showEmailToCreators !== "boolean") {
+    return res.status(400).json({ error: "business_member_creator_email_visibility_invalid" })
+  }
+  const domain = getMailDomain() || "wecollably.com"
+  if (!EMAIL_PATTERN.test(recoveryEmail) || recoveryEmail.endsWith(`@${domain}`)) {
+    return res.status(400).json({ error: "external_recovery_email_required" })
+  }
+  if (!(INVITABLE_ROLES as readonly string[]).includes(role)) return res.status(400).json({ error: "business_member_role_invalid" })
+
+  let permissions: BusinessAccessPermissions
+  try { permissions = normalizeBusinessPermissions(req.body?.permissions, role, workspace._id) }
+  catch (error: any) { return res.status(400).json({ error: error?.message || "business_permissions_invalid" }) }
+  if (!await validateWorkspaceMailboxIds(workspace._id, permissions.mailboxIds)) {
+    return res.status(400).json({ error: "business_mailbox_access_invalid" })
+  }
+
+  let loginEmail: string
+  try { loginEmail = await allocateBusinessLoginEmail(firstName, lastName, workspace.name, domain, req.body?.loginEmail) }
+  catch (error: any) {
+    if (error?.message === "business_member_name_invalid") return res.status(400).json({ error: error.message })
+    if (error?.message === "business_member_login_email_invalid") return res.status(400).json({ error: error.message })
+    return res.status(409).json({ error: error?.message || "business_member_login_email_unavailable" })
+  }
+
+  const authContext = await auth.$context
+  let createdUserId = ""
+  let membershipCreated = false
+  try {
+    const username = await makeUniqueUsername(slugifyToUsername(firstName, lastName, loginEmail.split("@")[0]))
+    const temporaryPassword = randomBytes(48).toString("base64url")
+    const passwordHash = await authContext.password.hash(temporaryPassword)
+    const createdUser: any = await authContext.internalAdapter.createUser({
+      name: `${firstName} ${lastName}`.trim(),
+      email: loginEmail,
+      emailVerified: false,
+      firstName,
+      lastName,
+      recoveryEmail,
+      role: "Business",
+      username,
+    }, { method: "email-password" })
+    createdUserId = String(createdUser.id || createdUser._id || "")
+    if (!createdUserId) throw new Error("business_member_account_creation_failed")
+
+    await authContext.internalAdapter.createAccount({
+      accountId: createdUserId,
+      userId: createdUserId,
+      providerId: "credential",
+      password: passwordHash,
+    })
+    await BusinessMembership.create({
+      workspaceId: workspace._id,
+      userId: createdUserId,
+      role,
+      permissions,
+      showEmailToCreators,
+      status: "active",
+      invitedByUserId: creatorId,
+      joinedAt: new Date(),
+    })
+    membershipCreated = true
+    if (showEmailToCreators) await ensureBusinessTeamMailbox(workspace, createdUserId, creatorId)
+    await syncWorkspaceBrand(workspace)
+
+    let setupEmailSent = false
+    try { setupEmailSent = await sendBusinessTeamPasswordSetup(loginEmail) }
+    catch (error: any) { console.error("[createBusinessTeamMember] password setup email could not be sent:", error?.message || error) }
+
+    return res.status(201).json({
+      member: { userId: createdUserId, name: `${firstName} ${lastName}`.trim(), platformEmail: loginEmail, recoveryEmail },
+      setupEmailSent,
+    })
+  } catch (error: any) {
+    if (membershipCreated && createdUserId) await BusinessMembership.deleteOne({ workspaceId: workspace._id, userId: createdUserId }).catch(() => {})
+    if (createdUserId) {
+      await BusinessMailbox.deleteOne({ workspaceId: workspace._id, address: loginEmail, isPrimary: false }).catch(() => {})
+      await authContext.internalAdapter.deleteAccounts(createdUserId).catch(() => {})
+      await authContext.internalAdapter.deleteUser(createdUserId).catch(() => {})
+      await syncWorkspaceBrand(workspace).catch(() => {})
+    }
+    if (error?.code === 11000 || /already exists|duplicate/i.test(String(error?.message || ""))) {
+      return res.status(409).json({ error: "business_member_login_email_unavailable" })
+    }
+    console.error("[createBusinessTeamMember] account provisioning failed:", error?.message || error)
+    return res.status(500).json({ error: error?.message || "business_member_account_creation_failed" })
+  }
+}
+
+export async function listBusinessTeamLoginOptions(req: Request, res: Response) {
+  const firstName = String(req.body?.firstName || "").trim().slice(0, 80)
+  const lastName = String(req.body?.lastName || "").trim().slice(0, 80)
+  if (firstName.length < 2 || lastName.length < 2) {
+    return res.status(400).json({ error: "business_member_first_and_last_name_required" })
+  }
+  const domain = getMailDomain() || "wecollably.com"
+  try {
+    const options = await listAvailableBusinessLoginEmails(firstName, lastName, String(req.businessWorkspace?.name || ""), domain)
+    return res.json({ options })
+  } catch (error: any) {
+    if (error?.message === "business_member_name_invalid") return res.status(400).json({ error: error.message })
+    console.error("[listBusinessTeamLoginOptions] error:", error?.message || error)
+    return res.status(500).json({ error: "business_team_login_options_failed" })
+  }
+}
+
+export async function resendBusinessTeamSetupEmail(req: Request, res: Response) {
+  const userId = String(req.params.userId || "")
+  const membership = await BusinessMembership.findOne({ workspaceId: req.businessWorkspace?._id, userId, status: "active" }).select("userId").lean()
+  if (!membership) return res.status(404).json({ error: "business_member_not_found" })
+  const user: any = await User.findById(userId).select("email role +recoveryEmail").lean()
+  if (!user || user.role !== "Business" || !user.recoveryEmail) return res.status(404).json({ error: "business_member_recovery_email_not_found" })
+  try {
+    const emailSent = await sendBusinessTeamPasswordSetup(String(user.email))
+    return res.json({ ok: true, emailSent, recoveryEmail: user.recoveryEmail })
+  } catch (error: any) {
+    console.error("[resendBusinessTeamSetupEmail] setup email could not be sent:", error?.message || error)
+    return res.status(502).json({ error: "business_team_setup_email_failed" })
+  }
 }
 
 export async function createBusinessWorkspace(req: Request, res: Response) {
@@ -232,7 +537,6 @@ export async function createBusinessWorkspace(req: Request, res: Response) {
 
   const name = String(req.body?.name || "").trim().slice(0, 120)
   const contactEmail = normalizeEmail(req.body?.contactEmail || user.email)
-  const contactPhone = String(req.body?.contactPhone || "").trim().slice(0, 40)
   const domain = getMailDomain()
   if (!domain) return res.status(503).json({ error: "business_mail_domain_not_configured" })
   if (name.length < 2) return res.status(400).json({ error: "business_name_required" })
@@ -257,7 +561,8 @@ export async function createBusinessWorkspace(req: Request, res: Response) {
       name,
       slug: makeWorkspaceSlug(name),
       contactEmail,
-      contactPhone,
+      category: "Other",
+      categories: ["Other"],
       ownerUserId: userId,
     })
     await BusinessMembership.create({ workspaceId: workspace._id, userId, role: "owner", status: "active" })
@@ -283,6 +588,7 @@ export async function createBusinessWorkspace(req: Request, res: Response) {
     const membership = await BusinessMembership.findOne({ workspaceId: workspace._id, userId, status: "active" })
     req.businessWorkspace = workspace
     req.businessMembership = membership
+    await syncWorkspaceBrand(workspace)
     return res.status(201).json(await businessOverview(req))
   } catch (error: any) {
     if (roleWasChanged) await User.updateOne({ _id: user._id }, { $set: { role: previousRole } }).catch(() => {})
@@ -291,6 +597,7 @@ export async function createBusinessWorkspace(req: Request, res: Response) {
         BusinessMailbox.deleteMany({ workspaceId: workspace._id }),
         BusinessMembership.deleteMany({ workspaceId: workspace._id }),
         BusinessWorkspace.deleteOne({ _id: workspace._id }),
+        Brand.deleteOne({ _id: workspace._id, sourceWorkspaceId: workspace._id }),
       ]).catch(() => {})
     }
     if (error?.code === 11000) return res.status(409).json({ error: "business_workspace_conflict" })
@@ -304,6 +611,49 @@ export async function getMyBusinessWorkspace(req: Request, res: Response) {
   return res.json(await businessOverview(req))
 }
 
+export async function getBusinessDashboardStats(req: Request, res: Response) {
+  const workspaceId = req.businessWorkspace?._id
+  const allowedMailboxIds = memberMailboxIds(req)
+  const mailboxScope = allowedMailboxIds === null
+    ? {}
+    : { mailboxId: { $in: allowedMailboxIds.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id)) } }
+  const messageScope = { workspaceId, ...mailboxScope }
+  const conversationScope = { workspaceId, ...mailboxScope }
+  const firstDate = new Date("9999-12-31T23:59:59.999Z")
+  const zeroDate = new Date(0)
+
+  const [emailsReceived, contactEmails, conversationStats] = await Promise.all([
+    BusinessMessage.countDocuments({ ...messageScope, direction: "inbound" }),
+    BusinessConversation.distinct("contactEmail", conversationScope),
+    BusinessMessage.aggregate([
+      { $match: messageScope },
+      { $group: {
+        _id: "$conversationId",
+        inboundCount: { $sum: { $cond: [{ $eq: ["$direction", "inbound"] }, 1, 0] } },
+        firstInboundAt: { $min: { $cond: [{ $eq: ["$direction", "inbound"] }, "$createdAt", firstDate] } },
+        lastOutboundAt: { $max: { $cond: [{ $eq: ["$direction", "outbound"] }, "$createdAt", zeroDate] } },
+      } },
+      { $match: { inboundCount: { $gt: 0 } } },
+      { $group: {
+        _id: null,
+        inboundConversations: { $sum: 1 },
+        repliedConversations: { $sum: { $cond: [{ $gt: ["$lastOutboundAt", "$firstInboundAt"] }, 1, 0] } },
+      } },
+    ]),
+  ])
+
+  const inboundConversations = Number(conversationStats[0]?.inboundConversations || 0)
+  const repliedConversations = Number(conversationStats[0]?.repliedConversations || 0)
+  return res.json({
+    emailsReceived,
+    contacts: contactEmails.length,
+    inboundConversations,
+    repliedConversations,
+    responseRate: inboundConversations ? Math.round((repliedConversations / inboundConversations) * 1000) / 10 : null,
+    scope: allowedMailboxIds === null ? "all" : "assigned",
+  })
+}
+
 export async function listBusinessCreators(req: Request, res: Response) {
   try {
     const page = Math.max(1, Math.floor(Number(req.query.page) || 1))
@@ -314,18 +664,31 @@ export async function listBusinessCreators(req: Request, res: Response) {
     const platform = CREATOR_DIRECTORY_PLATFORMS.some((item) => item.id === platformParam)
       ? platformParam as typeof CREATOR_DIRECTORY_PLATFORMS[number]["id"]
       : "all"
-    const parseFollowerBound = (value: unknown) => {
+    const metricParam = String(req.query.metric || "audience").trim()
+    const metricFields: Record<string, string> = {
+      audience: "followers",
+      mediaCount: "mediaCount",
+      avgViews: "avgViews",
+      engagementRate: "engagementRate",
+      avgLikes: "avgLikes",
+      avgComments: "avgComments",
+    }
+    if (!Object.prototype.hasOwnProperty.call(metricFields, metricParam)) {
+      return res.status(400).json({ error: "invalid_creator_metric" })
+    }
+    const metricField = metricFields[metricParam]
+    const parseMetricBound = (value: unknown) => {
       if (value === undefined || String(value).trim() === "") return null
       const parsed = Number(value)
-      return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : Number.NaN
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : Number.NaN
     }
-    const minFollowers = parseFollowerBound(req.query.minFollowers)
-    const maxFollowers = parseFollowerBound(req.query.maxFollowers)
-    if (Number.isNaN(minFollowers) || Number.isNaN(maxFollowers)) {
-      return res.status(400).json({ error: "invalid_follower_range" })
+    const minMetric = parseMetricBound(req.query.minMetric ?? (metricParam === "audience" ? req.query.minFollowers : undefined))
+    const maxMetric = parseMetricBound(req.query.maxMetric ?? (metricParam === "audience" ? req.query.maxFollowers : undefined))
+    if (Number.isNaN(minMetric) || Number.isNaN(maxMetric)) {
+      return res.status(400).json({ error: "invalid_metric_range" })
     }
-    if (minFollowers !== null && maxFollowers !== null && maxFollowers < minFollowers) {
-      return res.status(400).json({ error: "invalid_follower_range" })
+    if (minMetric !== null && maxMetric !== null && maxMetric < minMetric) {
+      return res.status(400).json({ error: "invalid_metric_range" })
     }
     const requestedNiches = String(req.query.niches || "").split(",")
       .map((value) => value.trim().slice(0, 80)).filter(Boolean).slice(0, 20)
@@ -370,13 +733,13 @@ export async function listBusinessCreators(req: Request, res: Response) {
       ] })
     }
 
-    const followerRange: Record<string, number> = {}
-    if (minFollowers !== null) followerRange.$gte = minFollowers
-    if (maxFollowers !== null) followerRange.$lte = maxFollowers
+    const metricRange: Record<string, number> = {}
+    if (minMetric !== null) metricRange.$gte = minMetric
+    if (maxMetric !== null) metricRange.$lte = maxMetric
     if (platform !== "all") {
-      clauses.push(publicCreatorPlatformQuery(platform, followerRange))
-    } else if (Object.keys(followerRange).length) {
-      clauses.push({ $or: CREATOR_DIRECTORY_PLATFORMS.map(({ id }) => publicCreatorPlatformQuery(id, followerRange)) })
+      clauses.push(publicCreatorPlatformQuery(platform, metricField, metricRange))
+    } else if (Object.keys(metricRange).length) {
+      clauses.push({ $or: CREATOR_DIRECTORY_PLATFORMS.map(({ id }) => publicCreatorPlatformQuery(id, metricField, metricRange)) })
     }
     if (clauses.length) filter.$and = clauses
 
@@ -439,7 +802,23 @@ export async function updateBusinessWorkspace(req: Request, res: Response) {
     patch.name = value
   }
   if (body.description !== undefined) patch.description = String(body.description || "").trim().slice(0, 3000)
-  if (body.category !== undefined) patch.category = String(body.category || "").trim().slice(0, 80)
+  if (body.categories !== undefined) {
+    if (!Array.isArray(body.categories) || body.categories.length !== 2 || body.categories.some((value: unknown) => typeof value !== "string" || !(BUSINESS_CATEGORIES as readonly string[]).includes(value)) || new Set(body.categories).size !== 2) {
+      return res.status(400).json({ error: "business_categories_must_select_two_distinct_categories" })
+    }
+    patch.categories = body.categories
+    patch.category = body.categories[0]
+  }
+  if (body.category !== undefined) {
+    const value = String(body.category || "").trim()
+    if (!(BUSINESS_CATEGORIES as readonly string[]).includes(value)) return res.status(400).json({ error: "business_category_invalid" })
+    if (body.categories === undefined) {
+      const currentCategories = Array.isArray(workspace.categories) ? workspace.categories.filter((item: string) => (BUSINESS_CATEGORIES as readonly string[]).includes(item)) : []
+      if (currentCategories.length === 2 && currentCategories[1] === value) return res.status(400).json({ error: "business_categories_must_be_distinct" })
+      patch.category = value
+      patch.categories = currentCategories.length === 2 ? [value, currentCategories[1]] : [value]
+    }
+  }
   if (body.website !== undefined) {
     const value = String(body.website || "").trim().slice(0, 500)
     if (value) {
@@ -453,7 +832,10 @@ export async function updateBusinessWorkspace(req: Request, res: Response) {
     if (!EMAIL_PATTERN.test(value)) return res.status(400).json({ error: "valid_business_contact_email_required" })
     patch.contactEmail = value
   }
-  if (body.contactPhone !== undefined) patch.contactPhone = String(body.contactPhone || "").trim().slice(0, 40)
+  if (body.contactEmailVisible !== undefined) {
+    if (typeof body.contactEmailVisible !== "boolean") return res.status(400).json({ error: "business_contact_visibility_invalid" })
+    patch.contactEmailVisible = body.contactEmailVisible
+  }
   if (body.city !== undefined) patch.city = String(body.city || "").trim().slice(0, 100)
   if (body.country !== undefined) patch.country = String(body.country || "").trim().slice(0, 100)
   if (body.logoUrl !== undefined) {
@@ -474,12 +856,13 @@ export async function updateBusinessWorkspace(req: Request, res: Response) {
     patch.tags = [...new Set(body.tags.map((tag: string) => tag.trim().slice(0, 40)).filter(Boolean))]
   }
   if (body.contacts !== undefined) {
-    try { patch.contacts = normalizeContacts(body.contacts) }
+    try { patch.contacts = normalizeContacts(body.contacts, body.contactEmail ?? workspace.contactEmail) }
     catch (error: any) { return res.status(400).json({ error: error?.message || "contacts_invalid" }) }
   }
 
   Object.assign(workspace, patch)
   await workspace.save()
+  await syncWorkspaceBrand(workspace)
   req.businessWorkspace = workspace
   return res.json(await businessOverview(req))
 }
@@ -494,6 +877,7 @@ export async function uploadBusinessWorkspaceLogo(req: Request, res: Response) {
     workspace.logoMime = processed.mime
     workspace.hasLogo = true
     await workspace.save()
+    await syncWorkspaceBrand(workspace, { data: processed.buffer, mime: processed.mime })
     return res.json({ logoUrl: serializeWorkspace(workspace).logoUrl })
   } catch (error: any) {
     return res.status(400).json({ error: error?.message || "business_logo_upload_failed" })
@@ -535,6 +919,7 @@ export async function uploadBusinessWorkspaceBanner(req: Request, res: Response)
     workspace.bannerMime = processed.mime
     workspace.hasBanner = true
     await workspace.save()
+    await syncWorkspaceBrand(workspace)
     return res.json({ bannerUrl: serializeWorkspace(workspace).bannerUrl })
   } catch (error: any) {
     return res.status(400).json({ error: error?.message || "business_banner_upload_failed" })
@@ -651,34 +1036,52 @@ export async function deleteBusinessMailbox(req: Request, res: Response) {
 export async function inviteBusinessMember(req: Request, res: Response) {
   const workspace: any = req.businessWorkspace
   const userId = currentUserId(req)
-  const email = normalizeEmail(req.body?.email)
+  const firstName = String(req.body?.firstName || "").trim().slice(0, 80)
+  const lastName = String(req.body?.lastName || "").trim().slice(0, 80)
+  const recoveryEmail = normalizeEmail(req.body?.recoveryEmail)
   const role = String(req.body?.role || "sender")
-  if (!EMAIL_PATTERN.test(email)) return res.status(400).json({ error: "valid_invitation_email_required" })
-  if (!(INVITABLE_ROLES as readonly string[]).includes(role)) return res.status(400).json({ error: "business_invitation_role_invalid" })
-
-  const invitedUser = await User.findOne({ email }).select("_id").lean() as any
-  if (invitedUser && await BusinessMembership.exists({ userId: String(invitedUser._id), status: "active" })) {
-    return res.status(409).json({ error: "user_already_belongs_to_a_business_workspace" })
+  if (req.body?.showEmailToCreators !== undefined && typeof req.body.showEmailToCreators !== "boolean") {
+    return res.status(400).json({ error: "business_member_creator_email_visibility_invalid" })
   }
-  const existingInvite = await BusinessInvitation.findOne({ workspaceId: workspace._id, email, status: "pending", expiresAt: { $gt: new Date() } }).lean()
-  if (existingInvite) return res.status(409).json({ error: "business_invitation_already_pending" })
+  const showEmailToCreators = req.body?.showEmailToCreators === true
+  if (firstName.length < 2 || lastName.length < 2) return res.status(400).json({ error: "business_member_first_and_last_name_required" })
+  const domain = getMailDomain() || "wecollably.com"
+  if (!EMAIL_PATTERN.test(recoveryEmail) || recoveryEmail.endsWith(`@${domain}`)) {
+    return res.status(400).json({ error: "external_recovery_email_required" })
+  }
+  let email: string
+  try { email = await allocateBusinessLoginEmail(firstName, lastName, workspace.name, domain) }
+  catch (error: any) {
+    if (error?.message === "business_member_name_invalid") return res.status(400).json({ error: error.message })
+    if (error?.message === "business_member_login_email_unavailable") return res.status(409).json({ error: error.message })
+    throw error
+  }
+  if (!(INVITABLE_ROLES as readonly string[]).includes(role)) return res.status(400).json({ error: "business_invitation_role_invalid" })
+  let permissions: BusinessAccessPermissions
+  try { permissions = normalizeBusinessPermissions(req.body?.permissions, role, workspace._id) }
+  catch (error: any) { return res.status(400).json({ error: error?.message || "business_permissions_invalid" }) }
+  if (!await validateWorkspaceMailboxIds(workspace._id, permissions.mailboxIds)) {
+    return res.status(400).json({ error: "business_mailbox_access_invalid" })
+  }
 
   const token = randomBytes(32).toString("base64url")
   const invite = await BusinessInvitation.create({
-    workspaceId: workspace._id, email, role, tokenHash: hashToken(token), invitedByUserId: userId,
+    workspaceId: workspace._id, firstName, lastName, email, recoveryEmail, role, permissions, showEmailToCreators,
+    tokenHash: hashBusinessInvitationToken(token), invitedByUserId: userId,
     expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
   })
   const frontBase = String(process.env.FRONT_BASE_URL || "http://localhost:5180").replace(/\/+$/, "")
   const inviteUrl = `${frontBase}/business/register?invite=${encodeURIComponent(token)}`
   const safeName = escapeHtml(workspace.name)
   const safeUrl = escapeHtml(inviteUrl)
+  const safeLoginEmail = escapeHtml(email)
   let emailSent = true
   try {
-    await sendSystemEmail(email, `You're invited to ${workspace.name} on WeCollably`, `
+    await sendSystemEmail(recoveryEmail, `You're invited to ${workspace.name} on WeCollably`, `
       <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:28px;color:#2f2b54">
         <div style="font-size:24px;font-weight:800;background:linear-gradient(45deg,#f3bf3f,#e87428,#bf2d99,#5e51a8);background-clip:text;-webkit-background-clip:text;color:transparent">WeCollably for Business</div>
         <h1 style="font-size:22px;margin:28px 0 12px">Join ${safeName}</h1>
-        <p style="font-size:14px;line-height:1.7;color:#615a8a">You were invited as a ${escapeHtml(role)}. Accept the invitation to join the business workspace and collaborate with the team.</p>
+        <p style="font-size:14px;line-height:1.7;color:#615a8a">You were invited as a ${escapeHtml(role)}. Your WeCollably sign-in email will be <strong>${safeLoginEmail}</strong>. Accept the invitation to set a password and join the workspace.</p>
         <p style="margin:26px 0"><a href="${safeUrl}" style="display:inline-block;padding:12px 20px;border-radius:999px;background:linear-gradient(45deg,#f3bf3f,#e87428,#bf2d99,#5e51a8);color:#fff;font-weight:700;text-decoration:none">Accept invitation</a></p>
         <p style="font-size:12px;line-height:1.6;color:#77718f">This invitation expires in 7 days. If you did not expect it, you can ignore this email.</p>
       </div>`)
@@ -687,17 +1090,39 @@ export async function inviteBusinessMember(req: Request, res: Response) {
     console.error("[inviteBusinessMember] invitation email could not be sent:", error)
   }
   return res.status(201).json({
-    invitation: { id: String(invite._id), email: invite.email, role: invite.role, expiresAt: invite.expiresAt },
+    invitation: {
+      id: String(invite._id), firstName, lastName, email: invite.email, recoveryEmail,
+      role: invite.role, permissions, showEmailToCreators, expiresAt: invite.expiresAt,
+    },
     inviteUrl,
     emailSent,
   })
+}
+
+export async function getBusinessInvitation(req: Request, res: Response) {
+  const token = String(req.params.token || "")
+  if (token.length < 32 || token.length > 128) return res.status(400).json({ error: "business_invitation_invalid" })
+  const invite: any = await BusinessInvitation.findOne({
+    tokenHash: hashBusinessInvitationToken(token), status: "pending", expiresAt: { $gt: new Date() },
+  }).lean()
+  if (!invite) return res.status(404).json({ error: "business_invitation_expired_or_invalid" })
+  const workspace: any = await BusinessWorkspace.findOne({ _id: invite.workspaceId, status: "active" }).select("name").lean()
+  if (!workspace) return res.status(404).json({ error: "business_workspace_not_found" })
+  return res.json({ invitation: {
+    firstName: invite.firstName || "",
+    lastName: invite.lastName || "",
+    email: invite.email,
+    platformLogin: normalizeEmail(invite.email).endsWith(`@${getMailDomain() || "wecollably.com"}`),
+    workspaceName: workspace.name,
+    expiresAt: invite.expiresAt,
+  } })
 }
 
 export async function acceptBusinessInvitation(req: Request, res: Response) {
   const token = String(req.params.token || "")
   if (token.length < 32 || token.length > 128) return res.status(400).json({ error: "business_invitation_invalid" })
   const invite: any = await BusinessInvitation.findOne({
-    tokenHash: hashToken(token), status: "pending", expiresAt: { $gt: new Date() },
+    tokenHash: hashBusinessInvitationToken(token), status: "pending", expiresAt: { $gt: new Date() },
   }).select("+tokenHash")
   if (!invite) return res.status(404).json({ error: "business_invitation_expired_or_invalid" })
 
@@ -712,15 +1137,24 @@ export async function acceptBusinessInvitation(req: Request, res: Response) {
   const existingMembership = await BusinessMembership.exists({ userId: currentUserId(req), workspaceId: invite.workspaceId, status: "active" })
   if (existingMembership) return res.status(409).json({ error: "user_is_already_a_business_member" })
 
+  if (invite.showEmailToCreators === true) {
+    try { await ensureBusinessTeamMailbox(workspace, currentUserId(req), invite.invitedByUserId) }
+    catch (error: any) { return res.status(409).json({ error: error?.message || "business_member_mailbox_setup_failed" }) }
+  }
+
   await BusinessMembership.updateOne(
     { workspaceId: invite.workspaceId, userId: currentUserId(req) },
-    { $set: { role: invite.role, status: "active", invitedByUserId: invite.invitedByUserId, joinedAt: new Date() } },
+    { $set: { role: invite.role, permissions: invite.permissions, showEmailToCreators: invite.showEmailToCreators === true, status: "active", invitedByUserId: invite.invitedByUserId, joinedAt: new Date() } },
     { upsert: true },
   )
+  if (normalizeEmail(invite.email).endsWith(`@${getMailDomain() || "wecollably.com"}`)) {
+    await User.updateOne({ _id: currentUserId(req) }, { $set: { role: "Business", recoveryEmail: invite.recoveryEmail || null } })
+  }
   invite.status = "accepted"
   invite.acceptedByUserId = currentUserId(req)
   invite.acceptedAt = new Date()
   await invite.save()
+  await syncWorkspaceBrand(workspace)
   return res.json({ ok: true, workspaceName: workspace.name })
 }
 
@@ -737,23 +1171,80 @@ export async function updateBusinessMemberRole(req: Request, res: Response) {
   const role = String(req.body?.role || "")
   if (!(INVITABLE_ROLES as readonly string[]).includes(role)) return res.status(400).json({ error: "business_member_role_invalid" })
   const member = await BusinessMembership.findOneAndUpdate(
-    { workspaceId: req.businessWorkspace?._id, userId: String(req.params.userId), status: "active", role: { $ne: "owner" } },
-    { $set: { role } }, { new: true },
+    {
+      workspaceId: req.businessWorkspace?._id,
+      userId: { $eq: String(req.params.userId), $ne: String(req.businessWorkspace?.ownerUserId || "") },
+      status: "active",
+      role: { $ne: "owner" },
+    },
+    { $set: { role }, $unset: { permissions: 1 } }, { new: true },
   )
   if (!member) return res.status(404).json({ error: "business_member_not_found" })
   return res.json({ ok: true, role: member.role })
 }
 
-export async function removeBusinessMember(req: Request, res: Response) {
+export async function updateBusinessMemberPermissions(req: Request, res: Response) {
+  const role = String(req.body?.role || "sender")
+  if (!(INVITABLE_ROLES as readonly string[]).includes(role)) return res.status(400).json({ error: "business_member_role_invalid" })
+  let permissions: BusinessAccessPermissions
+  try { permissions = normalizeBusinessPermissions(req.body?.permissions, role, req.businessWorkspace?._id) }
+  catch (error: any) { return res.status(400).json({ error: error?.message || "business_permissions_invalid" }) }
+  if (!await validateWorkspaceMailboxIds(req.businessWorkspace?._id, permissions.mailboxIds)) {
+    return res.status(400).json({ error: "business_mailbox_access_invalid" })
+  }
+  if (req.body?.showEmailToCreators !== undefined && typeof req.body.showEmailToCreators !== "boolean") {
+    return res.status(400).json({ error: "business_member_creator_email_visibility_invalid" })
+  }
+  const member = await BusinessMembership.findOne({
+    workspaceId: req.businessWorkspace?._id,
+    userId: { $eq: String(req.params.userId), $ne: String(req.businessWorkspace?.ownerUserId || "") },
+    status: "active",
+    role: { $ne: "owner" },
+  })
+  if (!member) return res.status(404).json({ error: "business_member_not_found" })
+  if (req.body?.showEmailToCreators === true) {
+    try { await ensureBusinessTeamMailbox(req.businessWorkspace, member.userId, currentUserId(req)) }
+    catch (error: any) { return res.status(409).json({ error: error?.message || "business_member_mailbox_setup_failed" }) }
+  }
+  member.role = role as any
+  member.permissions = permissions
+  if (typeof req.body?.showEmailToCreators === "boolean") member.showEmailToCreators = req.body.showEmailToCreators
+  await member.save()
+  await syncWorkspaceBrand(req.businessWorkspace)
+  return res.json({ ok: true, permissions: resolveBusinessAccessPermissions(member) })
+}
+
+export async function updateBusinessMemberCreatorVisibility(req: Request, res: Response) {
+  const visible = req.body?.visible
+  if (typeof visible !== "boolean") return res.status(400).json({ error: "business_member_creator_email_visibility_invalid" })
   const member = await BusinessMembership.findOne({
     workspaceId: req.businessWorkspace?._id,
     userId: String(req.params.userId),
+    status: "active",
+  })
+  if (!member) return res.status(404).json({ error: "business_member_not_found" })
+
+  if (visible) {
+    try { await ensureBusinessTeamMailbox(req.businessWorkspace, member.userId, currentUserId(req)) }
+    catch (error: any) { return res.status(409).json({ error: error?.message || "business_member_mailbox_setup_failed" }) }
+  }
+  member.showEmailToCreators = visible
+  await member.save()
+  await syncWorkspaceBrand(req.businessWorkspace)
+  return res.json({ ok: true, visible })
+}
+
+export async function removeBusinessMember(req: Request, res: Response) {
+  const member = await BusinessMembership.findOne({
+    workspaceId: req.businessWorkspace?._id,
+    userId: { $eq: String(req.params.userId), $ne: String(req.businessWorkspace?.ownerUserId || "") },
     status: "active",
     role: { $ne: "owner" },
   })
   if (!member) return res.status(404).json({ error: "business_member_not_found" })
   member.status = "removed"
   await member.save()
+  await syncWorkspaceBrand(req.businessWorkspace)
   return res.json({ ok: true })
 }
 
@@ -764,12 +1255,14 @@ export async function listBusinessConversations(req: Request, res: Response) {
   const limit = Math.min(50, Math.max(10, Number.parseInt(String(req.query.limit || "25"), 10) || 25))
   const folder = String(req.query.folder || "inbox")
   const query: Record<string, any> = { workspaceId }
+  const allowedMailboxIds = memberMailboxIds(req)
   if (mailboxId) {
     if (!mongoose.isValidObjectId(mailboxId)) return res.status(400).json({ error: "business_mailbox_id_invalid" })
     const mailboxExists = await BusinessMailbox.exists({ _id: mailboxId, workspaceId })
     if (!mailboxExists) return res.status(404).json({ error: "business_mailbox_not_found" })
+    if (!businessCanAccessMailbox(req, mailboxId)) return res.status(403).json({ error: "business_mailbox_permission_required" })
     query.mailboxId = mailboxId
-  }
+  } else if (allowedMailboxIds !== null) query.mailboxId = { $in: allowedMailboxIds.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id)) }
   if (folder === "inbox") query.status = "open"
   else if (folder === "archive") query.status = "archived"
   else if (folder === "trash") query.status = "trash"
@@ -797,6 +1290,7 @@ export async function listBusinessConversations(req: Request, res: Response) {
   const sort: Record<string, 1 | -1> = sortBy === "oldest" ? { lastMessageAt: 1, _id: 1 } : sortBy === "unread" ? { unreadCount: -1, lastMessageAt: -1, _id: -1 } : { lastMessageAt: -1, _id: -1 }
   const baseScope: Record<string, any> = { workspaceId }
   if (mailboxId) baseScope.mailboxId = new mongoose.Types.ObjectId(mailboxId)
+  else if (allowedMailboxIds !== null) baseScope.mailboxId = { $in: allowedMailboxIds.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id)) }
   const openScope = { ...baseScope, status: "open" }
   const [rows, total] = await Promise.all([
     BusinessConversation.find(query).sort(sort).skip((page - 1) * limit).limit(limit).lean(),
@@ -892,17 +1386,23 @@ export async function bulkUpdateBusinessConversations(req: Request, res: Respons
     if (categoryId && !await BusinessInboxCategory.exists({ _id: categoryId, workspaceId })) return res.status(404).json({ error: "business_inbox_category_not_found" })
     patch.categoryId = categoryId ? new mongoose.Types.ObjectId(categoryId) : null
   }
-  const result = await BusinessConversation.updateMany({ workspaceId, _id: { $in: ids } }, { $set: patch })
+  const mailboxIds = memberMailboxIds(req)
+  const scope: Record<string, any> = { workspaceId, _id: { $in: ids } }
+  if (mailboxIds !== null) scope.mailboxId = { $in: mailboxIds.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id)) }
+  const result = await BusinessConversation.updateMany(scope, { $set: patch })
   return res.json({ ok: true, modifiedCount: result.modifiedCount })
 }
 
 export async function emptyBusinessInboxTrash(req: Request, res: Response) {
   const workspaceId = req.businessWorkspace?._id
-  const conversations = await BusinessConversation.find({ workspaceId, status: "trash" }).select("_id").lean()
+  const mailboxIds = memberMailboxIds(req)
+  const scope: Record<string, any> = { workspaceId, status: "trash" }
+  if (mailboxIds !== null) scope.mailboxId = { $in: mailboxIds.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id)) }
+  const conversations = await BusinessConversation.find(scope).select("_id").lean()
   const ids = conversations.map((conversation: any) => conversation._id)
   if (!ids.length) return res.json({ ok: true, deletedCount: 0 })
   await BusinessMessage.deleteMany({ workspaceId, conversationId: { $in: ids } })
-  const result = await BusinessConversation.deleteMany({ workspaceId, _id: { $in: ids }, status: "trash" })
+  const result = await BusinessConversation.deleteMany({ ...scope, _id: { $in: ids } })
   return res.json({ ok: true, deletedCount: result.deletedCount || 0 })
 }
 
@@ -911,6 +1411,7 @@ export async function getBusinessConversation(req: Request, res: Response) {
   if (!mongoose.isValidObjectId(conversationId)) return res.status(400).json({ error: "business_conversation_id_invalid" })
   const conversation: any = await BusinessConversation.findOne({ _id: conversationId, workspaceId: req.businessWorkspace?._id }).lean()
   if (!conversation) return res.status(404).json({ error: "business_conversation_not_found" })
+  if (!businessCanAccessMailbox(req, String(conversation.mailboxId))) return res.status(404).json({ error: "business_conversation_not_found" })
   const contactPhotos = await getBusinessContactPhotoUrls([conversation.contactEmail])
   await BusinessConversation.updateOne({ _id: conversation._id, workspaceId: req.businessWorkspace?._id }, { $set: { unreadCount: 0 } })
   const messages = await BusinessMessage.find({ conversationId: conversation._id, workspaceId: req.businessWorkspace?._id }).sort({ createdAt: 1 }).lean()
@@ -923,6 +1424,7 @@ export async function downloadBusinessAttachment(req: Request, res: Response) {
   const index = Number(req.params.index)
   if (!Number.isInteger(index) || index < 0) return res.status(400).json({ error: "business_attachment_index_invalid" })
   const message: any = await BusinessMessage.findOne({ _id: req.params.messageId, workspaceId }).select({ attachments: 1 }).lean()
+  if (message && !businessCanAccessMailbox(req, String(message.mailboxId))) return res.status(404).json({ error: "business_attachment_not_found" })
   const attachment = message?.attachments?.[index]
   if (!attachment?.gridfsId) return res.status(404).json({ error: "business_attachment_not_found" })
   const info = await getAttachmentInfo(attachment.gridfsId)
@@ -943,6 +1445,7 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
   if (!mongoose.isValidObjectId(mailboxId)) return res.status(400).json({ error: "business_mailbox_id_invalid" })
   const mailbox: any = await BusinessMailbox.findOne({ _id: mailboxId, workspaceId, isActive: true }).lean()
   if (!mailbox) return res.status(404).json({ error: "business_mailbox_not_found" })
+  if (!businessCanAccessMailbox(req, mailboxId)) return res.status(403).json({ error: "business_mailbox_permission_required" })
 
   const to = normalizeEmail(replyToConversation?.contactEmail || req.body?.to)
   if (!EMAIL_PATTERN.test(to)) return res.status(400).json({ error: "business_recipient_email_invalid" })
@@ -1097,10 +1600,6 @@ export async function updateBusinessConversation(req: Request, res: Response) {
   const { conversationId } = req.params
   if (!mongoose.isValidObjectId(conversationId)) return res.status(400).json({ error: "business_conversation_id_invalid" })
   const patch: Record<string, unknown> = {}
-  if ((req.body?.status !== undefined || req.body?.categoryId !== undefined)
-    && !["owner", "admin", "sender"].includes(String(req.businessMembership?.role))) {
-    return res.status(403).json({ error: "business_sender_permission_required" })
-  }
   if (req.body?.status !== undefined) {
     const status = String(req.body.status)
     if (!["open", "archived", "trash"].includes(status)) return res.status(400).json({ error: "business_conversation_status_invalid" })
@@ -1115,8 +1614,10 @@ export async function updateBusinessConversation(req: Request, res: Response) {
     }
     patch.categoryId = categoryId ? new mongoose.Types.ObjectId(categoryId) : null
   }
+  const existing: any = await BusinessConversation.findOne({ _id: conversationId, workspaceId: req.businessWorkspace?._id }).select("mailboxId").lean()
+  if (!existing || !businessCanAccessMailbox(req, String(existing.mailboxId))) return res.status(404).json({ error: "business_conversation_not_found" })
   const conversation = await BusinessConversation.findOneAndUpdate(
-    { _id: conversationId, workspaceId: req.businessWorkspace?._id }, { $set: patch }, { new: true },
+    { _id: conversationId, workspaceId: req.businessWorkspace?._id, mailboxId: existing.mailboxId }, { $set: patch }, { new: true },
   ).lean()
   if (!conversation) return res.status(404).json({ error: "business_conversation_not_found" })
   return res.json({ conversation: serializeBusinessConversation(conversation) })

@@ -3,10 +3,51 @@ import { model, Schema, Types } from "mongoose"
 export const BUSINESS_MEMBER_ROLES = ["owner", "admin", "sender", "viewer"] as const
 export type BusinessMemberRole = typeof BUSINESS_MEMBER_ROLES[number]
 
+export type BusinessAccessPermissions = {
+  canReadInbox: boolean
+  canManageInbox: boolean
+  canSendEmail: boolean
+  canSearchCreators: boolean
+  /** null means every present and future mailbox; [] means no mailbox. */
+  mailboxIds: string[] | null
+}
+
+export const BUSINESS_ACCESS_PERMISSIONS_SCHEMA = new Schema({
+  canReadInbox: { type: Boolean, default: true },
+  canManageInbox: { type: Boolean, default: false },
+  canSendEmail: { type: Boolean, default: false },
+  canSearchCreators: { type: Boolean, default: true },
+  mailboxIds: { type: [String], default: null },
+}, { _id: false })
+
+export function resolveBusinessAccessPermissions(member: any): BusinessAccessPermissions {
+  const role = String(member?.role || "viewer")
+  const stored = member?.permissions
+  if (role === "owner" || role === "admin") {
+    return { canReadInbox: true, canManageInbox: true, canSendEmail: true, canSearchCreators: true, mailboxIds: null }
+  }
+  const defaults = {
+    canReadInbox: true,
+    canManageInbox: role === "sender",
+    canSendEmail: role === "sender",
+    canSearchCreators: true,
+  }
+  return {
+    canReadInbox: stored?.canReadInbox ?? defaults.canReadInbox,
+    canManageInbox: stored?.canManageInbox ?? defaults.canManageInbox,
+    canSendEmail: stored?.canSendEmail ?? defaults.canSendEmail,
+    canSearchCreators: stored?.canSearchCreators ?? defaults.canSearchCreators,
+    mailboxIds: Array.isArray(stored?.mailboxIds) ? stored.mailboxIds.map(String) : null,
+  }
+}
+
 const BusinessMembershipSchema = new Schema({
   workspaceId: { type: Schema.Types.ObjectId, ref: "BusinessWorkspace", required: true },
   userId: { type: String, required: true },
   role: { type: String, enum: BUSINESS_MEMBER_ROLES, required: true },
+  permissions: { type: BUSINESS_ACCESS_PERMISSIONS_SCHEMA, default: undefined },
+  // Public opt-in: expose this teammate's platform mailbox in the Creator brand directory.
+  showEmailToCreators: { type: Boolean, default: false },
   status: { type: String, enum: ["active", "suspended", "removed"], default: "active", index: true },
   invitedByUserId: { type: String, default: null },
   joinedAt: { type: Date, default: Date.now },
@@ -20,6 +61,8 @@ export type BusinessMembershipDoc = {
   workspaceId: Types.ObjectId
   userId: string
   role: BusinessMemberRole
+  permissions?: BusinessAccessPermissions
+  showEmailToCreators?: boolean
   status: "active" | "suspended" | "removed"
   invitedByUserId: string | null
   joinedAt: Date

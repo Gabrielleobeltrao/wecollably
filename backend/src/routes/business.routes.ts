@@ -1,19 +1,22 @@
 import { Router } from "express"
 import { requireAuth } from "../middleware/requireAuth.js"
-import { requireBusinessManager, requireBusinessMember, requireBusinessSender } from "../middleware/requireBusiness.js"
+import { requireBusinessInboxManager, requireBusinessManager, requireBusinessMember, requireBusinessPermission, requireBusinessSender } from "../middleware/requireBusiness.js"
 import { requireBusinessFeature, requireBusinessSignup } from "../middleware/requireBusinessFeature.js"
 import { imageUploadMiddleware } from "../services/imageUpload.js"
 import {
   acceptBusinessInvitation,
   createBusinessMailbox,
+  createBusinessTeamMember,
+  listBusinessTeamLoginOptions,
   createBusinessWorkspace,
   deleteBusinessMailbox,
+  getBusinessInvitation,
   getMyBusinessWorkspace,
+  getBusinessDashboardStats,
   getBusinessWorkspaceLogo,
   getBusinessWorkspaceBanner,
   getPublicBusinessWorkspaceLogo,
   getPublicBusinessWorkspaceBanner,
-  inviteBusinessMember,
   removeBusinessMember,
   listBusinessCreators,
   listBusinessConversations,
@@ -30,6 +33,9 @@ import {
   emptyBusinessInboxTrash,
   revokeBusinessInvitation,
   updateBusinessMemberRole,
+  updateBusinessMemberPermissions,
+  updateBusinessMemberCreatorVisibility,
+  resendBusinessTeamSetupEmail,
   updateBusinessWorkspace,
   uploadBusinessWorkspaceLogo,
   uploadBusinessWorkspaceBanner,
@@ -43,7 +49,11 @@ router.use(requireBusinessFeature)
 
 // Workspace owners are provisioned only after a Better Auth session exists.
 router.post("/business/workspaces", requireBusinessSignup, requireAuth, createBusinessWorkspace)
-router.post("/business/invitations/:token/accept", requireBusinessSignup, requireAuth, acceptBusinessInvitation)
+router.get("/business/invitations/:token", getBusinessInvitation)
+// A workspace owner may invite a teammate even while open Business signup is
+// disabled. Acceptance still requires a signed-in account and a valid,
+// single-use token tied to that account's email.
+router.post("/business/invitations/:token/accept", requireAuth, acceptBusinessInvitation)
 // Business profile imagery is public by design and may be used as inbox avatars
 // or on future brand directory cards. Only active workspaces are served.
 router.get("/business/public/workspaces/:workspaceId/logo", getPublicBusinessWorkspaceLogo)
@@ -51,7 +61,8 @@ router.get("/business/public/workspaces/:workspaceId/banner", getPublicBusinessW
 
 router.use(requireAuth, requireBusinessMember)
 router.get("/business/me", getMyBusinessWorkspace)
-router.get("/business/me/creators", listBusinessCreators)
+router.get("/business/me/dashboard-stats", requireBusinessPermission("canReadInbox"), getBusinessDashboardStats)
+router.get("/business/me/creators", requireBusinessPermission("canSearchCreators"), listBusinessCreators)
 router.get("/business/me/logo", getBusinessWorkspaceLogo)
 router.get("/business/me/banner", getBusinessWorkspaceBanner)
 router.put("/business/me", requireBusinessManager, updateBusinessWorkspace)
@@ -59,24 +70,28 @@ router.post("/business/me/logo", requireBusinessManager, imageUploadMiddleware, 
 router.post("/business/me/banner", requireBusinessManager, imageUploadMiddleware, uploadBusinessWorkspaceBanner)
 router.post("/business/me/mailboxes", requireBusinessManager, createBusinessMailbox)
 router.delete("/business/me/mailboxes/:mailboxId", requireBusinessManager, deleteBusinessMailbox)
-router.post("/business/me/invitations", requireBusinessManager, inviteBusinessMember)
+router.post("/business/me/team", requireBusinessManager, createBusinessTeamMember)
+router.post("/business/me/team/login-options", requireBusinessManager, listBusinessTeamLoginOptions)
+router.post("/business/me/team/:userId/setup-email", requireBusinessManager, resendBusinessTeamSetupEmail)
 router.delete("/business/me/invitations/:invitationId", requireBusinessManager, revokeBusinessInvitation)
 router.patch("/business/me/team/:userId", requireBusinessManager, updateBusinessMemberRole)
+router.patch("/business/me/team/:userId/permissions", requireBusinessManager, updateBusinessMemberPermissions)
+router.patch("/business/me/team/:userId/creator-visibility", requireBusinessManager, updateBusinessMemberCreatorVisibility)
 router.delete("/business/me/team/:userId", requireBusinessManager, removeBusinessMember)
 
 // Business Inbox uses its own workspace-scoped message store. Creator inbox
 // endpoints are deliberately not reused here, so team members never see a
 // colleague's personal creator conversations.
-router.get("/business/me/inbox/categories", listBusinessInboxCategories)
+router.get("/business/me/inbox/categories", requireBusinessPermission("canReadInbox"), listBusinessInboxCategories)
 router.post("/business/me/inbox/categories", requireBusinessManager, createBusinessInboxCategory)
 router.patch("/business/me/inbox/categories/:categoryId", requireBusinessManager, updateBusinessInboxCategory)
 router.delete("/business/me/inbox/categories/:categoryId", requireBusinessManager, deleteBusinessInboxCategory)
-router.post("/business/me/inbox/conversations/bulk", requireBusinessSender, bulkUpdateBusinessConversations)
-router.delete("/business/me/inbox/trash", requireBusinessSender, emptyBusinessInboxTrash)
-router.get("/business/me/inbox/conversations", listBusinessConversations)
-router.get("/business/me/inbox/conversations/:conversationId", getBusinessConversation)
-router.get("/business/me/inbox/messages/:messageId/attachments/:index", downloadBusinessAttachment)
-router.patch("/business/me/inbox/conversations/:conversationId", updateBusinessConversation)
+router.post("/business/me/inbox/conversations/bulk", requireBusinessInboxManager, bulkUpdateBusinessConversations)
+router.delete("/business/me/inbox/trash", requireBusinessInboxManager, emptyBusinessInboxTrash)
+router.get("/business/me/inbox/conversations", requireBusinessPermission("canReadInbox"), listBusinessConversations)
+router.get("/business/me/inbox/conversations/:conversationId", requireBusinessPermission("canReadInbox"), getBusinessConversation)
+router.get("/business/me/inbox/messages/:messageId/attachments/:index", requireBusinessPermission("canReadInbox"), downloadBusinessAttachment)
+router.patch("/business/me/inbox/conversations/:conversationId", requireBusinessInboxManager, updateBusinessConversation)
 router.post("/business/me/inbox/conversations", requireBusinessSender, sendBusinessEmail)
 router.post("/business/me/inbox/conversations/:conversationId/reply", requireBusinessSender, replyBusinessConversation)
 

@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express"
-import { BusinessMembership } from "../models/businessMembership.js"
+import { BusinessMembership, resolveBusinessAccessPermissions, type BusinessAccessPermissions } from "../models/businessMembership.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
 
 declare global {
@@ -22,6 +22,22 @@ export async function requireBusinessMember(req: Request, res: Response, next: N
     const workspace = await BusinessWorkspace.findOne({ _id: membership.workspaceId, status: "active" })
     if (!workspace) return res.status(404).json({ error: "business_workspace_not_found" })
 
+    // The workspace creator is the authority for ownership. Membership role
+    // data can be stale in older/manual records, so never let that inconsistency
+    // lock the actual owner out of workspace management.
+    if (String(workspace.ownerUserId) === userId && membership.role !== "owner") {
+      membership.role = "owner"
+      membership.permissions = undefined
+      await BusinessMembership.updateOne(
+        { _id: membership._id, workspaceId: workspace._id, userId },
+        { $set: { role: "owner" }, $unset: { permissions: 1 } },
+      ).catch((error) => {
+        // Keep the verified owner authorized for this request, then retry the
+        // persisted repair on the next request if the database is unavailable.
+        console.error("[requireBusinessMember] could not repair workspace owner role:", error)
+      })
+    }
+
     req.businessMembership = membership
     req.businessWorkspace = workspace
     return next()
@@ -33,16 +49,44 @@ export async function requireBusinessMember(req: Request, res: Response, next: N
 
 export function requireBusinessManager(req: Request, res: Response, next: NextFunction) {
   if (!req.businessMembership) return res.status(403).json({ error: "business_membership_required" })
-  if (!["owner", "admin"].includes(String(req.businessMembership.role))) {
+  const isWorkspaceOwner = String(req.businessWorkspace?.ownerUserId || "") === String(req.user?._id || "")
+  if (!isWorkspaceOwner && !["owner", "admin"].includes(String(req.businessMembership.role))) {
     return res.status(403).json({ error: "business_admin_required" })
   }
   return next()
 }
 
-export function requireBusinessSender(req: Request, res: Response, next: NextFunction) {
-  if (!req.businessMembership) return res.status(403).json({ error: "business_membership_required" })
-  if (!["owner", "admin", "sender"].includes(String(req.businessMembership.role))) {
-    return res.status(403).json({ error: "business_sender_permission_required" })
+export type BusinessPermissionKey = Exclude<keyof BusinessAccessPermissions, "mailboxIds">
+
+export function businessHasPermission(req: Request, permission: BusinessPermissionKey) {
+  if (["owner", "admin"].includes(String(req.businessMembership?.role))) return true
+  return resolveBusinessAccessPermissions(req.businessMembership)[permission] === true
+}
+
+export function businessCanAccessMailbox(req: Request, mailboxId: string) {
+  if (["owner", "admin"].includes(String(req.businessMembership?.role))) return true
+  const allowed = resolveBusinessAccessPermissions(req.businessMembership).mailboxIds
+  return allowed === null || allowed.includes(String(mailboxId))
+}
+
+export function requireBusinessPermission(permission: BusinessPermissionKey) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.businessMembership) return res.status(403).json({ error: "business_membership_required" })
+    if (!businessHasPermission(req, permission)) {
+      const error = permission === "canReadInbox" ? "business_inbox_permission_required"
+        : permission === "canManageInbox" ? "business_inbox_manage_permission_required"
+          : permission === "canSendEmail" ? "business_send_permission_required"
+            : "business_creator_search_permission_required"
+      return res.status(403).json({ error })
+    }
+    return next()
   }
-  return next()
+}
+
+export function requireBusinessSender(req: Request, res: Response, next: NextFunction) {
+  return requireBusinessPermission("canSendEmail")(req, res, next)
+}
+
+export function requireBusinessInboxManager(req: Request, res: Response, next: NextFunction) {
+  return requireBusinessPermission("canManageInbox")(req, res, next)
 }

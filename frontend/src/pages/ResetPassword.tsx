@@ -5,6 +5,7 @@ import { authClient } from "../lib/authClient"
 export default function ResetPassword() {
   const [sp] = useSearchParams()
   const navigate = useNavigate()
+  const isBusinessSetup = sp.get("business") === "1"
 
   // BA gera o link como `${redirectTo}?token=...`
   const token = useMemo(() => sp.get("token") || "", [sp])
@@ -30,7 +31,7 @@ export default function ResetPassword() {
         return
       }
       setOk(true)
-      setTimeout(() => navigate("/login"), 1500)
+      setTimeout(() => navigate(isBusinessSetup ? "/business/login" : "/login"), 1500)
     } catch (e: any) {
       setError(e?.message || "Failed to reset password")
     } finally {

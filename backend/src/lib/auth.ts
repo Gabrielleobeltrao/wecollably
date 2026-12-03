@@ -8,8 +8,11 @@ import { User } from "../models/user.js"
 import { makeUniqueUsername, slugifyToUsername } from "./username.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
+import { BusinessInvitation } from "../models/businessInvitation.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { sendPushOnce } from "../services/webPush.js"
+import { getMailDomain } from "../services/adminEmail.js"
+import { hashBusinessInvitationToken } from "./businessInvitation.js"
 import {
   AFFILIATE_COOKIE_DOMAIN,
   AFFILIATE_COOKIE_NAME,
@@ -55,6 +58,14 @@ function forceCallbackURL(url: string, callbackURL: string): string {
   }
 }
 
+async function authEmailDestination(user: any) {
+  const userId = String(user?.id || user?._id || "")
+  if (!userId) return String(user?.email || "")
+  const stored = await User.findById(userId).select("role +recoveryEmail").lean() as any
+  if (stored?.role === "Business" && stored?.recoveryEmail) return String(stored.recoveryEmail)
+  return String(user?.email || stored?.email || "")
+}
+
 export const auth = betterAuth({
   database: mongodbAdapter(db, {
     client,
@@ -81,13 +92,19 @@ export const auth = betterAuth({
     requireEmailVerification: false,
     minPasswordLength: 8,
     sendResetPassword: async ({ user, url }) => {
-      const linkUrl = forceCallbackURL(url, `${FRONT_BASE}/login`)
+      const destination = await authEmailDestination(user)
+      const userId = String((user as any)?.id || (user as any)?._id || "")
+      const storedUser: any = userId ? await User.findById(userId).select("role").lean() : null
+      const resetPage = storedUser?.role === "Business"
+        ? `${FRONT_BASE}/reset-password?business=1`
+        : `${FRONT_BASE}/reset-password`
+      const linkUrl = forceCallbackURL(url, resetPage)
       const { subject, html } = await renderSystemTriggerHtml("system_password_reset", {
         resetUrl:  linkUrl,
         firstName: (user as any).firstName || (user as any).name || "",
         email:     user.email,
       })
-      await sendSystemEmail(user.email, subject, html)
+      await sendSystemEmail(destination, subject, html)
     },
     resetPasswordTokenExpiresIn: 30 * 60, // 30min
   },
@@ -95,6 +112,7 @@ export const auth = betterAuth({
   // ===== Email verification =====
   emailVerification: {
     sendVerificationEmail: async ({ user, url }) => {
+      const destination = await authEmailDestination(user)
       // BA por default redireciona pra `${baseURL}/` (backend) depois de
       // verificar — cai no JSON do healthcheck. Força callbackURL pro front.
       const linkUrl = forceCallbackURL(url, `${FRONT_BASE}/HomeCreator`)
@@ -103,7 +121,7 @@ export const auth = betterAuth({
         firstName: (user as any).firstName || (user as any).name || "",
         email:     user.email,
       })
-      await sendSystemEmail(user.email, subject, html)
+      await sendSystemEmail(destination, subject, html)
     },
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
@@ -137,6 +155,7 @@ export const auth = betterAuth({
     additionalFields: {
       firstName: { type: "string", required: false, input: true },
       lastName:  { type: "string", required: false, input: true },
+      recoveryEmail: { type: "string", required: false, input: false, returned: false },
       // Authorization data is server-owned; do not accept it on signup or
       // Better Auth's generic update-user endpoint.
       role:      { type: "string", required: false, defaultValue: "Creator", input: false },
@@ -148,7 +167,12 @@ export const auth = betterAuth({
     // Better Auth permite redefinir email do user (mandando verificação nova).
     changeEmail: {
       enabled: true,
-      sendChangeEmailVerification: async ({ newEmail, url }: { user: unknown; newEmail: string; url: string }) => {
+      sendChangeEmailVerification: async ({ user, newEmail, url }: { user: unknown; newEmail: string; url: string }) => {
+        const currentUserId = String((user as any)?.id || (user as any)?._id || "")
+        const currentUser: any = currentUserId ? await User.findById(currentUserId).select("role").lean() : null
+        if (currentUser?.role === "Business") {
+          throw new Error("Business sign-in emails are managed by the workspace and cannot be changed here.")
+        }
         const linkUrl = forceCallbackURL(url, `${FRONT_BASE}/HomeCreator`)
         // Reusa o template system_email_verify pra confirmação de novo email
         const { html } = await renderSystemTriggerHtml("system_email_verify", {
@@ -164,18 +188,38 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        before: async (user) => {
-          // Bloqueia @wecollably.com — esses endereços são gerados pelo sistema,
-          // ninguém deveria conseguir cadastrar usando um deles como signup
-          // email (vetor de abuso pra email descartável).
+        before: async (user, context) => {
           const email = String(user.email || "").toLowerCase().trim()
-          if (/@(?:.*\.)?wecollably\.com$/i.test(email)) {
-            throw new Error("Signup with @wecollably.com addresses is not allowed.")
-          }
           const data = { ...user } as typeof user & { username?: string; role?: string }
-          // Signup always creates a Creator. Administrator roles are granted
-          // only by the authenticated admin management flow.
-          data.role = "Creator"
+
+          const configuredDomain = getMailDomain() || "wecollably.com"
+          const isPlatformEmail = email.endsWith(`@${configuredDomain}`) || /@(?:[^@]+\.)?wecollably\.com$/i.test(email)
+          let businessInvitation: any = null
+          if (isPlatformEmail) {
+            const token = String(context?.getHeader("x-business-invite-token") || "")
+            if (token.length >= 32 && token.length <= 128) {
+              businessInvitation = await BusinessInvitation.findOne({
+                tokenHash: hashBusinessInvitationToken(token),
+                email,
+                status: "pending",
+                expiresAt: { $gt: new Date() },
+              }).lean()
+            }
+            // Internal login addresses may only be claimed through a valid,
+            // single-use invitation to a Business workspace.
+            if (!businessInvitation || !businessInvitation.recoveryEmail) {
+              throw new Error("A valid WeCollably Business invitation is required for this sign-up.")
+            }
+            ;(data as any).firstName = businessInvitation.firstName
+            ;(data as any).lastName = businessInvitation.lastName
+            ;(data as any).recoveryEmail = businessInvitation.recoveryEmail
+            data.role = "Business"
+          } else {
+            // Signup always creates a Creator. Administrator and Business
+            // roles are assigned only by their authenticated provisioning flows.
+            data.role = "Creator"
+          }
+
           const fullNameParts = String((data as any).name || "").trim().split(/\s+/).filter(Boolean)
           const firstName = String((data as any).firstName || fullNameParts[0] || "")
           const lastName = String((data as any).lastName || fullNameParts.slice(1).join(" "))
@@ -183,6 +227,17 @@ export const auth = betterAuth({
           const base = slugifyToUsername(firstName, lastName, emailLocal)
           data.username = await makeUniqueUsername(base)
           return { data }
+        },
+      },
+      update: {
+        before: async (changes, context) => {
+          if (!("email" in changes)) return
+          const sessionUserId = String((context as any)?.context?.session?.user?.id || "")
+          if (!sessionUserId) return
+          const currentUser = await User.findById(sessionUserId).select("role").lean() as any
+          if (currentUser?.role === "Business") {
+            throw new Error("Business sign-in emails are managed by the workspace and cannot be changed here.")
+          }
         },
       },
     },

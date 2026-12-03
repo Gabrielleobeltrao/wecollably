@@ -720,32 +720,61 @@ export async function getPublicCreatorProfile(slug: string): Promise<PublicCreat
 }
 
 export type BusinessRole = "owner" | "admin" | "sender" | "viewer"
+export const BUSINESS_CATEGORIES = [
+  "Beauty & Personal Care",
+  "Fashion & Apparel",
+  "Food & Beverage",
+  "Health & Wellness",
+  "Home & Lifestyle",
+  "Travel & Hospitality",
+  "Technology",
+  "Entertainment",
+  "Retail & E-commerce",
+  "Other",
+] as const
+export type BusinessAccessPermissions = {
+  canReadInbox: boolean
+  canManageInbox: boolean
+  canSendEmail: boolean
+  canSearchCreators: boolean
+  /** null grants access to all current and future addresses. */
+  mailboxIds: string[] | null
+}
 export type BusinessWorkspaceProfile = {
   id: string
   name: string
   slug: string
   description: string
   category: string
+  categories: string[]
   tags: string[]
   website: string
   contactEmail: string
-  contactPhone: string
+  contactEmailVisible: boolean
   city: string
   country: string
   bannerUrl: string
   logoUrl?: string
-  contacts: Array<{ id: string; name: string; title: string; email: string; phone: string }>
+  contacts: Array<{ id: string; name: string; email: string; visible: boolean }>
   createdAt?: string
   updatedAt?: string
 }
 export type BusinessWorkspaceOverview = {
   workspace: BusinessWorkspaceProfile
-  membership: { userId: string; role: BusinessRole }
-  team: Array<{ userId: string; role: BusinessRole; status: string; name: string; email: string; platformEmail: string; joinedAt?: string }>
-  invitations: Array<{ id: string; email: string; role: Exclude<BusinessRole, "owner">; expiresAt: string; createdAt: string }>
+  membership: { userId: string; role: BusinessRole; permissions: BusinessAccessPermissions; firstName?: string }
+  team: Array<{ userId: string; role: BusinessRole; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; status: string; name: string; email: string; platformEmail: string; joinedAt?: string }>
+  invitations: Array<{ id: string; firstName: string; lastName: string; email: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; expiresAt: string; createdAt: string }>
   mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; isPrimary: boolean; isActive: boolean; createdAt?: string }>
   platformEmail: string
   mailDomain: string
+}
+export type BusinessDashboardStats = {
+  emailsReceived: number
+  contacts: number
+  inboundConversations: number
+  repliedConversations: number
+  responseRate: number | null
+  scope: "all" | "assigned"
 }
 export type BusinessCreatorDirectoryResponse = {
   creators: PublicCreatorProfile[]
@@ -755,6 +784,7 @@ export type BusinessCreatorDirectoryResponse = {
   total: number
   pages: number
 }
+export type BusinessCreatorDirectoryMetric = "audience" | "mediaCount" | "avgViews" | "engagementRate" | "avgLikes" | "avgComments"
 export type BusinessCreatorDirectoryFilters = {
   page?: number
   limit?: number
@@ -762,6 +792,10 @@ export type BusinessCreatorDirectoryFilters = {
   niches?: string[]
   region?: string
   platform?: "all" | "instagram" | "tiktok" | "youtube"
+  metric?: BusinessCreatorDirectoryMetric
+  minMetric?: number
+  maxMetric?: number
+  /** Legacy audience bounds retained for older callers. */
   minFollowers?: number
   maxFollowers?: number
 }
@@ -815,6 +849,10 @@ export function getMyBusinessWorkspace(): Promise<BusinessWorkspaceOverview> {
   return businessRequest("/business/me")
 }
 
+export function getBusinessDashboardStats(): Promise<BusinessDashboardStats> {
+  return businessRequest("/business/me/dashboard-stats")
+}
+
 export function listBusinessCreators(params: BusinessCreatorDirectoryFilters = {}): Promise<BusinessCreatorDirectoryResponse> {
   const query = new URLSearchParams()
   if (params.page) query.set("page", String(params.page))
@@ -823,6 +861,9 @@ export function listBusinessCreators(params: BusinessCreatorDirectoryFilters = {
   if (params.niches?.length) query.set("niches", params.niches.join(","))
   if (params.region?.trim()) query.set("region", params.region.trim())
   if (params.platform && params.platform !== "all") query.set("platform", params.platform)
+  if (params.metric) query.set("metric", params.metric)
+  if (params.minMetric !== undefined) query.set("minMetric", String(params.minMetric))
+  if (params.maxMetric !== undefined) query.set("maxMetric", String(params.maxMetric))
   if (params.minFollowers !== undefined) query.set("minFollowers", String(params.minFollowers))
   if (params.maxFollowers !== undefined) query.set("maxFollowers", String(params.maxFollowers))
   const queryString = query.toString()
@@ -830,7 +871,7 @@ export function listBusinessCreators(params: BusinessCreatorDirectoryFilters = {
   return businessRequest(`/business/me/creators${suffix}`)
 }
 
-export function createBusinessWorkspace(payload: { name: string; contactEmail: string; contactPhone: string }): Promise<BusinessWorkspaceOverview> {
+export function createBusinessWorkspace(payload: { name: string; contactEmail: string }): Promise<BusinessWorkspaceOverview> {
   return businessRequest("/business/workspaces", "POST", payload)
 }
 
@@ -864,8 +905,20 @@ export function deleteBusinessMailbox(mailboxId: string): Promise<{ ok: true }> 
   return businessRequest(`/business/me/mailboxes/${encodeURIComponent(mailboxId)}`, "DELETE")
 }
 
-export function inviteBusinessMember(payload: { email: string; role: Exclude<BusinessRole, "owner"> }) {
-  return businessRequest<{ invitation: BusinessWorkspaceOverview["invitations"][number]; inviteUrl: string; emailSent: boolean }>("/business/me/invitations", "POST", payload)
+export function getBusinessTeamLoginOptions(payload: { firstName: string; lastName: string }): Promise<{ options: string[] }> {
+  return businessRequest("/business/me/team/login-options", "POST", payload)
+}
+
+export function createBusinessTeamMember(payload: { firstName: string; lastName: string; loginEmail: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; permissions: BusinessAccessPermissions; showEmailToCreators: boolean }) {
+  return businessRequest<{ member: { userId: string; name: string; platformEmail: string; recoveryEmail: string }; setupEmailSent: boolean }>("/business/me/team", "POST", payload)
+}
+
+export function resendBusinessTeamSetupEmail(userId: string) {
+  return businessRequest<{ ok: true; emailSent: boolean; recoveryEmail: string }>(`/business/me/team/${encodeURIComponent(userId)}/setup-email`, "POST", {})
+}
+
+export function getBusinessInvitation(token: string): Promise<{ invitation: { firstName: string; lastName: string; email: string; platformLogin: boolean; workspaceName: string; expiresAt: string } }> {
+  return businessRequest(`/business/invitations/${encodeURIComponent(token)}`)
 }
 
 export function acceptBusinessInvitation(token: string): Promise<{ ok: true; workspaceName: string }> {
@@ -878,6 +931,14 @@ export function revokeBusinessInvitation(invitationId: string): Promise<{ ok: tr
 
 export function updateBusinessMemberRole(userId: string, role: Exclude<BusinessRole, "owner">): Promise<{ ok: true; role: BusinessRole }> {
   return businessRequest(`/business/me/team/${encodeURIComponent(userId)}`, "PATCH", { role })
+}
+
+export function updateBusinessMemberPermissions(userId: string, role: Exclude<BusinessRole, "owner">, permissions: BusinessAccessPermissions, showEmailToCreators?: boolean): Promise<{ ok: true; permissions: BusinessAccessPermissions }> {
+  return businessRequest(`/business/me/team/${encodeURIComponent(userId)}/permissions`, "PATCH", { role, permissions, ...(showEmailToCreators === undefined ? {} : { showEmailToCreators }) })
+}
+
+export function updateBusinessMemberCreatorVisibility(userId: string, visible: boolean): Promise<{ ok: true; visible: boolean }> {
+  return businessRequest(`/business/me/team/${encodeURIComponent(userId)}/creator-visibility`, "PATCH", { visible })
 }
 
 export function removeBusinessMember(userId: string): Promise<{ ok: true }> {
@@ -2446,6 +2507,9 @@ export type Brand = {
   tags: string[]
   emailList: BrandEmail[] | string[]
   imageUrl?: string
+  /** Business cover image; `imageUrl` remains the business logo/avatar. */
+  bannerUrl?: string
+  isWeCollabBusinessBrand?: boolean
   createdAt?: string
   updatedAt?: string
   // Stats pré-computadas pra ranking + badges no card/popup.
@@ -2485,6 +2549,37 @@ export type ListBrandsResponse = {
   // Score threshold pro badge "Popular" (top 10% dinâmico).
   // Brand com stats.score >= esse valor ganha o badge.
   popularThreshold?: number
+}
+
+export type AdminBrandEmailActivitySummary = {
+  sentCount: number
+  replyCount: number
+}
+
+export type AdminBrandEmailActivityEvent = {
+  id: string
+  conversationId: string
+  direction: "outbound" | "inbound"
+  fromAddress: string
+  fromName: string
+  toAddress: string
+  subject: string
+  status: string
+  isFollowup: boolean
+  createdAt: string
+  creatorName: string
+  creatorEmail: string
+}
+
+export type AdminBrandEmailActivityResponse = {
+  brandId: string
+  sentCount: number
+  replyCount: number
+  total: number
+  page: number
+  limit: number
+  totalPages: number
+  data: AdminBrandEmailActivityEvent[]
 }
 
 function qs(params: Record<string, any>) {
@@ -2530,6 +2625,31 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to list brands")
   return data as ListBrandsResponse
+}
+
+/** Admin-only all-time send/reply totals for the visible brand list. */
+export async function getAdminBrandEmailActivitySummaries(ids: string[]): Promise<Record<string, AdminBrandEmailActivitySummary>> {
+  if (!ids.length) return {}
+  const query = new URLSearchParams({ ids: ids.join(",") })
+  const res = await apiFetch(`${BASE_URL}/admin/brands/email-activity-summary?${query}`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load brand email activity")
+  return (data?.data || {}) as Record<string, AdminBrandEmailActivitySummary>
+}
+
+/** Admin-only paginated email activity log for one brand. */
+export async function getAdminBrandEmailActivity(
+  id: string,
+  params: { page?: number; limit?: number } = {},
+): Promise<AdminBrandEmailActivityResponse> {
+  const query = new URLSearchParams({
+    page: String(params.page ?? 1),
+    limit: String(params.limit ?? 10),
+  })
+  const res = await apiFetch(`${BASE_URL}/admin/brands/${encodeURIComponent(id)}/email-activity?${query}`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load brand email activity")
+  return data as AdminBrandEmailActivityResponse
 }
 
 // GET /brands/:id

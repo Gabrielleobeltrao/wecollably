@@ -3,6 +3,7 @@ import { Mail, ArrowUpRight, Users, Crown, Inbox } from "lucide-react"
 import { toPublicUrl, type Brand as ApiBrand } from "../lib/api"
 import { getBrandReplyRate } from "../lib/brandStats"
 import PopularBadge from "./PopularBadge"
+import WeCollabVerifiedBadge from "./WeCollabVerifiedBadge"
 
 type Props = {
   brand: ApiBrand
@@ -24,7 +25,8 @@ function getContactCounts(brand: ApiBrand): { total: number; pro: number } {
 
 export default function BrandPreview({ brand, onReadMore, onContact, popularThreshold, firstPitchTarget }: Props) {
   const [imgError, setImgError] = useState(false)
-  const hasImage = !!brand.imageUrl && !imgError
+  const cardImage = brand.bannerUrl || brand.imageUrl
+  const hasImage = !!cardImage && !imgError
   const tags = Array.isArray(brand.tags) ? brand.tags.filter(t => t && t.trim() !== "") : []
 
   return (
@@ -37,7 +39,7 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
       <div className="relative flex-1 min-h-0 overflow-hidden bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
         {hasImage ? (
           <img
-            src={toPublicUrl(brand.imageUrl)}
+            src={toPublicUrl(cardImage)}
             loading="lazy"
             decoding="async"
             alt={brand.name}
@@ -72,7 +74,10 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
 
         {/* Conteúdo sobreposto no bottom da imagem */}
         <div className="absolute bottom-0 left-0 right-0 p-5 text-white">
-          <h2 className="text-xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>
+            {brand.isWeCollabBusinessBrand && <WeCollabVerifiedBadge label="WeCollab Business" variant="overlay" title="Official WeCollab for Business brand" />}
+          </div>
           {tags.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-2">
               {tags.slice(0, 3).map(t => (

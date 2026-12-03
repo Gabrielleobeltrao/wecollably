@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom"
-import { Building2, Home, Inbox, UsersRound } from "lucide-react"
+import { Building2, ContactRound, Home, Inbox, UsersRound } from "lucide-react"
 import BrandLoadingLogo from "../BrandLoadingLogo"
 import GlobalLoadingOverlay from "../GlobalLoadingOverlay"
 import { getMyBusinessWorkspace, type BusinessWorkspaceOverview } from "../../lib/api"
@@ -23,11 +23,19 @@ const NAV_ITEMS = [
   { path: "/business/home", label: "Home", icon: Home },
   { path: "/business/inbox", label: "Inbox", icon: Inbox },
   { path: "/business/creators", label: "Creators", icon: UsersRound },
+  { path: "/business/manage", label: "Team", icon: ContactRound },
 ] as const
 const NAV_ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
 
-function BusinessNav({ role, name }: { role: string; name: string }) {
+function BusinessNav({ overview }: { overview: BusinessWorkspaceOverview }) {
   const location = useLocation()
+  const isManager = ["owner", "admin"].includes(overview.membership.role)
+  const navItems = NAV_ITEMS.filter((item) => {
+    if (item.path === "/business/inbox") return overview.membership.permissions.canReadInbox
+    if (item.path === "/business/creators") return overview.membership.permissions.canSearchCreators
+    if (item.path === "/business/manage") return isManager
+    return true
+  })
   const navItem = (item: typeof NAV_ITEMS[number], mobile = false) => {
     const Icon = item.icon
     const active = location.pathname === item.path
@@ -50,10 +58,10 @@ function BusinessNav({ role, name }: { role: string; name: string }) {
             <img src="/wecollably-white.svg" alt="WeCollably" className="h-9 w-auto" />
           </Link>
           <nav aria-label="Business navigation" className="mt-6 flex w-full flex-col gap-0.5">
-            {NAV_ITEMS.map((item) => navItem(item))}
+            {navItems.map((item) => navItem(item))}
           </nav>
         </div>
-        <Link to="/business/profile" aria-label="Business profile and settings" title={`${name} · ${role}`} className="relative flex h-[48px] w-full flex-col items-center justify-center gap-[2px] px-[5px] text-white">
+        <Link to="/business/profile" aria-label="Business profile and settings" title={`${overview.workspace.name} · ${overview.membership.role}`} className="relative flex h-[48px] w-full flex-col items-center justify-center gap-[2px] px-[5px] text-white">
           <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5"><Building2 {...NAV_ICON_PROPS} /></span>
           <span className="max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">Profile</span>
           <span className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${profileActive ? "bg-white" : "bg-opacity-0"}`} />
@@ -63,7 +71,7 @@ function BusinessNav({ role, name }: { role: string; name: string }) {
     <nav aria-label="Business navigation" className="fixed bottom-0 left-0 right-0 z-[200] lg:hidden">
       <div className="mx-auto max-w-[420px] px-3 pb-2 pt-2">
         <div className="flex items-center justify-around rounded-[18px] gradient-brand px-3 py-1.5 text-white shadow-xl">
-          {NAV_ITEMS.map((item) => navItem(item, true))}
+          {navItems.map((item) => navItem(item, true))}
           <Link to="/business/profile" aria-label="Business profile and settings" title="Profile" className="flex h-10 w-10 items-center justify-center text-white"><div className="[&_svg]:h-6 [&_svg]:w-6"><Building2 {...NAV_ICON_PROPS} /></div></Link>
         </div>
       </div>
@@ -107,7 +115,7 @@ export default function BusinessLayout({ children }: { children?: ReactNode }) {
 
   return <BusinessContext.Provider value={{ overview, refresh, setOverview }}>
     <main className="app-canvas relative flex h-dvh overflow-hidden text-[#0f172a]">
-      <BusinessNav role={overview.membership.role} name={overview.workspace.name} />
+      <BusinessNav overview={overview} />
       <div className="relative z-10 min-w-0 flex-1 overflow-auto pb-[68px] lg:pb-0">{children ?? <Outlet />}</div>
       <GlobalLoadingOverlay />
     </main>
