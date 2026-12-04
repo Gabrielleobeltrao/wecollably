@@ -30,6 +30,87 @@ type ResendEvent = {
   }
 }
 
+function brandEmailVerificationPipeline(
+  targets: string[],
+  kind: "delivered" | "bounced",
+  at: Date,
+  reason = "",
+) {
+  const events = targets.map((email) => kind === "delivered"
+    ? { email, lastDeliveredAt: at }
+    : { email, bouncedAt: at, bounceReason: reason, bounceCount: 1 })
+  const targetEmails = { $literal: targets }
+  const history = {
+    $reduce: {
+      input: { $literal: events },
+      initialValue: { $ifNull: ["$emailVerificationHistory", []] },
+      in: {
+        $let: {
+          vars: { incoming: "$$this", key: "$$this.email" },
+          in: {
+            $cond: [
+              { $in: ["$$key", { $map: { input: "$$value", as: "saved", in: "$$saved.email" } }] },
+              {
+                $map: {
+                  input: "$$value",
+                  as: "saved",
+                  in: {
+                    $cond: [
+                      { $eq: ["$$saved.email", "$$key"] },
+                      kind === "bounced"
+                        ? {
+                          $mergeObjects: [
+                            "$$saved",
+                            "$$incoming",
+                            { bounceCount: { $add: [{ $ifNull: ["$$saved.bounceCount", 0] }, 1] } },
+                          ],
+                        }
+                        : { $mergeObjects: ["$$saved", "$$incoming"] },
+                      "$$saved",
+                    ],
+                  },
+                },
+              },
+              {
+                $concatArrays: [
+                  "$$value",
+                  [{ $mergeObjects: [{ email: "$$incoming.email", lastDeliveredAt: null, bouncedAt: null, bounceCount: 0, bounceReason: null }, "$$incoming"] }],
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+  }
+  const emailList = {
+    $map: {
+      input: { $ifNull: ["$emailList", []] },
+      as: "row",
+      in: {
+        $cond: [
+          { $in: [{ $toLower: "$$row.email" }, targetEmails] },
+          kind === "delivered"
+            ? { $mergeObjects: ["$$row", { lastDeliveredAt: at }] }
+            : {
+              $mergeObjects: [
+                "$$row",
+                {
+                  bouncedAt: at,
+                  bounceReason: reason,
+                  bounceCount: { $add: [{ $ifNull: ["$$row.bounceCount", 0] }, 1] },
+                },
+              ],
+            },
+          "$$row",
+        ],
+      },
+    },
+  }
+
+  return [{ $set: { emailList, emailVerificationHistory: history } }]
+}
+
 /**
  * POST /webhooks/resend-events
  *
@@ -170,30 +251,25 @@ export async function resendEventsWebhook(req: Request, res: Response) {
     .map((e: string) => String(e).toLowerCase().trim())
     .filter(Boolean)
 
-  // ===== email.delivered → marca lastDeliveredAt =====
-  // Prova de que o email é VÁLIDO e funcional agora. UI mostra como "Verified".
+  // ===== Delivery/bounce status for brand contacts =====
+  // Keep the current contact row and a private, durable history in sync. The
+  // latter survives Business contact visibility changes and directory syncs.
   if (type === "email.delivered" && targets.length > 0) {
+    const deliveredAt = evt.created_at ? new Date(evt.created_at) : new Date()
     const r = await Brand.updateMany(
-      { "emailList.email": { $in: targets } },
-      { $set: { "emailList.$[em].lastDeliveredAt": new Date() } },
-      { arrayFilters: [{ "em.email": { $in: targets } }] },
+      { $or: [{ "emailList.email": { $in: targets } }, { "emailVerificationHistory.email": { $in: targets } }] },
+      brandEmailVerificationPipeline(targets, "delivered", deliveredAt) as any,
     )
     console.log(`[resendEvents] delivered ${targets.join(",")} — touched ${r.modifiedCount} brand(s)`)
   }
 
-  // ===== Bounce/complaint → marca BrandEmail como inválido =====
+  // ===== Bounce/complaint → mark the address as bounced =====
   if ((type === "email.bounced" || type === "email.complained") && targets.length > 0) {
     const reason = evt.data?.bounce?.message || evt.data?.bounce?.subType || type
+    const bouncedAt = evt.created_at ? new Date(evt.created_at) : new Date()
     const r = await Brand.updateMany(
-      { "emailList.email": { $in: targets } },
-      {
-        $set: {
-          "emailList.$[em].bouncedAt":    new Date(),
-          "emailList.$[em].bounceReason": reason,
-        },
-        $inc: { "emailList.$[em].bounceCount": 1 },
-      },
-      { arrayFilters: [{ "em.email": { $in: targets } }] },
+      { $or: [{ "emailList.email": { $in: targets } }, { "emailVerificationHistory.email": { $in: targets } }] },
+      brandEmailVerificationPipeline(targets, "bounced", bouncedAt, reason) as any,
     )
     console.log(`[resendEvents] bounced ${targets.join(",")} — touched ${r.modifiedCount} brand(s)`)
   }

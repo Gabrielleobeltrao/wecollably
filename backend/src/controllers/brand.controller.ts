@@ -43,7 +43,12 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
   // Presence flag: prefere imageData (quando o doc veio sem .select), cai pra imageMime
   // (quando a listagem exclui imageData mas inclui imageMime como indicador leve).
   const hasImage = !!doc.imageData || !!doc.imageMime
-  const { imageData: _imageData, imageMime: _imageMime, ...rest } = doc
+  const {
+    imageData: _imageData,
+    imageMime: _imageMime,
+    emailVerificationHistory: _emailVerificationHistory,
+    ...rest
+  } = doc
   // Filtra emails marcados como inválidos (bounced) — escondidos automaticamente
   // pra UI normal. Admin passa includeBounced=true pra ver o estado completo
   // (e mostrar ícone de "✗ inválido" pros que vieram com bouncedAt).

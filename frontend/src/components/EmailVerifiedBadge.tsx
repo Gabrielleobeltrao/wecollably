@@ -30,8 +30,8 @@ function relativeDays(iso: string): string {
 }
 
 /**
- * Pílula de status do email: roxo (WeCollab verified), cinza (sem dados), vermelho (bounced).
- * Hover (desktop) OU tap (mobile) → popover com data de "Last verified".
+ * Email delivery status: purple (delivery confirmed), gray (no event yet), red (bounced).
+ * Hover (desktop) or tap (mobile) shows the latest delivery/bounce details.
  *
  * Popover é renderizado via Portal pra escapar de overflow:hidden de
  * containers ancestrais (modais, scroll containers, etc.).
@@ -53,7 +53,7 @@ export default function EmailVerifiedBadge({
       if (!t) return
       const rect = t.getBoundingClientRect()
       // Centraliza horizontalmente sob o trigger; clampa pra não sair da tela
-      const POPOVER_W = 240
+      const POPOVER_W = 280
       const GAP = 8
       let left = rect.left + rect.width / 2 - POPOVER_W / 2
       left = Math.max(8, Math.min(window.innerWidth - POPOVER_W - 8, left))
@@ -88,7 +88,7 @@ export default function EmailVerifiedBadge({
     }
   }, [open])
 
-  // ===== Resolve estado: bounced > verified > unknown =====
+  // ===== Resolve estado: bounced > delivered > unknown =====
   let state: "bounced" | "verified" | "unknown"
   if (bouncedAt) state = "bounced"
   else if (lastDeliveredAt) state = "verified"
@@ -101,7 +101,7 @@ export default function EmailVerifiedBadge({
     },
     verified: {
       wrap: "bg-[#f4effb] text-[#5e51a8] ring-[#e9e3ff] hover:bg-[#ebe4f8]",
-      icon: <WeCollabVerifiedBadge iconOnly size={size * 0.7} title="Email confirmed by WeCollab delivery history" />,
+      icon: <WeCollabVerifiedBadge iconOnly size={size * 0.7} title="Delivery confirmed by Resend" />,
     },
     unknown: {
       wrap: "bg-[#f0f2f6] text-[#98a2b3] ring-[#e6e8ec] hover:bg-[#e6e8ec]",
@@ -113,16 +113,16 @@ export default function EmailVerifiedBadge({
   let title: string
   let line: string
   if (state === "bounced") {
-    title = "Email bounced"
+    title = "Bounce reported"
     line = bounceReason
       ? `${bounceReason} · ${fmtDate(bouncedAt!)}`
       : `Marked invalid ${relativeDays(bouncedAt!)} (${fmtDate(bouncedAt!)})`
   } else if (state === "verified") {
-    title = "WeCollab verified email"
-    line = `Last delivered ${relativeDays(lastDeliveredAt!)} (${fmtDate(lastDeliveredAt!)})`
+    title = "Delivery confirmed"
+    line = `Resend marked it delivered ${relativeDays(lastDeliveredAt!)} (${fmtDate(lastDeliveredAt!)})`
   } else {
-    title = "Not yet verified"
-    line = "No delivery confirmation on file. Send the first email to verify."
+    title = "No delivery record yet"
+    line = "No successful delivery is on file. This address is not marked invalid; its receiving server has not been confirmed yet."
   }
 
   const titleColor = state === "bounced" ? "text-red-600"
@@ -164,11 +164,12 @@ export default function EmailVerifiedBadge({
             // o cursor entra no popover (desktop).
             onMouseEnter={() => setOpen(true)}
             onMouseLeave={() => setOpen(false)}
-            className="fixed z-[10000] w-[240px] rounded-xl border border-[#e6e8ec] bg-white shadow-2xl shadow-black/10 px-3 py-2"
+            className="fixed z-[10000] w-[280px] rounded-xl border border-[#e6e8ec] bg-white px-3 py-2 shadow-2xl shadow-black/10"
             style={{ top: pos.top, left: pos.left }}
           >
             <div className={`text-[11px] font-bold mb-0.5 ${titleColor}`}>{title}</div>
             <div className="text-[11px] text-[#64748b] leading-relaxed">{line}</div>
+            {state === "verified" && <div className="mt-1 text-[10px] leading-relaxed text-[#98a2b3]">This confirms the receiving mail server accepted the message; it does not confirm that it was opened.</div>}
           </div>
         </Portal>
       )}
