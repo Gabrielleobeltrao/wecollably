@@ -31,6 +31,8 @@ const NAV_ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true 
 function BusinessNav({ overview }: { overview: BusinessWorkspaceOverview }) {
   const location = useLocation()
   const isManager = ["owner", "admin"].includes(overview.membership.role)
+    || overview.membership.permissions.canManageTeam
+    || overview.membership.permissions.canManageRoles
   const navItems = NAV_ITEMS.filter((item) => {
     if (item.path === "/business/inbox") return canOpenBusinessInbox(overview)
     if (item.path === "/business/creators") return overview.membership.permissions.canSearchCreators

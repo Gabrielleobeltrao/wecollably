@@ -5,9 +5,10 @@ import { User } from "../models/user.js"
 import { auth } from "../lib/auth.js"
 import { AdminEmailMailbox } from "../models/adminEmail.js"
 import { BusinessConversation } from "../models/businessConversation.js"
+import { BusinessCustomRole } from "../models/businessCustomRole.js"
 import { BusinessInboxCategory } from "../models/businessInboxCategory.js"
 import { BusinessInvitation } from "../models/businessInvitation.js"
-import { BusinessMembership, resolveBusinessAccessPermissions, type BusinessAccessPermissions, type BusinessMailboxPermission } from "../models/businessMembership.js"
+import { BusinessMembership, EMPTY_BUSINESS_PERMISSIONS, resolveBusinessAccessPermissions, type BusinessAccessPermissions, type BusinessMailboxPermission } from "../models/businessMembership.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessMessage } from "../models/businessMessage.js"
 import { BUSINESS_CATEGORIES, BusinessWorkspace } from "../models/businessWorkspace.js"
@@ -21,11 +22,21 @@ import { deliverInternalEmail, isPlatformEmailAddress } from "../services/intern
 import { getAttachmentInfo, openDownloadStream } from "../services/attachmentStorage.js"
 import { processImageUpload } from "../services/imageUpload.js"
 import { PUBLIC_CREATOR_ROLES, serializePublicCreatorProfile } from "./creatorProfile.controller.js"
-import { businessCanAccessMailbox, businessCanManageMailbox, businessCanSendFromMailbox } from "../middleware/requireBusiness.js"
+import { businessCanAccessMailbox, businessCanManageMailbox, businessCanSendFromMailbox, businessHasPermission } from "../middleware/requireBusiness.js"
 import { syncWorkspaceBrand } from "../services/businessBrandSync.js"
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000
-const INVITABLE_ROLES = ["admin", "sender", "viewer"] as const
+const ASSIGNABLE_ROLES = ["admin", "sender", "viewer", "custom"] as const
+const INVITABLE_ROLES = ASSIGNABLE_ROLES
+const BUSINESS_PERMISSION_KEYS = [
+  "canReadInbox", "canManageInbox", "canSendEmail", "canSearchCreators", "canEditBusinessProfile",
+  "canManageCreatorVisibility", "canManageTeam", "canManageRoles",
+] as const
+const FULL_BUSINESS_PERMISSIONS: BusinessAccessPermissions = {
+  canReadInbox: true, canManageInbox: true, canSendEmail: true, canSearchCreators: true,
+  canEditBusinessProfile: true, canManageCreatorVisibility: true, canManageTeam: true, canManageRoles: true,
+  mailboxIds: null,
+}
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const ALIAS_PATTERN = /^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/
 const RESERVED_ALIASES = new Set(["noreply", "no-reply", "postmaster", "abuse", "mailer-daemon"])
@@ -277,6 +288,44 @@ function serializeMailbox(mailbox: any) {
   }
 }
 
+function serializeBusinessCustomRole(role: any) {
+  return {
+    id: String(role._id), name: role.name, description: role.description || "",
+    permissions: resolveBusinessAccessPermissions({ role: "custom", permissions: role.permissions }),
+    createdAt: role.createdAt, updatedAt: role.updatedAt,
+  }
+}
+
+function permissionForMailbox(permissions: BusinessAccessPermissions, mailboxId: string): BusinessMailboxPermission {
+  if (permissions.mailboxPermissions) {
+    return permissions.mailboxPermissions.find((permission) => permission.mailboxId === mailboxId)
+      || { mailboxId, canReadInbox: false, canManageInbox: false, canSendEmail: false }
+  }
+  const canReadInbox = permissions.canReadInbox && (permissions.mailboxIds === null || permissions.mailboxIds.includes(mailboxId))
+  return {
+    mailboxId,
+    canReadInbox,
+    canManageInbox: canReadInbox && permissions.canManageInbox,
+    canSendEmail: canReadInbox && permissions.canSendEmail,
+  }
+}
+
+function permissionOverridesDiffer(base: BusinessAccessPermissions, effective: BusinessAccessPermissions) {
+  if (BUSINESS_PERMISSION_KEYS.some((key) => base[key] !== effective[key])) return true
+  if (base.mailboxIds === null !== (effective.mailboxIds === null)) return true
+  const ids = new Set([
+    ...(base.mailboxIds || []), ...(effective.mailboxIds || []),
+    ...(base.mailboxPermissions || []).map((item) => item.mailboxId),
+    ...(effective.mailboxPermissions || []).map((item) => item.mailboxId),
+  ])
+  for (const id of ids) {
+    const original = permissionForMailbox(base, id)
+    const current = permissionForMailbox(effective, id)
+    if (original.canReadInbox !== current.canReadInbox || original.canSendEmail !== current.canSendEmail || original.canManageInbox !== current.canManageInbox) return true
+  }
+  return false
+}
+
 function memberMailboxIds(req: Request): string[] | null {
   if (["owner", "admin"].includes(String(req.businessMembership?.role))) return null
   return resolveBusinessAccessPermissions(req.businessMembership).mailboxIds
@@ -285,9 +334,10 @@ function memberMailboxIds(req: Request): string[] | null {
 async function businessOverview(req: Request) {
   const workspace: any = req.businessWorkspace
   const membership: any = req.businessMembership
-  const [memberships, invitations] = await Promise.all([
+  const [memberships, invitations, customRoles] = await Promise.all([
     BusinessMembership.find({ workspaceId: workspace._id, status: "active" }).sort({ role: 1, createdAt: 1 }).lean(),
     BusinessInvitation.find({ workspaceId: workspace._id, status: "pending", expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 }).lean(),
+    BusinessCustomRole.find({ workspaceId: workspace._id }).sort({ name: 1 }).lean(),
   ])
   const users = await User.find({ _id: { $in: memberships.map((item: any) => item.userId) } })
     .select("firstName lastName name email username role").lean() as any[]
@@ -296,6 +346,9 @@ async function businessOverview(req: Request) {
   const domain = getMailDomain()
   const permissions = resolveBusinessAccessPermissions(membership)
   const mayManage = ["owner", "admin"].includes(String(membership.role))
+  const mayManageTeam = mayManage || permissions.canManageTeam
+  const mayManageRoles = mayManage || permissions.canManageRoles
+  const roleById = new Map(customRoles.map((role: any) => [String(role._id), role]))
   // Every Business team account owns an internal inbox, even when its address
   // is hidden from the public Creator directory. Backfill older memberships
   // while preserving mailboxes intentionally archived.
@@ -315,7 +368,7 @@ async function businessOverview(req: Request) {
 
   // Keep archived addresses visible so their inbox history is still reachable.
   const mailboxes = await BusinessMailbox.find({ workspaceId: workspace._id }).sort({ isActive: -1, isPrimary: -1, createdAt: 1 }).lean()
-  const visibleMailboxes = mayManage || (permissions.canReadInbox && permissions.mailboxIds === null)
+  const visibleMailboxes = mayManageTeam || mayManageRoles || (permissions.canReadInbox && permissions.mailboxIds === null)
     ? mailboxes
     : permissions.canReadInbox
       ? mailboxes.filter((item: any) => permissions.mailboxIds?.includes(String(item._id)))
@@ -324,17 +377,33 @@ async function businessOverview(req: Request) {
   return {
     workspace: serializeWorkspace(workspace),
     membership: {
-      userId: currentUserId(req), role: membership.role, permissions,
+      userId: currentUserId(req), role: membership.role, customRoleId: membership.customRoleId ? String(membership.customRoleId) : null,
+      permissions, showEmailToCreators: membership.showEmailToCreators === true,
       firstName: String(fromUser?.firstName || fromUser?.name || "").trim().split(/\s+/)[0] || "",
     },
-    team: mayManage ? memberships.map((item: any) => {
+    team: mayManageTeam ? memberships.map((item: any) => {
       const user = userById.get(String(item.userId)) || {}
       // The workspace creator remains Owner even if an older/manual membership
       // record has a stale role. This matches the authority enforced in the
       // business middleware and keeps the UI consistent with backend access.
       const role = String(item.userId) === String(workspace.ownerUserId) ? "owner" : item.role
+      const customRole = item.customRoleId ? roleById.get(String(item.customRoleId)) as any : null
+      const effectivePermissions = resolveBusinessAccessPermissions({
+        ...item, role, rolePermissions: customRole?.permissions,
+      })
+      const roleBasePermissions = customRole
+        ? resolveBusinessAccessPermissions({ role: "custom", permissions: customRole.permissions })
+        : item.roleBasePermissions
+          ? resolveBusinessAccessPermissions({ role: "custom", permissions: item.roleBasePermissions })
+          : role === "custom"
+            ? effectivePermissions
+            : resolveBusinessAccessPermissions({ role })
       return {
-        userId: String(item.userId), role, permissions: resolveBusinessAccessPermissions({ ...item, role }), status: item.status,
+        userId: String(item.userId), role, customRoleId: item.customRoleId ? String(item.customRoleId) : null,
+        customRoleName: customRole?.name || "", roleBasePermissions,
+        permissions: effectivePermissions,
+        permissionsCustomized: permissionOverridesDiffer(roleBasePermissions, effectivePermissions),
+        status: item.status,
         showEmailToCreators: item.showEmailToCreators === true,
         name: [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.name || "Business team member",
         email: user.email || "", platformEmail: user.role === "Business" && domain && String(user.email || "").toLowerCase().endsWith(`@${domain}`)
@@ -350,6 +419,7 @@ async function businessOverview(req: Request) {
       showEmailToCreators: item.showEmailToCreators === true,
       expiresAt: item.expiresAt, createdAt: item.createdAt,
     })) : [],
+    roles: mayManageTeam || mayManageRoles ? customRoles.map(serializeBusinessCustomRole) : [],
     mailboxes: visibleMailboxes.map(serializeMailbox),
     platformEmail: fromUser?.role === "Business" && domain && normalizeEmail(fromUser?.email).endsWith(`@${domain}`)
       ? normalizeEmail(fromUser.email)
@@ -376,7 +446,7 @@ function normalizeContacts(raw: unknown, primaryEmail: unknown) {
 
 function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unknown): BusinessAccessPermissions {
   if (!raw || typeof raw !== "object") throw new Error("business_permissions_required")
-  if (role === "admin") return { canReadInbox: true, canManageInbox: true, canSendEmail: true, canSearchCreators: true, mailboxIds: null }
+  if (role === "admin") return { ...FULL_BUSINESS_PERMISSIONS }
 
   if (Array.isArray(raw.mailboxPermissions)) {
     if (raw.mailboxPermissions.length > 100) throw new Error("business_mailbox_access_invalid")
@@ -398,6 +468,10 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
       canManageInbox: mailboxPermissions.some((item) => item.canManageInbox),
       canSendEmail: mailboxPermissions.some((item) => item.canSendEmail),
       canSearchCreators: raw.canSearchCreators === true,
+      canEditBusinessProfile: raw.canEditBusinessProfile === true,
+      canManageCreatorVisibility: raw.canManageCreatorVisibility === true,
+      canManageTeam: raw.canManageTeam === true,
+      canManageRoles: raw.canManageRoles === true,
       mailboxIds,
       mailboxPermissions,
     }
@@ -407,6 +481,10 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
   const canManageInbox = raw.canManageInbox === true
   const canSendEmail = raw.canSendEmail === true
   const canSearchCreators = raw.canSearchCreators === true
+  const canEditBusinessProfile = raw.canEditBusinessProfile === true
+  const canManageCreatorVisibility = raw.canManageCreatorVisibility === true
+  const canManageTeam = raw.canManageTeam === true
+  const canManageRoles = raw.canManageRoles === true
   if ((canManageInbox || canSendEmail) && !canReadInbox) throw new Error("inbox_read_required_for_manage_or_send")
   let mailboxIds: string[] | null
   if (raw.mailboxIds === null) mailboxIds = null
@@ -415,7 +493,7 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
     if (mailboxIds.some((id) => !mongoose.isValidObjectId(id))) throw new Error("business_mailbox_id_invalid")
   } else throw new Error("business_mailbox_access_invalid")
   if (!canReadInbox) mailboxIds = []
-  return { canReadInbox, canManageInbox, canSendEmail, canSearchCreators, mailboxIds }
+  return { canReadInbox, canManageInbox, canSendEmail, canSearchCreators, canEditBusinessProfile, canManageCreatorVisibility, canManageTeam, canManageRoles, mailboxIds }
 }
 
 async function validateWorkspaceMailboxIds(workspaceId: unknown, mailboxIds: string[] | null) {
@@ -430,6 +508,92 @@ async function validateWorkspaceMailboxPermissions(workspaceId: unknown, permiss
   if (ids.length === 0) return true
   const count = await BusinessMailbox.countDocuments({ workspaceId, _id: { $in: ids } })
   return count === ids.length
+}
+
+function rolePermissionOverrides(base: BusinessAccessPermissions, effective: BusinessAccessPermissions) {
+  const overrides: Record<string, any> = {}
+  for (const key of BUSINESS_PERMISSION_KEYS) {
+    if (base[key] !== effective[key]) overrides[key] = effective[key]
+  }
+  const mailboxIds = new Set([
+    ...(base.mailboxIds || []), ...(effective.mailboxIds || []),
+    ...(base.mailboxPermissions || []).map((item) => item.mailboxId),
+    ...(effective.mailboxPermissions || []).map((item) => item.mailboxId),
+  ])
+  const mailboxOverrides = [...mailboxIds].flatMap((mailboxId) => {
+    const original = permissionForMailbox(base, mailboxId)
+    const current = permissionForMailbox(effective, mailboxId)
+    const item: Record<string, unknown> = { mailboxId }
+    for (const key of ["canReadInbox", "canManageInbox", "canSendEmail"] as const) {
+      if (original[key] !== current[key]) item[key] = current[key]
+    }
+    return Object.keys(item).length > 1 ? [item] : []
+  })
+  if (mailboxOverrides.length) overrides.mailboxPermissions = mailboxOverrides
+  return Object.keys(overrides).length ? overrides : undefined
+}
+
+function isWorkspaceAdmin(req: Request) {
+  return String(req.businessWorkspace?.ownerUserId || "") === currentUserId(req)
+    || ["owner", "admin"].includes(String(req.businessMembership?.role))
+}
+
+async function canGrantBusinessPermissions(req: Request, candidate: BusinessAccessPermissions) {
+  if (isWorkspaceAdmin(req)) return true
+  const actor = resolveBusinessAccessPermissions(req.businessMembership)
+  for (const key of ["canSearchCreators", "canEditBusinessProfile", "canManageCreatorVisibility", "canManageTeam", "canManageRoles"] as const) {
+    if (candidate[key] && !actor[key]) return false
+  }
+  if (candidate.mailboxIds === null && !candidate.mailboxPermissions) {
+    if (actor.mailboxIds !== null || actor.mailboxPermissions) return false
+    if (candidate.canReadInbox && !actor.canReadInbox) return false
+    if (candidate.canManageInbox && !actor.canManageInbox) return false
+    if (candidate.canSendEmail && !actor.canSendEmail) return false
+    return true
+  }
+  const mailboxIds = new Set([
+    ...(candidate.mailboxIds || []), ...(candidate.mailboxPermissions || []).map((item) => item.mailboxId),
+  ])
+  for (const mailboxId of mailboxIds) {
+    const wanted = permissionForMailbox(candidate, mailboxId)
+    const available = businessCanAccessMailbox(req, mailboxId)
+      ? {
+          canReadInbox: true,
+          canManageInbox: businessCanManageMailbox(req, mailboxId),
+          canSendEmail: businessCanSendFromMailbox(req, mailboxId),
+        }
+      : { canReadInbox: false, canManageInbox: false, canSendEmail: false }
+    if (wanted.canReadInbox && !available.canReadInbox) return false
+    if (wanted.canManageInbox && !available.canManageInbox) return false
+    if (wanted.canSendEmail && !available.canSendEmail) return false
+  }
+  if (!candidate.mailboxPermissions && candidate.mailboxIds === null) return false
+  return true
+}
+
+async function resolveAssignableRole(workspaceId: unknown, role: string, customRoleId: unknown) {
+  if (!ASSIGNABLE_ROLES.includes(role as any)) throw new Error("business_member_role_invalid")
+  if (role === "custom" && customRoleId) {
+    if (!mongoose.isValidObjectId(String(customRoleId))) throw new Error("business_custom_role_invalid")
+    const customRole: any = await BusinessCustomRole.findOne({ _id: customRoleId, workspaceId }).lean()
+    if (!customRole) throw new Error("business_custom_role_not_found")
+    return { role: "custom", customRoleId: String(customRole._id), rolePermissions: customRole.permissions as BusinessAccessPermissions }
+  }
+  if (role !== "custom" && customRoleId) throw new Error("business_custom_role_invalid")
+  return { role, customRoleId: null, rolePermissions: undefined }
+}
+
+function customRoleName(value: unknown) {
+  const name = String(value || "").trim().replace(/\s+/g, " ").slice(0, 60)
+  if (name.length < 2) throw new Error("business_custom_role_name_required")
+  if (["owner", "admin", "business admin", "sender", "viewer", "custom", "custom access"].includes(name.toLowerCase())) {
+    throw new Error("business_custom_role_name_reserved")
+  }
+  return name
+}
+
+function customRoleDescription(value: unknown) {
+  return String(value || "").trim().slice(0, 240)
 }
 
 async function ensureBusinessTeamMailbox(
@@ -492,6 +656,73 @@ async function sendBusinessTeamPasswordSetup(userEmail: string) {
   return result.status === true
 }
 
+export async function createBusinessCustomRole(req: Request, res: Response) {
+  const workspaceId = req.businessWorkspace?._id
+  let name: string
+  let permissions: BusinessAccessPermissions
+  try {
+    name = customRoleName(req.body?.name)
+    permissions = normalizeBusinessPermissions(req.body?.permissions, "custom", workspaceId)
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "business_custom_role_invalid" })
+  }
+  if (!await validateWorkspaceMailboxPermissions(workspaceId, permissions)) return res.status(400).json({ error: "business_mailbox_access_invalid" })
+  if (!await canGrantBusinessPermissions(req, permissions)) return res.status(403).json({ error: "business_role_permissions_exceed_actor_access" })
+  try {
+    const role = await BusinessCustomRole.create({
+      workspaceId, name, normalizedName: name.toLowerCase(), description: customRoleDescription(req.body?.description),
+      permissions, createdByUserId: currentUserId(req), updatedByUserId: currentUserId(req),
+    })
+    return res.status(201).json({ role: serializeBusinessCustomRole(role) })
+  } catch (error: any) {
+    if (error?.code === 11000) return res.status(409).json({ error: "business_custom_role_name_taken" })
+    throw error
+  }
+}
+
+export async function updateBusinessCustomRole(req: Request, res: Response) {
+  const workspaceId = req.businessWorkspace?._id
+  const role: any = await BusinessCustomRole.findOne({ _id: req.params.roleId, workspaceId })
+  if (!role) return res.status(404).json({ error: "business_custom_role_not_found" })
+  let name: string
+  let permissions: BusinessAccessPermissions
+  try {
+    name = req.body?.name === undefined ? role.name : customRoleName(req.body.name)
+    permissions = req.body?.permissions === undefined
+      ? resolveBusinessAccessPermissions({ role: "custom", permissions: role.permissions })
+      : normalizeBusinessPermissions(req.body.permissions, "custom", workspaceId)
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "business_custom_role_invalid" })
+  }
+  if (!await validateWorkspaceMailboxPermissions(workspaceId, permissions)) return res.status(400).json({ error: "business_mailbox_access_invalid" })
+  if (!await canGrantBusinessPermissions(req, permissions)) return res.status(403).json({ error: "business_role_permissions_exceed_actor_access" })
+  role.name = name
+  role.normalizedName = name.toLowerCase()
+  role.description = req.body?.description === undefined ? role.description : customRoleDescription(req.body.description)
+  role.permissions = permissions
+  role.updatedByUserId = currentUserId(req)
+  try {
+    await role.save()
+  } catch (error: any) {
+    if (error?.code === 11000) return res.status(409).json({ error: "business_custom_role_name_taken" })
+    throw error
+  }
+  return res.json({ role: serializeBusinessCustomRole(role) })
+}
+
+export async function deleteBusinessCustomRole(req: Request, res: Response) {
+  const workspaceId = req.businessWorkspace?._id
+  const role: any = await BusinessCustomRole.findOne({ _id: req.params.roleId, workspaceId }).lean()
+  if (!role) return res.status(404).json({ error: "business_custom_role_not_found" })
+  const [members, invitations] = await Promise.all([
+    BusinessMembership.countDocuments({ workspaceId, customRoleId: role._id, status: "active" }),
+    BusinessInvitation.countDocuments({ workspaceId, customRoleId: role._id, status: "pending", expiresAt: { $gt: new Date() } }),
+  ])
+  if (members || invitations) return res.status(409).json({ error: "business_custom_role_in_use", members, invitations })
+  await BusinessCustomRole.deleteOne({ _id: role._id, workspaceId })
+  return res.json({ ok: true })
+}
+
 export async function createBusinessTeamMember(req: Request, res: Response) {
   const workspace: any = req.businessWorkspace
   const creatorId = currentUserId(req)
@@ -499,6 +730,7 @@ export async function createBusinessTeamMember(req: Request, res: Response) {
   const lastName = String(req.body?.lastName || "").trim().slice(0, 80)
   const recoveryEmail = normalizeEmail(req.body?.recoveryEmail)
   const role = String(req.body?.role || "sender")
+  const customRoleId = req.body?.customRoleId || null
   const showEmailToCreators = req.body?.showEmailToCreators === true
 
   if (firstName.length < 2 || lastName.length < 2) return res.status(400).json({ error: "business_member_first_and_last_name_required" })
@@ -509,14 +741,30 @@ export async function createBusinessTeamMember(req: Request, res: Response) {
   if (!EMAIL_PATTERN.test(recoveryEmail) || recoveryEmail.endsWith(`@${domain}`)) {
     return res.status(400).json({ error: "external_recovery_email_required" })
   }
-  if (!(INVITABLE_ROLES as readonly string[]).includes(role)) return res.status(400).json({ error: "business_member_role_invalid" })
-
+  let assignment: Awaited<ReturnType<typeof resolveAssignableRole>>
   let permissions: BusinessAccessPermissions
-  try { permissions = normalizeBusinessPermissions(req.body?.permissions, role, workspace._id) }
+  let roleBasePermissions: BusinessAccessPermissions | undefined
+  try {
+    assignment = await resolveAssignableRole(workspace._id, role, customRoleId)
+    permissions = req.body?.permissions === undefined && assignment.rolePermissions
+      ? assignment.rolePermissions
+      : normalizeBusinessPermissions(req.body?.permissions || EMPTY_BUSINESS_PERMISSIONS, role, workspace._id)
+    roleBasePermissions = assignment.customRoleId
+      ? undefined
+      : req.body?.roleBasePermissions === undefined
+        ? permissions
+        : normalizeBusinessPermissions(req.body.roleBasePermissions, role, workspace._id)
+  }
   catch (error: any) { return res.status(400).json({ error: error?.message || "business_permissions_invalid" }) }
   if (!await validateWorkspaceMailboxPermissions(workspace._id, permissions)) {
     return res.status(400).json({ error: "business_mailbox_access_invalid" })
   }
+  if (roleBasePermissions && !await validateWorkspaceMailboxPermissions(workspace._id, roleBasePermissions)) {
+    return res.status(400).json({ error: "business_role_base_mailbox_access_invalid" })
+  }
+  if (role === "admin" && !isWorkspaceAdmin(req)) return res.status(403).json({ error: "business_admin_role_assignment_required" })
+  if (!await canGrantBusinessPermissions(req, permissions)) return res.status(403).json({ error: "business_role_permissions_exceed_actor_access" })
+  if (showEmailToCreators && !isWorkspaceAdmin(req) && !businessHasPermission(req, "canManageCreatorVisibility")) return res.status(403).json({ error: "business_creator_visibility_permission_required" })
 
   let loginEmail: string
   try { loginEmail = await allocateBusinessLoginEmail(firstName, lastName, workspace.name, domain, req.body?.loginEmail) }
@@ -556,7 +804,10 @@ export async function createBusinessTeamMember(req: Request, res: Response) {
       workspaceId: workspace._id,
       userId: createdUserId,
       role,
-      permissions,
+      customRoleId: assignment.customRoleId,
+      permissions: assignment.customRoleId ? undefined : permissions,
+      roleBasePermissions,
+      permissionOverrides: assignment.customRoleId ? rolePermissionOverrides(assignment.rolePermissions || EMPTY_BUSINESS_PERMISSIONS, permissions) : undefined,
       showEmailToCreators,
       status: "active",
       invitedByUserId: creatorId,
@@ -1134,6 +1385,7 @@ export async function inviteBusinessMember(req: Request, res: Response) {
   const lastName = String(req.body?.lastName || "").trim().slice(0, 80)
   const recoveryEmail = normalizeEmail(req.body?.recoveryEmail)
   const role = String(req.body?.role || "sender")
+  const customRoleId = req.body?.customRoleId || null
   if (req.body?.showEmailToCreators !== undefined && typeof req.body.showEmailToCreators !== "boolean") {
     return res.status(400).json({ error: "business_member_creator_email_visibility_invalid" })
   }
@@ -1150,17 +1402,38 @@ export async function inviteBusinessMember(req: Request, res: Response) {
     if (error?.message === "business_member_login_email_unavailable") return res.status(409).json({ error: error.message })
     throw error
   }
-  if (!(INVITABLE_ROLES as readonly string[]).includes(role)) return res.status(400).json({ error: "business_invitation_role_invalid" })
+  let assignment: Awaited<ReturnType<typeof resolveAssignableRole>>
   let permissions: BusinessAccessPermissions
-  try { permissions = normalizeBusinessPermissions(req.body?.permissions, role, workspace._id) }
+  let roleBasePermissions: BusinessAccessPermissions | undefined
+  try {
+    assignment = await resolveAssignableRole(workspace._id, role, customRoleId)
+    permissions = req.body?.permissions === undefined && assignment.rolePermissions
+      ? assignment.rolePermissions
+      : normalizeBusinessPermissions(req.body?.permissions || EMPTY_BUSINESS_PERMISSIONS, role, workspace._id)
+    roleBasePermissions = assignment.customRoleId
+      ? undefined
+      : req.body?.roleBasePermissions === undefined
+        ? permissions
+        : normalizeBusinessPermissions(req.body.roleBasePermissions, role, workspace._id)
+  }
   catch (error: any) { return res.status(400).json({ error: error?.message || "business_permissions_invalid" }) }
+  if (role === "admin" && !isWorkspaceAdmin(req)) return res.status(403).json({ error: "business_admin_role_assignment_required" })
+  if (!await canGrantBusinessPermissions(req, permissions)) return res.status(403).json({ error: "business_role_permissions_exceed_actor_access" })
   if (!await validateWorkspaceMailboxPermissions(workspace._id, permissions)) {
     return res.status(400).json({ error: "business_mailbox_access_invalid" })
+  }
+  if (roleBasePermissions && !await validateWorkspaceMailboxPermissions(workspace._id, roleBasePermissions)) {
+    return res.status(400).json({ error: "business_role_base_mailbox_access_invalid" })
   }
 
   const token = randomBytes(32).toString("base64url")
   const invite = await BusinessInvitation.create({
-    workspaceId: workspace._id, firstName, lastName, email, recoveryEmail, role, permissions, showEmailToCreators,
+    workspaceId: workspace._id, firstName, lastName, email, recoveryEmail, role,
+    customRoleId: assignment.customRoleId,
+    permissions: assignment.customRoleId ? undefined : permissions,
+    roleBasePermissions,
+    permissionOverrides: assignment.customRoleId ? rolePermissionOverrides(assignment.rolePermissions || EMPTY_BUSINESS_PERMISSIONS, permissions) : undefined,
+    showEmailToCreators,
     tokenHash: hashBusinessInvitationToken(token), invitedByUserId: userId,
     expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
   })
@@ -1186,7 +1459,7 @@ export async function inviteBusinessMember(req: Request, res: Response) {
   return res.status(201).json({
     invitation: {
       id: String(invite._id), firstName, lastName, email: invite.email, recoveryEmail,
-      role: invite.role, permissions, showEmailToCreators, expiresAt: invite.expiresAt,
+      role: invite.role, customRoleId: assignment.customRoleId, permissions, showEmailToCreators, expiresAt: invite.expiresAt,
     },
     inviteUrl,
     emailSent,
@@ -1237,9 +1510,24 @@ export async function acceptBusinessInvitation(req: Request, res: Response) {
     catch (error: any) { return res.status(409).json({ error: error?.message || "business_member_mailbox_setup_failed" }) }
   }
 
+  const invitationRole: any = invite.customRoleId
+    ? await BusinessCustomRole.findOne({ _id: invite.customRoleId, workspaceId: invite.workspaceId }).lean()
+    : null
+  if (invite.customRoleId && !invitationRole) return res.status(409).json({ error: "business_custom_role_not_found" })
   await BusinessMembership.updateOne(
     { workspaceId: invite.workspaceId, userId: currentUserId(req) },
-    { $set: { role: invite.role, permissions: invite.permissions, showEmailToCreators: invite.showEmailToCreators === true, status: "active", invitedByUserId: invite.invitedByUserId, joinedAt: new Date() } },
+    {
+      $set: {
+        role: invite.role,
+        customRoleId: invite.customRoleId || null,
+        permissions: invite.customRoleId ? undefined : invite.permissions,
+        roleBasePermissions: invite.customRoleId ? undefined : invite.roleBasePermissions || invite.permissions,
+        permissionOverrides: invite.customRoleId ? invite.permissionOverrides : undefined,
+        showEmailToCreators: invite.showEmailToCreators === true,
+        status: "active", invitedByUserId: invite.invitedByUserId, joinedAt: new Date(),
+      },
+      $unset: invite.customRoleId ? { roleBasePermissions: 1 } : { permissionOverrides: 1 },
+    },
     { upsert: true },
   )
   if (normalizeEmail(invite.email).endsWith(`@${getMailDomain() || "wecollably.com"}`)) {
@@ -1264,23 +1552,69 @@ export async function revokeBusinessInvitation(req: Request, res: Response) {
 
 export async function updateBusinessMemberRole(req: Request, res: Response) {
   const role = String(req.body?.role || "")
-  if (!(INVITABLE_ROLES as readonly string[]).includes(role)) return res.status(400).json({ error: "business_member_role_invalid" })
-  const member = await BusinessMembership.findOneAndUpdate(
-    {
-      workspaceId: req.businessWorkspace?._id,
-      userId: { $eq: String(req.params.userId), $ne: String(req.businessWorkspace?.ownerUserId || "") },
-      status: "active",
-      role: { $ne: "owner" },
-    },
-    { $set: { role }, $unset: { permissions: 1 } }, { new: true },
-  )
+  const targetUserId = String(req.params.userId)
+  if (targetUserId === currentUserId(req)) return res.status(403).json({ error: "business_cannot_change_own_role" })
+  let assignment: Awaited<ReturnType<typeof resolveAssignableRole>>
+  try { assignment = await resolveAssignableRole(req.businessWorkspace?._id, role, req.body?.customRoleId) }
+  catch (error: any) { return res.status(400).json({ error: error?.message || "business_member_role_invalid" }) }
+  if (role === "admin" && !isWorkspaceAdmin(req)) return res.status(403).json({ error: "business_admin_role_assignment_required" })
+  let permissions: BusinessAccessPermissions
+  let roleBasePermissions: BusinessAccessPermissions | undefined
+  try {
+    permissions = req.body?.permissions === undefined
+      ? assignment.rolePermissions || resolveBusinessAccessPermissions({ role })
+      : normalizeBusinessPermissions(req.body.permissions, role, req.businessWorkspace?._id)
+    roleBasePermissions = assignment.customRoleId
+      ? undefined
+      : req.body?.roleBasePermissions === undefined
+        ? permissions
+        : normalizeBusinessPermissions(req.body.roleBasePermissions, role, req.businessWorkspace?._id)
+  } catch (error: any) { return res.status(400).json({ error: error?.message || "business_permissions_invalid" }) }
+  if (!await validateWorkspaceMailboxPermissions(req.businessWorkspace?._id, permissions)) return res.status(400).json({ error: "business_mailbox_access_invalid" })
+  if (roleBasePermissions && !await validateWorkspaceMailboxPermissions(req.businessWorkspace?._id, roleBasePermissions)) return res.status(400).json({ error: "business_role_base_mailbox_access_invalid" })
+  if (!await canGrantBusinessPermissions(req, permissions)) return res.status(403).json({ error: "business_role_permissions_exceed_actor_access" })
+  const member: any = await BusinessMembership.findOne({
+    workspaceId: req.businessWorkspace?._id,
+    userId: { $eq: targetUserId, $ne: String(req.businessWorkspace?.ownerUserId || "") },
+    status: "active",
+    role: { $ne: "owner" },
+  })
   if (!member) return res.status(404).json({ error: "business_member_not_found" })
-  return res.json({ ok: true, role: member.role })
+  if (member.role === "admin" && !isWorkspaceAdmin(req)) return res.status(403).json({ error: "business_admin_member_protected" })
+  member.role = role
+  member.customRoleId = assignment.customRoleId
+  member.roleBasePermissions = roleBasePermissions
+  if (assignment.customRoleId) {
+    member.permissions = undefined
+    member.permissionOverrides = rolePermissionOverrides(assignment.rolePermissions || EMPTY_BUSINESS_PERMISSIONS, permissions)
+  } else if (role === "custom") {
+    member.permissions = permissions
+    member.permissionOverrides = undefined
+  } else {
+    member.permissions = req.body?.permissions === undefined ? undefined : permissions
+    member.permissionOverrides = undefined
+  }
+  await member.save()
+  return res.json({ ok: true, role: member.role, customRoleId: member.customRoleId ? String(member.customRoleId) : null, permissions: resolveBusinessAccessPermissions({ ...member.toObject(), rolePermissions: assignment.rolePermissions }) })
 }
 
 export async function updateBusinessMemberPermissions(req: Request, res: Response) {
-  const role = String(req.body?.role || "sender")
-  if (!(INVITABLE_ROLES as readonly string[]).includes(role)) return res.status(400).json({ error: "business_member_role_invalid" })
+  const targetUserId = String(req.params.userId)
+  if (targetUserId === currentUserId(req)) return res.status(403).json({ error: "business_cannot_change_own_permissions" })
+  const member: any = await BusinessMembership.findOne({
+    workspaceId: req.businessWorkspace?._id,
+    userId: { $eq: targetUserId, $ne: String(req.businessWorkspace?.ownerUserId || "") },
+    status: "active",
+    role: { $ne: "owner" },
+  })
+  if (!member) return res.status(404).json({ error: "business_member_not_found" })
+  if (member.role === "admin" && !isWorkspaceAdmin(req)) return res.status(403).json({ error: "business_admin_member_protected" })
+  const role = String(req.body?.role || member.role || "sender")
+  const customRoleId = req.body?.customRoleId === undefined ? member.customRoleId : req.body.customRoleId
+  let assignment: Awaited<ReturnType<typeof resolveAssignableRole>>
+  try { assignment = await resolveAssignableRole(req.businessWorkspace?._id, role, customRoleId) }
+  catch (error: any) { return res.status(400).json({ error: error?.message || "business_member_role_invalid" }) }
+  if (role === "admin" && !isWorkspaceAdmin(req)) return res.status(403).json({ error: "business_admin_role_assignment_required" })
   let permissions: BusinessAccessPermissions
   try { permissions = normalizeBusinessPermissions(req.body?.permissions, role, req.businessWorkspace?._id) }
   catch (error: any) { return res.status(400).json({ error: error?.message || "business_permissions_invalid" }) }
@@ -1290,31 +1624,48 @@ export async function updateBusinessMemberPermissions(req: Request, res: Respons
   if (req.body?.showEmailToCreators !== undefined && typeof req.body.showEmailToCreators !== "boolean") {
     return res.status(400).json({ error: "business_member_creator_email_visibility_invalid" })
   }
-  const member = await BusinessMembership.findOne({
-    workspaceId: req.businessWorkspace?._id,
-    userId: { $eq: String(req.params.userId), $ne: String(req.businessWorkspace?.ownerUserId || "") },
-    status: "active",
-    role: { $ne: "owner" },
-  })
-  if (!member) return res.status(404).json({ error: "business_member_not_found" })
+  if (!await canGrantBusinessPermissions(req, permissions)) return res.status(403).json({ error: "business_role_permissions_exceed_actor_access" })
+  if (req.body?.showEmailToCreators !== undefined && !isWorkspaceAdmin(req) && !businessHasPermission(req, "canManageCreatorVisibility")) {
+    return res.status(403).json({ error: "business_creator_visibility_permission_required" })
+  }
   if (req.body?.showEmailToCreators === true) {
     try { await ensureBusinessTeamMailbox(req.businessWorkspace, member.userId, currentUserId(req)) }
     catch (error: any) { return res.status(409).json({ error: error?.message || "business_member_mailbox_setup_failed" }) }
   }
+  if (!member.customRoleId && !member.roleBasePermissions) {
+    member.roleBasePermissions = member.role === "custom"
+      ? resolveBusinessAccessPermissions({ role: "custom", permissions: member.permissions || EMPTY_BUSINESS_PERMISSIONS })
+      : resolveBusinessAccessPermissions({ role: member.role })
+  }
   member.role = role as any
-  member.permissions = permissions
+  member.customRoleId = assignment.customRoleId
+  if (assignment.customRoleId) {
+    member.permissions = undefined
+    member.permissionOverrides = rolePermissionOverrides(assignment.rolePermissions || EMPTY_BUSINESS_PERMISSIONS, permissions)
+  } else {
+    member.permissions = permissions
+    member.permissionOverrides = undefined
+  }
   if (typeof req.body?.showEmailToCreators === "boolean") member.showEmailToCreators = req.body.showEmailToCreators
   await member.save()
   await syncWorkspaceBrand(req.businessWorkspace)
-  return res.json({ ok: true, permissions: resolveBusinessAccessPermissions(member) })
+  return res.json({ ok: true, permissions: resolveBusinessAccessPermissions({ ...member.toObject(), rolePermissions: assignment.rolePermissions }) })
 }
 
 export async function updateBusinessMemberCreatorVisibility(req: Request, res: Response) {
   const visible = req.body?.visible
   if (typeof visible !== "boolean") return res.status(400).json({ error: "business_member_creator_email_visibility_invalid" })
+  const targetUserId = String(req.params.userId)
+  const canManageSomeoneElse = businessHasPermission(req, "canManageTeam")
+  if (!isWorkspaceAdmin(req) && !businessHasPermission(req, "canManageCreatorVisibility")) {
+    return res.status(403).json({ error: "business_creator_visibility_permission_required" })
+  }
+  if (!isWorkspaceAdmin(req) && targetUserId !== currentUserId(req) && !canManageSomeoneElse) {
+    return res.status(403).json({ error: "business_creator_visibility_self_only" })
+  }
   const member = await BusinessMembership.findOne({
     workspaceId: req.businessWorkspace?._id,
-    userId: String(req.params.userId),
+    userId: targetUserId,
     status: "active",
   })
   if (!member) return res.status(404).json({ error: "business_member_not_found" })
@@ -1330,13 +1681,16 @@ export async function updateBusinessMemberCreatorVisibility(req: Request, res: R
 }
 
 export async function removeBusinessMember(req: Request, res: Response) {
+  const targetUserId = String(req.params.userId)
+  if (targetUserId === currentUserId(req)) return res.status(403).json({ error: "business_cannot_remove_self" })
   const member = await BusinessMembership.findOne({
     workspaceId: req.businessWorkspace?._id,
-    userId: { $eq: String(req.params.userId), $ne: String(req.businessWorkspace?.ownerUserId || "") },
+    userId: { $eq: targetUserId, $ne: String(req.businessWorkspace?.ownerUserId || "") },
     status: "active",
     role: { $ne: "owner" },
   })
   if (!member) return res.status(404).json({ error: "business_member_not_found" })
+  if (member.role === "admin" && !isWorkspaceAdmin(req)) return res.status(403).json({ error: "business_admin_member_protected" })
   member.status = "removed"
   await member.save()
   await syncWorkspaceBrand(req.businessWorkspace)
