@@ -389,7 +389,7 @@ export default function BusinessManage() {
     <header className="mb-6 flex items-start gap-3">
       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#f3effb] text-[#6d5da2]"><UsersRound size={21} /></span>
       <div className="min-w-0 flex-1"><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-[#8a7db5]">Business workspace</p><h1 className="mt-1 text-2xl font-black tracking-tight text-[#2f2b54]">Team management</h1><p className="mt-1 max-w-2xl text-sm leading-6 text-[#89839a]">Create reusable roles, assign access to each workspace inbox, and keep individual adjustments visible.</p></div>
-      <div className="flex shrink-0 flex-wrap justify-end gap-2">{canManageRoles && <button type="button" onClick={() => openRoleEditor()} className="inline-flex h-10 items-center gap-2 rounded-full border border-[#ded6ed] bg-white px-3.5 text-xs font-bold text-[#655393] shadow-sm transition hover:bg-[#faf8fd] sm:px-4"><ShieldCheck size={15} /><span>Create role</span></button>}{canManage && <button type="button" onClick={() => { setError(""); setCreateModalOpen(true) }} className="inline-flex h-10 items-center gap-2 rounded-full gradient-brand px-3.5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 sm:px-5"><Plus size={15} /><span className="hidden sm:inline">Create team account</span><span className="sm:hidden">Create</span></button>}</div>
+      <div className="flex shrink-0 flex-wrap justify-end gap-2">{canManageRoles && <button type="button" onClick={() => openRoleEditor()} className="inline-flex h-10 items-center gap-2 rounded-full border border-[#ded6ed] bg-white px-3.5 text-xs font-bold text-[#655393] shadow-sm transition hover:bg-[#faf8fd] sm:px-4"><Plus size={15} /><span>Create role</span></button>}{canManage && <button type="button" onClick={() => { setError(""); setCreateModalOpen(true) }} className="inline-flex h-10 items-center gap-2 rounded-full gradient-brand px-3.5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 sm:px-5"><Plus size={15} /><span className="hidden sm:inline">Create team account</span><span className="sm:hidden">Create</span></button>}</div>
     </header>
 
     {notice && <div role="status" className="mb-4 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">{notice}</div>}
@@ -494,11 +494,17 @@ function PermissionEditor({ permissions, mailboxes, onChange, onSave, showEmailT
 }) {
   const [draft, setDraft] = useState(permissions)
   const [draftShowEmailToCreators, setDraftShowEmailToCreators] = useState(showEmailToCreators)
+  const [mailboxSearch, setMailboxSearch] = useState("")
   const [saving, setSaving] = useState(false)
   useEffect(() => setDraft(permissions), [permissions])
   useEffect(() => setDraftShowEmailToCreators(showEmailToCreators), [showEmailToCreators])
   const dirty = JSON.stringify(draft) !== JSON.stringify(permissions) || draftShowEmailToCreators !== showEmailToCreators
   const accessDisabled = disabled || lockAccessControls
+  const normalizedMailboxSearch = mailboxSearch.trim().toLowerCase()
+  const filteredMailboxes = normalizedMailboxSearch
+    ? mailboxes.filter((mailbox) => [mailbox.address, mailbox.localPart, mailbox.displayName, mailbox.isPrimary ? "business inbox" : "team inbox"]
+      .some((value) => String(value || "").toLowerCase().includes(normalizedMailboxSearch)))
+    : mailboxes
   const set = (next: BusinessAccessPermissions) => { setDraft(next); onChange?.(next) }
   const generalPermissions: Array<{ key: keyof Pick<BusinessAccessPermissions, "canSearchCreators" | "canEditBusinessProfile" | "canManageCreatorVisibility" | "canManageTeam" | "canManageRoles">; label: string; description: string }> = [
     { key: "canSearchCreators", label: "Search creators", description: "Browse and filter creator profiles." },
@@ -578,9 +584,13 @@ function PermissionEditor({ permissions, mailboxes, onChange, onSave, showEmailT
     <div className="mt-3 rounded-xl border border-[#eeeaf5] bg-white p-3">
       <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="text-xs font-bold text-[#3b3655]">Business and team inbox access</div><p className="mt-1 text-[10px] leading-4 text-[#9690a4]">Choose the Business inbox or any teammate’s own inbox, then set Read, Send and Organize access separately. New addresses start with no access.</p></div><span className="rounded-full bg-[#f5f2fa] px-2.5 py-1 text-[9px] font-semibold text-[#746d84]">{mailboxes.length} inbox{mailboxes.length === 1 ? "" : "es"}</span></div>
       {mailboxes.length > 0 ? <>
-        <div className="mt-3 hidden grid-cols-[minmax(0,1fr)_76px_76px_76px] items-center gap-2 border-b border-[#eeeaf5] px-2 pb-2 text-center text-[9px] font-bold uppercase tracking-wide text-[#9690a4] sm:grid"><span className="text-left">Email address</span><span>Read</span><span>Send</span><span>Organize</span></div>
+        <label className="relative mt-3 block">
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9690a4]" />
+          <input type="search" value={mailboxSearch} onChange={(event) => setMailboxSearch(event.target.value)} placeholder="Search inbox by name or email" aria-label="Search business and team inboxes" className="h-9 w-full rounded-xl border border-[#e7e2ef] bg-[#fdfcff] pl-9 pr-3 text-xs text-[#3b3655] outline-none placeholder:text-[#aaa4b4] focus:border-[#9a8bc5]" />
+        </label>
+        <div className="mt-2 hidden grid-cols-[minmax(0,1fr)_76px_76px_76px] items-center gap-2 border-b border-[#eeeaf5] px-2 pb-2 text-center text-[9px] font-bold uppercase tracking-wide text-[#9690a4] sm:grid"><span className="text-left">Email address</span><span>Read</span><span>Send</span><span>Organize</span></div>
         <div className="mt-2 grid gap-2">
-          {mailboxes.map((mailbox) => {
+          {filteredMailboxes.map((mailbox) => {
             const mailboxAccess = mailboxPermission(mailbox.id)
             const baseMailboxAccess = mailboxPermissionFrom(basePermissions, mailbox.id)
             const controls: Array<["canReadInbox" | "canSendEmail" | "canManageInbox", string]> = [["canReadInbox", "Read"], ["canSendEmail", "Send"], ["canManageInbox", "Organize"]]
@@ -589,6 +599,7 @@ function PermissionEditor({ permissions, mailboxes, onChange, onSave, showEmailT
               <div className="grid grid-cols-3 gap-1 sm:contents">{controls.map(([key, label]) => { const isCustom = Boolean(baseMailboxAccess && baseMailboxAccess[key] !== mailboxAccess[key]); return <label key={key} className={`flex items-center justify-center gap-1.5 rounded-lg px-1.5 py-1.5 text-[9px] font-semibold text-[#746d84] sm:py-1 ${accessDisabled ? "opacity-55" : "cursor-pointer hover:bg-[#f4f1f8]"}`} title={`${label} access for ${mailbox.address}${baseMailboxAccess ? ` · ${isCustom ? "Individual override" : "Inherited from role"}` : ""}`}><input type="checkbox" aria-label={`${label} access for ${mailbox.address}`} checked={mailboxAccess[key]} disabled={accessDisabled || (key !== "canReadInbox" && !mailboxAccess.canReadInbox)} onChange={(event) => toggleMailboxPermission(mailbox.id, key, event.target.checked)} className={`h-3.5 w-3.5 shrink-0 ${isCustom ? "accent-[#d18b32]" : "accent-[#5e51a8]"}`} /><span className="sm:hidden">{label}</span></label>})}</div>
             </div>
           })}
+          {filteredMailboxes.length === 0 && <p className="rounded-xl border border-dashed border-[#e7e2ef] bg-[#fdfcff] p-4 text-center text-[10px] text-[#9690a4]">No inboxes match “{mailboxSearch.trim()}”.</p>}
         </div>
       </> : <p className="mt-3 rounded-xl bg-[#faf9fc] p-3 text-[10px] text-[#9690a4]">No business email addresses are available yet.</p>}
       {mailboxes.length > 0 && !draft.canReadInbox && <p className="mt-2 text-[10px] font-medium text-amber-700">No inbox access selected. This teammate will not see any conversations until you enable an address.</p>}

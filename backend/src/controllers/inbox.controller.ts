@@ -141,8 +141,9 @@ export async function listConversationsHandler(req: Request, res: Response) {
   const brandMap = new Map(brands.map(b => [String(b._id), b]))
   const businessSenderMap = await getBusinessSenderProfiles(convs.map((conversation) => conversation.brandEmail))
 
-  // Fetch (em paralelo): última mensagem da conv + última outbound (pra sinalizar
-  // abertura via pixel de tracking). Duas queries por conv mas indexadas — barato.
+  // Fetch (em paralelo): última mensagem da conv + última outbound aberta em
+  // qualquer ponto da thread. Assim um reply inbound não apaga o selo de open
+  // da lista e o resultado corresponde aos badges mostrados dentro da conversa.
   const [previews, lastOutbounds] = await Promise.all([
     Promise.all(
       convs.map(c =>
@@ -154,8 +155,15 @@ export async function listConversationsHandler(req: Request, res: Response) {
     ),
     Promise.all(
       convs.map(c =>
-        Message.findOne({ conversationId: c._id, direction: "outbound" })
-          .sort({ createdAt: -1 })
+        Message.findOne({
+          conversationId: c._id,
+          direction: "outbound",
+          $or: [
+            { firstOpenAt: { $ne: null } },
+            { "openEvents.0": { $exists: true } },
+          ],
+        })
+          .sort({ firstOpenAt: -1, createdAt: -1 })
           .select({ firstOpenAt: 1, openEvents: 1 })
           .lean(),
       ),
@@ -183,8 +191,9 @@ export async function listConversationsHandler(req: Request, res: Response) {
       followupMax:    c.followupMax   || 0,
       nextFollowupAt: c.nextFollowupAt || null,
       deletedAt:      c.deletedAt || null,
-      // Open tracking do último outbound (null se nunca foi aberto OU nunca enviou)
-      lastOutboundOpenedAt:  lastOut?.firstOpenAt || null,
+      // Abertura outbound mais recente da thread, mesmo que a última mensagem
+      // seja um reply inbound. Fallback para openEvents cobre registros legados.
+      lastOutboundOpenedAt:  lastOut?.firstOpenAt || lastOut?.openEvents?.[0]?.at || null,
       lastOutboundOpenCount: Array.isArray(lastOut?.openEvents) ? lastOut.openEvents.length : 0,
       hasAttachments:        !!c.hasAttachments,
       categoryId:            c.categoryId ? String(c.categoryId) : null,

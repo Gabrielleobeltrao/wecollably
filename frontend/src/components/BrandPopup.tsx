@@ -144,7 +144,6 @@ function BrandPopupContent({
   }
 
   const initialFu = loadFuDefaults()
-  const [fuOpen, setFuOpen] = useState(false)
   const [fuEnabled, setFuEnabled] = useState(initialFu.enabled)
   const [fuDelayDays, setFuDelayDays] = useState(initialFu.delayDays)
   const [fuTemplateIds, setFuTemplateIds] = useState<string[]>(initialFu.templateIds)
@@ -733,7 +732,9 @@ function BrandPopupContent({
           ? containedPreview
             ? "h-full w-full max-w-[64rem] rounded-[20px] sm:rounded-[24px]"
             : "h-[min(84dvh,50rem)] w-[min(92vw,64rem)] rounded-[24px]"
-          : "h-full w-full max-w-2xl rounded-none sm:h-auto sm:max-h-[90vh] sm:rounded-[24px] lg:max-w-4xl"}`}
+          : view === "contact"
+            ? "h-full w-full rounded-none sm:h-[min(92vh,56rem)] sm:max-h-[92vh] sm:rounded-[24px] lg:max-w-[min(96vw,1440px)]"
+            : "h-full w-full max-w-2xl rounded-none sm:h-auto sm:max-h-[90vh] sm:rounded-[24px] lg:max-w-4xl"}`}
       >
 
         {/* ===================== DETAILS VIEW ===================== */}
@@ -882,8 +883,10 @@ function BrandPopupContent({
                 )}
               </div>
             ) : <>
-            {/* FORM body — scrollable */}
-            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 flex flex-col gap-5">
+            {/* Compose + follow-up: one vertical flow on mobile, two independent
+                scroll panes on desktop. The send footer stays pinned below. */}
+            <div className="min-h-0 flex-1 overflow-y-auto lg:flex lg:flex-row lg:overflow-hidden">
+            <div className="px-5 py-5 flex flex-col gap-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
               {/* Recipients */}
               <div data-tour="contact-recipients">
                 <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Recipients</label>
@@ -1229,15 +1232,11 @@ function BrandPopupContent({
 
             </div>
 
-            {/* ===== Auto follow-up (per-send) — fixo na parte de baixo =====
-               Fica como bloco shrink-0 entre o body scrollável e o Send.
-               Quando expandido com muito conteúdo, ele mesmo controla overflow
-               via max-height + scroll interno na FollowupSection. */}
-            <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3 max-h-[40vh] overflow-y-auto" data-tour="contact-followup">
+            {/* Follow-up settings stay visible. On mobile they follow the
+                message editor; on desktop they form their own scrollable pane. */}
+            <div className="shrink-0 border-t border-[#e6e8ec] bg-[#fbfbfd] px-5 py-5 lg:min-h-0 lg:w-[390px] lg:overflow-y-auto lg:border-l lg:border-t-0 xl:w-[420px]" data-tour="contact-followup">
               <FollowupSection
                 isPro={hasFollowups(user?.plan)}
-                open={fuOpen}
-                onToggleOpen={() => setFuOpen((p) => !p)}
                 enabled={fuEnabled}
                 onEnabledChange={setFuEnabled}
                 delayDays={fuDelayDays}
@@ -1256,6 +1255,7 @@ function BrandPopupContent({
                 onOnrDelayChange={(v) => setOnrDelayDays(Math.max(0, Math.min(14, v)))}
                 openedNoreplyTemplates={openedNoreplyTemplates}
               />
+            </div>
             </div>
 
             {/* Send sticky bottom */}
@@ -1717,12 +1717,10 @@ function htmlPreviewTpl(html: string, max = 80): string {
 }
 
 // ============================================================
-// FollowupSection — collapsible com toggle + cadência + N templates
+// FollowupSection — settings always visible with cadence + N templates
 // ============================================================
 type FollowupSectionProps = {
   isPro: boolean
-  open: boolean
-  onToggleOpen: () => void
   enabled: boolean
   onEnabledChange: (v: boolean) => void
   delayDays: number
@@ -1743,7 +1741,7 @@ type FollowupSectionProps = {
 }
 
 function FollowupSection({
-  isPro, open, onToggleOpen, enabled, onEnabledChange,
+  isPro, enabled, onEnabledChange,
   delayDays, onDelayChange, templateIds, onTemplateIdsChange,
   followupTemplates, maxCount, onUpgrade,
   onrEnabled, onOnrEnabledChange, onrTemplateId, onOnrTemplateIdChange,
@@ -1772,24 +1770,23 @@ function FollowupSection({
 
   return (
     <div>
-      {/* Header — só summary chips + chevron. Toggles e nomes ficam DENTRO. */}
-      <button
-        type="button"
-        onClick={onToggleOpen}
-        className="w-full flex items-center gap-3 text-left"
-      >
+      {/* Always-visible heading makes the automation controls easy to find. */}
+      <div className="flex items-start gap-3">
         <span className="w-8 h-8 rounded-full bg-[#f0eaff] text-[#5e51a8] flex items-center justify-center shrink-0">
           <Repeat size={14} />
         </span>
         <span className="flex-1 min-w-0">
           <div className="text-sm font-bold text-[#2f2b54] flex items-center gap-1.5">
-            Follow-up automation
+            Follow-up settings
             {!isPro && (
               <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-400 to-pink-500 text-white">
                 Plus
               </span>
             )}
           </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-[#64748b]">
+            Configure automated messages for this pitch.
+          </p>
           {/* Chips de status — sem `truncate` pra permitir flex-wrap renderizar
               ambos os chips (auto follow-up + opened-no-reply) lado a lado. */}
           <div className="text-[11px] text-[#64748b] flex items-center gap-1.5 flex-wrap mt-1">
@@ -1818,12 +1815,10 @@ function FollowupSection({
             )}
           </div>
         </span>
-        <ChevronDown size={16} className={`text-[#64748b] shrink-0 transition ${open ? "rotate-180" : ""}`} />
-      </button>
+      </div>
 
-      {/* Conteúdo expandido — duas sub-sections cada uma com seu toggle */}
-      {open && (
-        <div className="mt-4 pl-11 flex flex-col gap-4">
+      {/* Two follow-up modes, each with its own enable control. */}
+        <div className="mt-4 flex flex-col gap-4">
           {!isPro ? (
             <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
               Upgrade to <b>Plus</b> to schedule automatic follow-ups for this brand.
@@ -1987,7 +1982,6 @@ function FollowupSection({
             </>
           )}
         </div>
-      )}
     </div>
   )
 }
