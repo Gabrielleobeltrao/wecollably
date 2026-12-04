@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUpRight,
+  Check,
   ChevronLeft,
   ChevronRight,
   Filter,
   Instagram,
   LoaderCircle,
+  Mail,
   MapPin,
   Music2,
   Search,
@@ -29,8 +31,14 @@ import CreatorProfileBannerArtwork from "../../components/CreatorProfileBannerAr
 import ModalShell from "../../components/ModalShell"
 import { CreatorProfilePreview } from "../CreatorPublicProfile"
 import { CREATOR_PROFILE_BANNERS } from "../../lib/creatorProfileThemes"
+import BusinessCreatorContactModal from "../../components/business/BusinessCreatorContactModal"
+import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
 
 const PAGE_SIZE = 16
+// Keep creator cards at a readable minimum while automatically fitting columns.
+const CREATOR_CARD_GRID_STYLE = {
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))",
+} as const
 type Platform = "instagram" | "tiktok" | "youtube"
 type FilterState = {
   niches: string[]
@@ -103,6 +111,18 @@ function compactNumber(value: number) {
   return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value || 0)
 }
 
+function creatorContactAddress(creator: PublicCreatorProfile) {
+  if (creator.platformEmail) return creator.platformEmail
+  if (!import.meta.env.DEV) return ""
+  const localPart = (creator.slug || creator.name || "creator")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "creator"
+  return `${localPart}@preview.wecollably.test`
+}
+
 function directoryMetricLabel(metric: BusinessCreatorDirectoryMetric, platform: FilterState["platform"]) {
   if (metric === "audience") return platform === "youtube" ? "subscribers" : platform === "all" ? "followers / subscribers" : "followers"
   if (metric === "mediaCount") return platform === "instagram" ? "posts" : platform === "all" ? "posts / videos" : "videos"
@@ -141,7 +161,7 @@ function getHighlightValue(socials: CreatorSocialCard[], key: CreatorHighlightKe
   }
 }
 
-function CreatorCard({ creator, highlights, onSelect }: { creator: PublicCreatorProfile; highlights: CreatorHighlightKey[]; onSelect: (creator: PublicCreatorProfile) => void }) {
+function CreatorCard({ creator, highlights, onSelect, onContact, canContact }: { creator: PublicCreatorProfile; highlights: CreatorHighlightKey[]; onSelect: (creator: PublicCreatorProfile) => void; onContact: (creator: PublicCreatorProfile) => void; canContact: boolean }) {
   const socials = PLATFORM_ORDER
     .map((platform) => ({ platform, account: creator.socialAccounts[platform] }))
     .filter((item): item is CreatorSocialCard => Boolean(item.account?.handle))
@@ -157,13 +177,14 @@ function CreatorCard({ creator, highlights, onSelect }: { creator: PublicCreator
   const initials = creator.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "C"
 
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(creator)}
-      aria-label={"View " + creator.name + "'s creator profile"}
-      aria-haspopup="dialog"
-      className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e6e2ec] bg-white text-left shadow-[0_2px_12px_rgba(47,43,84,0.035)] transition duration-200 hover:-translate-y-0.5 hover:border-[#cfc6e2] hover:shadow-[0_10px_26px_rgba(47,43,84,0.1)]"
-    >
+    <article className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e6e2ec] bg-white shadow-[0_2px_12px_rgba(47,43,84,0.035)] transition duration-200 hover:-translate-y-0.5 hover:border-[#cfc6e2] hover:shadow-[0_10px_26px_rgba(47,43,84,0.1)]">
+      <button
+        type="button"
+        onClick={() => onSelect(creator)}
+        aria-label={"View " + creator.name + "'s creator profile"}
+        aria-haspopup="dialog"
+        className="group flex min-w-0 flex-1 flex-col text-left"
+      >
       <div className={["relative h-[92px] overflow-hidden", banner.gradient].join(" ")}>
         <CreatorProfileBannerArtwork theme={banner.id} />
       </div>
@@ -213,11 +234,17 @@ function CreatorCard({ creator, highlights, onSelect }: { creator: PublicCreator
           <ArrowUpRight size={15} className="transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
         </div>
       </div>
-    </button>
+      </button>
+      <div className="border-t border-[#f0edf5] px-4 py-3">
+        <button type="button" onClick={() => onContact(creator)} disabled={!canContact || (!creator.platformEmail && !import.meta.env.DEV)} title={!creator.platformEmail && !import.meta.env.DEV ? "Creator contact address unavailable" : !canContact ? "No mailbox has Send permission" : `Contact ${creator.name}`} className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-full gradient-brand px-4 text-[11px] font-bold text-white transition hover:brightness-105 disabled:cursor-not-allowed disabled:bg-[#efedf3] disabled:bg-none disabled:text-[#9b95a7]">
+          <Mail size={13} /> Contact creator
+        </button>
+      </div>
+    </article>
   )
 }
 
-function CreatorProfileDialog({ creator, onClose }: { creator: PublicCreatorProfile; onClose: () => void }) {
+function CreatorProfileDialog({ creator, canContact, onContact, onClose }: { creator: PublicCreatorProfile; canContact: boolean; onContact: (creator: PublicCreatorProfile) => void; onClose: () => void }) {
   const [profile, setProfile] = useState<PublicCreatorProfile | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
@@ -251,7 +278,7 @@ function CreatorProfileDialog({ creator, onClose }: { creator: PublicCreatorProf
   >
     {loading ? <div role="status" className="grid min-h-[55vh] flex-1 place-items-center text-sm text-[#716a88]"><span><LoaderCircle size={20} className="mx-auto mb-3 animate-spin text-[#6f62a2]" />Loading creator profile…</span></div>
       : error || !profile ? <div role="alert" className="grid min-h-[55vh] flex-1 place-items-center px-5 text-center"><div><span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#f3effb] text-[#7163a3]"><UsersRound size={20} /></span><p className="mt-3 text-sm font-semibold text-[#514a68]">{error || "Could not load this creator profile."}</p><button type="button" onClick={() => setRetryCount((current) => current + 1)} className="mt-4 rounded-full border border-[#e6e2ec] px-4 py-2 text-xs font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Try again</button></div></div>
-        : <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 sm:pt-4"><CreatorProfilePreview profile={profile} showBrandFooter={false} /></div>}
+        : <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 sm:pt-4"><CreatorProfilePreview profile={{ ...profile, platformEmail: creatorContactAddress(creator) }} showBrandFooter={false} onContact={canContact && creatorContactAddress(creator) ? () => onContact({ ...profile, platformEmail: creatorContactAddress(creator) }) : undefined} /></div>}
   </ModalShell>
 }
 
@@ -436,6 +463,9 @@ function toApiFilters(filters: FilterState): Pick<BusinessCreatorDirectoryFilter
 }
 
 export default function BusinessCreators() {
+  const { overview } = useBusinessWorkspace()
+  const creatorGridRef = useRef<HTMLDivElement | null>(null)
+  const [gridColumns, setGridColumns] = useState(3)
   const [search, setSearch] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
   const [page, setPage] = useState(1)
@@ -450,6 +480,36 @@ export default function BusinessCreators() {
   const [highlightsOpen, setHighlightsOpen] = useState(false)
   const [cardHighlights, setCardHighlights] = useState<CreatorHighlightKey[]>(readCardHighlights)
   const [selectedCreator, setSelectedCreator] = useState<PublicCreatorProfile | null>(null)
+  const [contactCreator, setContactCreator] = useState<PublicCreatorProfile | null>(null)
+  const [contactNotice, setContactNotice] = useState("")
+  const canContactCreators = useMemo(() => {
+    if (import.meta.env.DEV) return true
+    const permissions = overview.membership.permissions
+    return overview.mailboxes.some((mailbox) => {
+      if (!mailbox.isActive) return false
+      if (["owner", "admin"].includes(overview.membership.role)) return true
+      if (permissions.mailboxPermissions) return permissions.mailboxPermissions.find((item) => item.mailboxId === mailbox.id)?.canSendEmail === true
+      return permissions.canReadInbox && permissions.canSendEmail && (permissions.mailboxIds === null || permissions.mailboxIds.includes(mailbox.id))
+    })
+  }, [overview.mailboxes, overview.membership.permissions, overview.membership.role])
+  const pageSize = Math.max(gridColumns, Math.floor(PAGE_SIZE / gridColumns) * gridColumns)
+
+  useEffect(() => {
+    const grid = creatorGridRef.current
+    if (!grid) return
+    const updateColumns = () => {
+      const count = getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length
+      if (count > 0) setGridColumns((current) => current === count ? current : count)
+    }
+    const observer = new ResizeObserver(updateColumns)
+    observer.observe(grid)
+    updateColumns()
+    return () => observer.disconnect()
+  }, [loading, directory?.creators.length])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   useEffect(() => {
     try { localStorage.setItem(HIGHLIGHT_STORAGE_KEY, JSON.stringify(cardHighlights)) } catch { /* preference remains active for this visit */ }
@@ -478,17 +538,21 @@ export default function BusinessCreators() {
     let active = true
     setLoading(true)
     setError("")
-    listBusinessCreators({ page, limit: PAGE_SIZE, q: debouncedSearch, ...toApiFilters(filters) })
+    listBusinessCreators({ page, limit: pageSize, q: debouncedSearch, ...toApiFilters(filters) })
       .then((result) => { if (active) setDirectory(result) })
       .catch((cause: any) => { if (active) setError(cause?.message || "Could not load creators.") })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [page, debouncedSearch, filters, retryCount])
+  }, [page, pageSize, debouncedSearch, filters, retryCount])
 
   function openFilters() {
     setDraftFilters({ ...filters, niches: [...filters.niches] })
     setFilterError("")
     setFiltersOpen(true)
+  }
+
+  function openCreatorContact(creator: PublicCreatorProfile) {
+    setContactCreator({ ...creator, platformEmail: creatorContactAddress(creator) })
   }
 
   function applyFilters() {
@@ -540,13 +604,14 @@ export default function BusinessCreators() {
       <p className="text-[11px] font-semibold text-[#77718f]">{directory ? `${directory.total.toLocaleString()} ${directory.total === 1 ? "creator" : "creators"}` : "Loading creator directory"}</p>
       {debouncedSearch && <p className="text-[10px] text-[#9a94a7]">Search: “{debouncedSearch}”</p>}
     </div>
+    {contactNotice && <div role="status" className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800"><Check size={14} className="shrink-0" />{contactNotice}<button type="button" onClick={() => setContactNotice("")} aria-label="Dismiss message" className="ml-auto grid h-6 w-6 shrink-0 place-items-center rounded-full hover:bg-emerald-100"><X size={13} /></button></div>}
     {chips.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{chips.map((chip, index) => <span key={`${chip}-${index}`} className="rounded-full border border-[#e8e2f1] bg-white px-2.5 py-1 text-[9px] font-semibold text-[#71688b]">{chip}</span>)}</div>}
 
     {error && <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-100 bg-white px-4 py-3 text-xs text-red-700"><span>{error}</span><button type="button" onClick={() => setRetryCount((current) => current + 1)} className="rounded-full border border-red-200 px-3 py-1.5 font-bold hover:bg-red-50">Try again</button></div>}
 
-    {loading ? <div className="mt-4 grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3">{Array.from({ length: 6 }, (_, index) => <CreatorCardSkeleton key={index} />)}</div>
+    {loading ? <div ref={creatorGridRef} className="mt-4 grid items-stretch gap-3" style={CREATOR_CARD_GRID_STYLE}>{Array.from({ length: 6 }, (_, index) => <CreatorCardSkeleton key={index} />)}</div>
       : !error && creators.length === 0 ? <div role="status" className="mt-5 rounded-3xl border border-dashed border-[#e1dbea] bg-white px-5 py-12 text-center"><span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f3effb] text-[#6b5da2]"><UsersRound size={21} /></span><h2 className="mt-4 text-sm font-extrabold text-[#383254]">{debouncedSearch || activeFilters ? "No creators match these filters" : "No creator profiles yet"}</h2><p className="mx-auto mt-2 max-w-sm text-xs leading-5 text-[#888198]">{debouncedSearch || activeFilters ? "Change or clear your search and filters to see more creators." : "Creator accounts will appear here as they join WeCollably."}</p>{activeFilters > 0 && <button type="button" onClick={() => { setFilters(EMPTY_FILTERS); setPage(1) }} className="mt-4 rounded-full border border-[#e6e2ec] px-4 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Clear filters</button>}</div>
-      : !error && <div className="mt-4 grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3">{creators.map((creator) => <CreatorCard key={creator.slug || creator.name} creator={creator} highlights={cardHighlights} onSelect={setSelectedCreator} />)}</div>}
+      : !error && <div ref={creatorGridRef} className="mt-4 grid items-stretch gap-3" style={CREATOR_CARD_GRID_STYLE}>{creators.map((creator) => <CreatorCard key={creator.slug || creator.name} creator={creator} highlights={cardHighlights} canContact={canContactCreators} onSelect={setSelectedCreator} onContact={openCreatorContact} />)}</div>}
 
     {!loading && !error && directory && directory.pages > 1 && <nav aria-label="Creator directory pages" className="mb-8 mt-6 flex items-center justify-center gap-3">
       <button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1} className="inline-flex h-9 items-center gap-1 rounded-full border border-[#e6e2ec] bg-white px-4 text-xs font-bold text-[#5e51a8] transition hover:bg-[#f8f6fb] disabled:cursor-not-allowed disabled:opacity-40"><ChevronLeft size={14} /> Previous</button>
@@ -556,6 +621,7 @@ export default function BusinessCreators() {
 
     <CreatorFiltersDialog open={filtersOpen} value={draftFilters} niches={directory?.niches || []} error={filterError} onChange={(next) => { setDraftFilters(next); setFilterError("") }} onClose={() => setFiltersOpen(false)} onApply={applyFilters} onClear={clearDraftFilters} />
     <CreatorHighlightsDialog open={highlightsOpen} value={cardHighlights} onChange={setCardHighlights} onClose={() => setHighlightsOpen(false)} onReset={() => setCardHighlights(DEFAULT_HIGHLIGHTS)} />
-    {selectedCreator && <CreatorProfileDialog creator={selectedCreator} onClose={() => setSelectedCreator(null)} />}
+    {selectedCreator && <CreatorProfileDialog creator={selectedCreator} canContact={canContactCreators} onContact={openCreatorContact} onClose={() => setSelectedCreator(null)} />}
+    {contactCreator && <BusinessCreatorContactModal creator={contactCreator} mailboxes={overview.mailboxes} permissions={overview.membership.permissions} role={overview.membership.role} onClose={() => setContactCreator(null)} onSent={() => { setContactNotice(import.meta.env.DEV ? `Demo complete for ${contactCreator.name}. No email was sent.` : `Email sent to ${contactCreator.name}. You can follow replies in the selected Business inbox.`); setSelectedCreator(null) }} />}
   </section>
 }

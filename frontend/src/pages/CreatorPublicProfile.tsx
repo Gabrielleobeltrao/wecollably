@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type RefObject } from "rea
 import { Link, useParams } from "react-router-dom"
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight, CalendarDays, Camera, Check, CheckCircle2, ChevronDown, CircleAlert, CircleHelp,
-  ExternalLink, Eye, EyeOff, Globe2, Instagram, LoaderCircle, MapPin, Music2,
+  ExternalLink, Eye, EyeOff, Globe2, Instagram, LoaderCircle, Mail, MapPin, Music2,
   Pencil, Play, Plus, Sparkles, Trash2, UserRound, UsersRound, Video, X, Youtube,
 } from "lucide-react"
 import ModalShell from "../components/ModalShell"
@@ -28,6 +28,7 @@ import {
 
 type Platform = SocialPlatform
 const DEFAULT_SOCIAL_ORDER: Platform[] = ["instagram", "tiktok", "youtube"]
+const CREATOR_PLATFORM_EMAIL_DOMAIN = "wecollably.com"
 const DEFAULT_FEATURED_WORK_PLATFORM_ORDER: FeaturedVideoPlatform[] = ["youtube", "tiktok", "instagram"]
 const CREATOR_NICHE_OPTIONS = [
   "Beauty", "Skincare", "Makeup", "Haircare", "Fashion", "Lifestyle", "Travel",
@@ -437,6 +438,8 @@ function CreatorProfileCanvas({
   onMoveSocial,
   onToggleSocialVisibility,
   onEditFeaturedWork,
+  onContact,
+  contactEmail,
   showIdentityHero = true,
   showBrandFooter = true,
   identityInset = false,
@@ -454,6 +457,8 @@ function CreatorProfileCanvas({
   onEditFeaturedWork?: () => void
   onConnectSocial?: (platform: Platform) => void
   onSyncSocial?: (platform: Platform) => void
+  onContact?: () => void
+  contactEmail?: string
   showIdentityHero?: boolean
   showBrandFooter?: boolean
   identityInset?: boolean
@@ -485,6 +490,7 @@ function CreatorProfileCanvas({
   return (
     <div className={owner ? "w-full" : "mx-auto w-full max-w-5xl px-4 pb-12 sm:px-7 lg:px-10"}>
       <div className="relative">
+        {owner && contactEmail && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-[#e8e2f1] bg-white px-4 py-3 shadow-[0_4px_16px_rgba(47,43,84,0.035)]"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#f3effb] text-[#6e5fa3]"><Mail size={16} /></span><div className="min-w-0 flex-1"><div className="text-[11px] font-extrabold text-[#3c3657]">Business contact</div><p className="mt-0.5 text-[10px] leading-4 text-[#827b94]">Brands can contact you from your profile using your WeCollably email: <span className="font-semibold text-[#5e51a8]">{contactEmail}</span></p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[9px] font-bold text-emerald-700">Available to businesses</span></div>}
         {showIdentityHero && (
           <div className={`relative h-36 overflow-hidden rounded-[30px] border border-[#e7e2f1] shadow-sm sm:h-48 ${bannerTheme.gradient}`}>
             <CreatorProfileBannerArtwork theme={bannerTheme.id} />
@@ -521,7 +527,10 @@ function CreatorProfileCanvas({
                   {profile.niche && <p className="mt-2 text-sm font-bold text-[#8069ad] sm:text-base">{profile.niche}</p>}
                   {profile.location && <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-[#77718f]"><MapPin size={13} /> {profile.location}</p>}
                 </div>
-                {owner && <button type="button" onClick={() => onEdit("identity")} className="mt-1 hidden shrink-0 items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f8f5ff] sm:inline-flex"><Pencil size={12} /> Edit name</button>}
+                <div className="mt-1 flex shrink-0 items-center gap-2">
+                  {onContact && contactEmail && <button type="button" onClick={onContact} className="inline-flex h-9 items-center gap-1.5 rounded-full gradient-brand px-3.5 text-[10px] font-bold text-white shadow-sm transition hover:brightness-105"><Mail size={12} /> Contact creator</button>}
+                  {owner && <button type="button" onClick={() => onEdit("identity")} className="hidden shrink-0 items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f8f5ff] sm:inline-flex"><Pencil size={12} /> Edit name</button>}
+                </div>
               </div>
             </div>
           </div>
@@ -708,8 +717,8 @@ function CreatorProfileCanvas({
 }
 
 /** Shared read-only creator profile used by both the profile route and Business directory preview. */
-export function CreatorProfilePreview({ profile, showBrandFooter = true }: { profile: PublicCreatorProfile; showBrandFooter?: boolean }) {
-  return <CreatorProfileCanvas profile={fromPublic(profile)} owner={false} onEdit={() => {}} showBrandFooter={showBrandFooter} identityInset />
+export function CreatorProfilePreview({ profile, showBrandFooter = true, onContact }: { profile: PublicCreatorProfile; showBrandFooter?: boolean; onContact?: () => void }) {
+  return <CreatorProfileCanvas profile={fromPublic(profile)} owner={false} onEdit={() => {}} showBrandFooter={showBrandFooter} identityInset onContact={onContact} contactEmail={profile.platformEmail} />
 }
 
 function FeaturedWorkHelpModal({ onClose }: { onClose: () => void }) {
@@ -1421,6 +1430,7 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
           socialBusyPlatform={socialBusyPlatform}
           onToggleSocialVisibility={(platform) => void toggleSocialVisibility(platform)}
           onEditFeaturedWork={() => setFeaturedWorkEditorOpen(true)}
+          contactEmail={user?.username ? `${String(user.username).toLowerCase()}@${CREATOR_PLATFORM_EMAIL_DOMAIN}` : ""}
           onConnectSocial={(platform) => void connectSocial(platform)}
           onSyncSocial={(platform) => void refreshSocial(platform)}
           showIdentityHero={false}

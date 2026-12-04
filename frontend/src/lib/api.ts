@@ -669,6 +669,8 @@ export async function saveProfile(form: any) {
 
 export type PublicCreatorProfile = {
   slug: string
+  /** Returned only by the authenticated Business creator directory. */
+  platformEmail?: string
   bannerTheme: "signature" | "sunset" | "ocean" | "blush" | "pro-ember" | "plus-prism" | "max-gold"
   name: string
   photoUrl: string | null
@@ -732,6 +734,12 @@ export const BUSINESS_CATEGORIES = [
   "Retail & E-commerce",
   "Other",
 ] as const
+export type BusinessMailboxPermission = {
+  mailboxId: string
+  canReadInbox: boolean
+  canManageInbox: boolean
+  canSendEmail: boolean
+}
 export type BusinessAccessPermissions = {
   canReadInbox: boolean
   canManageInbox: boolean
@@ -739,6 +747,8 @@ export type BusinessAccessPermissions = {
   canSearchCreators: boolean
   /** null grants access to all current and future addresses. */
   mailboxIds: string[] | null
+  /** Explicit per-address access. Missing keeps compatibility with older team settings. */
+  mailboxPermissions?: BusinessMailboxPermission[]
 }
 export type BusinessWorkspaceProfile = {
   id: string
@@ -997,6 +1007,7 @@ export function sendBusinessEmail(payload: {
   contactName?: string
   subject: string
   text: string
+  html?: string
   idempotencyKey: string
 }) {
   return businessRequest<{ ok: true; conversationId: string; message: BusinessMessage }>("/business/me/inbox/conversations", "POST", payload)

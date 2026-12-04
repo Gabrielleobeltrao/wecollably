@@ -7,7 +7,7 @@ import { AdminEmailMailbox } from "../models/adminEmail.js"
 import { BusinessConversation } from "../models/businessConversation.js"
 import { BusinessInboxCategory } from "../models/businessInboxCategory.js"
 import { BusinessInvitation } from "../models/businessInvitation.js"
-import { BusinessMembership, resolveBusinessAccessPermissions, type BusinessAccessPermissions } from "../models/businessMembership.js"
+import { BusinessMembership, resolveBusinessAccessPermissions, type BusinessAccessPermissions, type BusinessMailboxPermission } from "../models/businessMembership.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessMessage } from "../models/businessMessage.js"
 import { BUSINESS_CATEGORIES, BusinessWorkspace } from "../models/businessWorkspace.js"
@@ -21,7 +21,7 @@ import { deliverInternalEmail, isPlatformEmailAddress } from "../services/intern
 import { getAttachmentInfo, openDownloadStream } from "../services/attachmentStorage.js"
 import { processImageUpload } from "../services/imageUpload.js"
 import { PUBLIC_CREATOR_ROLES, serializePublicCreatorProfile } from "./creatorProfile.controller.js"
-import { businessCanAccessMailbox } from "../middleware/requireBusiness.js"
+import { businessCanAccessMailbox, businessCanManageMailbox, businessCanSendFromMailbox } from "../middleware/requireBusiness.js"
 import { syncWorkspaceBrand } from "../services/businessBrandSync.js"
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -116,6 +116,41 @@ function escapeRegex(value: string) {
 
 function safeTextHtml(value: string) {
   return `<div style="font-family:Arial,sans-serif;white-space:pre-wrap;line-height:1.6">${escapeHtml(value)}</div>`
+}
+
+function sanitizeBusinessEmailHtml(value: unknown) {
+  return String(value || "")
+    .slice(0, 100_000)
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<\s*(script|iframe|object|embed|form|input|button|textarea|select|option|svg|math|video|audio|source|meta|base|link)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+    .replace(/<\s*(script|iframe|object|embed|form|input|button|textarea|select|option|svg|math|video|audio|source|meta|base|link)\b[^>]*\/?\s*>/gi, "")
+    .replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s+(href|src|xlink:href)\s*=\s*(["'])\s*(?:javascript|vbscript|file|data):[^"']*\2/gi, " $1=$2#$2")
+    .replace(/url\(\s*(['"]?)\s*(?:javascript|vbscript|file|data):[^)]*\)/gi, "none")
+}
+
+function businessHtmlToText(value: string) {
+  return value
+    .replace(/<\s*br\s*\/?\s*>/gi, "\n")
+    .replace(/<\s*\/(p|div|li|h[1-6]|tr)\s*>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
+function serializeBusinessDirectoryCreator(user: any) {
+  const domain = getMailDomain()
+  return {
+    ...serializePublicCreatorProfile(user),
+    platformEmail: user.username && domain ? `${String(user.username).toLowerCase()}@${domain}` : "",
+  }
 }
 
 function publicCreatorPlatformQuery(
@@ -250,11 +285,9 @@ function memberMailboxIds(req: Request): string[] | null {
 async function businessOverview(req: Request) {
   const workspace: any = req.businessWorkspace
   const membership: any = req.businessMembership
-  const [memberships, invitations, mailboxes] = await Promise.all([
+  const [memberships, invitations] = await Promise.all([
     BusinessMembership.find({ workspaceId: workspace._id, status: "active" }).sort({ role: 1, createdAt: 1 }).lean(),
     BusinessInvitation.find({ workspaceId: workspace._id, status: "pending", expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 }).lean(),
-    // Keep archived addresses visible so their inbox history is still reachable.
-    BusinessMailbox.find({ workspaceId: workspace._id }).sort({ isActive: -1, isPrimary: -1, createdAt: 1 }).lean(),
   ])
   const users = await User.find({ _id: { $in: memberships.map((item: any) => item.userId) } })
     .select("firstName lastName name email username role").lean() as any[]
@@ -263,6 +296,25 @@ async function businessOverview(req: Request) {
   const domain = getMailDomain()
   const permissions = resolveBusinessAccessPermissions(membership)
   const mayManage = ["owner", "admin"].includes(String(membership.role))
+  // Every Business team account owns an internal inbox, even when its address
+  // is hidden from the public Creator directory. Backfill older memberships
+  // while preserving mailboxes intentionally archived.
+  if (domain) {
+    await Promise.all(memberships.map(async (item: any) => {
+      if (String(item.userId) === String(workspace.ownerUserId)) return
+      const user: any = userById.get(String(item.userId))
+      const address = normalizeEmail(user?.email)
+      if (!address.endsWith(`@${domain.toLowerCase()}`)) return
+      try {
+        await ensureBusinessTeamMailbox(workspace, item.userId, String(workspace.ownerUserId), { reactivate: false })
+      } catch (error) {
+        console.error("[businessOverview] could not ensure team inbox mailbox:", error)
+      }
+    }))
+  }
+
+  // Keep archived addresses visible so their inbox history is still reachable.
+  const mailboxes = await BusinessMailbox.find({ workspaceId: workspace._id }).sort({ isActive: -1, isPrimary: -1, createdAt: 1 }).lean()
   const visibleMailboxes = mayManage || (permissions.canReadInbox && permissions.mailboxIds === null)
     ? mailboxes
     : permissions.canReadInbox
@@ -324,6 +376,33 @@ function normalizeContacts(raw: unknown, primaryEmail: unknown) {
 
 function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unknown): BusinessAccessPermissions {
   if (!raw || typeof raw !== "object") throw new Error("business_permissions_required")
+  if (role === "admin") return { canReadInbox: true, canManageInbox: true, canSendEmail: true, canSearchCreators: true, mailboxIds: null }
+
+  if (Array.isArray(raw.mailboxPermissions)) {
+    if (raw.mailboxPermissions.length > 100) throw new Error("business_mailbox_access_invalid")
+    const permissionsByMailbox = new Map<string, BusinessMailboxPermission>()
+    for (const item of raw.mailboxPermissions) {
+      const mailboxId = String(item?.mailboxId || "")
+      if (!mongoose.isValidObjectId(mailboxId)) throw new Error("business_mailbox_id_invalid")
+      if (permissionsByMailbox.has(mailboxId)) throw new Error("business_mailbox_access_invalid")
+      const canReadInbox = item?.canReadInbox === true
+      const canManageInbox = item?.canManageInbox === true
+      const canSendEmail = item?.canSendEmail === true
+      if ((canManageInbox || canSendEmail) && !canReadInbox) throw new Error("inbox_read_required_for_manage_or_send")
+      permissionsByMailbox.set(mailboxId, { mailboxId, canReadInbox, canManageInbox, canSendEmail })
+    }
+    const mailboxPermissions = [...permissionsByMailbox.values()]
+    const mailboxIds = mailboxPermissions.filter((item) => item.canReadInbox).map((item) => item.mailboxId)
+    return {
+      canReadInbox: mailboxPermissions.some((item) => item.canReadInbox),
+      canManageInbox: mailboxPermissions.some((item) => item.canManageInbox),
+      canSendEmail: mailboxPermissions.some((item) => item.canSendEmail),
+      canSearchCreators: raw.canSearchCreators === true,
+      mailboxIds,
+      mailboxPermissions,
+    }
+  }
+
   const canReadInbox = raw.canReadInbox === true
   const canManageInbox = raw.canManageInbox === true
   const canSendEmail = raw.canSendEmail === true
@@ -336,7 +415,6 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
     if (mailboxIds.some((id) => !mongoose.isValidObjectId(id))) throw new Error("business_mailbox_id_invalid")
   } else throw new Error("business_mailbox_access_invalid")
   if (!canReadInbox) mailboxIds = []
-  if (role === "admin") return { canReadInbox: true, canManageInbox: true, canSendEmail: true, canSearchCreators: true, mailboxIds: null }
   return { canReadInbox, canManageInbox, canSendEmail, canSearchCreators, mailboxIds }
 }
 
@@ -346,7 +424,20 @@ async function validateWorkspaceMailboxIds(workspaceId: unknown, mailboxIds: str
   return count === mailboxIds.length
 }
 
-async function ensureBusinessTeamMailbox(workspace: any, memberUserId: string, createdByUserId: string) {
+async function validateWorkspaceMailboxPermissions(workspaceId: unknown, permissions: BusinessAccessPermissions) {
+  if (!permissions.mailboxPermissions) return validateWorkspaceMailboxIds(workspaceId, permissions.mailboxIds)
+  const ids = permissions.mailboxPermissions.map((permission) => permission.mailboxId)
+  if (ids.length === 0) return true
+  const count = await BusinessMailbox.countDocuments({ workspaceId, _id: { $in: ids } })
+  return count === ids.length
+}
+
+async function ensureBusinessTeamMailbox(
+  workspace: any,
+  memberUserId: string,
+  createdByUserId: string,
+  { reactivate = true }: { reactivate?: boolean } = {},
+) {
   const user: any = await User.findById(memberUserId).select("email firstName lastName").lean()
   if (!user) throw new Error("business_member_not_found")
   const domain = getMailDomain() || "wecollably.com"
@@ -358,7 +449,7 @@ async function ensureBusinessTeamMailbox(workspace: any, memberUserId: string, c
   const existing: any = await BusinessMailbox.findOne({ address }).lean()
   if (existing) {
     if (String(existing.workspaceId) !== String(workspace._id)) throw new Error("business_member_mailbox_conflict")
-    if (existing.isActive) return existing
+    if (existing.isActive || !reactivate) return existing
     const reactivated = await BusinessMailbox.findOneAndUpdate(
       { _id: existing._id, workspaceId: workspace._id },
       { $set: { isActive: true } },
@@ -423,7 +514,7 @@ export async function createBusinessTeamMember(req: Request, res: Response) {
   let permissions: BusinessAccessPermissions
   try { permissions = normalizeBusinessPermissions(req.body?.permissions, role, workspace._id) }
   catch (error: any) { return res.status(400).json({ error: error?.message || "business_permissions_invalid" }) }
-  if (!await validateWorkspaceMailboxIds(workspace._id, permissions.mailboxIds)) {
+  if (!await validateWorkspaceMailboxPermissions(workspace._id, permissions)) {
     return res.status(400).json({ error: "business_mailbox_access_invalid" })
   }
 
@@ -472,7 +563,8 @@ export async function createBusinessTeamMember(req: Request, res: Response) {
       joinedAt: new Date(),
     })
     membershipCreated = true
-    if (showEmailToCreators) await ensureBusinessTeamMailbox(workspace, createdUserId, creatorId)
+    // The internal team inbox exists independently from public Creator visibility.
+    await ensureBusinessTeamMailbox(workspace, createdUserId, creatorId)
     await syncWorkspaceBrand(workspace)
 
     let setupEmailSent = false
@@ -781,7 +873,7 @@ export async function listBusinessCreators(req: Request, res: Response) {
     const niches = [...new Set((storedNiches as unknown[]).flatMap((value) => String(value || "").split(",").map((item) => item.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b))
 
     return res.json({
-      creators: users.map(serializePublicCreatorProfile),
+      creators: users.map(serializeBusinessDirectoryCreator),
       niches,
       page,
       limit,
@@ -1062,7 +1154,7 @@ export async function inviteBusinessMember(req: Request, res: Response) {
   let permissions: BusinessAccessPermissions
   try { permissions = normalizeBusinessPermissions(req.body?.permissions, role, workspace._id) }
   catch (error: any) { return res.status(400).json({ error: error?.message || "business_permissions_invalid" }) }
-  if (!await validateWorkspaceMailboxIds(workspace._id, permissions.mailboxIds)) {
+  if (!await validateWorkspaceMailboxPermissions(workspace._id, permissions)) {
     return res.status(400).json({ error: "business_mailbox_access_invalid" })
   }
 
@@ -1139,7 +1231,8 @@ export async function acceptBusinessInvitation(req: Request, res: Response) {
   const existingMembership = await BusinessMembership.exists({ userId: currentUserId(req), workspaceId: invite.workspaceId, status: "active" })
   if (existingMembership) return res.status(409).json({ error: "user_is_already_a_business_member" })
 
-  if (invite.showEmailToCreators === true) {
+  const platformDomain = (getMailDomain() || "wecollably.com").toLowerCase()
+  if (normalizeEmail(invite.email).endsWith(`@${platformDomain}`)) {
     try { await ensureBusinessTeamMailbox(workspace, currentUserId(req), invite.invitedByUserId) }
     catch (error: any) { return res.status(409).json({ error: error?.message || "business_member_mailbox_setup_failed" }) }
   }
@@ -1191,7 +1284,7 @@ export async function updateBusinessMemberPermissions(req: Request, res: Respons
   let permissions: BusinessAccessPermissions
   try { permissions = normalizeBusinessPermissions(req.body?.permissions, role, req.businessWorkspace?._id) }
   catch (error: any) { return res.status(400).json({ error: error?.message || "business_permissions_invalid" }) }
-  if (!await validateWorkspaceMailboxIds(req.businessWorkspace?._id, permissions.mailboxIds)) {
+  if (!await validateWorkspaceMailboxPermissions(req.businessWorkspace?._id, permissions)) {
     return res.status(400).json({ error: "business_mailbox_access_invalid" })
   }
   if (req.body?.showEmailToCreators !== undefined && typeof req.body.showEmailToCreators !== "boolean") {
@@ -1388,23 +1481,22 @@ export async function bulkUpdateBusinessConversations(req: Request, res: Respons
     if (categoryId && !await BusinessInboxCategory.exists({ _id: categoryId, workspaceId })) return res.status(404).json({ error: "business_inbox_category_not_found" })
     patch.categoryId = categoryId ? new mongoose.Types.ObjectId(categoryId) : null
   }
-  const mailboxIds = memberMailboxIds(req)
-  const scope: Record<string, any> = { workspaceId, _id: { $in: ids } }
-  if (mailboxIds !== null) scope.mailboxId = { $in: mailboxIds.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id)) }
-  const result = await BusinessConversation.updateMany(scope, { $set: patch })
+  const conversations = await BusinessConversation.find({ workspaceId, _id: { $in: ids } }).select("_id mailboxId").lean()
+  if (conversations.length !== ids.length || conversations.some((conversation: any) => !businessCanManageMailbox(req, String(conversation.mailboxId)))) {
+    return res.status(404).json({ error: "business_conversation_not_found" })
+  }
+  const result = await BusinessConversation.updateMany({ workspaceId, _id: { $in: ids } }, { $set: patch })
   return res.json({ ok: true, modifiedCount: result.modifiedCount })
 }
 
 export async function emptyBusinessInboxTrash(req: Request, res: Response) {
   const workspaceId = req.businessWorkspace?._id
-  const mailboxIds = memberMailboxIds(req)
-  const scope: Record<string, any> = { workspaceId, status: "trash" }
-  if (mailboxIds !== null) scope.mailboxId = { $in: mailboxIds.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id)) }
-  const conversations = await BusinessConversation.find(scope).select("_id").lean()
-  const ids = conversations.map((conversation: any) => conversation._id)
+  const conversations = await BusinessConversation.find({ workspaceId, status: "trash" }).select("_id mailboxId").lean()
+  const manageable = conversations.filter((conversation: any) => businessCanManageMailbox(req, String(conversation.mailboxId)))
+  const ids = manageable.map((conversation: any) => conversation._id)
   if (!ids.length) return res.json({ ok: true, deletedCount: 0 })
   await BusinessMessage.deleteMany({ workspaceId, conversationId: { $in: ids } })
-  const result = await BusinessConversation.deleteMany({ ...scope, _id: { $in: ids } })
+  const result = await BusinessConversation.deleteMany({ workspaceId, status: "trash", _id: { $in: ids } })
   return res.json({ ok: true, deletedCount: result.deletedCount || 0 })
 }
 
@@ -1447,12 +1539,14 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
   if (!mongoose.isValidObjectId(mailboxId)) return res.status(400).json({ error: "business_mailbox_id_invalid" })
   const mailbox: any = await BusinessMailbox.findOne({ _id: mailboxId, workspaceId, isActive: true }).lean()
   if (!mailbox) return res.status(404).json({ error: "business_mailbox_not_found" })
-  if (!businessCanAccessMailbox(req, mailboxId)) return res.status(403).json({ error: "business_mailbox_permission_required" })
+  if (!businessCanSendFromMailbox(req, mailboxId)) return res.status(403).json({ error: "business_send_permission_required" })
 
   const to = normalizeEmail(replyToConversation?.contactEmail || req.body?.to)
   if (!EMAIL_PATTERN.test(to)) return res.status(400).json({ error: "business_recipient_email_invalid" })
   const subject = String(replyToConversation?.subject || req.body?.subject || "").trim().slice(0, 250)
-  const text = String(req.body?.text || "").trim().slice(0, 20_000)
+  const submittedHtml = sanitizeBusinessEmailHtml(req.body?.html)
+  const text = String(req.body?.text || businessHtmlToText(submittedHtml)).trim().slice(0, 20_000)
+  const html = submittedHtml || safeTextHtml(text)
   if (!subject) return res.status(400).json({ error: "business_email_subject_required" })
   if (!text) return res.status(400).json({ error: "business_email_body_required" })
   const idempotencyKey = String(req.body?.idempotencyKey || "").trim().slice(0, 100)
@@ -1500,7 +1594,7 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
     message.toAddress = to
     message.subject = subject
     message.text = text
-    message.html = safeTextHtml(text)
+    message.html = html
     message.inReplyTo = latestMessage?.messageId || null
     message.references = references || null
     message.conversationId = conversation._id
@@ -1511,7 +1605,7 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
       message = await BusinessMessage.create({
         workspaceId, mailboxId: mailbox._id, conversationId: conversation._id, direction: "outbound",
         fromAddress: mailbox.address, fromName: mailbox.displayName || workspace.name, toAddress: to,
-        subject, text, html: safeTextHtml(text), inReplyTo: latestMessage?.messageId || null,
+        subject, text, html, inReplyTo: latestMessage?.messageId || null,
         references: references || null, status: "queued", sentByUserId: userId, idempotencyKey,
       })
     } catch (error: any) {
@@ -1621,7 +1715,7 @@ export async function updateBusinessConversation(req: Request, res: Response) {
     patch.categoryId = categoryId ? new mongoose.Types.ObjectId(categoryId) : null
   }
   const existing: any = await BusinessConversation.findOne({ _id: conversationId, workspaceId: req.businessWorkspace?._id }).select("mailboxId").lean()
-  if (!existing || !businessCanAccessMailbox(req, String(existing.mailboxId))) return res.status(404).json({ error: "business_conversation_not_found" })
+  if (!existing || !businessCanManageMailbox(req, String(existing.mailboxId))) return res.status(404).json({ error: "business_conversation_not_found" })
   const conversation = await BusinessConversation.findOneAndUpdate(
     { _id: conversationId, workspaceId: req.businessWorkspace?._id, mailboxId: existing.mailboxId }, { $set: patch }, { new: true },
   ).lean()
