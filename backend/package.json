@@ -10,6 +10,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "migrate:affiliate-withdrawals": "tsx src/scripts/migrateAffiliateWithdrawals.ts",
+    "migrate:platform-email-handles": "tsx src/scripts/migratePlatformEmailHandles.ts",
     "start": "node dist/server.js"
   },
   "keywords": [],

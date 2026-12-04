@@ -1045,7 +1045,10 @@ export async function listAllUsers(req: Request, res: Response) {
         : q
       filter.$or = [
         { email: rx }, { name: rx }, { firstName: rx }, { lastName: rx },
-        ...(usernameQuery ? [{ username: new RegExp(escapeRegex(usernameQuery), "i") }] : []),
+        ...(usernameQuery ? [
+          { username: new RegExp(escapeRegex(usernameQuery), "i") },
+          { reservedPlatformEmailHandles: new RegExp(escapeRegex(usernameQuery), "i") },
+        ] : []),
       ]
     }
     if (role) filter.role = role
@@ -1128,7 +1131,7 @@ export async function getUserDetail(req: Request, res: Response) {
     try { oid = new mongoose.Types.ObjectId(req.params.id) }
     catch { return res.status(400).json({ error: "invalid_id" }) }
 
-    const user = await User.findById(oid).lean() as any
+    const user = await User.findById(oid).select("+reservedPlatformEmailHandles").lean() as any
     if (!user) return res.status(404).json({ error: "user_not_found" })
 
     // Computa quota period + AI credits (mesmas helpers usadas no toJSON do user)
@@ -1438,6 +1441,10 @@ export async function getUserDetail(req: Request, res: Response) {
         id:            String(user._id),
         email:         user.email,
         username:      user.username || "",
+        platformEmailAliases: (Array.isArray(user.reservedPlatformEmailHandles) ? user.reservedPlatformEmailHandles : [])
+          .filter((handle: unknown) => String(handle || "").toLowerCase() !== String(user.username || "").toLowerCase())
+          .map((handle: unknown) => String(handle)),
+        platformEmailChangeCount: Math.max(0, Number(user.platformEmailChangeCount || 0)),
         profilePhotoUrl: user.profilePhotoMime
           ? `/admin/users/${encodeURIComponent(String(user._id))}/profile-photo?v=${encodeURIComponent(String(user.updatedAt?.getTime?.() || ""))}`
           : null,
@@ -1908,6 +1915,7 @@ export async function updateUserByAdmin(req: Request, res: Response) {
     const allowed = ["firstName", "lastName", "role", "plan", "emailVerified", "phone", "country", "city", "timezone"] as const
     const $set: Record<string, any> = {}
     const $unset: Record<string, any> = {}
+    const $addToSet: Record<string, any> = {}
     for (const k of allowed) {
       if (k in req.body) $set[k] = req.body[k]
     }
@@ -1962,9 +1970,15 @@ export async function updateUserByAdmin(req: Request, res: Response) {
       const next = normalizeUsername(req.body.username)
       const v = validateUsername(next)
       if (!v.ok) return res.status(400).json({ error: "invalid_username", reason: v.reason })
-      const free = await isUsernameAvailable(next, String(oid))
-      if (!free) return res.status(409).json({ error: "username_taken" })
+      const current = normalizeUsername(String(previousUser.username || ""))
+      if (next !== current) {
+        const free = await isUsernameAvailable(next, String(oid))
+        if (!free) return res.status(409).json({ error: "username_taken" })
+      }
       $set.username = next
+      $addToSet.reservedPlatformEmailHandles = {
+        $each: [normalizeUsername(String(previousUser.username || "")), next].filter(Boolean),
+      }
     }
     // Address (dot-set granular)
     if (req.body?.address && typeof req.body.address === "object") {
@@ -2100,7 +2114,16 @@ export async function updateUserByAdmin(req: Request, res: Response) {
     const update: Record<string, any> = {}
     if (Object.keys($set).length   > 0) update.$set   = $set
     if (Object.keys($unset).length > 0) update.$unset = $unset
-    const doc = await User.findByIdAndUpdate(oid, update, { new: true, runValidators: true })
+    if (Object.keys($addToSet).length > 0) update.$addToSet = $addToSet
+    let doc
+    try {
+      doc = await User.findByIdAndUpdate(oid, update, { new: true, runValidators: true })
+    } catch (error: any) {
+      if (error?.code === 11000 && typeof req.body.username === "string") {
+        return res.status(409).json({ error: "username_taken" })
+      }
+      throw error
+    }
     if (!doc) return res.status(404).json({ error: "user_not_found" })
 
     // Pós-update: se foi upgrade real, seta o pendingPlanWelcome.

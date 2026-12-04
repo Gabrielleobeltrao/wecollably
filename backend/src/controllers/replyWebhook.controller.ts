@@ -600,7 +600,9 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   // Sender desconhecido: brandId fica null, display vira o próprio email do sender.
   if (!conv && fromAddr) {
     const explicitCreatorToken = localPart.match(/^creator-([a-z0-9]{10,32})$/i)?.[1] || ""
-    const user = explicitCreatorToken ? null : await User.findOne({ username: localPart }).select({ _id: 1 }).lean() as any
+    const user = explicitCreatorToken ? null : await User.findOne({
+      $or: [{ username: localPart }, { reservedPlatformEmailHandles: localPart }],
+    }).select({ _id: 1 }).lean() as any
     if (!user) {
       if (!explicitCreatorToken) console.warn(`[inboundReply] Tier 4: no user with username="${localPart}"`)
     }

@@ -30,7 +30,10 @@ async function main() {
   if (!payoutMailboxExists) {
     const [admin, usernameConflict] = await Promise.all([
       User.findOne({ role: "Adm" }).select({ _id: 1 }).lean() as any,
-      User.exists({ username: AFFILIATE_WITHDRAWAL_NOTIFICATION_LOCAL_PART }),
+      User.exists({ $or: [
+        { username: AFFILIATE_WITHDRAWAL_NOTIFICATION_LOCAL_PART },
+        { reservedPlatformEmailHandles: AFFILIATE_WITHDRAWAL_NOTIFICATION_LOCAL_PART },
+      ] }),
     ])
     if (!admin) throw new Error("Cannot create the affiliate payout inbox without an admin user")
     if (usernameConflict) throw new Error("Affiliate payout inbox alias conflicts with a creator email")

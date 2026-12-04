@@ -143,7 +143,9 @@ export async function createAdminMailbox(req: Request, res: Response) {
       return res.status(400).json({ error: "invalid_email_alias" })
     }
     if (localPart === "noreply") return res.status(400).json({ error: "noreply_is_protected" })
-    if (await User.exists({ username: localPart })) return res.status(409).json({ error: "email_alias_conflicts_with_creator" })
+    if (await User.exists({ $or: [{ username: localPart }, { reservedPlatformEmailHandles: localPart }] })) {
+      return res.status(409).json({ error: "email_alias_conflicts_with_creator" })
+    }
     const existing = await AdminEmailMailbox.findOne({ localPart }).select("_id").lean()
     if (existing) return res.status(409).json({ error: "email_alias_already_exists" })
     const mailbox = await AdminEmailMailbox.create({ localPart, displayName, createdBy: new mongoose.Types.ObjectId(userId) })

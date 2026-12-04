@@ -641,7 +641,7 @@ export default function AdmUsers() {
                                         type="text"
                                         value={editing.username ?? ""}
                                         onChange={(e) => {
-                                          const cleaned = e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, "")
+                                          const cleaned = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "")
                                           setEditing(p => ({ ...p, username: cleaned }))
                                           if (usernameCheck.result) setUsernameCheck({ checking: false, result: null })
                                         }}
@@ -662,7 +662,7 @@ export default function AdmUsers() {
                                         }
                                         setUsernameCheck({ checking: true, result: null })
                                         try {
-                                          const r = await checkUsernameAvailable(handle)
+                                          const r = await checkUsernameAvailable(handle, openId || undefined)
                                           setUsernameCheck({ checking: false, result: r })
                                         } catch {
                                           setUsernameCheck({ checking: false, result: { available: false, reason: "request_failed" } })
@@ -693,9 +693,10 @@ export default function AdmUsers() {
                                   </p>
                                 ) : (
                                   <p className="text-[10px] text-[#98a2b3] mt-1">
-                                    Letters, digits, _.- only. Click <strong>Verify</strong> to check availability.
+                                    Letters, digits, and hyphens only. Admin changes are not subject to the creator’s two-change limit.
                                   </p>
                                 )}
+                                {detail.user.platformEmailAliases?.length ? <div className="mt-2 rounded-xl border border-[#e8e4f5] bg-[#faf8ff] px-3 py-2"><p className="text-[9px] font-bold uppercase tracking-wide text-[#655393]">Previous addresses stay attached to this account</p><p className="mt-1 break-all text-[10px] leading-5 text-[#706985]">{detail.user.platformEmailAliases.map((handle) => `${handle}@wecollably.com`).join(" · ")}</p></div> : null}
                               </div>
                             </div>
                             <div className="flex items-center justify-between rounded-xl border border-[#e6e8ec] bg-[#fafbfc] p-3">

@@ -93,6 +93,8 @@ type User = {
   firstName?: string
   lastName?: string
   username?: string
+  platformEmailChangeCount?: number
+  platformEmailChangesRemaining?: number
   phone?: string
   email?: string
   profilePhotoUrl?: string | null
@@ -331,6 +333,10 @@ export default function InfluencerProfile() {
     firstName: user?.firstName ?? "",
     lastName:  user?.lastName ?? "",
     username:  user?.username ?? "",
+    platformEmailChangeCount: Number(user?.platformEmailChangeCount || 0),
+    platformEmailChangesRemaining: Number.isFinite(Number(user?.platformEmailChangesRemaining))
+      ? Number(user?.platformEmailChangesRemaining)
+      : Math.max(0, 2 - Number(user?.platformEmailChangeCount || 0)),
     phone:     user?.phone ?? "",
     email:     user?.email ?? "",
     country:   user?.country ?? "",
@@ -362,6 +368,11 @@ export default function InfluencerProfile() {
 
   async function handleCheckUsername() {
     const candidate = (form.username || "").trim().toLowerCase()
+    if (Number(form.platformEmailChangesRemaining ?? Math.max(0, 2 - Number(form.platformEmailChangeCount || 0))) <= 0) {
+      setUsernameStatus({ state: "invalid", reason: "change_limit_reached" })
+      setToast({ type: "info", message: "You’ve used both email changes. Contact support if you need another change." })
+      return
+    }
     if (!candidate) {
       setUsernameStatus({ state: "invalid", reason: "empty" })
       return
@@ -628,6 +639,10 @@ export default function InfluencerProfile() {
   async function handleApplyUsername() {
     const candidate = (form.username || "").trim()
     if (!candidate || candidate === (user?.username || "")) return
+    if (Number(form.platformEmailChangesRemaining ?? Math.max(0, 2 - Number(form.platformEmailChangeCount || 0))) <= 0) {
+      setToast({ type: "info", message: "You’ve used both email changes. Contact support if you need another change." })
+      return
+    }
     if (usernameStatus.state !== "available") {
       setToast({ type: "error", message: "Click Check first to confirm availability." })
       return
@@ -640,7 +655,9 @@ export default function InfluencerProfile() {
       setUsernameStatus({ state: "idle" })
       setToast({ type: "success", message: "Username updated." })
     } catch (e: any) {
-      setToast({ type: "error", message: e?.message || "Failed to update username" })
+      setToast({ type: e?.message === "platform_email_change_limit_reached" ? "info" : "error", message: e?.message === "platform_email_change_limit_reached"
+        ? "You’ve used both email changes. Contact support if you need another change."
+        : e?.message || "Failed to update username" })
     } finally {
       setSavingPersonal(false)
     }
@@ -989,6 +1006,7 @@ export default function InfluencerProfile() {
   const platformEmail = form.username
     ? `${form.username}@${MAIL_DOMAIN}`
     : user?.role === "Creator" ? "Platform email is being set up" : "Administrator account"
+  const platformEmailChangesRemaining = Math.max(0, Number(form.platformEmailChangesRemaining ?? 2 - Number(form.platformEmailChangeCount || 0)))
   const publicProfileUrl = profilePublicSlug ? `${window.location.origin}/creator/${profilePublicSlug}` : ""
   // "isPro" é nome legado — na verdade significa "tem follow-ups habilitados",
   // o que hoje é Plus ou Max (Pro não tem follow-ups).
@@ -1120,12 +1138,13 @@ export default function InfluencerProfile() {
             className="order-2"
             icon={<Mail size={14} />}
             title="Email handle"
-            subtitle="Brands receive your emails from this address — and replies route back here."
+            subtitle="Brands can contact you through this WeCollably address. Replies to your current and previous addresses reach this inbox."
           >
             <Field
               label="Username"
               hint={
-                usernameStatus.state === "checking" ? "Checking…"
+                platformEmailChangesRemaining === 0 ? "No self-service changes left · contact support"
+                : usernameStatus.state === "checking" ? "Checking…"
                 : usernameStatus.state === "available" ? "✓ Available — click Apply to confirm"
                 : usernameStatus.state === "taken" ? "✗ Already taken — try another"
                 : usernameStatus.state === "invalid" ? `✗ Invalid (${usernameStatus.reason || "format"})`
@@ -1136,10 +1155,11 @@ export default function InfluencerProfile() {
                 <div className="flex flex-1 min-w-0 items-center rounded-full border border-[#e6e8ec] bg-white overflow-hidden focus-within:ring-2 focus-within:ring-[#2f2b54]/20 focus-within:border-[#2f2b54]/40">
                   <input
                     value={form.username ?? ""}
+                    disabled={platformEmailChangesRemaining === 0}
                     onChange={(e) => setField("username", e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
                     placeholder="your-name"
                     maxLength={30}
-                    className="flex-1 min-w-0 h-10 px-4 text-sm text-[#2f2b54] bg-transparent focus:outline-none"
+                    className="flex-1 min-w-0 h-10 px-4 text-sm text-[#2f2b54] bg-transparent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                   />
                   <span className="pr-4 pl-2 text-sm text-[#98a2b3] font-mono whitespace-nowrap">
                     @{MAIL_DOMAIN}
@@ -1148,7 +1168,7 @@ export default function InfluencerProfile() {
                 <button
                   type="button"
                   onClick={handleCheckUsername}
-                  disabled={usernameStatus.state === "checking" || !form.username?.trim()}
+                  disabled={usernameStatus.state === "checking" || !form.username?.trim() || platformEmailChangesRemaining === 0}
                   className={`w-full sm:w-auto h-10 px-4 rounded-full text-xs font-bold transition shrink-0 inline-flex items-center justify-center gap-1.5 ${
                     usernameStatus.state === "available"
                       ? "bg-emerald-100 text-emerald-700"
@@ -1167,7 +1187,7 @@ export default function InfluencerProfile() {
                   <button
                     type="button"
                     onClick={handleApplyUsername}
-                    disabled={savingPersonal}
+                    disabled={savingPersonal || platformEmailChangesRemaining === 0}
                     className="w-full sm:w-auto h-10 px-4 rounded-full text-xs font-bold transition shrink-0 inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
                   >
                     {savingPersonal ? "Applying…" : "Apply"}
@@ -1181,8 +1201,9 @@ export default function InfluencerProfile() {
                 : "border-[#e6e8ec] bg-[#f8f9fb] text-[#64748b]"
             }`}>
               <Mail size={12} className="shrink-0" />
-              <span>Your email will be: <b className="text-[#2f2b54]">{(form.username || user?.username || "your-name").trim() || "your-name"}@{MAIL_DOMAIN}</b></span>
+              <span className="min-w-0 flex-1">Your email will be: <b className="break-all text-[#2f2b54]">{(form.username || user?.username || "your-name").trim() || "your-name"}@{MAIL_DOMAIN}</b></span>
             </div>
+            <p className="mt-2 text-[10px] leading-5 text-[#89839a]">{platformEmailChangesRemaining} of 2 changes remaining. Previous addresses stay permanently linked to your account. Need another change? Contact support.</p>
           </SectionCard>
           )}
 

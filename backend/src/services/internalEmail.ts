@@ -88,7 +88,7 @@ export async function deliverInternalEmail(input: InternalEmailInput): Promise<I
   }
 
   const [matchingUsers, adminMailbox, businessMailbox] = await Promise.all([
-    User.find({ $or: [{ username: localPart }, { email: toAddress }] }).select({ _id: 1, username: 1, email: 1, role: 1 }).lean() as any,
+    User.find({ $or: [{ username: localPart }, { reservedPlatformEmailHandles: localPart }, { email: toAddress }] }).select({ _id: 1, username: 1, email: 1, role: 1 }).lean() as any,
     AdminEmailMailbox.findOne({ localPart, isActive: true }).select({ _id: 1, localPart: 1 }).lean() as any,
     BusinessMailbox.findOne({ address: toAddress, isActive: true }).select({ _id: 1, workspaceId: 1, address: 1 }).lean() as any,
   ])
