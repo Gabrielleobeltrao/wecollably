@@ -226,6 +226,65 @@ function StatusChip({
   )
 }
 
+/**
+ * Keep scripts disabled in the sandbox while growing the iframe to the
+ * rendered content height. That leaves scrolling to the conversation pane
+ * instead of nesting a second scrollbar inside sent/received message cards.
+ */
+function ConversationEmailFrame({ html }: { html: string }) {
+  const observerRef = useRef<ResizeObserver | null>(null)
+
+  useEffect(() => () => observerRef.current?.disconnect(), [])
+
+  function handleLoad(event: React.SyntheticEvent<HTMLIFrameElement>) {
+    const frame = event.currentTarget
+    observerRef.current?.disconnect()
+
+    let doc: Document | null = null
+    try {
+      doc = frame.contentDocument
+    } catch {
+      return
+    }
+    if (!doc) return
+
+    const resizeToContent = () => {
+      if (!frame.isConnected) return
+      try {
+        const height = Math.ceil(Math.max(
+          doc?.documentElement?.scrollHeight || 0,
+          doc?.body?.scrollHeight || 0,
+          doc?.body?.offsetHeight || 0,
+        ))
+        frame.style.height = `${Math.max(320, height)}px`
+      } catch {
+        // Keep the minimum height if the email document cannot be measured.
+      }
+    }
+
+    resizeToContent()
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(resizeToContent)
+      if (doc.documentElement) observer.observe(doc.documentElement)
+      if (doc.body) observer.observe(doc.body)
+      observerRef.current = observer
+    }
+    requestAnimationFrame(resizeToContent)
+  }
+
+  return (
+    <iframe
+      title="Email message"
+      sandbox="allow-same-origin"
+      scrolling="no"
+      srcDoc={html}
+      onLoad={handleLoad}
+      className="block min-h-[320px] w-full border-0 bg-white"
+      style={{ height: 320 }}
+    />
+  )
+}
+
 // Card de anexo com botão de download. Se `downloadable=false` (anexo legado
 // sem binário no GridFS), botão fica desabilitado mostrando "no download".
 function AttachmentCard({
@@ -449,11 +508,22 @@ function CompactRow({
       <span className="text-[11px] text-[#64748b] truncate flex-1 min-w-0">
         {it.lastDirection === "outbound" ? "You: " : ""}{it.lastPreview || it.subject || ""}
       </span>
-      {fromCampaign && <Megaphone size={10} className="text-[#5e51a8] shrink-0" />}
+      {fromCampaign && <Megaphone size={10} aria-label="Campaign" className="text-[#5e51a8] shrink-0 lg:hidden" />}
       {it.lastDirection === "inbound" && <InboxIcon size={11} aria-label="Received" className="text-[#bf2d99] shrink-0 lg:hidden" />}
-      <span className="text-[10px] text-[#98a2b3] tabular-nums shrink-0 w-8 lg:w-10 text-right">
+      {it.lastOutboundOpenedAt && <Eye size={11} aria-label="Opened" className="text-emerald-600 shrink-0 lg:hidden" />}
+      <span className="text-[10px] text-[#98a2b3] tabular-nums shrink-0 w-8 lg:hidden text-right">
         {formatRelative(it.lastMessageAt)}
       </span>
+      <div className="hidden lg:flex flex-col items-end gap-1 shrink-0 w-[76px] md:w-[100px]">
+        <span className="text-[10px] text-[#98a2b3] tabular-nums text-right">
+          {formatRelative(it.lastMessageAt)}
+        </span>
+        <div className="flex max-w-full flex-col items-end gap-0.5">
+          {fromCampaign && <StatusChip icon={<Megaphone size={10} />} text="Campaign" color="lavender" title="Sent as part of your campaign" />}
+          {it.lastDirection === "inbound" && <StatusChip icon={<InboxIcon size={10} />} text="Received" color="pink" title="Brand sent you a message" />}
+          {it.lastOutboundOpenedAt && <StatusChip icon={<Eye size={10} />} text="Opened" color="emerald" title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString()}`} />}
+        </div>
+      </div>
       </button>
       <CategoryPicker categories={categories} currentCategoryId={it.categoryId} onSelect={onSelectCategory} onCreate={onCreateCategory} />
     </div>
@@ -528,6 +598,14 @@ function ConversationRow({
                 {bucket === "replied" ? "Received" : "Campaign"}
               </span>
             )}
+            {!detailOpen && it.lastOutboundOpenedAt && (
+              <span
+                className="inline-flex shrink-0 items-center gap-1 text-[9px] font-semibold text-emerald-600 lg:hidden"
+                title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString()}`}
+              >
+                <Eye size={10} /> Opened
+              </span>
+            )}
             <span className={`text-[10px] tabular-nums whitespace-nowrap shrink-0 ${detailOpen ? "" : "lg:hidden"} ${unread ? "font-bold text-[#bf2d99]" : "text-[#98a2b3]"}`}>
               {formatRelative(it.lastMessageAt)}
             </span>
@@ -560,7 +638,7 @@ function ConversationRow({
                 title="Sent as part of your campaign"
               />
             )}
-            {bucket === "replied" && (
+            {(bucket === "replied" || it.lastDirection === "inbound") && (
               <StatusChip
                 icon={<InboxIcon size={10} />}
                 text="Received"
@@ -568,7 +646,7 @@ function ConversationRow({
                 title="Brand sent you a message"
               />
             )}
-            {bucket === "opened" && it.lastOutboundOpenedAt && (
+            {it.lastOutboundOpenedAt && (
               <StatusChip
                 icon={<Eye size={10} />}
                 text="Opened"
@@ -2225,12 +2303,7 @@ export default function Inbox() {
                   {/* HTML body em largura cheia (respeita margem lateral do container) */}
                   <div className="px-4 py-4">
                     {m.html ? (
-                      <iframe
-                        title="Email message"
-                        sandbox=""
-                        srcDoc={m.html}
-                        className="block min-h-[320px] w-full border-0 bg-white"
-                      />
+                      <ConversationEmailFrame html={m.html} />
                     ) : (
                       <div className="text-[13px] text-[#2f2b54] whitespace-pre-wrap leading-relaxed">{m.text}</div>
                     )}

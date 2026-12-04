@@ -266,9 +266,10 @@ export type UsernameCheckResult = {
   reason?: string
   username?: string
 }
-export async function checkUsernameAvailable(username: string): Promise<UsernameCheckResult> {
+export async function checkUsernameAvailable(username: string, excludeUserId?: string): Promise<UsernameCheckResult> {
   const u = encodeURIComponent(username)
-  const res = await apiFetch(`${BASE_URL}/user/username-available?username=${u}`, { method: "GET" })
+  const userId = excludeUserId ? `&userId=${encodeURIComponent(excludeUserId)}` : ""
+  const res = await apiFetch(`${BASE_URL}/user/username-available?username=${u}${userId}`, { method: "GET" })
   if (!res.ok) return { available: false, reason: "request_failed" }
   return await res.json() as UsernameCheckResult
 }
@@ -1870,6 +1871,8 @@ export type AdminAddressEntry = {
 
 export type AdminUserDetail = {
   user: AdminUserRow & {
+    platformEmailAliases?: string[]
+    platformEmailChangeCount?: number
     phone: string
     country: string
     city: string
@@ -3422,7 +3425,7 @@ export type ConversationListItem = {
   followupMax: number
   nextFollowupAt: string | null
   deletedAt: string | null
-  // Open tracking do último outbound (pixel transparente no email)
+  // Último outbound aberto dentro da conversa (pixel transparente no email)
   lastOutboundOpenedAt: string | null
   lastOutboundOpenCount: number
   // True se alguma message da thread tem anexo (metadata-only)

@@ -7,6 +7,8 @@
  */
 import { User } from "../models/user.js"
 import { AdminEmailMailbox } from "../models/adminEmail.js"
+import { BusinessMailbox } from "../models/businessMailbox.js"
+import { getMailDomain } from "../services/adminEmail.js"
 
 export const USERNAME_MIN = 3
 export const USERNAME_MAX = 30
@@ -64,13 +66,19 @@ export function slugifyToUsername(first?: string, last?: string, emailLocal?: st
 /** Checa colisão no DB. Retorna true se username está livre. */
 export async function isUsernameAvailable(username: string, excludeUserId?: string): Promise<boolean> {
   const u = normalizeUsername(username)
-  const filter: any = { username: u }
+  const domain = getMailDomain() || "wecollably.com"
+  const conflicts = [{ username: u }, { reservedPlatformEmailHandles: u }]
+  // Business team logins use the same platform domain. A public creator handle
+  // must not shadow one of those account addresses in the internal mail router.
+  conflicts.push({ email: `${u}@${domain}` } as any)
+  const filter: any = { $or: conflicts }
   if (excludeUserId) filter._id = { $ne: excludeUserId }
-  const [found, reservedMailbox] = await Promise.all([
+  const [found, reservedMailbox, businessMailbox] = await Promise.all([
     User.findOne(filter).select({ _id: 1 }).lean(),
     AdminEmailMailbox.findOne({ localPart: u }).select({ _id: 1 }).lean(),
+    BusinessMailbox.findOne({ localPart: u }).select({ _id: 1 }).lean(),
   ])
-  return !found && !reservedMailbox
+  return !found && !reservedMailbox && !businessMailbox
 }
 
 /** Garante username único acrescentando -2, -3, ... se necessário. */
@@ -104,7 +112,13 @@ export async function ensurePlatformEmailUsername(user: {
   email?: string | null
 }): Promise<string> {
   const current = normalizeUsername(user.username || "")
-  if (current) return current
+  if (current) {
+    await User.updateOne(
+      { _id: user._id },
+      { $addToSet: { reservedPlatformEmailHandles: current } },
+    )
+    return current
+  }
   if (!user._id) throw new Error("Cannot provision platform email without a user id")
 
   const nameParts = String(user.name || "").trim().split(/\s+/).filter(Boolean)
@@ -118,14 +132,24 @@ export async function ensurePlatformEmailUsername(user: {
     try {
       const updated = await User.findOneAndUpdate(
         { _id: user._id, username: { $in: [null, ""] } },
-        { $set: { username: candidate } },
+        {
+          $set: { username: candidate },
+          $addToSet: { reservedPlatformEmailHandles: candidate },
+        },
         { new: true },
       ).select({ username: 1 }).lean() as any
       if (updated?.username) return String(updated.username)
 
       // Outra requisição pode ter atribuído um username ao mesmo tempo.
       const latest = await User.findById(user._id).select({ username: 1 }).lean() as any
-      if (latest?.username) return String(latest.username)
+      if (latest?.username) {
+        const latestUsername = normalizeUsername(String(latest.username))
+        await User.updateOne(
+          { _id: user._id },
+          { $addToSet: { reservedPlatformEmailHandles: latestUsername } },
+        )
+        return latestUsername
+      }
     } catch (error: any) {
       // A unique index decide colisões simultâneas entre contas diferentes;
       // tenta novamente e escolhe o próximo sufixo disponível.

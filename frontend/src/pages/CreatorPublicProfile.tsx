@@ -442,6 +442,7 @@ function CreatorProfileCanvas({
   contactEmail,
   showIdentityHero = true,
   showBrandFooter = true,
+  showPublishedBadge = true,
   identityInset = false,
 }: {
   profile: CreatorView
@@ -461,6 +462,7 @@ function CreatorProfileCanvas({
   contactEmail?: string
   showIdentityHero?: boolean
   showBrandFooter?: boolean
+  showPublishedBadge?: boolean
   identityInset?: boolean
 }) {
   const [featuredWorkHelpOpen, setFeaturedWorkHelpOpen] = useState(false)
@@ -490,7 +492,6 @@ function CreatorProfileCanvas({
   return (
     <div className={owner ? "w-full" : "mx-auto w-full max-w-5xl px-4 pb-12 sm:px-7 lg:px-10"}>
       <div className="relative">
-        {owner && contactEmail && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-[#e8e2f1] bg-white px-4 py-3 shadow-[0_4px_16px_rgba(47,43,84,0.035)]"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#f3effb] text-[#6e5fa3]"><Mail size={16} /></span><div className="min-w-0 flex-1"><div className="text-[11px] font-extrabold text-[#3c3657]">Business contact</div><p className="mt-0.5 text-[10px] leading-4 text-[#827b94]">Brands can contact you from your profile using your WeCollably email: <span className="font-semibold text-[#5e51a8]">{contactEmail}</span></p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[9px] font-bold text-emerald-700">Available to businesses</span></div>}
         {showIdentityHero && (
           <div className={`relative h-36 overflow-hidden rounded-[30px] border border-[#e7e2f1] shadow-sm sm:h-48 ${bannerTheme.gradient}`}>
             <CreatorProfileBannerArtwork theme={bannerTheme.id} />
@@ -522,7 +523,7 @@ function CreatorProfileCanvas({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h1 className="break-words text-2xl font-black tracking-tight text-[#2f2b54] sm:text-4xl">{profile.name}</h1>
-                    {profile.published && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-[0.12em] text-emerald-700"><Globe2 size={12} /> Public profile</span>}
+                    {showPublishedBadge && profile.published && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-[0.12em] text-emerald-700"><Globe2 size={12} /> Public profile</span>}
                   </div>
                   {profile.niche && <p className="mt-2 text-sm font-bold text-[#8069ad] sm:text-base">{profile.niche}</p>}
                   {profile.location && <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-[#77718f]"><MapPin size={13} /> {profile.location}</p>}
@@ -717,8 +718,8 @@ function CreatorProfileCanvas({
 }
 
 /** Shared read-only creator profile used by both the profile route and Business directory preview. */
-export function CreatorProfilePreview({ profile, showBrandFooter = true, onContact }: { profile: PublicCreatorProfile; showBrandFooter?: boolean; onContact?: () => void }) {
-  return <CreatorProfileCanvas profile={fromPublic(profile)} owner={false} onEdit={() => {}} showBrandFooter={showBrandFooter} identityInset onContact={onContact} contactEmail={profile.platformEmail} />
+export function CreatorProfilePreview({ profile, showBrandFooter = true, showPublishedBadge = true, onContact }: { profile: PublicCreatorProfile; showBrandFooter?: boolean; showPublishedBadge?: boolean; onContact?: () => void }) {
+  return <CreatorProfileCanvas profile={fromPublic(profile)} owner={false} onEdit={() => {}} showBrandFooter={showBrandFooter} showPublishedBadge={showPublishedBadge} identityInset onContact={onContact} contactEmail={profile.platformEmail} />
 }
 
 function FeaturedWorkHelpModal({ onClose }: { onClose: () => void }) {

@@ -1,11 +1,11 @@
-import { betterAuth } from "better-auth"
+import { APIError, betterAuth } from "better-auth"
 import { createAuthMiddleware } from "better-auth/api"
 import { mongodbAdapter } from "@better-auth/mongo-adapter"
 import { MongoClient } from "mongodb"
 import { sendSystemEmail } from "../services/mailer/system.js"
 import { renderSystemTriggerHtml } from "../services/systemEmailTriggers.js"
 import { User } from "../models/user.js"
-import { makeUniqueUsername, slugifyToUsername } from "./username.js"
+import { isUsernameAvailable, makeUniqueUsername, normalizeUsername, slugifyToUsername, validateUsername } from "./username.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
 import { BusinessInvitation } from "../models/businessInvitation.js"
@@ -163,6 +163,12 @@ export const auth = betterAuth({
       phone:     { type: "string", required: false, input: true },
       country:   { type: "string", required: false, input: true },
       city:      { type: "string", required: false, input: true },
+      // Signup-only choices. The create hook consumes and removes these
+      // fields before persisting the user record.
+      platformEmailMode: { type: "string", required: false, input: true, returned: false },
+      platformEmailCustom: { type: "string", required: false, input: true, returned: false },
+      reservedPlatformEmailHandles: { type: "string[]", required: false, input: false, returned: false },
+      platformEmailChangeCount: { type: "number", required: false, input: false, returned: false, defaultValue: 0 },
     },
     // Better Auth permite redefinir email do user (mandando verificação nova).
     changeEmail: {
@@ -190,7 +196,11 @@ export const auth = betterAuth({
       create: {
         before: async (user, context) => {
           const email = String(user.email || "").toLowerCase().trim()
-          const data = { ...user } as typeof user & { username?: string; role?: string }
+          const data = { ...user } as typeof user & { username?: string; role?: string; reservedPlatformEmailHandles?: string[] }
+          const requestedPlatformEmailMode = String((data as any).platformEmailMode || "default").trim().toLowerCase()
+          const requestedCustomHandle = normalizeUsername(String((data as any).platformEmailCustom || ""))
+          delete (data as any).platformEmailMode
+          delete (data as any).platformEmailCustom
 
           const configuredDomain = getMailDomain() || "wecollably.com"
           const isPlatformEmail = email.endsWith(`@${configuredDomain}`) || /@(?:[^@]+\.)?wecollably\.com$/i.test(email)
@@ -225,7 +235,27 @@ export const auth = betterAuth({
           const lastName = String((data as any).lastName || fullNameParts.slice(1).join(" "))
           const emailLocal = email.split("@")[0] || ""
           const base = slugifyToUsername(firstName, lastName, emailLocal)
-          data.username = await makeUniqueUsername(base)
+          if (data.role === "Creator" && requestedPlatformEmailMode === "custom") {
+            const validation = validateUsername(requestedCustomHandle)
+            if (!validation.ok) throw APIError.from("BAD_REQUEST", {
+              code: "PLATFORM_EMAIL_USERNAME_INVALID",
+              message: "Use 3–30 lowercase letters, numbers, or single hyphens for your WeCollably address.",
+            })
+            if (!await isUsernameAvailable(requestedCustomHandle)) throw APIError.from("CONFLICT", {
+              code: "PLATFORM_EMAIL_USERNAME_TAKEN",
+              message: "That WeCollably address is already in use. Choose another one.",
+            })
+            data.username = requestedCustomHandle
+          } else {
+            if (data.role === "Creator" && requestedPlatformEmailMode !== "default") {
+              throw APIError.from("BAD_REQUEST", {
+                code: "PLATFORM_EMAIL_CHOICE_INVALID",
+                message: "Choose a valid WeCollably email option.",
+              })
+            }
+            data.username = await makeUniqueUsername(base)
+          }
+          data.reservedPlatformEmailHandles = [data.username]
           return { data }
         },
       },

@@ -73,6 +73,8 @@ export async function getMe(req: Request, res: Response) {
     // Reconcile the visible quota from sent messages so legacy calendar-month
     // counters don't make the current billing-cycle usage jump or reset.
     payload.monthEmailsSent = await getBillableEmailUsage(doc._id, doc)
+    payload.platformEmailChangeCount = Math.max(0, Number(doc.platformEmailChangeCount || 0))
+    payload.platformEmailChangesRemaining = Math.max(0, 2 - payload.platformEmailChangeCount)
     payload.profilePhotoUrl = doc.profilePhotoMime
       ? `/user/me/profile-photo?v=${encodeURIComponent(String(doc.updatedAt?.getTime?.() || Date.now()))}`
       : null
@@ -111,13 +113,24 @@ export async function updateMe(req: Request, res: Response) {
 
   // Username (opcional): valida formato + unicidade antes de aceitar
   let usernameToSet: string | undefined
+  let currentPlatformHandle = ""
   if (typeof req.body.username === "string") {
     const next = normalizeUsername(req.body.username)
     const v = validateUsername(next)
     if (!v.ok) return res.status(400).json({ error: "invalid_username", reason: v.reason })
-    const free = await isUsernameAvailable(next, String(authUser._id))
-    if (!free) return res.status(409).json({ error: "username_taken" })
-    usernameToSet = next
+    const currentUser: any = await User.findById(authUser._id).select("role username platformEmailChangeCount").lean()
+    if (!currentUser) return res.status(404).json({ error: "user_not_found" })
+    if (currentUser.role !== "Creator") return res.status(403).json({ error: "platform_email_change_not_allowed" })
+    currentPlatformHandle = normalizeUsername(String(currentUser.username || ""))
+    if (next !== currentPlatformHandle) {
+      if (Number(currentUser.platformEmailChangeCount || 0) >= 2) {
+        return res.status(403).json({ error: "platform_email_change_limit_reached" })
+      }
+      if (!currentPlatformHandle) return res.status(409).json({ error: "platform_email_not_ready" })
+      const free = await isUsernameAvailable(next, String(authUser._id))
+      if (!free) return res.status(409).json({ error: "username_taken" })
+      usernameToSet = next
+    }
   }
 
   // Address subdoc (todos os campos opcionais — granular via dot-set)
@@ -351,16 +364,48 @@ export async function updateMe(req: Request, res: Response) {
 
   if (Object.keys($set).length === 0) {
     const doc = await User.findById(authUser._id)
-    return res.json({ user: doc ? addProfilePhotoUrl((doc as any).toJSON(), doc) : null })
+    const payload = doc ? addProfilePhotoUrl((doc as any).toJSON(), doc) : null
+    if (payload) {
+      payload.platformEmailChangeCount = Math.max(0, Number(doc?.platformEmailChangeCount || 0))
+      payload.platformEmailChangesRemaining = Math.max(0, 2 - payload.platformEmailChangeCount)
+    }
+    return res.json({ user: payload })
   }
 
   try {
-    const doc = await User.findByIdAndUpdate(
-      authUser._id,
-      { $set: $set as any },
-      { new: true, runValidators: true }
-    )
-    return res.json({ user: doc ? addProfilePhotoUrl((doc as any).toJSON(), doc) : null })
+    const update: Record<string, any> = { $set: $set as any }
+    const filter: Record<string, any> = { _id: authUser._id }
+    if (usernameToSet) {
+      update.$addToSet = {
+        reservedPlatformEmailHandles: { $each: [currentPlatformHandle, usernameToSet] },
+      }
+      update.$inc = { platformEmailChangeCount: 1 }
+      filter.username = currentPlatformHandle
+      filter.$or = [
+        { platformEmailChangeCount: { $lt: 2 } },
+        { platformEmailChangeCount: { $exists: false } },
+      ]
+    }
+    let doc
+    try {
+      doc = await User.findOneAndUpdate(filter, update, { new: true, runValidators: true })
+    } catch (error: any) {
+      if (error?.code === 11000 && usernameToSet) return res.status(409).json({ error: "username_taken" })
+      throw error
+    }
+    if (!doc && usernameToSet) {
+      const latest: any = await User.findById(authUser._id).select("platformEmailChangeCount").lean()
+      if (Number(latest?.platformEmailChangeCount || 0) >= 2) {
+        return res.status(403).json({ error: "platform_email_change_limit_reached" })
+      }
+      return res.status(409).json({ error: "platform_email_change_conflict" })
+    }
+    const payload = doc ? addProfilePhotoUrl((doc as any).toJSON(), doc) : null
+    if (payload) {
+      payload.platformEmailChangeCount = Math.max(0, Number(doc?.platformEmailChangeCount || 0))
+      payload.platformEmailChangesRemaining = Math.max(0, 2 - payload.platformEmailChangeCount)
+    }
+    return res.json({ user: payload })
   } catch (err) {
     console.error("updateMe error:", err)
     return res.status(500).json({ error: "Failed to update profile" })
@@ -454,7 +499,11 @@ export async function checkUsernameAvailability(req: Request, res: Response) {
   const v = validateUsername(raw)
   if (!v.ok) return res.json({ available: false, reason: v.reason })
   const u = normalizeUsername(raw)
-  const free = await isUsernameAvailable(u, authUser?._id ? String(authUser._id) : undefined)
+  const requestedUserId = typeof req.query.userId === "string" ? req.query.userId.trim() : ""
+  const excludeUserId = authUser?.role === "Adm" && requestedUserId
+    ? requestedUserId
+    : authUser?._id ? String(authUser._id) : undefined
+  const free = await isUsernameAvailable(u, excludeUserId)
   return res.json({ available: free, reason: free ? undefined : "username_taken", username: u })
 }
 

@@ -283,6 +283,13 @@ const userSchema = new Schema({
   // Opcional no schema pra permitir backfill incremental (legacy users ainda não têm).
   // Quando preenchido, deve ser único e seguir regex (validado em lib/username.ts).
   username:  { type: String, default: null, lowercase: true, trim: true, sparse: true, index: true, unique: true },
+  // Permanent reservations for every creator-facing platform email handle this
+  // account has used. Includes the current username as well as historical
+  // handles, so a change never makes an old address available to another user.
+  reservedPlatformEmailHandles: { type: [String], default: undefined, select: false },
+  // Self-service handle changes are limited; administrator changes do not
+  // consume this allowance. Legacy users start with two changes remaining.
+  platformEmailChangeCount: { type: Number, default: 0, min: 0 },
   // Public non-guessable affiliate code. Generated lazily by the affiliate API.
   affiliateReferralCode: { type: String, default: undefined, trim: true },
   // Affiliate tools require explicit admin approval; new and legacy users default to locked.
@@ -562,6 +569,11 @@ userSchema.index(
 userSchema.index(
   { "publicProfile.slug": 1 },
   { unique: true, sparse: true },
+)
+
+userSchema.index(
+  { reservedPlatformEmailHandles: 1 },
+  { unique: true, sparse: true, name: "unique_reserved_platform_email_handles" },
 )
 
 export type UserDoc = InferSchemaType<typeof userSchema> & {

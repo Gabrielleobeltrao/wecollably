@@ -83,7 +83,8 @@ function businessLoginCandidates(firstName: string, lastName: string, businessNa
 async function businessLoginCandidateAvailability(localParts: string[], domain: string) {
   const addresses = localParts.map((localPart) => `${localPart}@${domain}`)
   const [users, pendingInvites, adminMailboxes, businessMailboxes] = await Promise.all([
-    User.find({ $or: [{ email: { $in: addresses } }, { username: { $in: localParts } }] }).select("email username").lean() as any,
+    User.find({ $or: [{ email: { $in: addresses } }, { username: { $in: localParts } }, { reservedPlatformEmailHandles: { $in: localParts } }] })
+      .select("email username +reservedPlatformEmailHandles").lean() as any,
     BusinessInvitation.distinct("email", { email: { $in: addresses }, status: "pending", expiresAt: { $gt: new Date() } }),
     AdminEmailMailbox.distinct("localPart", { localPart: { $in: localParts } }),
     BusinessMailbox.distinct("address", { address: { $in: addresses } }),
@@ -95,6 +96,7 @@ async function businessLoginCandidateAvailability(localParts: string[], domain: 
   ])
   const usedLocalParts = new Set<string>([
     ...users.map((user: any) => String(user.username || "").toLowerCase()),
+    ...users.flatMap((user: any) => Array.isArray(user.reservedPlatformEmailHandles) ? user.reservedPlatformEmailHandles.map((handle: unknown) => String(handle || "").toLowerCase()) : []),
     ...adminMailboxes.map((localPart: unknown) => String(localPart || "").toLowerCase()),
   ])
   return new Map(localParts.map((localPart, index) => [localPart, !usedAddresses.has(addresses[index]) && !usedLocalParts.has(localPart)]))
@@ -1346,7 +1348,7 @@ export async function createBusinessMailbox(req: Request, res: Response) {
 
   const address = `${localPart}@${domain}`
   const [existingUser, existingAdminMailbox, existingBusinessMailbox] = await Promise.all([
-    User.findOne({ username: localPart }).select("_id").lean(),
+    User.findOne({ $or: [{ username: localPart }, { reservedPlatformEmailHandles: localPart }] }).select("_id").lean(),
     AdminEmailMailbox.findOne({ localPart }).select("_id").lean(),
     BusinessMailbox.findOne({ address }).select("_id").lean(),
   ])
