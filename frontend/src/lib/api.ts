@@ -721,7 +721,7 @@ export async function getPublicCreatorProfile(slug: string): Promise<PublicCreat
   return data as PublicCreatorProfile
 }
 
-export type BusinessRole = "owner" | "admin" | "sender" | "viewer"
+export type BusinessRole = "owner" | "admin" | "sender" | "viewer" | "custom"
 export const BUSINESS_CATEGORIES = [
   "Beauty & Personal Care",
   "Fashion & Apparel",
@@ -745,6 +745,10 @@ export type BusinessAccessPermissions = {
   canManageInbox: boolean
   canSendEmail: boolean
   canSearchCreators: boolean
+  canEditBusinessProfile: boolean
+  canManageCreatorVisibility: boolean
+  canManageTeam: boolean
+  canManageRoles: boolean
   /** null grants access to all current and future addresses. */
   mailboxIds: string[] | null
   /** Explicit per-address access. Missing keeps compatibility with older team settings. */
@@ -769,11 +773,20 @@ export type BusinessWorkspaceProfile = {
   createdAt?: string
   updatedAt?: string
 }
+export type BusinessCustomRole = {
+  id: string
+  name: string
+  description: string
+  permissions: BusinessAccessPermissions
+  createdAt?: string
+  updatedAt?: string
+}
 export type BusinessWorkspaceOverview = {
   workspace: BusinessWorkspaceProfile
-  membership: { userId: string; role: BusinessRole; permissions: BusinessAccessPermissions; firstName?: string }
-  team: Array<{ userId: string; role: BusinessRole; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; status: string; name: string; email: string; platformEmail: string; joinedAt?: string }>
-  invitations: Array<{ id: string; firstName: string; lastName: string; email: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; expiresAt: string; createdAt: string }>
+  membership: { userId: string; role: BusinessRole; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators?: boolean; firstName?: string }
+  team: Array<{ userId: string; role: BusinessRole; customRoleId?: string | null; customRoleName?: string; roleBasePermissions: BusinessAccessPermissions; permissionsCustomized: boolean; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; status: string; name: string; email: string; platformEmail: string; joinedAt?: string }>
+  invitations: Array<{ id: string; firstName: string; lastName: string; email: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; expiresAt: string; createdAt: string }>
+  roles: BusinessCustomRole[]
   mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; isPrimary: boolean; isActive: boolean; createdAt?: string }>
   platformEmail: string
   mailDomain: string
@@ -919,7 +932,7 @@ export function getBusinessTeamLoginOptions(payload: { firstName: string; lastNa
   return businessRequest("/business/me/team/login-options", "POST", payload)
 }
 
-export function createBusinessTeamMember(payload: { firstName: string; lastName: string; loginEmail: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; permissions: BusinessAccessPermissions; showEmailToCreators: boolean }) {
+export function createBusinessTeamMember(payload: { firstName: string; lastName: string; loginEmail: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; customRoleId?: string | null; permissions: BusinessAccessPermissions; roleBasePermissions?: BusinessAccessPermissions; showEmailToCreators: boolean }) {
   return businessRequest<{ member: { userId: string; name: string; platformEmail: string; recoveryEmail: string }; setupEmailSent: boolean }>("/business/me/team", "POST", payload)
 }
 
@@ -939,12 +952,24 @@ export function revokeBusinessInvitation(invitationId: string): Promise<{ ok: tr
   return businessRequest(`/business/me/invitations/${encodeURIComponent(invitationId)}`, "DELETE")
 }
 
-export function updateBusinessMemberRole(userId: string, role: Exclude<BusinessRole, "owner">): Promise<{ ok: true; role: BusinessRole }> {
-  return businessRequest(`/business/me/team/${encodeURIComponent(userId)}`, "PATCH", { role })
+export function updateBusinessMemberRole(userId: string, role: Exclude<BusinessRole, "owner">, customRoleId?: string | null, permissions?: BusinessAccessPermissions): Promise<{ ok: true; role: BusinessRole; customRoleId: string | null; permissions: BusinessAccessPermissions }> {
+  return businessRequest(`/business/me/team/${encodeURIComponent(userId)}`, "PATCH", { role, customRoleId, ...(permissions ? { permissions } : {}) })
 }
 
-export function updateBusinessMemberPermissions(userId: string, role: Exclude<BusinessRole, "owner">, permissions: BusinessAccessPermissions, showEmailToCreators?: boolean): Promise<{ ok: true; permissions: BusinessAccessPermissions }> {
-  return businessRequest(`/business/me/team/${encodeURIComponent(userId)}/permissions`, "PATCH", { role, permissions, ...(showEmailToCreators === undefined ? {} : { showEmailToCreators }) })
+export function updateBusinessMemberPermissions(userId: string, role: Exclude<BusinessRole, "owner">, permissions: BusinessAccessPermissions, showEmailToCreators?: boolean, customRoleId?: string | null): Promise<{ ok: true; permissions: BusinessAccessPermissions }> {
+  return businessRequest(`/business/me/team/${encodeURIComponent(userId)}/permissions`, "PATCH", { role, customRoleId, permissions, ...(showEmailToCreators === undefined ? {} : { showEmailToCreators }) })
+}
+
+export function createBusinessCustomRole(payload: { name: string; description: string; permissions: BusinessAccessPermissions }): Promise<{ role: BusinessCustomRole }> {
+  return businessRequest("/business/me/roles", "POST", payload)
+}
+
+export function updateBusinessCustomRole(roleId: string, payload: { name: string; description: string; permissions: BusinessAccessPermissions }): Promise<{ role: BusinessCustomRole }> {
+  return businessRequest(`/business/me/roles/${encodeURIComponent(roleId)}`, "PATCH", payload)
+}
+
+export function deleteBusinessCustomRole(roleId: string): Promise<{ ok: true }> {
+  return businessRequest(`/business/me/roles/${encodeURIComponent(roleId)}`, "DELETE")
 }
 
 export function updateBusinessMemberCreatorVisibility(userId: string, visible: boolean): Promise<{ ok: true; visible: boolean }> {
