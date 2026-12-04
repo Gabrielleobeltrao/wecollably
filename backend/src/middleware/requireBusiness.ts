@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express"
-import { BusinessMembership, resolveBusinessAccessPermissions, type BusinessAccessPermissions } from "../models/businessMembership.js"
+import { BusinessMembership, resolveBusinessAccessPermissions, type BusinessAccessPermissions, type BusinessMailboxPermission } from "../models/businessMembership.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
 
 declare global {
@@ -56,21 +56,47 @@ export function requireBusinessManager(req: Request, res: Response, next: NextFu
   return next()
 }
 
-export type BusinessPermissionKey = Exclude<keyof BusinessAccessPermissions, "mailboxIds">
+export type BusinessPermissionKey = Exclude<keyof BusinessAccessPermissions, "mailboxIds" | "mailboxPermissions">
 
 export function businessHasPermission(req: Request, permission: BusinessPermissionKey) {
   if (["owner", "admin"].includes(String(req.businessMembership?.role))) return true
   const permissions = resolveBusinessAccessPermissions(req.businessMembership)
+  if (permission !== "canSearchCreators" && permissions.mailboxPermissions) {
+    return permissions.mailboxPermissions.some((mailbox) => mailbox.canReadInbox && mailbox[permission])
+  }
   if ((permission === "canManageInbox" || permission === "canSendEmail") && !permissions.canReadInbox) return false
   return permissions[permission] === true
 }
 
-export function businessCanAccessMailbox(req: Request, mailboxId: string) {
-  if (["owner", "admin"].includes(String(req.businessMembership?.role))) return true
+export function businessMailboxPermission(req: Request, mailboxId: string): BusinessMailboxPermission {
+  if (["owner", "admin"].includes(String(req.businessMembership?.role))) {
+    return { mailboxId: String(mailboxId), canReadInbox: true, canManageInbox: true, canSendEmail: true }
+  }
   const permissions = resolveBusinessAccessPermissions(req.businessMembership)
-  if (!permissions.canReadInbox) return false
-  const allowed = permissions.mailboxIds
-  return allowed === null || allowed.includes(String(mailboxId))
+  if (permissions.mailboxPermissions) {
+    return permissions.mailboxPermissions.find((mailbox) => mailbox.mailboxId === String(mailboxId))
+      || { mailboxId: String(mailboxId), canReadInbox: false, canManageInbox: false, canSendEmail: false }
+  }
+  const inScope = permissions.mailboxIds === null || permissions.mailboxIds.includes(String(mailboxId))
+  const canReadInbox = permissions.canReadInbox && inScope
+  return {
+    mailboxId: String(mailboxId),
+    canReadInbox,
+    canManageInbox: canReadInbox && permissions.canManageInbox,
+    canSendEmail: canReadInbox && permissions.canSendEmail,
+  }
+}
+
+export function businessCanAccessMailbox(req: Request, mailboxId: string) {
+  return businessMailboxPermission(req, mailboxId).canReadInbox
+}
+
+export function businessCanSendFromMailbox(req: Request, mailboxId: string) {
+  return businessMailboxPermission(req, mailboxId).canSendEmail
+}
+
+export function businessCanManageMailbox(req: Request, mailboxId: string) {
+  return businessMailboxPermission(req, mailboxId).canManageInbox
 }
 
 export function requireBusinessPermission(permission: BusinessPermissionKey) {

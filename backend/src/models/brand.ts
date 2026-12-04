@@ -4,16 +4,24 @@ export interface BrandEmail {
   email: string
   firstname?: string
   pro?: boolean
-  // Email validity tracking — populado pelo webhook de delivery events do Resend.
-  // Quando bouncedAt é set, o email é considerado inválido e a UI o esconde
-  // (filtrado por serializeBrand no controller). bounceCount permite políticas
+  // Email delivery tracking — populated by Resend delivery events.
+  // When bouncedAt is set, the address is hidden from creator send options
+  // (filtered by serializeBrand). bounceCount can support future policies.
   // tipo "marca após N bounces" no futuro.
   bouncedAt?: Date | null
   bounceCount?: number
   bounceReason?: string | null
-  // Setado pelo webhook quando recebemos email.delivered do Resend.
-  // Usado pela UI como prova de "última vez que esse email foi verificado
-  // de verdade" — mostra na pílula "Verified · Last delivered Jun 1, 2026".
+  // Set when Resend reports email.delivered. This records when the recipient
+  // server accepted a message; it is not proof that the person opened it.
+  lastDeliveredAt?: Date | null
+}
+
+/** Durable email state retained while a Business temporarily hides a contact. */
+export interface BrandEmailVerificationHistory {
+  email: string
+  bouncedAt?: Date | null
+  bounceCount?: number
+  bounceReason?: string | null
   lastDeliveredAt?: Date | null
 }
 
@@ -49,6 +57,7 @@ export interface BrandDocument extends Document {
   description: string
   tags: string[]
   emailList: BrandEmail[]
+  emailVerificationHistory?: BrandEmailVerificationHistory[]
   /** Set when the record is a synchronized business workspace brand listing. */
   sourceWorkspaceId?: mongoose.Types.ObjectId | null
   /** Workspace version last copied into this directory record. */
@@ -92,6 +101,14 @@ const emailSchema = new Schema<BrandEmail>({
   lastDeliveredAt: { type: Date,   default: null },
 })
 
+const emailVerificationHistorySchema = new Schema<BrandEmailVerificationHistory>({
+  email: { type: String, required: true, lowercase: true, trim: true },
+  bouncedAt: { type: Date, default: null },
+  bounceCount: { type: Number, default: 0 },
+  bounceReason: { type: String, default: null },
+  lastDeliveredAt: { type: Date, default: null },
+}, { _id: false })
+
 const brandSchema = new Schema<BrandDocument>(
   {
     name: { type: String, required: true, trim: true },
@@ -102,6 +119,9 @@ const brandSchema = new Schema<BrandDocument>(
     description: { type: String, required: true },
     tags: { type: [String], validate: (v: string[]) => v.length >= 1 && v.length <= 6 },
     emailList: { type: [emailSchema], default: [] },
+    // Separate from the visible contacts so sync/hide actions don't erase the
+    // delivery history used by the WeCollab email status badge.
+    emailVerificationHistory: { type: [emailVerificationHistorySchema], default: [] },
 
     // você pode manter imageUrl no schema (string)
     // MAS AGORA ele vai ser uma URL virtual calculada no controller, não um caminho físico em disco

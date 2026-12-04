@@ -19,6 +19,7 @@ const INITIAL_PERMISSIONS: BusinessAccessPermissions = {
   canSendEmail: false,
   canSearchCreators: false,
   mailboxIds: [],
+  mailboxPermissions: [],
 }
 
 type Member = BusinessWorkspaceOverview["team"][number]
@@ -62,6 +63,21 @@ function buildPreviewMembers(mailboxes: BusinessWorkspaceOverview["mailboxes"], 
   }))
 }
 
+function buildPreviewMailboxes(members: Member[]): BusinessWorkspaceOverview["mailboxes"] {
+  if (!import.meta.env.DEV) return []
+  return members.map((member) => {
+    const localPart = member.platformEmail.split("@")[0]
+    return {
+      id: `preview-mailbox-${member.userId}`,
+      localPart,
+      address: member.platformEmail,
+      displayName: member.name,
+      isPrimary: false,
+      isActive: true,
+    }
+  })
+}
+
 function roleLabel(role: Member["role"]) {
   if (role === "owner") return "Owner"
   if (role === "admin") return "Business Admin"
@@ -80,6 +96,11 @@ export default function BusinessManage() {
   const { overview, refresh } = useBusinessWorkspace()
   const canManage = ["owner", "admin"].includes(overview.membership.role)
   const previewMembers = useMemo(() => buildPreviewMembers(overview.mailboxes, overview.team.length), [overview.mailboxes, overview.team.length])
+  const previewMailboxes = useMemo(() => buildPreviewMailboxes(previewMembers), [previewMembers])
+  const permissionMailboxes = useMemo(
+    () => [...overview.mailboxes, ...previewMailboxes.filter((sample) => !overview.mailboxes.some((mailbox) => mailbox.address.toLowerCase() === sample.address.toLowerCase()))],
+    [overview.mailboxes, previewMailboxes],
+  )
   const [previewMemberOverrides, setPreviewMemberOverrides] = useState<Record<string, PreviewMemberOverride>>({})
   const displayedMembers = useMemo(() => [
     ...overview.team,
@@ -294,7 +315,7 @@ export default function BusinessManage() {
               </div>
             </div>
             <div className="flex flex-wrap gap-1.5 border-t border-[#f2eef6] bg-[#fcfbfd] px-3.5 py-2.5 sm:px-4"><AccessTag enabled={isFullAccess || member.permissions.canReadInbox} label={inboxScope} /><AccessTag enabled={isFullAccess || member.permissions.canSendEmail} label="Send and reply" /><AccessTag enabled={isFullAccess || member.permissions.canManageInbox} label="Organize inbox" /><AccessTag enabled={isFullAccess || member.permissions.canSearchCreators} label="Search creators" /><AccessTag enabled={member.showEmailToCreators} label={member.showEmailToCreators ? "Creator email visible" : "Creator email hidden"} /></div>
-            {isExpanded && <div className="border-t border-[#f0edf5] px-3.5 pb-4 sm:px-4">{member.role === "owner" ? <p className="pt-4 text-[11px] leading-5 text-[#89839a]">Owner is the creator and highest role for this Business workspace. It has full access and is protected. This does not mean WeCollab platform administrator.</p> : member.role === "admin" ? <><div className="mt-3 rounded-xl border border-[#e8e2f2] bg-[#faf8fd] p-3 text-[11px] leading-5 text-[#746b8b]"><strong className="font-bold text-[#625486]">Business Admin is a full-access preset.</strong> The access below is enabled and locked by this workspace role. To customize it, change the role to Sender or Viewer. This does not grant WeCollab platform-admin access.{isPreview && <span className="block font-semibold text-[#625486]">This is a local sample; changes are not saved.</span>}</div><PermissionEditor permissions={member.permissions} mailboxes={overview.mailboxes} showEmailToCreators={member.showEmailToCreators} disabled={Boolean(busyId)} lockAccessControls onSave={(next, nextShowEmailToCreators) => void saveMember(member, next, nextShowEmailToCreators)} /></> : <PermissionEditor permissions={member.permissions} mailboxes={overview.mailboxes} showEmailToCreators={member.showEmailToCreators} disabled={Boolean(busyId)} onSave={(next, nextShowEmailToCreators) => void saveMember(member, next, nextShowEmailToCreators)} />}</div>}
+            {isExpanded && <div className="border-t border-[#f0edf5] px-3.5 pb-4 sm:px-4">{member.role === "owner" ? <p className="pt-4 text-[11px] leading-5 text-[#89839a]">Owner is the creator and highest role for this Business workspace. It has full access and is protected. This does not mean WeCollab platform administrator.</p> : member.role === "admin" ? <><div className="mt-3 rounded-xl border border-[#e8e2f2] bg-[#faf8fd] p-3 text-[11px] leading-5 text-[#746b8b]"><strong className="font-bold text-[#625486]">Business Admin is a full-access preset.</strong> The access below is enabled and locked by this workspace role. To customize it, change the role to Sender or Viewer. This does not grant WeCollab platform-admin access.{isPreview && <span className="block font-semibold text-[#625486]">This is a local sample; changes are not saved.</span>}</div><PermissionEditor permissions={member.permissions} mailboxes={isPreview ? permissionMailboxes : overview.mailboxes} showEmailToCreators={member.showEmailToCreators} disabled={Boolean(busyId)} lockAccessControls onSave={(next, nextShowEmailToCreators) => void saveMember(member, next, nextShowEmailToCreators)} /></> : <PermissionEditor permissions={member.permissions} mailboxes={isPreview ? permissionMailboxes : overview.mailboxes} showEmailToCreators={member.showEmailToCreators} disabled={Boolean(busyId)} onSave={(next, nextShowEmailToCreators) => void saveMember(member, next, nextShowEmailToCreators)} />}</div>}
           </article>
         })}
         {filteredMembers.length === 0 && <div className="rounded-2xl border border-dashed border-[#e5dfed] px-4 py-10 text-center"><UsersRound size={22} className="mx-auto text-[#c5bed1]" /><p className="mt-2 text-xs font-semibold text-[#625b76]">No members match those filters.</p><button type="button" onClick={() => { setMemberSearch(""); setMemberRoleFilter("all") }} className="mt-2 text-[10px] font-bold text-[#655393] hover:underline">Clear search and role</button></div>}
@@ -339,49 +360,75 @@ function PermissionEditor({ permissions, mailboxes, onChange, onSave, showEmailT
   useEffect(() => setDraftShowEmailToCreators(showEmailToCreators), [showEmailToCreators])
   const dirty = JSON.stringify(draft) !== JSON.stringify(permissions) || draftShowEmailToCreators !== showEmailToCreators
   const accessDisabled = disabled || lockAccessControls
-  const selectedMailboxIds = draft.mailboxIds || []
   const set = (next: BusinessAccessPermissions) => { setDraft(next); onChange?.(next) }
-  const toggle = (key: keyof Omit<BusinessAccessPermissions, "mailboxIds">, value: boolean) => {
-    const next = { ...draft, [key]: value }
-    if (key === "canReadInbox" && !value) { next.canManageInbox = false; next.canSendEmail = false; next.mailboxIds = [] }
-    set(next)
+  const mailboxPermission = (mailboxId: string) => {
+    if (draft.mailboxPermissions) return draft.mailboxPermissions.find((item) => item.mailboxId === mailboxId)
+      || { mailboxId, canReadInbox: false, canManageInbox: false, canSendEmail: false }
+    const inScope = draft.mailboxIds === null || draft.mailboxIds.includes(mailboxId)
+    const canReadInbox = inScope && draft.canReadInbox
+    return {
+      mailboxId,
+      canReadInbox,
+      canManageInbox: canReadInbox && draft.canManageInbox,
+      canSendEmail: canReadInbox && draft.canSendEmail,
+    }
   }
-  const options: Array<[keyof Omit<BusinessAccessPermissions, "mailboxIds">, string, string]> = [
-    ["canReadInbox", "Read inbox", "View conversations and messages."],
-    ["canManageInbox", "Organize inbox", "Archive, restore, trash, and categorize conversations."],
-    ["canSendEmail", "Send and reply", "Compose new emails and reply to conversations."],
-    ["canSearchCreators", "Search creators", "Browse and filter creator profiles."],
-  ]
+  const toggleMailboxPermission = (mailboxId: string, key: "canReadInbox" | "canManageInbox" | "canSendEmail", value: boolean) => {
+    const currentById = new Map(mailboxes.map((mailbox) => [mailbox.id, mailboxPermission(mailbox.id)]))
+    const current = currentById.get(mailboxId) || { mailboxId, canReadInbox: false, canManageInbox: false, canSendEmail: false }
+    const updated = { ...current, [key]: value }
+    if (key === "canReadInbox" && !value) { updated.canManageInbox = false; updated.canSendEmail = false }
+    if ((key === "canManageInbox" || key === "canSendEmail") && value) updated.canReadInbox = true
+    currentById.set(mailboxId, updated)
+    const mailboxPermissions = mailboxes.map((mailbox) => currentById.get(mailbox.id)!).filter(Boolean)
+    const mailboxIds = mailboxPermissions.filter((item) => item.canReadInbox).map((item) => item.mailboxId)
+    set({
+      ...draft,
+      canReadInbox: mailboxPermissions.some((item) => item.canReadInbox),
+      canManageInbox: mailboxPermissions.some((item) => item.canManageInbox),
+      canSendEmail: mailboxPermissions.some((item) => item.canSendEmail),
+      mailboxIds,
+      mailboxPermissions,
+    })
+  }
   async function save() {
     if (!onSave || !dirty || saving || disabled) return
     setSaving(true)
     try { await onSave(draft, draftShowEmailToCreators) } finally { setSaving(false) }
   }
   return <div className="mt-4 rounded-2xl bg-[#faf9fc] p-4">
-    <div className="grid gap-3 sm:grid-cols-2">{options.map(([key, title, description]) => <label key={key} className={`flex items-start gap-2.5 rounded-xl border border-[#eeeaf5] bg-white p-3 ${accessDisabled ? "opacity-60" : "cursor-pointer"}`}><input type="checkbox" checked={draft[key]} disabled={accessDisabled || (key !== "canReadInbox" && !draft.canReadInbox && key !== "canSearchCreators")} onChange={(event) => toggle(key, event.target.checked)} className="mt-0.5 h-4 w-4 accent-[#5e51a8]" /><span><span className="block text-xs font-bold text-[#3b3655]">{title}</span><span className="mt-0.5 block text-[10px] leading-4 text-[#9690a4]">{description}</span></span></label>)}</div>
-    <div className={`mt-3 rounded-xl border border-[#eeeaf5] bg-white p-3 ${!draft.canReadInbox ? "opacity-50" : ""}`}>
-      <div className="text-xs font-bold text-[#3b3655]">Business email access</div>
-      <label className="mt-2 flex items-center gap-2 text-[11px] text-[#625b76]"><input type="checkbox" checked={draft.mailboxIds === null} disabled={accessDisabled || !draft.canReadInbox} onChange={(event) => set({ ...draft, mailboxIds: event.target.checked ? null : allMailboxIds(mailboxes) })} className="h-4 w-4 accent-[#5e51a8]" />All current and future addresses</label>
-      {draft.mailboxIds !== null && <div className="mt-2 grid gap-1.5 sm:grid-cols-2">{mailboxes.map((mailbox) => <label key={mailbox.id} className="flex min-w-0 items-center gap-2 text-[10px] text-[#625b76]"><input type="checkbox" checked={selectedMailboxIds.includes(mailbox.id)} disabled={accessDisabled || !draft.canReadInbox} onChange={(event) => set({ ...draft, mailboxIds: event.target.checked ? [...new Set([...selectedMailboxIds, mailbox.id])] : selectedMailboxIds.filter((id) => id !== mailbox.id) })} className="h-3.5 w-3.5 shrink-0 accent-[#5e51a8]" /><span className="truncate">{mailbox.address}</span></label>)}</div>}
-      {mailboxes.length === 0 && <p className="mt-2 text-[10px] text-[#9690a4]">No business email addresses are available.</p>}
-      {draft.canReadInbox && draft.mailboxIds !== null && selectedMailboxIds.length === 0 && <p className="mt-2 text-[10px] font-medium text-amber-700">No addresses selected. This teammate will not see any inbox until you choose one.</p>}
-    </div>
-    <div className={`mt-3 flex flex-col gap-3 rounded-xl border border-[#eeeaf5] bg-white p-3 sm:flex-row sm:items-center sm:justify-between ${disabled ? "opacity-60" : ""}`}>
-      <div className="flex min-w-0 items-start gap-2.5">
-        <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${draftShowEmailToCreators ? "bg-emerald-50 text-emerald-700" : "bg-[#f4f1f8] text-[#746d84]"}`}>{draftShowEmailToCreators ? <Eye size={15} /> : <EyeOff size={15} />}</span>
-        <span className="min-w-0"><span className="block text-xs font-bold text-[#3b3655]">Show this team email to creators</span><span className="mt-0.5 block text-[10px] leading-4 text-[#9690a4]">{draftShowEmailToCreators ? "Visible as a contact on your Business brand. Existing conversations stay in the inbox if hidden later." : "Hidden from the Creator Brands directory. Existing conversations are not affected."}</span></span>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className={`flex items-start gap-2.5 rounded-xl border border-[#eeeaf5] bg-white p-3 ${accessDisabled ? "opacity-60" : "cursor-pointer"}`}><input type="checkbox" checked={draft.canSearchCreators} disabled={accessDisabled} onChange={(event) => set({ ...draft, canSearchCreators: event.target.checked })} className="mt-0.5 h-4 w-4 accent-[#5e51a8]" /><span><span className="block text-xs font-bold text-[#3b3655]">Search creators</span><span className="mt-0.5 block text-[10px] leading-4 text-[#9690a4]">Browse and filter creator profiles.</span></span></label>
+      <div className={`flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-[#eeeaf5] bg-white p-3 ${disabled ? "opacity-60" : ""}`}>
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${draftShowEmailToCreators ? "bg-emerald-50 text-emerald-700" : "bg-[#f4f1f8] text-[#746d84]"}`}>{draftShowEmailToCreators ? <Eye size={15} /> : <EyeOff size={15} />}</span>
+          <span className="min-w-0"><span className="block text-xs font-bold text-[#3b3655]">Show team email to creators</span><span className="mt-0.5 block text-[10px] leading-4 text-[#9690a4]">{draftShowEmailToCreators ? "Visible on the Business brand. Existing conversations stay in the inbox if hidden later." : "Hide this teammate’s address from the Creator directory."}</span></span>
+        </div>
+        <label className={`flex w-fit shrink-0 cursor-pointer items-center gap-2 rounded-full border px-3 py-2 text-[10px] font-bold transition ${draftShowEmailToCreators ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-[#e7e2ef] bg-[#faf9fc] text-[#77718f]"} ${disabled ? "cursor-not-allowed" : ""}`}>
+          <input type="checkbox" role="switch" aria-label="Show this team email to creators" checked={draftShowEmailToCreators} disabled={disabled} onChange={(event) => { setDraftShowEmailToCreators(event.target.checked); onShowEmailToCreatorsChange?.(event.target.checked) }} className="h-4 w-4 accent-[#5e51a8]" />
+          {draftShowEmailToCreators ? "Visible" : "Hidden"}
+        </label>
       </div>
-      <label className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-full border px-3 py-2 text-[10px] font-bold transition ${draftShowEmailToCreators ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-[#e7e2ef] bg-[#faf9fc] text-[#77718f]"} ${disabled ? "cursor-not-allowed" : ""}`}>
-        <input type="checkbox" role="switch" aria-label="Show this team email to creators" checked={draftShowEmailToCreators} disabled={disabled} onChange={(event) => { setDraftShowEmailToCreators(event.target.checked); onShowEmailToCreatorsChange?.(event.target.checked) }} className="h-4 w-4 accent-[#5e51a8]" />
-        {draftShowEmailToCreators ? "Visible" : "Hidden"}
-      </label>
+    </div>
+    <div className="mt-3 rounded-xl border border-[#eeeaf5] bg-white p-3">
+      <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="text-xs font-bold text-[#3b3655]">Business and team inbox access</div><p className="mt-1 text-[10px] leading-4 text-[#9690a4]">Choose the Business inbox or any teammate’s own inbox, then set Read, Send and Organize access separately. New addresses start with no access.</p></div><span className="rounded-full bg-[#f5f2fa] px-2.5 py-1 text-[9px] font-semibold text-[#746d84]">{mailboxes.length} inbox{mailboxes.length === 1 ? "" : "es"}</span></div>
+      {mailboxes.length > 0 ? <>
+        <div className="mt-3 hidden grid-cols-[minmax(0,1fr)_76px_76px_76px] items-center gap-2 border-b border-[#eeeaf5] px-2 pb-2 text-center text-[9px] font-bold uppercase tracking-wide text-[#9690a4] sm:grid"><span className="text-left">Email address</span><span>Read</span><span>Send</span><span>Organize</span></div>
+        <div className="mt-2 grid gap-2">
+          {mailboxes.map((mailbox) => {
+            const mailboxAccess = mailboxPermission(mailbox.id)
+            const controls: Array<["canReadInbox" | "canSendEmail" | "canManageInbox", string]> = [["canReadInbox", "Read"], ["canSendEmail", "Send"], ["canManageInbox", "Organize"]]
+            return <div key={mailbox.id} className="grid gap-2 rounded-xl border border-[#f0edf5] bg-[#fdfcff] p-2 sm:grid-cols-[minmax(0,1fr)_76px_76px_76px] sm:items-center sm:gap-2">
+              <div className="min-w-0 px-1"><div className="text-[11px] font-semibold text-[#4b4561] [overflow-wrap:anywhere]">{mailbox.address}</div><div className="mt-0.5 flex flex-wrap gap-1.5 text-[9px] text-[#9690a4]">{mailbox.isPrimary ? <span>Business inbox</span> : mailbox.displayName && <span>{mailbox.displayName} · team inbox</span>}{mailbox.id.startsWith("preview-mailbox-") && <span className="rounded-full bg-[#faf5e8] px-1.5 text-[#98701c]">Preview</span>}{!mailbox.isActive && <span className="text-amber-700">Archived</span>}</div></div>
+              <div className="grid grid-cols-3 gap-1 sm:contents">{controls.map(([key, label]) => <label key={key} className={`flex items-center justify-center gap-1.5 rounded-lg px-1.5 py-1.5 text-[9px] font-semibold text-[#746d84] sm:py-1 ${accessDisabled ? "opacity-55" : "cursor-pointer hover:bg-[#f4f1f8]"}`} title={`${label} access for ${mailbox.address}`}><input type="checkbox" aria-label={`${label} access for ${mailbox.address}`} checked={mailboxAccess[key]} disabled={accessDisabled || (key !== "canReadInbox" && !mailboxAccess.canReadInbox)} onChange={(event) => toggleMailboxPermission(mailbox.id, key, event.target.checked)} className="h-3.5 w-3.5 shrink-0 accent-[#5e51a8]" /><span className="sm:hidden">{label}</span></label>)}</div>
+            </div>
+          })}
+        </div>
+      </> : <p className="mt-3 rounded-xl bg-[#faf9fc] p-3 text-[10px] text-[#9690a4]">No business email addresses are available yet.</p>}
+      {mailboxes.length > 0 && !draft.canReadInbox && <p className="mt-2 text-[10px] font-medium text-amber-700">No inbox access selected. This teammate will not see any conversations until you enable an address.</p>}
     </div>
     {onSave && <div className="mt-3 flex justify-end"><button type="button" disabled={!dirty || saving || disabled} onClick={() => void save()} className="inline-flex h-8 items-center gap-1.5 rounded-full gradient-brand px-3 text-[10px] font-bold text-white disabled:opacity-45">{saving ? "Saving…" : <><Check size={12} /> Save changes</>}</button></div>}
   </div>
-}
-
-function allMailboxIds(mailboxes: BusinessWorkspaceOverview["mailboxes"]) {
-  return mailboxes.map((mailbox) => mailbox.id)
 }
 
 function AccessTag({ enabled, label }: { enabled: boolean; label: string }) {

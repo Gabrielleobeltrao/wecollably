@@ -2771,17 +2771,41 @@ export async function adminClearBrandEmailBounce(req: Request, res: Response) {
     const email = String(req.body?.email || "").trim().toLowerCase()
     if (!email) return res.status(400).json({ error: "missing_email" })
 
-    // arrayFilters case-insensitive: gravamos lowercased mas histórico pode
-    // ter capitalização variada. Match por regex i ancorada.
+    // Clear both the live contact and the durable history so the next
+    // Business directory sync cannot reapply an old bounce to this address.
+    const normalizedEmail = email.toLowerCase()
     const result = await Brand.updateOne(
       { _id: new mongoose.Types.ObjectId(id) },
-      {
+      [{
         $set: {
-          "emailList.$[em].bouncedAt":    null,
-          "emailList.$[em].bounceReason": null,
+          emailList: {
+            $map: {
+              input: { $ifNull: ["$emailList", []] },
+              as: "row",
+              in: {
+                $cond: [
+                  { $eq: [{ $toLower: "$$row.email" }, { $literal: normalizedEmail }] },
+                  { $mergeObjects: ["$$row", { bouncedAt: null, bounceReason: null }] },
+                  "$$row",
+                ],
+              },
+            },
+          },
+          emailVerificationHistory: {
+            $map: {
+              input: { $ifNull: ["$emailVerificationHistory", []] },
+              as: "row",
+              in: {
+                $cond: [
+                  { $eq: [{ $toLower: "$$row.email" }, { $literal: normalizedEmail }] },
+                  { $mergeObjects: ["$$row", { bouncedAt: null, bounceReason: null }] },
+                  "$$row",
+                ],
+              },
+            },
+          },
         },
-      },
-      { arrayFilters: [{ "em.email": new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") }] },
+      }] as any,
     )
 
     if (result.matchedCount === 0) return res.status(404).json({ error: "brand_not_found" })

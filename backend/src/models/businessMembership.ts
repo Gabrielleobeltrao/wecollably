@@ -3,6 +3,13 @@ import { model, Schema, Types } from "mongoose"
 export const BUSINESS_MEMBER_ROLES = ["owner", "admin", "sender", "viewer"] as const
 export type BusinessMemberRole = typeof BUSINESS_MEMBER_ROLES[number]
 
+export type BusinessMailboxPermission = {
+  mailboxId: string
+  canReadInbox: boolean
+  canManageInbox: boolean
+  canSendEmail: boolean
+}
+
 export type BusinessAccessPermissions = {
   canReadInbox: boolean
   canManageInbox: boolean
@@ -10,7 +17,16 @@ export type BusinessAccessPermissions = {
   canSearchCreators: boolean
   /** null means every present and future mailbox; [] means no mailbox. */
   mailboxIds: string[] | null
+  /** Undefined keeps legacy global permissions; an array is an explicit per-mailbox policy. */
+  mailboxPermissions?: BusinessMailboxPermission[]
 }
+
+const BUSINESS_MAILBOX_PERMISSION_SCHEMA = new Schema({
+  mailboxId: { type: String, required: true },
+  canReadInbox: { type: Boolean, default: false },
+  canManageInbox: { type: Boolean, default: false },
+  canSendEmail: { type: Boolean, default: false },
+}, { _id: false })
 
 export const BUSINESS_ACCESS_PERMISSIONS_SCHEMA = new Schema({
   canReadInbox: { type: Boolean, default: true },
@@ -18,6 +34,7 @@ export const BUSINESS_ACCESS_PERMISSIONS_SCHEMA = new Schema({
   canSendEmail: { type: Boolean, default: false },
   canSearchCreators: { type: Boolean, default: true },
   mailboxIds: { type: [String], default: null },
+  mailboxPermissions: { type: [BUSINESS_MAILBOX_PERMISSION_SCHEMA], default: undefined },
 }, { _id: false })
 
 export function resolveBusinessAccessPermissions(member: any): BusinessAccessPermissions {
@@ -31,6 +48,28 @@ export function resolveBusinessAccessPermissions(member: any): BusinessAccessPer
     canManageInbox: role === "sender",
     canSendEmail: role === "sender",
     canSearchCreators: true,
+  }
+  const mailboxPermissions = Array.isArray(stored?.mailboxPermissions)
+    ? stored.mailboxPermissions.map((permission: any) => ({
+      mailboxId: String(permission.mailboxId),
+      canReadInbox: permission.canReadInbox === true,
+      canManageInbox: permission.canReadInbox === true && permission.canManageInbox === true,
+      canSendEmail: permission.canReadInbox === true && permission.canSendEmail === true,
+    }))
+    : undefined
+  if (mailboxPermissions) {
+    const canReadInbox = mailboxPermissions.some((permission: BusinessMailboxPermission) => permission.canReadInbox)
+    const canManageInbox = mailboxPermissions.some((permission: BusinessMailboxPermission) => permission.canManageInbox)
+    const canSendEmail = mailboxPermissions.some((permission: BusinessMailboxPermission) => permission.canSendEmail)
+    const mailboxIds = mailboxPermissions.filter((permission: BusinessMailboxPermission) => permission.canReadInbox).map((permission: BusinessMailboxPermission) => permission.mailboxId)
+    return {
+      canReadInbox,
+      canManageInbox,
+      canSendEmail,
+      canSearchCreators: stored?.canSearchCreators ?? defaults.canSearchCreators,
+      mailboxIds,
+      mailboxPermissions,
+    }
   }
   const canReadInbox = stored?.canReadInbox ?? defaults.canReadInbox
   const mailboxIds = Array.isArray(stored?.mailboxIds) ? stored.mailboxIds.map(String) : null

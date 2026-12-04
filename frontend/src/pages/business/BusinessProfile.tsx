@@ -3,7 +3,6 @@ import { Building2, Eye, EyeOff, ImagePlus, Mail, MapPin, Plus, Save, Settings2,
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
 import BusinessBrandPreviewModal from "../../components/business/BusinessBrandPreviewModal"
 import {
-  createBusinessMailbox,
   deleteBusinessMailbox,
   updateBusinessWorkspace,
   toPublicUrl,
@@ -25,8 +24,6 @@ export default function BusinessProfile() {
   const [logoUploading, setLogoUploading] = useState(false)
   const [notice, setNotice] = useState("")
   const [error, setError] = useState("")
-  const [aliasLocalPart, setAliasLocalPart] = useState("")
-  const [aliasName, setAliasName] = useState("")
   const [busyId, setBusyId] = useState("")
   const [previewOpen, setPreviewOpen] = useState(false)
 
@@ -122,18 +119,6 @@ export default function BusinessProfile() {
     } finally { setLogoUploading(false) }
   }
 
-  async function addMailbox(event: FormEvent) {
-    event.preventDefault()
-    if (!canManage || busyId) return
-    setBusyId("mailbox"); setError(""); setNotice("")
-    try {
-      await createBusinessMailbox({ localPart: aliasLocalPart.trim().toLowerCase(), displayName: aliasName.trim() || overview.workspace.name })
-      await refresh()
-      setAliasLocalPart(""); setAliasName(""); setNotice("Business address added.")
-    } catch (cause: any) { setError(String(cause?.message || "Could not add business address.")) }
-    finally { setBusyId("") }
-  }
-
   async function archiveMailbox(id: string) {
     if (!canManage || busyId) return
     setBusyId(id); setError(""); setNotice("")
@@ -224,7 +209,7 @@ export default function BusinessProfile() {
 
       {canManage && <div className="flex justify-end"><button type="submit" disabled={saving} className="inline-flex h-11 items-center gap-2 rounded-full gradient-brand px-6 text-sm font-bold text-white shadow-md disabled:opacity-55">{saving ? "Saving…" : <><Save size={15} /> Save business profile</>}</button></div>}
     </form> : <div className="mt-4 space-y-5">
-      <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7"><div className="flex items-start justify-between gap-4"><div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><Mail size={17} className="text-[#7b6ca8]" /> Business email addresses</div><p className="mt-1 max-w-2xl text-xs leading-5 text-[#89839a]">The primary address uses your WeCollably username. Additional addresses are shared by this workspace and route replies into its inbox.</p></div></div><div className="mt-4 space-y-2">{overview.mailboxes.map((mailbox) => <div key={mailbox.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#eeeaf5] px-4 py-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f4effb] text-[#6d5da2]"><Mail size={16} /></span><div className="min-w-0 flex-1"><div className="truncate text-sm font-bold text-[#3b3655]">{mailbox.address}</div><div className="mt-0.5 text-[10px] text-[#928ba1]">{mailbox.displayName}{mailbox.isPrimary ? " · Primary platform address" : " · Shared business address"}</div></div>{mailbox.isPrimary ? <span className="rounded-full bg-[#f3effb] px-2.5 py-1 text-[9px] font-bold text-[#6c5d9e]">Primary</span> : canManage && <button type="button" disabled={busyId === mailbox.id} onClick={() => void archiveMailbox(mailbox.id)} className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[10px] font-bold text-[#8d6677] hover:bg-red-50 disabled:opacity-50"><Trash2 size={12} /> Remove</button>}</div>)}</div>{canManage && <form onSubmit={addMailbox} className="mt-5 rounded-2xl bg-[#faf9fc] p-4"><div className="text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Create an additional WeCollably address</div><div className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto]"><label><span className="mb-1 block text-[9px] font-bold text-[#8b849a]">Address name</span><div className="flex h-10 items-center overflow-hidden rounded-xl border border-[#e7e2ef] bg-white"><input value={aliasLocalPart} onChange={(event) => setAliasLocalPart(event.target.value)} placeholder="first.business" className="h-full min-w-0 flex-1 px-3 text-xs outline-none" required /><span className="shrink-0 border-l border-[#eeeaf5] bg-[#faf9fc] px-2 text-[10px] text-[#8a8497]">@{overview.mailDomain}</span></div></label><label><span className="mb-1 block text-[9px] font-bold text-[#8b849a]">Display name</span><input value={aliasName} onChange={(event) => setAliasName(event.target.value)} placeholder={overview.workspace.name} className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-xs outline-none focus:border-[#8e80bf]" /></label><button disabled={busyId === "mailbox"} className="self-end rounded-full gradient-brand px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">{busyId === "mailbox" ? "Adding…" : "Add address"}</button></div></form>}</section>
+      <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7"><div className="flex items-start justify-between gap-4"><div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><Mail size={17} className="text-[#7b6ca8]" /> Business email addresses</div><p className="mt-1 max-w-2xl text-xs leading-5 text-[#89839a]">The primary address belongs to this business account. Employee addresses are created with Team accounts and appear here automatically; manage team members and their creator visibility in Team.</p></div></div><div className="mt-4 space-y-2">{overview.mailboxes.map((mailbox) => <div key={mailbox.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#eeeaf5] px-4 py-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f4effb] text-[#6d5da2]"><Mail size={16} /></span><div className="min-w-0 flex-1"><div className="truncate text-sm font-bold text-[#3b3655]">{mailbox.address}</div><div className="mt-0.5 text-[10px] text-[#928ba1]">{mailbox.displayName}{mailbox.isPrimary ? " · Primary platform address" : " · Team address"}</div></div>{mailbox.isPrimary ? <span className="rounded-full bg-[#f3effb] px-2.5 py-1 text-[9px] font-bold text-[#6c5d9e]">Primary</span> : canManage && <button type="button" disabled={busyId === mailbox.id} onClick={() => void archiveMailbox(mailbox.id)} className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[10px] font-bold text-[#8d6677] hover:bg-red-50 disabled:opacity-50"><Trash2 size={12} /> Remove</button>}</div>)}</div></section>
 
 
     </div>}

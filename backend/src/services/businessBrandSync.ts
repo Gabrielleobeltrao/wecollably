@@ -1,6 +1,7 @@
-import { Brand } from "../models/brand.js"
+import { Brand, type BrandEmail } from "../models/brand.js"
 import { BusinessMembership } from "../models/businessMembership.js"
 import { BUSINESS_CATEGORIES, BusinessWorkspace } from "../models/businessWorkspace.js"
+import { Message } from "../models/message.js"
 import { User } from "../models/user.js"
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -9,7 +10,7 @@ function normalizeEmail(value: unknown) {
   return String(value || "").trim().toLowerCase()
 }
 
-function businessBrandEmailList(workspace: any, teamContacts: Array<{ email: string; firstname?: string }> = []) {
+function businessBrandEmailList(workspace: any, teamContacts: Array<{ email: string; firstname?: string }> = []): BrandEmail[] {
   const primaryEmail = normalizeEmail(workspace.contactEmail)
   const rows: Array<{ email: string; firstname?: string; pro: boolean }> = []
   if (workspace.contactEmailVisible !== false && EMAIL_PATTERN.test(primaryEmail)) rows.push({ email: primaryEmail, pro: false })
@@ -29,6 +30,115 @@ function businessBrandEmailList(workspace: any, teamContacts: Array<{ email: str
     rows.push({ email, ...(contact.firstname ? { firstname: contact.firstname } : {}), pro: true })
   }
   return rows
+}
+
+/**
+ * Accumulates verification fields from the currently visible list into a
+ * durable, private history. The pipeline runs in Mongo so a simultaneous
+ * Resend webhook cannot be overwritten by a stale read during workspace sync.
+ */
+function verificationHistoryFromCurrentList() {
+  const currentListHistory = {
+    $map: {
+      input: { $ifNull: ["$emailList", []] },
+      as: "current",
+      in: {
+        email: { $toLower: "$$current.email" },
+        lastDeliveredAt: { $ifNull: ["$$current.lastDeliveredAt", null] },
+        bouncedAt: { $ifNull: ["$$current.bouncedAt", null] },
+        bounceCount: { $ifNull: ["$$current.bounceCount", 0] },
+        bounceReason: { $ifNull: ["$$current.bounceReason", null] },
+      },
+    },
+  }
+
+  return {
+    $reduce: {
+      input: {
+        $concatArrays: [
+          { $ifNull: ["$emailVerificationHistory", []] },
+          currentListHistory,
+        ],
+      },
+      initialValue: [],
+      in: {
+        $let: {
+          vars: { incoming: "$$this", key: { $toLower: "$$this.email" } },
+          in: {
+            $cond: [
+              { $in: ["$$key", { $map: { input: "$$value", as: "saved", in: { $toLower: "$$saved.email" } } }] },
+              {
+                $map: {
+                  input: "$$value",
+                  as: "saved",
+                  in: {
+                    $cond: [
+                      { $eq: [{ $toLower: "$$saved.email" }, "$$key"] },
+                      {
+                        $mergeObjects: [
+                          "$$saved",
+                          "$$incoming",
+                          {
+                            lastDeliveredAt: { $ifNull: ["$$incoming.lastDeliveredAt", "$$saved.lastDeliveredAt"] },
+                            bouncedAt: { $ifNull: ["$$incoming.bouncedAt", "$$saved.bouncedAt"] },
+                            bounceCount: { $max: [{ $ifNull: ["$$saved.bounceCount", 0] }, { $ifNull: ["$$incoming.bounceCount", 0] }] },
+                            bounceReason: { $ifNull: ["$$incoming.bounceReason", "$$saved.bounceReason"] },
+                          },
+                        ],
+                      },
+                      "$$saved",
+                    ],
+                  },
+                },
+              },
+              { $concatArrays: ["$$value", ["$$incoming"]] },
+            ],
+          },
+        },
+      },
+    },
+  }
+}
+
+function synchronizedEmailList(emailRows: BrandEmail[]) {
+  return {
+    $map: {
+      input: { $literal: emailRows },
+      as: "desired",
+      in: {
+        $let: {
+          vars: {
+            current: {
+              $arrayElemAt: [{
+                $filter: {
+                  input: { $ifNull: ["$emailList", []] },
+                  as: "row",
+                  cond: { $eq: [{ $toLower: "$$row.email" }, { $toLower: "$$desired.email" }] },
+                },
+              }, 0],
+            },
+            historical: {
+              $arrayElemAt: [{
+                $filter: {
+                  input: { $ifNull: ["$emailVerificationHistory", []] },
+                  as: "row",
+                  cond: { $eq: [{ $toLower: "$$row.email" }, { $toLower: "$$desired.email" }] },
+                },
+              }, 0],
+            },
+          },
+          in: {
+            $mergeObjects: [
+              { lastDeliveredAt: null, bouncedAt: null, bounceCount: 0, bounceReason: null },
+              { $ifNull: ["$$current", {}] },
+              { $ifNull: ["$$historical", {}] },
+              "$$desired",
+            ],
+          },
+        },
+      },
+    },
+  }
 }
 
 async function getVisibleTeamContacts(workspace: any) {
@@ -76,6 +186,46 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
       }
     }
   }
+  const emailRows = businessBrandEmailList(workspace, teamContacts)
+  const priorBrand = await Brand.findById(workspace._id)
+    .select({ emailList: 1, emailVerificationHistory: 1 })
+    .lean() as any
+  const latestDeliveryByEmail = new Map<string, Date>()
+  for (const row of [...(priorBrand?.emailVerificationHistory || []), ...(priorBrand?.emailList || [])]) {
+    const email = normalizeEmail(row.email)
+    const deliveredAt = row.lastDeliveredAt ? new Date(row.lastDeliveredAt) : null
+    if (!email || !deliveredAt || Number.isNaN(deliveredAt.getTime())) continue
+    const current = latestDeliveryByEmail.get(email)
+    if (!current || deliveredAt > current) latestDeliveryByEmail.set(email, deliveredAt)
+  }
+
+  // Recover badges already erased by an older sync: Message.status is also
+  // updated by the authenticated Resend webhook, so it is a durable source
+  // for the latest delivery date when the embedded Brand field was lost.
+  const emailsNeedingRecovery = emailRows
+    .map((row) => normalizeEmail(row.email))
+    .filter((email) => email && !latestDeliveryByEmail.has(email))
+  if (emailsNeedingRecovery.length) {
+    const deliveredMessages = await Message.find({
+      toAddress: { $in: emailsNeedingRecovery },
+      provider: "resend",
+      direction: "outbound",
+      status: "delivered",
+    })
+      .select({ toAddress: 1, updatedAt: 1, createdAt: 1 })
+      .sort({ updatedAt: -1 })
+      .lean() as any[]
+    for (const message of deliveredMessages) {
+      const email = normalizeEmail(message.toAddress)
+      if (!email || latestDeliveryByEmail.has(email)) continue
+      const deliveredAt = new Date(message.updatedAt || message.createdAt)
+      if (!Number.isNaN(deliveredAt.getTime())) latestDeliveryByEmail.set(email, deliveredAt)
+    }
+  }
+  for (const row of emailRows) {
+    if (!row.lastDeliveredAt) row.lastDeliveredAt = latestDeliveryByEmail.get(normalizeEmail(row.email)) || null
+  }
+
   const update: Record<string, unknown> = {
     sourceWorkspaceId: workspace._id,
     sourceWorkspaceUpdatedAt: listingUpdatedAt,
@@ -84,7 +234,6 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
     nameLower: String(workspace.name || "").toLowerCase(),
     description: String(workspace.description || `${workspace.name} business profile.`).slice(0, 3000),
     tags: tags.length ? tags : [category],
-    emailList: businessBrandEmailList(workspace, teamContacts),
   }
   const unset: Record<string, 1> = {}
   if (logoToSet) {
@@ -94,10 +243,24 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
     unset.imageData = 1
     unset.imageMime = 1
   }
+  // Keep emailList intact in this metadata update; it is rebuilt atomically
+  // below so Resend delivery/bounce events survive every workspace sync.
   await Brand.updateOne(
     { _id: workspace._id },
-    { $set: update, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+    {
+      $set: update,
+      $setOnInsert: { emailList: [], emailVerificationHistory: [] },
+      ...(Object.keys(unset).length ? { $unset: unset } : {}),
+    },
     { upsert: true, setDefaultsOnInsert: true, runValidators: true },
+  )
+
+  await Brand.updateOne(
+    { _id: workspace._id },
+    [
+      { $set: { emailVerificationHistory: verificationHistoryFromCurrentList(), updatedAt: new Date() } },
+      { $set: { emailList: synchronizedEmailList(emailRows) } },
+    ] as any,
   )
 }
 
@@ -108,7 +271,7 @@ export async function syncBusinessBrandListings() {
     .lean() as any[]
   if (!workspaces.length) return
   const brands = await Brand.find({ _id: { $in: workspaces.map((workspace) => workspace._id) } })
-    .select("_id sourceWorkspaceId sourceWorkspaceUpdatedAt")
+    .select("_id sourceWorkspaceId sourceWorkspaceUpdatedAt emailList.email emailVerificationHistory.email")
     .lean() as any[]
   const memberships = await BusinessMembership.find({ workspaceId: { $in: workspaces.map((workspace) => workspace._id) }, status: "active", showEmailToCreators: true })
     .select("workspaceId updatedAt createdAt")
@@ -124,7 +287,9 @@ export async function syncBusinessBrandListings() {
     const brand = brandById.get(String(workspace._id))
     const workspaceUpdated = Math.max(new Date(workspace.updatedAt || 0).getTime(), latestMembershipUpdate.get(String(workspace._id)) || 0)
     const brandUpdated = brand?.sourceWorkspaceUpdatedAt ? new Date(brand.sourceWorkspaceUpdatedAt).getTime() : -1
-    if (brand?.sourceWorkspaceId && brandUpdated === workspaceUpdated) continue
+    const historyEmails = new Set((brand?.emailVerificationHistory || []).map((entry: any) => normalizeEmail(entry.email)))
+    const verificationHistoryIsBackfilled = (brand?.emailList || []).every((entry: any) => historyEmails.has(normalizeEmail(entry.email)))
+    if (brand?.sourceWorkspaceId && brandUpdated === workspaceUpdated && verificationHistoryIsBackfilled) continue
     try {
       await syncWorkspaceBrand(workspace)
     } catch (error: any) {

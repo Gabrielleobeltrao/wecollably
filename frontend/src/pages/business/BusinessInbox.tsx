@@ -32,6 +32,16 @@ type Pane = "list" | "detail"
 type CategoryIcon = BusinessInboxCategory["icon"]
 type Density = "cozy" | "compact"
 type CategoryDraft = { id?: string; name: string; color: string; icon: CategoryIcon }
+const PREVIEW_MAILBOX_PREFIX = "preview-team-"
+const PREVIEW_TEAM_MAILBOXES = [
+  { id: "preview-team-maya", displayName: "Maya Chen", address: "maya.demobusiness@wecollably.example" },
+  { id: "preview-team-ana", displayName: "Ana Martins", address: "ana.demobusiness@wecollably.example" },
+  { id: "preview-team-lucas", displayName: "Lucas Ribeiro", address: "lucas.demobusiness@wecollably.example" },
+  { id: "preview-team-jordan", displayName: "Jordan Lee", address: "jordan.demobusiness@wecollably.example" },
+  { id: "preview-team-sofia", displayName: "Sofia Almeida", address: "sofia.demobusiness@wecollably.example" },
+  { id: "preview-team-noah", displayName: "Noah Carter", address: "noah.demobusiness@wecollably.example" },
+  { id: "preview-team-isabella", displayName: "Isabella Costa", address: "isabella.demobusiness@wecollably.example" },
+] as const
 
 const CATEGORY_COLORS = ["#5e51a8", "#bf2d99", "#168a63", "#d97706", "#2563eb", "#dc2626", "#0891b2", "#7c3aed"]
 const CATEGORY_ICONS: Array<{ id: CategoryIcon; label: string; icon: typeof Tag }> = [
@@ -174,6 +184,22 @@ function BusinessComposeField({ label, value, onChange, type = "text", placehold
 
 export default function BusinessInbox() {
   const { overview } = useBusinessWorkspace()
+  const mailboxes = useMemo(() => {
+    if (!import.meta.env.DEV || !["owner", "admin"].includes(overview.membership.role)) return overview.mailboxes
+    const previewCount = Math.max(0, Math.min(PREVIEW_TEAM_MAILBOXES.length, 8 - overview.team.length))
+    const existingAddresses = new Set(overview.mailboxes.map((mailbox) => mailbox.address.toLowerCase()))
+    const previews = PREVIEW_TEAM_MAILBOXES.slice(0, previewCount)
+      .filter((mailbox) => !existingAddresses.has(mailbox.address.toLowerCase()))
+      .map((mailbox) => ({
+        id: mailbox.id,
+        localPart: mailbox.address.slice(0, mailbox.address.lastIndexOf("@")),
+        address: mailbox.address,
+        displayName: mailbox.displayName,
+        isPrimary: false,
+        isActive: true,
+      }))
+    return [...overview.mailboxes, ...previews]
+  }, [overview.mailboxes, overview.team.length, overview.membership.role])
   const [mailboxId, setMailboxId] = useState(overview.mailboxes[0]?.id || "")
   const [folder, setFolder] = useState<FolderKey>("inbox")
   const [filter, setFilter] = useState<InboxFilter>("all")
@@ -183,6 +209,7 @@ export default function BusinessInbox() {
   const [density, setDensity] = useState<Density>("cozy")
   const [filterOpen, setFilterOpen] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [mailboxSelectorOpen, setMailboxSelectorOpen] = useState(false)
   const [conversations, setConversations] = useState<BusinessConversation[]>([])
   const [categories, setCategories] = useState<BusinessInboxCategory[]>([])
   const [counts, setCounts] = useState<{ inbox: number; archive: number; trash: number; categories: Record<string, number> }>({ inbox: 0, archive: 0, trash: 0, categories: {} })
@@ -216,8 +243,8 @@ export default function BusinessInbox() {
   const [error, setError] = useState("")
 
   useEffect(() => {
-    if (!overview.mailboxes.some((mailbox) => mailbox.id === mailboxId)) setMailboxId(overview.mailboxes[0]?.id || "")
-  }, [overview.mailboxes, mailboxId])
+    if (!mailboxes.some((mailbox) => mailbox.id === mailboxId)) setMailboxId(mailboxes[0]?.id || "")
+  }, [mailboxes, mailboxId])
 
   useEffect(() => {
     let active = true
@@ -234,6 +261,10 @@ export default function BusinessInbox() {
 
   async function loadList(showLoader = true) {
     if (showLoader) setLoadingList(true)
+    if (mailboxId.startsWith(PREVIEW_MAILBOX_PREFIX)) {
+      setConversations([]); setTotal(0); setPages(1); setCounts({ inbox: 0, archive: 0, trash: 0, categories: {} }); setError(""); setLoadingList(false)
+      return
+    }
     try {
       const response = await listBusinessConversations(options)
       setConversations(response.data); setTotal(response.total); setPages(response.pages); setCounts(response.counts || counts); setError("")
@@ -245,6 +276,10 @@ export default function BusinessInbox() {
   useEffect(() => {
     let active = true
     setLoadingList(true); setSelectedIds(new Set())
+    if (mailboxId.startsWith(PREVIEW_MAILBOX_PREFIX)) {
+      setConversations([]); setTotal(0); setPages(1); setCounts({ inbox: 0, archive: 0, trash: 0, categories: {} }); setError(""); setLoadingList(false)
+      return () => { active = false }
+    }
     const timer = window.setTimeout(() => {
       listBusinessConversations(options)
         .then((response) => { if (!active) return; setConversations(response.data); setTotal(response.total); setPages(response.pages); setCounts(response.counts || { inbox: 0, archive: 0, trash: 0, categories: {} }); setError("") })
@@ -282,9 +317,35 @@ export default function BusinessInbox() {
     return () => document.removeEventListener("keydown", onKeyDown)
   }, [composeOpen, sending])
 
-  const currentMailbox = useMemo(() => overview.mailboxes.find((mailbox) => mailbox.id === mailboxId), [overview.mailboxes, mailboxId])
-  const canSend = overview.membership.permissions.canSendEmail && currentMailbox?.isActive === true
-  const canOrganize = overview.membership.permissions.canManageInbox
+  useEffect(() => {
+    if (!mailboxSelectorOpen) return
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Element && !event.target.closest("[data-business-mailbox-selector]")) setMailboxSelectorOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setMailboxSelectorOpen(false) }
+    document.addEventListener("pointerdown", closeOutside)
+    document.addEventListener("keydown", closeOnEscape)
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside)
+      document.removeEventListener("keydown", closeOnEscape)
+    }
+  }, [mailboxSelectorOpen])
+
+  const currentMailbox = useMemo(() => mailboxes.find((mailbox) => mailbox.id === mailboxId), [mailboxes, mailboxId])
+  const isPreviewMailbox = mailboxId.startsWith(PREVIEW_MAILBOX_PREFIX)
+  const currentMailboxPermission = currentMailbox
+    ? overview.membership.permissions.mailboxPermissions?.find((item) => item.mailboxId === currentMailbox.id)
+      || (overview.membership.permissions.mailboxPermissions
+        ? { mailboxId: currentMailbox.id, canReadInbox: false, canSendEmail: false, canManageInbox: false }
+        : {
+          mailboxId: currentMailbox.id,
+          canReadInbox: overview.membership.permissions.canReadInbox && (overview.membership.permissions.mailboxIds === null || overview.membership.permissions.mailboxIds.includes(currentMailbox.id)),
+          canSendEmail: overview.membership.permissions.canSendEmail && (overview.membership.permissions.mailboxIds === null || overview.membership.permissions.mailboxIds.includes(currentMailbox.id)),
+          canManageInbox: overview.membership.permissions.canManageInbox && (overview.membership.permissions.mailboxIds === null || overview.membership.permissions.mailboxIds.includes(currentMailbox.id)),
+        })
+    : null
+  const canSend = !isPreviewMailbox && currentMailboxPermission?.canSendEmail === true && currentMailbox?.isActive === true
+  const canOrganize = !isPreviewMailbox && currentMailboxPermission?.canManageInbox === true
   const canManageCategories = ["owner", "admin"].includes(overview.membership.role)
   const selectedCategory = categories.find((category) => category.id === categoryFilterId)
   const activeQuickFilter = categoryFilterId ? "all" : filter
@@ -434,9 +495,26 @@ export default function BusinessInbox() {
   }
 
   function renderNavigation(mobile = false) {
-    return <div className="flex h-full min-h-0 flex-col overflow-y-auto px-2 pb-5 pt-3">
-      <div className="px-2 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Mailboxes</div>
-      {overview.mailboxes.map((mailbox) => <button type="button" key={mailbox.id} onClick={() => { setMailboxId(mailbox.id); setPage(1); setSelectedId(""); setSelectedIds(new Set()); setPane("list"); if (mobile) setMobileNavOpen(false) }} className={`mb-1 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[11px] font-semibold transition ${mailbox.id === mailboxId ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}><Mail size={14} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{mailbox.localPart}{mailbox.isActive ? "" : " · inactive"}</span>{mailbox.id === mailboxId && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#bf2d99]" />}</button>)}
+    return <div className="relative flex h-full min-h-0 flex-col px-2 pt-3">
+      <div data-business-mailbox-selector className="relative z-20 mb-1">
+        <button type="button" onClick={() => setMailboxSelectorOpen((open) => !open)} aria-expanded={mailboxSelectorOpen} aria-label="Choose a mailbox" className={`flex min-h-11 w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition ${mailboxSelectorOpen ? "border-[#d9d0eb] bg-[#faf8fd]" : "border-transparent hover:border-[#eeeaf5] hover:bg-[#faf9fc]"}`}>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center justify-between gap-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Mailboxes <span className="normal-case tracking-normal">{mailboxes.length}</span></span>
+            <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[#4b3d91]"><Mail size={13} className="shrink-0" /><span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-semibold">{currentMailbox?.displayName || currentMailbox?.localPart || "Choose a mailbox"}</span>{currentMailbox && <span className="block truncate text-[9px] font-normal text-[#8d869a]">{currentMailbox.address}</span>}</span></span>
+          </span>
+          <ChevronDown size={14} className={`shrink-0 text-[#83789c] transition-transform ${mailboxSelectorOpen ? "rotate-180" : ""}`} />
+        </button>
+        {mailboxSelectorOpen && <div className={`${mobile ? "relative mt-1 max-h-[38dvh]" : "absolute left-0 top-full z-50 mt-1 max-h-[min(60vh,28rem)] w-[360px]"} space-y-0.5 overflow-y-auto overscroll-contain rounded-xl border border-[#eeeaf5] bg-white p-1 shadow-xl`}>
+          {mailboxes.map((mailbox) => <button type="button" key={mailbox.id} title={mailbox.address} onClick={() => { setMailboxId(mailbox.id); setPage(1); setSelectedId(""); setSelectedIds(new Set()); setPane("list"); setMailboxSelectorOpen(false); if (mobile) setMobileNavOpen(false) }} className={`flex ${mobile ? "min-h-14 items-start" : "min-h-12 items-start"} w-full gap-2 rounded-lg px-2 py-2 text-left transition ${mailbox.id === mailboxId ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
+            <Mail size={13} className="shrink-0" />
+            <span className="min-w-0 flex-1"><span className="block whitespace-normal break-words text-[10px] font-semibold">{mailbox.displayName || mailbox.localPart}{mailbox.isActive ? "" : " · inactive"}</span><span className="[overflow-wrap:anywhere] block text-[9px] font-normal leading-4 opacity-70">{mailbox.address}</span></span>
+            {mailbox.id.startsWith(PREVIEW_MAILBOX_PREFIX) && <span className="shrink-0 rounded-full bg-[#f4effb] px-1.5 py-0.5 text-[8px] font-bold text-[#6d5da2]">Sample</span>}
+            {mailbox.id === mailboxId && <Check size={13} className="shrink-0 text-[#5e51a8]" />}
+          </button>)}
+          {!mailboxes.length && <p className="px-2 py-2 text-[10px] text-[#98a2b3]">No mailboxes available.</p>}
+        </div>}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto pb-5">
       <div className="mb-1.5 mt-5 px-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Mailbox</div>
       <div className="flex flex-col gap-1">{QUICK_FILTERS.map(({ id, label, icon: Icon }) => <button type="button" key={id} onClick={() => changeQuickFilter(id)} className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[11px] font-semibold transition ${folder === "inbox" && activeQuickFilter === id ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}><Icon size={15} className="shrink-0" /><span className="min-w-0 flex-1">{label}</span>{id === "all" && folder === "inbox" && <span className="text-[9px] tabular-nums text-[#98a2b3]">{counts.inbox}</span>}</button>)}</div>
       <div className="mb-1.5 mt-5 flex items-center justify-between px-2"><p className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Categories</p>{canManageCategories && <button type="button" onClick={() => openCategoryEditor()} aria-label="Create category" title="Create category" className="flex h-5 w-5 items-center justify-center rounded text-[#98a2b3] hover:bg-[#f0edff] hover:text-[#5e51a8]"><Plus size={13} /></button>}</div>
@@ -447,6 +525,7 @@ export default function BusinessInbox() {
       <div className="mb-1.5 mt-5 px-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Other</div>
       {[{ id: "archive" as const, label: "Archived", icon: Archive, count: counts.archive }, { id: "trash" as const, label: "Trash", icon: Trash2, count: counts.trash }].map(({ id, label, icon: Icon, count }) => <button type="button" key={id} onClick={() => changeFolder(id)} className={`mb-1 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[11px] font-semibold transition ${folder === id ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}><Icon size={15} className="shrink-0" /><span className="flex-1">{label}</span><span className="text-[9px] tabular-nums text-[#98a2b3]">{count || ""}</span></button>)}
       {folder === "trash" && canOrganize && <button type="button" onClick={() => setEmptyTrashOpen(true)} disabled={!counts.trash || emptyTrashBusy} className="mt-1 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[11px] font-semibold text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 size={13} /> Empty trash</button>}
+      </div>
     </div>
   }
 
@@ -455,22 +534,39 @@ export default function BusinessInbox() {
   const allVisibleSelected = conversations.length > 0 && conversations.every((item) => selectedIds.has(item.id))
 
   return <main className="app-canvas relative flex h-full min-h-0 w-full flex-col overflow-hidden">
-    <header className={`${headerHidden ? "hidden lg:flex" : "flex"} shrink-0 flex-wrap items-center gap-3 border-b border-[#e6e8ec] bg-white px-4 pb-3 pt-6 lg:px-8 lg:pb-3 lg:pt-7`}>
+    <header className={`${headerHidden ? "hidden lg:flex" : "flex"} shrink-0 flex-col gap-3 border-b border-[#e6e8ec] bg-white px-4 pb-3 pt-6 lg:flex-row lg:items-center lg:gap-3 lg:px-8 lg:pb-3 lg:pt-7`}>
+      <div className="flex w-full min-w-0 items-center gap-2 lg:flex-1">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <button type="button" onClick={() => setMobileNavOpen(true)} aria-label="Open business mailboxes and folders" className="-ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#64748b] hover:bg-[#f0f2f6] lg:hidden"><Menu size={17} /></button>
         <Inbox size={18} className="shrink-0 text-[#5e51a8]" />
-        <div className="min-w-0"><div className="flex items-center gap-2"><span className="text-sm font-bold text-[#2f2b54]">Business Inbox</span>{counts.inbox > 0 && <span className="rounded-full gradient-brand px-1.5 py-0.5 text-[9px] font-bold tabular-nums text-white">{counts.inbox}</span>}</div><p className="mt-0.5 hidden text-[10px] text-[#64748b] sm:block">{currentMailbox?.address || "No business address"}{currentMailbox?.isActive === false ? " · History only" : ""}</p></div>
-        <span className="relative ml-1 lg:hidden"><select aria-label="Select business email address" value={mailboxId} onChange={(event) => { setMailboxId(event.target.value); setPage(1); setSelectedId(""); setSelectedIds(new Set()); setPane("list") }} className="h-8 max-w-[150px] appearance-none rounded-xl border border-[#e8e4ee] bg-[#fbfaff] pl-2.5 pr-7 text-[10px] font-bold text-[#5e51a8] outline-none focus:border-[#8e80bf]">{overview.mailboxes.map((mailbox) => <option key={mailbox.id} value={mailbox.id}>{mailbox.address}{mailbox.isActive ? "" : " · inactive"}</option>)}</select><ChevronDown size={13} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#83789c]" /></span>
+        <div className="min-w-0"><div className="flex items-center gap-2"><span className="text-sm font-bold text-[#2f2b54]">Business Inbox</span>{counts.inbox > 0 && <span className="rounded-full gradient-brand px-1.5 py-0.5 text-[9px] font-bold tabular-nums text-white">{counts.inbox}</span>}</div><p className="mt-0.5 hidden text-[10px] text-[#64748b] lg:block">{currentMailbox?.address || "No business address"}{currentMailbox?.isActive === false ? " · History only" : isPreviewMailbox ? " · Development sample, no messages stored" : ""}</p></div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <span className="hidden text-[10px] text-[#64748b] sm:inline">{total.toLocaleString()} conversations</span>
         <button type="button" aria-label="Refresh inbox" title="Refresh inbox" disabled={loadingList} onClick={() => void loadList()} className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#e6e8ec] bg-white text-[#64748b] transition hover:bg-[#f8f9fb] hover:text-[#2f2b54] disabled:opacity-50"><RefreshCw size={14} className={loadingList ? "animate-spin" : ""} /></button>
         {canSend && <button type="button" onClick={compose} className="inline-flex h-9 items-center gap-1.5 rounded-xl gradient-brand px-3.5 text-[11px] font-bold text-white shadow-sm transition hover:opacity-90"><Plus size={14} /> New email</button>}
       </div>
+      </div>
+      <div data-business-mailbox-selector className="relative z-20 w-full lg:hidden">
+        <button type="button" onClick={() => setMailboxSelectorOpen((open) => !open)} aria-expanded={mailboxSelectorOpen} aria-label="Choose a mailbox" className={`flex min-h-14 w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition ${mailboxSelectorOpen ? "border-[#d9d0eb] bg-[#faf8fd]" : "border-[#eeeaf5] bg-[#fbfaff] hover:bg-white"}`}>
+          <Mail size={15} className="shrink-0 text-[#4b3d91]" />
+          <span className="min-w-0 flex-1"><span className="block text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Mailbox · {mailboxes.length}</span><span className="mt-0.5 block text-[10px] font-semibold text-[#4b3d91]">{currentMailbox?.displayName || currentMailbox?.localPart || "Choose a mailbox"}</span>{currentMailbox && <span className="[overflow-wrap:anywhere] mt-0.5 block text-[10px] leading-4 text-[#8d869a]">{currentMailbox.address}</span>}</span>
+          <ChevronDown size={15} className={`shrink-0 text-[#83789c] transition-transform ${mailboxSelectorOpen ? "rotate-180" : ""}`} />
+        </button>
+        {mailboxSelectorOpen && <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-[42dvh] space-y-0.5 overflow-y-auto overscroll-contain rounded-xl border border-[#eeeaf5] bg-white p-1 shadow-xl">
+          {mailboxes.map((mailbox) => <button type="button" key={mailbox.id} onClick={() => { setMailboxId(mailbox.id); setPage(1); setSelectedId(""); setSelectedIds(new Set()); setPane("list"); setMailboxSelectorOpen(false) }} className={`flex min-h-14 w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition ${mailbox.id === mailboxId ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
+            <Mail size={13} className="mt-0.5 shrink-0" />
+            <span className="min-w-0 flex-1"><span className="block whitespace-normal break-words text-[10px] font-semibold">{mailbox.displayName || mailbox.localPart}{mailbox.isActive ? "" : " · inactive"}</span><span className="[overflow-wrap:anywhere] block text-[10px] leading-4 opacity-70">{mailbox.address}</span></span>
+            {mailbox.id.startsWith(PREVIEW_MAILBOX_PREFIX) && <span className="shrink-0 rounded-full bg-[#f4effb] px-1.5 py-0.5 text-[8px] font-bold text-[#6d5da2]">Sample</span>}
+            {mailbox.id === mailboxId && <Check size={13} className="mt-0.5 shrink-0 text-[#5e51a8]" />}
+          </button>)}
+          {!mailboxes.length && <p className="px-2 py-2 text-[10px] text-[#98a2b3]">No mailboxes available.</p>}
+        </div>}
+      </div>
     </header>
     {error && <div role="alert" className="mx-3 mt-2 shrink-0 rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-xs text-red-700 sm:mx-5">{error}</div>}
     <div className={`grid min-h-0 flex-1 grid-cols-1 ${pane === "list" ? "lg:grid-cols-[180px_minmax(0,1fr)]" : "lg:grid-cols-1"}`}>
-      <aside className={`${pane === "list" ? "hidden lg:block" : "hidden"} min-h-0 border-r border-[#e6e8ec] bg-white`}>{renderNavigation()}</aside>
+      <aside className={`${pane === "list" ? "hidden lg:block" : "hidden"} min-h-0 ${mailboxSelectorOpen ? "relative z-[80]" : ""} border-r border-[#e6e8ec] bg-white`}>{renderNavigation()}</aside>
 
       <section className={`${pane === "list" ? "flex lg:flex-1" : "hidden"} min-h-0 min-w-0 flex-col border-r border-[#e6e8ec] bg-white`}>
         <div className={`${pane !== "list" ? "hidden lg:flex" : "flex"} shrink-0 items-center gap-2 border-b border-[#e6e8ec] px-3 py-2 sm:px-4 lg:px-3`}>
@@ -485,7 +581,7 @@ export default function BusinessInbox() {
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 sm:px-4 lg:px-3">
           {loadingList ? <div className="space-y-2 p-3 sm:p-4">{[1, 2, 3, 4].map((item) => <div key={item} className="animate-pulse rounded-xl border border-[#f0edf4] p-4"><div className="h-3 w-1/2 rounded bg-[#f0edf4]" /><div className="mt-2 h-2 w-4/5 rounded bg-[#f4f1f7]" /><div className="mt-2 h-2 w-3/5 rounded bg-[#f4f1f7]" /></div>)}</div>
-            : conversations.length === 0 ? <div className="flex min-h-64 flex-col items-center justify-center px-5 text-center"><Inbox size={28} className="text-[#98a2b3]" /><p className="mt-2 text-sm text-[#64748b]">{search || filter !== "all" || categoryFilterId ? "No matching conversations." : folder === "archive" ? "No archived conversations." : folder === "trash" ? "Trash is empty." : "No conversations yet."}</p><p className="mt-1 max-w-xs text-[11px] leading-5 text-[#9a94a7]">{search ? "Try another name, email address or subject." : "Messages sent to this business address will appear here."}</p></div>
+            : conversations.length === 0 ? <div className="flex min-h-64 flex-col items-center justify-center px-5 text-center"><Inbox size={28} className="text-[#98a2b3]" /><p className="mt-2 text-sm text-[#64748b]">{search || filter !== "all" || categoryFilterId ? "No matching conversations." : folder === "archive" ? "No archived conversations." : folder === "trash" ? "Trash is empty." : "No conversations yet."}</p><p className="mt-1 max-w-xs text-[11px] leading-5 text-[#9a94a7]">{isPreviewMailbox ? "Development sample mailbox for layout preview only. No messages are saved or sent." : search ? "Try another name, email address or subject." : "Messages sent to this business address will appear here."}</p></div>
               : <>
                 <div className="flex h-9 items-center gap-2 border-b border-[#e6e8ec] px-2 text-[10px] text-[#98a2b3]">{canOrganize && <input type="checkbox" checked={allVisibleSelected} onChange={togglePageSelection} aria-label="Select all conversations on this page" className="h-[17px] w-[17px] accent-[#5e51a8]" />}<span>{filterTitle}</span><span className="ml-auto">{total.toLocaleString()} conversations</span></div>
                 {conversations.map((conversation) => {
