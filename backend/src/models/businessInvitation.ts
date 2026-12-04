@@ -10,7 +10,10 @@ const BusinessInvitationSchema = new Schema({
   email: { type: String, required: true, lowercase: true, trim: true, maxlength: 254 },
   recoveryEmail: { type: String, default: null, lowercase: true, trim: true, maxlength: 254 },
   role: { type: String, enum: INVITABLE_ROLES, required: true },
+  customRoleId: { type: Schema.Types.ObjectId, default: null },
   permissions: { type: BUSINESS_ACCESS_PERMISSIONS_SCHEMA, default: undefined },
+  roleBasePermissions: { type: BUSINESS_ACCESS_PERMISSIONS_SCHEMA, default: undefined },
+  permissionOverrides: { type: Schema.Types.Mixed, default: undefined },
   showEmailToCreators: { type: Boolean, default: false },
   tokenHash: { type: String, required: true, unique: true, select: false },
   status: { type: String, enum: ["pending", "accepted", "revoked"], default: "pending", index: true },
@@ -29,8 +32,11 @@ export type BusinessInvitationDoc = {
   lastName: string
   email: string
   recoveryEmail: string | null
-  role: "admin" | "sender" | "viewer"
+  role: "admin" | "sender" | "viewer" | "custom"
+  customRoleId?: Types.ObjectId | null
   permissions?: BusinessAccessPermissions
+  roleBasePermissions?: BusinessAccessPermissions
+  permissionOverrides?: Record<string, unknown>
   showEmailToCreators?: boolean
   tokenHash: string
   status: "pending" | "accepted" | "revoked"

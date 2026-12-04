@@ -1,12 +1,15 @@
 import { Router } from "express"
 import { requireAuth } from "../middleware/requireAuth.js"
-import { requireBusinessInboxManager, requireBusinessManager, requireBusinessMember, requireBusinessPermission, requireBusinessSender } from "../middleware/requireBusiness.js"
+import { requireBusinessInboxManager, requireBusinessManager, requireBusinessMember, requireBusinessPermission, requireBusinessRoleManager, requireBusinessSender, requireBusinessTeamManager } from "../middleware/requireBusiness.js"
 import { requireBusinessFeature, requireBusinessSignup } from "../middleware/requireBusinessFeature.js"
 import { imageUploadMiddleware } from "../services/imageUpload.js"
 import {
   acceptBusinessInvitation,
   createBusinessMailbox,
   createBusinessTeamMember,
+  createBusinessCustomRole,
+  updateBusinessCustomRole,
+  deleteBusinessCustomRole,
   listBusinessTeamLoginOptions,
   createBusinessWorkspace,
   deleteBusinessMailbox,
@@ -65,27 +68,30 @@ router.get("/business/me/dashboard-stats", requireBusinessPermission("canReadInb
 router.get("/business/me/creators", requireBusinessPermission("canSearchCreators"), listBusinessCreators)
 router.get("/business/me/logo", getBusinessWorkspaceLogo)
 router.get("/business/me/banner", getBusinessWorkspaceBanner)
-router.put("/business/me", requireBusinessManager, updateBusinessWorkspace)
-router.post("/business/me/logo", requireBusinessManager, imageUploadMiddleware, uploadBusinessWorkspaceLogo)
-router.post("/business/me/banner", requireBusinessManager, imageUploadMiddleware, uploadBusinessWorkspaceBanner)
+router.put("/business/me", requireBusinessPermission("canEditBusinessProfile"), updateBusinessWorkspace)
+router.post("/business/me/logo", requireBusinessPermission("canEditBusinessProfile"), imageUploadMiddleware, uploadBusinessWorkspaceLogo)
+router.post("/business/me/banner", requireBusinessPermission("canEditBusinessProfile"), imageUploadMiddleware, uploadBusinessWorkspaceBanner)
 router.post("/business/me/mailboxes", requireBusinessManager, createBusinessMailbox)
 router.delete("/business/me/mailboxes/:mailboxId", requireBusinessManager, deleteBusinessMailbox)
-router.post("/business/me/team", requireBusinessManager, createBusinessTeamMember)
-router.post("/business/me/team/login-options", requireBusinessManager, listBusinessTeamLoginOptions)
-router.post("/business/me/team/:userId/setup-email", requireBusinessManager, resendBusinessTeamSetupEmail)
+router.post("/business/me/team", requireBusinessTeamManager, createBusinessTeamMember)
+router.post("/business/me/team/login-options", requireBusinessTeamManager, listBusinessTeamLoginOptions)
+router.post("/business/me/team/:userId/setup-email", requireBusinessTeamManager, resendBusinessTeamSetupEmail)
 router.delete("/business/me/invitations/:invitationId", requireBusinessManager, revokeBusinessInvitation)
-router.patch("/business/me/team/:userId", requireBusinessManager, updateBusinessMemberRole)
-router.patch("/business/me/team/:userId/permissions", requireBusinessManager, updateBusinessMemberPermissions)
-router.patch("/business/me/team/:userId/creator-visibility", requireBusinessManager, updateBusinessMemberCreatorVisibility)
-router.delete("/business/me/team/:userId", requireBusinessManager, removeBusinessMember)
+router.patch("/business/me/team/:userId", requireBusinessTeamManager, updateBusinessMemberRole)
+router.patch("/business/me/team/:userId/permissions", requireBusinessTeamManager, updateBusinessMemberPermissions)
+router.patch("/business/me/team/:userId/creator-visibility", updateBusinessMemberCreatorVisibility)
+router.delete("/business/me/team/:userId", requireBusinessTeamManager, removeBusinessMember)
+router.post("/business/me/roles", requireBusinessRoleManager, createBusinessCustomRole)
+router.patch("/business/me/roles/:roleId", requireBusinessRoleManager, updateBusinessCustomRole)
+router.delete("/business/me/roles/:roleId", requireBusinessRoleManager, deleteBusinessCustomRole)
 
 // Business Inbox uses its own workspace-scoped message store. Creator inbox
 // endpoints are deliberately not reused here, so team members never see a
 // colleague's personal creator conversations.
 router.get("/business/me/inbox/categories", requireBusinessPermission("canReadInbox"), listBusinessInboxCategories)
-router.post("/business/me/inbox/categories", requireBusinessManager, createBusinessInboxCategory)
-router.patch("/business/me/inbox/categories/:categoryId", requireBusinessManager, updateBusinessInboxCategory)
-router.delete("/business/me/inbox/categories/:categoryId", requireBusinessManager, deleteBusinessInboxCategory)
+router.post("/business/me/inbox/categories", requireBusinessPermission("canManageInbox"), createBusinessInboxCategory)
+router.patch("/business/me/inbox/categories/:categoryId", requireBusinessPermission("canManageInbox"), updateBusinessInboxCategory)
+router.delete("/business/me/inbox/categories/:categoryId", requireBusinessPermission("canManageInbox"), deleteBusinessInboxCategory)
 router.post("/business/me/inbox/conversations/bulk", requireBusinessInboxManager, bulkUpdateBusinessConversations)
 router.delete("/business/me/inbox/trash", requireBusinessInboxManager, emptyBusinessInboxTrash)
 router.get("/business/me/inbox/conversations", requireBusinessPermission("canReadInbox"), listBusinessConversations)

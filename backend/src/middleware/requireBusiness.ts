@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express"
 import { BusinessMembership, resolveBusinessAccessPermissions, type BusinessAccessPermissions, type BusinessMailboxPermission } from "../models/businessMembership.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
+import { BusinessCustomRole } from "../models/businessCustomRole.js"
 
 declare global {
   namespace Express {
@@ -16,7 +17,7 @@ export async function requireBusinessMember(req: Request, res: Response, next: N
     const userId = String(req.user?._id || "")
     if (!userId) return res.status(401).json({ error: "unauthorized" })
 
-    const membership = await BusinessMembership.findOne({ userId, status: "active" }).sort({ createdAt: 1 })
+    const membership: any = await BusinessMembership.findOne({ userId, status: "active" }).sort({ createdAt: 1 })
     if (!membership) return res.status(404).json({ error: "business_workspace_not_found" })
 
     const workspace = await BusinessWorkspace.findOne({ _id: membership.workspaceId, status: "active" })
@@ -30,12 +31,20 @@ export async function requireBusinessMember(req: Request, res: Response, next: N
       membership.permissions = undefined
       await BusinessMembership.updateOne(
         { _id: membership._id, workspaceId: workspace._id, userId },
-        { $set: { role: "owner" }, $unset: { permissions: 1 } },
+        { $set: { role: "owner" }, $unset: { permissions: 1, roleBasePermissions: 1, customRoleId: 1, permissionOverrides: 1 } },
       ).catch((error) => {
         // Keep the verified owner authorized for this request, then retry the
         // persisted repair on the next request if the database is unavailable.
         console.error("[requireBusinessMember] could not repair workspace owner role:", error)
       })
+    }
+
+    if (membership.role === "custom" && membership.customRoleId) {
+      const customRole: any = await BusinessCustomRole.findOne({ _id: membership.customRoleId, workspaceId: workspace._id }).lean()
+      // A missing/deleted role must fail closed; never apply stale individual overrides.
+      if (!customRole) return res.status(403).json({ error: "business_custom_role_unavailable" })
+      membership.rolePermissions = customRole.permissions
+      membership.customRoleName = customRole.name || ""
     }
 
     req.businessMembership = membership
@@ -57,12 +66,13 @@ export function requireBusinessManager(req: Request, res: Response, next: NextFu
 }
 
 export type BusinessPermissionKey = Exclude<keyof BusinessAccessPermissions, "mailboxIds" | "mailboxPermissions">
+const MAILBOX_PERMISSION_KEYS = new Set<BusinessPermissionKey>(["canReadInbox", "canManageInbox", "canSendEmail"])
 
 export function businessHasPermission(req: Request, permission: BusinessPermissionKey) {
   if (["owner", "admin"].includes(String(req.businessMembership?.role))) return true
   const permissions = resolveBusinessAccessPermissions(req.businessMembership)
-  if (permission !== "canSearchCreators" && permissions.mailboxPermissions) {
-    return permissions.mailboxPermissions.some((mailbox) => mailbox.canReadInbox && mailbox[permission])
+  if (MAILBOX_PERMISSION_KEYS.has(permission) && permissions.mailboxPermissions) {
+    return permissions.mailboxPermissions.some((mailbox) => mailbox.canReadInbox && mailbox[permission as keyof BusinessMailboxPermission] === true)
   }
   if ((permission === "canManageInbox" || permission === "canSendEmail") && !permissions.canReadInbox) return false
   return permissions[permission] === true
@@ -106,11 +116,27 @@ export function requireBusinessPermission(permission: BusinessPermissionKey) {
       const error = permission === "canReadInbox" ? "business_inbox_permission_required"
         : permission === "canManageInbox" ? "business_inbox_manage_permission_required"
           : permission === "canSendEmail" ? "business_send_permission_required"
-            : "business_creator_search_permission_required"
+            : permission === "canSearchCreators" ? "business_creator_search_permission_required"
+              : permission === "canEditBusinessProfile" ? "business_profile_edit_permission_required"
+                : permission === "canManageCreatorVisibility" ? "business_creator_visibility_permission_required"
+                  : permission === "canManageRoles" ? "business_roles_manage_permission_required"
+                    : "business_team_manage_permission_required"
       return res.status(403).json({ error })
     }
     return next()
   }
+}
+
+export function requireBusinessTeamManager(req: Request, res: Response, next: NextFunction) {
+  if (!req.businessMembership) return res.status(403).json({ error: "business_membership_required" })
+  if (["owner", "admin"].includes(String(req.businessMembership.role)) || businessHasPermission(req, "canManageTeam")) return next()
+  return res.status(403).json({ error: "business_team_manage_permission_required" })
+}
+
+export function requireBusinessRoleManager(req: Request, res: Response, next: NextFunction) {
+  if (!req.businessMembership) return res.status(403).json({ error: "business_membership_required" })
+  if (["owner", "admin"].includes(String(req.businessMembership.role)) || businessHasPermission(req, "canManageRoles")) return next()
+  return res.status(403).json({ error: "business_roles_manage_permission_required" })
 }
 
 export function requireBusinessSender(req: Request, res: Response, next: NextFunction) {
