@@ -24,9 +24,9 @@ export default function AuthLayout({
   marketingSubtitle = "The all-in-one outreach tool for creators. Verified PR contacts, polished pitches, smart follow-ups.",
 }: Props) {
   return (
-    <main className="min-h-dvh w-full grid lg:grid-cols-2 bg-[#fdfbff]">
+    <main className="min-h-dvh w-full grid lg:h-dvh lg:min-h-0 lg:grid-cols-2 lg:overflow-hidden bg-[#fdfbff]">
       {/* ===== LEFT — marketing panel (desktop only) ===== */}
-      <aside className="hidden lg:flex relative overflow-hidden flex-col justify-between p-12 text-white gradient-brand">
+      <aside className="hidden lg:flex lg:h-dvh lg:min-h-0 relative overflow-hidden flex-col justify-between p-12 text-white gradient-brand">
         <GradientBlob className="bg-pink-300 w-[420px] h-[420px] -top-32 -left-20" />
         <GradientBlob className="bg-violet-300 w-[480px] h-[480px] bottom-0 -right-32" />
         <GradientBlob className="bg-amber-200 w-[280px] h-[280px] top-1/3 left-1/3" />
@@ -86,8 +86,8 @@ export default function AuthLayout({
       </aside>
 
       {/* ===== RIGHT — form panel ===== */}
-      <section className="flex items-center justify-center px-5 py-10 sm:px-10 lg:p-12">
-        <div className="w-full max-w-md">
+      <section className="flex min-h-0 items-center justify-center overflow-x-hidden px-5 py-10 sm:px-10 lg:h-dvh lg:items-start lg:overflow-y-auto lg:overscroll-contain lg:p-12">
+        <div className="my-auto w-full max-w-md">
           {/* Mobile logo (desktop has it on the left panel) */}
           <Link to="/" className="lg:hidden inline-flex items-center gap-2 mb-8">
             <img src="/wecollably.svg" alt="" className="h-9 w-9" />

@@ -15,6 +15,7 @@ import { fetchCurrentUser } from "../lib/api"
 export default function EmailVerificationGate() {
   const [open, setOpen] = useState(false)
   const [email, setEmail] = useState<string>("")
+  const [businessAccount, setBusinessAccount] = useState(false)
   const [resendBusy, setResendBusy] = useState(false)
   const [resendCooldown, setResendCooldown] = useState(0)
   const [resendOk, setResendOk] = useState(false)
@@ -40,7 +41,9 @@ export default function EmailVerificationGate() {
       }
       const verified = !!user.emailVerified
       verifiedRef.current = verified
-      setEmail(user.email || "")
+      const isBusiness = user.role === "Business"
+      setBusinessAccount(isBusiness)
+      setEmail(isBusiness ? (user.verificationEmail || "") : (user.email || ""))
       setOpen(!verified)
       if (verified && pollRef.current) {
         window.clearInterval(pollRef.current)
@@ -154,9 +157,11 @@ export default function EmailVerificationGate() {
                 Verify your email to continue
               </h2>
               <p className="text-sm text-[#64748b] mt-1 leading-relaxed">
-                We sent a verification link to{" "}
-                <span className="font-bold text-[#2f2b54] break-all">{email}</span>.
-                Click it to unlock your WeCollably account.
+                {email ? (
+                  <>We sent a verification link to <span className="font-bold text-[#2f2b54] break-all">{email}</span>. Click it to unlock your WeCollably account.</>
+                ) : (
+                  <>This account needs an external recovery email before it can be verified. Ask your workspace owner to update it.</>
+                )}
               </p>
             </div>
           </div>
@@ -223,7 +228,7 @@ export default function EmailVerificationGate() {
                 <button
                   type="button"
                   onClick={handleResend}
-                  disabled={resendBusy || resendCooldown > 0}
+                  disabled={resendBusy || resendCooldown > 0 || !email}
                   className="w-full h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition"
                 >
                   {resendBusy ? (
@@ -234,13 +239,15 @@ export default function EmailVerificationGate() {
                     <>Resend verification email</>
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => { setMode("change-email"); setChangeMsg(null); setResendOk(false) }}
-                  className="w-full h-10 rounded-full text-xs font-bold text-[#6f6aa1] hover:text-[#2f2b54] hover:bg-[#f0f2f6] transition"
-                >
-                  Typed the wrong email? Change it →
-                </button>
+                {!businessAccount && (
+                  <button
+                    type="button"
+                    onClick={() => { setMode("change-email"); setChangeMsg(null); setResendOk(false) }}
+                    className="w-full h-10 rounded-full text-xs font-bold text-[#6f6aa1] hover:text-[#2f2b54] hover:bg-[#f0f2f6] transition"
+                  >
+                    Typed the wrong email? Change it →
+                  </button>
+                )}
               </div>
             </>
           ) : (
