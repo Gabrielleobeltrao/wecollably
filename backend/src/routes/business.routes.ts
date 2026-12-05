@@ -14,8 +14,12 @@ import {
   createBusinessWorkspace,
   deleteBusinessMailbox,
   getBusinessInvitation,
+  getBusinessFirstAccessStatus,
+  completeBusinessFirstAccess,
   getMyBusinessWorkspace,
   getBusinessDashboardStats,
+  getBusinessTeamActivityStats,
+  listBusinessInAppInboxNotifications,
   getBusinessWorkspaceLogo,
   getBusinessWorkspaceBanner,
   getPublicBusinessWorkspaceLogo,
@@ -57,6 +61,8 @@ router.get("/business/invitations/:token", getBusinessInvitation)
 // disabled. Acceptance still requires a signed-in account and a valid,
 // single-use token tied to that account's email.
 router.post("/business/invitations/:token/accept", requireAuth, acceptBusinessInvitation)
+router.get("/business/first-access", requireAuth, getBusinessFirstAccessStatus)
+router.post("/business/first-access/complete", requireAuth, completeBusinessFirstAccess)
 // Business profile imagery is public by design and may be used as inbox avatars
 // or on future brand directory cards. Only active workspaces are served.
 router.get("/business/public/workspaces/:workspaceId/logo", getPublicBusinessWorkspaceLogo)
@@ -65,6 +71,7 @@ router.get("/business/public/workspaces/:workspaceId/banner", getPublicBusinessW
 router.use(requireAuth, requireBusinessMember)
 router.get("/business/me", getMyBusinessWorkspace)
 router.get("/business/me/dashboard-stats", requireBusinessPermission("canReadInbox"), getBusinessDashboardStats)
+router.get("/business/me/team-activity-stats", requireBusinessPermission("canReadInbox"), getBusinessTeamActivityStats)
 router.get("/business/me/creators", requireBusinessPermission("canSearchCreators"), listBusinessCreators)
 router.get("/business/me/logo", getBusinessWorkspaceLogo)
 router.get("/business/me/banner", getBusinessWorkspaceBanner)
@@ -89,6 +96,7 @@ router.delete("/business/me/roles/:roleId", requireBusinessRoleManager, deleteBu
 // endpoints are deliberately not reused here, so team members never see a
 // colleague's personal creator conversations.
 router.get("/business/me/inbox/categories", requireBusinessPermission("canReadInbox"), listBusinessInboxCategories)
+router.get("/business/me/inbox/notifications", requireBusinessPermission("canReadInbox"), listBusinessInAppInboxNotifications)
 router.post("/business/me/inbox/categories", requireBusinessPermission("canManageInbox"), createBusinessInboxCategory)
 router.patch("/business/me/inbox/categories/:categoryId", requireBusinessPermission("canManageInbox"), updateBusinessInboxCategory)
 router.delete("/business/me/inbox/categories/:categoryId", requireBusinessPermission("canManageInbox"), deleteBusinessInboxCategory)

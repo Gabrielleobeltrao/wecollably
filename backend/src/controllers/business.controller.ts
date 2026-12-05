@@ -1,5 +1,5 @@
 import type { Request, Response } from "express"
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import mongoose from "mongoose"
 import { User } from "../models/user.js"
 import { auth } from "../lib/auth.js"
@@ -19,6 +19,7 @@ import { getMailDomain } from "../services/adminEmail.js"
 import { getMailer } from "../services/mailer/index.js"
 import { sendSystemEmail } from "../services/mailer/system.js"
 import { deliverInternalEmail, isPlatformEmailAddress } from "../services/internalEmail.js"
+import { ensureBusinessTeamInboxCategory } from "../services/businessInboxCategories.js"
 import { getAttachmentInfo, openDownloadStream } from "../services/attachmentStorage.js"
 import { processImageUpload } from "../services/imageUpload.js"
 import { PUBLIC_CREATOR_ROLES, serializePublicCreatorProfile } from "./creatorProfile.controller.js"
@@ -113,7 +114,9 @@ async function allocateBusinessLoginEmail(firstName: string, lastName: string, b
   if (requestedEmail !== undefined) {
     const email = normalizeEmail(requestedEmail)
     const localPart = email.endsWith(`@${domain}`) ? email.slice(0, -(domain.length + 1)) : ""
-    if (!localPart || !candidates.includes(localPart)) throw new Error("business_member_login_email_invalid")
+    if (!localPart || (!candidates.includes(localPart) && !ALIAS_PATTERN.test(localPart)) || localPart.includes("..") || RESERVED_ALIASES.has(localPart)) {
+      throw new Error("business_member_login_email_invalid")
+    }
     const availability = await businessLoginCandidateAvailability([localPart], domain)
     if (!availability.get(localPart)) throw new Error("business_member_login_email_unavailable")
     return email
@@ -245,6 +248,7 @@ function serializeBusinessInboxCategory(category: any) {
   return {
     id: String(category._id), name: category.name, color: category.color,
     icon: category.icon || "tag",
+    isSystem: category.systemKey === "team",
   }
 }
 
@@ -342,7 +346,7 @@ async function businessOverview(req: Request) {
     BusinessCustomRole.find({ workspaceId: workspace._id }).sort({ name: 1 }).lean(),
   ])
   const users = await User.find({ _id: { $in: memberships.map((item: any) => item.userId) } })
-    .select("firstName lastName name email username role").lean() as any[]
+    .select("firstName lastName name email username role mustChangePassword").lean() as any[]
   const userById = new Map(users.map((user: any) => [String(user._id), user]))
   const fromUser = req.user as any
   const domain = getMailDomain()
@@ -406,6 +410,7 @@ async function businessOverview(req: Request) {
         permissions: effectivePermissions,
         permissionsCustomized: permissionOverridesDiffer(roleBasePermissions, effectivePermissions),
         status: item.status,
+        accountStatus: user.mustChangePassword === true ? "pending_setup" : "active",
         showEmailToCreators: item.showEmailToCreators === true,
         name: [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.name || "Business team member",
         email: user.email || "", platformEmail: user.role === "Business" && domain && String(user.email || "").toLowerCase().endsWith(`@${domain}`)
@@ -650,12 +655,25 @@ async function ensureBusinessTeamMailbox(
   }
 }
 
-async function sendBusinessTeamPasswordSetup(userEmail: string) {
-  const result = await auth.api.requestPasswordReset({
-    body: { email: userEmail, redirectTo: `${String(process.env.FRONT_BASE_URL || "http://localhost:5180").replace(/\/+$/, "")}/reset-password?business=1` },
-    headers: { origin: String(process.env.FRONT_BASE_URL || "http://localhost:5180").replace(/\/+$/, "") },
-  })
-  return result.status === true
+function digestInitialAccessCode(value: string) {
+  return createHash("sha256").update(value).digest("hex")
+}
+
+async function sendBusinessTeamAccessCode(recoveryEmail: string, loginEmail: string, code: string, firstName: string) {
+  const subject = "Your WeCollably team sign-in code"
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:28px;color:#302b4e">
+      <h1 style="margin:0 0 18px;font-size:24px">WeCollably</h1>
+      <p style="font-size:14px;line-height:1.7">Hi ${escapeHtml(firstName)}, your Business team account is ready.</p>
+      <p style="font-size:14px;line-height:1.7">Sign in at WeCollably with this account address:</p>
+      <p style="font-size:15px;font-weight:700;color:#5e51a8;word-break:break-all">${escapeHtml(loginEmail)}</p>
+      <p style="font-size:14px;line-height:1.7">Use this temporary code as the password for your first sign-in:</p>
+      <div style="margin:20px 0;padding:16px;border:1px solid #e6e1ee;border-radius:12px;background:#faf8fd;text-align:center;font-family:monospace;font-size:20px;font-weight:700;letter-spacing:2px;word-break:break-all">${escapeHtml(code)}</div>
+      <p style="font-size:13px;line-height:1.7;color:#655d79">After signing in, you must create your own password before opening the workspace. This code is only for initial access. Keep it private.</p>
+      <p style="font-size:12px;line-height:1.6;color:#89839a">This address receives account setup and recovery messages. It is separate from your WeCollably sign-in address.</p>
+    </div>
+  `
+  await sendSystemEmail(recoveryEmail, subject, html)
 }
 
 export async function createBusinessCustomRole(req: Request, res: Response) {
@@ -781,20 +799,38 @@ export async function createBusinessTeamMember(req: Request, res: Response) {
   let membershipCreated = false
   try {
     const username = await makeUniqueUsername(slugifyToUsername(firstName, lastName, loginEmail.split("@")[0]))
-    const temporaryPassword = randomBytes(48).toString("base64url")
+    const temporaryPassword = randomBytes(12).toString("base64url")
     const passwordHash = await authContext.password.hash(temporaryPassword)
-    const createdUser: any = await authContext.internalAdapter.createUser({
+    // This endpoint is already behind the authenticated Business-owner/admin
+    // checks above. Use the app's Mongo model for this server-provisioned user:
+    // Better Auth's generic createUser hook intentionally rejects every
+    // @wecollably.com address without a public invitation token, which is not
+    // available in this owner-managed create-account flow.
+    const createdUser: any = await User.create({
       name: `${firstName} ${lastName}`.trim(),
       email: loginEmail,
       emailVerified: false,
       firstName,
       lastName,
       recoveryEmail,
+      mustChangePassword: true,
+      initialAccessCodeDigest: digestInitialAccessCode(temporaryPassword),
       role: "Business",
       username,
-    }, { method: "email-password" })
-    createdUserId = String(createdUser.id || createdUser._id || "")
+      reservedPlatformEmailHandles: [username],
+      unsubscribeToken: randomBytes(16).toString("hex"),
+      status: "active",
+    })
+    createdUserId = String(createdUser._id || "")
     if (!createdUserId) throw new Error("business_member_account_creation_failed")
+
+    // `name` is part of Better Auth's base user model but not declared in the
+    // Mongoose creator schema. Preserve it in Mongo so Better Auth can return
+    // a complete session user for Business teammates.
+    await mongoose.connection.collection("users").updateOne(
+      { _id: createdUser._id },
+      { $set: { name: `${firstName} ${lastName}`.trim() } },
+    )
 
     await authContext.internalAdapter.createAccount({
       accountId: createdUserId,
@@ -820,13 +856,13 @@ export async function createBusinessTeamMember(req: Request, res: Response) {
     await ensureBusinessTeamMailbox(workspace, createdUserId, creatorId)
     await syncWorkspaceBrand(workspace)
 
-    let setupEmailSent = false
-    try { setupEmailSent = await sendBusinessTeamPasswordSetup(loginEmail) }
+    let accessCodeSent = false
+    try { await sendBusinessTeamAccessCode(recoveryEmail, loginEmail, temporaryPassword, firstName); accessCodeSent = true }
     catch (error: any) { console.error("[createBusinessTeamMember] password setup email could not be sent:", error?.message || error) }
 
     return res.status(201).json({
       member: { userId: createdUserId, name: `${firstName} ${lastName}`.trim(), platformEmail: loginEmail, recoveryEmail },
-      setupEmailSent,
+      accessCodeSent,
     })
   } catch (error: any) {
     if (membershipCreated && createdUserId) await BusinessMembership.deleteOne({ workspaceId: workspace._id, userId: createdUserId }).catch(() => {})
@@ -865,15 +901,63 @@ export async function resendBusinessTeamSetupEmail(req: Request, res: Response) 
   const userId = String(req.params.userId || "")
   const membership = await BusinessMembership.findOne({ workspaceId: req.businessWorkspace?._id, userId, status: "active" }).select("userId").lean()
   if (!membership) return res.status(404).json({ error: "business_member_not_found" })
-  const user: any = await User.findById(userId).select("email role +recoveryEmail").lean()
+  const user: any = await User.findById(userId).select("firstName email role mustChangePassword +recoveryEmail +initialAccessCodeDigest").lean()
   if (!user || user.role !== "Business" || !user.recoveryEmail) return res.status(404).json({ error: "business_member_recovery_email_not_found" })
+  if (user.mustChangePassword !== true) return res.status(409).json({ error: "business_member_setup_already_completed" })
   try {
-    const emailSent = await sendBusinessTeamPasswordSetup(String(user.email))
-    return res.json({ ok: true, emailSent, recoveryEmail: user.recoveryEmail })
+    const temporaryPassword = randomBytes(12).toString("base64url")
+    const authContext = await auth.$context
+    const credential = await authContext.internalAdapter.findCredentialAccount(userId)
+    if (!credential) return res.status(404).json({ error: "business_member_credential_not_found" })
+    const passwordHash = await authContext.password.hash(temporaryPassword)
+    await authContext.internalAdapter.updateAccount(credential.id, { password: passwordHash })
+    await User.updateOne({ _id: userId, role: "Business", mustChangePassword: true }, {
+      $set: { initialAccessCodeDigest: digestInitialAccessCode(temporaryPassword) },
+    })
+    await authContext.internalAdapter.deleteUserSessions(userId)
+    await sendBusinessTeamAccessCode(String(user.recoveryEmail), String(user.email), temporaryPassword, String(user.firstName || "team member"))
+    return res.json({ ok: true, accessCodeSent: true, recoveryEmail: user.recoveryEmail })
   } catch (error: any) {
-    console.error("[resendBusinessTeamSetupEmail] setup email could not be sent:", error?.message || error)
+    console.error("[resendBusinessTeamSetupEmail] temporary access code could not be sent:", error?.message || error)
     return res.status(502).json({ error: "business_team_setup_email_failed" })
   }
+}
+
+export async function getBusinessFirstAccessStatus(req: Request, res: Response) {
+  const user: any = await User.findById(currentUserId(req)).select("role mustChangePassword").lean()
+  return res.json({ required: user?.role === "Business" && user.mustChangePassword === true })
+}
+
+export async function completeBusinessFirstAccess(req: Request, res: Response) {
+  const userId = currentUserId(req)
+  const newPassword = String(req.body?.newPassword || "")
+  if (newPassword.length < 8 || newPassword.length > 128) {
+    return res.status(400).json({ error: "business_password_length_invalid" })
+  }
+
+  const user: any = await User.findById(userId).select("role mustChangePassword +initialAccessCodeDigest").lean()
+  if (!user || user.role !== "Business") return res.status(404).json({ error: "business_account_not_found" })
+  if (user.mustChangePassword !== true || !user.initialAccessCodeDigest) {
+    return res.status(409).json({ error: "business_first_access_not_pending" })
+  }
+  if (digestInitialAccessCode(newPassword) === user.initialAccessCodeDigest) {
+    return res.status(400).json({ error: "business_temporary_password_cannot_be_reused" })
+  }
+
+  const authContext = await auth.$context
+  const credential = await authContext.internalAdapter.findCredentialAccount(userId)
+  if (!credential?.password || !await authContext.password.verify({ hash: credential.password, password: newPassword })) {
+    return res.status(400).json({ error: "business_password_change_not_confirmed" })
+  }
+
+  const updated = await User.updateOne({
+    _id: userId,
+    role: "Business",
+    mustChangePassword: true,
+    initialAccessCodeDigest: user.initialAccessCodeDigest,
+  }, { $set: { mustChangePassword: false }, $unset: { initialAccessCodeDigest: 1 } })
+  if (updated.modifiedCount !== 1) return res.status(409).json({ error: "business_first_access_not_pending" })
+  return res.json({ ok: true })
 }
 
 export async function createBusinessWorkspace(req: Request, res: Response) {
@@ -999,6 +1083,96 @@ export async function getBusinessDashboardStats(req: Request, res: Response) {
     responseRate: inboundConversations ? Math.round((repliedConversations / inboundConversations) * 1000) / 10 : null,
     scope: allowedMailboxIds === null ? "all" : "assigned",
   })
+}
+
+export async function getBusinessTeamActivityStats(req: Request, res: Response) {
+  const workspaceId = req.businessWorkspace?._id
+  const allowedMailboxIds = memberMailboxIds(req)
+  const mailboxScope = allowedMailboxIds === null
+    ? {}
+    : { mailboxId: { $in: allowedMailboxIds.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id)) } }
+  const requestedPeriod = String(req.query.period || "")
+  const period: "7d" | "30d" | "all" = requestedPeriod === "30d" || requestedPeriod === "all" ? requestedPeriod : "7d"
+  const startDate = period === "all" ? null : new Date(Date.now() - (period === "30d" ? 30 : 7) * 24 * 60 * 60 * 1000)
+  const dateScope = startDate ? { createdAt: { $gte: startDate } } : {}
+  const messageScope = { workspaceId, ...mailboxScope, ...dateScope }
+
+  const [emailsSent, emailsReceived] = await Promise.all([
+    BusinessMessage.countDocuments({
+      ...messageScope,
+      direction: "outbound",
+      status: { $in: ["sent", "delivered"] },
+    }),
+    BusinessMessage.countDocuments({ ...messageScope, direction: "inbound" }),
+  ])
+
+  return res.json({
+    period,
+    emailsSent,
+    emailsReceived,
+    emailsExchanged: emailsSent + emailsReceived,
+    scope: allowedMailboxIds === null ? "all" : "assigned",
+  })
+}
+
+/** Minimal feed for authenticated Business inbox toasts. Mailbox permissions
+ * are checked per team member, and message bodies/addresses are never exposed. */
+export async function listBusinessInAppInboxNotifications(req: Request, res: Response) {
+  const workspaceId = req.businessWorkspace?._id
+  if (!workspaceId) return res.status(404).json({ error: "business_workspace_not_found" })
+
+  const now = Date.now()
+  const requestedAfter = typeof req.query.after === "string" ? new Date(req.query.after) : null
+  const after = requestedAfter && Number.isFinite(requestedAfter.getTime())
+    ? new Date(Math.max(now - 24 * 60 * 60 * 1000, Math.min(now, requestedAfter.getTime())))
+    : new Date(now)
+
+  try {
+    const mailboxRows: any[] = await BusinessMailbox.find({ workspaceId }).select({ _id: 1 }).lean()
+    const allowedMailboxIds = mailboxRows
+      .map((mailbox) => String(mailbox._id))
+      .filter((mailboxId) => businessCanAccessMailbox(req, mailboxId))
+      .map((mailboxId) => new mongoose.Types.ObjectId(mailboxId))
+    if (!allowedMailboxIds.length) return res.json({ notifications: [] })
+
+    const messages: any[] = await BusinessMessage.find({
+      workspaceId,
+      mailboxId: { $in: allowedMailboxIds },
+      direction: "inbound",
+      createdAt: { $gt: after },
+    })
+      .sort({ createdAt: 1, _id: 1 })
+      .limit(30)
+      .select({ _id: 1, conversationId: 1, fromName: 1, createdAt: 1 })
+      .lean()
+    if (!messages.length) return res.json({ notifications: [] })
+
+    const conversations: any[] = await BusinessConversation.find({
+      _id: { $in: messages.map((message) => message.conversationId) },
+      workspaceId,
+      status: { $ne: "trash" },
+    })
+      .select({ _id: 1, contactName: 1 })
+      .lean()
+    const conversationById = new Map(conversations.map((conversation) => [String(conversation._id), conversation]))
+    const notifications = messages.flatMap((message) => {
+      const conversation = conversationById.get(String(message.conversationId))
+      if (!conversation) return []
+      const displayName = String(conversation.contactName || message.fromName || "").trim().split(/\s+/)[0] || ""
+      return [{
+        id: String(message._id),
+        title: displayName && !displayName.includes("@") ? displayName.slice(0, 70) : "New message",
+        body: "A new message is waiting in your team inbox.",
+        url: "/business/inbox",
+        createdAt: message.createdAt,
+      }]
+    })
+
+    return res.json({ notifications })
+  } catch (error) {
+    console.error("[businessInbox] in-app notification lookup failed:", error)
+    return res.status(500).json({ error: "could_not_load_business_inbox_notifications" })
+  }
 }
 
 export async function listBusinessCreators(req: Request, res: Response) {
@@ -1767,6 +1941,7 @@ export async function listBusinessConversations(req: Request, res: Response) {
 
 export async function listBusinessInboxCategories(req: Request, res: Response) {
   const workspaceId = req.businessWorkspace?._id
+  if (workspaceId) await ensureBusinessTeamInboxCategory(workspaceId)
   const categories = await BusinessInboxCategory.find({ workspaceId }).sort({ name: 1 }).lean()
   return res.json({ categories: categories.map(serializeBusinessInboxCategory) })
 }
@@ -1778,7 +1953,8 @@ export async function createBusinessInboxCategory(req: Request, res: Response) {
   const icon = String(req.body?.icon || "tag")
   if (!name) return res.status(400).json({ error: "business_inbox_category_name_required" })
   if (!/^#[0-9a-fA-F]{6}$/.test(color)) return res.status(400).json({ error: "business_inbox_category_color_invalid" })
-  if (!["tag", "calendar", "gift", "briefcase"].includes(icon)) return res.status(400).json({ error: "business_inbox_category_icon_invalid" })
+  if (!["tag", "calendar", "gift", "briefcase", "users"].includes(icon)) return res.status(400).json({ error: "business_inbox_category_icon_invalid" })
+  if (name.toLowerCase() === "team") return res.status(409).json({ error: "business_inbox_category_system_name_reserved" })
   try {
     const category = await BusinessInboxCategory.create({ workspaceId, name, normalizedName: name.toLowerCase(), color, icon })
     return res.status(201).json({ category: serializeBusinessInboxCategory(category) })
@@ -1797,7 +1973,7 @@ export async function updateBusinessInboxCategory(req: Request, res: Response) {
   const icon = String(req.body?.icon || "")
   if (!name) return res.status(400).json({ error: "business_inbox_category_name_required" })
   if (!/^#[0-9a-fA-F]{6}$/.test(color)) return res.status(400).json({ error: "business_inbox_category_color_invalid" })
-  if (!["tag", "calendar", "gift", "briefcase"].includes(icon)) return res.status(400).json({ error: "business_inbox_category_icon_invalid" })
+  if (!["tag", "calendar", "gift", "briefcase", "users"].includes(icon)) return res.status(400).json({ error: "business_inbox_category_icon_invalid" })
   try {
     const category = await BusinessInboxCategory.findOneAndUpdate(
       { _id: categoryId, workspaceId }, { $set: { name, normalizedName: name.toLowerCase(), color, icon } }, { new: true, runValidators: true },
@@ -1814,8 +1990,11 @@ export async function deleteBusinessInboxCategory(req: Request, res: Response) {
   const { categoryId } = req.params
   const workspaceId = req.businessWorkspace?._id
   if (!mongoose.isValidObjectId(categoryId)) return res.status(400).json({ error: "business_inbox_category_id_invalid" })
-  const category = await BusinessInboxCategory.findOneAndDelete({ _id: categoryId, workspaceId }).lean()
-  if (!category) return res.status(404).json({ error: "business_inbox_category_not_found" })
+  const category = await BusinessInboxCategory.findOneAndDelete({ _id: categoryId, workspaceId, systemKey: { $ne: "team" } }).lean()
+  if (!category) {
+    const exists = await BusinessInboxCategory.exists({ _id: categoryId, workspaceId })
+    return res.status(exists ? 400 : 404).json({ error: exists ? "business_inbox_category_protected" : "business_inbox_category_not_found" })
+  }
   await BusinessConversation.updateMany({ workspaceId, categoryId: category._id }, { $set: { categoryId: null } })
   return res.json({ ok: true })
 }
@@ -1922,12 +2101,15 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
   if (!conversation) {
     conversation = await BusinessConversation.findOne({ workspaceId, mailboxId: mailbox._id, contactEmail: to }).sort({ lastMessageAt: -1 })
     if (!conversation) {
+      const teamMailboxRecipient = isPlatformEmailAddress(to) && await BusinessMailbox.exists({ workspaceId, address: to })
+      const teamCategory = teamMailboxRecipient ? await ensureBusinessTeamInboxCategory(workspaceId) : null
       conversation = await BusinessConversation.create({
         workspaceId, mailboxId, contactEmail: to,
         replyToken: randomBytes(10).toString("hex"),
         contactName: String(req.body?.contactName || "").trim().slice(0, 120),
         subject, lastMessageAt: new Date(), lastDirection: "outbound", lastPreview: messagePreview(text),
         unreadCount: 0, status: "open",
+        ...(teamCategory ? { categoryId: teamCategory._id } : {}),
       })
       createdConversation = true
     }

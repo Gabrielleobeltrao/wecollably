@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express"
 import { BusinessMembership, resolveBusinessAccessPermissions, type BusinessAccessPermissions, type BusinessMailboxPermission } from "../models/businessMembership.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
 import { BusinessCustomRole } from "../models/businessCustomRole.js"
+import { User } from "../models/user.js"
 
 declare global {
   namespace Express {
@@ -22,6 +23,11 @@ export async function requireBusinessMember(req: Request, res: Response, next: N
 
     const workspace = await BusinessWorkspace.findOne({ _id: membership.workspaceId, status: "active" })
     if (!workspace) return res.status(404).json({ error: "business_workspace_not_found" })
+
+    const account: any = await User.findById(userId).select("role mustChangePassword").lean()
+    if (account?.role === "Business" && account.mustChangePassword === true) {
+      return res.status(428).json({ error: "business_first_access_required" })
+    }
 
     // The workspace creator is the authority for ownership. Membership role
     // data can be stale in older/manual records, so never let that inconsistency
