@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom"
 import {
   ArrowRight, ArrowDown, Sparkles, Mail, Send, Repeat, ShieldCheck, Zap, Eye,
-  Star, Check, Crown, MailCheck, Wand2, Inbox, Layers, Calendar, Users,
+  Star, Check, Crown, MailCheck, Wand2, Inbox, Layers, Calendar, Users, AtSign, BadgeCheck,
 } from "lucide-react"
 
 /**
@@ -317,11 +317,14 @@ export default function LandingPageMobile() {
             { icon: ShieldCheck, label: "Email status", desc: "Review provider-reported delivery or bounce signals when available." },
             { icon: Wand2, label: "AI pitch editor", desc: "Generate a starting point, then edit and preview the message yourself." },
             { icon: Layers, label: "Templates and drafts", desc: "Save reusable messages and return to unfinished drafts." },
-            { icon: Inbox, label: "Inbox actions", desc: "Search, filter, categorize, favorite, forward and manage messages in bulk." },
+            { icon: Inbox, label: "One organized inbox", desc: "Search conversations, use categories and bulk actions, and keep every reply with its original thread." },
             { icon: Repeat, label: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact; a reply stops the remaining steps." },
             { icon: Calendar, label: "Campaigns · Max", desc: "Plan the schedule and pause, resume or remove contacts individually." },
             { icon: Eye, label: "Open signals", desc: "Open tracking depends on image loading and can be affected by email privacy settings." },
             { icon: Zap, label: "Optional app alerts", desc: "Enable push notifications on supported devices and choose which alerts to receive." },
+            { icon: AtSign, label: "Your WeCollably email", desc: "Choose a suggested or custom @wecollably.com address. Change it twice; previous addresses stay linked to your account. Sign in with either email." },
+            { icon: BadgeCheck, label: "Official Business contacts", desc: "Messages to a brand’s WeCollably Business inbox stay in-platform and don’t use your Creator email allowance." },
+            { icon: Eye, label: "Creator profile and Featured Work", desc: "Present your bio, social accounts and public video or post links on your creator profile." },
           ].map((f, i) => {
             const Icon = f.icon
             return (
@@ -448,8 +451,9 @@ export default function LandingPageMobile() {
         <div className="mt-6 space-y-3">
           {[
             ["Are brand emails guaranteed to work?", "We show available contact details and email-provider status when available. A reported delivery does not guarantee inbox placement or that the person read the message."],
-            ["Do messages come from my Gmail?", "No. Creator outreach is sent from your WeCollably platform address. Replies to supported messages are collected in the WeCollably inbox."],
-            ["What do the plan quotas count?", "The monthly email allowance counts billable outgoing outreach, including initial pitches, forwards and automated follow-ups. Manual replies are excluded."],
+            ["Do messages come from my Gmail?", "No. Pitches are sent from your suggested or custom @wecollably.com address. You can sign in with that address or your registration email; verification and password recovery stay on your external registration email. You can change your platform address twice, and previous addresses stay linked to your account."],
+            ["Can I message a WeCollably Business brand without using my email allowance?", "Yes. Messages to an official WeCollably Business inbox stay inside the platform and are excluded from your Creator monthly email allowance."],
+            ["What do the plan quotas count?", "The monthly allowance covers billable outgoing outreach and scheduled follow-ups. Manual replies and messages to official WeCollably Business inboxes do not use that Creator allowance."],
             ["Can I connect my social accounts?", "You can enter profile and social details manually today. Direct social account connections are not currently available from the creator profile."],
             ["Will I get push notifications?", "Only if you choose to enable them, grant browser/device permission and use a supported browser/device. Push is optional and can be changed in settings."],
           ].map(([question, answer]) => (
