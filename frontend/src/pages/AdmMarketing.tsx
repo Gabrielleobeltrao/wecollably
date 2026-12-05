@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import {
   Megaphone, Mail, Plus, Send, Clock, CheckCircle2, X, Trash2, Edit3,
   Play, Pause, RefreshCw, Users, AlertCircle, Calendar, ChevronDown,
@@ -108,6 +108,8 @@ const EMAIL_CENTER_TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }
 
 export default function AdmMarketing() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const notificationMailbox = searchParams.get("mailbox") || ""
   const [tab, setTab] = useState<Tab>("inbox")
   const [campaigns, setCampaigns] = useState<MarketingCampaign[]>([])
   const [triggers, setTriggers] = useState<EmailTrigger[]>([])
@@ -128,6 +130,10 @@ export default function AdmMarketing() {
   // Confirm dialog — centralizado pra Toast estilo, em vez de window.confirm().
   // null = fechado; objeto = aberto com config. onConfirm é async.
   const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogProps | null>(null)
+
+  useEffect(() => {
+    if (notificationMailbox) setTab("inbox")
+  }, [notificationMailbox])
 
   useEffect(() => {
     if (!isAdmin()) {
@@ -486,6 +492,7 @@ export default function AdmMarketing() {
         {tab === "inbox" && (
           <CompanyInboxTab
             mailboxes={mailboxes}
+            initialMailboxLocalPart={notificationMailbox}
             onManageSenders={() => setTab("senders")}
             onError={(msg) => setToast({ type: "error", message: msg })}
             onSuccess={(msg) => setToast({ type: "success", message: msg })}
@@ -3765,13 +3772,14 @@ function AdminPushTab({ onError, onSuccess }: { onError: (message: string) => vo
   </section>
 }
 
-function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
+function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, onError, onSuccess }: {
   mailboxes: AdminEmailMailbox[]
+  initialMailboxLocalPart: string
   onManageSenders: () => void
   onError: (msg: string) => void
   onSuccess: (msg: string) => void
 }) {
-  const [selected, setSelected] = useState("")
+  const [selected, setSelected] = useState(initialMailboxLocalPart)
   const [folder, setFolder] = useState<"inbox" | "sent" | "all">("inbox")
   const [messages, setMessages] = useState<AdminEmailMessage[]>([])
   const [reloadKey, setReloadKey] = useState(0)
@@ -3879,13 +3887,17 @@ function CompanyInboxTab({ mailboxes, onManageSenders, onError, onSuccess }: {
   }, [search, engagement, dateFrom, dateTo, sort])
 
   useEffect(() => {
+    if (initialMailboxLocalPart && mailboxes.some(mailbox => mailbox.localPart === initialMailboxLocalPart) && selected !== initialMailboxLocalPart) {
+      selectMailbox(initialMailboxLocalPart)
+      return
+    }
     if (!selected && mailboxes.length) {
       const firstInbox = mailboxes.find(m => !m.protected && m.isActive)
       const noReply = mailboxes.find(m => m.protected)
       setSelected(firstInbox?.localPart || noReply?.localPart || "")
       setFolder(firstInbox ? "inbox" : "sent")
     }
-  }, [mailboxes, selected])
+  }, [initialMailboxLocalPart, mailboxes, selected])
 
   useEffect(() => {
     if (!selected || (isNoReply && folder !== "sent")) return

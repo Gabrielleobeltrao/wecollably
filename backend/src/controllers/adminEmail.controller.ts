@@ -131,6 +131,55 @@ export async function listAdminMailboxes(_req: Request, res: Response) {
   }
 }
 
+/** Minimal authenticated feed for the Email Center's in-app inbox toasts. */
+export async function listAdminInAppInboxNotifications(req: Request, res: Response) {
+  const userId = adminId(req)
+  if (!userId) return res.status(401).json({ error: "unauthorized" })
+
+  const now = Date.now()
+  const requestedAfter = typeof req.query.after === "string" ? new Date(req.query.after) : null
+  const after = requestedAfter && Number.isFinite(requestedAfter.getTime())
+    ? new Date(Math.max(now - 24 * 60 * 60 * 1000, Math.min(now, requestedAfter.getTime())))
+    : new Date(now)
+
+  try {
+    const mailboxes: any[] = await AdminEmailMailbox.find({}).select({ _id: 1, localPart: 1, displayName: 1 }).lean()
+    if (!mailboxes.length) return res.json({ notifications: [] })
+    const mailboxById = new Map(mailboxes.map((mailbox) => [String(mailbox._id), mailbox]))
+    const messages: any[] = await AdminEmailMessage.find({
+      mailboxId: { $in: mailboxes.map((mailbox) => mailbox._id) },
+      direction: "inbound",
+      createdAt: { $gt: after },
+    })
+      .sort({ createdAt: 1, _id: 1 })
+      .limit(30)
+      .select({ _id: 1, mailboxId: 1, fromName: 1, createdAt: 1 })
+      .lean()
+
+    const notifications = messages.map((message) => {
+      const mailbox: any = mailboxById.get(String(message.mailboxId))
+      const senderName = String(message.fromName || "").trim().split(/\s+/)[0] || ""
+      const mailboxName = String(mailbox?.displayName || "").trim()
+      const safeTitle = senderName && !senderName.includes("@")
+        ? senderName
+        : mailboxName && !mailboxName.includes("@") ? mailboxName : "New message"
+      return {
+        id: String(message._id),
+        title: safeTitle.slice(0, 70),
+        body: "A new message is waiting in your Email Center inbox.",
+        url: mailbox?.localPart
+          ? `/adm/marketing?mailbox=${encodeURIComponent(String(mailbox.localPart))}`
+          : "/adm/marketing",
+        createdAt: message.createdAt,
+      }
+    })
+    return res.json({ notifications })
+  } catch (error) {
+    console.error("[adminEmail] in-app notification lookup failed:", error)
+    return res.status(500).json({ error: "could_not_load_admin_inbox_notifications" })
+  }
+}
+
 export async function createAdminMailbox(req: Request, res: Response) {
   try {
     const userId = adminId(req)

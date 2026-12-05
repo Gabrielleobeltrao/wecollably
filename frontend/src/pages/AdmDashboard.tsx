@@ -371,6 +371,7 @@ export default function AdmDashboard() {
           <SubGrid>
             <SubStat icon={<Send size={12} />}         label="Sent / month"     value={data.messages.outboundThisMonth} hint={`${data.messages.totalOutbound} lifetime`} />
             <SubStat icon={<InboxIcon size={12} />}    label="Received / month" value={data.messages.inboundThisMonth}  hint={`${data.messages.totalInbound} lifetime`} />
+            <SubStat icon={<MailCheck size={12} />}    label="WeCollab / month" value={data.messages.emailTrafficThisMonth?.wecollab ?? 0} hint="internal · no creator quota" />
             <SubStat icon={<Repeat size={12} />}       label="Follow-ups"       value={data.conversations.withFollowups} hint="threads ongoing" />
             <SubStat icon={<AlertCircle size={12} />}  label="Failed / month"   value={data.messages.failedThisMonth} hint="delivery errors" tone={data.messages.failedThisMonth > 0 ? "danger" : undefined} />
           </SubGrid>
@@ -660,33 +661,43 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
       title: "Last 24 hours",
       emailCount: data.messages.outboundLast24h || 0,
       receivedCount: data.messages.inboundLast24h || 0,
+      traffic: data.messages.emailTrafficLast24h,
       ai: data.ai.last24h,
     },
     "7d": {
       title: "Last 7 days",
       emailCount: data.messages.outboundLast7d || 0,
       receivedCount: data.messages.inboundLast7d || 0,
+      traffic: data.messages.emailTrafficLast7d,
       ai: last7d,
     },
     "30d": {
       title: "Last 30 days",
       emailCount: data.messages.outboundLast30d || 0,
       receivedCount: data.messages.inboundLast30d || 0,
+      traffic: data.messages.emailTrafficLast30d,
       ai: last30d,
     },
     all: {
       title: "All time",
       emailCount: data.messages.outboundAllTime ?? data.messages.totalOutbound,
       receivedCount: data.messages.inboundAllTime ?? data.messages.totalInbound,
+      traffic: data.messages.emailTrafficAllTime,
       ai: data.ai.lifetime,
     },
   } satisfies Record<AdminNotificationWindow, {
     title: string
     emailCount: number
     receivedCount: number
+    traffic?: { wecollab: number; resend: number }
     ai: { calls: number; totalTokens: number; credits: number; estCostUSD?: number }
   }>
   const selectedUsage = usageByWindow[window]
+  const totalEmailCount = selectedUsage.traffic
+    ? selectedUsage.traffic.wecollab + selectedUsage.traffic.resend
+    : selectedUsage.emailCount + selectedUsage.receivedCount
+  const wecollabCount = selectedUsage.traffic?.wecollab || 0
+  const resendCount = selectedUsage.traffic?.resend ?? Math.max(0, totalEmailCount - wecollabCount)
   const usageDescription = window === "all" ? "All recorded activity" : `Rolling ${selectedUsage.title.toLowerCase()} window`
 
   return (
@@ -696,7 +707,7 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
           <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
             <Activity size={14} /> Usage at a glance
           </h2>
-          <p className="text-[11px] text-[#98a2b3] mt-1">{usageDescription} · queued and failed outgoing emails excluded</p>
+          <p className="text-[11px] text-[#98a2b3] mt-1">{usageDescription} · channel counts separate Resend from internal WeCollab inbox messages</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex h-8 rounded-full border border-[#e6e8ec] bg-[#f8f9fb] p-0.5" aria-label="Usage date range">
@@ -718,8 +729,9 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
 
       <UsageWindow
         title={selectedUsage.title}
-        emailCount={selectedUsage.emailCount}
-        receivedCount={selectedUsage.receivedCount}
+        totalEmailCount={totalEmailCount}
+        resendCount={resendCount}
+        wecollabCount={wecollabCount}
         ai={selectedUsage.ai}
         number={number}
         money={money}
@@ -878,7 +890,7 @@ function MonthlyEmailUsage({
           <h3 className="flex items-center gap-2 text-sm font-bold text-[#2f2b54]">
             <MailCheck size={15} className="text-[#5e51a8]" /> Email usage this month
           </h3>
-          <p className="mt-1 text-[10px] text-[#64748b]">Provider quota and marketing activity in one view. Marketing sends are included in Resend usage.</p>
+          <p className="mt-1 text-[10px] text-[#64748b]">Resend usage includes external system email and marketing. Internal WeCollab conversations bypass Resend and creator email credits.</p>
         </div>
         <Link to="/adm/marketing" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-violet-200 bg-white/80 px-3 text-[10px] font-bold text-[#5e51a8] transition hover:bg-white">
           Open Email Center <ArrowRight size={12} />
@@ -889,7 +901,7 @@ function MonthlyEmailUsage({
         <div className="rounded-xl border border-sky-100 bg-white/80 p-3 sm:p-4">
           <div className="mb-3">
             <h4 className="text-xs font-bold text-[#2f2b54]">Resend account quota</h4>
-            <p className="mt-0.5 text-[9px] text-[#64748b]">All platform email traffic · sent and received</p>
+          <p className="mt-0.5 text-[9px] text-[#64748b]">Actual Resend account traffic · internal WeCollab conversations are excluded</p>
           </div>
           {monthly ? <>
             <div className="rounded-xl border border-sky-50 bg-sky-50/50 px-3 py-2.5">
@@ -934,11 +946,12 @@ function MonthlyEmailUsage({
 }
 
 function UsageWindow({
-  title, emailCount, receivedCount, ai, number, money, accent,
+  title, totalEmailCount, resendCount, wecollabCount, ai, number, money, accent,
 }: {
   title: string
-  emailCount: number
-  receivedCount: number
+  totalEmailCount: number
+  resendCount: number
+  wecollabCount: number
   ai: { calls: number; totalTokens: number; credits: number; estCostUSD?: number }
   number: (value: number) => string
   money: (value: number) => string
@@ -953,8 +966,9 @@ function UsageWindow({
         <h3 className="text-xs font-bold text-[#2f2b54]">{title}</h3>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        <UsageMiniStat icon={<Send size={11} />} label="Emails sent" value={number(emailCount)} />
-        <UsageMiniStat icon={<Mail size={11} />} label="Emails received" value={number(receivedCount)} />
+        <UsageMiniStat icon={<Mail size={11} />} label="Total inbox messages" value={number(totalEmailCount)} hint="Sent + received" />
+        <UsageMiniStat icon={<Send size={11} />} label="Resend inbox traffic" value={number(resendCount)} hint="Creator inbox · external" />
+        <UsageMiniStat icon={<MailCheck size={11} />} label="WeCollab internal" value={number(wecollabCount)} hint="Included in total · no creator quota" />
         <UsageMiniStat icon={<Sparkles size={11} />} label="AI tokens" value={number(ai.totalTokens)} />
         <UsageMiniStat icon={<Sparkles size={11} />} label="AI credits" value={number(ai.credits)} hint={`${number(ai.calls)} calls`} />
         <UsageMiniStat icon={<DollarSign size={11} />} label="Est. AI cost" value={money(ai.estCostUSD || 0)} />

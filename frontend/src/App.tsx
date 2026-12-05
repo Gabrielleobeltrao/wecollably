@@ -40,6 +40,7 @@ import BusinessProfile from './pages/business/BusinessProfile'
 import BusinessManage from './pages/business/BusinessManage'
 import { fetchCurrentUser } from './lib/api'
 import BrandLoadingLogo from './components/BrandLoadingLogo'
+import InAppInboxToasts from './components/InAppInboxToasts'
 import { BUSINESS_FEATURE_ENABLED, BUSINESS_SIGNUP_ENABLED } from './lib/businessFeature'
 
 function BusinessFeatureRoute() {
@@ -103,7 +104,10 @@ function CreatorAdminAccountRoute() {
   if (role === null && !loadFailed) return <main role="status" aria-label="Loading account" className="fixed inset-0 z-[20000] flex items-center justify-center bg-white"><BrandLoadingLogo className="h-16 w-16" /></main>
   if (loadFailed) return <main className="fixed inset-0 z-[20000] flex items-center justify-center bg-white px-5"><div className="max-w-sm text-center"><h1 className="text-sm font-bold text-[#2f2b54]">Could not verify this account</h1><p className="mt-2 text-xs leading-5 text-[#77718f]">Reconnect to WeCollably and try again before opening this workspace.</p><button type="button" onClick={() => { setRole(null); setAttempt((current) => current + 1) }} className="mt-4 h-9 rounded-full gradient-brand px-5 text-xs font-bold text-white">Try again</button></div></main>
   if (role === 'Business') return <Navigate to="/business/home" replace />
-  return <Outlet />
+  return <>
+    <Outlet />
+    <InAppInboxToasts mode={role === "Adm" ? "admin" : "creator"} />
+  </>
 }
 
 function App() {

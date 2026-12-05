@@ -6,6 +6,7 @@ import { adminUpdateUserPushPreferences, getAdminNotificationAudit, getAdminPush
 import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/systemPopup.controller.js"
 import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
 import { adminAffiliateWithdrawalDecision, adminRetryAffiliateWithdrawalNotificationById, adminSetAffiliateWithdrawalAccess, adminUpdateAffiliatePayoutSettings, getAdminAffiliateWithdrawals } from "../controllers/affiliateWithdrawal.controller.js"
+import { listAdminInAppInboxNotifications } from "../controllers/adminEmail.controller.js"
 
 const router = Router()
 const pushSendLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: "draft-8", legacyHeaders: false })
@@ -39,6 +40,7 @@ router.post("/admin/users/:id/affiliate/codes", requireAuth, requireAdm, adminCr
 router.patch("/admin/users/:id/affiliate/codes/:codeId", requireAuth, requireAdm, adminUpdateAffiliateSupportCode)
 router.get("/admin/conversations/:id", requireAuth, requireAdm, adminGetConversation)
 router.get("/admin/emails",     requireAuth, requireAdm, listAllEmails)
+router.get("/admin/emails/inbox-notifications", requireAuth, requireAdm, listAdminInAppInboxNotifications)
 router.get("/admin/emails/:id", requireAuth, requireAdm, getEmailDetail)
 router.get("/admin/ai-logs",    requireAuth, requireAdm, listAiUsageLogs)
 router.get("/admin/ai-logs/:id", requireAuth, requireAdm, getAiUsageLogDetail)
