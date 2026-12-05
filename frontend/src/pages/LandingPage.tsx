@@ -5,7 +5,7 @@ import { DriftingSpotlight, FloatingDots, FloatingSparkles } from "../components
 import { useIsMobile } from "../lib/useIsMobile"
 import LandingPageMobile from "./LandingPageMobile"
 import {
-  ArrowRight, Sparkles, Mail, Send, Repeat, Inbox, ShieldCheck, Layers, Zap, Users,
+  ArrowRight, Sparkles, Mail, Send, Repeat, Inbox, ShieldCheck, Layers, Zap, Users, AtSign, BadgeCheck,
   Check, ChevronDown, Crown, Heart, Instagram,
   Megaphone, Eye, Wand2, Calendar,
   MailCheck, AlertTriangle, HelpCircle, Activity,
@@ -184,14 +184,14 @@ function HeroMockup() {
           ))}
         </div>
 
-        <div className="mt-4 flex items-center justify-between text-[11px] text-[#98a2b3]">
+        <div className="mt-4 flex flex-col gap-2 text-[10px] text-[#77718f]">
           <span className="flex items-center gap-1.5">
             <Repeat size={11} className="text-[#6f6aa1]" />
-            Auto follow-up in 5d
+            Follow-ups stay connected to the conversation
           </span>
-          <span className="flex items-center gap-1.5">
-            <Sparkles size={11} className="text-[#bf2d99]" />
-            12 brands matched today
+          <span className="flex items-center gap-1.5 rounded-xl bg-[#f6f2fb] px-2.5 py-2 font-semibold text-[#655393]">
+            <ShieldCheck size={12} className="shrink-0 text-[#7b68ad]" />
+            Official WeCollably Business inboxes don’t use your Creator email allowance
           </span>
         </div>
       </div>
@@ -616,10 +616,13 @@ function LandingPageDesktop() {
               { icon: Wand2, title: "AI pitch editor", desc: "Generate a starting draft from your brief, personalize profile variables, edit the message and preview formatted email.", tint: "from-pink-100 to-rose-100", iconBg: "bg-pink-500" },
               { icon: Layers, title: "Templates and drafts", desc: "Save reusable pitches, return to drafts and review your subject and message before sending.", tint: "from-violet-100 to-fuchsia-100", iconBg: "bg-violet-500" },
               { icon: Send, title: "Multi-send", desc: "Select multiple contacts at the same brand and send a personalized message to each.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
-              { icon: Inbox, title: "Inbox actions", desc: "Search threads, filter messages, manage categories and favorites, use bulk actions, forward and keep replies in context.", tint: "from-sky-100 to-blue-100", iconBg: "bg-sky-500" },
+              { icon: Inbox, title: "One organized inbox", desc: "Search conversations, use categories and bulk actions, and keep every reply with its original thread.", tint: "from-sky-100 to-blue-100", iconBg: "bg-sky-500" },
               { icon: Repeat, title: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact. Replies stop the remaining steps; open-based steps depend on a best-effort pixel signal.", tint: "from-fuchsia-100 to-pink-100", iconBg: "bg-fuchsia-500" },
               { icon: Calendar, title: "Campaigns · Max", desc: "Set a sending schedule, review the calendar and pause, resume or remove contacts individually.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
               { icon: Zap, title: "Optional app notifications", desc: "Install the site on supported devices and opt into push alerts for the notification types you choose.", tint: "from-violet-100 to-pink-100", iconBg: "bg-violet-500" },
+              { icon: AtSign, title: "Choose your WeCollably email", desc: "Pick a suggested or custom @wecollably.com address for brands. You can change it twice; previous addresses stay linked to your account. Sign in with either email.", tint: "from-cyan-100 to-sky-100", iconBg: "bg-cyan-600" },
+              { icon: BadgeCheck, title: "Official Business contacts", desc: "Messages to a brand’s WeCollably Business inbox stay in-platform and don’t use your Creator email allowance.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-600" },
+              { icon: Eye, title: "Creator profile and Featured Work", desc: "Present your bio, social accounts and public video or post links on your always-available creator profile.", tint: "from-rose-100 to-pink-100", iconBg: "bg-rose-500" },
             ].map((f: any, i) => (
               <Reveal key={f.title} delay={i * 60}>
                 <div className="group relative rounded-3xl border border-[#efe7ff] bg-white p-6 hover:shadow-xl hover:shadow-fuchsia-500/5 hover:-translate-y-1 transition-all duration-300 overflow-hidden">
@@ -1327,7 +1330,11 @@ function LandingPageDesktop() {
                 },
                 {
                   q: "How does sending work? Do emails come from my address?",
-                  a: "Messages are sent from your WeCollably platform address, not from a connected Gmail or Outlook account. Replies to supported outreach messages appear in your WeCollably inbox.",
+                  a: "Pitches are sent from your suggested or custom @wecollably.com address, not from a connected Gmail or Outlook account. You can sign in with that address or your registration email. You can change your platform address twice; previous addresses stay linked to your account. Verification and password recovery stay on your external registration email.",
+                },
+                {
+                  q: "Can I message a WeCollably Business brand without using my email allowance?",
+                  a: "Yes. Messages to an official WeCollably Business inbox stay inside the platform and are excluded from your Creator monthly email allowance. The brand’s contact card shows which inboxes are available to your plan.",
                 },
                 {
                   q: "Can I cancel my paid plan anytime?",
@@ -1340,6 +1347,10 @@ function LandingPageDesktop() {
                 {
                   q: "Which plan includes follow-ups and campaigns?",
                   a: "Plus includes automated follow-ups and opened-without-reply steps. Max includes those features plus campaign scheduling. Features and limits are shown on the current pricing cards and may change.",
+                },
+                {
+                  q: "What do the email limits count?",
+                  a: "The monthly allowance covers billable outgoing outreach and scheduled follow-ups. Manual replies and messages to official WeCollably Business inboxes do not use that Creator allowance.",
                 },
                 {
                   q: "Can I connect Instagram, TikTok or YouTube now?",
