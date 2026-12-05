@@ -14,6 +14,12 @@ function escapeRegExp(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+function isPlatformEmailAddress(email: unknown) {
+  const address = String(email || "").trim().toLowerCase()
+  const domain = String(process.env.MAIL_FROM_DOMAIN || "wecollably.com").trim().toLowerCase().replace(/^@/, "")
+  return address.endsWith(`@${domain}`) || address.endsWith("@wecollably.com")
+}
+
 type IncomingEmail = string | { email: string; firstname?: string; pro?: boolean }
 
 function normalizeEmailList(input?: IncomingEmail[]) {
@@ -53,7 +59,11 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
   // pra UI normal. Admin passa includeBounced=true pra ver o estado completo
   // (e mostrar ícone de "✗ inválido" pros que vieram com bouncedAt).
   const emailList = Array.isArray(rest.emailList)
-    ? (opts?.includeBounced ? rest.emailList : rest.emailList.filter((e: any) => !e?.bouncedAt))
+    ? rest.emailList
+      .filter((email: any) => isPlatformEmailAddress(email?.email) || opts?.includeBounced || !email?.bouncedAt)
+      .map((email: any) => isPlatformEmailAddress(email?.email)
+        ? { ...email, lastDeliveredAt: null, bouncedAt: null, bounceCount: 0, bounceReason: null }
+        : email)
     : rest.emailList
   return {
     ...rest,

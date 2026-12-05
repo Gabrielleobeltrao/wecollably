@@ -5,6 +5,7 @@ import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib
 import { ensureCreatorPublicProfileSlug } from "../lib/creatorProfile.js"
 import { parseCreatorFeaturedVideoUrl, resolveCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
 import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
+import { getMailDomain } from "../services/adminEmail.js"
 
 const PROFILE_BANNER_REQUIRED_PLANS: Record<string, "pro" | "plus" | "max"> = {
   "pro-ember": "pro",
@@ -51,12 +52,22 @@ export async function getMe(req: Request, res: Response) {
     }
 
     // IMPORTANTE: sem .lean() para poder usar .toJSON() com o transform do schema
-    const doc = await User.findById(userId)
+    const doc = await User.findById(userId).select("+recoveryEmail")
     if (!doc) {
       return res.status(404).json({ error: "user_not_found" })
     }
 
     const payload = doc.toJSON() as any
+    // The platform address is a sign-in identifier for Business teammates,
+    // not an inbox. When verification is pending, tell the account owner the
+    // external address where Better Auth will actually deliver the message.
+    if (!doc.emailVerified) {
+      const platformDomains = new Set([getMailDomain() || "wecollably.com", "wecollably.com"])
+      const emailDomain = String(doc.email || "").trim().toLowerCase().split("@").pop() || ""
+      const businessExternalEmail = doc.recoveryEmail || (!platformDomains.has(emailDomain) ? doc.email : "")
+      payload.verificationEmail = doc.role === "Business" ? businessExternalEmail : doc.email
+    }
+    delete payload.recoveryEmail
     let profileSlug = String(doc.publicProfile?.slug || "")
     if (doc.role === "Creator" && !profileSlug) {
       try {

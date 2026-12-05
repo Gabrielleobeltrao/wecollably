@@ -244,6 +244,8 @@ const userSchema = new Schema({
   email:     { type: String, required: true, unique: true, lowercase: true, trim: true },
   recoveryEmail: { type: String, default: null, lowercase: true, trim: true, select: false },
   emailVerified: { type: Boolean, default: false },
+  mustChangePassword: { type: Boolean, default: false },
+  initialAccessCodeDigest: { type: String, default: null, select: false },
   // Onboarding product tours — mapa por chave de tour (home/brands/templates/
   // inbox). Cada tour dispara só uma vez por user (Date setado quando termina
   // ou pula). Strict:false porque queremos permitir novas keys no futuro sem
@@ -362,6 +364,14 @@ const userSchema = new Schema({
     enabled:     { type: Boolean,   default: false },
     delayDays:   { type: Number,    default: 7 },
     templateIds: { type: [String],  default: [] },
+    steps: {
+      type: [{
+        mode: { type: String, enum: ["manual", "template"], default: "manual" },
+        templateId: { type: String, default: "" },
+        body: { type: String, default: "" },
+      }],
+      default: [],
+    },
     updatedAt:   { type: Date,      default: null },
   },
 
@@ -574,6 +584,13 @@ userSchema.index(
 userSchema.index(
   { reservedPlatformEmailHandles: 1 },
   { unique: true, sparse: true, name: "unique_reserved_platform_email_handles" },
+)
+
+// Secondary Business login identifiers are resolved by exact recovery email.
+// Keep the lookup indexed without indexing null/legacy records.
+userSchema.index(
+  { recoveryEmail: 1 },
+  { partialFilterExpression: { recoveryEmail: { $type: "string" } }, name: "business_recovery_email_lookup" },
 )
 
 export type UserDoc = InferSchemaType<typeof userSchema> & {

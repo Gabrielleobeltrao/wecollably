@@ -408,17 +408,19 @@ async function dispatchOneCampaign(campaign: any, now: Date): Promise<{ sent: nu
         { $set: { campaignId: campaign._id } },
       )
 
-      // Increment user email usage (startOutreach persists the billable
-      // Message reservation, but the cached user counters are updated here).
-      const mk = getQuotaPeriodKey(user)
-      await User.updateOne(
-        { _id: campaign.userId },
-        {
-          $inc: { totalEmailsSent: 1, "emailUsage.sent": 1 },
-          $set: { "emailUsage.monthKey": mk },
-        },
-      )
-      void notifyUsageThresholdAlerts(String(campaign.userId))
+      // Internal WeCollab conversations do not consume the creator's monthly
+      // email allowance. The Message record still appears in inbox activity.
+      if (!r.internal) {
+        const mk = getQuotaPeriodKey(user)
+        await User.updateOne(
+          { _id: campaign.userId },
+          {
+            $inc: { totalEmailsSent: 1, "emailUsage.sent": 1 },
+            $set: { "emailUsage.monthKey": mk },
+          },
+        )
+        void notifyUsageThresholdAlerts(String(campaign.userId))
+      }
 
       // Bump campaign stats + log event
       await Campaign.updateOne(

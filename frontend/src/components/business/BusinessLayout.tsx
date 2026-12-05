@@ -3,6 +3,7 @@ import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-d
 import { Building2, ContactRound, Home, Inbox, UsersRound } from "lucide-react"
 import BrandLoadingLogo from "../BrandLoadingLogo"
 import GlobalLoadingOverlay from "../GlobalLoadingOverlay"
+import InAppInboxToasts from "../InAppInboxToasts"
 import { getMyBusinessWorkspace, type BusinessWorkspaceOverview } from "../../lib/api"
 import { canOpenBusinessInbox, canOpenBusinessPath, getBusinessLandingPath } from "../../lib/businessAccess"
 
@@ -103,6 +104,10 @@ export default function BusinessLayout({ children }: { children?: ReactNode }) {
       .catch((cause: any) => {
         if (!active) return
         const message = String(cause?.message || "")
+        if (cause?.code === "business_first_access_required") {
+          navigate("/business/login?firstAccess=1", { replace: true })
+          return
+        }
         if (message === "business_workspace_not_found") {
           navigate("/business/register", { replace: true })
           return
@@ -124,5 +129,6 @@ export default function BusinessLayout({ children }: { children?: ReactNode }) {
       <div className="relative z-10 min-w-0 flex-1 overflow-auto pb-[68px] lg:pb-0">{children ?? <Outlet />}</div>
       <GlobalLoadingOverlay />
     </main>
+    <InAppInboxToasts mode="business" />
   </BusinessContext.Provider>
 }

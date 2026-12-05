@@ -54,10 +54,13 @@ export default function ForgotPassword() {
             <InputText
               type="email"
               required
-              placeholder="Your email"
+              placeholder="External email used to register"
               value={email}
               onChange={e => setEmail(e.target.value)}
             />
+            <p className="-mt-2 text-xs leading-5 text-[#77718f]">
+              Use the external email registered to your Creator account. Business team members should use their external recovery email.
+            </p>
             <button
               type="submit"
               disabled={loading}

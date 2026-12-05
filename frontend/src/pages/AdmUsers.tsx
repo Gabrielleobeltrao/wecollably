@@ -2453,7 +2453,7 @@ function ActivitySummary({
   compact?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
-  const value = (key: keyof Pick<AdminUserActivity, "conversations" | "outbound" | "replies" | "followups" | "inbound">) =>
+  const value = (key: keyof Pick<AdminUserActivity, "conversations" | "outbound" | "replies" | "followups" | "inbound" | "wecollab">) =>
     loading && !activity ? "…" : activity?.[key] ?? 0
   return (
     <div>
@@ -2477,14 +2477,18 @@ function ActivitySummary({
           </button>
         </div>
       </div>
-      {expanded && <div className={`grid ${compact ? "grid-cols-3 xl:grid-cols-6" : "grid-cols-2"} gap-2`}>
+      {expanded && <>
+        <div className={`grid ${compact ? "grid-cols-3 xl:grid-cols-7" : "grid-cols-2"} gap-2`}>
           <StatPill icon={<MessageCircle size={12} />} label="Conversations" value={value("conversations")} />
           <StatPill icon={<Send size={12} />} label="Sent" value={value("outbound")} />
           <StatPill icon={<ReplyIcon />} label="Replies" value={value("replies")} />
           <StatPill icon={<Repeat size={12} />} label="Follow-ups" value={value("followups")} />
           <StatPill icon={<InboxIcon size={12} />} label="Received" value={value("inbound")} />
+          <StatPill icon={<Mail size={12} />} label="WeCollab internal" value={value("wecollab")} />
           <StatPill icon={<FileText size={12} />} label="Templates · all time" value={templates} />
-        </div>}
+        </div>
+        <p className="mt-2 text-[10px] leading-relaxed text-[#98a2b3]">Sent and received include internal WeCollab messages. Those are shown separately and do not use the creator’s email quota.</p>
+      </>}
     </div>
   )
 }

@@ -5,10 +5,15 @@ const BusinessInboxCategorySchema = new Schema({
   name: { type: String, required: true, trim: true, maxlength: 40 },
   normalizedName: { type: String, required: true, trim: true, lowercase: true },
   color: { type: String, required: true, default: "#5e51a8" },
-  icon: { type: String, enum: ["tag", "calendar", "gift", "briefcase"], default: "tag" },
+  icon: { type: String, enum: ["tag", "calendar", "gift", "briefcase", "users"], default: "tag" },
+  systemKey: { type: String, enum: ["team"], default: null },
 }, { timestamps: true })
 
 BusinessInboxCategorySchema.index({ workspaceId: 1, normalizedName: 1 }, { unique: true })
+BusinessInboxCategorySchema.index(
+  { workspaceId: 1, systemKey: 1 },
+  { unique: true, partialFilterExpression: { systemKey: "team" } },
+)
 
 export type BusinessInboxCategoryDoc = {
   _id: Types.ObjectId
@@ -16,7 +21,8 @@ export type BusinessInboxCategoryDoc = {
   name: string
   normalizedName: string
   color: string
-  icon: "tag" | "calendar" | "gift" | "briefcase"
+  icon: "tag" | "calendar" | "gift" | "briefcase" | "users"
+  systemKey: "team" | null
   createdAt: Date
   updatedAt: Date
 }

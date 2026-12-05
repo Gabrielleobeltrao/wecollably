@@ -1,7 +1,10 @@
 import crypto from "crypto"
 import mongoose from "mongoose"
 import { Brand, computeBrandScore } from "../models/brand.js"
-import { User, hasFollowups } from "../models/user.js"
+import { BusinessMembership } from "../models/businessMembership.js"
+import { BusinessMailbox } from "../models/businessMailbox.js"
+import { BusinessWorkspace } from "../models/businessWorkspace.js"
+import { User, hasFollowups, hasOpenedNoReply, hasProContacts } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { getMailer } from "./mailer/index.js"
@@ -60,6 +63,67 @@ export function injectOpenPixel(html: string, baseUrl: string, trackingId: strin
     : html + pixel
 }
 
+/** Keep the Free/PRO contact rule on the server for manually typed internal
+ * addresses too. Replies in an existing conversation use a separate route and
+ * remain available, while new Creator outreach to a Business mailbox follows
+ * the same visibility and plan rules as the brand directory. */
+async function assertCreatorCanContactBusinessMailbox(user: any, toEmail: string) {
+  if (String(user?.role || "Creator") !== "Creator") return
+  const [mailbox, listedBusinessBrand]: any[] = await Promise.all([
+    BusinessMailbox.findOne({ address: toEmail, isActive: true })
+      .select({ workspaceId: 1 })
+      .lean(),
+    Brand.findOne({ "emailList.email": toEmail, sourceWorkspaceId: { $exists: true, $ne: null } })
+      .select({ sourceWorkspaceId: 1 })
+      .lean(),
+  ])
+  const workspaceId = mailbox?.workspaceId || listedBusinessBrand?.sourceWorkspaceId
+  if (!workspaceId) return
+
+  const [workspace, brand]: any[] = await Promise.all([
+    BusinessWorkspace.findOne({ _id: workspaceId, status: "active" })
+      .select({ contactEmail: 1, contactEmailVisible: 1, contacts: 1 })
+      .lean(),
+    Brand.findOne({ sourceWorkspaceId: workspaceId })
+      .select({ emailList: 1 })
+      .lean(),
+  ])
+  const listedContact = (Array.isArray(brand?.emailList) ? brand.emailList : []).find((item: any) =>
+    String(typeof item === "string" ? item : item?.email || "").trim().toLowerCase() === toEmail,
+  )
+  const primaryEmail = String(workspace?.contactEmail || "").trim().toLowerCase()
+  let isProContact = false
+  let currentlyVisible = Boolean(listedContact)
+
+  if (primaryEmail === toEmail) {
+    currentlyVisible = currentlyVisible && workspace?.contactEmailVisible !== false
+  } else {
+    const profileContact = (Array.isArray(workspace?.contacts) ? workspace.contacts : []).find((item: any) =>
+      String(item?.email || "").trim().toLowerCase() === toEmail,
+    )
+    if (profileContact) {
+      isProContact = true
+      currentlyVisible = currentlyVisible && profileContact.visible !== false
+    } else {
+      const memberships: any[] = await BusinessMembership.find({
+        workspaceId,
+        status: "active",
+        showEmailToCreators: true,
+      }).select({ userId: 1 }).lean() as any[]
+      const visibleTeamUser = memberships.length
+        ? await User.findOne({ _id: { $in: memberships.map((member) => member.userId) }, role: "Business", email: toEmail }).select({ _id: 1 }).lean()
+        : null
+      isProContact = true
+      currentlyVisible = currentlyVisible && Boolean(visibleTeamUser)
+    }
+  }
+
+  if (!currentlyVisible) throw new Error("business_contact_not_available")
+  if (isProContact && !hasProContacts(user?.plan)) {
+    throw Object.assign(new Error("pro_contact_required"), { code: "pro_contact_required" })
+  }
+}
+
 /**
  * Token de 10 chars base36 (a-z 0-9) — local-part curto e legível pro Reply-To VERP.
  * 36^10 ≈ 3.6e15 combinações: chance de colisão desprezível em qualquer escala realista.
@@ -101,7 +165,8 @@ export async function startCustomEmail(input: {
     throw new Error("invalid_recipient_email")
   }
   const internal = isPlatformEmailAddress(toEmail)
-  await assertEmailQuotaAvailable(input.userId, user)
+  if (internal) await assertCreatorCanContactBusinessMailbox(user, toEmail)
+  else await assertEmailQuotaAvailable(input.userId, user)
 
   const replyToken = generateReplyToken()
   const localPart = (user as any).username
@@ -144,9 +209,9 @@ export async function startCustomEmail(input: {
     provider:       internal ? "internal" : "resend",
     status:         "queued",
     trackingId:     internal ? null : (input.trackingId || null),
-    // Platform-to-platform delivery skips Resend, but still consumes the
-    // creator's monthly sending allowance just like an external new email.
-    countsTowardEmailQuota: true,
+    // Internal platform conversations are tracked in the inbox, not against
+    // the creator's email allowance.
+    countsTowardEmailQuota: !internal,
   })
 
   try {
@@ -204,7 +269,7 @@ export async function startCustomEmail(input: {
       return { conversationId: conv._id.toString(), messageId: msg._id.toString(), internal: true }
     }
 
-    await assertQueuedEmailWithinQuota(msg._id, input.userId, user)
+    if (!internal) await assertQueuedEmailWithinQuota(msg._id, input.userId, user)
     const mailer = getMailer()
     const result = await mailer.send({
       from:    { address: fromAddress, name: fromName || undefined },
@@ -258,12 +323,20 @@ type StartOutreachInput = {
     enabled: boolean
     delayDays: number
     templateIds: string[]   // ordem importa: [0] = FU#1, [1] = FU#2, etc.
+    messages?: Array<{ mode: "manual" | "template"; templateId?: string; body?: string }>
     /**
      * Quantos follow-ups agendar. Omitido = templateIds.length (comportamento
      * padrão). Campanhas com IA mandam explícito, porque não têm templates —
      * o corpo de cada follow-up é gerado na hora do disparo.
      */
     steps?: number
+  }
+  openedNoreply?: {
+    enabled: boolean
+    delayDays: number
+    mode: "manual" | "template"
+    templateId?: string
+    body?: string
   }
 }
 
@@ -348,7 +421,10 @@ export async function startOutreach(input: StartOutreachInput) {
   })
   if (!match) throw new Error("brand_email_not_in_list")
   const internal = isPlatformEmailAddress(brandEmail)
-  await assertEmailQuotaAvailable(input.userId, user)
+  if (match && typeof match === "object" && match.pro === true && !hasProContacts((user as any).plan)) {
+    throw Object.assign(new Error("pro_contact_required"), { code: "pro_contact_required" })
+  }
+  if (!internal) await assertEmailQuotaAvailable(input.userId, user)
 
   // Pré-gera _id + token curto (mantido por compat — convos antigas usavam ele no Reply-To).
   const replyToken = generateReplyToken()
@@ -370,17 +446,27 @@ export async function startOutreach(input: StartOutreachInput) {
   // manda `steps` com a quantidade desejada.
   const fuInput = input.followup || { enabled: false, delayDays: 15, templateIds: [] }
   const fuTemplateIds = Array.isArray(fuInput.templateIds)
-    ? fuInput.templateIds.filter(Boolean)
+    ? fuInput.templateIds.map((id) => String(id || ""))
     : []
+  const fuMessages = Array.isArray((fuInput as any).messages)
+    ? (fuInput as any).messages.slice(0, 3).map((step: any) => ({
+        mode: step?.mode === "template" ? "template" : "manual",
+        templateId: String(step?.templateId || ""),
+        body: String(step?.body || "").slice(0, 50_000),
+      }))
+    : fuTemplateIds.filter(Boolean).map((templateId) => ({ mode: "template" as const, templateId, body: "" }))
   const fuSteps = Number.isFinite((fuInput as any).steps)
     ? Math.max(0, Number((fuInput as any).steps))
-    : fuTemplateIds.length
+    : fuMessages.length || fuTemplateIds.filter(Boolean).length
   const fuEnabled   = !internal && hasFollowups((user as any).plan) && !!fuInput.enabled && fuSteps > 0
   const fuDelayDays = Number.isFinite(fuInput.delayDays) ? Number(fuInput.delayDays) : 15
   const fuMax       = fuEnabled ? fuSteps : 0
   const firstFollowupAt = fuEnabled
     ? new Date(Date.now() + fuDelayDays * 86_400_000)
     : null
+  const onrInput = input.openedNoreply
+  const onrEnabled = !internal && hasOpenedNoReply((user as any).plan) && !!onrInput?.enabled
+  const onrDelayDays = Math.max(0, Math.min(14, Math.floor(Number(onrInput?.delayDays) || 0)))
 
   // Cria a conversation antes do envio pra que mesmo se o provider falhar
   // a thread fique persistida com a Message em status "failed".
@@ -408,7 +494,15 @@ export async function startOutreach(input: StartOutreachInput) {
       followupMax:   fuMax,
       followupDelayDays:   fuDelayDays,
       followupTemplateIds: fuTemplateIds,
+      followupSteps:       fuMessages,
       nextFollowupAt:      firstFollowupAt,
+      openedNoreplyEnabled: onrEnabled,
+      openedNoreplyDelayDays: onrDelayDays,
+      openedNoreplyMode: onrInput?.mode || "manual",
+      openedNoreplyTemplateId: onrInput?.templateId || "",
+      openedNoreplyBody: onrInput?.body || "",
+      nextOnrFollowupAt: null,
+      onrSent: false,
     })
     createdConversation = true
   }
@@ -427,12 +521,12 @@ export async function startOutreach(input: StartOutreachInput) {
     provider:       internal ? "internal" : "resend",
     status:         "queued",
     trackingId:     internal ? null : (input.trackingId || null),
-    // Internal delivery avoids provider cost, not the creator's plan quota.
-    countsTowardEmailQuota: true,
+    // Internal platform conversations do not use the creator's email quota.
+    countsTowardEmailQuota: !internal,
   })
 
   try {
-    await assertQueuedEmailWithinQuota(msg._id, input.userId, user)
+    if (!internal) await assertQueuedEmailWithinQuota(msg._id, input.userId, user)
 
     if (!createdConversation) {
       conv.replyToken = conv.replyToken || replyToken
@@ -451,7 +545,15 @@ export async function startOutreach(input: StartOutreachInput) {
       conv.followupMax = fuMax
       conv.followupDelayDays = fuDelayDays
       conv.followupTemplateIds = fuTemplateIds
+      conv.followupSteps = fuMessages
       conv.nextFollowupAt = firstFollowupAt
+      conv.openedNoreplyEnabled = onrEnabled
+      conv.openedNoreplyDelayDays = onrDelayDays
+      conv.openedNoreplyMode = onrInput?.mode || "manual"
+      conv.openedNoreplyTemplateId = onrInput?.templateId || ""
+      conv.openedNoreplyBody = onrInput?.body || ""
+      conv.nextOnrFollowupAt = null
+      conv.onrSent = false
       conv.repliedAt = null
       conv.stopReason = null
       await conv.save()

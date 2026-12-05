@@ -9,6 +9,7 @@ import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { User } from "../models/user.js"
 import { getAdminEmailThreadId } from "./adminEmail.js"
+import { ensureBusinessTeamInboxCategory } from "./businessInboxCategories.js"
 import { invalidateInboxSummary } from "./inboxSummary.js"
 
 export type InternalAttachment = {
@@ -217,6 +218,10 @@ export async function deliverInternalEmail(input: InternalEmailInput): Promise<I
       status: { $ne: "trash" },
     }).sort({ lastMessageAt: -1 })
     if (!conversation) {
+      const sentFromTeamMailbox = await BusinessMailbox.exists({ workspaceId: destination.workspace._id, address: fromAddress })
+      const teamCategory = sentFromTeamMailbox
+        ? await ensureBusinessTeamInboxCategory(destination.workspace._id)
+        : null
       conversation = await BusinessConversation.create({
         workspaceId: destination.workspace._id,
         mailboxId: destination.value._id,
@@ -229,6 +234,7 @@ export async function deliverInternalEmail(input: InternalEmailInput): Promise<I
         lastPreview: preview(text || html),
         unreadCount: 0,
         status: "open",
+        ...(teamCategory ? { categoryId: teamCategory._id } : {}),
       })
     }
     await BusinessMessage.create({

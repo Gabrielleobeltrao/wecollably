@@ -196,9 +196,17 @@ async function processOneConversation(conv: any) {
   // Last fallback: user.followupTemplates legado (back-compat com convs antigas).
   const convTplIds: string[] = Array.isArray((conv as any).followupTemplateIds) ? (conv as any).followupTemplateIds : []
   const targetTplId = convTplIds[newIndex - 1] || convTplIds[convTplIds.length - 1] || null
+  const convSteps: any[] = Array.isArray((conv as any).followupSteps) ? (conv as any).followupSteps : []
+  const targetStep = convSteps[newIndex - 1] || convSteps[convSteps.length - 1] || null
 
   let fuTpl: { body: string } | null = null
-  if (targetTplId) {
+  if (targetStep?.mode === "manual" && String(targetStep.body || "").trim()) {
+    fuTpl = { body: String(targetStep.body) }
+  } else if (targetStep?.mode === "template" && targetStep.templateId) {
+    const userTpls: any[] = Array.isArray((user as any).templates) ? (user as any).templates : []
+    const tpl = userTpls.find((t) => String(t?._id || t?.id) === String(targetStep.templateId))
+    if (tpl?.body) fuTpl = { body: tpl.body }
+  } else if (targetTplId) {
     const userTpls: any[] = Array.isArray((user as any).templates) ? (user as any).templates : []
     const tpl = userTpls.find((t) => String(t?._id || t?.id) === String(targetTplId))
     if (tpl?.body) fuTpl = { body: tpl.body }
@@ -427,42 +435,50 @@ async function processOneOnr(conv: any) {
     })
     return
   }
-  if (!conv.campaignId) {
-    await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null } })
-    return
-  }
+  const directConfig = conv.openedNoreplyEnabled ? {
+    enabled: true,
+    delayDays: Number(conv.openedNoreplyDelayDays ?? 2),
+    mode: String(conv.openedNoreplyMode || "manual"),
+    templateId: String(conv.openedNoreplyTemplateId || ""),
+    body: String(conv.openedNoreplyBody || ""),
+  } : null
   const [user, campaign] = await Promise.all([
     User.findById(conv.userId).lean() as Promise<any>,
-    Campaign.findById(conv.campaignId).lean() as Promise<any>,
+    conv.campaignId ? Campaign.findById(conv.campaignId).lean() as Promise<any> : Promise.resolve(null),
   ])
+  const campaignFlow = !directConfig && !!campaign
   // Template de ONR só é exigido no modo template — com IA o corpo é gerado
   // aqui mesmo, então não há template pra checar.
-  const onrAiMode = !!campaign?.aiGeneration?.enabled
-  if (!user || !campaign?.openedNoreply?.enabled
-      || (!onrAiMode && !campaign.openedNoreply.templateId)) {
+  const onrAiMode = campaignFlow && !!campaign?.aiGeneration?.enabled
+  const campaignConfig = campaignFlow ? campaign?.openedNoreply : null
+  const onrConfig = directConfig || campaignConfig
+  if (!user || !onrConfig?.enabled
+      || (!directConfig && !onrAiMode && !campaignConfig?.templateId)
+      || (directConfig && directConfig.mode === "template" && !directConfig.templateId)
+      || (directConfig && directConfig.mode === "manual" && !directConfig.body.trim())) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null } })
     return
   }
   // Campaign não está ativa? skip (race entre pause e claim do sender)
-  if (campaign.status !== "active") {
+  if (campaignFlow && campaign!.status !== "active") {
     await Conversation.updateOne(
       { _id: conv._id },
       { $set: { nextOnrFollowupAt: null, stopReason: "campaign_not_active" } },
     )
     return
   }
-  const enrolledItem = (campaign.queue || []).find((item: any) =>
+  const enrolledItem = campaignFlow ? (campaign!.queue || []).find((item: any) =>
     String(item.brandId) === String(conv.brandId)
     && (item.emails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase()),
-  )
-  if (!enrolledItem) {
+  ) : null
+  if (campaignFlow && !enrolledItem) {
     await Conversation.updateOne(
       { _id: conv._id },
       { $set: { nextOnrFollowupAt: null, stopReason: "removed_from_campaign" } },
     )
     return
   }
-  if ((enrolledItem.pausedEmails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase())) {
+  if (campaignFlow && (enrolledItem.pausedEmails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase())) {
     await Conversation.updateOne(
       { _id: conv._id },
       { $set: {
@@ -480,7 +496,7 @@ async function processOneOnr(conv: any) {
   }
   // Cap mensal — se esgotou, pausa a campaign
   if (await remainingEmailsForUser(user) <= 0) {
-    await Campaign.updateOne(
+    if (campaignFlow) await Campaign.updateOne(
       { _id: campaign._id, status: "active" },
       {
         $set: { status: "paused", pausedAt: new Date() },
@@ -493,8 +509,9 @@ async function processOneOnr(conv: any) {
   }
   // Resolve template (só no modo template — com IA o corpo vem da geração)
   const userTpls: any[] = Array.isArray(user.templates) ? user.templates : []
-  const tpl = userTpls.find((t) => String(t?._id || t?.id) === String(campaign.openedNoreply.templateId))
-  if (!onrAiMode && !tpl?.body) {
+  const templateId = directConfig ? directConfig.templateId : String(campaignConfig?.templateId || "")
+  const tpl = userTpls.find((t) => String(t?._id || t?.id) === templateId)
+  if ((directConfig?.mode === "template" || (!directConfig && !onrAiMode)) && !tpl?.body) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null, onrSent: true } })
     return
   }
@@ -529,7 +546,7 @@ async function processOneOnr(conv: any) {
 
   // ONR também é um follow-up — em campanha com IA, escrito por IA.
   let onrHtml: string | null = null
-  if (campaign?.aiGeneration?.enabled) {
+  if (!directConfig && campaign?.aiGeneration?.enabled) {
     const gen = await generateCampaignFollowup({
       userDoc:        user,
       brandId:        String(conv.brandId || ""),
@@ -568,7 +585,10 @@ async function processOneOnr(conv: any) {
   }
 
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
-  const renderedHtml = fillPlaceholders(onrHtml || tpl?.body || "", vars)
+  const rawOnrBody = directConfig
+    ? (directConfig.mode === "manual" ? directConfig.body : tpl?.body || "")
+    : (onrHtml || tpl?.body || "")
+  const renderedHtml = fillPlaceholders(rawOnrBody, vars)
   const BASE = getPublicApiBaseUrl()
   const trackingId = newTrackingId()
   const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)
@@ -633,7 +653,7 @@ async function processOneOnr(conv: any) {
     )
     void notifyUsageThresholdAlerts(String(user._id))
     // Campaign log
-    await Campaign.updateOne(
+    if (campaignFlow) await Campaign.updateOne(
       { _id: campaign._id },
       {
         $inc: { "stats.totalSent": 1 },
@@ -651,7 +671,7 @@ async function processOneOnr(conv: any) {
         { _id: conv._id },
         { $set: { nextOnrFollowupAt: null, stopReason: "monthly_email_limit_reached" } },
       )
-      if (conv.campaignId) {
+      if (campaignFlow && conv.campaignId) {
         await Campaign.updateOne(
           { _id: conv.campaignId, status: "active" },
           {

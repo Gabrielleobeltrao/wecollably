@@ -59,7 +59,7 @@ export default function Login() {
         Sign in
       </h1>
       <p className="mt-1.5 text-sm text-[#615a8a]">
-        Welcome back — let's keep the collabs rolling.
+        Sign in with your account email or your WeCollably email. Both use the same password.
       </p>
 
       {error && (
@@ -81,7 +81,7 @@ export default function Login() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
+              placeholder="example@wecollably.com"
               className="w-full h-12 pl-11 pr-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
             />
           </div>

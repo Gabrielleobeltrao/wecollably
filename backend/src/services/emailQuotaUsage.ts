@@ -48,6 +48,9 @@ export async function getBillableEmailUsage(userId: string | mongoose.Types.Obje
     userId: id,
     direction: "outbound",
     createdAt: { $gte: getQuotaPeriodStart(user) },
+    // Platform-to-platform conversations are product messages, not email sends.
+    // Exclude them even when older records still have the legacy quota flag set.
+    provider: { $ne: "internal" },
     // queued messages reserve a slot while a send is in progress; failures do not.
     status: { $in: ["queued", "sent", "delivered", "bounced"] },
     $or: [

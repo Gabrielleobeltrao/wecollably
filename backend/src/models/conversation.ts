@@ -1,5 +1,14 @@
 import { Schema, model, InferSchemaType, Types } from "mongoose"
 
+const FollowupStepSchema = new Schema(
+  {
+    mode: { type: String, enum: ["manual", "template"], default: "manual" },
+    templateId: { type: String, default: "" },
+    body: { type: String, default: "" },
+  },
+  { _id: false },
+)
+
 const ConversationSchema = new Schema(
   {
     userId:  { type: Schema.Types.ObjectId, ref: "User",  required: true },
@@ -47,6 +56,14 @@ const ConversationSchema = new Schema(
     // Cada outreach captura os templates escolhidos no popup de contato — substituiu
     // o uso de user.followupTemplates (global).
     followupTemplateIds: { type: [String], default: [] },
+    // Per-send snapshots allow follow-ups composed in the contact popup to
+    // remain stable even if the creator later edits or deletes a template.
+    followupSteps: { type: [FollowupStepSchema], default: [] },
+    openedNoreplyEnabled: { type: Boolean, default: false },
+    openedNoreplyDelayDays: { type: Number, default: 2 },
+    openedNoreplyMode: { type: String, enum: ["manual", "template"], default: "manual" },
+    openedNoreplyTemplateId: { type: String, default: "" },
+    openedNoreplyBody: { type: String, default: "" },
 
     // ===== Campaign integration =====
     // Setado quando a conv foi criada pelo campaignDispatcher. Permite:

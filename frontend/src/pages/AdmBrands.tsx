@@ -33,6 +33,10 @@ const PER_PAGE_OPTIONS = [12, 24, 48]
 const LS_VIEW = "admBrandsView"
 const LS_PER_PAGE = "admBrandsPerPage"
 
+function isPlatformMailboxAddress(email: unknown) {
+  return String(email || "").trim().toLowerCase().endsWith("@wecollably.com")
+}
+
 // debounce simples para o search
 function useDebounced<T>(value: T, delay = 300): T {
   const [v, setV] = useState(value)
@@ -1001,7 +1005,8 @@ export default function AdmBrands() {
                   </div>
                   <div className="flex flex-col gap-2">
                     {selectedBrand.emailList.map((row, i) => {
-                      const isBounced = !!(row as any).bouncedAt
+                      const internal = isPlatformMailboxAddress(row.email)
+                      const isBounced = !internal && !!(row as any).bouncedAt
                       return (
                       <div
                         key={i}
@@ -1013,12 +1018,14 @@ export default function AdmBrands() {
                       >
                         {/* Status badge — verde verified / vermelho bounced / cinza não-verificado */}
                         <div className="shrink-0 self-start sm:self-center">
-                          <EmailVerifiedBadge
-                            lastDeliveredAt={(row as any).lastDeliveredAt}
-                            bouncedAt={(row as any).bouncedAt}
-                            bounceReason={(row as any).bounceReason}
-                            size={26}
-                          />
+                          {internal
+                            ? <WeCollabVerifiedBadge iconOnly size={20} title="Internal WeCollab inbox. Provider delivery verification does not apply." />
+                            : <EmailVerifiedBadge
+                                lastDeliveredAt={(row as any).lastDeliveredAt}
+                                bouncedAt={(row as any).bouncedAt}
+                                bounceReason={(row as any).bounceReason}
+                                size={26}
+                              />}
                         </div>
                         <input
                           type="email"

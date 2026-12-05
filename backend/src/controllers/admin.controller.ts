@@ -134,6 +134,7 @@ export async function getOverview(req: Request, res: Response) {
       inboundLast24h,
       inboundLast7d,
       inboundLast30d,
+      emailTrafficAgg,
       // Top brands & creators
       topBrandsAgg,
       topCreatorsAgg,
@@ -276,6 +277,7 @@ export async function getOverview(req: Request, res: Response) {
       Message.countDocuments({ direction: "inbound", createdAt: { $gte: oneDayAgo } }),
       Message.countDocuments({ direction: "inbound", createdAt: { $gte: oneWeekAgo } }),
       Message.countDocuments({ direction: "inbound", createdAt: { $gte: thirtyDaysAgo } }),
+      Message.aggregate(buildInboxEmailTrafficPipeline({ monthStart, oneDayAgo, oneWeekAgo, thirtyDaysAgo })).catch(() => []),
       // Top 5 brands by # conversations
       Conversation.aggregate([
         { $group: { _id: "$brandId", count: { $sum: 1 } } },
@@ -287,7 +289,7 @@ export async function getOverview(req: Request, res: Response) {
       ]),
       // Top 5 creators by outbound count
       Message.aggregate([
-        { $match: { direction: "outbound" } },
+        { $match: { direction: "outbound", provider: { $ne: "internal" } } },
         { $group: { _id: "$userId", sent: { $sum: 1 } } },
         { $sort: { sent: -1 } },
         { $limit: 5 },
@@ -626,6 +628,7 @@ export async function getOverview(req: Request, res: Response) {
     }))
 
     const brandEmailStats = (brandEmailsAgg as any[])[0] || { total: 0, brands: 0, avg: 0 }
+    const emailTraffic = (emailTrafficAgg as any[])[0] || {}
     const replyRate = totalConversations > 0
       ? Math.round((conversationsWithReply / totalConversations) * 100)
       : 0
@@ -771,6 +774,11 @@ export async function getOverview(req: Request, res: Response) {
         inboundLast7d,
         inboundLast30d,
         inboundAllTime: totalInbound,
+        emailTrafficThisMonth: { wecollab: emailTraffic.wecollabThisMonth || 0, resend: emailTraffic.resendThisMonth || 0 },
+        emailTrafficLast24h: { wecollab: emailTraffic.wecollabLast24h || 0, resend: emailTraffic.resendLast24h || 0 },
+        emailTrafficLast7d: { wecollab: emailTraffic.wecollabLast7d || 0, resend: emailTraffic.resendLast7d || 0 },
+        emailTrafficLast30d: { wecollab: emailTraffic.wecollabLast30d || 0, resend: emailTraffic.resendLast30d || 0 },
+        emailTrafficAllTime: { wecollab: emailTraffic.wecollabAllTime || 0, resend: emailTraffic.resendAllTime || 0 },
         failedThisMonth,
         // Lifetime delivery signals (do webhook do Resend)
         deliveredLifetime,
@@ -948,6 +956,55 @@ export async function getOverview(req: Request, res: Response) {
     console.error("[admin/overview] error:", err)
     return res.status(500).json({ error: "failed_to_load_overview" })
   }
+}
+
+/** Aggregate Creator inbox traffic in one pass. Internal WeCollab messages
+ * remain part of the overall volume but are reported separately from Resend. */
+function buildInboxEmailTrafficPipeline(windows: {
+  monthStart: Date
+  oneDayAgo: Date
+  oneWeekAgo: Date
+  thirtyDaysAgo: Date
+}) {
+  const acceptedTraffic = {
+    $or: [
+      { $and: [{ $eq: ["$direction", "outbound"] }, { $in: ["$status", ["sent", "delivered", "bounced"]] }] },
+      { $and: [{ $eq: ["$direction", "inbound"] }, { $eq: ["$status", "received"] }] },
+    ],
+  }
+  const sum = (provider: "internal" | "external", since?: Date) => {
+    const providerMatch = provider === "internal"
+      ? { $eq: ["$provider", "internal"] }
+      : { $ne: ["$provider", "internal"] }
+    return {
+      $sum: {
+        $cond: [{
+          $and: [
+            providerMatch,
+            acceptedTraffic,
+            ...(since ? [{ $gte: ["$createdAt", since] }] : []),
+          ],
+        }, 1, 0],
+      },
+    }
+  }
+
+  return [
+    { $match: { direction: { $in: ["outbound", "inbound"] }, status: { $in: ["sent", "delivered", "bounced", "received"] } } },
+    { $group: {
+      _id: null,
+      wecollabThisMonth: sum("internal", windows.monthStart),
+      resendThisMonth: sum("external", windows.monthStart),
+      wecollabLast24h: sum("internal", windows.oneDayAgo),
+      resendLast24h: sum("external", windows.oneDayAgo),
+      wecollabLast7d: sum("internal", windows.oneWeekAgo),
+      resendLast7d: sum("external", windows.oneWeekAgo),
+      wecollabLast30d: sum("internal", windows.thirtyDaysAgo),
+      resendLast30d: sum("external", windows.thirtyDaysAgo),
+      wecollabAllTime: sum("internal"),
+      resendAllTime: sum("external"),
+    } },
+  ]
 }
 
 /**
@@ -1668,11 +1725,12 @@ export async function getAdminUserActivity(req: Request, res: Response) {
       ...dateFilter,
     }
     const inboundBase = { userId, direction: "inbound", ...dateFilter }
-    const [conversations, outbound, replies, followups, inbound] = await Promise.all([
+    const [conversations, outbound, replies, followups, inbound, wecollab] = await Promise.all([
       Conversation.countDocuments({ userId, ...dateFilter }),
       Message.countDocuments(outboundBase),
       Message.countDocuments({
         ...outboundBase,
+        provider: { $ne: "internal" },
         $or: [
           { countsTowardEmailQuota: false },
           {
@@ -1684,9 +1742,18 @@ export async function getAdminUserActivity(req: Request, res: Response) {
       }),
       Message.countDocuments({ ...outboundBase, isFollowup: true }),
       Message.countDocuments(inboundBase),
+      Message.countDocuments({
+        userId,
+        provider: "internal",
+        ...dateFilter,
+        $or: [
+          { direction: "outbound", status: { $in: ["sent", "delivered", "bounced"] } },
+          { direction: "inbound", status: "received" },
+        ],
+      }),
     ])
 
-    return res.json({ window, conversations, outbound, replies, followups, inbound })
+    return res.json({ window, conversations, outbound, replies, followups, inbound, wecollab })
   } catch (error) {
     console.error("[admin/users/activity]", error)
     return res.status(500).json({ error: "activity_load_failed" })

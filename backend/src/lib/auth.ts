@@ -1,5 +1,6 @@
 import { APIError, betterAuth } from "better-auth"
 import { createAuthMiddleware } from "better-auth/api"
+import { randomBytes } from "node:crypto"
 import { mongodbAdapter } from "@better-auth/mongo-adapter"
 import { MongoClient } from "mongodb"
 import { sendSystemEmail } from "../services/mailer/system.js"
@@ -60,10 +61,87 @@ function forceCallbackURL(url: string, callbackURL: string): string {
 
 async function authEmailDestination(user: any) {
   const userId = String(user?.id || user?._id || "")
-  if (!userId) return String(user?.email || "")
+  if (!userId) {
+    const email = String(user?.email || "")
+    return user?.role === "Business" && isPlatformLoginEmail(email) ? "" : email
+  }
   const stored = await User.findById(userId).select("role +recoveryEmail").lean() as any
-  if (stored?.role === "Business" && stored?.recoveryEmail) return String(stored.recoveryEmail)
+  if (stored?.role === "Business") {
+    const externalAddress = String(stored?.recoveryEmail || user?.email || stored?.email || "").trim()
+    return isPlatformLoginEmail(externalAddress) ? "" : externalAddress
+  }
   return String(user?.email || stored?.email || "")
+}
+
+/**
+ * Resolve alternate sign-in identifiers to the one Better Auth credential.
+ * A WeCollably address is an alias for its owner, not a separate credential.
+ * Business teammates can use their recovery address after first-access setup,
+ * provided it is not already the primary login for another account. The same
+ * external address is the only accepted recovery/verification destination.
+ */
+function isPlatformLoginEmail(rawEmail: unknown): boolean {
+  const email = String(rawEmail || "").trim().toLowerCase()
+  const separator = email.lastIndexOf("@")
+  if (separator <= 0 || separator === email.length - 1) return false
+  const domain = email.slice(separator + 1)
+  const configuredDomain = getMailDomain() || "wecollably.com"
+  return domain === configuredDomain.toLowerCase() || domain === "wecollably.com"
+}
+
+async function resolveAuthEmailIdentifier(
+  rawEmail: unknown,
+  options: { allowPlatformAlias?: boolean } = {},
+): Promise<string> {
+  const email = String(rawEmail || "").trim().toLowerCase()
+  const separator = email.lastIndexOf("@")
+  if (separator <= 0 || separator === email.length - 1) return email
+  const localPart = email.slice(0, separator)
+  const domain = email.slice(separator + 1)
+  const configuredDomain = getMailDomain() || "wecollably.com"
+  const platformDomains = new Set([configuredDomain.toLowerCase(), "wecollably.com"])
+
+  // @WeCollably handles are sign-in aliases only. Verification can still use
+  // a Business teammate's actual platform account identifier, but recovery
+  // must be requested through the external address on file.
+  if (platformDomains.has(domain) && options.allowPlatformAlias === false) {
+    return email
+  }
+
+  // A real Better Auth email always wins over an alias. This avoids making a
+  // shared recovery address select a different user's primary account.
+  const directUser = await User.findOne({ email }).select({ _id: 1 }).lean()
+  if (directUser) return email
+
+  if (platformDomains.has(domain) && options.allowPlatformAlias !== false) {
+    const aliasOwners = await User.find({
+      $or: [{ username: localPart }, { reservedPlatformEmailHandles: localPart }],
+    })
+      .select("email +reservedPlatformEmailHandles")
+      .limit(2)
+      .lean() as any[]
+
+    if (aliasOwners.length === 1 && aliasOwners[0]?.email) {
+      return String(aliasOwners[0].email).trim().toLowerCase()
+    }
+  }
+
+  const recoveryOwners = await User.find({
+    role: "Business",
+    recoveryEmail: email,
+    mustChangePassword: { $ne: true },
+  })
+    .select("email +recoveryEmail")
+    .limit(2)
+    .lean() as any[]
+
+  // Shared recovery addresses are ambiguous; fail closed and leave Better
+  // Auth to reject the supplied identifier instead of selecting an account.
+  if (recoveryOwners.length === 1 && recoveryOwners[0]?.email) {
+    return String(recoveryOwners[0].email).trim().toLowerCase()
+  }
+
+  return email
 }
 
 export const auth = betterAuth({
@@ -93,6 +171,7 @@ export const auth = betterAuth({
     minPasswordLength: 8,
     sendResetPassword: async ({ user, url }) => {
       const destination = await authEmailDestination(user)
+      if (!destination) throw new Error("external_recovery_email_not_configured")
       const userId = String((user as any)?.id || (user as any)?._id || "")
       const storedUser: any = userId ? await User.findById(userId).select("role").lean() : null
       const resetPage = storedUser?.role === "Business"
@@ -113,6 +192,7 @@ export const auth = betterAuth({
   emailVerification: {
     sendVerificationEmail: async ({ user, url }) => {
       const destination = await authEmailDestination(user)
+      if (!destination) throw new Error("external_recovery_email_not_configured")
       // BA por default redireciona pra `${baseURL}/` (backend) depois de
       // verificar — cai no JSON do healthcheck. Força callbackURL pro front.
       const linkUrl = forceCallbackURL(url, `${FRONT_BASE}/HomeCreator`)
@@ -156,6 +236,8 @@ export const auth = betterAuth({
       firstName: { type: "string", required: false, input: true },
       lastName:  { type: "string", required: false, input: true },
       recoveryEmail: { type: "string", required: false, input: false, returned: false },
+      mustChangePassword: { type: "boolean", required: false, input: false, returned: false, defaultValue: false },
+      initialAccessCodeDigest: { type: "string", required: false, input: false, returned: false },
       // Authorization data is server-owned; do not accept it on signup or
       // Better Auth's generic update-user endpoint.
       role:      { type: "string", required: false, defaultValue: "Creator", input: false },
@@ -276,6 +358,26 @@ export const auth = betterAuth({
   // The signed HttpOnly referral cookie is read by the server; browser-provided
   // referrer IDs are never trusted. The signup consumes and clears the token.
   hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      // Keep the normal external email login intact, while also accepting a
+      // creator's current/historical WeCollably address and a fully activated
+      // Business teammate's unique recovery email. Signup is intentionally
+      // excluded: alternate identifiers never create or claim accounts.
+      if (!["/sign-in/email", "/request-password-reset", "/send-verification-email"].includes(ctx.path)) return
+      const body = (ctx as any).body
+      if (typeof body?.email !== "string") return
+      // The @WeCollably address is a login identifier, not an inbox. Return
+      // the same generic reset response without looking up/sending to it;
+      // users must request recovery with their external registered email.
+      if (ctx.path === "/request-password-reset" && isPlatformLoginEmail(body.email)) {
+        body.email = `recovery-unavailable-${randomBytes(18).toString("hex")}@invalid.invalid`
+        return
+      }
+      const canonicalEmail = await resolveAuthEmailIdentifier(body.email, {
+        allowPlatformAlias: ctx.path === "/sign-in/email",
+      })
+      if (canonicalEmail !== body.email) body.email = canonicalEmail
+    }),
     after: createAuthMiddleware(async (ctx) => {
       if (ctx.path !== "/sign-up/email") return
 
