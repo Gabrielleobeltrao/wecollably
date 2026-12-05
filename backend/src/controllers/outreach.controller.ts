@@ -11,7 +11,7 @@ import {
   injectOpenPixel,
   newTrackingId,
 } from "../services/outreach.js"
-import { User, PLAN_LIMITS, hasProContacts, type PlanName } from "../models/user.js"
+import { User, PLAN_LIMITS, hasProContacts, hasFollowups, hasOpenedNoReply, type PlanName } from "../models/user.js"
 import { EmailDraft } from "../models/emailDraft.js"
 import { Brand } from "../models/brand.js"
 import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
@@ -101,6 +101,12 @@ export async function sendOutreachHandler(req: Request, res: Response) {
         requested: 1,
       })
     }
+    if (e?.code === "pro_contact_required") {
+      return res.status(403).json({ error: "not_authorized", message: "Your current plan can't reach PRO contacts." })
+    }
+    if (msg === "business_contact_not_available") {
+      return res.status(404).json({ error: "business_contact_not_available" })
+    }
     const knownClient = ["user_not_found", "brand_not_found", "brand_email_not_in_list"]
     if (knownClient.includes(msg)) return res.status(400).json({ error: msg })
     console.error("[outreach.send] failed:", e)
@@ -113,19 +119,52 @@ const FU_MIN_DELAY_DAYS = 3
 const FU_MAX_DELAY_DAYS = 30
 const FU_MAX_COUNT      = 3
 
-function sanitizeFollowupConfig(raw: any): { enabled: boolean; delayDays: number; templateIds: string[] } {
-  if (!raw || typeof raw !== "object") return { enabled: false, delayDays: 7, templateIds: [] }
-  const ids = Array.isArray(raw.templateIds)
-    ? raw.templateIds.map((x: any) => String(x || "").trim()).filter(Boolean).slice(0, FU_MAX_COUNT)
-    : []
+type FollowupDraftStep = { mode: "manual" | "template"; templateId: string; body: string }
+type SanitizedFollowupConfig = { enabled: boolean; delayDays: number; templateIds: string[]; messages: FollowupDraftStep[] }
+
+function hasReadableText(html: string) {
+  return html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim().length > 0
+}
+
+function sanitizeFollowupConfig(raw: any): SanitizedFollowupConfig {
+  if (!raw || typeof raw !== "object") return { enabled: false, delayDays: 7, templateIds: [], messages: [] }
+  const rawSteps = Array.isArray(raw.messages)
+    ? raw.messages
+    : Array.isArray(raw.steps)
+      ? raw.steps
+      : Array.isArray(raw.templateIds)
+        ? raw.templateIds.map((templateId: unknown) => ({ mode: "template", templateId }))
+        : []
+  const messages: FollowupDraftStep[] = rawSteps.slice(0, FU_MAX_COUNT).map((step: any) => {
+    const mode = step?.mode === "template" ? "template" : "manual"
+    const body = String(step?.body || "").slice(0, 50_000)
+    const templateId = String(step?.templateId || "").trim().slice(0, 100)
+    return { mode, templateId, body }
+  }).filter((step: FollowupDraftStep) => step.mode === "template"
+    ? !!step.templateId
+    : hasReadableText(step.body))
+  const ids = messages.map((step) => step.mode === "template" ? step.templateId : "")
   let delay = Number(raw.delayDays)
   if (!Number.isFinite(delay)) delay = 7
   delay = Math.max(FU_MIN_DELAY_DAYS, Math.min(FU_MAX_DELAY_DAYS, Math.floor(delay)))
   return {
-    enabled: !!raw.enabled && ids.length > 0,
+    enabled: !!raw.enabled && messages.length > 0,
     delayDays: delay,
     templateIds: ids,
+    messages,
   }
+}
+
+function sanitizeOpenedNoreplyConfig(raw: any) {
+  if (!raw || typeof raw !== "object") return null
+  const mode: "manual" | "template" = raw.mode === "template" ? "template" : "manual"
+  const templateId = String(raw.templateId || "").trim().slice(0, 100)
+  const body = String(raw.body || "").slice(0, 50_000)
+  let delayDays = Number(raw.delayDays)
+  if (!Number.isFinite(delayDays)) delayDays = 2
+  delayDays = Math.max(0, Math.min(14, Math.floor(delayDays)))
+  const hasContent = mode === "template" ? !!templateId : hasReadableText(body)
+  return { enabled: !!raw.enabled && hasContent, delayDays, mode, templateId, body }
 }
 
 /**
@@ -143,6 +182,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
     brandId, brandEmails, subject, html, text,
     attachments: rawAttachments,
     followup: rawFollowup,
+    openedNoreply: rawOpenedNoreply,
   } = req.body || {}
   if (!brandId || !Array.isArray(brandEmails) || brandEmails.length === 0 || !subject || !html) {
     return res.status(400).json({
@@ -153,6 +193,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
 
   // Sanitiza follow-up config (vem do popup de contato — por envio)
   const followup = sanitizeFollowupConfig(rawFollowup)
+  const openedNoreply = sanitizeOpenedNoreplyConfig(rawOpenedNoreply)
 
   const att = sanitizeAttachments(rawAttachments)
   if (att.error) return res.status(400).json({ error: att.error.code, ...att.error })
@@ -160,14 +201,26 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   const user = await User.findById(userId).lean() as any
   if (!user) return res.status(401).json({ error: "user_not_found" })
 
+  const plan = (user.plan || "free") as PlanName
+  if (followup.enabled && hasFollowups(plan)) {
+    const templates: any[] = Array.isArray(user.templates) ? user.templates : []
+    const hasInvalidTemplate = followup.messages.some((step) => step.mode === "template"
+      && !templates.some((template) => String(template?._id || template?.id) === step.templateId && template.type === "followup"))
+    if (hasInvalidTemplate) return res.status(400).json({ error: "invalid_followup_template" })
+  }
+  if (openedNoreply?.enabled && hasOpenedNoReply(plan) && openedNoreply.mode === "template") {
+    const templates: any[] = Array.isArray(user.templates) ? user.templates : []
+    const exists = templates.some((template) => String(template?._id || template?.id) === openedNoreply.templateId && template.type === "opened_noreply")
+    if (!exists) return res.status(400).json({ error: "invalid_opened_noreply_template" })
+  }
+
   const brand = await Brand.findById(String(brandId)).lean() as any
   if (!brand) return res.status(404).json({ error: "brand_not_found" })
   const targets = [...new Set(brandEmails.map((raw: any) => String(raw || "").trim().toLowerCase()).filter(Boolean))]
-  // Internal sends avoid Resend charges but still use the creator's plan quota.
-  const billableTargets = targets
+  // Internal WeCollab messages use neither Resend nor the creator's email quota.
+  const billableTargets = targets.filter((email: string) => !isPlatformEmailAddress(email))
 
   // ===== Quota mensal por plano =====
-  const plan = (user.plan || "free") as PlanName
   const monthLimit = PLAN_LIMITS[plan].emailsPerMonth
   // Período de quota: Free = mês calendário; Pro = ciclo de billing do Stripe
   const monthKey = getQuotaPeriodKey(user)
@@ -279,10 +332,11 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
         text:       text ? fillPlaceholders(String(text), vars) : undefined,
         trackingId,
         followup,
+        openedNoreply: hasOpenedNoReply(plan) ? openedNoreply || undefined : undefined,
         ...(att.attachments.length > 0 ? { attachments: att.attachments } : {}),
       })
       result.sent++
-      result.billableSent++
+      if (!internal) result.billableSent++
       result.conversationIds.push(r.conversationId)
     } catch (e: any) {
       result.failed.push({ email: to, error: e?.message || String(e) })
@@ -323,6 +377,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
           "followupDefaults.enabled":     !!followup.enabled,
           "followupDefaults.delayDays":   followup.delayDays,
           "followupDefaults.templateIds": followup.templateIds,
+          "followupDefaults.steps": followup.messages,
           "followupDefaults.updatedAt":   new Date(),
         },
       },
@@ -392,14 +447,13 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
   const user = await User.findById(userId).lean() as any
   if (!user) return res.status(401).json({ error: "user_not_found" })
 
-  // Quota mensal: cada destinatário conta 1 send, igual ao send-batch.
+  // Only external recipients consume quota; WeCollab addresses stay internal.
   const plan = (user.plan || "free") as PlanName
   const monthLimit = PLAN_LIMITS[plan].emailsPerMonth
   const monthKey = getQuotaPeriodKey(user)
   const usedThisMonth = await getBillableEmailUsage(userId, user)
   const remaining = Math.max(0, monthLimit - usedThisMonth)
-  // Internal sends avoid Resend charges but still use the creator's plan quota.
-  const billableRecipients = dedup
+  const billableRecipients = dedup.filter((email) => !isPlatformEmailAddress(email))
   if (billableRecipients.length > remaining) {
     return res.status(403).json({
       error: "email_month_quota_exceeded",
@@ -435,7 +489,7 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
         ...(att.attachments.length > 0 ? { attachments: att.attachments } : {}),
       })
       result.sent++
-      result.billableSent++
+      if (!internal) result.billableSent++
       result.conversationIds.push(r.conversationId)
     } catch (e: any) {
       result.failed.push({ email: to, error: e?.message || String(e) })

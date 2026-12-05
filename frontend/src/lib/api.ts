@@ -288,6 +288,38 @@ export type UserPushPreferences = {
   productUpdates: boolean
 }
 
+export type InAppInboxNotification = {
+  id: string
+  title: string
+  body: string
+  url: string
+  createdAt: string
+}
+
+export async function getInAppInboxNotifications(after: string): Promise<{ notifications: InAppInboxNotification[] }> {
+  const params = new URLSearchParams({ after })
+  const res = await apiFetch(`${BASE_URL}/inbox/notifications?${params.toString()}`, {
+    globalLoading: false,
+    cache: "no-store",
+    timeoutMs: 12_000,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not check inbox notifications")
+  return data as { notifications: InAppInboxNotification[] }
+}
+
+export async function getAdminInAppInboxNotifications(after: string): Promise<{ notifications: InAppInboxNotification[] }> {
+  const params = new URLSearchParams({ after })
+  const res = await apiFetch(`${BASE_URL}/admin/emails/inbox-notifications?${params.toString()}`, {
+    globalLoading: false,
+    cache: "no-store",
+    timeoutMs: 12_000,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not check company inbox notifications")
+  return data as { notifications: InAppInboxNotification[] }
+}
+
 export type UserPushSettings = {
   configured: boolean
   publicKey: string | null
@@ -785,7 +817,7 @@ export type BusinessCustomRole = {
 export type BusinessWorkspaceOverview = {
   workspace: BusinessWorkspaceProfile
   membership: { userId: string; role: BusinessRole; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators?: boolean; firstName?: string }
-  team: Array<{ userId: string; role: BusinessRole; customRoleId?: string | null; customRoleName?: string; roleBasePermissions: BusinessAccessPermissions; permissionsCustomized: boolean; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; status: string; name: string; email: string; platformEmail: string; joinedAt?: string }>
+  team: Array<{ userId: string; role: BusinessRole; customRoleId?: string | null; customRoleName?: string; roleBasePermissions: BusinessAccessPermissions; permissionsCustomized: boolean; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; status: string; accountStatus: "pending_setup" | "active"; name: string; email: string; platformEmail: string; joinedAt?: string }>
   invitations: Array<{ id: string; firstName: string; lastName: string; email: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; expiresAt: string; createdAt: string }>
   roles: BusinessCustomRole[]
   mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; isPrimary: boolean; isActive: boolean; createdAt?: string }>
@@ -798,6 +830,14 @@ export type BusinessDashboardStats = {
   inboundConversations: number
   repliedConversations: number
   responseRate: number | null
+  scope: "all" | "assigned"
+}
+export type BusinessTeamActivityPeriod = "7d" | "30d" | "all"
+export type BusinessTeamActivityStats = {
+  period: BusinessTeamActivityPeriod
+  emailsSent: number
+  emailsReceived: number
+  emailsExchanged: number
   scope: "all" | "assigned"
 }
 export type BusinessCreatorDirectoryResponse = {
@@ -837,7 +877,7 @@ export type BusinessConversation = {
   categoryId: string | null
   contactPhotoUrl: string | null
 }
-export type BusinessInboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" }
+export type BusinessInboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" | "users"; isSystem?: boolean }
 export type BusinessMessage = {
   id: string
   direction: "inbound" | "outbound"
@@ -873,8 +913,21 @@ export function getMyBusinessWorkspace(): Promise<BusinessWorkspaceOverview> {
   return businessRequest("/business/me")
 }
 
+export function getBusinessFirstAccessStatus(): Promise<{ required: boolean }> {
+  return businessRequest("/business/first-access")
+}
+
+export function completeBusinessFirstAccess(newPassword: string): Promise<{ ok: true }> {
+  return businessRequest("/business/first-access/complete", "POST", { newPassword })
+}
+
 export function getBusinessDashboardStats(): Promise<BusinessDashboardStats> {
   return businessRequest("/business/me/dashboard-stats")
+}
+
+export function getBusinessTeamActivityStats(period: BusinessTeamActivityPeriod): Promise<BusinessTeamActivityStats> {
+  const query = new URLSearchParams({ period })
+  return businessRequest(`/business/me/team-activity-stats?${query.toString()}`)
 }
 
 export function listBusinessCreators(params: BusinessCreatorDirectoryFilters = {}): Promise<BusinessCreatorDirectoryResponse> {
@@ -934,11 +987,11 @@ export function getBusinessTeamLoginOptions(payload: { firstName: string; lastNa
 }
 
 export function createBusinessTeamMember(payload: { firstName: string; lastName: string; loginEmail: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; customRoleId?: string | null; permissions: BusinessAccessPermissions; roleBasePermissions?: BusinessAccessPermissions; showEmailToCreators: boolean }) {
-  return businessRequest<{ member: { userId: string; name: string; platformEmail: string; recoveryEmail: string }; setupEmailSent: boolean }>("/business/me/team", "POST", payload)
+  return businessRequest<{ member: { userId: string; name: string; platformEmail: string; recoveryEmail: string }; accessCodeSent: boolean }>("/business/me/team", "POST", payload)
 }
 
 export function resendBusinessTeamSetupEmail(userId: string) {
-  return businessRequest<{ ok: true; emailSent: boolean; recoveryEmail: string }>(`/business/me/team/${encodeURIComponent(userId)}/setup-email`, "POST", {})
+  return businessRequest<{ ok: true; accessCodeSent: boolean; recoveryEmail: string }>(`/business/me/team/${encodeURIComponent(userId)}/setup-email`, "POST", {})
 }
 
 export function getBusinessInvitation(token: string): Promise<{ invitation: { firstName: string; lastName: string; email: string; platformLogin: boolean; workspaceName: string; expiresAt: string } }> {
@@ -997,6 +1050,11 @@ export async function listBusinessConversations(options: {
     if (value !== undefined && value !== "") params.set(key, String(value))
   }
   return businessRequest<{ data: BusinessConversation[]; total: number; page: number; limit: number; pages: number; counts: { inbox: number; archive: number; trash: number; categories: Record<string, number> } }>(`/business/me/inbox/conversations?${params.toString()}`)
+}
+
+export function getBusinessInAppInboxNotifications(after: string) {
+  const params = new URLSearchParams({ after })
+  return businessRequest<{ notifications: InAppInboxNotification[] }>(`/business/me/inbox/notifications?${params.toString()}`)
 }
 
 export function listBusinessInboxCategories() {
@@ -1604,6 +1662,11 @@ export type AdminOverview = {
     inboundLast7d?: number
     inboundLast30d?: number
     inboundAllTime?: number
+    emailTrafficThisMonth?: { wecollab: number; resend: number }
+    emailTrafficLast24h?: { wecollab: number; resend: number }
+    emailTrafficLast7d?: { wecollab: number; resend: number }
+    emailTrafficLast30d?: { wecollab: number; resend: number }
+    emailTrafficAllTime?: { wecollab: number; resend: number }
     failedThisMonth: number
     // Email validity signals do webhook do Resend (lifetime)
     deliveredLifetime?: number
@@ -2090,6 +2153,8 @@ export type AdminUserActivity = {
   replies: number
   followups: number
   inbound: number
+  /** Internal platform inbox messages; these are included in sent/received, but excluded from creator email quota. */
+  wecollab: number
 }
 
 export async function getAdminUserActivity(id: string, window: AdminUserActivityWindow): Promise<AdminUserActivity> {
@@ -2917,6 +2982,15 @@ export type FollowupConfig = {
   enabled: boolean
   delayDays: number
   templateIds: string[]  // ordem importa: [0] = FU#1, [1] = FU#2, ...
+  messages?: Array<{ mode: "manual" | "template"; templateId?: string; body?: string }>
+}
+
+export type OutreachOpenedNoreplyConfig = {
+  enabled: boolean
+  delayDays: number
+  mode: "manual" | "template"
+  templateId?: string
+  body?: string
 }
 
 export type SendBrandEmailsPayload = {
@@ -2927,6 +3001,7 @@ export type SendBrandEmailsPayload = {
     body: string
   }
   followup?: FollowupConfig
+  openedNoreply?: OutreachOpenedNoreplyConfig
 }
 
 export type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
@@ -3021,6 +3096,7 @@ export async function sendBrandEmails(payload: SendBrandEmailsPayload & { attach
       html:        payload.template.body,
       ...(payload.attachments && payload.attachments.length > 0 ? { attachments: payload.attachments } : {}),
       ...(payload.followup ? { followup: payload.followup } : {}),
+      ...(payload.openedNoreply ? { openedNoreply: payload.openedNoreply } : {}),
     }),
   })
 
@@ -3438,6 +3514,7 @@ export type InboxCategory = { id: string; name: string; color: string; icon: "ta
 export type ConversationDetail = {
   id: string
   brandId: string | null
+  categoryId: string | null
   brandName: string
   brandImageUrl: string | null
   brandTags: string[]

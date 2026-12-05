@@ -8,6 +8,7 @@ import {
   deleteInboxCategoryHandler,
   setConversationCategoryHandler,
   getInboxSummaryHandler,
+  listInAppInboxNotificationsHandler,
   getConversationHandler,
   markReadHandler,
   archiveConversationHandler,
@@ -32,6 +33,7 @@ router.patch ("/inbox/categories/:id",                     requireAuth, updateIn
 router.delete("/inbox/categories/:id",                     requireAuth, deleteInboxCategoryHandler)
 router.put   ("/inbox/conversations/:id/category",          requireAuth, setConversationCategoryHandler)
 router.get   ("/inbox/summary",                            requireAuth, getInboxSummaryHandler)
+router.get   ("/inbox/notifications",                      requireAuth, listInAppInboxNotificationsHandler)
 router.post  ("/inbox/conversations/bulk",                 requireAuth, bulkConversationsHandler)
 router.get   ("/inbox/conversations/:id",                  requireAuth, getConversationHandler)
 router.post  ("/inbox/conversations/:id/read",             requireAuth, markReadHandler)

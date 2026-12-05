@@ -33,6 +33,7 @@ const BusinessMessageSchema = new Schema({
 }, { timestamps: true })
 
 BusinessMessageSchema.index({ conversationId: 1, createdAt: 1 })
+BusinessMessageSchema.index({ workspaceId: 1, mailboxId: 1, direction: 1, createdAt: 1 })
 BusinessMessageSchema.index({ mailboxId: 1, messageId: 1 }, { unique: true, partialFilterExpression: { messageId: { $type: "string" } } })
 BusinessMessageSchema.index({ workspaceId: 1, idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } })
 BusinessMessageSchema.index({ internalDeliveryId: 1 }, { unique: true, partialFilterExpression: { internalDeliveryId: { $type: "string" } } })

@@ -72,6 +72,7 @@ const MessageSchema = new Schema(
 
 MessageSchema.index({ conversationId: 1, createdAt: 1 })
 MessageSchema.index({ userId: 1, createdAt: -1 })
+MessageSchema.index({ userId: 1, direction: 1, createdAt: 1 })
 MessageSchema.index({ messageId: 1 })
 MessageSchema.index({ toAddress: 1, provider: 1, direction: 1, status: 1, updatedAt: -1 })
 MessageSchema.index(

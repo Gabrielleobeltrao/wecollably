@@ -82,7 +82,7 @@ export async function trackOpen(req: Request, res: Response) {
       // ambientes serverless. Em prod com long-running processo, ok.
       if (msg && (msg as any).conversationId && isFirstOpen) {
         const conv = await Conversation.findById((msg as any).conversationId)
-          .select("_id brandId campaignId nextOnrFollowupAt onrSent").lean() as any
+          .select("_id brandId campaignId nextOnrFollowupAt onrSent openedNoreplyEnabled openedNoreplyDelayDays openedNoreplyMode openedNoreplyTemplateId openedNoreplyBody").lean() as any
 
         // Stats: incrementa openCount da brand na PRIMEIRA abertura de cada msg.
         // Conta uma vez por message (não por re-open) → mais fiel a "engajamento".
@@ -101,7 +101,19 @@ export async function trackOpen(req: Request, res: Response) {
           }).catch((err) => console.error("[trackOpen] brand stats update failed:", err))
         }
 
-        if (conv && conv.campaignId) {
+        if (conv?.openedNoreplyEnabled && !conv.onrSent) {
+          const hasContent = conv.openedNoreplyMode === "template"
+            ? !!conv.openedNoreplyTemplateId
+            : !!String(conv.openedNoreplyBody || "").replace(/<[^>]*>/g, "").trim()
+          if (hasContent) {
+            const delayDays = Math.max(0, Math.min(14, Number(conv.openedNoreplyDelayDays ?? 2)))
+            const fireAt = new Date(now.getTime() + delayDays * 86_400_000)
+            await Conversation.updateOne(
+              { _id: conv._id, onrSent: { $ne: true }, nextOnrFollowupAt: null },
+              { $set: { nextOnrFollowupAt: fireAt } },
+            )
+          }
+        } else if (conv && conv.campaignId) {
           // Bump stats.totalOpened (uma vez por mensagem)
           await Campaign.updateOne(
             { _id: conv.campaignId },

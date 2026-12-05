@@ -10,6 +10,38 @@ function normalizeEmail(value: unknown) {
   return String(value || "").trim().toLowerCase()
 }
 
+function internalEmailDomains() {
+  return [...new Set([
+    normalizeEmail(process.env.MAIL_FROM_DOMAIN || "wecollably.com").replace(/^@/, ""),
+    "wecollably.com",
+  ].filter(Boolean))]
+}
+
+function isInternalPlatformEmail(value: unknown, domains: string[]) {
+  const email = normalizeEmail(value)
+  const domain = email.slice(email.lastIndexOf("@") + 1)
+  return email.includes("@") && domains.includes(domain)
+}
+
+function isInternalPlatformEmailExpression(emailExpression: string, domains: string[]) {
+  return {
+    $in: [
+      { $arrayElemAt: [{ $split: [{ $toLower: emailExpression }, "@"] }, 1] },
+      domains,
+    ],
+  }
+}
+
+function externalEmailRows(input: string, variable: string, domains: string[]) {
+  return {
+    $filter: {
+      input: { $ifNull: [input, []] },
+      as: variable,
+      cond: { $not: [isInternalPlatformEmailExpression(`$$${variable}.email`, domains)] },
+    },
+  }
+}
+
 function businessBrandEmailList(workspace: any, teamContacts: Array<{ email: string; firstname?: string }> = []): BrandEmail[] {
   const primaryEmail = normalizeEmail(workspace.contactEmail)
   const rows: Array<{ email: string; firstname?: string; pro: boolean }> = []
@@ -37,10 +69,11 @@ function businessBrandEmailList(workspace: any, teamContacts: Array<{ email: str
  * durable, private history. The pipeline runs in Mongo so a simultaneous
  * Resend webhook cannot be overwritten by a stale read during workspace sync.
  */
-function verificationHistoryFromCurrentList() {
+function verificationHistoryFromCurrentList(internalDomains: string[]) {
+  const visibleExternalRows = externalEmailRows("$emailList", "current", internalDomains)
   const currentListHistory = {
     $map: {
-      input: { $ifNull: ["$emailList", []] },
+      input: visibleExternalRows,
       as: "current",
       in: {
         email: { $toLower: "$$current.email" },
@@ -56,7 +89,7 @@ function verificationHistoryFromCurrentList() {
     $reduce: {
       input: {
         $concatArrays: [
-          { $ifNull: ["$emailVerificationHistory", []] },
+          externalEmailRows("$emailVerificationHistory", "saved", internalDomains),
           currentListHistory,
         ],
       },
@@ -100,7 +133,7 @@ function verificationHistoryFromCurrentList() {
   }
 }
 
-function synchronizedEmailList(emailRows: BrandEmail[]) {
+function synchronizedEmailList(emailRows: BrandEmail[], internalDomains: string[]) {
   return {
     $map: {
       input: { $literal: emailRows },
@@ -133,6 +166,13 @@ function synchronizedEmailList(emailRows: BrandEmail[]) {
               { $ifNull: ["$$current", {}] },
               { $ifNull: ["$$historical", {}] },
               "$$desired",
+              {
+                $cond: [
+                  isInternalPlatformEmailExpression("$$desired.email", internalDomains),
+                  { lastDeliveredAt: null, bouncedAt: null, bounceCount: 0, bounceReason: null },
+                  {},
+                ],
+              },
             ],
           },
         },
@@ -166,6 +206,7 @@ async function getVisibleTeamContacts(workspace: any) {
 }
 
 export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; mime: string } | null) {
+  const internalDomains = internalEmailDomains()
   const { contacts: teamContacts, latestMembershipUpdate } = await getVisibleTeamContacts(workspace)
   const listingUpdatedAt = new Date(Math.max(new Date(workspace.updatedAt || 0).getTime(), latestMembershipUpdate))
   const category = BUSINESS_CATEGORIES.includes(workspace.category) ? workspace.category : "Other"
@@ -193,6 +234,7 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
   const latestDeliveryByEmail = new Map<string, Date>()
   for (const row of [...(priorBrand?.emailVerificationHistory || []), ...(priorBrand?.emailList || [])]) {
     const email = normalizeEmail(row.email)
+    if (isInternalPlatformEmail(email, internalDomains)) continue
     const deliveredAt = row.lastDeliveredAt ? new Date(row.lastDeliveredAt) : null
     if (!email || !deliveredAt || Number.isNaN(deliveredAt.getTime())) continue
     const current = latestDeliveryByEmail.get(email)
@@ -204,7 +246,7 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
   // for the latest delivery date when the embedded Brand field was lost.
   const emailsNeedingRecovery = emailRows
     .map((row) => normalizeEmail(row.email))
-    .filter((email) => email && !latestDeliveryByEmail.has(email))
+    .filter((email) => email && !isInternalPlatformEmail(email, internalDomains) && !latestDeliveryByEmail.has(email))
   if (emailsNeedingRecovery.length) {
     const deliveredMessages = await Message.find({
       toAddress: { $in: emailsNeedingRecovery },
@@ -223,7 +265,9 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
     }
   }
   for (const row of emailRows) {
-    if (!row.lastDeliveredAt) row.lastDeliveredAt = latestDeliveryByEmail.get(normalizeEmail(row.email)) || null
+    if (!isInternalPlatformEmail(row.email, internalDomains) && !row.lastDeliveredAt) {
+      row.lastDeliveredAt = latestDeliveryByEmail.get(normalizeEmail(row.email)) || null
+    }
   }
 
   const update: Record<string, unknown> = {
@@ -258,8 +302,8 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
   await Brand.updateOne(
     { _id: workspace._id },
     [
-      { $set: { emailVerificationHistory: verificationHistoryFromCurrentList(), updatedAt: new Date() } },
-      { $set: { emailList: synchronizedEmailList(emailRows) } },
+      { $set: { emailVerificationHistory: verificationHistoryFromCurrentList(internalDomains), updatedAt: new Date() } },
+      { $set: { emailList: synchronizedEmailList(emailRows, internalDomains) } },
     ] as any,
   )
 }

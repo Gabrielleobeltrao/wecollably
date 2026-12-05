@@ -352,18 +352,20 @@ function AttachmentCard({
 // Versão compacta — uma linha por conv. Avatar pequeno + brand + preview + tempo.
 // Status chip simbólico (ponto colorido por bucket) pra não poluir.
 function CategoryPicker({
-  categories, currentCategoryId, onSelect, onCreate,
+  categories, currentCategoryId, onSelect, onCreate, variant = "row",
 }: {
   categories: InboxCategory[]
   currentCategoryId: string | null
   onSelect: (categoryId: string | null) => void
   onCreate: () => void
+  variant?: "row" | "toolbar"
 }) {
   const [open, setOpen] = useState(false)
   const [menuPosition, setMenuPosition] = useState<React.CSSProperties>({})
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const current = categories.find(category => category.id === currentCategoryId)
+  const toolbar = variant === "toolbar"
   function toggleMenu() {
     if (open) { setOpen(false); return }
     const rect = triggerRef.current?.getBoundingClientRect()
@@ -390,8 +392,27 @@ function CategoryPicker({
   }, [open])
   return (
     <div className="self-center shrink-0" onClick={event => event.stopPropagation()}>
-      <button ref={triggerRef} type="button" onClick={toggleMenu} aria-label={current ? `Category: ${current.name}` : "Assign category"} aria-expanded={open} title={current ? `Category: ${current.name}` : "Assign category"} className={`mx-1 flex h-8 w-8 items-center justify-center rounded-lg transition hover:bg-white ${current ? "" : "text-[#98a2b3] hover:text-[#5e51a8]"}`}>
-        <CategoryGlyph icon={current?.icon} color={current?.color} size={15} className="shrink-0" />
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={toggleMenu}
+        aria-label={current ? `Category: ${current.name}` : "Assign category"}
+        aria-expanded={open}
+        title={current ? `Category: ${current.name}` : "Assign category"}
+        className={toolbar
+          ? `inline-flex h-8 max-w-[132px] items-center gap-1.5 rounded-full border px-2.5 text-[10px] font-semibold transition sm:max-w-[170px] sm:px-3 sm:text-[11px] ${current ? "" : "border-[#e2dcef] bg-white text-[#5e51a8] hover:bg-[#f7f4ff]"}`
+          : `mx-1 flex h-8 w-8 items-center justify-center rounded-lg transition hover:bg-white ${current ? "" : "text-[#98a2b3] hover:text-[#5e51a8]"}`}
+        style={toolbar && current ? {
+          color: current.color,
+          borderColor: `${current.color}55`,
+          backgroundColor: `${current.color}12`,
+        } : undefined}
+      >
+        <CategoryGlyph icon={current?.icon} color={current?.color} size={toolbar ? 14 : 15} className="shrink-0" />
+        {toolbar && <>
+          <span className="min-w-0 truncate">{current?.name || "Category"}</span>
+          <ChevronDown size={12} className="shrink-0 opacity-70" />
+        </>}
       </button>
       {open && <Portal>
         <button type="button" aria-label="Close category picker" className="fixed inset-0 z-[1400] cursor-default bg-transparent" onClick={() => setOpen(false)} />
@@ -846,10 +867,26 @@ export default function Inbox() {
   useEffect(() => {
     let alive = true
     setDraftsLoading(true)
-    listEmailDrafts()
-      .then(result => { if (alive) setDrafts(result.drafts) })
-      .catch((error: any) => { if (alive) setDraftsError(error?.message || "Failed to load drafts") })
-      .finally(() => { if (alive) setDraftsLoading(false) })
+    setDraftsError(null)
+    const loadDrafts = async () => {
+      let lastError: any = null
+      for (let attempt = 0; attempt < 3 && alive; attempt += 1) {
+        try {
+          const result = await listEmailDrafts()
+          if (!alive) return
+          setDrafts(result.drafts)
+          setDraftsError(null)
+          return
+        } catch (error: any) {
+          lastError = error
+          if (attempt < 2) {
+            await new Promise(resolve => window.setTimeout(resolve, 400 * (attempt + 1)))
+          }
+        }
+      }
+      if (alive) setDraftsError(lastError?.message || "Failed to load drafts")
+    }
+    void loadDrafts().finally(() => { if (alive) setDraftsLoading(false) })
     return () => { alive = false }
   }, [])
 
@@ -1172,16 +1209,29 @@ export default function Inbox() {
     lastSummaryRefreshKey.current = refreshKey
     const cached = readInboxCache<InboxSummary>(summaryCacheKey)
     if (cached) setSummary(cached)
-    if (cached && !forceRefresh) return () => { alive = false }
     async function loadSummary() {
-      try {
-        const result = await getInboxSummary(scope)
-        if (!alive) return
-        if (result.summary) {
-          setSummary(result.summary)
-          writeInboxCache(summaryCacheKey, result.summary)
+      // Use the local value for an instant first paint, but always verify it
+      // with the server. Previously a cached zero short-circuited this effect
+      // forever, leaving stale counts on the sidebar for some accounts.
+      for (let attempt = 0; attempt < 12 && alive; attempt += 1) {
+        try {
+          const result = await getInboxSummary(scope, forceRefresh && attempt === 0)
+          if (!alive) return
+          if (result.summary) {
+            setSummary(result.summary)
+            writeInboxCache(summaryCacheKey, result.summary)
+          }
+          // The server refreshes its aggregate asynchronously. Retry stale or
+          // not-yet-created summaries so the initial load doesn't stay blank
+          // (or stuck on an old zero) until the user manually refreshes.
+          if (!result.stale) return
+        } catch {
+          // Keep the last known value visible and retry transient API failures.
         }
-      } catch { /* keep cached summary available */ }
+        if (attempt < 11) {
+          await new Promise(resolve => window.setTimeout(resolve, 500))
+        }
+      }
     }
     void loadSummary()
     return () => { alive = false }
@@ -1347,6 +1397,7 @@ export default function Inbox() {
     followup: summary?.followups ?? 0,
     campaign: summary?.campaign ?? 0,
   }
+  const draftsCountLabel = draftsLoading || draftsError ? "—" : drafts.length
   const activeFilterCount = (dateRange !== "all" ? 1 : 0)
     + (senderFilter ? 1 : 0)
     + (filter !== "all" ? 1 : 0)
@@ -1439,11 +1490,29 @@ export default function Inbox() {
   async function assignCategory(item: ConversationListItem, categoryId: string | null) {
     const previous = item.categoryId
     setItems(current => current.map(row => row.id === item.id ? { ...row, categoryId } : row))
+    setDetail(current => current?.id === item.id ? { ...current, categoryId } : current)
     try {
       await setConversationCategory(item.id, categoryId)
     } catch (error: any) {
       setItems(current => current.map(row => row.id === item.id ? { ...row, categoryId: previous } : row))
+      setDetail(current => current?.id === item.id ? { ...current, categoryId: previous } : current)
       setListErr(error?.message || "Failed to update category")
+    }
+  }
+
+  async function assignActiveCategory(categoryId: string | null) {
+    if (!activeId) return
+    const conversationId = activeId
+    const previous = detail?.categoryId ?? items.find(item => item.id === conversationId)?.categoryId ?? null
+    setDetail(current => current?.id === conversationId ? { ...current, categoryId } : current)
+    setItems(current => current.map(item => item.id === conversationId ? { ...item, categoryId } : item))
+    setDetailErr(null)
+    try {
+      await setConversationCategory(conversationId, categoryId)
+    } catch (error: any) {
+      setDetail(current => current?.id === conversationId ? { ...current, categoryId: previous } : current)
+      setItems(current => current.map(item => item.id === conversationId ? { ...item, categoryId: previous } : item))
+      setDetailErr(error?.message || "Failed to update category")
     }
   }
 
@@ -1463,7 +1532,8 @@ export default function Inbox() {
       }
       if (!categoryEditTargetId && categoryCreateTargetId) {
         const item = items.find(row => row.id === categoryCreateTargetId)
-        if (item) await assignCategory(item, category.id)
+        if (categoryCreateTargetId === activeId) await assignActiveCategory(category.id)
+        else if (item) await assignCategory(item, category.id)
       }
       setCategoryNameDraft("")
       setCategoryColorDraft(CATEGORY_COLORS[0])
@@ -1513,6 +1583,7 @@ export default function Inbox() {
       await deleteInboxCategory(category.id)
       setCategories(current => current.filter(item => item.id !== category.id))
       setItems(current => current.map(item => item.categoryId === category.id ? { ...item, categoryId: null } : item))
+      setDetail(current => current?.categoryId === category.id ? { ...current, categoryId: null } : current)
       if (categoryFilterId === category.id) setFilter("all")
       setCategoryPendingDelete(null)
     } catch (error: any) {
@@ -1902,7 +1973,7 @@ export default function Inbox() {
               })}
             </div>
             <button type="button" onClick={() => { setDraftsView(true); setTab("open"); setFilter("all"); setActiveId(null); setSelectedIds(new Set()) }} className={`mt-1 w-full h-8 px-2 rounded-lg flex items-center gap-2 text-left text-[11px] font-semibold transition ${draftsView ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
-              <FileText size={15} className="shrink-0" /><span className="flex-1">Drafts</span><span className="text-[9px] tabular-nums text-[#98a2b3]">{drafts.length}</span>
+              <FileText size={15} className="shrink-0" /><span className="flex-1">Drafts</span><span title={draftsError ? "Draft count unavailable" : undefined} className="text-[9px] tabular-nums text-[#98a2b3]">{draftsCountLabel}</span>
             </button>
           </div>
 
@@ -2171,6 +2242,13 @@ export default function Inbox() {
             </div>
 
             <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
+              {detail && <CategoryPicker
+                variant="toolbar"
+                categories={categories}
+                currentCategoryId={detail.categoryId ?? null}
+                onSelect={categoryId => void assignActiveCategory(categoryId)}
+                onCreate={() => createCategoryForConversation(activeId)}
+              />}
               {detail && (
                 detail.nextFollowupAt && detail.followupIndex < detail.followupMax ? (
                   <button
@@ -2588,7 +2666,7 @@ export default function Inbox() {
                   })}
                 </div>
                 <button type="button" onClick={() => { setDraftsView(true); setTab("open"); setFilter("all"); setActiveId(null); setSelectedIds(new Set()); setMobileMailboxOpen(false) }} className={`mt-1 w-full h-10 px-2.5 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold transition ${draftsView ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
-                  <FileText size={16} className="shrink-0" /><span className="flex-1">Drafts</span><span className="text-[10px] tabular-nums text-[#98a2b3]">{drafts.length}</span>
+                  <FileText size={16} className="shrink-0" /><span className="flex-1">Drafts</span><span title={draftsError ? "Draft count unavailable" : undefined} className="text-[10px] tabular-nums text-[#98a2b3]">{draftsCountLabel}</span>
                 </button>
               </div>
 

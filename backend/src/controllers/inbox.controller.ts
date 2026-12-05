@@ -227,6 +227,76 @@ export async function getInboxSummaryHandler(req: Request, res: Response) {
 }
 
 /**
+ * GET /inbox/notifications?after=<ISO timestamp>
+ * Minimal, authenticated feed used by the in-app desktop toast layer. It only
+ * returns newly received messages and never includes addresses or message text.
+ */
+export async function listInAppInboxNotificationsHandler(req: Request, res: Response) {
+  const userId = getUserId(req)
+  if (!mongoose.isValidObjectId(userId)) return res.status(401).json({ error: "unauthorized" })
+
+  const now = Date.now()
+  const requestedAfter = typeof req.query.after === "string" ? new Date(req.query.after) : null
+  const after = requestedAfter && Number.isFinite(requestedAfter.getTime())
+    ? new Date(Math.max(now - 24 * 60 * 60 * 1000, Math.min(now, requestedAfter.getTime())))
+    : new Date(now)
+  const userObjectId = new mongoose.Types.ObjectId(userId)
+
+  try {
+    const messages: any[] = await Message.find({
+      userId: userObjectId,
+      direction: "inbound",
+      createdAt: { $gt: after },
+    })
+      .sort({ createdAt: 1, _id: 1 })
+      .limit(30)
+      .select({ _id: 1, conversationId: 1, fromName: 1, createdAt: 1 })
+      .lean()
+
+    if (!messages.length) return res.json({ notifications: [] })
+
+    const conversations: any[] = await Conversation.find({
+      _id: { $in: messages.map((message) => message.conversationId) },
+      userId: userObjectId,
+      deletedAt: null,
+    })
+      .select({ _id: 1, brandId: 1 })
+      .lean()
+    const conversationById = new Map(conversations.map((conversation) => [String(conversation._id), conversation]))
+    const brandIds = [...new Set(conversations.map((conversation) => String(conversation.brandId || "")).filter(mongoose.isValidObjectId))]
+    const brands: any[] = brandIds.length
+      ? await Brand.find({ _id: { $in: brandIds } }).select({ name: 1 }).lean()
+      : []
+    const brandById = new Map(brands.map((brand) => [String(brand._id), String(brand.name || "").trim()]))
+
+    const notifications = messages.flatMap((message) => {
+      const conversationId = String(message.conversationId)
+      const conversation = conversationById.get(conversationId)
+      if (!conversation) return []
+
+      const brandName = String(brandById.get(String(conversation.brandId || "")) || "").trim()
+      const senderName = String(message.fromName || "").trim().split(/\s+/)[0] || ""
+      const safeTitle = brandName && !brandName.includes("@")
+        ? brandName
+        : senderName && !senderName.includes("@") ? senderName : "New message"
+
+      return [{
+        id: String(message._id),
+        title: safeTitle.slice(0, 70),
+        body: "A new message is waiting in your inbox.",
+        url: `/inbox?conv=${encodeURIComponent(conversationId)}`,
+        createdAt: message.createdAt,
+      }]
+    })
+
+    return res.json({ notifications })
+  } catch (error) {
+    console.error("[inbox] in-app notification lookup failed:", error)
+    return res.status(500).json({ error: "could_not_load_inbox_notifications" })
+  }
+}
+
+/**
  * GET /inbox/conversations/:id
  */
 export async function getConversationHandler(req: Request, res: Response) {
@@ -286,6 +356,7 @@ export async function getConversationHandler(req: Request, res: Response) {
     conversation: {
       id:                String(conv._id),
       brandId:           conv.brandId ? String(conv.brandId) : null,
+      categoryId:        conv.categoryId ? String(conv.categoryId) : null,
       brandName:         brand?.name || businessSender?.name || conv.brandEmail || "Unknown sender",
       brandImageUrl:     businessSender?.logoUrl || (conv.brandId ? brandImageUrl(String(conv.brandId), !!brand?.imageData) : null),
       brandTags:         brand?.tags || [],
@@ -904,26 +975,35 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
   const used = await getBillableEmailUsage(userId, user)
   const internal = isPlatformEmailAddress(to)
 
-  // Forwarding consumes the creator's plan quota even when its recipient is
-  // another WeCollably address; only the external provider cost is avoided.
-  let reservation = await User.updateOne(
-    { _id: userId, "emailUsage.monthKey": monthKey, "emailUsage.sent": { $lt: limit } },
-    { $inc: { "emailUsage.sent": 1, totalEmailsSent: 1 } },
-  )
-  if (reservation.modifiedCount === 0) {
-    reservation = await User.updateOne(
-      { _id: userId, "emailUsage.monthKey": { $ne: monthKey } },
-      { $set: { "emailUsage.monthKey": monthKey, "emailUsage.sent": 1 }, $inc: { totalEmailsSent: 1 } },
+  // External forwards reserve one plan email. Internal WeCollab forwards do not.
+  let quotaReserved = false
+  if (!internal) {
+    let reservation = await User.updateOne(
+      { _id: userId, "emailUsage.monthKey": monthKey, "emailUsage.sent": { $lt: limit } },
+      { $inc: { "emailUsage.sent": 1, totalEmailsSent: 1 } },
     )
+    if (reservation.modifiedCount === 0) {
+      reservation = await User.updateOne(
+        { _id: userId, "emailUsage.monthKey": { $ne: monthKey } },
+        { $set: { "emailUsage.monthKey": monthKey, "emailUsage.sent": 1 }, $inc: { totalEmailsSent: 1 } },
+      )
+    }
+    if (reservation.modifiedCount === 0) {
+      return res.status(403).json({ error: "email_month_quota_exceeded", limit, used, remaining: Math.max(0, limit - used), requested: 1 })
+    }
+    quotaReserved = true
   }
-  if (reservation.modifiedCount === 0) {
-    return res.status(403).json({ error: "email_month_quota_exceeded", limit, used, remaining: Math.max(0, limit - used), requested: 1 })
+
+  const releaseQuota = async () => {
+    if (!quotaReserved) return
+    await User.updateOne({ _id: userId, "emailUsage.monthKey": monthKey }, { $inc: { "emailUsage.sent": -1, totalEmailsSent: -1 } })
+    quotaReserved = false
   }
 
   try {
     const sourceAttachments = Array.isArray(message.attachments) ? message.attachments : []
     if (sourceAttachments.length > 5) {
-      await User.updateOne({ _id: userId, "emailUsage.monthKey": monthKey }, { $inc: { "emailUsage.sent": -1, totalEmailsSent: -1 } })
+      await releaseQuota()
       return res.status(400).json({ error: "too_many_attachments", max: 5 })
     }
 
@@ -935,7 +1015,7 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
       if (!info) throw Object.assign(new Error("forward_attachment_unavailable"), { code: "forward_attachment_unavailable" })
       totalBytes += info.length
       if (totalBytes > 10 * 1024 * 1024) {
-        await User.updateOne({ _id: userId, "emailUsage.monthKey": monthKey }, { $inc: { "emailUsage.sent": -1, totalEmailsSent: -1 } })
+        await releaseQuota()
         return res.status(413).json({ error: "attachments_too_large", maxBytes: 10 * 1024 * 1024 })
       }
 
@@ -983,13 +1063,10 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
     const trackingId = internal ? undefined : newTrackingId()
     const trackedHtml = internal ? html : injectOpenPixel(html, getPublicApiBaseUrl(), trackingId!)
     const result = await startCustomEmail({ userId, toEmail: to, subject, html: trackedHtml, text, trackingId, attachments })
-    void notifyUsageThresholdAlerts(userId)
+    if (!internal) void notifyUsageThresholdAlerts(userId)
     return res.json({ ok: true, ...result })
   } catch (error: any) {
-    await User.updateOne(
-      { _id: userId, "emailUsage.monthKey": monthKey, "emailUsage.sent": { $gt: 0 } },
-      { $inc: { "emailUsage.sent": -1, totalEmailsSent: -1 } },
-    ).catch(() => {})
+    await releaseQuota().catch(() => {})
     if (error?.code === "email_month_quota_exceeded") {
       return res.status(403).json({
         error: "email_month_quota_exceeded",

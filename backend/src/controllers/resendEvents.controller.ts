@@ -30,6 +30,12 @@ type ResendEvent = {
   }
 }
 
+function isInternalPlatformAddress(value: unknown) {
+  const address = String(value || "").trim().toLowerCase()
+  const domain = String(process.env.MAIL_FROM_DOMAIN || "wecollably.com").trim().toLowerCase().replace(/^@/, "")
+  return address.endsWith(`@${domain}`) || address.endsWith("@wecollably.com")
+}
+
 function brandEmailVerificationPipeline(
   targets: string[],
   kind: "delivered" | "bounced",
@@ -249,7 +255,9 @@ export async function resendEventsWebhook(req: Request, res: Response) {
   // do payload. Brand é catálogo global → 1 evento atualiza pra todos os creators.
   const targets = (msg?.toAddress ? [String(msg.toAddress)] : recipients)
     .map((e: string) => String(e).toLowerCase().trim())
-    .filter(Boolean)
+    // WeCollably addresses are routed into product inboxes, not delivered by
+    // Resend. They have no provider delivery/bounce verification state.
+    .filter((email: string) => Boolean(email) && !isInternalPlatformAddress(email))
 
   // ===== Delivery/bounce status for brand contacts =====
   // Keep the current contact row and a private, durable history in sync. The
