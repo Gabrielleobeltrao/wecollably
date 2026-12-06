@@ -32,6 +32,7 @@ import BusinessHome from './pages/business/BusinessHome'
 import BusinessInbox from './pages/business/BusinessInbox'
 import BusinessCreators from './pages/business/BusinessCreators'
 import BusinessProfile from './pages/business/BusinessProfile'
+import BusinessAccount from './pages/business/BusinessAccount'
 import BusinessManage from './pages/business/BusinessManage'
 import { fetchCurrentUser } from './lib/api'
 import BrandLoadingLogo from './components/BrandLoadingLogo'
@@ -169,6 +170,7 @@ function App() {
               <Route path="creators" element={<BusinessCreators />} />
               <Route path="manage" element={<BusinessManage />} />
               <Route path="profile" element={<BusinessProfile />} />
+              <Route path="account" element={<BusinessAccount />} />
             </Route>
           </Route>
         </Route>
