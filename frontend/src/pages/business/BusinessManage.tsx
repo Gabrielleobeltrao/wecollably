@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Check, ChevronDown, Copy, Eye, EyeOff, KeyRound, LoaderCircle, Mail, Pencil, Plus, Search, ShieldCheck, Trash2, UsersRound, X } from "lucide-react"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
 import Portal from "../../components/Portal"
@@ -6,6 +6,7 @@ import {
   createBusinessCustomRole,
   createBusinessTeamMember,
   deleteBusinessCustomRole,
+  getBusinessTeamMembers,
   getBusinessTeamLoginOptions,
   removeBusinessMember,
   resendBusinessTeamSetupEmail,
@@ -83,7 +84,11 @@ export default function BusinessManage() {
   const isAdmin = ["owner", "admin"].includes(overview.membership.role)
   const canManage = isAdmin || overview.membership.permissions.canManageTeam
   const canManageRoles = isAdmin || overview.membership.permissions.canManageRoles
-  const displayedMembers = overview.team
+  const [teamMembers, setTeamMembers] = useState<Member[]>([])
+  const [teamPage, setTeamPage] = useState(1)
+  const [teamPagination, setTeamPagination] = useState(overview.teamPagination)
+  const [membersLoading, setMembersLoading] = useState(true)
+  const [membersReloadVersion, setMembersReloadVersion] = useState(0)
   const [createModalOpen, setCreateModalOpen] = useState(false)
   const [roleModalOpen, setRoleModalOpen] = useState(false)
   const [editingRole, setEditingRole] = useState<BusinessCustomRole | null>(null)
@@ -101,6 +106,8 @@ export default function BusinessManage() {
   const [selectedLoginEmail, setSelectedLoginEmail] = useState("")
   const [customLoginSelected, setCustomLoginSelected] = useState(false)
   const [customLoginLocalPart, setCustomLoginLocalPart] = useState("")
+  const [customLoginError, setCustomLoginError] = useState("")
+  const customLoginInputRef = useRef<HTMLInputElement>(null)
   const [loginOptionsLoading, setLoginOptionsLoading] = useState(false)
   const [loginOptionsError, setLoginOptionsError] = useState("")
   const [loginOptionsRetry, setLoginOptionsRetry] = useState(0)
@@ -119,14 +126,29 @@ export default function BusinessManage() {
   const loginEmailForCreation = customLoginSelected
     ? `${customLoginLocalPart.trim().toLowerCase()}@${overview.mailDomain}`
     : selectedLoginEmail
-  const filteredMembers = useMemo(() => {
-    const term = memberSearch.trim().toLowerCase()
-    return displayedMembers.filter((member) => {
-      if (memberRoleFilter !== "all" && member.role !== memberRoleFilter) return false
-      if (!term) return true
-      return [member.name, member.email, member.platformEmail].some((value) => value.toLowerCase().includes(term))
-    })
-  }, [displayedMembers, memberSearch, memberRoleFilter])
+
+  useEffect(() => {
+    if (!canManage) return
+    let active = true
+    setMembersLoading(true)
+    const timer = window.setTimeout(() => {
+      getBusinessTeamMembers({ page: teamPage, pageSize: 6, search: memberSearch.trim(), role: memberRoleFilter })
+        .then((result) => {
+          if (!active) return
+          setTeamMembers(result.members)
+          setTeamPagination({ page: result.page, pageSize: result.pageSize, total: result.total, totalPages: result.totalPages })
+          if (result.page !== teamPage) setTeamPage(result.page)
+        })
+        .catch((cause: any) => { if (active) setError(String(cause?.message || "Could not load workspace members.")) })
+        .finally(() => { if (active) setMembersLoading(false) })
+    }, memberSearch ? 250 : 0)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [canManage, teamPage, memberSearch, memberRoleFilter, membersReloadVersion])
+
+  async function refreshWorkspaceAndMembers() {
+    await refresh()
+    setMembersReloadVersion((version) => version + 1)
+  }
 
   function setCreateRole(value: AssignableRole) {
     setCreateRoleValue(value)
@@ -158,7 +180,7 @@ export default function BusinessManage() {
     try {
       if (editingRole) await updateBusinessCustomRole(editingRole.id, { name: roleName, description: roleDescription, permissions: rolePermissions })
       else await createBusinessCustomRole({ name: roleName, description: roleDescription, permissions: rolePermissions })
-      await refresh()
+      await refreshWorkspaceAndMembers()
       setRoleModalOpen(false)
       setNotice(editingRole ? `Role “${roleName}” updated. Members inherit the update unless they have individual overrides.` : `Role “${roleName}” created and ready to assign.`)
     } catch (cause: any) { setError(String(cause?.message || "Could not save this role.")) }
@@ -168,7 +190,7 @@ export default function BusinessManage() {
   async function deleteRole(role: BusinessCustomRole) {
     if (!canManageRoles || busyId || !window.confirm(`Delete the “${role.name}” role? It must not be assigned to any team member or pending invitation.`)) return
     setBusyId(`role-delete:${role.id}`); setError(""); setNotice("")
-    try { await deleteBusinessCustomRole(role.id); await refresh(); setNotice(`Role “${role.name}” deleted.`) }
+    try { await deleteBusinessCustomRole(role.id); await refreshWorkspaceAndMembers(); setNotice(`Role “${role.name}” deleted.`) }
     catch (cause: any) { setError(String(cause?.message || "Could not delete this role.")) }
     finally { setBusyId("") }
   }
@@ -214,11 +236,16 @@ export default function BusinessManage() {
     event.preventDefault()
     if (!canManage || busyId) return
     if (customLoginSelected && !customLoginValid) {
-      setError("Enter a valid custom WeCollably address name.")
+      setError("")
+      setCustomLoginError(customLoginLocalPart.trim()
+        ? "Enter a valid custom WeCollably™ address name."
+        : "Enter a custom WeCollably™ address before creating this account.")
+      customLoginInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })
+      customLoginInputRef.current?.focus()
       return
     }
     if (!customLoginSelected && !selectedLoginEmail) {
-      setError("Choose one available WeCollably address.")
+      setError("Choose one available WeCollably™ address.")
       return
     }
     setBusyId("create-account"); setError(""); setNotice(""); setCreatedAccount(null)
@@ -235,13 +262,14 @@ export default function BusinessManage() {
       setSelectedLoginEmail("")
       setCustomLoginSelected(false)
       setCustomLoginLocalPart("")
+      setCustomLoginError("")
       setInitialAccessExpanded(false)
       setPermissions(INITIAL_PERMISSIONS)
       setCreateRoleValue("custom")
       setCreateRoleBasePermissions(null)
       setShowEmailToCreators(false)
       setNotice(result.accessCodeSent ? `Team account created. A temporary sign-in code was sent to ${result.member.recoveryEmail}.` : `Team account created, but the temporary sign-in code could not be sent to ${result.member.recoveryEmail}.`)
-      await refresh()
+      await refreshWorkspaceAndMembers()
       setCreateModalOpen(false)
     } catch (cause: any) {
       setError(teamAccountErrorMessage(cause))
@@ -266,7 +294,7 @@ export default function BusinessManage() {
     setBusyId(member.userId); setError(""); setNotice("")
     try {
       await updateBusinessMemberPermissions(member.userId, member.role as Exclude<Member["role"], "owner">, next, nextShowEmailToCreators === member.showEmailToCreators ? undefined : nextShowEmailToCreators, member.customRoleId)
-      await refresh()
+      await refreshWorkspaceAndMembers()
       setNotice(`Access updated for ${member.name}.`)
     } catch (cause: any) { setError(String(cause?.message || "Could not update teammate access.")) }
     finally { setBusyId("") }
@@ -288,7 +316,7 @@ export default function BusinessManage() {
     setBusyId(member.userId); setError(""); setNotice("")
     try {
       await updateBusinessMemberRole(member.userId, role, customRoleId, nextPermissions)
-      await refresh()
+      await refreshWorkspaceAndMembers()
       setExpandedMemberId(role === "admin" ? "" : member.userId)
       setNotice(`${member.name} is now ${customRoleId ? overview.roles.find((item) => item.id === customRoleId)?.name : roleLabel(role)}.`)
     } catch (cause: any) { setError(String(cause?.message || "Could not update this member’s role.")) }
@@ -298,7 +326,7 @@ export default function BusinessManage() {
   async function removeMember(userId: string) {
     if (!canManage || busyId || !window.confirm("Remove this teammate from the business workspace?")) return
     setBusyId(userId); setError(""); setNotice("")
-    try { await removeBusinessMember(userId); await refresh(); setNotice("Teammate removed from the workspace.") }
+    try { await removeBusinessMember(userId); await refreshWorkspaceAndMembers(); setNotice("Teammate removed from the workspace.") }
     catch (cause: any) { setError(String(cause?.message || "Could not remove this teammate.")) }
     finally { setBusyId("") }
   }
@@ -309,18 +337,29 @@ export default function BusinessManage() {
     <header className="mb-6 flex items-start gap-3">
       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#f3effb] text-[#6d5da2]"><UsersRound size={21} /></span>
       <div className="min-w-0 flex-1"><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-[#8a7db5]">Business workspace</p><h1 className="mt-1 text-2xl font-black tracking-tight text-[#2f2b54]">Team management</h1><p className="mt-1 max-w-2xl text-sm leading-6 text-[#89839a]">Manage your team and inbox access first, then create reusable custom roles below.</p></div>
-      <div className="flex shrink-0 flex-wrap justify-end gap-2">{canManageRoles && <button type="button" onClick={() => openRoleEditor()} className="inline-flex h-10 items-center gap-2 rounded-full border border-[#ded6ed] bg-white px-3.5 text-xs font-bold text-[#655393] shadow-sm transition hover:bg-[#faf8fd] sm:px-4"><Plus size={15} /><span>Create role</span></button>}{canManage && <button type="button" onClick={() => { setError(""); setCreateModalOpen(true) }} className="inline-flex h-10 items-center gap-2 rounded-full gradient-brand px-3.5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 sm:px-5"><Plus size={15} /><span className="hidden sm:inline">Create team account</span><span className="sm:hidden">Create</span></button>}</div>
+      <div className="flex shrink-0 flex-wrap justify-end gap-2">{canManageRoles && <button type="button" onClick={() => openRoleEditor()} className="inline-flex h-10 items-center gap-2 rounded-full border border-[#ded6ed] bg-white px-3.5 text-xs font-bold text-[#655393] shadow-sm transition hover:bg-[#faf8fd] sm:px-4"><Plus size={15} /><span>Create role</span></button>}{canManage && <button type="button" onClick={() => { setError(""); setCustomLoginError(""); setCreateModalOpen(true) }} className="inline-flex h-10 items-center gap-2 rounded-full gradient-brand px-3.5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 sm:px-5"><Plus size={15} /><span className="hidden sm:inline">Create team account</span><span className="sm:hidden">Create</span></button>}</div>
     </header>
 
     {notice && <div role="status" className="mb-4 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">{notice}</div>}
     {error && !createModalOpen && <div role="alert" className="mb-4 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">{error}</div>}
-    {createdAccount && <div role="status" className="mb-4 rounded-2xl border border-[#e6e1f0] bg-white p-4 shadow-sm"><div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-bold text-[#3b3655]">Latest team account</div><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${createdAccount.accessCodeSent ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{createdAccount.accessCodeSent ? "Access code sent" : "Access code not sent"}</span></div><div className="mt-3 flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1 break-all text-sm font-semibold text-[#514a63]">{createdAccount.platformEmail}</span><button type="button" onClick={() => void navigator.clipboard?.writeText(createdAccount.platformEmail)} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#f8f6fb] px-3 text-[10px] font-bold text-[#655393]"><Copy size={13} /> Copy login</button></div><p className="mt-2 text-[10px] leading-5 text-[#89839a]">The one-time first-access code and future recovery messages go to {createdAccount.recoveryEmail}. The teammate signs in with the WeCollably address above.</p>{!createdAccount.accessCodeSent && <button type="button" onClick={() => void resendSetupEmail()} disabled={busyId === "setup-email"} className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-full border border-[#ded6ed] bg-white px-3 text-[10px] font-bold text-[#655393] disabled:opacity-50">{busyId === "setup-email" ? "Sending…" : <><Mail size={12} /> Resend access code</>}</button>}</div>}
+    {createdAccount && <div role="status" className="mb-4 rounded-2xl border border-[#e6e1f0] bg-white p-4 shadow-sm"><div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-bold text-[#3b3655]">Latest team account</div><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${createdAccount.accessCodeSent ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{createdAccount.accessCodeSent ? "Access code sent" : "Access code not sent"}</span></div><div className="mt-3 flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1 break-all text-sm font-semibold text-[#514a63]">{createdAccount.platformEmail}</span><button type="button" onClick={() => void navigator.clipboard?.writeText(createdAccount.platformEmail)} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#f8f6fb] px-3 text-[10px] font-bold text-[#655393]"><Copy size={13} /> Copy login</button></div><p className="mt-2 text-[10px] leading-5 text-[#89839a]">The one-time first-access code and future recovery messages go to {createdAccount.recoveryEmail}. The teammate signs in with the WeCollably™ address above.</p>{!createdAccount.accessCodeSent && <button type="button" onClick={() => void resendSetupEmail()} disabled={busyId === "setup-email"} className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-full border border-[#ded6ed] bg-white px-3 text-[10px] font-bold text-[#655393] disabled:opacity-50">{busyId === "setup-email" ? "Sending…" : <><Mail size={12} /> Resend access code</>}</button>}</div>}
 
     {canManage && <section className="mb-10 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:p-6 lg:p-7">
-      <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><UsersRound size={17} className="text-[#7b6ca8]" /> Workspace members</div><p className="mt-1 text-xs text-[#89839a]">{overview.team.length} member{overview.team.length === 1 ? "" : "s"}</p><p className="mt-1 max-w-2xl text-[10px] leading-4 text-[#9690a4]">These are roles inside this Business workspace only; they never grant WeCollab platform-admin access. Change a member’s role on their row. <strong className="font-semibold text-[#746d84]">Permissions</strong> opens detailed inbox, mailbox, and creator access. Business Admin has full workspace access; use Sender or Viewer for custom permissions.</p></div><div className="flex w-full flex-wrap gap-2 sm:w-auto"><label className="relative min-w-[180px] flex-1 sm:w-64 sm:flex-none"><Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9690a4]" /><input value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder="Find a member" aria-label="Search workspace members" className="h-9 w-full rounded-full border border-[#e7e2ef] bg-[#fbfaff] pl-9 pr-3 text-xs text-[#302b4e] outline-none placeholder:text-[#a49db1] focus:border-[#8e80bf]" /></label><select value={memberRoleFilter} onChange={(event) => setMemberRoleFilter(event.target.value as typeof memberRoleFilter)} aria-label="Filter members by role" className="h-9 min-w-32 rounded-full border border-[#e7e2ef] bg-white px-3 text-xs font-semibold text-[#625b76] outline-none focus:border-[#8e80bf]"><option value="all">All roles</option><option value="owner">Owner</option><option value="admin">Business Admin</option><option value="sender">Sender</option><option value="viewer">Viewer</option><option value="custom">Custom access</option></select></div></div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><UsersRound size={17} className="text-[#7b6ca8]" /> Workspace members</div>
+          <p className="mt-1 text-xs text-[#89839a]">{teamPagination.total} member{teamPagination.total === 1 ? "" : "s"}</p>
+          <p className="mt-1 max-w-2xl text-[10px] leading-4 text-[#9690a4]">These are roles inside this Business workspace only; they never grant WeCollab platform-admin access. Change a member’s role on their row. <strong className="font-semibold text-[#746d84]">Permissions</strong> opens detailed inbox, mailbox, and creator access. Business Admin has full workspace access; use Sender or Viewer for custom permissions.</p>
+        </div>
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <label className="relative min-w-[180px] flex-1 sm:w-64 sm:flex-none"><Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9690a4]" /><input value={memberSearch} onChange={(event) => { setMemberSearch(event.target.value); setTeamPage(1) }} placeholder="Find a member" aria-label="Search workspace members" className="h-9 w-full rounded-full border border-[#e7e2ef] bg-[#fbfaff] pl-9 pr-3 text-xs text-[#302b4e] outline-none placeholder:text-[#a49db1] focus:border-[#8e80bf]" /></label>
+          <select value={memberRoleFilter} onChange={(event) => { setMemberRoleFilter(event.target.value as typeof memberRoleFilter); setTeamPage(1) }} aria-label="Filter members by role" className="h-9 min-w-32 rounded-full border border-[#e7e2ef] bg-white px-3 text-xs font-semibold text-[#625b76] outline-none focus:border-[#8e80bf]"><option value="all">All roles</option><option value="owner">Owner</option><option value="admin">Business Admin</option><option value="sender">Sender</option><option value="viewer">Viewer</option><option value="custom">Custom access</option></select>
+        </div>
+      </div>
 
       <div className="mt-4 space-y-3">
-        {filteredMembers.map((member) => {
+        {membersLoading && teamMembers.length === 0 && <div role="status" className="flex h-24 items-center justify-center text-xs font-semibold text-[#8d849f]"><LoaderCircle size={15} className="mr-2 animate-spin" /> Loading members…</div>}
+        {teamMembers.map((member) => {
           const isCurrentUser = member.userId === overview.membership.userId
           const isExpanded = expandedMemberId === member.userId
           const isFullAccess = member.role === "owner" || member.role === "admin"
@@ -337,21 +376,29 @@ export default function BusinessManage() {
             {isExpanded && <div className="border-t border-[#f0edf5] px-3.5 pb-4 sm:px-4">{member.role === "owner" ? <p className="pt-4 text-[11px] leading-5 text-[#89839a]">Owner is the creator and highest role. It has full access and is protected. This is separate from WeCollab platform administration.</p> : member.role === "admin" ? <><div className="mt-3 rounded-xl border border-[#e8e2f2] bg-[#faf8fd] p-3 text-[11px] leading-5 text-[#746b8b]"><strong className="font-bold text-[#625486]">Business Admin is a full-access preset.</strong> Its workspace permissions are locked. This does not grant WeCollab platform-admin access.</div><PermissionEditor permissions={member.permissions} basePermissions={member.roleBasePermissions} mailboxes={overview.mailboxes} showEmailToCreators={member.showEmailToCreators} canToggleCreatorVisibility={isAdmin || overview.membership.permissions.canManageCreatorVisibility} disabled={Boolean(busyId)} lockAccessControls onSave={(next, nextShowEmailToCreators) => void saveMember(member, next, nextShowEmailToCreators)} /></> : <PermissionEditor permissions={member.permissions} basePermissions={member.roleBasePermissions} mailboxes={overview.mailboxes} showEmailToCreators={member.showEmailToCreators} canToggleCreatorVisibility={isAdmin || overview.membership.permissions.canManageCreatorVisibility} disabled={Boolean(busyId)} onSave={(next, nextShowEmailToCreators) => void saveMember(member, next, nextShowEmailToCreators)} />}</div>}
           </article>
         })}
-        {filteredMembers.length === 0 && <div className="rounded-2xl border border-dashed border-[#e5dfed] px-4 py-10 text-center"><UsersRound size={22} className="mx-auto text-[#c5bed1]" /><p className="mt-2 text-xs font-semibold text-[#625b76]">No members match those filters.</p><button type="button" onClick={() => { setMemberSearch(""); setMemberRoleFilter("all") }} className="mt-2 text-[10px] font-bold text-[#655393] hover:underline">Clear search and role</button></div>}
+        {!membersLoading && teamMembers.length === 0 && <div className="rounded-2xl border border-dashed border-[#e5dfed] px-4 py-10 text-center"><UsersRound size={22} className="mx-auto text-[#c5bed1]" /><p className="mt-2 text-xs font-semibold text-[#625b76]">No members match those filters.</p><button type="button" onClick={() => { setMemberSearch(""); setMemberRoleFilter("all"); setTeamPage(1) }} className="mt-2 text-[10px] font-bold text-[#655393] hover:underline">Clear search and role</button></div>}
       </div>
+      {teamPagination.total > 0 && <div className="mt-4 flex flex-col gap-3 border-t border-[#f0edf5] pt-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-[10px] font-medium text-[#89839a]">Showing {(teamPagination.page - 1) * teamPagination.pageSize + 1}–{Math.min(teamPagination.page * teamPagination.pageSize, teamPagination.total)} of {teamPagination.total} members{membersLoading ? " · Updating…" : ""}</p>
+        <div className="flex items-center justify-between gap-2 sm:justify-end">
+          <button type="button" onClick={() => setTeamPage((page) => Math.max(1, page - 1))} disabled={teamPagination.page <= 1 || membersLoading} className="h-8 rounded-full border border-[#e7e2ef] px-3 text-[10px] font-bold text-[#655393] transition hover:bg-[#faf8fd] disabled:cursor-not-allowed disabled:opacity-45">Previous</button>
+          <span className="min-w-16 text-center text-[10px] font-bold tabular-nums text-[#746d84]">{teamPagination.page} / {teamPagination.totalPages}</span>
+          <button type="button" onClick={() => setTeamPage((page) => Math.min(teamPagination.totalPages, page + 1))} disabled={teamPagination.page >= teamPagination.totalPages || membersLoading} className="h-8 rounded-full border border-[#e7e2ef] px-3 text-[10px] font-bold text-[#655393] transition hover:bg-[#faf8fd] disabled:cursor-not-allowed disabled:opacity-45">Next</button>
+        </div>
+      </div>}
     </section>}
 
     {(canManageRoles || overview.roles.length > 0) && <section className="mb-4 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:p-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><KeyRound size={16} className="text-[#7b6ca8]" /> Custom roles</div><p className="mt-1 max-w-2xl text-[10px] leading-5 text-[#89839a]">Roles are reusable permission sets. Members inherit future role updates; personal changes are shown as overrides and stay unique to that member.</p></div><span className="rounded-full bg-[#f4effb] px-2.5 py-1 text-[9px] font-bold text-[#655393]">{overview.roles.length} saved</span></div>{overview.roles.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{overview.roles.map((role) => <article key={role.id} className="rounded-2xl border border-[#eeeaf5] bg-[#fdfcff] p-3.5"><div className="flex items-start gap-2"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f2eef9] text-[#6d5da2]"><ShieldCheck size={15} /></span><div className="min-w-0 flex-1"><h2 className="truncate text-xs font-extrabold text-[#3b3655]">{role.name}</h2><p className="mt-1 line-clamp-2 min-h-8 text-[10px] leading-4 text-[#89839a]">{role.description || "No description added."}</p></div></div><div className="mt-3 flex flex-wrap gap-1.5"><AccessTag enabled={role.permissions.canSearchCreators} label="Creators" /><AccessTag enabled={role.permissions.canReadInbox} label="Inbox" /><AccessTag enabled={role.permissions.canEditBusinessProfile} label="Profile" /><AccessTag enabled={role.permissions.canManageTeam} label="Team" /></div>{canManageRoles && <div className="mt-3 flex justify-end gap-2"><button type="button" onClick={() => openRoleEditor(role)} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e7e2ef] px-3 text-[10px] font-bold text-[#655393] hover:bg-white"><Pencil size={11} /> Edit</button><button type="button" disabled={busyId === `role-delete:${role.id}`} onClick={() => void deleteRole(role)} className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[10px] font-bold text-[#9b6d7e] hover:bg-red-50 disabled:opacity-50"><Trash2 size={11} /> Delete</button></div>}</article>)}</div> : <p className="mt-3 rounded-xl border border-dashed border-[#e7e2ef] px-3 py-4 text-center text-[10px] text-[#9690a4]">No custom roles yet. Create one with the exact inboxes and workspace actions this team needs.</p>}</section>}
 
     {createModalOpen && <Portal><div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget && !busyId) setCreateModalOpen(false) }}><section role="dialog" aria-modal="true" aria-labelledby="create-team-account-title" onMouseDown={(event) => event.stopPropagation()} className="flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-[#e6e1ed] bg-white shadow-2xl">
-      <header className="flex shrink-0 items-start gap-3 border-b border-[#eeeaf4] px-5 py-4 sm:px-6"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f3effb] text-[#6d5da2]"><Plus size={18} /></span><div className="min-w-0 flex-1"><h2 id="create-team-account-title" className="text-sm font-extrabold text-[#302b4e]">Create a team account</h2><p className="mt-1 text-[11px] leading-5 text-[#89839a]">Set up a fixed WeCollably sign-in address, recovery email, and the access this teammate needs.</p></div><button type="button" onClick={() => setCreateModalOpen(false)} disabled={Boolean(busyId)} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#77718b] transition hover:bg-[#f3f1f7] disabled:opacity-40"><X size={17} /></button></header>
+      <header className="flex shrink-0 items-start gap-3 border-b border-[#eeeaf4] px-5 py-4 sm:px-6"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f3effb] text-[#6d5da2]"><Plus size={18} /></span><div className="min-w-0 flex-1"><h2 id="create-team-account-title" className="text-sm font-extrabold text-[#302b4e]">Create a team account</h2><p className="mt-1 text-[11px] leading-5 text-[#89839a]">Set up a fixed WeCollably™ sign-in address, recovery email, and the access this teammate needs.</p></div><button type="button" onClick={() => setCreateModalOpen(false)} disabled={Boolean(busyId)} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#77718b] transition hover:bg-[#f3f1f7] disabled:opacity-40"><X size={17} /></button></header>
       <form onSubmit={createTeamAccount} className="flex min-h-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
-          <section><p className="mb-3 text-[10px] leading-5 text-[#89839a]">The WeCollably address is the teammate’s platform login. They can use a suggested address or choose a custom one. A one-time access code goes to their separate recovery email, and they create their own password after signing in.</p><div className="grid gap-3 sm:grid-cols-2">
+          <section><p className="mb-3 text-[10px] leading-5 text-[#89839a]">The WeCollably™ address is the teammate’s platform login. They can use a suggested address or choose a custom one. A one-time access code goes to their separate recovery email, and they create their own password after signing in.</p><div className="grid gap-3 sm:grid-cols-2">
             <label><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">First name</span><input autoComplete="given-name" required minLength={2} maxLength={80} value={firstName} onChange={(event) => { setFirstName(event.target.value); setLoginOptions([]); setSelectedLoginEmail("") }} placeholder="First name" className="h-11 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf]" /></label>
             <label><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Last name</span><input autoComplete="family-name" required minLength={2} maxLength={80} value={lastName} onChange={(event) => { setLastName(event.target.value); setLoginOptions([]); setSelectedLoginEmail("") }} placeholder="Last name" className="h-11 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf]" /></label>
-            <fieldset className="sm:col-span-2"><legend className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">WeCollably email address</legend><div className="mb-2 flex flex-wrap gap-2"><button type="button" aria-pressed={!customLoginSelected} onClick={() => setCustomLoginSelected(false)} className={`h-8 rounded-full border px-3 text-[10px] font-bold transition ${!customLoginSelected ? "border-[#b9add8] bg-[#f5f1fb] text-[#655393]" : "border-[#e7e2ef] bg-white text-[#89839a]"}`}>Suggested</button><button type="button" aria-pressed={customLoginSelected} onClick={() => setCustomLoginSelected(true)} className={`h-8 rounded-full border px-3 text-[10px] font-bold transition ${customLoginSelected ? "border-[#b9add8] bg-[#f5f1fb] text-[#655393]" : "border-[#e7e2ef] bg-white text-[#89839a]"}`}>Custom</button></div>{customLoginSelected ? <div><label className="block"><span className="mb-1 block text-[9px] font-bold text-[#746d84]">Custom address</span><span className="flex h-11 items-center overflow-hidden rounded-xl border border-[#e7e2ef] bg-white focus-within:border-[#8e80bf]"><input value={customLoginLocalPart} onChange={(event) => setCustomLoginLocalPart(event.target.value.trim().toLowerCase())} maxLength={64} autoComplete="off" aria-label="Custom WeCollably email name" placeholder="yourname.business" className="h-full min-w-0 flex-1 bg-transparent px-3 text-sm text-[#302b4e] outline-none placeholder:text-[#aaa4b8]" /><span className="shrink-0 border-l border-[#eeeaf4] bg-[#faf9fc] px-3 text-xs font-semibold text-[#746d84]">@{overview.mailDomain}</span></span></label><p className="mt-1 text-[10px] text-[#9690a4]">Use letters, numbers, periods, underscores, plus signs, or hyphens. This address stays reserved for this account.</p>{customLoginLocalPart && !customLoginValid && <p className="mt-1 text-[10px] font-semibold text-amber-700">Enter a valid, available-style address name without consecutive periods or reserved system names.</p>}</div> : loginOptionsLoading ? <div role="status" className="flex h-11 items-center gap-2 rounded-xl border border-[#e7e2ef] bg-[#f8f7fb] px-3 text-xs font-semibold text-[#77718f]"><LoaderCircle size={14} className="animate-spin" /> Checking available addresses…</div> : loginOptions.length ? <div className="grid gap-2 sm:grid-cols-2">{loginOptions.map((email, index) => <label key={email} className={`flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 transition ${selectedLoginEmail === email ? "border-[#b9add8] bg-[#f5f1fb]" : "border-[#e7e2ef] bg-white hover:bg-[#faf9fc]"}`}><input type="radio" name="business-team-login-email" checked={selectedLoginEmail === email} onChange={() => { setSelectedLoginEmail(email); setCustomLoginSelected(false) }} className="h-4 w-4 shrink-0 accent-[#66558f]" /><span className="min-w-0 flex-1 break-all text-xs font-semibold text-[#514a68]">{email}</span>{index === 0 && <span className="shrink-0 rounded-full bg-white px-2 py-1 text-[8px] font-bold uppercase tracking-wide text-[#7666a6]">Suggested</span>}</label>)}</div> : <div className={`rounded-xl border px-3 py-2.5 text-[10px] ${loginOptionsError ? "border-amber-200 bg-amber-50 text-amber-800" : "border-dashed border-[#e7e2ef] bg-[#faf9fc] text-[#9690a4]"}`}>{loginOptionsError || "Enter first and last name to see available sign-in options, or choose a custom address."}</div>}<span className="mt-1 block text-[10px] text-[#9690a4]">The selected WeCollably address is used to sign in. The address is checked for availability when the account is created.</span></fieldset>
-            <label className="sm:col-span-2"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Security / recovery email</span><input type="email" autoComplete="email" required value={recoveryEmail} onChange={(event) => setRecoveryEmail(event.target.value)} placeholder="teammate@company.com" className="h-11 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf]" /><span className="mt-1 block text-[10px] text-[#9690a4]">Receives the one-time first-access code and account recovery messages. It is separate from the WeCollably sign-in address.</span></label>
+            <fieldset className="sm:col-span-2"><legend className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">WeCollably™ email address</legend><div className="mb-2 flex flex-wrap gap-2"><button type="button" aria-pressed={!customLoginSelected} onClick={() => { setCustomLoginSelected(false); setCustomLoginError("") }} className={`h-8 rounded-full border px-3 text-[10px] font-bold transition ${!customLoginSelected ? "border-[#b9add8] bg-[#f5f1fb] text-[#655393]" : "border-[#e7e2ef] bg-white text-[#89839a]"}`}>Suggested</button><button type="button" aria-pressed={customLoginSelected} onClick={() => { setCustomLoginSelected(true); setCustomLoginError("") }} className={`h-8 rounded-full border px-3 text-[10px] font-bold transition ${customLoginSelected ? "border-[#b9add8] bg-[#f5f1fb] text-[#655393]" : "border-[#e7e2ef] bg-white text-[#89839a]"}`}>Custom</button></div>{customLoginSelected ? <div><label className="block"><span className="mb-1 block text-[9px] font-bold text-[#746d84]">Custom address</span><span className={`flex h-11 items-center overflow-hidden rounded-xl border bg-white focus-within:border-[#8e80bf] ${customLoginError ? "border-red-300" : "border-[#e7e2ef]"}`}><input ref={customLoginInputRef} value={customLoginLocalPart} onChange={(event) => { const value = event.target.value.trim().toLowerCase(); setCustomLoginLocalPart(value); setCustomLoginError("") }} maxLength={64} autoComplete="off" aria-invalid={Boolean(customLoginError || (customLoginLocalPart && !customLoginValid))} aria-describedby={customLoginError || (customLoginLocalPart && !customLoginValid) ? "custom-login-help custom-login-error" : "custom-login-help"} aria-label="Custom WeCollably™ email name" placeholder="yourname.business" className="h-full min-w-0 flex-1 bg-transparent px-3 text-sm text-[#302b4e] outline-none placeholder:text-[#aaa4b8]" /><span className="shrink-0 border-l border-[#eeeaf4] bg-[#faf9fc] px-3 text-xs font-semibold text-[#746d84]">@{overview.mailDomain}</span></span></label><p id="custom-login-help" className="mt-1 text-[10px] text-[#9690a4]">Use letters, numbers, periods, underscores, plus signs, or hyphens. This address stays reserved for this account.</p>{customLoginError ? <p id="custom-login-error" role="alert" className="mt-1 text-[10px] font-semibold text-red-600">{customLoginError}</p> : customLoginLocalPart && !customLoginValid ? <p id="custom-login-error" role="status" className="mt-1 text-[10px] font-semibold text-amber-700">Enter a valid address name without consecutive periods or reserved system names.</p> : null}</div> : loginOptionsLoading ? <div role="status" className="flex h-11 items-center gap-2 rounded-xl border border-[#e7e2ef] bg-[#f8f7fb] px-3 text-xs font-semibold text-[#77718f]"><LoaderCircle size={14} className="animate-spin" /> Checking available addresses…</div> : loginOptions.length ? <div className="grid gap-2 sm:grid-cols-2">{loginOptions.map((email, index) => <label key={email} className={`flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 transition ${selectedLoginEmail === email ? "border-[#b9add8] bg-[#f5f1fb]" : "border-[#e7e2ef] bg-white hover:bg-[#faf9fc]"}`}><input type="radio" name="business-team-login-email" checked={selectedLoginEmail === email} onChange={() => { setSelectedLoginEmail(email); setCustomLoginSelected(false); setCustomLoginError("") }} className="h-4 w-4 shrink-0 accent-[#66558f]" /><span className="min-w-0 flex-1 break-all text-xs font-semibold text-[#514a68]">{email}</span>{index === 0 && <span className="shrink-0 rounded-full bg-white px-2 py-1 text-[8px] font-bold uppercase tracking-wide text-[#7666a6]">Suggested</span>}</label>)}</div> : <div className={`rounded-xl border px-3 py-2.5 text-[10px] ${loginOptionsError ? "border-amber-200 bg-amber-50 text-amber-800" : "border-dashed border-[#e7e2ef] bg-[#faf9fc] text-[#9690a4]"}`}>{loginOptionsError || "Enter first and last name to see available sign-in options, or choose a custom address."}</div>}<span className="mt-1 block text-[10px] text-[#9690a4]">The selected WeCollably™ address is used to sign in. The address is checked for availability when the account is created.</span></fieldset>
+            <label className="sm:col-span-2"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Security / recovery email</span><input type="email" autoComplete="email" required value={recoveryEmail} onChange={(event) => setRecoveryEmail(event.target.value)} placeholder="teammate@company.com" className="h-11 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf]" /><span className="mt-1 block text-[10px] text-[#9690a4]">Receives the one-time first-access code and account recovery messages. It is separate from the WeCollably™ sign-in address.</span></label>
           </div></section>
           <section className="rounded-2xl border border-[#eeeaf5] p-3 sm:p-4">
             <button type="button" aria-expanded={initialAccessExpanded} aria-controls="initial-access-controls" onClick={() => setInitialAccessExpanded((value) => !value)} className="flex w-full flex-wrap items-center justify-between gap-2 text-left">
@@ -386,7 +433,7 @@ export default function BusinessManage() {
           </section>
           {error && <p role="alert" className="rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</p>}
         </div>
-        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[#eeeaf4] bg-[#fcfbfd] px-5 py-3.5 sm:px-6"><span className="hidden text-[10px] text-[#9690a4] sm:inline">The account owner sets their own password at first sign-in.</span><div className="ml-auto flex gap-2"><button type="button" onClick={() => setCreateModalOpen(false)} disabled={Boolean(busyId)} className="h-10 rounded-full px-4 text-xs font-semibold text-[#746d84] hover:bg-[#f3f1f7] disabled:opacity-40">Cancel</button><button type="submit" disabled={busyId === "create-account" || (loginOptionsLoading && !customLoginSelected) || (customLoginSelected ? !customLoginValid : !selectedLoginEmail) || !firstName.trim() || !lastName.trim() || !recoveryEmail.trim()} className="inline-flex h-10 items-center gap-2 rounded-full gradient-brand px-5 text-xs font-bold text-white shadow-sm disabled:opacity-50"><Plus size={14} />{busyId === "create-account" ? "Creating account…" : "Create account"}</button></div></footer>
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[#eeeaf4] bg-[#fcfbfd] px-5 py-3.5 sm:px-6"><span className="hidden text-[10px] text-[#9690a4] sm:inline">The account owner sets their own password at first sign-in.</span><div className="ml-auto flex gap-2"><button type="button" onClick={() => setCreateModalOpen(false)} disabled={Boolean(busyId)} className="h-10 rounded-full px-4 text-xs font-semibold text-[#746d84] hover:bg-[#f3f1f7] disabled:opacity-40">Cancel</button><button type="submit" disabled={busyId === "create-account" || (loginOptionsLoading && !customLoginSelected) || (!customLoginSelected && !selectedLoginEmail) || !firstName.trim() || !lastName.trim() || !recoveryEmail.trim()} className="inline-flex h-10 items-center gap-2 rounded-full gradient-brand px-5 text-xs font-bold text-white shadow-sm disabled:opacity-50"><Plus size={14} />{busyId === "create-account" ? "Creating account…" : "Create account"}</button></div></footer>
       </form>
     </section></div></Portal>}
 
@@ -534,7 +581,7 @@ function AccessTag({ enabled, label }: { enabled: boolean; label: string }) {
 function teamAccountErrorMessage(cause: any) {
   const code = String(cause?.message || "")
   if (code === "external_recovery_email_required") return "Use an external email address to receive the first-access code and account recovery messages."
-  if (code === "business_member_login_email_invalid") return "Choose a valid custom WeCollably address name."
+  if (code === "business_member_login_email_invalid") return "Choose a valid custom WeCollably™ address name."
   if (code === "business_member_login_email_unavailable") return "That address is already in use. Try another custom address or choose a suggested address."
   return code.replaceAll("_", " ") || "Could not create this team account."
 }

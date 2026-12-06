@@ -12,6 +12,7 @@ import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
 import Toast from "../components/Toast"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import AiSelect from "../components/AiSelect"
+import { prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 import {
   AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
   AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
@@ -974,7 +975,7 @@ export default function AdmUsers() {
                         ["usage", "Usage limits"],
                         ["billing", "Plan and billing"],
                         ["affiliate", "Creator code activity"],
-                        ["productUpdates", "WeCollably updates"],
+                        ["productUpdates", "WeCollably™ updates"],
                       ]
                       const visiblePreferenceLabels = preferenceLabels.filter(([key]) => key !== "affiliate" || detail.affiliate.enabled)
                       return <><section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
@@ -1423,10 +1424,10 @@ export default function AdmUsers() {
                             {m.html ? (
                               <iframe
                                 title={`Email message from ${isOut ? "creator" : "brand"}`}
-                                sandbox=""
+                                sandbox="allow-popups allow-popups-to-escape-sandbox"
                                 referrerPolicy="no-referrer"
                                 loading="lazy"
-                                srcDoc={m.html}
+                                srcDoc={prepareEmailHtmlForExternalLinks(m.html)}
                                 className="block min-h-[220px] w-full rounded-xl border-0 bg-white"
                               />
                             ) : (
@@ -2404,7 +2405,7 @@ function ActivitySummary({
 
 function notificationAuditTitle(event: AdminNotificationAuditEvent) {
   if (event.eventType === "push_delivery") return event.title || "App push notification"
-  if (event.eventType === "pwa_install") return event.details?.source === "appinstalled" ? "App installation detected" : "Opened WeCollably in app mode"
+  if (event.eventType === "pwa_install") return event.details?.source === "appinstalled" ? "App installation detected" : "Opened WeCollably™ in app mode"
   if (event.eventType === "push_enabled") return "Push notifications enabled"
   if (event.eventType === "push_disabled") return "Push notifications disabled"
   if (event.eventType === "push_endpoint_expired") return "Push device became inactive"

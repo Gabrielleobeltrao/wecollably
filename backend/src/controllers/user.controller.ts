@@ -6,14 +6,7 @@ import { ensureCreatorPublicProfileSlug } from "../lib/creatorProfile.js"
 import { parseCreatorFeaturedVideoUrl, resolveCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
 import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 import { getMailDomain } from "../services/adminEmail.js"
-
-const PROFILE_BANNER_REQUIRED_PLANS: Record<string, "pro" | "plus" | "max"> = {
-  "pro-ember": "pro",
-  "plus-prism": "plus",
-  "max-gold": "max",
-}
-const PROFILE_BANNER_THEMES = ["signature", "sunset", "ocean", "blush", ...Object.keys(PROFILE_BANNER_REQUIRED_PLANS)] as const
-const PROFILE_PLAN_RANK: Record<string, number> = { free: 0, pro: 1, plus: 2, max: 3 }
+import { PROFILE_BANNER_THEMES, getMinimumPlanForProfileBanner, planMeetsMinimum } from "../config/planCatalog.js"
 
 function addProfilePhotoUrl(payload: any, user: any) {
   if (!payload) return payload
@@ -365,8 +358,8 @@ export async function updateMe(req: Request, res: Response) {
       if (typeof input.bannerTheme !== "string" || !(PROFILE_BANNER_THEMES as readonly string[]).includes(input.bannerTheme)) {
         return res.status(400).json({ error: "invalid_public_profile_banner" })
       }
-      const requiredPlan = PROFILE_BANNER_REQUIRED_PLANS[input.bannerTheme]
-      if (requiredPlan && (PROFILE_PLAN_RANK[String(authUser.plan || "free").toLowerCase()] || 0) < PROFILE_PLAN_RANK[requiredPlan]) {
+      const requiredPlan = getMinimumPlanForProfileBanner(input.bannerTheme)
+      if (requiredPlan && !planMeetsMinimum(authUser.plan, requiredPlan)) {
         return res.status(403).json({ error: "plan_required_for_banner", requiredPlan })
       }
       $set["publicProfile.bannerTheme"] = input.bannerTheme

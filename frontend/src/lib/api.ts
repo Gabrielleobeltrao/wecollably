@@ -2,28 +2,58 @@
 export type User = { id: string; name: string; email: string }
 
 /** Tier do plano — bate com PLAN_LIMITS do backend (backend/src/models/user.ts).
- *  Quando adicionar novo tier, atualizar dos dois lados E os feature gates
- *  centralizados em hasFollowups / hasMultiSend abaixo. */
+ *  Quando adicionar um tier, atualize também o catálogo autoritativo do backend. */
 export type PlanName = "free" | "pro" | "plus" | "max"
 
-// ===== Feature gates (espelho do PLAN_FEATURES do backend) =====
-const PLAN_FEATURES: Record<PlanName, { followups: boolean; openedNoReply: boolean; multiSend: boolean; proContacts: boolean }> = {
-  free: { followups: false, openedNoReply: false, multiSend: true, proContacts: false },
-  pro:  { followups: false, openedNoReply: false, multiSend: true, proContacts: true  },
-  plus: { followups: true,  openedNoReply: true,  multiSend: true, proContacts: true  },
-  max:  { followups: true,  openedNoReply: true,  multiSend: true, proContacts: true  },
+/** Feature grants serialized from the canonical backend plan catalog. */
+export type PlanFeatures = {
+  brandDiscovery: boolean
+  standardContacts: boolean
+  proContacts: boolean
+  manualEmailSending: boolean
+  multiSend: boolean
+  inbox: boolean
+  richEmailEditor: boolean
+  internalInboxNoCreatorCredits: boolean
+  aiWriting: boolean
+  followups: boolean
+  openedNoReply: boolean
+  appNotifications: boolean
+  tierProfileBanner: boolean
+  profileBannerThemes?: string[]
 }
-export function hasFollowups(plan: string | null | undefined): boolean {
-  return PLAN_FEATURES[(plan || "free") as PlanName]?.followups ?? false
+
+export type PublicPlanDefinition = {
+  name: string
+  positioning: string
+  tagline: string
+  monthlyPriceUsd: number
+  limits: { templates: number; emailsPerMonth: number; aiCredits: number }
+  features: Omit<PlanFeatures, "profileBannerThemes">
+  profileBannerThemes: string[]
 }
-export function hasOpenedNoReply(plan: string | null | undefined): boolean {
-  return PLAN_FEATURES[(plan || "free") as PlanName]?.openedNoReply ?? false
+
+export type PublicPlanCatalog = {
+  plans: Record<PlanName, PublicPlanDefinition>
+  directoryContacts: { standard: number; premium: number; total: number }
+  aiTokensPerCredit: number
+  maxFollowupStepsPerContact: number
 }
-export function hasMultiSend(plan: string | null | undefined): boolean {
-  return PLAN_FEATURES[(plan || "free") as PlanName]?.multiSend ?? false
+
+export function hasFollowups(features: PlanFeatures | null | undefined): boolean {
+  return features?.followups === true
 }
-export function hasProContacts(plan: string | null | undefined): boolean {
-  return PLAN_FEATURES[(plan || "free") as PlanName]?.proContacts ?? false
+export function hasOpenedNoReply(features: PlanFeatures | null | undefined): boolean {
+  return features?.openedNoReply === true
+}
+export function hasMultiSend(features: PlanFeatures | null | undefined): boolean {
+  return features?.multiSend === true
+}
+export function hasProContacts(features: PlanFeatures | null | undefined): boolean {
+  return features?.proContacts === true
+}
+export function hasAiWriting(features: PlanFeatures | null | undefined): boolean {
+  return features?.aiWriting === true
 }
 /** Display name pra usar em UI (badges, billing, etc). */
 export function planLabel(plan: string | null | undefined): string {
@@ -38,6 +68,34 @@ export function planLabel(plan: string | null | undefined): string {
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8181"
 export const API_ORIGIN = BASE_URL.replace(/\/+$/, "")
+
+let publicPlanCatalogCache: { value: PublicPlanCatalog; expiresAt: number } | null = null
+let publicPlanCatalogRequest: Promise<PublicPlanCatalog> | null = null
+
+/** Fetches the backend-owned prices, quotas, feature grants and live directory counts. */
+export async function getPublicPlanCatalog(options: { refresh?: boolean } = {}): Promise<PublicPlanCatalog> {
+  if (!options.refresh && publicPlanCatalogCache && publicPlanCatalogCache.expiresAt > Date.now()) {
+    return publicPlanCatalogCache.value
+  }
+  if (!options.refresh && publicPlanCatalogRequest) return publicPlanCatalogRequest
+
+  const request = fetch(`${API_ORIGIN}/user/plans`, {
+    method: "GET",
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  }).then(async (response) => {
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(data?.error || "plan_catalog_unavailable")
+    const catalog = data as PublicPlanCatalog
+    publicPlanCatalogCache = { value: catalog, expiresAt: Date.now() + 5 * 60_000 }
+    return catalog
+  }).finally(() => {
+    if (publicPlanCatalogRequest === request) publicPlanCatalogRequest = null
+  })
+
+  publicPlanCatalogRequest = request
+  return request
+}
 
 let pendingGlobalRequests = 0
 let forcedGlobalLoadingHolds = 0
@@ -815,12 +873,22 @@ export type BusinessWorkspaceOverview = {
   workspace: BusinessWorkspaceProfile
   membership: { userId: string; role: BusinessRole; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators?: boolean; firstName?: string }
   team: Array<{ userId: string; role: BusinessRole; customRoleId?: string | null; customRoleName?: string; roleBasePermissions: BusinessAccessPermissions; permissionsCustomized: boolean; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; status: string; accountStatus: "pending_setup" | "active"; name: string; email: string; platformEmail: string; joinedAt?: string }>
+  teamPagination: { page: number; pageSize: number; total: number; totalPages: number }
   invitations: Array<{ id: string; firstName: string; lastName: string; email: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; expiresAt: string; createdAt: string }>
   roles: BusinessCustomRole[]
   mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; isPrimary: boolean; isActive: boolean; createdAt?: string }>
   platformEmail: string
   mailDomain: string
 }
+export type BusinessTeamMember = BusinessWorkspaceOverview["team"][number]
+export type BusinessTeamMembersPage = {
+  members: BusinessTeamMember[]
+  page: number
+  pageSize: number
+  total: number
+  totalPages: number
+}
+export type BusinessTeamContact = { userId: string; name: string; platformEmail: string; showEmailToCreators: boolean }
 export type BusinessDashboardStats = {
   emailsReceived: number
   contacts: number
@@ -908,6 +976,19 @@ async function businessRequest<T>(path: string, method = "GET", body?: unknown):
 
 export function getMyBusinessWorkspace(): Promise<BusinessWorkspaceOverview> {
   return businessRequest("/business/me")
+}
+
+export function getBusinessTeamMembers(params: { page?: number; pageSize?: number; search?: string; role?: string }): Promise<BusinessTeamMembersPage> {
+  const query = new URLSearchParams()
+  if (params.page) query.set("page", String(params.page))
+  if (params.pageSize) query.set("pageSize", String(params.pageSize))
+  if (params.search) query.set("search", params.search)
+  if (params.role && params.role !== "all") query.set("role", params.role)
+  return businessRequest(`/business/me/team?${query.toString()}`)
+}
+
+export function getBusinessTeamContacts(): Promise<{ contacts: BusinessTeamContact[] }> {
+  return businessRequest("/business/me/team-contacts")
 }
 
 export function getBusinessFirstAccessStatus(): Promise<{ required: boolean }> {
@@ -1251,6 +1332,7 @@ export async function aiGenerateTemplate(
     const code = data?.error || "ai_generation_failed"
     const msg =
       code === "ai_credits_exhausted" ? (data?.message || "You've run out of AI credits this month.")
+      : code === "ai_plan_required" ? "AI writing is available on Plus and Max plans."
       : code === "rate_limited"     ? "Too many requests. Wait a moment and try again."
       : code === "prompt_too_short" ? "Tell me a bit more about what you want."
       : code === "prompt_too_long"  ? "Prompt is too long (max 800 chars)."
@@ -3128,6 +3210,10 @@ export async function listConversations(opts?: {
   trash?: boolean
   limit?: number
   page?: number
+  search?: string
+  direction?: "inbound" | "outbound"
+  excludeArchived?: boolean
+  sortBy?: "newest" | "oldest" | "unread" | "most_replies"
   before?: string
   beforeId?: string
   includeTotalUnread?: boolean
@@ -3144,6 +3230,10 @@ export async function listConversations(opts?: {
   const qs = new URLSearchParams()
   if (opts?.status) qs.set("status", opts.status)
   if (opts?.trash)  qs.set("trash", "true")
+  if (opts?.search) qs.set("search", opts.search)
+  if (opts?.direction) qs.set("direction", opts.direction)
+  if (opts?.excludeArchived) qs.set("excludeArchived", "true")
+  if (opts?.sortBy) qs.set("sortBy", opts.sortBy)
   if (opts?.dateFrom) qs.set("dateFrom", opts.dateFrom)
   if (opts?.dateTo) qs.set("dateTo", opts.dateTo)
   if (opts?.sender) qs.set("sender", opts.sender)

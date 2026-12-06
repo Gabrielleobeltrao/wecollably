@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { X, ArrowLeft, ArrowRight, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, Users, Crown, Inbox, Loader2, Globe, Save, GripVertical } from "lucide-react"
+import { X, ArrowLeft, ArrowRight, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, Users, Crown, Inbox, Loader2, Globe, Save, GripVertical, Lock } from "lucide-react"
 import PopularBadge from "./PopularBadge"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 import AiSelect from "./AiSelect"
@@ -7,7 +7,7 @@ import {
   AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
   AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
 } from "../lib/aiGeneratorOptions"
-import { sendBrandEmails, saveEmailDraft, deleteEmailDraft, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, aiGenerateTemplate, type EmailDraft, type ManualCooldownStatus, type PlanName, type AiCreditsStatus, type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji } from "../lib/api"
+import { sendBrandEmails, saveEmailDraft, deleteEmailDraft, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, hasAiWriting, aiGenerateTemplate, type EmailDraft, type ManualCooldownStatus, type PlanName, type PlanFeatures, type AiCreditsStatus, type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Portal from "./Portal"
 import Toast from "./Toast"
@@ -103,6 +103,7 @@ function BrandPopupContent({
   }, [brand])
 
   const [selectedEmails, setSelectedEmails] = useState<string[]>([])
+  const [platformInboxInfoOpen, setPlatformInboxInfoOpen] = useState(true)
   const [allTemplates, setAllTemplates] = useState<Template[]>([])
   const [selectedId, setSelectedId] = useState("")
   const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null)
@@ -266,7 +267,7 @@ function BrandPopupContent({
     setUpgradeReason(reason)
     setShowUpgrade(true)
   }
-  const [user, setUser] = useState<{ plan: PlanName; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
+  const [user, setUser] = useState<{ plan: PlanName; planFeatures?: PlanFeatures; monthEmailsSent?: number; emailsPerMonthLimit?: number } | null>(null)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
   // ===== AI generator inline (compact mode) =====
@@ -384,6 +385,7 @@ function BrandPopupContent({
         const parsed = JSON.parse(raw)
         setUser({
           plan: (parsed?.plan as any) || "free",
+          planFeatures: parsed?.planFeatures,
           monthEmailsSent: parsed?.monthEmailsSent ?? 0,
           emailsPerMonthLimit: parsed?.emailsPerMonthLimit ?? 0,
         })
@@ -517,7 +519,7 @@ function BrandPopupContent({
   }
 
   function toggleSelectionGuarded(email: string, isPro?: boolean) {
-    if (!previewOnly && isPro && !hasProContacts(user?.plan)) {
+    if (!previewOnly && isPro && !hasProContacts(user?.planFeatures)) {
       openUpgradeModal("pro", "Upgrade to Pro to unlock PRO brand contacts.")
       return
     }
@@ -556,6 +558,11 @@ function BrandPopupContent({
 
   async function runAiGenerate() {
     if (!brand || previewOnly) return
+    if (!hasAiWriting(user?.planFeatures)) {
+      setAiOpen(false)
+      openUpgradeModal("plus", "AI-assisted writing is available on Plus and Max.")
+      return
+    }
     const prompt = aiPrompt.trim()
     // Prompt opcional quando goal foi escolhido — goal + brandId já dão contexto
     // suficiente. Se nenhum dos dois, exige texto mínimo.
@@ -607,8 +614,11 @@ function BrandPopupContent({
       })
     } catch (err: any) {
       window.dispatchEvent(new Event("first-pitch:ai-failed"))
-      if (err?.code === "ai_credits_exhausted") {
-        openUpgradeModal("pro", "Upgrade your plan to get more AI credits.")
+      if (err?.code === "ai_plan_required") {
+        openUpgradeModal("plus", "AI-assisted writing is available on Plus and Max.")
+      } else if (err?.code === "ai_credits_exhausted") {
+        if (user?.plan === "plus") openUpgradeModal("max", "Upgrade to Max for a higher monthly AI allowance.")
+        else setToast({ type: "error", message: err?.message || "AI credits exhausted." })
       } else {
         setToast({ type: "error", message: err?.message || "Failed to generate." })
       }
@@ -619,6 +629,7 @@ function BrandPopupContent({
 
   async function generateFollowupWithAi(type: "followup" | "opened_noreply", prompt: string) {
     if (!brand || previewOnly) throw new Error("AI generation is unavailable in preview.")
+    if (!hasAiWriting(user?.planFeatures)) throw new Error("AI-assisted writing is available on Plus and Max.")
     const context = [
       `Write a concise ${type === "opened_noreply" ? "follow-up for a brand that opened the creator's pitch but did not reply" : "polite follow-up to the creator's initial brand pitch"}.`,
       `Brand: ${brand.name}.`,
@@ -672,7 +683,7 @@ function BrandPopupContent({
   async function handleSend() {
     if (!brand || previewOnly) return
     if (sending) return // evita clique duplo
-    if (!hasProContacts(user?.plan) && selectedEmails.some(e => options.find(o => o.email === e && o.pro))) {
+    if (!hasProContacts(user?.planFeatures) && selectedEmails.some(e => options.find(o => o.email === e && o.pro))) {
       openUpgradeModal("pro", "Upgrade to Pro to unlock PRO brand contacts.")
       return
     }    
@@ -694,16 +705,25 @@ function BrandPopupContent({
       return
     }
 
-    const fuStepReady = (step: FollowupDraftStep) => step.mode === "template"
-      ? !!step.templateId
-      : isBodyFilled(step.body)
-    if (hasFollowups(user?.plan) && fuEnabled && (!fuSteps.length || fuSteps.some((step) => !fuStepReady(step)))) {
-      setToast({ type: "info", message: "Complete each enabled follow-up with a message or a saved template." })
+    const fuStepReady = (step: FollowupDraftStep) => {
+      const templateBody = step.mode === "template"
+        ? followupTemplates.find((template) => template.id === step.templateId)?.body
+        : undefined
+      return (step.mode !== "template" || !!step.templateId)
+        && isBodyFilled(templateBody || step.body)
+    }
+    if (hasFollowups(user?.planFeatures) && fuEnabled && (!fuSteps.length || fuSteps.some((step) => !fuStepReady(step)))) {
+      setToast({ type: "error", message: "Auto follow-up is on, but a message is empty. Add text to every enabled follow-up or turn Auto follow-up off." })
+      document.querySelector<HTMLElement>('[data-tour="contact-followup"]')?.scrollIntoView({ behavior: "smooth", block: "nearest" })
       return
     }
-    const onrReady = onrMode === "template" ? !!onrTemplateId : isBodyFilled(onrBody)
-    if (hasOpenedNoReply(user?.plan) && onrEnabled && !onrReady) {
-      setToast({ type: "info", message: "Add a message or choose a template for the opened-without-reply follow-up." })
+    const onrTemplateBody = openedNoreplyTemplates.find((template) => template.id === onrTemplateId)?.body
+    const onrReady = onrMode === "template"
+      ? !!onrTemplateId && isBodyFilled(onrTemplateBody || onrBody)
+      : isBodyFilled(onrBody)
+    if (hasOpenedNoReply(user?.planFeatures) && onrEnabled && !onrReady) {
+      setToast({ type: "error", message: "Opened but no reply is on, but its message is empty. Add text or turn this reminder off." })
+      document.querySelector<HTMLElement>('[data-tour="contact-followup"]')?.scrollIntoView({ behavior: "smooth", block: "nearest" })
       return
     }
 
@@ -712,7 +732,7 @@ function BrandPopupContent({
       setSending(true)
   
       // Follow-up can be typed here, selected from a saved template, or generated by AI.
-      const fuPayload = (hasFollowups(user?.plan) && fuEnabled)
+      const fuPayload = (hasFollowups(user?.planFeatures) && fuEnabled)
         ? {
             enabled: true,
             delayDays: fuDelayDays,
@@ -721,7 +741,7 @@ function BrandPopupContent({
           }
         : undefined
 
-      const onrPayload = (hasOpenedNoReply(user?.plan) && onrEnabled)
+      const onrPayload = (hasOpenedNoReply(user?.planFeatures) && onrEnabled)
         ? { enabled: true, mode: onrMode, templateId: onrTemplateId, body: onrBody, delayDays: onrDelayDays }
         : undefined
 
@@ -1003,9 +1023,14 @@ function BrandPopupContent({
                   <p className="text-sm text-[#64748b]">No email available for this brand.</p>
                 ) : (
                   <>
-                  {options.some(opt => isPlatformMailboxAddress(opt.email)) && <div className="rounded-xl border border-[#e7def7] bg-[#f8f5fc] px-3 py-2 text-[11px] leading-relaxed text-[#62577e]">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-[#5e51a8]"><WeCollabVerifiedBadge iconOnly size={14} title="Verified WeCollab inbox. Messages stay inside the platform and do not use Creator email credits." /> WeCollab inbox</span>
-                    <span className="ml-1">Verified internal contact. Messages stay inside the platform and do not use Creator email credits. Free contacts are open to every plan; PRO contacts require Pro or above.</span>
+                  {options.some(opt => isPlatformMailboxAddress(opt.email)) && platformInboxInfoOpen && <div className="mb-3 flex items-start gap-3 rounded-xl border border-[#e7def7] bg-[#f8f5fc] px-3 py-2 text-[11px] leading-relaxed text-[#62577e]">
+                    <p className="min-w-0 flex-1">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[#5e51a8]"><WeCollabVerifiedBadge iconOnly size={14} title="Verified WeCollab inbox. Messages stay inside the platform and do not use Creator email credits." /> WeCollab inbox</span>
+                      <span className="ml-1">Verified internal contact. Messages stay inside the platform and do not use Creator email credits. Free contacts are open to every plan; PRO contacts require Pro or above.</span>
+                    </p>
+                    <button type="button" onClick={() => setPlatformInboxInfoOpen(false)} aria-label="Dismiss WeCollab inbox information" title="Dismiss" className="-mr-1 -mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-full text-[#82799a] transition hover:bg-white hover:text-[#5e51a8]">
+                      <X size={14} />
+                    </button>
                   </div>}
                   <div className="flex flex-wrap gap-2">
                     {options.map(opt => {
@@ -1168,6 +1193,10 @@ function BrandPopupContent({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!hasAiWriting(user?.planFeatures)) {
+                        openUpgradeModal("plus", "AI-assisted writing is available on Plus and Max.")
+                        return
+                      }
                       const opening = !aiOpen
                       setAiOpen(opening)
                       if (opening) {
@@ -1178,20 +1207,23 @@ function BrandPopupContent({
                     }}
                     data-first-pitch-ai-toggle="true"
                     aria-expanded={aiOpen}
-                    title="Generate an email for this brand"
+                    title={hasAiWriting(user?.planFeatures) ? "Generate an email for this brand" : "AI writing is locked. Upgrade to Plus"}
+                    aria-label={hasAiWriting(user?.planFeatures) ? "Generate an email for this brand" : "AI writing locked. Upgrade to Plus"}
                     className={`shrink-0 inline-flex items-center gap-1.5 h-[44px] px-3 sm:px-5 rounded-2xl text-xs font-bold transition shadow-sm ${
                       aiOpen
                         ? "bg-[#2f2b54] text-white"
-                        : "gradient-brand text-white hover:opacity-90"
+                        : hasAiWriting(user?.planFeatures)
+                          ? "gradient-brand text-white hover:opacity-90"
+                          : "bg-[#f2eff8] text-[#766b95] border border-[#e6e0f0] hover:bg-[#ebe6f4]"
                     }`}
                   >
-                    <Sparkles size={14} />
-                    <span className="hidden sm:inline">{aiOpen ? "Close" : "AI generate"}</span>
+                    {hasAiWriting(user?.planFeatures) ? <Sparkles size={14} /> : <Lock size={13} />}
+                    <span className="hidden sm:inline">{hasAiWriting(user?.planFeatures) ? (aiOpen ? "Close" : "AI generate") : "Plus"}</span>
                   </button>
                 </div>
 
                 {/* AI generator inline — preenche subject/body sem salvar template */}
-                {aiOpen && (
+                {aiOpen && hasAiWriting(user?.planFeatures) && (
                   <div className="mt-3 rounded-2xl border border-[#e9e3ff] bg-[#faf7ff] p-3" data-first-pitch-ai-panel>
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#5e51a8] uppercase tracking-wider">
@@ -1378,7 +1410,7 @@ function BrandPopupContent({
               data-tour="contact-followup"
             >
               <FollowupSection
-                canUseFollowups={hasFollowups(user?.plan)}
+                canUseFollowups={hasFollowups(user?.planFeatures)}
                 enabled={fuEnabled}
                 onEnabledChange={setFuEnabled}
                 delayDays={fuDelayDays}

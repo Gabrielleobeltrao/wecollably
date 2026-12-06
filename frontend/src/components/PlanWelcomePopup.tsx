@@ -2,7 +2,9 @@ import { useState } from "react"
 import { Crown, Sparkles, Check, ArrowRight, X, Award, Zap } from "lucide-react"
 import Portal from "./Portal"
 import { DriftingSpotlight, FloatingDots, FloatingSparkles } from "./PlanAnimations"
-import { dismissPlanWelcome, type PendingPlanWelcome, type PlanName } from "../lib/api"
+import { dismissPlanWelcome, planLabel, type PendingPlanWelcome, type PlanName } from "../lib/api"
+import { usePlanCatalog } from "../hooks/usePlanCatalog"
+import { getPlanHighlights } from "../lib/planPresentation"
 
 /**
  * Popup pós-upgrade. Cada tier tem tratamento visual distinto:
@@ -16,38 +18,7 @@ type Props = {
   onClose: () => void
 }
 
-/** Lista de perks por tier — cada item agora pode ter um destaque opcional. */
 type Perk = { label: string; highlight?: boolean }
-const PLAN_PERKS: Record<PlanName, { copy: string; perks: Perk[] }> = {
-  free: { copy: "Get started with the essentials.", perks: [
-    { label: "2 templates" },
-    { label: "15 emails/month" },
-    { label: "15 AI credits/month" },
-  ] },
-  pro: { copy: "More room to ship, more brands to reach.", perks: [
-    { label: "5 templates", highlight: true },
-    { label: "100 emails/month — 6× more than Free", highlight: true },
-    { label: "30 AI credits/month" },
-    { label: "Access to PRO brands directory" },
-  ] },
-  plus: { copy: "Where outreach starts compounding.", perks: [
-    { label: "10 templates" },
-    { label: "300 emails/month", highlight: true },
-    { label: "100 AI credits/month", highlight: true },
-    { label: "Automatic follow-ups (time-based)", highlight: true },
-    { label: "Opened-but-no-reply nudges" },
-  ] },
-  max: { copy: "Everything we ship — no limits in your way.", perks: [
-    { label: "25 templates" },
-    { label: "700 emails/month", highlight: true },
-    { label: "300 AI credits/month", highlight: true },
-    { label: "Priority on new features as we ship them", highlight: true },
-  ] },
-}
-
-const PLAN_LABEL: Record<PlanName, string> = {
-  free: "Free", pro: "Pro", plus: "Plus", max: "Max",
-}
 
 /** Theme config — varia tier a tier. */
 type Theme = {
@@ -123,10 +94,14 @@ function getTheme(plan: PlanName): Theme {
 
 export default function PlanWelcomePopup({ notice, onClose }: Props) {
   const [busy, setBusy] = useState(false)
+  const { catalog, error: catalogError } = usePlanCatalog()
   const target = notice.toPlan
   const theme = getTheme(target)
   const { Icon } = theme
-  const data = PLAN_PERKS[target] || PLAN_PERKS.free
+  const plan = catalog?.plans[target]
+  const data = plan
+    ? { copy: plan.tagline, perks: getPlanHighlights(target, plan).map((feature) => ({ label: feature.label, highlight: feature.highlight })) }
+    : { copy: catalogError ? "Plan details are temporarily unavailable." : "Your plan details are loading.", perks: [] as Perk[] }
 
   async function handleDismiss() {
     if (busy) return
@@ -173,7 +148,7 @@ export default function PlanWelcomePopup({ notice, onClose }: Props) {
                 Welcome to
               </div>
               <h2 className={theme.titleClass}>
-                {PLAN_LABEL[target]} plan
+                {plan?.name || planLabel(target)} plan
               </h2>
               <p className={`${theme.subtitleClass} max-w-xs`}>
                 {data.copy}
@@ -206,7 +181,7 @@ export default function PlanWelcomePopup({ notice, onClose }: Props) {
 
             {notice.source === "admin" && (
               <p className="text-[11px] text-[#98a2b3] italic mt-1 leading-relaxed">
-                This upgrade was granted by the WeCollably team.
+                This upgrade was granted by the WeCollably™ team.
               </p>
             )}
           </div>

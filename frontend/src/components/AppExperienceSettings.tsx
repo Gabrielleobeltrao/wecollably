@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { Bell, BellOff, Check, Download, ExternalLink, Heart, LoaderCircle, Mail, Megaphone, Smartphone, WalletCards, Zap } from "lucide-react"
+import { BrandWordmark } from "./BrandIdentity"
 import { getUserPushSettings, removeUserPushSubscription, saveUserPushSubscription, updateUserPushPreferences, type UserPushPreferences, type UserPushSettings } from "../lib/api"
 import { usePwaInstall } from "./PwaInstallProvider"
 
@@ -23,7 +24,7 @@ const preferenceRows: Array<{
   { key: "usage", title: "Usage limits", description: "You use 70% or 90% of your email or AI allowance, or reach its limit.", Icon: Zap },
   { key: "billing", title: "Plan and billing", description: "A payment succeeds or needs attention, or your plan is set to end or nearing its end date.", Icon: WalletCards },
   { key: "affiliate", title: "Creator code activity", description: "Someone selects your supporter code. Their name and email are not included; check your Affiliate dashboard for details.", Icon: Heart },
-  { key: "productUpdates", title: "WeCollably updates", description: "Occasional product announcements sent by the WeCollably team.", Icon: Megaphone },
+  { key: "productUpdates", title: "WeCollably™ updates", description: "Occasional product announcements sent by the WeCollably™ team.", Icon: Megaphone },
 ]
 
 export default function AppExperienceSettings() {
@@ -63,7 +64,7 @@ export default function AppExperienceSettings() {
     }
     if (ios && !isInstalled) {
       setShowInstallHelp(true)
-      setMessage("On iPhone and iPad, add WeCollably to the Home Screen before enabling notifications.")
+      setMessage("On iPhone and iPad, add WeCollably™ to the Home Screen before enabling notifications.")
       return
     }
 
@@ -153,13 +154,13 @@ export default function AppExperienceSettings() {
           <div className="flex items-start gap-3">
             <Download size={16} className="mt-0.5 shrink-0 text-[#5e51a8]" />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold text-[#2f2b54]">Install WeCollably</div>
+              <div className="text-xs font-bold text-[#2f2b54]">Install <BrandWordmark /></div>
               <p className="mt-1 text-[11px] leading-relaxed text-[#64748b]">Open it from your Home Screen or desktop like an app. Your account and data stay in sync with the website.</p>
               {isInstalled ? <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700"><Check size={13} /> App is installed</div> : <button type="button" onClick={() => void installApp()} className="mt-3 inline-flex h-9 items-center gap-2 rounded-xl bg-[#2f2b54] px-3 text-[11px] font-bold text-white hover:bg-[#443e75]">{installAvailable ? "Install app" : ios ? "How to install" : "Installation help"}<ExternalLink size={12} /></button>}
             </div>
           </div>
           {showInstallHelp && !isInstalled && <div className="mt-3 rounded-xl border border-[#e6e8ec] bg-white p-3 text-[11px] leading-relaxed text-[#475569]">
-            {ios ? <><strong className="text-[#2f2b54]">On iPhone or iPad:</strong> open WeCollably in Safari, tap Share, choose <strong>Add to Home Screen</strong>, then open the new Home Screen icon.</> : <><strong className="text-[#2f2b54]">On desktop or Android:</strong> use your browser’s Install app option or its menu’s <strong>Add to Home Screen</strong> action.</>}
+            {ios ? <><strong className="text-[#2f2b54]">On iPhone or iPad:</strong> open WeCollably™ in Safari, tap Share, choose <strong>Add to Home Screen</strong>, then open the new Home Screen icon.</> : <><strong className="text-[#2f2b54]">On desktop or Android:</strong> use your browser’s Install app option or its menu’s <strong>Add to Home Screen</strong> action.</>}
           </div>}
         </div>
 

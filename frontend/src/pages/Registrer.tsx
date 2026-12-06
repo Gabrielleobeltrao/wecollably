@@ -10,12 +10,17 @@ const ERR_MAP: Record<string, string> = {
   USER_ALREADY_EXISTS: "An account with this email already exists. Try logging in.",
   INVALID_EMAIL: "Please enter a valid email address.",
   PASSWORD_TOO_SHORT: "Password must be at least 8 characters.",
-  PLATFORM_EMAIL_USERNAME_INVALID: "Use 3–30 lowercase letters, numbers, or single hyphens for your WeCollably address.",
-  PLATFORM_EMAIL_USERNAME_TAKEN: "That WeCollably address is already in use. Choose another one.",
-  PLATFORM_EMAIL_CHOICE_INVALID: "Choose a valid WeCollably email option.",
+  PLATFORM_EMAIL_USERNAME_INVALID: "Use 3–30 lowercase letters, numbers, or single hyphens for your WeCollably™ address.",
+  PLATFORM_EMAIL_USERNAME_TAKEN: "That WeCollably™ address is already in use. Choose another one.",
+  PLATFORM_EMAIL_CHOICE_INVALID: "Choose a valid WeCollably™ email option.",
 }
 
 const PLATFORM_EMAIL_DOMAIN = "wecollably.com"
+
+function getRequestedPaidPlan(): "pro" | "plus" | "max" | null {
+  const plan = new URLSearchParams(window.location.search).get("plan")
+  return plan === "pro" || plan === "plus" || plan === "max" ? plan : null
+}
 
 function suggestedPlatformHandle(firstName: string, lastName: string) {
   return `${firstName} ${lastName}`
@@ -31,6 +36,7 @@ function suggestedPlatformHandle(firstName: string, lastName: string) {
 
 export default function Register() {
   const navigate = useNavigate()
+  const requestedPlan = getRequestedPaidPlan()
 
   const [firstName, setFirstName] = useState("")
   const [lastName,  setLastName]  = useState("")
@@ -86,7 +92,7 @@ export default function Register() {
       await authClient.signIn.email({ email: normEmail, password, rememberMe: true }).catch(() => null)
       await authClient.getSession()
       clearAffiliateAttribution()
-      navigate("/HomeCreator", { replace: true })
+      navigate(requestedPlan ? `/HomeCreator?checkoutPlan=${requestedPlan}` : "/HomeCreator", { replace: true })
     } catch (e: any) {
       setErr(e?.message || "Sign up failed")
     } finally {
@@ -105,6 +111,11 @@ export default function Register() {
       <p className="mt-1.5 text-sm text-[#615a8a]">
         Free forever. Upgrade when the brands roll in.
       </p>
+      {requestedPlan && (
+        <p className="mt-3 rounded-xl border border-[#e7def4] bg-[#f8f5fc] px-3.5 py-2.5 text-xs leading-relaxed text-[#514786]">
+          You selected the {requestedPlan.toUpperCase()} plan. Create your account first; checkout will open after signup.
+        </p>
+      )}
 
       {err && (
         <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-red-50 border border-red-100 px-4 py-3 text-sm text-red-700">
@@ -163,7 +174,7 @@ export default function Register() {
         </label>
 
         <fieldset className="flex flex-col gap-2">
-          <legend className="text-xs font-bold uppercase tracking-wide text-[#2f2b54]">Your WeCollably email for brands</legend>
+          <legend className="text-xs font-bold uppercase tracking-wide text-[#2f2b54]">Your WeCollably™ email for brands</legend>
           <p className="text-[11px] leading-5 text-[#7c7890]">This is the address brands see when you send pitches. It is separate from your login email.</p>
           <label className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3.5 transition ${platformEmailMode === "default" ? "border-[#aaa0d0] bg-[#f8f5ff]" : "border-[#e6e8ec] bg-white hover:bg-[#faf9fc]"}`}>
             <input type="radio" name="platform-email-choice" value="default" checked={platformEmailMode === "default"} onChange={() => setPlatformEmailMode("default")} className="mt-0.5 h-4 w-4 shrink-0 accent-[#66558f]" />
@@ -185,7 +196,7 @@ export default function Register() {
             </span>
           </label>
           <div className="rounded-xl border border-[#e8e4f5] bg-[#faf8ff] px-3.5 py-3 text-[10px] leading-5 text-[#706985]">
-            Your platform email receives brand replies in your WeCollably inbox. If you change it later, every previous WeCollably address stays attached to your account, so messages sent to an older address still reach you. You can change the handle yourself twice; contact support if you need another change.
+            Your platform email receives brand replies in your WeCollably™ inbox. If you change it later, every previous WeCollably™ address stays attached to your account, so messages sent to an older address still reach you. You can change the handle yourself twice; contact support if you need another change.
           </div>
         </fieldset>
 
@@ -256,7 +267,7 @@ export default function Register() {
 
         <p className="text-center text-sm text-[#615a8a] mt-2">
           Already have an account?{" "}
-          <Link to="/login" className="text-[#2f2b54] font-bold hover:underline">
+          <Link to={requestedPlan ? `/login?plan=${requestedPlan}` : "/login"} className="text-[#2f2b54] font-bold hover:underline">
             Log in
           </Link>
         </p>

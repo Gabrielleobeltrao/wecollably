@@ -28,6 +28,7 @@ import {
   type PublicCreatorProfile,
 } from "../../lib/api"
 import CreatorProfileBannerArtwork from "../../components/CreatorProfileBannerArtwork"
+import CreatorTierBannerEffects from "../../components/CreatorTierBannerEffects"
 import ModalShell from "../../components/ModalShell"
 import { CreatorProfilePreview } from "../CreatorPublicProfile"
 import { CREATOR_PROFILE_BANNERS } from "../../lib/creatorProfileThemes"
@@ -187,6 +188,7 @@ function CreatorCard({ creator, highlights, onSelect, onContact, canContact }: {
       >
       <div className={["relative h-[92px] overflow-hidden", banner.gradient].join(" ")}>
         <CreatorProfileBannerArtwork theme={banner.id} />
+        <CreatorTierBannerEffects theme={banner.id} />
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col px-4 pb-4">
@@ -610,7 +612,7 @@ export default function BusinessCreators() {
     {error && <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-100 bg-white px-4 py-3 text-xs text-red-700"><span>{error}</span><button type="button" onClick={() => setRetryCount((current) => current + 1)} className="rounded-full border border-red-200 px-3 py-1.5 font-bold hover:bg-red-50">Try again</button></div>}
 
     {loading ? <div ref={creatorGridRef} className="mt-4 grid items-stretch gap-3" style={CREATOR_CARD_GRID_STYLE}>{Array.from({ length: 6 }, (_, index) => <CreatorCardSkeleton key={index} />)}</div>
-      : !error && creators.length === 0 ? <div role="status" className="mt-5 rounded-3xl border border-dashed border-[#e1dbea] bg-white px-5 py-12 text-center"><span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f3effb] text-[#6b5da2]"><UsersRound size={21} /></span><h2 className="mt-4 text-sm font-extrabold text-[#383254]">{debouncedSearch || activeFilters ? "No creators match these filters" : "No creator profiles yet"}</h2><p className="mx-auto mt-2 max-w-sm text-xs leading-5 text-[#888198]">{debouncedSearch || activeFilters ? "Change or clear your search and filters to see more creators." : "Creator accounts will appear here as they join WeCollably."}</p>{activeFilters > 0 && <button type="button" onClick={() => { setFilters(EMPTY_FILTERS); setPage(1) }} className="mt-4 rounded-full border border-[#e6e2ec] px-4 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Clear filters</button>}</div>
+      : !error && creators.length === 0 ? <div role="status" className="mt-5 rounded-3xl border border-dashed border-[#e1dbea] bg-white px-5 py-12 text-center"><span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f3effb] text-[#6b5da2]"><UsersRound size={21} /></span><h2 className="mt-4 text-sm font-extrabold text-[#383254]">{debouncedSearch || activeFilters ? "No creators match these filters" : "No creator profiles yet"}</h2><p className="mx-auto mt-2 max-w-sm text-xs leading-5 text-[#888198]">{debouncedSearch || activeFilters ? "Change or clear your search and filters to see more creators." : "Creator accounts will appear here as they join WeCollably™."}</p>{activeFilters > 0 && <button type="button" onClick={() => { setFilters(EMPTY_FILTERS); setPage(1) }} className="mt-4 rounded-full border border-[#e6e2ec] px-4 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Clear filters</button>}</div>
       : !error && <div ref={creatorGridRef} className="mt-4 grid items-stretch gap-3" style={CREATOR_CARD_GRID_STYLE}>{creators.map((creator) => <CreatorCard key={creator.slug || creator.name} creator={creator} highlights={cardHighlights} canContact={canContactCreators} onSelect={setSelectedCreator} onContact={openCreatorContact} />)}</div>}
 
     {!loading && !error && directory && directory.pages > 1 && <nav aria-label="Creator directory pages" className="mb-8 mt-6 flex items-center justify-center gap-3">

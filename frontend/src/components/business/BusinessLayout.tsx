@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { Building2, ContactRound, Home, Inbox, UserRound, UsersRound } from "lucide-react"
 import BrandLoadingLogo from "../BrandLoadingLogo"
+import { BrandLogoMark } from "../BrandIdentity"
 import GlobalLoadingOverlay from "../GlobalLoadingOverlay"
 import InAppInboxToasts from "../InAppInboxToasts"
 import { PwaInstallProvider } from "../PwaInstallProvider"
@@ -29,8 +30,8 @@ const NAV_ITEMS = [
   { path: "/business/inbox", label: "Inbox", icon: Inbox },
   { path: "/business/creators", label: "Creators", icon: UsersRound },
   { path: "/business/manage", label: "Team", icon: ContactRound },
-  { path: "/business/account", label: "Account", icon: UserRound },
   { path: "/business/profile", label: "Brand", icon: Building2 },
+  { path: "/business/account", label: "Account", icon: UserRound },
 ] as const
 const NAV_ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
 
@@ -41,11 +42,13 @@ function BusinessNav({ overview, accountPhotoUrl }: { overview: BusinessWorkspac
     || overview.membership.permissions.canManageTeam
     || overview.membership.permissions.canManageRoles
   const navItems = NAV_ITEMS.filter((item) => {
+    if (item.path === "/business/account") return false
     if (item.path === "/business/inbox") return canOpenBusinessInbox(overview)
     if (item.path === "/business/creators") return overview.membership.permissions.canSearchCreators
     if (item.path === "/business/manage") return isManager
     return true
   })
+  const accountItem = NAV_ITEMS.find((item) => item.path === "/business/account")!
   const navItem = (item: typeof NAV_ITEMS[number], mobile = false) => {
     const Icon = item.icon
     const active = location.pathname === item.path
@@ -65,11 +68,14 @@ function BusinessNav({ overview, accountPhotoUrl }: { overview: BusinessWorkspac
       <div className="flex h-full w-16 flex-col items-center justify-between rounded-[24px] gradient-brand pb-[24px] pt-[20px]">
         <div className="flex w-full flex-col items-center">
           <Link to="/business/home" aria-label="Business home" className="flex h-10 items-center justify-center">
-            <img src="/wecollably-white.svg" alt="WeCollably" className="h-9 w-auto" />
+            <BrandLogoMark src="/wecollably-white.svg" imageClassName="h-9 w-auto" trademarkClassName="text-white" />
           </Link>
           <nav aria-label="Business navigation" className="mt-6 flex w-full flex-col gap-0.5">
             {navItems.map((item) => navItem(item))}
           </nav>
+        </div>
+        <div className="w-full">
+          {navItem(accountItem)}
         </div>
       </div>
     </aside>
@@ -77,6 +83,7 @@ function BusinessNav({ overview, accountPhotoUrl }: { overview: BusinessWorkspac
       <div className="mx-auto max-w-[420px] px-3 pb-2 pt-2">
         <div className="flex items-center justify-around rounded-[18px] gradient-brand px-3 py-1.5 text-white shadow-xl">
           {navItems.map((item) => navItem(item, true))}
+          {navItem(accountItem, true)}
         </div>
       </div>
     </nav>

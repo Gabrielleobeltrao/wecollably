@@ -1,6 +1,6 @@
 import { Request, Response } from "express"
 import { Types } from "mongoose"
-import { User } from "../models/user.js"
+import { User, PLAN_LIMITS, normalizePlan } from "../models/user.js"
 import {
   generateTemplate,
   TONE_VALUES, LENGTH_VALUES, GOAL_VALUES,
@@ -85,7 +85,7 @@ export async function upsertTemplate(req: Request, res: Response) {
       const limit =
         typeof (user as any).getTemplateLimit === "function"
           ? (user as any).getTemplateLimit()
-          : 3
+          : PLAN_LIMITS[normalizePlan(user.plan)].templates
 
       if (user.templates.length >= limit) {
         return res
@@ -124,7 +124,8 @@ export async function upsertTemplate(req: Request, res: Response) {
  *
  * Gera um template via OpenAI a partir do prompt. Não persiste — apenas
  * devolve { name, subject, body } pra UI popular o editor e o user revisar
- * antes de salvar (que vai pelo POST / normal). Pro-only por agora.
+ * antes de salvar (que vai pelo POST / normal). Plus/Max access; the backend
+ * enforces plan access and monthly credits.
  */
 export async function aiGenerateTemplateHandler(req: Request, res: Response) {
   try {
@@ -135,12 +136,20 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     // Pre-check de créditos — bloqueia se já está zerado (reset acontece no
     // primeiro chargeAiCredits do mês novo, ou via toJSON quando o front lê o user)
     const credits = precheckAiCredits(user)
+    if (credits.planRequired) {
+      return res.status(403).json({
+        error: "ai_plan_required",
+        requiredPlan: "plus",
+        message: "AI writing is available on Plus and Max plans.",
+        credits: credits.status,
+      })
+    }
     if (!credits.allowed) {
       return res.status(402).json({
         error:   "ai_credits_exhausted",
-        message: user.plan !== "free"
-          ? "You've used all your AI credits this month. They renew on your billing date."
-          : "You've used all your free AI credits. Upgrade to get more.",
+        message: user.plan === "plus"
+          ? "You've used all your AI credits this month. Upgrade to Max for a higher monthly allowance."
+          : "You've used all your AI credits this month. They renew on your billing date.",
         credits: credits.status,
       })
     }

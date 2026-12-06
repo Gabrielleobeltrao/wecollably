@@ -1,73 +1,56 @@
 import { Schema, model, InferSchemaType } from "mongoose"
 import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
+import {
+  PLAN_CATALOG,
+  PLAN_LIMITS,
+  PLAN_TIER_ORDER,
+  getPlanFeatures,
+  hasPlanFeature,
+  normalizePlan,
+  type PlanName,
+} from "../config/planCatalog.js"
 
-// Ladder renomeada (jun/2026): starter→pro, pro→plus, pro_plus→max.
-// Quotas/preços ficam IDÊNTICOS — só os nomes mudam pra hierarquia ficar mais
-// limpa (Free / Pro / Plus / Max). Stripe price IDs também renomearam nas
-// env vars (STRIPE_PRICE_PRO/PLUS/MAX) mas os IDs propriamente ditos no Stripe
-// não mudaram, então subscriptions existentes continuam funcionando.
-export const PLAN_LIMITS = {
-  free: { templates: 2,  emailsPerMonth: 15,  aiCredits: 15  },
-  pro:  { templates: 5,  emailsPerMonth: 100, aiCredits: 30  },
-  plus: { templates: 10, emailsPerMonth: 300, aiCredits: 100 },
-  max:  { templates: 25, emailsPerMonth: 700, aiCredits: 300 },
-} as const
-
-// 1 crédito = 100 tokens (input + output combined, ceil up). Renova
-// mensalmente — NÃO acumula entre meses (use-or-lose). Cobrado depois
-// da chamada porque o custo só é conhecido pela resposta do provider.
-export const AI_CREDITS_TOKENS_PER_UNIT = 100
-
-export type PlanName = keyof typeof PLAN_LIMITS // "free" | "pro" | "plus" | "max"
-
-// ===== Feature gates por plano =====
-// Centraliza "qual plano tem acesso a que" — evita string equality
-// espalhada por dezenas de lugares (que sempre quebra quando o enum
-// cresce). Sempre que adicionar feature paga, expande aqui.
-export const PLAN_FEATURES = {
-  free: { followups: false, openedNoReply: false, multiSend: true, proContacts: false },
-  pro:  { followups: false, openedNoReply: false, multiSend: true, proContacts: true  },
-  plus: { followups: true,  openedNoReply: true,  multiSend: true, proContacts: true  },
-  max:  { followups: true,  openedNoReply: true,  multiSend: true, proContacts: true  },
-} as const
+export {
+  AI_CREDITS_TOKENS_PER_UNIT,
+  PLAN_CATALOG,
+  PLAN_FEATURES,
+  PLAN_LIMITS,
+  PLAN_TIER_ORDER,
+  getPlanFeatures,
+  hasPlanFeature,
+  normalizePlan,
+  type PlanName,
+} from "../config/planCatalog.js"
 
 /** True se o plano tem auto follow-ups (time-based) liberados. */
 export function hasFollowups(plan: string | null | undefined): boolean {
-  const p = (plan || "free") as PlanName
-  return PLAN_FEATURES[p]?.followups ?? false
+  return hasPlanFeature(plan, "followups")
 }
 
 /** True se o plano libera ONR (Opened But No Reply) follow-up — conditional
  *  follow-up que só dispara quando o open pixel detectar abertura. Separado
  *  de hasFollowups pra deixar explícito que é uma decisão de tier própria. */
 export function hasOpenedNoReply(plan: string | null | undefined): boolean {
-  const p = (plan || "free") as PlanName
-  return PLAN_FEATURES[p]?.openedNoReply ?? false
+  return hasPlanFeature(plan, "openedNoReply")
 }
 
 /** True se o plano libera multi-send no popup de contato. */
 export function hasMultiSend(plan: string | null | undefined): boolean {
-  const p = (plan || "free") as PlanName
-  return PLAN_FEATURES[p]?.multiSend ?? false
+  return hasPlanFeature(plan, "multiSend")
 }
 
 /** True se o plano libera PRO contacts (emailList items com pro:true). */
 export function hasProContacts(plan: string | null | undefined): boolean {
-  const p = (plan || "free") as PlanName
-  return PLAN_FEATURES[p]?.proContacts ?? false
+  return hasPlanFeature(plan, "proContacts")
 }
 
 // ===== Ordem de tier — usada pra detectar "upgrade" =====
 // free < pro < plus < max. Subir → mostra popup de welcome do novo tier.
-export const PLAN_TIER_ORDER: Record<PlanName, number> = {
-  free: 0, pro: 1, plus: 2, max: 3,
-}
-
 /** True se a transição é um upgrade (sobe de tier). Downgrade/same não conta.
  *  Usado pelo admin update e Stripe webhook pra setar pendingPlanWelcome. */
 export function isPlanUpgrade(from: string | null | undefined, to: string | null | undefined): boolean {
-  const f = PLAN_TIER_ORDER[(from || "free") as PlanName] ?? 0
-  const t = PLAN_TIER_ORDER[(to   || "free") as PlanName] ?? 0
+  const f = PLAN_TIER_ORDER[normalizePlan(from)]
+  const t = PLAN_TIER_ORDER[normalizePlan(to)]
   return t > f
 }
 
@@ -443,12 +426,10 @@ const userSchema = new Schema({
 
 // ===== Métodos de limite =====
 userSchema.methods.getTemplateLimit = function(): number {
-  const plan: PlanName = (this.plan || "free")
-  return PLAN_LIMITS[plan]?.templates ?? PLAN_LIMITS.free.templates
+  return PLAN_LIMITS[normalizePlan(this.plan)].templates
 }
 userSchema.methods.getMonthlyEmailLimit = function(): number {
-  const plan: PlanName = (this.plan || "free")
-  return PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
+  return PLAN_LIMITS[normalizePlan(this.plan)].emailsPerMonth
 }
 
 // ===== Helpers de billing/acesso =====
@@ -496,8 +477,12 @@ userSchema.set("toJSON", {
       : []
 
     // expõe plano, limites e contadores agregados
-    ret.plan = ret.plan || "free"
-    const plan = (ret.plan as PlanName) || "free"
+    const plan = normalizePlan(ret.plan)
+    ret.plan = plan
+    ret.planFeatures = {
+      ...getPlanFeatures(plan),
+      profileBannerThemes: PLAN_CATALOG[plan]?.profileBannerThemes ?? PLAN_CATALOG.free.profileBannerThemes,
+    }
     ret.templateLimit        = PLAN_LIMITS[plan]?.templates ?? PLAN_LIMITS.free.templates
     ret.emailsPerMonthLimit  = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
 

@@ -2,8 +2,13 @@ import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 import { DriftingSpotlight, FloatingDots, FloatingSparkles } from "../components/PlanAnimations"
+import PlanPositioningBadge from "../components/PlanPositioningBadge"
+import { BrandWordmark } from "../components/BrandIdentity"
 import { useIsMobile } from "../lib/useIsMobile"
 import LandingPageMobile from "./LandingPageMobile"
+import { usePlanCatalog } from "../hooks/usePlanCatalog"
+import { formatPlanPrice, getPlanHighlights } from "../lib/planPresentation"
+import type { PlanName, PublicPlanCatalog, PublicPlanDefinition } from "../lib/api"
 import {
   ArrowRight, Sparkles, Mail, Send, Repeat, Inbox, ShieldCheck, Layers, Zap, Users, AtSign, BadgeCheck,
   Check, ChevronDown, Crown, Heart, Instagram,
@@ -119,6 +124,75 @@ function BrandLogo({ filename }: { filename: string }) {
   )
 }
 
+const DESKTOP_PLAN_STYLES: Record<PlanName, { card: string; text: string; bullet: string; cta: string; delay: number }> = {
+  free: { card: "border border-[#efe7ff] bg-white", text: "text-[#2f2b54]", bullet: "bg-emerald-100 text-emerald-700", cta: "bg-[#f0eaff] text-[#2f2b54] hover:bg-[#e6dcff]", delay: 0 },
+  pro: { card: "bg-[linear-gradient(135deg,#2f2b54_0%,#5e51a8_50%,#8b6fc2_100%)] text-white shadow-xl shadow-violet-500/15", text: "text-white", bullet: "bg-white/15 text-white", cta: "bg-white text-[#2f2b54] hover:opacity-90", delay: 60 },
+  plus: { card: "bg-[linear-gradient(120deg,#2f2b54_0%,#5e51a8_30%,#bf2d99_70%,#e87428_100%)] bg-[length:180%_180%] animate-[plan-shimmer_8s_ease-in-out_infinite] text-white shadow-2xl shadow-fuchsia-500/20", text: "text-white", bullet: "bg-white/15 text-white", cta: "bg-white text-[#2f2b54] hover:opacity-90", delay: 120 },
+  max: { card: "bg-[linear-gradient(120deg,#2f2b54_0%,#5e51a8_30%,#bf2d99_70%,#e87428_100%)] bg-[length:180%_180%] animate-[plan-shimmer_8s_ease-in-out_infinite] text-white shadow-2xl shadow-indigo-500/20 border border-white/10", text: "text-white", bullet: "bg-white/20 text-white", cta: "bg-white text-[#2f2b54] hover:opacity-90", delay: 180 },
+}
+
+function DesktopPlanCard({ planKey, plan }: { planKey: PlanName; plan: PublicPlanDefinition }) {
+  const style = DESKTOP_PLAN_STYLES[planKey]
+  const highlights = getPlanHighlights(planKey, plan)
+  const isDark = planKey !== "free"
+  const ctaLabel = planKey === "free" ? "Start free" : planKey === "pro" ? "Start with Pro" : planKey === "plus" ? "Go Plus" : "Get Max"
+
+  return (
+    <Reveal delay={style.delay}>
+      <div className={`relative h-full rounded-3xl p-6 flex flex-col overflow-hidden ${style.card}`}>
+        {planKey === "pro" && <DriftingSpotlight />}
+        {planKey === "plus" && <FloatingDots />}
+        {planKey === "max" && <FloatingSparkles />}
+        {planKey === "plus" && <Pill className="absolute top-3 right-3 z-10 bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54] text-[9px]"><Crown size={10} /> Most popular</Pill>}
+        {planKey === "max" && <Pill className="absolute top-3 right-3 z-10 bg-white/15 backdrop-blur text-white text-[9px] border border-white/20"><Sparkles size={10} /> Highest capacity</Pill>}
+        <div className={`relative z-10 flex flex-1 flex-col ${style.text}`}>
+          <div className={`text-xs font-bold tracking-widest uppercase ${isDark ? "text-white/80" : "text-[#98a2b3]"}`}>{plan.name}</div>
+          <div className="mt-2"><PlanPositioningBadge label={plan.positioning} /></div>
+          <div className="mt-2 flex items-baseline gap-1.5">
+            <span className="text-4xl font-bold">{formatPlanPrice(plan)}</span>
+            <span className={`text-xs font-semibold ${isDark ? "text-white/70" : "text-[#98a2b3]"}`}>{planKey === "free" ? "/ forever" : "/ month"}</span>
+          </div>
+          <p className={`mt-2 text-xs ${isDark ? "text-white/85" : "text-[#615a8a]"}`}>{plan.tagline}</p>
+          <ul className="mt-5 flex flex-col gap-2 text-xs">
+            {highlights.map((feature) => (
+              <li key={feature.label} className="flex items-start gap-2">
+                <span className={`h-4 w-4 rounded-full ${feature.premium ? "bg-gradient-to-br from-amber-300 to-pink-400 text-white" : style.bullet} flex items-center justify-center shrink-0 mt-0.5`}>
+                  <Check size={10} strokeWidth={3} />
+                </span>
+                <span>
+                  {feature.premium && <span className="font-bold text-[9px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>}
+                  {feature.premium ? feature.label.replace(/^PRO\s+/i, "") : feature.label}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <Link to="/register" className={`mt-auto pt-6`}>
+            <span className={`w-full inline-flex items-center justify-center gap-2 h-11 rounded-full font-bold text-sm transition ${style.cta}`}>
+              {ctaLabel} {planKey !== "free" && <ArrowRight size={14} />}
+            </span>
+          </Link>
+        </div>
+      </div>
+    </Reveal>
+  )
+}
+
+function DesktopPlanPricing({ catalog, error }: { catalog: PublicPlanCatalog | null; error: boolean }) {
+  if (!catalog) return <p className="mt-10 text-center text-sm text-[#615a8a]">{error ? "Pricing details are temporarily unavailable." : "Loading current plan details…"}</p>
+  const planKeys: PlanName[] = ["free", "pro", "plus", "max"]
+  return <>
+    <div className="mt-14 grid md:grid-cols-2 lg:grid-cols-4 gap-5 max-w-7xl mx-auto">
+      {planKeys.map((key) => <DesktopPlanCard key={key} planKey={key} plan={catalog.plans[key]} />)}
+    </div>
+    <div className="mt-7 flex justify-center">
+      <Link to="/plans" className="inline-flex h-10 items-center gap-2 rounded-full border border-[#dcd4ee] bg-white px-5 text-xs font-bold text-[#5e51a8] shadow-sm transition hover:border-[#b9acd8] hover:bg-[#faf8ff]">
+        Compare all plan features <ArrowRight size={14} />
+      </Link>
+    </div>
+    <p className="mt-6 text-center text-[11px] text-[#98a2b3]">Paid plans renew on your billing date · Free renews on the 1st · Cancel anytime</p>
+  </>
+}
+
 // =====================================================================
 // Hero mockup — floating inbox-style preview
 // =====================================================================
@@ -191,7 +265,7 @@ function HeroMockup() {
           </span>
           <span className="flex items-center gap-1.5 rounded-xl bg-[#f6f2fb] px-2.5 py-2 font-semibold text-[#655393]">
             <ShieldCheck size={12} className="shrink-0 text-[#7b68ad]" />
-            Official WeCollably Business inboxes don’t use your Creator email allowance
+            Official WeCollably™ Business inboxes don’t use your Creator email allowance
           </span>
         </div>
       </div>
@@ -395,11 +469,12 @@ const HASH_TO_TAB: Record<string, ShowcaseTab> = {
 // =====================================================================
 export default function LandingPage() {
   const isMobile = useIsMobile()
-  if (isMobile) return <LandingPageMobile />
-  return <LandingPageDesktop />
+  const { catalog, error } = usePlanCatalog()
+  if (isMobile) return <LandingPageMobile catalog={catalog} catalogError={error} />
+  return <LandingPageDesktop catalog={catalog} catalogError={error} />
 }
 
-function LandingPageDesktop() {
+function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCatalog | null; catalogError: boolean }) {
   const [activeShowcase, setActiveShowcase] = useState<ShowcaseTab>("ai")
 
   // Deep-link: lê o hash no mount e sempre que mudar pra setar a tab certa.
@@ -420,7 +495,7 @@ function LandingPageDesktop() {
         <div className="max-w-7xl mx-auto px-5 lg:px-10 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
             <img src="/wecollably.svg" alt="" className="h-8 w-8" />
-            <span className="text-lg font-bold gradient-brand-text">WeCollably</span>
+            <BrandWordmark className="text-lg font-bold gradient-brand-text" />
           </Link>
           <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-[#615a8a]">
             <a href="#how" className="hover:text-[#2f2b54] transition">How it works</a>
@@ -462,7 +537,7 @@ function LandingPageDesktop() {
               <span className="gradient-brand-text">a clear workflow.</span>
             </h1>
             <p className="mt-5 text-base sm:text-lg text-[#615a8a] max-w-2xl leading-relaxed">
-              Find brands and their contact details, write a personal pitch, then manage every reply in one place. WeCollably keeps your outreach, drafts and follow-up schedule organized as you grow.
+              Find brands and their contact details, write a personal pitch, then manage every reply in one place. WeCollably™ keeps your outreach, drafts and follow-up schedule organized as you grow.
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <Link
@@ -573,7 +648,7 @@ function LandingPageDesktop() {
             </Reveal>
             {/* Step 2 — Send pitch */}
             <Reveal delay={100}>
-              <StepCard step="02" title="Write and send" desc="Start from a saved template or AI draft, personalize the details, preview it and send from your WeCollably address." tint="from-amber-400 to-orange-500">
+              <StepCard step="02" title="Write and send" desc="Start with a saved template or write manually. Plus and Max can also create an editable AI draft; preview it before sending from your WeCollably™ address." tint="from-amber-400 to-orange-500">
                 <MiniTemplatePreview />
               </StepCard>
             </Reveal>
@@ -610,14 +685,14 @@ function LandingPageDesktop() {
             {[
               { icon: Users, title: "Brand discovery", desc: "Search and filter brand profiles by niche and review contact options and reported reply activity.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-500" },
               { icon: ShieldCheck, title: "Email status", desc: "Review delivery and bounce signals reported by the email provider. A status is not an inbox-placement guarantee.", tint: "from-indigo-100 to-violet-100", iconBg: "bg-indigo-500" },
-              { icon: Wand2, title: "AI pitch editor", desc: "Generate a starting draft from your brief, personalize profile variables, edit the message and preview formatted email.", tint: "from-pink-100 to-rose-100", iconBg: "bg-pink-500" },
+              { icon: Wand2, title: "AI pitch editor · Plus and Max", desc: "Generate a starting draft from your brief, personalize profile variables, edit the message and preview formatted email.", tint: "from-pink-100 to-rose-100", iconBg: "bg-pink-500" },
               { icon: Layers, title: "Templates and drafts", desc: "Save reusable pitches, return to drafts and review your subject and message before sending.", tint: "from-violet-100 to-fuchsia-100", iconBg: "bg-violet-500" },
               { icon: Send, title: "Multi-send", desc: "Select multiple contacts at the same brand and send a personalized message to each.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
               { icon: Inbox, title: "One organized inbox", desc: "Search conversations, use categories and bulk actions, and keep every reply with its original thread.", tint: "from-sky-100 to-blue-100", iconBg: "bg-sky-500" },
               { icon: Repeat, title: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact. Replies stop the remaining steps; open-based steps depend on a best-effort pixel signal.", tint: "from-fuchsia-100 to-pink-100", iconBg: "bg-fuchsia-500" },
               { icon: Zap, title: "Optional app notifications", desc: "Install the site on supported devices and opt into push alerts for the notification types you choose.", tint: "from-violet-100 to-pink-100", iconBg: "bg-violet-500" },
-              { icon: AtSign, title: "Choose your WeCollably email", desc: "Pick a suggested or custom @wecollably.com address for brands. You can change it twice; previous addresses stay linked to your account. Sign in with either email.", tint: "from-cyan-100 to-sky-100", iconBg: "bg-cyan-600" },
-              { icon: BadgeCheck, title: "Official Business contacts", desc: "Messages to a brand’s WeCollably Business inbox stay in-platform and don’t use your Creator email allowance.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-600" },
+              { icon: AtSign, title: "Choose your WeCollably™ email", desc: "Pick a suggested or custom @wecollably.com address for brands. You can change it twice; previous addresses stay linked to your account. Sign in with either email.", tint: "from-cyan-100 to-sky-100", iconBg: "bg-cyan-600" },
+              { icon: BadgeCheck, title: "Official Business contacts", desc: "Messages to a brand’s WeCollably™ Business inbox stay in-platform and don’t use your Creator email allowance.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-600" },
               { icon: Eye, title: "Creator profile and Featured Work", desc: "Present your bio, social accounts and public video or post links on your always-available creator profile.", tint: "from-rose-100 to-pink-100", iconBg: "bg-rose-500" },
             ].map((f: any, i) => (
               <Reveal key={f.title} delay={i * 60}>
@@ -719,7 +794,7 @@ function LandingPageDesktop() {
                     {[
                       { icon: Sparkles, title: "Start with your brief", desc: "Use your goal, selected tone and available profile or brand context to shape a first draft." },
                       { icon: Layers,   title: "Edit before sending", desc: "Save reusable templates or keep a draft. You stay in control of the final message." },
-                      { icon: Zap,      title: "Credit-metered",            desc: "1 credit ≈ 100 tokens. Free gets 15/month, Pro 30, Plus 100, Max 300. Renews monthly." },
+                    { icon: Zap,      title: "Credit-metered",            desc: "AI-assisted writing is included with Plus and Max, with a monthly credit allowance that renews each billing period." },
                     ].map((mf, i) => (
                       <div key={i} className="flex items-start gap-3">
                         <div className="h-9 w-9 rounded-xl bg-white border border-[#e9e3ff] text-[#5e51a8] flex items-center justify-center shrink-0 shadow-sm">
@@ -993,192 +1068,7 @@ function LandingPageDesktop() {
             </p>
           </Reveal>
 
-          <div className="mt-14 grid md:grid-cols-2 lg:grid-cols-4 gap-5 max-w-7xl mx-auto">
-            {/* ============== FREE ============== */}
-            <Reveal>
-              <div className="h-full rounded-3xl border border-[#efe7ff] bg-white p-6 flex flex-col">
-                <div className="text-xs font-bold tracking-widest uppercase text-[#98a2b3]">Free</div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-4xl font-bold">$0</span>
-                  <span className="text-xs font-semibold text-[#98a2b3]">/ forever</span>
-                </div>
-                <p className="mt-2 text-xs text-[#615a8a]">Try it out, land your first replies.</p>
-                <ul className="mt-5 flex flex-col gap-2 text-xs">
-                  {[
-                    "15 outreach emails / month",
-                    "15 AI credits / month",
-                    "2 templates",
-                    "Standard contacts",
-                    "All-in-one inbox",
-                  ].map((f, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span className="h-4 w-4 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
-                        <Check size={10} strokeWidth={3} />
-                      </span>
-                      <span className="text-[#2f2b54]">{f}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-auto pt-6">
-                  <Link
-                    to="/register"
-                    className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-[#f0eaff] text-[#2f2b54] font-bold text-sm hover:bg-[#e6dcff] transition"
-                  >
-                    Get started
-                  </Link>
-                </div>
-              </div>
-            </Reveal>
-
-            {/* ============== PRO ============== */}
-            <Reveal delay={60}>
-              <div className="relative h-full rounded-3xl bg-[linear-gradient(135deg,#2f2b54_0%,#5e51a8_50%,#8b6fc2_100%)] p-6 text-white overflow-hidden flex flex-col shadow-xl shadow-violet-500/15">
-                <DriftingSpotlight />
-                <div className="relative z-10 flex flex-col flex-1">
-                  <div className="text-xs font-bold tracking-widest uppercase text-white/80">Pro</div>
-                  <div className="mt-2 flex items-baseline gap-1.5">
-                    <span className="text-4xl font-bold">$9.99</span>
-                    <span className="text-xs font-semibold text-white/70">/ month</span>
-                  </div>
-                  <p className="mt-2 text-xs text-white/85">Step up your outreach with PRO contacts.</p>
-                  <ul className="mt-5 flex flex-col gap-2 text-xs">
-                    <li className="flex items-start gap-2">
-                      <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-400 text-white flex items-center justify-center shrink-0 mt-0.5">
-                        <Check size={10} strokeWidth={3} />
-                      </span>
-                      <span>
-                        <span className="font-bold text-[9px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>
-                        contacts unlocked
-                      </span>
-                    </li>
-                    {[
-                      "100 outreach emails / month",
-                      "30 AI credits / month",
-                      "5 templates",
-                      "All-in-one inbox",
-                    ].map((f, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
-                          <Check size={10} strokeWidth={3} />
-                        </span>
-                        <span>{f}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-auto pt-6">
-                    <Link
-                      to="/register"
-                      className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
-                    >
-                      Start with Pro
-                    </Link>
-                  </div>
-                </div>
-              </div>
-            </Reveal>
-
-            {/* ============== PLUS ============== */}
-            <Reveal delay={120}>
-              <div className="relative h-full rounded-3xl bg-[linear-gradient(120deg,#2f2b54_0%,#5e51a8_30%,#bf2d99_70%,#e87428_100%)] bg-[length:180%_180%] animate-[plan-shimmer_8s_ease-in-out_infinite] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-fuchsia-500/20">
-                <FloatingDots />
-                <div className="absolute top-3 right-3 z-10">
-                  <Pill className="bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54] text-[9px]">
-                    <Crown size={10} /> Most popular
-                  </Pill>
-                </div>
-                <div className="relative z-10 flex flex-col flex-1">
-                  <div className="text-xs font-bold tracking-widest uppercase text-white/70">Plus</div>
-                  <div className="mt-2 flex items-baseline gap-1.5">
-                    <span className="text-4xl font-bold">$29.99</span>
-                    <span className="text-xs font-semibold text-white/70">/ month</span>
-                  </div>
-                  <p className="mt-2 text-xs text-white/80">Automated follow-ups unlock.</p>
-                  <ul className="mt-5 flex flex-col gap-2 text-xs">
-                    <li className="flex items-start gap-2">
-                      <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
-                        <Check size={10} strokeWidth={3} />
-                      </span>
-                      <span><strong>Auto follow-ups</strong> + ONR</span>
-                    </li>
-                    {[
-                      "300 outreach emails / month",
-                      "100 AI credits / month",
-                      "10 templates",
-                      "PRO contacts unlocked",
-                      "Opened-but-no-reply (ONR)",
-                    ].map((f, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <span className="h-4 w-4 rounded-full bg-white/15 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
-                          <Check size={10} strokeWidth={3} />
-                        </span>
-                        <span>{f}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-auto pt-6">
-                    <Link
-                      to="/register"
-                      className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
-                    >
-                      Go Plus <ArrowRight size={14} />
-                    </Link>
-                  </div>
-                </div>
-              </div>
-            </Reveal>
-
-            {/* ============== MAX ============== */}
-            <Reveal delay={180}>
-              <div className="relative h-full rounded-3xl bg-[linear-gradient(135deg,#2f2b54_0%,#5e51a8_25%,#bf2d99_55%,#e87428_80%,#f3bf3f_100%)] bg-[length:200%_200%] animate-[plan-shimmer_5s_ease-in-out_infinite] p-6 text-white overflow-hidden flex flex-col shadow-2xl shadow-indigo-500/20 border border-white/10">
-                <FloatingSparkles />
-                <div className="absolute top-3 right-3 z-10">
-                  <Pill className="bg-white/15 backdrop-blur text-white text-[9px] border border-white/20">
-                    <Sparkles size={10} /> Best value
-                  </Pill>
-                </div>
-                <div className="relative z-10 flex flex-col flex-1">
-                  <div className="text-xs font-bold tracking-widest uppercase text-white/70">Max</div>
-                  <div className="mt-2 flex items-baseline gap-1.5">
-                    <span className="text-4xl font-bold drop-shadow-[0_2px_6px_rgba(0,0,0,0.25)]">$59.99</span>
-                    <span className="text-xs font-semibold text-white/70">/ month</span>
-                  </div>
-                  <p className="mt-2 text-xs text-white/85">More room for outreach and automated follow-ups.</p>
-                  <ul className="mt-5 flex flex-col gap-2 text-xs">
-                    <li className="flex items-start gap-2">
-                      <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
-                        <Check size={10} strokeWidth={3} />
-                      </span>
-                    </li>
-                    {[
-                      "700 outreach emails / month",
-                      "300 AI credits / month",
-                      "25 templates",
-                      "PRO contacts unlocked",
-                      "Auto follow-ups + ONR",
-                    ].map((f, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <span className="h-4 w-4 rounded-full bg-white/20 backdrop-blur flex items-center justify-center shrink-0 mt-0.5">
-                          <Check size={10} strokeWidth={3} />
-                        </span>
-                        <span>{f}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-auto pt-6">
-                    <Link
-                      to="/register"
-                      className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-full bg-white text-[#2f2b54] font-bold text-sm hover:opacity-90 transition"
-                    >
-                      Get Max <ArrowRight size={14} />
-                    </Link>
-                  </div>
-                </div>
-              </div>
-            </Reveal>
-          </div>
-          <p className="mt-6 text-center text-[11px] text-[#98a2b3]">
-            Paid plans renew on your billing date · Free renews on the 1st · Cancel anytime
-          </p>
+          <DesktopPlanPricing catalog={catalog} error={catalogError} />
         </div>
       </section>
 
@@ -1231,7 +1121,7 @@ function LandingPageDesktop() {
               {[
                 {
                   q: "Do I need a big audience to start?",
-                  a: "No. Brands work with creators of all sizes — what matters is the quality of your pitch and the alignment with their brand. WeCollably gives you the tools to look polished from day one.",
+                  a: "No. Brands work with creators of all sizes — what matters is the quality of your pitch and the alignment with their brand. WeCollably™ gives you the tools to look polished from day one.",
                 },
                 {
                   q: "Are the contacts really verified?",
@@ -1242,8 +1132,8 @@ function LandingPageDesktop() {
                   a: "Pitches are sent from your suggested or custom @wecollably.com address, not from a connected Gmail or Outlook account. You can sign in with that address or your registration email. You can change your platform address twice; previous addresses stay linked to your account. Verification and password recovery stay on your external registration email.",
                 },
                 {
-                  q: "Can I message a WeCollably Business brand without using my email allowance?",
-                  a: "Yes. Messages to an official WeCollably Business inbox stay inside the platform and are excluded from your Creator monthly email allowance. The brand’s contact card shows which inboxes are available to your plan.",
+                  q: "Can I message a WeCollably™ Business brand without using my email allowance?",
+                  a: "Yes. Messages to an official WeCollably™ Business inbox stay inside the platform and are excluded from your Creator monthly email allowance. The brand’s contact card shows which inboxes are available to your plan.",
                 },
                 {
                   q: "Can I cancel my paid plan anytime?",
@@ -1259,7 +1149,7 @@ function LandingPageDesktop() {
                 },
                 {
                   q: "What do the email limits count?",
-                  a: "The monthly allowance covers billable outgoing outreach and scheduled follow-ups. Manual replies and messages to official WeCollably Business inboxes do not use that Creator allowance.",
+                  a: "The monthly allowance covers billable outgoing outreach and scheduled follow-ups. Manual replies and messages to official WeCollably™ Business inboxes do not use that Creator allowance.",
                 },
                 {
                   q: "Can I connect Instagram, TikTok or YouTube now?",
@@ -1319,7 +1209,7 @@ function LandingPageDesktop() {
         <div className="max-w-7xl mx-auto px-5 lg:px-10 py-10 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <img src="/wecollably.svg" alt="" className="h-6 w-6" />
-            <span className="text-sm font-bold gradient-brand-text">WeCollably</span>
+            <BrandWordmark className="text-sm font-bold gradient-brand-text" />
             <span className="text-xs text-[#98a2b3] ml-2">© {new Date().getFullYear()}</span>
           </div>
           <div className="flex items-center gap-5 text-xs font-semibold text-[#615a8a]">

@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom"
 import { Sparkles, Heart, Mail } from "lucide-react"
+import { BrandWordmark } from "./BrandIdentity"
 
 // Painel esquerdo — marketing/branding. Some no mobile, aparece como split no lg+.
 function GradientBlob({ className = "" }: { className?: string }) {
@@ -33,7 +34,7 @@ export default function AuthLayout({
 
         <Link to="/" className="relative inline-flex items-center gap-2 self-start">
           <img src="/wecollably-white.svg" alt="" className="h-9 w-9" />
-          <span className="text-xl font-bold">WeCollably</span>
+          <BrandWordmark className="text-xl font-bold" trademarkColor="#ffffff" />
         </Link>
 
         <div className="relative max-w-md">
@@ -81,7 +82,7 @@ export default function AuthLayout({
         </div>
 
         <div className="relative text-xs text-white/60">
-          © {new Date().getFullYear()} WeCollably · Built for creators
+          © {new Date().getFullYear()} <BrandWordmark /> · Built for creators
         </div>
       </aside>
 
@@ -91,7 +92,7 @@ export default function AuthLayout({
           {/* Mobile logo (desktop has it on the left panel) */}
           <Link to="/" className="lg:hidden inline-flex items-center gap-2 mb-8">
             <img src="/wecollably.svg" alt="" className="h-9 w-9" />
-            <span className="text-lg font-bold gradient-brand-text">WeCollably</span>
+            <BrandWordmark className="text-lg font-bold gradient-brand-text" />
           </Link>
           {children}
         </div>

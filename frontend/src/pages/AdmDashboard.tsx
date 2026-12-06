@@ -1297,7 +1297,7 @@ function RevenueSection({ data, onRefresh }: { data: AdminOverview; onRefresh: (
             ) : <p className="py-4 text-center text-[10px] text-[#98a2b3]">No withdrawal requests in this status.</p>}
           </div>
           {!data.affiliateFinance?.payoutTrackingConfigured && (
-            <p className="mt-3 text-[9px] leading-relaxed text-[#8b7b9d]">Payouts are not recorded in the system yet, so the available balance equals all confirmed commissions. This is creator money owed, separate from WeCollably revenue.</p>
+            <p className="mt-3 text-[9px] leading-relaxed text-[#8b7b9d]">Payouts are not recorded in the system yet, so the available balance equals all confirmed commissions. This is creator money owed, separate from WeCollably™ revenue.</p>
           )}
           </div>}
         </div>

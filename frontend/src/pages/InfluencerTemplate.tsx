@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2, Lock } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
-import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, hasFollowups, hasOpenedNoReply, type PlanName } from "../lib/api"
+import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, hasFollowups, hasOpenedNoReply, hasAiWriting, type PlanName, type PlanFeatures } from "../lib/api"
 import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji, AiCreditsStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
@@ -64,6 +64,7 @@ export default function InfluencerTemplate() {
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const [showUpgrade, setShowUpgrade] = useState(false)
+  const [upgradeDefaultPlan, setUpgradeDefaultPlan] = useState<"pro" | "plus" | "max">("pro")
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
   // Fluxo de criação: card "+" tem 2 metades (Blank / AI). AI abre prompt modal → editor
@@ -109,6 +110,7 @@ export default function InfluencerTemplate() {
   }, [aiTone, aiLength, aiGoal, aiLanguage, aiFormat, aiEmoji])
   const [user, setUser] = useState<{
     plan: PlanName
+    planFeatures?: PlanFeatures
     monthEmailsSent?: number
     emailsPerMonthLimit?: number
   } | null>(null)
@@ -125,7 +127,8 @@ export default function InfluencerTemplate() {
       if (typeof parsed.templateLimit === "number") setTemplateLimit(parsed.templateLimit)
       if (parsed.aiCredits) setAiCredits(parsed.aiCredits as AiCreditsStatus)
       setUser({
-        plan: parsed?.plan === "pro" ? "pro" : "free",
+        plan: ((parsed?.plan as PlanName) || "free"),
+        planFeatures: parsed?.planFeatures,
         monthEmailsSent: parsed?.monthEmailsSent ?? 0,
         emailsPerMonthLimit: parsed?.emailsPerMonthLimit ?? 0,
       })
@@ -151,8 +154,11 @@ export default function InfluencerTemplate() {
 
   function openAiPrompt(type: TemplateType) {
     if (!canCreate) { setShowUpgrade(true); return }
-    // Sem gate de plano — Free também pode usar AI (com créditos reduzidos).
-    // O backend bloqueia via 402 ai_credits_exhausted quando esgotou.
+    if (!hasAiWriting(user?.planFeatures)) {
+      setUpgradeDefaultPlan("plus")
+      setShowUpgrade(true)
+      return
+    }
     setAiType(type)
     setAiPrompt("")
   }
@@ -176,8 +182,11 @@ export default function InfluencerTemplate() {
       }
     }
     function openDemoAi() {
-      // Fecha editor se aberto e abre AI modal. AI não tem gate de canCreate
-      // pro tour — só pro envio real (setAiType direto, sem gate).
+      if (!hasAiWriting(user?.planFeatures)) {
+        setUpgradeDefaultPlan("plus")
+        setShowUpgrade(true)
+        return
+      }
       setEditing(null)
       setAiType("initial")
       setAiPrompt("")
@@ -195,7 +204,7 @@ export default function InfluencerTemplate() {
       window.removeEventListener("product-tour:templates:open-ai", openDemoAi as any)
       window.removeEventListener("product-tour:templates:end", endTour as any)
     }
-  }, [initialTemplates, canCreate])
+  }, [initialTemplates, canCreate, user?.planFeatures])
 
   async function runAiGenerate() {
     if (!aiType) return
@@ -273,11 +282,17 @@ export default function InfluencerTemplate() {
         })
       }
     } catch (e: any) {
-      if (e?.code === "ai_credits_exhausted") {
+      if (e?.code === "ai_plan_required") {
+        setAiType(null)
+        setUpgradeDefaultPlan("plus")
+        setShowUpgrade(true)
+      } else if (e?.code === "ai_credits_exhausted") {
         if (e.credits) setAiCredits(e.credits as AiCreditsStatus)
         setAiType(null)
-        // Free → leva pro Upgrade; Pro → toast informativo (sem upgrade pra mostrar)
-        if (plan === "free") setShowUpgrade(true)
+        if (plan === "plus") {
+          setUpgradeDefaultPlan("max")
+          setShowUpgrade(true)
+        }
         else setToast({ type: "error", message: e.message || "AI credits exhausted." })
       } else {
         setToast({ type: "error", message: e?.message || "Failed to generate template." })
@@ -399,9 +414,9 @@ export default function InfluencerTemplate() {
       {!canCreate && (() => {
         // Próximo tier que dá mais slots — null = já tá no topo (Max).
         const nextTier: { name: string; perks: string } | null =
-          plan === "free" ? { name: "Plus", perks: "10 templates + automatic follow-ups" }
-          : plan === "pro" ? { name: "Plus", perks: "10 templates + automatic follow-ups" }
-          : plan === "plus" ? { name: "Max", perks: "25 templates + automated follow-ups" }
+          plan === "free" ? { name: "Pro", perks: "5 templates + PRO contacts" }
+          : plan === "pro" ? { name: "Plus", perks: "10 templates + AI writing and automated follow-ups" }
+          : plan === "plus" ? { name: "Max", perks: "25 templates + the highest AI allowance" }
           : null
         return (
           <div className="mt-5 rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 p-4 flex items-start gap-3">
@@ -439,6 +454,8 @@ export default function InfluencerTemplate() {
         canCreate={canCreate}
         onCreateBlank={() => openNew("initial")}
         onCreateAi={() => openAiPrompt("initial")}
+        aiLocked={!hasAiWriting(user?.planFeatures)}
+        onUpgrade={() => { setUpgradeDefaultPlan("plus"); setShowUpgrade(true) }}
         onEdit={openEdit}
         emptyHint="Create your first outreach template to speed up sending."
         gridDataTour="templates-section"
@@ -455,7 +472,7 @@ export default function InfluencerTemplate() {
         onEdit={openEdit}
         emptyHint="Follow-up templates ping the brand again on the same thread. Plus and Max auto-send them based on a cadence you choose per send."
         accent="pink"
-        lockedReason={!hasFollowups(plan) ? "Follow-up templates ping the brand again on the same thread. Plus and Max auto-send them based on a cadence you choose per send." : undefined}
+        lockedReason={!hasFollowups(user?.planFeatures) ? "Follow-up templates ping the brand again on the same thread. Plus and Max auto-send them based on a cadence you choose per send." : undefined}
         onUpgrade={() => setShowUpgrade(true)}
       />
 
@@ -479,7 +496,7 @@ export default function InfluencerTemplate() {
         onEdit={openEdit}
         emptyHint="Sent only if the recipient opened a previous email but never replied. Acknowledges the open and tries a different hook."
         accent="pink"
-        lockedReason={!hasOpenedNoReply(plan) ? "Sent only if the recipient opened a previous email but never replied. Acknowledges the open and tries a different hook." : undefined}
+        lockedReason={!hasOpenedNoReply(user?.planFeatures) ? "Sent only if the recipient opened a previous email but never replied. Acknowledges the open and tries a different hook." : undefined}
         onUpgrade={() => setShowUpgrade(true)}
       />
 
@@ -795,6 +812,7 @@ export default function InfluencerTemplate() {
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
         reason={`You've reached your ${plan} plan template limit. Pick a higher tier to get more.`}
+        defaultPlan={upgradeDefaultPlan}
       />
       <Toast
         open={!!toast}
@@ -836,6 +854,7 @@ type TemplateSectionProps = {
   canCreate: boolean
   onCreateBlank: () => void
   onCreateAi: () => void
+  aiLocked?: boolean
   onEdit: (t: Template) => void
   emptyHint: string
   accent?: "default" | "pink"
@@ -848,7 +867,7 @@ type TemplateSectionProps = {
 
 function TemplateSection({
   title, subtitle, templates, canCreate, onCreateBlank, onCreateAi, onEdit, emptyHint, accent = "default",
-  lockedReason, onUpgrade, gridDataTour,
+  lockedReason, onUpgrade, gridDataTour, aiLocked = false,
 }: TemplateSectionProps) {
   const pillCls = accent === "pink"
     ? "bg-pink-100 text-pink-700 border border-pink-200"
@@ -943,12 +962,14 @@ function TemplateSection({
               </button>
               <button
                 type="button"
-                onClick={onCreateAi}
+                onClick={aiLocked ? onUpgrade : onCreateAi}
                 data-tour="template-ai"
-                className="flex flex-col items-center justify-center gap-1 text-[#5e51a8] font-bold hover:text-[#bf2d99] hover:bg-gradient-to-br hover:from-[#f7f3ff] hover:to-[#fff1f8] transition relative"
+                aria-label={aiLocked ? "AI writing locked. Upgrade to Plus" : "Create a template with AI"}
+                title={aiLocked ? "AI writing is available on Plus and Max" : "Create a template with AI"}
+                className={`flex flex-col items-center justify-center gap-1 font-bold transition relative ${aiLocked ? "text-[#8b83a8] hover:bg-[#f8f6fc]" : "text-[#5e51a8] hover:text-[#bf2d99] hover:bg-gradient-to-br hover:from-[#f7f3ff] hover:to-[#fff1f8]"}`}
               >
-                <Sparkles size={22} strokeWidth={2.5} />
-                <span className="text-xs">AI</span>
+                {aiLocked ? <Lock size={20} /> : <Sparkles size={22} strokeWidth={2.5} />}
+                <span className="text-xs">{aiLocked ? "Plus" : "AI"}</span>
               </button>
             </div>
           )}

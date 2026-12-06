@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom"
+import { BrandWordmark } from "../components/BrandIdentity"
 
 const linkClass = "underline underline-offset-2"
 
@@ -6,7 +7,7 @@ export default function TermsOfService() {
   return (
     <div className="min-h-screen bg-[#fdfbff] text-[#2f2b54]">
       <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5 sm:px-10">
-        <Link to="/" className="text-2xl font-bold gradient-brand-text">WeCollably</Link>
+        <Link to="/" className="text-2xl font-bold gradient-brand-text"><BrandWordmark /></Link>
         <Link to="/login" className="rounded-full gradient-brand px-5 py-2.5 text-sm font-semibold text-white">Login</Link>
       </header>
 
@@ -83,7 +84,7 @@ export default function TermsOfService() {
 
       <footer className="border-t border-[#efe7ff] bg-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-7 text-sm text-[#615a8a] sm:px-10">
-          <span>© {new Date().getFullYear()} WeCollably</span>
+          <span>© {new Date().getFullYear()} <BrandWordmark /></span>
           <nav className="flex items-center gap-5">
             <Link to="/" className="hover:text-[#2f2b54]">Home</Link>
             <Link to="/privacy" className="hover:text-[#2f2b54]">Privacy</Link>

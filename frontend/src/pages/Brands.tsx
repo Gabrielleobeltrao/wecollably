@@ -480,19 +480,18 @@ export default function Brands() {
                         <span className="text-base font-bold text-white">{b.name.charAt(0)}</span>
                       )}
                     </div>
-                    {b.isWeCollabBusinessBrand && <span className="absolute -left-1 -top-1 grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-white shadow-md" title="Official WeCollab Business brand"><WeCollabVerifiedBadge iconOnly size={16} title="Official WeCollab Business brand" /></span>}
                   </div>
 
                   {/* Name + tags */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
+                      {b.isWeCollabBusinessBrand && <WeCollabVerifiedBadge iconOnly size={15} title="Official WeCollab Business brand" />}
                       <span className="text-sm font-bold text-[#2f2b54] truncate">{b.name}</span>
                       {tags.slice(0, 2).map(t => (
                         <span key={t} className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f0f2f6] text-[#64748b]">{t}</span>
                       ))}
                     </div>
                     <p className="text-xs text-[#64748b] truncate mt-0.5">{b.description}</p>
-                    {b.isWeCollabBusinessBrand && <p className="mt-0.5 text-[10px] font-semibold text-[#6c5d9e]">Official WeCollab brand</p>}
                   </div>
 
                   {/* Contact CTA */}

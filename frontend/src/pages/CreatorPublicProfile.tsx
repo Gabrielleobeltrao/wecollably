@@ -9,6 +9,7 @@ import ModalShell from "../components/ModalShell"
 import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
 import Toast from "../components/Toast"
 import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
+import CreatorTierBannerEffects from "../components/CreatorTierBannerEffects"
 import WeCollabVerifiedBadge from "../components/WeCollabVerifiedBadge"
 import { CREATOR_PROFILE_BANNERS, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 import { normalizeCreatorProfilePhoto } from "../lib/creatorProfilePhoto"
@@ -183,7 +184,7 @@ function fromOwner(user: any): CreatorView {
     firstName,
     lastName,
     photoUrl: assetUrl(user?.profilePhotoUrl || (user?.profilePhotoMime ? "/user/me/profile-photo" : null)),
-    bannerTheme: resolveCreatorProfileBanner(settings.bannerTheme, user?.plan),
+    bannerTheme: resolveCreatorProfileBanner(settings.bannerTheme, user?.planFeatures),
     bio: String(cp.bio || ""),
     niche: String(cp.niche || ""),
     contentStyle: String(cp.contentStyle || "").trim(),
@@ -227,7 +228,7 @@ function fromPublic(profile: PublicCreatorProfile): CreatorView {
     firstName: profile.name,
     lastName: "",
     photoUrl: assetUrl(profile.photoUrl),
-    bannerTheme: resolveCreatorProfileBanner(profile.bannerTheme),
+    bannerTheme: resolveCreatorProfileBanner(profile.bannerTheme, undefined, true),
     bio: profile.bio,
     niche: profile.niche,
     contentStyle: String(profile.contentStyle || "").trim(),
@@ -495,6 +496,7 @@ function CreatorProfileCanvas({
         {showIdentityHero && (
           <div className={`relative h-36 overflow-hidden rounded-[30px] border border-[#e7e2f1] shadow-sm sm:h-48 ${bannerTheme.gradient}`}>
             <CreatorProfileBannerArtwork theme={bannerTheme.id} />
+            <CreatorTierBannerEffects theme={bannerTheme.id} />
             {owner && <EditPin label="profile details" onClick={() => onEdit("about")} className="right-5 top-5" />}
           </div>
         )}
@@ -712,7 +714,7 @@ function CreatorProfileCanvas({
         </div>
       </div>
 
-      {!owner && showBrandFooter && <div className="mt-7 text-center text-xs text-[#a09ab0]">Creator profile · <Link to="/" className="font-bold text-[#6f62a2] hover:text-[#bf2d99]">WeCollably</Link></div>}
+      {!owner && showBrandFooter && <div className="mt-7 text-center text-xs text-[#a09ab0]">Creator profile · <Link to="/" className="font-bold text-[#6f62a2] hover:text-[#bf2d99]">WeCollably™</Link></div>}
     </div>
   )
 }
@@ -778,7 +780,7 @@ function FeaturedWorkHelpModal({ onClose }: { onClose: () => void }) {
         <CircleAlert size={17} className="mt-0.5 shrink-0 text-amber-600" />
         <div>
           <h3 className="text-xs font-extrabold text-[#634b24]">Visibility and verification</h3>
-          <p className="mt-1 text-[11px] leading-5 text-[#786442]">Use a public post or video. Links added manually show as <b>Unverified</b>; that means WeCollably has not confirmed that the account owns the content. Embedding can also depend on the post’s privacy and availability.</p>
+          <p className="mt-1 text-[11px] leading-5 text-[#786442]">Use a public post or video. Links added manually show as <b>Unverified</b>; that means WeCollably™ has not confirmed that the account owns the content. Embedding can also depend on the post’s privacy and availability.</p>
         </div>
       </div>
     </div>
@@ -909,7 +911,7 @@ function EditorContent({
     setAbout({ ...about, languages: next.join(", ") })
   }
 
-  if (editor === "identity") return <div className="grid gap-4 p-5 sm:grid-cols-2"><EditField label="First name" value={identity.firstName} onChange={(firstName) => setIdentity({ ...identity, firstName })} /><EditField label="Last name" value={identity.lastName} onChange={(lastName) => setIdentity({ ...identity, lastName })} /><p className="text-[10px] leading-5 text-[#9891aa] sm:col-span-2">This is the name shown on your public creator page. Your WeCollably email handle remains unchanged.</p></div>
+  if (editor === "identity") return <div className="grid gap-4 p-5 sm:grid-cols-2"><EditField label="First name" value={identity.firstName} onChange={(firstName) => setIdentity({ ...identity, firstName })} /><EditField label="Last name" value={identity.lastName} onChange={(lastName) => setIdentity({ ...identity, lastName })} /><p className="text-[10px] leading-5 text-[#9891aa] sm:col-span-2">This is the name shown on your public creator page. Your WeCollably™ email handle remains unchanged.</p></div>
   if (editor === "about") return <div className="space-y-4 p-5">
     <div className="rounded-2xl border border-[#eeeaf5] bg-[#fcfbff] px-4 py-3 text-xs leading-5 text-[#77718f]">
       Select one or more niches and languages. Your selected options stay visible below each field, and you can remove one by clicking its <X size={11} className="inline" />.
@@ -1488,7 +1490,7 @@ export default function PublicCreatorProfilePage() {
   return (
     <main className="app-canvas min-h-screen py-8 sm:py-12">
       {loading ? <div className="mx-auto max-w-5xl px-4 sm:px-7"><div className="rounded-3xl border border-[#e7e2f1] bg-white p-10 text-center text-sm text-[#716a88]"><LoaderCircle size={19} className="mx-auto mb-3 animate-spin text-[#6f62a2]" />Loading creator profile…</div></div>
-        : missing || !profile ? <div className="mx-auto max-w-lg px-4 text-center"><div className="rounded-[28px] border border-[#e7e2f1] bg-white px-7 py-10 shadow-sm"><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f3effb] text-[#7163a3]"><UserRound size={25} /></span><h1 className="mt-4 text-xl font-bold text-[#2f2b54]">Profile unavailable</h1><p className="mt-2 text-sm leading-6 text-[#77718f]">This creator page may be private or the link may no longer be active.</p><Link to="/" className="mt-5 inline-flex h-10 items-center rounded-full bg-gradient-to-r from-[#2f2b54] to-[#bf2d99] px-5 text-xs font-bold text-white">Explore WeCollably</Link></div></div>
+        : missing || !profile ? <div className="mx-auto max-w-lg px-4 text-center"><div className="rounded-[28px] border border-[#e7e2f1] bg-white px-7 py-10 shadow-sm"><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f3effb] text-[#7163a3]"><UserRound size={25} /></span><h1 className="mt-4 text-xl font-bold text-[#2f2b54]">Profile unavailable</h1><p className="mt-2 text-sm leading-6 text-[#77718f]">This creator page may be private or the link may no longer be active.</p><Link to="/" className="mt-5 inline-flex h-10 items-center rounded-full bg-gradient-to-r from-[#2f2b54] to-[#bf2d99] px-5 text-xs font-bold text-white">Explore WeCollably™</Link></div></div>
         : <CreatorProfilePreview profile={profile} />}
     </main>
   )

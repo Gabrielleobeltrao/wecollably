@@ -10,6 +10,8 @@ import {
   uploadBusinessWorkspaceBanner,
   BUSINESS_CATEGORIES,
   updateBusinessMemberCreatorVisibility,
+  getBusinessTeamContacts,
+  type BusinessTeamContact,
   type BusinessWorkspaceOverview,
 } from "../../lib/api"
 
@@ -26,6 +28,7 @@ export default function BusinessProfile() {
   const [error, setError] = useState("")
   const [busyId, setBusyId] = useState("")
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [teamContacts, setTeamContacts] = useState<BusinessTeamContact[]>([])
 
   useEffect(() => setDraft(overview.workspace), [overview.workspace])
   const isAdmin = overview.membership.role === "owner" || overview.membership.role === "admin"
@@ -33,9 +36,17 @@ export default function BusinessProfile() {
   const canEditProfile = isAdmin || overview.membership.permissions.canEditBusinessProfile
   const canManageTeam = isAdmin || overview.membership.permissions.canManageTeam
   const canManageCreatorVisibility = isAdmin || overview.membership.permissions.canManageCreatorVisibility
-  const teamContacts = canManageTeam
-    ? overview.team.filter((member) => member.role !== "owner" && Boolean(member.platformEmail))
-    : []
+  useEffect(() => {
+    let active = true
+    if (!canManageTeam) {
+      setTeamContacts([])
+      return () => { active = false }
+    }
+    getBusinessTeamContacts()
+      .then(({ contacts }) => { if (active) setTeamContacts(contacts) })
+      .catch(() => { if (active) setTeamContacts([]) })
+    return () => { active = false }
+  }, [canManageTeam, overview.workspace.id])
   const previewEmailList = [
     ...(draft.contactEmail && draft.contactEmailVisible !== false ? [{ email: draft.contactEmail, pro: false }] : []),
     ...draft.contacts.filter((contact) => contact.visible !== false).map((contact) => ({
@@ -144,6 +155,8 @@ export default function BusinessProfile() {
     try {
       await updateBusinessMemberCreatorVisibility(userId, visible)
       await refresh()
+      const { contacts } = await getBusinessTeamContacts()
+      setTeamContacts(contacts)
       setNotice(visible ? "Team email is now visible in the Creator Brands directory." : "Team email is hidden from new creators.")
     } catch (cause: any) {
       setError(String(cause?.message || "Could not update team email visibility."))

@@ -3,6 +3,8 @@ import { Crown, Check, Sparkles, ArrowRight, X } from "lucide-react"
 import { createCheckoutSession, planLabel, type PlanName } from "../lib/api"
 import Portal from "./Portal"
 import Toast from "./Toast"
+import { usePlanCatalog } from "../hooks/usePlanCatalog"
+import { formatPlanPrice, getPlanHighlights } from "../lib/planPresentation"
 
 type PaidTier = "pro" | "plus" | "max"
 
@@ -21,65 +23,13 @@ type Props = {
   defaultPlan?: PaidTier
 }
 
-// Catálogo dos tiers pagos — bate com PLAN_LIMITS no backend.
-const TIERS: Array<{
-  key: PaidTier
-  label: string
-  price: string
-  tagline: string
-  highlight: boolean
-  features: string[]
-}> = [
-  {
-    key: "pro",
-    label: "Pro",
-    price: "$9.99",
-    tagline: "Step up with PRO contacts.",
-    highlight: false,
-    features: [
-      "100 contacts / month",
-      "30 AI credits",
-      "5 templates",
-      "PRO contacts unlocked",
-    ],
-  },
-  {
-    key: "plus",
-    label: "Plus",
-    price: "$29.99",
-    tagline: "Automated follow-ups unlock.",
-    highlight: true,
-    features: [
-      "300 contacts / month",
-      "100 AI credits",
-      "10 templates",
-      "PRO contacts unlocked",
-      "Automated follow-ups",
-      "Opened-but-no-reply (ONR)",
-    ],
-  },
-  {
-    key: "max",
-    label: "Max",
-    price: "$59.99",
-    tagline: "More room for outreach and follow-ups.",
-    highlight: false,
-    features: [
-      "700 contacts / month",
-      "300 AI credits",
-      "25 templates",
-      "PRO contacts unlocked",
-      "Automated follow-ups",
-    ],
-  },
-]
-
 export default function UpgradePlan({
   open, onClose, user, reason, defaultPlan = "plus",
 }: Props) {
   const [picked, setPicked] = useState<PaidTier>(defaultPlan)
   const [loading, setLoading] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
+  const { catalog, error: catalogError } = usePlanCatalog({ enabled: open })
 
   // Reset pick quando abre (e respeita defaultPlan se mudou)
   useEffect(() => {
@@ -91,7 +41,16 @@ export default function UpgradePlan({
   // Esconde o tier atual do usuário (não faz sentido "upgradar" pro mesmo).
   // Mostra todos os outros pagos.
   const currentPlan = user?.plan || "free"
-  const visibleTiers = TIERS.filter((t) => t.key !== currentPlan)
+  const visibleTiers = catalog
+    ? (["pro", "plus", "max"] as PaidTier[]).filter((key) => key !== currentPlan).map((key) => ({
+        key,
+        label: catalog.plans[key].name,
+        price: formatPlanPrice(catalog.plans[key]),
+        tagline: catalog.plans[key].tagline,
+        highlight: key === "plus",
+        features: getPlanHighlights(key, catalog.plans[key]).map((feature) => feature.label),
+      }))
+    : []
 
   async function handleCheckout() {
     try {
@@ -104,7 +63,7 @@ export default function UpgradePlan({
     }
   }
 
-  const pickedTier = TIERS.find((t) => t.key === picked) || TIERS[1]
+  const pickedTier = visibleTiers.find((t) => t.key === picked) || visibleTiers[0]
 
   return (
     <Portal>
@@ -125,7 +84,7 @@ export default function UpgradePlan({
                 <Crown size={18} className="text-[#bf2d99] shrink-0" /> Pick your plan
               </h2>
               <p className="mt-1 text-xs text-[#64748b] leading-snug">
-                {reason || `You're currently on ${planLabel(currentPlan)}. Upgrade unlocks more contacts, templates, and features.`}
+                {reason || `You're currently on ${planLabel(currentPlan)}. Upgrade for more email capacity, tools, and features.`}
               </p>
             </div>
             <button onClick={onClose} className="text-[#98a2b3] hover:text-[#2f2b54] shrink-0">
@@ -135,6 +94,7 @@ export default function UpgradePlan({
 
           {/* Cards grid — scrollable no mobile */}
           <div className={`grid gap-4 p-5 sm:p-6 overflow-y-auto flex-1 ${visibleTiers.length === 1 ? "" : visibleTiers.length === 2 ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
+            {!catalog && <p className="col-span-full py-10 text-center text-sm text-[#64748b]">{catalogError ? "Plan details are temporarily unavailable." : "Loading current plan details…"}</p>}
             {visibleTiers.map((t) => {
               const isPicked = t.key === picked
               const isHighlight = t.highlight
@@ -189,9 +149,11 @@ export default function UpgradePlan({
           {/* Footer com CTA — fixo no fundo, stackeia no mobile */}
           <div className="border-t border-[#f0f2f6] px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[#fafbfc] shrink-0">
             <div className="text-[11px] text-[#64748b]">
+              {pickedTier ? <>
               <span>Going with</span>{" "}
               <strong className="text-[#2f2b54]">{pickedTier.label}</strong>{" "}
               <span className="text-[#98a2b3]">· {pickedTier.price}/month · cancel anytime</span>
+              </> : <span>Plan details unavailable.</span>}
             </div>
             <div className="flex items-center gap-2 sm:shrink-0">
               <button
@@ -202,11 +164,11 @@ export default function UpgradePlan({
               </button>
               <button
                 onClick={handleCheckout}
-                disabled={loading}
+                disabled={loading || !pickedTier}
                 className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-4 sm:px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60 shadow-sm transition whitespace-nowrap"
               >
-                {pickedTier.key === "max" ? <Sparkles size={14} /> : <Crown size={14} />}
-                {loading ? "Redirecting…" : `Upgrade to ${pickedTier.label}`}
+                {pickedTier?.key === "max" ? <Sparkles size={14} /> : <Crown size={14} />}
+                {loading ? "Redirecting…" : pickedTier ? `Upgrade to ${pickedTier.label}` : "Unavailable"}
                 {!loading && <ArrowRight size={14} />}
               </button>
             </div>

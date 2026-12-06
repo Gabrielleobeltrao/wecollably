@@ -93,7 +93,7 @@ const TOURS: TourSpec[] = [
       {
         target: "body",
         placement: "center" as const,
-        title: "Welcome to WeCollably",
+        title: "Welcome to WeCollably™",
         content: "Quick 30-second tour. Skip anytime.",
       },
       {
@@ -503,7 +503,7 @@ function WeCollablyTooltip({
   const isFirst = index === 0
   // Quando o primeiro passo for "Welcome" (Home tour), mostramos "WELCOME"
   // em vez de "Step 1 of N" — fica menos burocrático no abre.
-  const isWelcome = isFirst && step.title === "Welcome to WeCollably"
+  const isWelcome = isFirst && step.title === "Welcome to WeCollably™"
   return (
     <div
       {...tooltipProps}

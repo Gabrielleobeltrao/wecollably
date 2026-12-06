@@ -4,6 +4,7 @@ import { requireAdm, requireAuth } from "../middleware/requireAuth.js"
 import { getMe, listUsers, updateMe, checkUsernameAvailability, markTourComplete, resetTour, updateTimezone, dismissPlanWelcome, updateFirstPitchTutorial } from "../controllers/user.controller.js"
 import { acknowledgeUserPush, getUserPushSettings, removeUserPushSubscription, saveUserPushSubscription, trackPwaInstallation, updateUserPushPreferences } from "../controllers/webPush.controller.js"
 import { getUserPopupStatus, recordUserPopupEvent } from "../controllers/systemPopup.controller.js"
+import { getPublicPlanCatalog } from "../controllers/plan.controller.js"
 import {
   deleteOwnCreatorProfilePhoto,
   getOwnCreatorProfilePhoto,
@@ -17,6 +18,7 @@ const router = Router()
 const popupEventLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 120, standardHeaders: "draft-8", legacyHeaders: false })
 const publicProfileLimiter = rateLimit({ windowMs: 60 * 1000, limit: 90, standardHeaders: "draft-8", legacyHeaders: false })
 
+router.get("/plans", getPublicPlanCatalog)
 router.get("/public-profile/:slug/photo", publicProfileLimiter, getPublicCreatorProfilePhoto)
 router.get("/public-profile/:slug", publicProfileLimiter, getPublicCreatorProfile)
 router.get("/me/profile-photo", requireAuth, getOwnCreatorProfilePhoto)
