@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
-import { Link } from "react-router-dom"
+import { Link, useLocation, useNavigate } from "react-router-dom"
 import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal, Lock } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
+import { BrandWordmark } from "../components/BrandIdentity"
 import { authClient } from "../lib/authClient"
 import { apiFetch, fetchCurrentUser, getUserPushSettings, saveUserPushSubscription, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, toPublicUrl, hasFollowups, hasAiWriting, type ConversationListItem, type InboxCategory, type PlanName, type PlanFeatures, type SystemPopupAction, type UserPushSettings } from "../lib/api"
 import BrandPreview from "../components/BrandPreview"
@@ -129,13 +130,40 @@ async function refreshMeToLocal() {
 }
 
 export default function Home() {
+  const location = useLocation()
+  const navigate = useNavigate()
   const [user, setUser] = useState<UserInfo | null>(null)
   const [showUpgrade, setShowUpgrade] = useState(false)
+  const [upgradeDefaultPlan, setUpgradeDefaultPlan] = useState<"pro" | "plus" | "max">("plus")
+  const [pendingCheckoutPlan, setPendingCheckoutPlan] = useState<"pro" | "plus" | "max" | null>(null)
   const [conversations, setConversations] = useState<ConversationListItem[]>([])
   const [inboxCategories, setInboxCategories] = useState<InboxCategory[]>([])
   const [totalUnread, setTotalUnread] = useState(0)
   const [convLoading, setConvLoading] = useState(true)
   const categoriesById = useMemo(() => new Map(inboxCategories.map(category => [category.id, category])), [inboxCategories])
+
+  useEffect(() => {
+    const requested = new URLSearchParams(location.search).get("checkoutPlan")
+      || (location.state as { openPlanCheckout?: unknown } | null)?.openPlanCheckout
+    if (requested !== "pro" && requested !== "plus" && requested !== "max") return
+    setPendingCheckoutPlan(requested)
+    navigate(`${location.pathname}${location.hash}`, { replace: true, state: null })
+  }, [location.hash, location.pathname, location.search, location.state, navigate])
+
+  useEffect(() => {
+    if (!pendingCheckoutPlan || !user) return
+    const initialPlan = pendingCheckoutPlan === user.plan
+      ? (pendingCheckoutPlan === "max" ? "plus" : "max")
+      : pendingCheckoutPlan
+    setUpgradeDefaultPlan(initialPlan)
+    setShowUpgrade(true)
+    setPendingCheckoutPlan(null)
+  }, [pendingCheckoutPlan, user])
+
+  function openUpgrade(defaultPlan: "pro" | "plus" | "max" = "plus") {
+    setUpgradeDefaultPlan(defaultPlan)
+    setShowUpgrade(true)
+  }
 
   // destaque de brand
   const [featuredBrand, setFeaturedBrand] = useState<ApiBrand | null>(null)
@@ -538,7 +566,7 @@ export default function Home() {
               warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
             />
           ) : (
-            <button type="button" onClick={() => setShowUpgrade(true)} className="group relative min-h-[132px] rounded-2xl border border-[#e6e2ef] bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#c9bde0] hover:shadow-md">
+            <button type="button" onClick={() => openUpgrade("plus")} className="group relative min-h-[132px] rounded-2xl border border-[#e6e2ef] bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#c9bde0] hover:shadow-md">
               <div className="flex items-center gap-2 text-[#71678e]"><Lock size={14} /><span className="text-[10px] font-bold uppercase tracking-wider">AI writing</span><span className="ml-auto rounded-full bg-[#f2edff] px-2 py-0.5 text-[9px] font-extrabold uppercase text-[#5e51a8]">Plus</span></div>
               <div className="mt-4 text-lg font-extrabold text-[#2f2b54]">Unlock AI assistance</div>
               <div className="mt-1 text-[11px] text-[#77718f]">AI writing and monthly credits start on Plus.</div>
@@ -556,7 +584,7 @@ export default function Home() {
           ) : (
             <button
               type="button"
-              onClick={() => setShowUpgrade(true)}
+              onClick={() => openUpgrade("plus")}
               className="group relative isolate min-h-[132px] overflow-hidden rounded-2xl border border-white/15 bg-gradient-to-br from-[#2f2b54] via-[#704ca5] to-[#e97832] p-4 text-left text-white shadow-lg shadow-[#2f2b54]/15 transition-transform hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#ffb84d]/50"
               aria-label="Upgrade to Plus to unlock automated follow-ups"
             >
@@ -723,6 +751,7 @@ export default function Home() {
       <UpgradePlan
         open={showUpgrade}
         onClose={() => setShowUpgrade(false)}
+        defaultPlan={upgradeDefaultPlan}
         user={{
           plan: user?.plan,
           monthEmailsSent: user?.monthEmailsSent,
@@ -793,8 +822,8 @@ function AppInstallCard() {
         <div className="flex min-w-0 items-start gap-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#fff1c2] via-[#ffe0c9] to-[#f5d9ef] text-[#7252a2]"><Smartphone size={16} /></span>
           <div className="min-w-0">
-            <h2 className="text-xs font-bold text-[#2f2b54]">Take WeCollably with you</h2>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-[#64748b]">Add WeCollably to your Home Screen for quick, app-like access. Push notifications can be enabled separately.</p>
+            <h2 className="text-xs font-bold text-[#2f2b54]">Take <BrandWordmark /> with you</h2>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-[#64748b]">Add WeCollably™ to your Home Screen for quick, app-like access. Push notifications can be enabled separately.</p>
           </div>
         </div>
         {isInstalled
@@ -808,7 +837,7 @@ function AppInstallCard() {
             <div className="flex items-start gap-4">
               <img src="/icons/wecollably-180-white.png" alt="" className="h-16 w-16 shrink-0 rounded-[20px] border border-[#ececf1] bg-white shadow-sm" />
               <div className="min-w-0 flex-1">
-                <h2 id="install-helper-title" className="text-base font-bold text-[#2f2b54]">Install WeCollably</h2>
+                <h2 id="install-helper-title" className="text-base font-bold text-[#2f2b54]">Install <BrandWordmark /></h2>
                 <p className="mt-1 text-xs leading-relaxed text-[#64748b]">Keep your inbox one tap away with an app-like shortcut on your phone.</p>
               </div>
               <button type="button" aria-label="Close" onClick={() => setHelperOpen(false)} className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#8790a0] hover:bg-[#f3f4f7]"><X size={16} /></button>
@@ -982,14 +1011,14 @@ function NotificationNudge({ userId }: { userId: string }) {
   const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
   const needsInstall = ios && !isInstalled
 
-  return <Portal><aside role="dialog" aria-label="WeCollably notifications" className="fixed bottom-[calc(5.25rem_+_env(safe-area-inset-bottom))] right-3 z-[300] w-[min(380px,calc(100vw_-_1.5rem))] overflow-hidden rounded-2xl border border-[#e9e3ff] bg-white shadow-[0_18px_60px_rgba(47,43,84,0.22)] lg:bottom-5 lg:right-5 lg:w-[min(380px,calc(100vw_-_2rem))]">
+  return <Portal><aside role="dialog" aria-label="WeCollably™ notifications" className="fixed bottom-[calc(5.25rem_+_env(safe-area-inset-bottom))] right-3 z-[300] w-[min(380px,calc(100vw_-_1.5rem))] overflow-hidden rounded-2xl border border-[#e9e3ff] bg-white shadow-[0_18px_60px_rgba(47,43,84,0.22)] lg:bottom-5 lg:right-5 lg:w-[min(380px,calc(100vw_-_2rem))]">
     <div className="h-1 bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7]" />
     <div className="p-4">
       <div className="flex items-start gap-3">
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#fff1c2] via-[#ffe0c9] to-[#f5d9ef] text-[#7252a2]"><BellRing size={16} /></span>
         <div className="min-w-0 flex-1">
-          <h2 className="text-xs font-bold text-[#2f2b54]">{needsInstall ? "Keep WeCollably close" : "Don't miss a brand reply"}</h2>
-          <p className="mt-1 text-[11px] leading-relaxed text-[#64748b]">{needsInstall ? "Add WeCollably to your Home Screen, then turn on alerts for brand replies and important plan updates." : "Get a notification when a brand replies, plus important plan updates. You can change alert choices in Settings."}</p>
+          <h2 className="text-xs font-bold text-[#2f2b54]">{needsInstall ? "Keep WeCollably™ close" : "Don't miss a brand reply"}</h2>
+          <p className="mt-1 text-[11px] leading-relaxed text-[#64748b]">{needsInstall ? "Add WeCollably™ to your Home Screen, then turn on alerts for brand replies and important plan updates." : "Get a notification when a brand replies, plus important plan updates. You can change alert choices in Settings."}</p>
         </div>
         <button type="button" onClick={() => { trackAction("close"); snooze() }} aria-label="Close notification reminder" className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[#98a2b3] hover:bg-[#f0f2f6] hover:text-[#475569]"><X size={14} /></button>
       </div>
