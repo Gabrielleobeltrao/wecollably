@@ -1980,15 +1980,21 @@ export default function InfluencerProfile() {
       )}
 
       {tab === "settings" && (
-        <div className="mt-8 flex justify-center">
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="inline-flex items-center gap-2 h-10 px-5 rounded-full border border-[#e6e8ec] bg-white text-[#64748b] text-sm font-bold hover:text-red-500 hover:border-red-200 hover:bg-red-50 transition"
-          >
-            <LogOut size={14} /> Sign out
-          </button>
-        </div>
+        <section className="mt-4 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-extrabold text-[#302b4e]">Sign out</h2>
+              <p className="mt-1 text-[10px] leading-5 text-[#9690a4]">End your WeCollably session on this browser.</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex h-10 items-center gap-2 rounded-full border border-[#e6e8ec] bg-white px-4 text-xs font-bold text-[#746d84] transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+            >
+              <LogOut size={14} /> Sign out
+            </button>
+          </div>
+        </section>
       )}
 
       {nameEditorOpen && (
