@@ -3,24 +3,21 @@ export type User = { id: string; name: string; email: string }
 
 /** Tier do plano — bate com PLAN_LIMITS do backend (backend/src/models/user.ts).
  *  Quando adicionar novo tier, atualizar dos dois lados E os feature gates
- *  centralizados em hasFollowups / hasCampaigns / hasMultiSend abaixo. */
+ *  centralizados em hasFollowups / hasMultiSend abaixo. */
 export type PlanName = "free" | "pro" | "plus" | "max"
 
 // ===== Feature gates (espelho do PLAN_FEATURES do backend) =====
-const PLAN_FEATURES: Record<PlanName, { followups: boolean; openedNoReply: boolean; campaigns: boolean; multiSend: boolean; proContacts: boolean }> = {
-  free: { followups: false, openedNoReply: false, campaigns: false, multiSend: true, proContacts: false },
-  pro:  { followups: false, openedNoReply: false, campaigns: false, multiSend: true, proContacts: true  },
-  plus: { followups: true,  openedNoReply: true,  campaigns: false, multiSend: true, proContacts: true  },
-  max:  { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true, proContacts: true  },
+const PLAN_FEATURES: Record<PlanName, { followups: boolean; openedNoReply: boolean; multiSend: boolean; proContacts: boolean }> = {
+  free: { followups: false, openedNoReply: false, multiSend: true, proContacts: false },
+  pro:  { followups: false, openedNoReply: false, multiSend: true, proContacts: true  },
+  plus: { followups: true,  openedNoReply: true,  multiSend: true, proContacts: true  },
+  max:  { followups: true,  openedNoReply: true,  multiSend: true, proContacts: true  },
 }
 export function hasFollowups(plan: string | null | undefined): boolean {
   return PLAN_FEATURES[(plan || "free") as PlanName]?.followups ?? false
 }
 export function hasOpenedNoReply(plan: string | null | undefined): boolean {
   return PLAN_FEATURES[(plan || "free") as PlanName]?.openedNoReply ?? false
-}
-export function hasCampaigns(plan: string | null | undefined): boolean {
-  return PLAN_FEATURES[(plan || "free") as PlanName]?.campaigns ?? false
 }
 export function hasMultiSend(plan: string | null | undefined): boolean {
   return PLAN_FEATURES[(plan || "free") as PlanName]?.multiSend ?? false
@@ -1290,305 +1287,6 @@ export async function deleteTemplate(id: string) {
   return data.user
 }
 
-// ===== Campaigns =====
-export type CampaignStatus = "draft" | "active" | "paused" | "completed" | "archived"
-
-export type CampaignSchedule = {
-  contactsPerWeek: number  // só envios INICIAIS — follow-ups NÃO contam aqui
-  startDate: string
-  sendDays: number[]       // 0=domingo, 6=sábado
-  sendHourStart: number    // 0-23 — janela de envio diária (anti-spam)
-  sendHourEnd:   number    // 1-24
-  loopCooldownDays?: number // "Loop sequence if no reply" — gap até próximo ciclo (default 30, 7-365)
-}
-
-export type CampaignFollowupConfig = {
-  enabled: boolean
-  delayDays: number
-  templateIds: string[]
-  /**
-   * Quantos follow-ups enviar. No modo template espelha templateIds.length;
-   * no modo IA (sem templates) é a única fonte da quantidade.
-   */
-  steps?: number
-}
-
-// Follow-up CONDICIONAL pra contatos que ABRIRAM o email mas não responderam.
-// Diferente do follow-up regular (time-based) — só dispara se houve open
-// tracking detectando abertura sem reply subsequente.
-export type CampaignOpenedNoreplyConfig = {
-  enabled: boolean
-  templateId: string  // single template — não tem sequência
-  delayDays?: number  // gap entre open detectado e fire (default 2)
-}
-
-// Regra de "use template X em meses Y" — scheduler usa essa override em vez
-// do initialTemplateId default quando hoje cai num dos meses listados.
-export type CampaignTemplateRule = {
-  months: number[]    // 1-12 (Jan..Dec); vazio = qualquer mês
-  templateId: string
-  label?: string
-}
-
-// Re-engagement = lista de regras automáticas. Cada step dispara um novo email
-// (thread fresca, ângulo diferente) X dias após o ÚLTIMO contato anterior na
-// campanha, pra brands que não responderam. Vazio = sem re-engagement.
-export type CampaignReEngagementRule = {
-  waitDays: number          // 7-365
-  templateId: string
-  label?: string
-  onlyIfOpened?: boolean    // se true, só dispara pra brands que abriram algum email
-}
-
-export type CampaignQueueItem = {
-  brandId: string
-  emails?: string[]   // emails escolhidos pra essa brand (subset da emailList)
-  pausedEmails?: string[]
-  status: "pending" | "sent" | "replied" | "skipped" | "failed" | "completed"
-  sentAt?: string | null
-  conversationId?: string | null
-  skipReason?: string | null
-}
-
-export type CampaignStats = {
-  totalSent: number
-  totalReplied: number
-  totalOpened: number
-  lastSentAt?: string | null
-}
-
-export type CampaignSummary = {
-  _id: string
-  name: string
-  status: CampaignStatus
-  brandIds: string[]
-  schedule: CampaignSchedule
-  stats: CampaignStats
-  createdAt: string
-  updatedAt: string
-  launchedAt?: string | null
-}
-
-export type CampaignEventKind =
-  | "created" | "launched" | "paused" | "resumed" | "completed"
-  | "sent" | "reply" | "skipped" | "swapped"
-  | "contact_paused" | "contact_resumed" | "contact_removed" | "contact_added"
-  | "contacts_paused" | "contacts_resumed"
-
-export type CampaignEvent = {
-  kind: CampaignEventKind
-  at: string  // ISO date
-  text: string
-  detail?: string | null
-}
-
-export type CampaignDetail = CampaignSummary & {
-  campaignQuotaPct?: number
-  initialTemplateId: string
-  followup: CampaignFollowupConfig
-  openedNoreply?: CampaignOpenedNoreplyConfig
-  templateRules?: CampaignTemplateRule[]
-  reEngagementRules?: CampaignReEngagementRule[]
-  queue: CampaignQueueItem[]
-  stops: { onReplyCount: number | null; onSentAll: boolean }
-  pausedAt?: string | null
-  completedAt?: string | null
-  events?: CampaignEvent[]
-  // Estado live por (brandId, email) — derivado das Conversations dessa
-  // campanha no backend. UI usa pra marcar emails que já foram enviados /
-  // responderam no bloco "Campaign brands".
-  // - sentEmails: convs ativas no ciclo atual (não-respondidas, dentro do cooldown)
-  // - repliedEmails: banidos enquanto cooldown anti-spam de 3 meses durar
-  // - cycleByEmail: número de convs já existentes (= ciclos completados)
-  sentEmails?:    Record<string, string[]>
-  repliedEmails?: Record<string, string[]>
-  cycleByEmail?:  Record<string, Record<string, number>>
-  // Estado detalhado por brandId → email. Alimenta os cards expansíveis de
-  // brand no dashboard (próximo follow-up, bloqueios, ciclo). Emails que nunca
-  // receberam envio NÃO aparecem aqui — a UI trata ausência como "pending".
-  contactState?:  Record<string, Record<string, ContactState>>
-  // Nome do template inicial resolvido no backend (evita lookup no localStorage,
-  // que fica stale e mostra "not found" com a campanha íntegra).
-  initialTemplateName?: string | null
-  aiGeneration?: CampaignAiConfig
-  // Motivo da pausa vigente. null = pausa manual.
-  pausedReason?: "ai_credits_exhausted" | null
-  // Só vem preenchido quando aiGeneration.enabled — alimenta os avisos de
-  // crédito no dashboard (sem crédito, a campanha PAUSA).
-  aiCredits?: CampaignAiCredits | null
-}
-
-export type CampaignAiConfig = {
-  enabled: boolean
-  /** Briefing livre, igual ao campo de prompt do BrandPopup. */
-  prompt: string
-  // Personalização — mesmos controles do popup de contato. "" = Auto.
-  tone?: AiTone | ""
-  length?: AiLength | ""
-  goal?: AiGoal | ""
-  language?: AiLanguage | ""
-  format?: AiFormat | ""
-  emoji?: AiEmoji | ""
-}
-
-export type CampaignAiCredits = {
-  limit: number
-  used: number
-  remaining: number
-  monthKey: string
-  /** ISO — quando os créditos renovam. */
-  resetAt: string
-  /** Quantos e-mails com IA os créditos restantes ainda cobrem (estimativa). */
-  emailsLeft: number
-  costPerEmail: number
-}
-
-export type ContactState = {
-  state: "pending" | "sent" | "replied"
-  paused?: boolean
-  cycle: number
-  conversationId: string | null
-  lastMessageAt: string | null
-  unreadCount: number
-  repliedAt: string | null
-  nextFollowupAt: string | null
-  nextFollowupKind?: "followup" | "opened-no-reply"
-  followupIndex: number
-  followupMax: number
-  onrSent?: boolean
-  stopReason?: string | null
-  // Janela em que nenhum envio novo sai pra esse contato.
-  // "replied" = 3 meses pós-resposta · "cycle" = cooldown do loop
-  blockedUntil: string | null
-  blockReason: "replied" | "cycle" | null
-}
-
-export type CreateCampaignPayload = {
-  name: string
-  brandIds: string[]
-  campaignQuotaPct?: number
-  // Per-brand subset de emails escolhidos. Se omitido pra uma brand, backend
-  // usa TODOS os emails dela como default.
-  brandEmails?: Record<string, string[]>
-  initialTemplateId: string
-  followup?: CampaignFollowupConfig
-  openedNoreply?: CampaignOpenedNoreplyConfig
-  templateRules?: CampaignTemplateRule[]
-  reEngagementRules?: CampaignReEngagementRule[]
-  aiGeneration?: CampaignAiConfig
-  schedule?: Partial<CampaignSchedule>
-  stops?: { onReplyCount?: number | null; onSentAll?: boolean }
-}
-
-export async function createCampaign(payload: CreateCampaignPayload): Promise<CampaignDetail> {
-  const res = await apiFetch(`${BASE_URL}/campaigns`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to create campaign")
-  return data.campaign as CampaignDetail
-}
-
-export async function listCampaigns(): Promise<CampaignSummary[]> {
-  const res = await apiFetch(`${BASE_URL}/campaigns`, { method: "GET" })
-  if (!res.ok) throw new Error("Failed to list campaigns")
-  const data = await res.json()
-  return data.items as CampaignSummary[]
-}
-
-export async function getCampaignContactUsage(brandIds: string[], excludeCampaignId?: string) {
-  const qs = new URLSearchParams({ brandIds: brandIds.join(",") })
-  if (excludeCampaignId) qs.set("excludeCampaignId", excludeCampaignId)
-  const res = await apiFetch(`${BASE_URL}/campaigns/contact-usage?${qs.toString()}`, { method: "GET" })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to load campaign contact usage")
-  return data as { usage: Record<string, { contacts: number; campaigns: number }> }
-}
-
-export async function getCampaign(id: string): Promise<CampaignDetail> {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${id}`, { method: "GET" })
-  if (!res.ok) throw new Error("Failed to load campaign")
-  const data = await res.json()
-  return data.campaign as CampaignDetail
-}
-
-export async function updateCampaign(id: string, payload: Partial<CreateCampaignPayload> & { name?: string }): Promise<CampaignDetail> {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to update campaign")
-  return data.campaign as CampaignDetail
-}
-
-export async function deleteCampaign(id: string): Promise<{ deleted?: boolean; archived?: boolean }> {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${id}`, { method: "DELETE" })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to delete campaign")
-  return data
-}
-
-export async function launchCampaign(id: string): Promise<CampaignDetail> {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/launch`, { method: "POST" })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to launch campaign")
-  return data.campaign as CampaignDetail
-}
-
-export async function pauseCampaign(id: string): Promise<CampaignDetail> {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/pause`, { method: "POST" })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to pause campaign")
-  return data.campaign as CampaignDetail
-}
-
-export async function resumeCampaignAction(id: string): Promise<CampaignDetail> {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/resume`, { method: "POST" })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to resume campaign")
-  return data.campaign as CampaignDetail
-}
-
-export async function pauseCampaignContact(id: string, brandId: string, email: string) {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/pause`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ brandId, email }),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to pause campaign contacts")
-  return data as { ok: true; paused: true; contacts: number }
-}
-
-export async function resumeCampaignContact(id: string, brandId: string, email: string) {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/resume`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ brandId, email }),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to resume campaign contacts")
-  return data as { ok: true; paused: false; contacts: number }
-}
-
-export async function pauseAllCampaignContacts(id: string) {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/pause-all`, { method: "POST" })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to pause all campaign contacts")
-  return data as { ok: true; paused: true; contacts: number; changed: number }
-}
-
-export async function resumeAllCampaignContacts(id: string) {
-  const res = await apiFetch(`${BASE_URL}/campaigns/${id}/contacts/resume-all`, { method: "POST" })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to resume all campaign contacts")
-  return data as { ok: true; paused: false; contacts: number; changed: number }
-}
-
 // ===== Admin check =====
 export type AdminOverview = {
   generatedAt: string
@@ -2022,50 +1720,7 @@ export type AdminUserDetail = {
     opened: number
     replied: number
   }
-  // Todas as campanhas do user — admin escolhe via select no popup.
-  campaigns?: Array<{
-    id: string
-    name: string
-    status: "draft" | "active" | "paused" | "completed" | "archived"
-    brandIds: string[]
-    queueSize: number
-    stats: { totalSent: number; totalReplied: number; totalOpened: number; lastSentAt: string | null }
-    schedule: {
-      sendDays: number[]
-      sendHourStart: number
-      sendHourEnd: number
-      contactsPerWeek: number
-      loopCooldownDays: number
-    } | null
-    followup: { enabled: boolean; delayDays: number; steps: number } | null
-    openedNoreply: { enabled: boolean; delayDays: number } | null
-    templateRulesCount: number
-    createdAt: string
-    launchedAt: string | null
-    pausedAt: string | null
-    completedAt: string | null
-    events: Array<{
-      kind: "created" | "launched" | "paused" | "resumed" | "completed" | "sent" | "reply" | "skipped" | "swapped" | "contact_paused" | "contact_resumed" | "contact_removed" | "contact_added" | "contacts_paused" | "contacts_resumed"
-      text: string
-      detail: string | null
-      at: string
-    }>
-    recentEmails: Array<{
-      id: string
-      subject: string
-      direction: "outbound" | "inbound"
-      status: string | null
-      toAddress: string
-      fromAddress: string
-      isFollowup: boolean
-      opened: boolean
-      createdAt: string
-      brandId: string | null
-      brandEmail: string | null
-    }>
-  }>
-  // Access log — derivado das sessions do Better Auth (sem instrumentação extra).
-  // logout exato não é registrado pelo BA; totalTimeMs é estimativa.
+  // Access log derived from Better Auth sessions; exact logout times are not recorded.
   accessLog?: {
     totalSessions: number
     activeSessions: number
@@ -2081,20 +1736,18 @@ export type AdminUserDetail = {
       durationMs: number
     }>
   }
-  // Counts de profile features (multi-address + socials connected/manual)
   profileCounts?: {
     addresses: number
     socials: {
       instagram: "none" | "manual" | "oauth"
-      tiktok:    "none" | "manual" | "oauth"
-      youtube:   "none" | "manual" | "oauth"
+      tiktok: "none" | "manual" | "oauth"
+      youtube: "none" | "manual" | "oauth"
     }
   }
-  // Social accounts (slim) — campos visíveis no admin
   socialAccounts?: {
     instagram: AdminSocialAccount | null
-    tiktok:    AdminSocialAccount | null
-    youtube:   AdminSocialAccount | null
+    tiktok: AdminSocialAccount | null
+    youtube: AdminSocialAccount | null
   }
   appExperience?: {
     installSignals: number
@@ -2125,7 +1778,6 @@ export type AdminUserDetail = {
     status: string
     unreadCount: number
     lastMessageAt: string
-    campaign: { id: string; name: string } | null
   }>
 }
 
@@ -2315,7 +1967,6 @@ export type AdminEmailRow = {
   conversationId: string
   user:  { id: string; email: string; name: string } | null
   brand: { id: string; name: string; imageUrl: string | null } | null
-  campaign: { id: string; name: string } | null
 }
 
 export type AdminEmailsResponse = {
@@ -2441,86 +2092,7 @@ export async function getAdminAiLog(id: string): Promise<AdminAiUsageLogDetail> 
   return await res.json() as AdminAiUsageLogDetail
 }
 
-// ===== Admin: get a campaign's queue + config for schedule simulation =====
-export type AdminCampaignSchedule = {
-  id: string
-  userId: string
-  name: string
-  status: string
-  createdAt: string
-  launchedAt: string | null
-  accountMonthlyEmailLimit: number
-  campaignQuotaPct: number
-  initialTemplateId: string
-  schedule: {
-    sendDays: number[]
-    sendHourStart: number
-    sendHourEnd: number
-    contactsPerWeek: number
-    loopCooldownDays: number
-    startDate: string | null
-  } | null
-  followup: { enabled: boolean; delayDays: number; steps: number; templateIds: string[] } | null
-  openedNoreply: { enabled: boolean; delayDays: number; templateId: string } | null
-  queue: Array<{
-    brandId: string
-    brandName: string
-    emails: string[]
-    /** Status por email (replied / sent / pending / bounced). Vazio = pending. */
-    emailStatus: Record<string, string>
-  }>
-}
-export async function getAdminCampaignSchedule(id: string): Promise<{ campaign: AdminCampaignSchedule }> {
-  const res = await apiFetch(`${BASE_URL}/admin/campaigns/${id}`, { method: "GET" })
-  if (!res.ok) throw new Error("Failed to load campaign")
-  return await res.json() as { campaign: AdminCampaignSchedule }
-}
-
-export type AdminCampaignSettingsPatch = {
-  name?: string
-  campaignQuotaPct?: number  // 0.1..1
-  initialTemplateId?: string
-  schedule?: Partial<{
-    sendDays: number[]
-    sendHourStart: number
-    sendHourEnd: number
-    contactsPerWeek: number
-    loopCooldownDays: number
-    startDate: string  // YYYY-MM-DD
-  }>
-  followup?: Partial<{ enabled: boolean; delayDays: number; templateIds: string[] }>
-  openedNoreply?: Partial<{ enabled: boolean; delayDays: number; templateId: string }>
-  queue?: Array<{ brandId: string; emails: string[] }>
-}
-export async function adminUpdateCampaign(id: string, body: AdminCampaignSettingsPatch): Promise<{ campaign: { id: string; status: string } }> {
-  const res = await apiFetch(`${BASE_URL}/admin/campaigns/${id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to update campaign")
-  return data as { campaign: { id: string; status: string } }
-}
-
-export type AdminCampaignActionKind = "start" | "pause" | "resume" | "complete" | "archive"
-export async function adminCampaignAction(id: string, action: AdminCampaignActionKind): Promise<{ campaign: { id: string; status: string } }> {
-  const res = await apiFetch(`${BASE_URL}/admin/campaigns/${id}/action`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action }),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    const err: any = new Error(data?.error || "Action failed")
-    err.code = data?.error
-    throw err
-  }
-  return data as { campaign: { id: string; status: string } }
-}
-
-// Reabilita um email marcado como bounced — admin clica "Mark as active" na
-// row vermelha do email list e o endpoint zera bouncedAt + bounceReason.
+// Re-enable a brand address after an admin confirms the bounce was resolved.
 export async function adminClearBrandEmailBounce(brandId: string, email: string): Promise<{ ok: true; modified: number }> {
   const res = await apiFetch(`${BASE_URL}/admin/brands/${brandId}/emails/unbounce`, {
     method: "POST",
@@ -2546,7 +2118,7 @@ export async function updateAdminUser(
     username: string
     role: "Creator" | "Adm"
     plan: PlanName
-    planExpiresAt: string | null  // ISO ou null pra remover expiração
+    planExpiresAt: string | null
     emailVerified: boolean
     phone: string
     country: string
@@ -2575,8 +2147,6 @@ export async function updateAdminUser(
 }
 
 export async function isAdmin(): Promise<boolean> {
-  // Pós-migração better-auth: lê o role direto do /user/me (cookie-authed).
-  // Antes batia em /auth/adm/brands que foi removido com o auth.controller legacy.
   const me = await fetchCurrentUser()
   return me?.role === "Adm"
 }
@@ -3607,7 +3177,6 @@ export type InboxSummary = {
   received: number
   sent: number
   followups: number
-  campaign: number
   unread: number
   thisWeek: number
 }

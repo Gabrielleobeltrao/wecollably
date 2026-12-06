@@ -76,7 +76,7 @@ async function main() {
   await MarketingCampaign.create({
     name:    campaignNames[0],
     subject: "WeCollably in Q3 — what's new",
-    html:    `<p>Hey <strong>{{firstName}}</strong>,</p><p>Quick recap of what shipped this quarter: AI brand recs, plan rename to Pro/Plus/Max, inbox redesign, and (drumroll) campaigns are out of beta on Max.</p><p>Full notes <a href="https://wecollably.com/changelog">here</a>.</p>`,
+    html:    `<p>Hey <strong>{{firstName}}</strong>,</p><p>Quick recap of what shipped this quarter: AI brand recommendations, the Pro/Plus/Max plans, a redesigned inbox, and new creator profile tools.</p><p>Full notes <a href="https://wecollably.com/changelog">here</a>.</p>`,
     filter:  {},
     status:  "draft",
     deliveryMode: "absolute",

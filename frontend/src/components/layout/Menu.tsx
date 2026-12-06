@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, Megaphone, MailCheck, Bell } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell } from "lucide-react"
 import { useSession } from "../../lib/authClient"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
@@ -52,13 +52,6 @@ export default function Menu() {
     label: "Inbox",
     path: "/inbox",
     icon: <Inbox {...ICON_PROPS} />,
-  }
-
-  const pageCampaigns = {
-    key: "campaigns",
-    label: "Campaigns",
-    path: "/campaigns",
-    icon: <Megaphone {...ICON_PROPS} />,
   }
 
   const pageProfile = {
@@ -121,7 +114,7 @@ export default function Menu() {
   function SidebarDesktop() {
     const pages = isAdminRoute
       ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
-      : [pageHome, pageInbox, pageBrands, pageTemplate, pageCampaigns]
+      : [pageHome, pageInbox, pageBrands, pageTemplate]
 
     return (
       <aside className="hidden lg:block w-fit h-full flex-shrink-0 p-3 lg:py-6 lg:pl-6 lg:pr-0 z-30">
@@ -180,7 +173,7 @@ export default function Menu() {
     const adminMode = isAdm && isAdminRoute
     const navPages = adminMode
       ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
-      : [pageInbox, pageBrands, pageTemplate, pageCampaigns]
+      : [pageInbox, pageBrands, pageTemplate]
 
     // O logo sempre volta ao espaço do creator; os quatro itens ao lado mudam
     // conforme a área atual (creator ou administração).

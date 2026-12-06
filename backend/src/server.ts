@@ -19,10 +19,6 @@ import {
   runTrashPurgerOnBoot
 } from "./scheduler/trashPurger.js"
 import {
-  scheduleCampaigns,
-  runCampaignsOnBoot
-} from "./scheduler/campaign.js"
-import {
   scheduleAdminGrantExpiry,
   runAdminGrantExpiryOnBoot
 } from "./scheduler/adminGrantExpiry.js"
@@ -31,6 +27,7 @@ import { runBillingPushAlertsOnBoot, scheduleBillingPushAlerts } from "./schedul
 import { runScheduledPushAlertsOnBoot, scheduleScheduledPushAlerts } from "./scheduler/scheduledPushAlerts.js"
 import { ensureSystemTriggers } from "./services/systemEmailTriggers.js"
 import { ensureMarketingSendIndexes } from "./models/marketing.js"
+import { retireLegacyOutreachAutomation } from "./services/retireLegacyOutreachAutomation.js"
 // import {
 //   scheduleReplyPoller,
 //   runReplyPollerOnBoot
@@ -41,8 +38,13 @@ import { ensureMarketingSendIndexes } from "./models/marketing.js"
     await connectBD()
 
     // Corrige os índices antigos de deduplicação antes dos schedulers ou de
-    // qualquer envio: um sparse compound antigo bloqueava campanhas distintas.
+    // qualquer envio: um sparse compound antigo bloqueava broadcasts distintos.
     await ensureMarketingSendIndexes()
+
+    // Impede que sequências antigas de outreach continuem enviando após a
+    // remoção do recurso. O histórico fica guardado no banco, mas não volta a
+    // disparar automaticamente.
+    await retireLegacyOutreachAutomation()
 
     // ===== Reset mensal =====
     await ensureAllMonthlyUsageOnBoot()
@@ -55,10 +57,6 @@ import { ensureMarketingSendIndexes } from "./models/marketing.js"
     // ===== Trash purger (auto-delete > 15d) =====
     await runTrashPurgerOnBoot()
     scheduleTrashPurger()
-
-    // ===== Campaign dispatcher =====
-    await runCampaignsOnBoot()
-    scheduleCampaigns()
 
     // ===== Admin grant expiry (reverte planos temporários) =====
     await runAdminGrantExpiryOnBoot()

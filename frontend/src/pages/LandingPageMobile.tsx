@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom"
 import {
   ArrowRight, ArrowDown, Sparkles, Mail, Send, Repeat, ShieldCheck, Zap, Eye,
-  Star, Check, Crown, MailCheck, Wand2, Inbox, Layers, Calendar, Users, AtSign, BadgeCheck,
+  Star, Check, Crown, MailCheck, Wand2, Inbox, Layers, Users, AtSign, BadgeCheck,
 } from "lucide-react"
 
 /**
@@ -319,7 +319,6 @@ export default function LandingPageMobile() {
             { icon: Layers, label: "Templates and drafts", desc: "Save reusable messages and return to unfinished drafts." },
             { icon: Inbox, label: "One organized inbox", desc: "Search conversations, use categories and bulk actions, and keep every reply with its original thread." },
             { icon: Repeat, label: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact; a reply stops the remaining steps." },
-            { icon: Calendar, label: "Campaigns · Max", desc: "Plan the schedule and pause, resume or remove contacts individually." },
             { icon: Eye, label: "Open signals", desc: "Open tracking depends on image loading and can be affected by email privacy settings." },
             { icon: Zap, label: "Optional app alerts", desc: "Enable push notifications on supported devices and choose which alerts to receive." },
             { icon: AtSign, label: "Your WeCollably email", desc: "Choose a suggested or custom @wecollably.com address. Change it twice; previous addresses stay linked to your account. Sign in with either email." },
@@ -353,7 +352,7 @@ export default function LandingPageMobile() {
             { title: "Find and compare", text: "Explore brands, contact options and reported reply activity." },
             { title: "Prepare your message", text: "Use your own writing or an AI draft; preview and edit before sending." },
             { title: "Track conversations", text: "Use inbox search, categories, drafts and conversation history to stay organized." },
-            { title: "Choose how to follow up", text: "Eligible plans add scheduled follow-ups and campaigns. Optional push notifications work on supported devices after permission is granted." },
+            { title: "Choose how to follow up", text: "Eligible plans add scheduled follow-ups. Optional push notifications work on supported devices after permission is granted." },
           ].map((item) => (
             <article key={item.title} className="rounded-2xl border border-[#efe7ff] bg-white p-4">
               <h3 className="text-sm font-bold">{item.title}</h3>
@@ -433,7 +432,7 @@ export default function LandingPageMobile() {
               { label: "700 outreach emails / month" },
               { label: "300 AI credits / month" },
               { label: "25 templates" },
-              { label: "Campaigns + follow-ups" },
+              { label: "Automated follow-ups" },
             ]}
             ctaLabel="Go Max"
             ctaTo="/register"

@@ -4,12 +4,9 @@ import { FOLLOWUP_LIMITS } from "../lib/followupLimits.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
-import { Campaign } from "../models/campaign.js"
 import { getMailer } from "../services/mailer/index.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
-import { generateCampaignFollowup } from "../services/campaignAiEmail.js"
-import { isCampaignEmailSendingEnabled } from "../services/campaignEmailGate.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { isPlatformEmailAddress } from "../services/internalEmail.js"
@@ -83,47 +80,6 @@ async function processOneConversation(conv: any) {
   }
   const user = await User.findById(conv.userId).lean() as any
   if (!user) return
-
-  // Se a conv pertence a uma campanha NÃO-ativa, silencia.
-  // Belt-and-suspenders: a rota /campaigns/:id/pause já zera nextFollowupAt em
-  // bulk, mas se o sender pegou a conv num race condition (paused entre claim
-  // e fire), aborta sem enviar.
-  // Campanha dona da conv (quando houver) — precisamos dela pro status E pra
-  // saber se os emails desta campanha são escritos por IA.
-  let campaign: any = null
-  if (conv.campaignId) {
-    campaign = await Campaign.findById(conv.campaignId)
-      .select("status aiGeneration queue").lean() as any
-    if (!campaign || campaign.status !== "active") {
-      await Conversation.updateOne(
-        { _id: conv._id },
-        { $set: { nextFollowupAt: null, stopReason: "campaign_not_active" } },
-      )
-      return
-    }
-    const enrolledItem = (campaign.queue || []).find((item: any) =>
-      String(item.brandId) === String(conv.brandId)
-      && (item.emails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase()),
-    )
-    if (!enrolledItem) {
-      await Conversation.updateOne(
-        { _id: conv._id },
-        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "removed_from_campaign" } },
-      )
-      return
-    }
-    if ((enrolledItem.pausedEmails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase())) {
-      await Conversation.updateOne(
-        { _id: conv._id },
-        { $set: {
-          nextFollowupAt: null,
-          pausedCampaignFollowupAt: conv.nextFollowupAt || null,
-          stopReason: "campaign_contact_paused",
-        } },
-      )
-      return
-    }
-  }
 
   const fu = (user.followupSettings || {}) as { enabled?: boolean; delayDays?: number; maxCount?: number }
   const enabled = hasFollowups(user.plan) && !!fu.enabled
@@ -242,58 +198,11 @@ async function processOneConversation(conv: any) {
 
   const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
 
-  // ===== Corpo do follow-up: IA ou template =====
-  // Campanhas com aiGeneration escrevem TODOS os emails por IA, não só o
-  // inicial — senão a voz mudaria no meio da thread.
-  let rawHtml: string | null = null
-
-  if (campaign?.aiGeneration?.enabled) {
-    const gen = await generateCampaignFollowup({
-      userDoc:      user,
-      brandId:      String(conv.brandId || ""),
-      campaignPrompt: String(campaign.aiGeneration?.prompt || ""),
-      previousHtml: String(lastOutbound.html || lastOutbound.text || ""),
-      stepNumber:   newIndex,
-      options:      campaign.aiGeneration || {},
-    })
-
-    if (gen.status === "credits_exhausted" || gen.status === "not_configured") {
-      // Mesma regra do inicial: sem crédito, a campanha PAUSA em vez de mandar
-      // algo que o usuário não escolheu.
-      const t = new Date()
-      await Campaign.updateOne(
-        { _id: conv.campaignId, status: "active" },
-        {
-          $set: { status: "paused", pausedAt: t, pausedReason: "ai_credits_exhausted" },
-          $push: { events: { kind: "paused", at: t, text: "Auto-paused: AI credits ran out on a follow-up", detail: "ai_credits" } },
-        },
-      )
-      await Conversation.updateMany(
-        { campaignId: conv.campaignId, status: "open" },
-        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_paused" } },
-      )
-      return
-    }
-
-    if (gen.status === "failed") {
-      // Transitório — reagenda pra daqui a pouco em vez de queimar o step.
-      await Conversation.updateOne(
-        { _id: conv._id },
-        { $set: { nextFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
-      )
-      return
-    }
-
-    rawHtml = gen.body
-  }
-
-  if (!rawHtml) {
-    rawHtml = fuTpl?.body?.trim()
-      ? fuTpl.body
-      : `<p>Hi {{firstName}},</p>
+  const rawHtml = fuTpl?.body?.trim()
+    ? fuTpl.body
+    : `<p>Hi {{firstName}},</p>
 <p>Just following up on my previous email about {{companyName}}. I'd love to hear your thoughts when you have a moment.</p>
 <p>Best,<br/>${[user.firstName, user.lastName].filter(Boolean).join(" ")}</p>`
-  }
 
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
   const renderedHtml = fillPlaceholders(rawHtml, vars)
@@ -403,15 +312,6 @@ async function processOneConversation(conv: any) {
         { _id: conv._id },
         { $set: { nextFollowupAt: null, stopReason: "monthly_email_limit_reached" } },
       )
-      if (conv.campaignId) {
-        await Campaign.updateOne(
-          { _id: conv.campaignId, status: "active" },
-          {
-            $set: { status: "paused", pausedAt: new Date() },
-            $push: { events: { kind: "paused", at: new Date(), text: "Auto-paused: monthly email cap reached", detail: "monthly_cap" } },
-          },
-        )
-      }
     } else {
       // Reagenda em ~1h pra retry
       await Conversation.updateOne(
@@ -423,8 +323,8 @@ async function processOneConversation(conv: any) {
 }
 
 /**
- * Processa um único ONR follow-up vencido. Usa o template da campaign
- * (openedNoreply.templateId), grava como Message normal na mesma thread,
+ * Processa um único follow-up por abertura vencido. Usa a configuração
+ * capturada na conversa, grava como Message normal na mesma thread,
  * marca conv.onrSent=true e cancela qualquer nextFollowupAt regular
  * (regra: open detectado → cancela outros follow-ups).
  */
@@ -442,51 +342,11 @@ async function processOneOnr(conv: any) {
     templateId: String(conv.openedNoreplyTemplateId || ""),
     body: String(conv.openedNoreplyBody || ""),
   } : null
-  const [user, campaign] = await Promise.all([
-    User.findById(conv.userId).lean() as Promise<any>,
-    conv.campaignId ? Campaign.findById(conv.campaignId).lean() as Promise<any> : Promise.resolve(null),
-  ])
-  const campaignFlow = !directConfig && !!campaign
-  // Template de ONR só é exigido no modo template — com IA o corpo é gerado
-  // aqui mesmo, então não há template pra checar.
-  const onrAiMode = campaignFlow && !!campaign?.aiGeneration?.enabled
-  const campaignConfig = campaignFlow ? campaign?.openedNoreply : null
-  const onrConfig = directConfig || campaignConfig
-  if (!user || !onrConfig?.enabled
-      || (!directConfig && !onrAiMode && !campaignConfig?.templateId)
-      || (directConfig && directConfig.mode === "template" && !directConfig.templateId)
-      || (directConfig && directConfig.mode === "manual" && !directConfig.body.trim())) {
+  const user = await User.findById(conv.userId).lean() as any
+  if (!user || !directConfig?.enabled
+      || (directConfig.mode === "template" && !directConfig.templateId)
+      || (directConfig.mode === "manual" && !directConfig.body.trim())) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null } })
-    return
-  }
-  // Campaign não está ativa? skip (race entre pause e claim do sender)
-  if (campaignFlow && campaign!.status !== "active") {
-    await Conversation.updateOne(
-      { _id: conv._id },
-      { $set: { nextOnrFollowupAt: null, stopReason: "campaign_not_active" } },
-    )
-    return
-  }
-  const enrolledItem = campaignFlow ? (campaign!.queue || []).find((item: any) =>
-    String(item.brandId) === String(conv.brandId)
-    && (item.emails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase()),
-  ) : null
-  if (campaignFlow && !enrolledItem) {
-    await Conversation.updateOne(
-      { _id: conv._id },
-      { $set: { nextOnrFollowupAt: null, stopReason: "removed_from_campaign" } },
-    )
-    return
-  }
-  if (campaignFlow && (enrolledItem.pausedEmails || []).some((email: string) => String(email).toLowerCase() === String(conv.brandEmail).toLowerCase())) {
-    await Conversation.updateOne(
-      { _id: conv._id },
-      { $set: {
-        nextOnrFollowupAt: null,
-        pausedCampaignOnrAt: conv.nextOnrFollowupAt || null,
-        stopReason: "campaign_contact_paused",
-      } },
-    )
     return
   }
   // Conv já respondida? skip
@@ -494,24 +354,17 @@ async function processOneOnr(conv: any) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null, onrSent: true } })
     return
   }
-  // Cap mensal — se esgotou, pausa a campaign
+  // Cap mensal do plano.
   if (await remainingEmailsForUser(user) <= 0) {
-    if (campaignFlow) await Campaign.updateOne(
-      { _id: campaign._id, status: "active" },
-      {
-        $set: { status: "paused", pausedAt: new Date() },
-        $push: { events: { kind: "paused", at: new Date(), text: "Auto-paused: monthly email cap reached", detail: "monthly_cap" } },
-      },
-    )
     void invalidateInboxSummary(String(conv.userId))
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: dayjs().add(60, "minute").toDate() } })
     return
   }
   // Resolve template (só no modo template — com IA o corpo vem da geração)
   const userTpls: any[] = Array.isArray(user.templates) ? user.templates : []
-  const templateId = directConfig ? directConfig.templateId : String(campaignConfig?.templateId || "")
+  const templateId = directConfig.templateId
   const tpl = userTpls.find((t) => String(t?._id || t?.id) === templateId)
-  if ((directConfig?.mode === "template" || (!directConfig && !onrAiMode)) && !tpl?.body) {
+  if (directConfig.mode === "template" && !tpl?.body) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null, onrSent: true } })
     return
   }
@@ -544,50 +397,8 @@ async function processOneOnr(conv: any) {
 
   const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
 
-  // ONR também é um follow-up — em campanha com IA, escrito por IA.
-  let onrHtml: string | null = null
-  if (!directConfig && campaign?.aiGeneration?.enabled) {
-    const gen = await generateCampaignFollowup({
-      userDoc:        user,
-      brandId:        String(conv.brandId || ""),
-      campaignPrompt: [
-        String(campaign.aiGeneration?.prompt || ""),
-        "This contact OPENED the previous email but did not reply — acknowledge their interest lightly, without being pushy about the fact that they opened it.",
-      ].filter(Boolean).join("\n\n"),
-      previousHtml:   String(lastOutbound.html || lastOutbound.text || ""),
-      stepNumber:     (conv.followupIndex || 0) + 1,
-      options:        campaign.aiGeneration || {},
-    })
-
-    if (gen.status === "credits_exhausted" || gen.status === "not_configured") {
-      const t = new Date()
-      await Campaign.updateOne(
-        { _id: campaign._id, status: "active" },
-        {
-          $set: { status: "paused", pausedAt: t, pausedReason: "ai_credits_exhausted" },
-          $push: { events: { kind: "paused", at: t, text: "Auto-paused: AI credits ran out on a follow-up", detail: "ai_credits" } },
-        },
-      )
-      await Conversation.updateMany(
-        { campaignId: campaign._id, status: "open" },
-        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_paused" } },
-      )
-      return
-    }
-    if (gen.status === "failed") {
-      await Conversation.updateOne(
-        { _id: conv._id },
-        { $set: { nextOnrFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
-      )
-      return
-    }
-    onrHtml = gen.body
-  }
-
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
-  const rawOnrBody = directConfig
-    ? (directConfig.mode === "manual" ? directConfig.body : tpl?.body || "")
-    : (onrHtml || tpl?.body || "")
+  const rawOnrBody = directConfig.mode === "manual" ? directConfig.body : tpl?.body || ""
   const renderedHtml = fillPlaceholders(rawOnrBody, vars)
   const BASE = getPublicApiBaseUrl()
   const trackingId = newTrackingId()
@@ -652,15 +463,6 @@ async function processOneOnr(conv: any) {
       },
     )
     void notifyUsageThresholdAlerts(String(user._id))
-    // Campaign log
-    if (campaignFlow) await Campaign.updateOne(
-      { _id: campaign._id },
-      {
-        $inc: { "stats.totalSent": 1 },
-        $set: { "stats.lastSentAt": new Date() },
-        $push: { events: { kind: "sent", at: new Date(), text: `ONR follow-up sent to ${companyName}`, detail: String(conv.brandEmail) } },
-      },
-    )
   } catch (e: any) {
     await Message.updateOne(
       { _id: msg._id },
@@ -671,15 +473,6 @@ async function processOneOnr(conv: any) {
         { _id: conv._id },
         { $set: { nextOnrFollowupAt: null, stopReason: "monthly_email_limit_reached" } },
       )
-      if (campaignFlow && conv.campaignId) {
-        await Campaign.updateOne(
-          { _id: conv.campaignId, status: "active" },
-          {
-            $set: { status: "paused", pausedAt: new Date() },
-            $push: { events: { kind: "paused", at: new Date(), text: "Auto-paused: monthly email cap reached", detail: "monthly_cap" } },
-          },
-        )
-      }
     } else {
       // Reagenda em 1h pra retry
       await Conversation.updateOne(
@@ -692,10 +485,6 @@ async function processOneOnr(conv: any) {
 
 export async function runFollowupSender() {
   let processed = 0
-  // Keep regular inbox follow-ups running locally, but leave campaign-owned
-  // follow-ups queued until campaign sending is enabled in production.
-  const campaignFilter = isCampaignEmailSendingEnabled() ? {} : { campaignId: null }
-
   // ===== ONR queue first =====
   // Mesma estratégia de claim atômico (TTL via deslocamento do nextOnrFollowupAt).
   while (processed < MAX_CLAIMS_PER_RUN) {
@@ -706,7 +495,6 @@ export async function runFollowupSender() {
         deletedAt: null,
         onrSent: { $ne: true },
         nextOnrFollowupAt: { $ne: null, $lte: new Date() },
-        ...campaignFilter,
       },
       { $set: { nextOnrFollowupAt: claimUntil } },
       { sort: { nextOnrFollowupAt: 1 }, new: false },
@@ -734,7 +522,6 @@ export async function runFollowupSender() {
         status: "open",
         deletedAt: null,                        // pula convs na trash
         nextFollowupAt: { $ne: null, $lte: new Date() },
-        ...campaignFilter,
       },
       { $set: { nextFollowupAt: claimUntil } },
       { sort: { nextFollowupAt: 1 }, new: false },

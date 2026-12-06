@@ -7,7 +7,6 @@ import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { AiUsageLog } from "../models/aiUsageLog.js"
-import { Campaign } from "../models/campaign.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliatePayment } from "../models/affiliatePayment.js"
 import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
@@ -1217,9 +1216,8 @@ export async function getUserDetail(req: Request, res: Response) {
 
     const [
       conversationCount, outboundCount, inboundCount, recentMessages, recentConvs,
-      // Novos: email validity stats + campaign + addresses count
+      // Email validity stats + addresses count
       deliveredCount, bouncedCount, openedCount, repliedConvCount,
-      campaigns,
       // ===== Access log (Better Auth sessions) =====
       // Agregado e lista das últimas 10 sessões. Sem instrumentação extra:
       // session.createdAt = login, session.updatedAt = última atividade,
@@ -1237,7 +1235,7 @@ export async function getUserDetail(req: Request, res: Response) {
         .lean(),
       Conversation.find({ userId: oid })
         .sort({ lastMessageAt: -1 }).limit(10)
-        .select({ brandId: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1, campaignId: 1 })
+        .select({ brandId: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1 })
         .lean(),
       // Email validity:
       //   delivered = messages com status="delivered" (Resend confirmou)
@@ -1248,9 +1246,6 @@ export async function getUserDetail(req: Request, res: Response) {
       Message.countDocuments({ userId: oid, direction: "outbound", status: "bounced" }),
       Message.countDocuments({ userId: oid, direction: "outbound", firstOpenAt: { $ne: null } }),
       Conversation.countDocuments({ userId: oid, status: "replied" }),
-      // Todas as campanhas do user — admin escolhe via select no popup.
-      // Ordem: active > paused > draft > completed > archived; tie-break por data desc.
-      Campaign.find({ userId: oid }).sort({ status: 1, createdAt: -1 }).lean(),
       // Stats de sessão agregadas
       sessionsCol.aggregate([
         { $match: sessionMatch },
@@ -1306,93 +1301,6 @@ export async function getUserDetail(req: Request, res: Response) {
         durationMs:     Math.max(0, updated - created),
       }
     })
-
-    // ===== Campaigns enrichment =====
-    // Pra cada campanha do user, anexa:
-    //  - events (últimos 10 do array embutido no doc — pause/resume/launch/...)
-    //  - recentEmails (últimas 10 messages associadas a conv.campaignId = c._id)
-    // 1 lookup de conversations + 1 de messages por campanha. Admin only — custo OK.
-    const campaignStatusOrder: Record<string, number> = {
-      active: 0, paused: 1, draft: 2, completed: 3, archived: 4,
-    }
-    const sortedCampaigns = [...(campaigns as any[])].sort((a, b) => {
-      const oa = campaignStatusOrder[a.status] ?? 99
-      const ob = campaignStatusOrder[b.status] ?? 99
-      if (oa !== ob) return oa - ob
-      return +new Date(b.createdAt) - +new Date(a.createdAt)
-    })
-    const campaignsEnriched = await Promise.all(sortedCampaigns.map(async (c: any) => {
-      const convs = await Conversation.find({ userId: oid, $or: [{ campaignId: c._id }, { campaignIds: c._id }] })
-        .select({ _id: 1, brandId: 1, brandEmail: 1 }).lean() as any[]
-      const convMap = new Map<string, any>(convs.map((cv) => [String(cv._id), cv]))
-      const convIds = convs.map((cv) => cv._id)
-      const recentMsgs = convIds.length > 0
-        ? await Message.find({ conversationId: { $in: convIds } })
-            .sort({ createdAt: -1 }).limit(10)
-            .select({ subject: 1, toAddress: 1, fromAddress: 1, direction: 1, status: 1, createdAt: 1, firstOpenAt: 1, isFollowup: 1, conversationId: 1 })
-            .lean() as any[]
-        : []
-      return {
-        id:           String(c._id),
-        name:         c.name,
-        status:       c.status,
-        brandIds:     (c.brandIds || []).map((b: any) => String(b)),
-        queueSize:    Array.isArray(c.queue)
-          ? c.queue.reduce((sum: number, q: any) => sum + (Array.isArray(q.emails) ? q.emails.length : 0), 0)
-          : 0,
-        stats: {
-          totalSent:    c.stats?.totalSent    || 0,
-          totalReplied: c.stats?.totalReplied || 0,
-          totalOpened:  c.stats?.totalOpened  || 0,
-          lastSentAt:   c.stats?.lastSentAt   || null,
-        },
-        schedule: c.schedule ? {
-          sendDays:         Array.isArray(c.schedule.sendDays) ? c.schedule.sendDays : [],
-          sendHourStart:    Number(c.schedule.sendHourStart),
-          sendHourEnd:      Number(c.schedule.sendHourEnd),
-          contactsPerWeek:  Number(c.schedule.contactsPerWeek),
-          loopCooldownDays: Number(c.schedule.loopCooldownDays),
-        } : null,
-        followup: c.followup ? {
-          enabled:   !!c.followup.enabled,
-          delayDays: Number(c.followup.delayDays || 0),
-          steps:     Array.isArray(c.followup.templateIds) ? c.followup.templateIds.filter(Boolean).length : 0,
-        } : null,
-        openedNoreply: c.openedNoreply ? {
-          enabled:   !!c.openedNoreply.enabled,
-          delayDays: Number(c.openedNoreply.delayDays || 0),
-        } : null,
-        templateRulesCount: Array.isArray(c.templateRules) ? c.templateRules.length : 0,
-        createdAt:   c.createdAt,
-        launchedAt:  c.launchedAt,
-        pausedAt:    c.pausedAt,
-        completedAt: c.completedAt,
-        events: Array.isArray(c.events)
-          ? c.events.slice(-10).reverse().map((e: any) => ({
-              kind:   e.kind,
-              text:   e.text,
-              detail: e.detail || null,
-              at:     e.at,
-            }))
-          : [],
-        recentEmails: recentMsgs.map((m: any) => {
-          const cv = convMap.get(String(m.conversationId))
-          return {
-            id:          String(m._id),
-            subject:     m.subject || "",
-            direction:   m.direction,
-            status:      m.status || null,
-            toAddress:   m.toAddress || "",
-            fromAddress: m.fromAddress || "",
-            isFollowup:  !!m.isFollowup,
-            opened:      !!m.firstOpenAt,
-            createdAt:   m.createdAt,
-            brandId:     cv ? String(cv.brandId) : null,
-            brandEmail:  cv ? cv.brandEmail : null,
-          }
-        }),
-      }
-    }))
 
     // ===== Affiliate attribution =====
     const accountId = String(oid)
@@ -1618,7 +1526,6 @@ export async function getUserDetail(req: Request, res: Response) {
         opened:    openedCount,
         replied:   repliedConvCount,
       },
-      campaigns: campaignsEnriched,
       // ===== Access log =====
       // Da coleção `sessions` do Better Auth. Sem instrumentação extra de
       // login/logout: createdAt = login; updatedAt = última atividade;
@@ -1676,10 +1583,7 @@ export async function getUserDetail(req: Request, res: Response) {
           createdAt: m.createdAt,
         }
       }),
-      recentConversations: (recentConvs as any[]).map((c) => {
-        const campId = c.campaignId ? String(c.campaignId) : null
-        const camp = campId ? campaignsEnriched.find((x) => x.id === campId) : null
-        return {
+      recentConversations: (recentConvs as any[]).map((c) => ({
           id:            String(c._id),
           brandId:       String(c.brandId),
           brandName:     brandNameById.get(String(c.brandId)) || "(unknown)",
@@ -1687,9 +1591,7 @@ export async function getUserDetail(req: Request, res: Response) {
           status:        c.status,
           unreadCount:   c.unreadCount || 0,
           lastMessageAt: c.lastMessageAt,
-          campaign:      camp ? { id: camp.id, name: camp.name } : null,
-        }
-      }),
+      })),
     })
   } catch (err) {
     console.error("[admin/users:detail] error:", err)
@@ -2273,31 +2175,23 @@ export async function listAllEmails(req: Request, res: Response) {
     const convIds  = [...new Set(rows.map((r: any) => String(r.conversationId)))]
     const [users, convs] = await Promise.all([
       User.find({ _id: { $in: userIds } }).select({ email: 1, name: 1, firstName: 1, lastName: 1 }).lean(),
-      Conversation.find({ _id: { $in: convIds } }).select({ brandId: 1, subject: 1, campaignId: 1 }).lean(),
+      Conversation.find({ _id: { $in: convIds } }).select({ brandId: 1, subject: 1 }).lean(),
     ])
     // Pula convs sem brandId (sender desconhecido) — String(null)="null" quebra ObjectId cast
     const brandIds = [...new Set(convs.map((c: any) => c.brandId ? String(c.brandId) : null).filter(Boolean))]
-    const campIds  = [...new Set(convs.map((c: any) => c.campaignId ? String(c.campaignId) : null).filter(Boolean))]
-    const [brands, camps] = await Promise.all([
-      brandIds.length > 0
-        ? Brand.find({ _id: { $in: brandIds } }).select({ name: 1, imageMime: 1 }).lean()
-        : Promise.resolve([] as any[]),
-      campIds.length > 0
-        ? Campaign.find({ _id: { $in: campIds } }).select({ name: 1 }).lean()
-        : Promise.resolve([] as any[]),
-    ])
+    const brands = brandIds.length > 0
+      ? await Brand.find({ _id: { $in: brandIds } }).select({ name: 1, imageMime: 1 }).lean()
+      : [] as any[]
 
     const uMap = new Map<string, any>(users.map((u: any) => [String(u._id), u]))
     const cMap = new Map<string, any>(convs.map((c: any) => [String(c._id), c]))
     const bMap = new Map<string, any>(brands.map((b: any) => [String(b._id), b]))
-    const campMap = new Map<string, any>((camps as any[]).map((k: any) => [String(k._id), k]))
 
     return res.json({
       data: (rows as any[]).map((m) => {
         const u = uMap.get(String(m.userId))
         const c = cMap.get(String(m.conversationId))
         const b = c ? bMap.get(String(c.brandId)) : null
-        const k = c?.campaignId ? campMap.get(String(c.campaignId)) : null
         return {
           id:           String(m._id),
           direction:    m.direction,
@@ -2324,7 +2218,6 @@ export async function listAllEmails(req: Request, res: Response) {
             name:     b.name,
             imageUrl: b.imageMime ? `/brands/${b._id}/image/file` : null,
           } : null,
-          campaign: k ? { id: String(k._id), name: k.name } : null,
         }
       }),
       page, limit, total,
@@ -2351,12 +2244,11 @@ export async function getEmailDetail(req: Request, res: Response) {
 
     const [u, c] = await Promise.all([
       User.findById(m.userId).select({ email: 1, name: 1, firstName: 1, lastName: 1 }).lean() as any,
-      Conversation.findById(m.conversationId).select({ brandId: 1, subject: 1, campaignId: 1 }).lean() as any,
+      Conversation.findById(m.conversationId).select({ brandId: 1, subject: 1 }).lean() as any,
     ])
-    const [b, k] = await Promise.all([
-      c?.brandId    ? Brand.findById(c.brandId).select({ name: 1, imageMime: 1 }).lean() as any : Promise.resolve(null),
-      c?.campaignId ? Campaign.findById(c.campaignId).select({ name: 1 }).lean() as any        : Promise.resolve(null),
-    ])
+    const b = c?.brandId
+      ? await Brand.findById(c.brandId).select({ name: 1, imageMime: 1 }).lean() as any
+      : null
 
     return res.json({
       id:            String(m._id),
@@ -2396,7 +2288,6 @@ export async function getEmailDetail(req: Request, res: Response) {
         name: b.name,
         imageUrl: b.imageMime ? `/brands/${b._id}/image/file` : null,
       } : null,
-      campaign: k ? { id: String(k._id), name: k.name } : null,
     })
   } catch (err) {
     console.error("[admin/email:get] error:", err)
@@ -2548,300 +2439,6 @@ export async function getAiUsageLogDetail(req: Request, res: Response) {
   } catch (err) {
     console.error("[admin/ai-logs:get] error:", err)
     return res.status(500).json({ error: "failed_to_load_log" })
-  }
-}
-
-/**
- * POST /admin/campaigns/:id/action
- * Body: { action: "start" | "pause" | "resume" | "complete" | "archive" }
- *
- * Admin pode operar qualquer campanha (não filtra por userId). Replica a
- * lógica das ações do user (pause silencia FUs+ONR, resume re-agenda) sem
- * exigir que o admin esteja logado como o dono da campanha.
- */
-export async function adminCampaignAction(req: Request, res: Response) {
-  try {
-    let oid: mongoose.Types.ObjectId
-    try { oid = new mongoose.Types.ObjectId(req.params.id) }
-    catch { return res.status(400).json({ error: "invalid_id" }) }
-
-    const action = String((req.body as any)?.action || "").trim()
-    const camp = await Campaign.findById(oid) as any
-    if (!camp) return res.status(404).json({ error: "campaign_not_found" })
-
-    const now = new Date()
-    const currentStatus = camp.status as string
-
-    // Tabela de transições válidas — protege contra estados inválidos.
-    const transitions: Record<string, string[]> = {
-      start:    ["draft"],
-      pause:    ["active"],
-      resume:   ["paused"],
-      complete: ["active", "paused"],
-      archive:  ["draft", "active", "paused", "completed"],
-    }
-    if (!transitions[action]) return res.status(400).json({ error: "invalid_action" })
-    if (!transitions[action].includes(currentStatus)) {
-      return res.status(400).json({ error: "invalid_transition", from: currentStatus, action })
-    }
-
-    if (action === "start") {
-      camp.status = "active"
-      camp.launchedAt = now
-      camp.events.push({ kind: "launched", at: now, text: "Campaign launched (by admin)" })
-      await camp.save()
-    } else if (action === "pause") {
-      camp.status = "paused"
-      camp.pausedAt = now
-      camp.events.push({ kind: "paused", at: now, text: "Campaign paused (by admin)" })
-      await camp.save()
-      // Silencia FUs/ONR pendentes nessa campanha
-      await Conversation.updateMany(
-        { campaignId: oid, status: "open" },
-        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_paused" } },
-      )
-    } else if (action === "resume") {
-      camp.status = "active"
-      camp.events.push({ kind: "resumed", at: now, text: "Campaign resumed (by admin)" })
-      await camp.save()
-      // Re-agenda FUs pendentes pra "now + delay" (mesma regra do user controller)
-      await Conversation.updateMany(
-        {
-          campaignId: oid,
-          status: "open",
-          $expr: { $lt: ["$followupIndex", "$followupMax"] },
-          stopReason: "campaign_paused",
-        },
-        [
-          {
-            $set: {
-              nextFollowupAt: {
-                $dateAdd: { startDate: now, unit: "day", amount: { $ifNull: ["$followupDelayDays", 7] } },
-              },
-              stopReason: null,
-            },
-          },
-        ],
-      )
-    } else if (action === "complete") {
-      camp.status = "completed"
-      camp.completedAt = now
-      camp.events.push({ kind: "completed", at: now, text: "Campaign completed (by admin)" })
-      await camp.save()
-      await Conversation.updateMany(
-        { campaignId: oid, status: "open" },
-        { $set: { nextFollowupAt: null, nextOnrFollowupAt: null, stopReason: "campaign_completed" } },
-      )
-    } else if (action === "archive") {
-      camp.status = "archived"
-      camp.events.push({ kind: "completed", at: now, text: "Campaign archived (by admin)", detail: "archived" })
-      await camp.save()
-    }
-
-    return res.json({ campaign: { id: String(camp._id), status: camp.status } })
-  } catch (err) {
-    console.error("[admin/campaigns:action] error:", err)
-    return res.status(500).json({ error: "failed_to_apply_action" })
-  }
-}
-
-/**
- * PATCH /admin/campaigns/:id
- * Atualiza settings da campanha (qualquer user) sem mexer em queue/brands/
- * templates. Aceita: name, schedule.*, followup.*, openedNoreply.*.
- * Sanitização defensiva pra valores inválidos cairem em defaults safe.
- */
-export async function adminUpdateCampaignSettings(req: Request, res: Response) {
-  try {
-    let oid: mongoose.Types.ObjectId
-    try { oid = new mongoose.Types.ObjectId(req.params.id) }
-    catch { return res.status(400).json({ error: "invalid_id" }) }
-
-    const body = req.body || {}
-    const $set: Record<string, any> = {}
-
-    if (typeof body.name === "string") {
-      const n = body.name.trim().slice(0, 120)
-      if (n) $set.name = n
-    }
-
-    if (body.schedule && typeof body.schedule === "object") {
-      const s = body.schedule
-      // sendDays: array de 0..6 únicos
-      if (Array.isArray(s.sendDays)) {
-        const days = Array.from(new Set(
-          s.sendDays.map((d: any) => Math.floor(Number(d))).filter((d: number) => d >= 0 && d <= 6),
-        )).sort()
-        if (days.length > 0) $set["schedule.sendDays"] = days
-      }
-      if (Number.isFinite(Number(s.sendHourStart))) {
-        $set["schedule.sendHourStart"] = Math.max(0, Math.min(23, Math.floor(Number(s.sendHourStart))))
-      }
-      if (Number.isFinite(Number(s.sendHourEnd))) {
-        $set["schedule.sendHourEnd"]   = Math.max(1, Math.min(24, Math.floor(Number(s.sendHourEnd))))
-      }
-      if (Number.isFinite(Number(s.contactsPerWeek))) {
-        $set["schedule.contactsPerWeek"] = Math.max(1, Math.min(200, Math.floor(Number(s.contactsPerWeek))))
-      }
-      if (Number.isFinite(Number(s.loopCooldownDays))) {
-        $set["schedule.loopCooldownDays"] = Math.max(7, Math.min(365, Math.floor(Number(s.loopCooldownDays))))
-      }
-      if (typeof s.startDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s.startDate)) {
-        $set["schedule.startDate"] = new Date(s.startDate + "T00:00:00")
-      }
-    }
-
-    if (body.followup && typeof body.followup === "object") {
-      if (typeof body.followup.enabled === "boolean") {
-        $set["followup.enabled"] = body.followup.enabled
-      }
-      if (Number.isFinite(Number(body.followup.delayDays))) {
-        $set["followup.delayDays"] = Math.max(1, Math.min(60, Math.floor(Number(body.followup.delayDays))))
-      }
-      if (Array.isArray(body.followup.templateIds)) {
-        $set["followup.templateIds"] = body.followup.templateIds
-          .map((id: any) => String(id || "").trim())
-          .filter(Boolean)
-          .slice(0, 3)
-      }
-    }
-
-    if (body.openedNoreply && typeof body.openedNoreply === "object") {
-      if (typeof body.openedNoreply.enabled === "boolean") {
-        $set["openedNoreply.enabled"] = body.openedNoreply.enabled
-      }
-      if (Number.isFinite(Number(body.openedNoreply.delayDays))) {
-        $set["openedNoreply.delayDays"] = Math.max(0, Math.min(14, Math.floor(Number(body.openedNoreply.delayDays))))
-      }
-      if (typeof body.openedNoreply.templateId === "string") {
-        $set["openedNoreply.templateId"] = body.openedNoreply.templateId.trim()
-      }
-    }
-
-    if (typeof body.initialTemplateId === "string" && body.initialTemplateId.trim()) {
-      $set.initialTemplateId = body.initialTemplateId.trim()
-    }
-
-    if (Number.isFinite(Number(body.campaignQuotaPct))) {
-      const v = Number(body.campaignQuotaPct)
-      $set.campaignQuotaPct = Math.max(0.1, Math.min(1, v))
-    }
-
-    // brandIds + queue — substitui ambos. Frontend é responsável por keep em
-    // sync (admin remove brand → remove de ambos). Sanitiza: cada queue item
-    // tem brandId válido + emails lowercase/dedup.
-    if (Array.isArray(body.queue)) {
-      const queue = (body.queue as any[])
-        .map((q) => ({
-          brandId: q?.brandId ? new mongoose.Types.ObjectId(String(q.brandId)) : null,
-          emails: Array.isArray(q?.emails)
-            ? Array.from(new Set(q.emails.map((e: any) => String(e || "").toLowerCase().trim()).filter(Boolean)))
-            : [],
-        }))
-        .filter((q) => q.brandId && q.emails.length > 0)
-      $set.queue = queue
-      // brandIds = únicos derivados da queue (source-of-truth são os brandId no queue)
-      $set.brandIds = Array.from(new Set(queue.map((q) => String(q.brandId)))).map((id) => new mongoose.Types.ObjectId(id))
-    }
-
-    if (Object.keys($set).length === 0) {
-      return res.status(400).json({ error: "no_fields_to_update" })
-    }
-
-    const updated = await Campaign.findByIdAndUpdate(oid, { $set }, { new: true })
-    if (!updated) return res.status(404).json({ error: "campaign_not_found" })
-    return res.json({ campaign: { id: String(updated._id), status: updated.status } })
-  } catch (err) {
-    console.error("[admin/campaigns:update] error:", err)
-    return res.status(500).json({ error: "failed_to_update_campaign" })
-  }
-}
-
-/**
- * GET /admin/campaigns/:id
- * Devolve a queue completa + config da campanha pra admin poder simular o
- * schedule no popup do user (usando o mesmo buildContactSchedule do creator).
- * Inclui brand names pra renderizar bonito sem segunda chamada.
- */
-export async function adminGetCampaignSchedule(req: Request, res: Response) {
-  try {
-    let oid: mongoose.Types.ObjectId
-    try { oid = new mongoose.Types.ObjectId(req.params.id) }
-    catch { return res.status(400).json({ error: "invalid_id" }) }
-
-    const camp = await Campaign.findById(oid).lean() as any
-    if (!camp) return res.status(404).json({ error: "campaign_not_found" })
-
-    // Mapa brandId → name pra renderizar a lista de envios sem 2ª query
-    const brandIds = Array.from(new Set(
-      (camp.queue || []).map((q: any) => String(q.brandId)).filter(Boolean),
-    ))
-    const brands = brandIds.length > 0
-      ? await Brand.find({ _id: { $in: brandIds } }).select({ name: 1 }).lean() as any[]
-      : []
-    const brandNameById = new Map<string, string>(brands.map((b) => [String(b._id), b.name]))
-
-    // Status por (brandId, email) baseado em Conversation — replied > sent > pending
-    const convs = await Conversation.find({ $or: [{ campaignId: oid }, { campaignIds: oid }] })
-      .select({ brandId: 1, brandEmail: 1, status: 1 }).lean() as any[]
-    const statusMap = new Map<string, string>()
-    for (const c of convs) {
-      const key = `${String(c.brandId)}|${String(c.brandEmail || "").toLowerCase()}`
-      const cur = statusMap.get(key)
-      // replied tem prioridade total — preserva mesmo se houver convs antigas com outro status
-      if (c.status === "replied") statusMap.set(key, "replied")
-      else if (!cur || cur === "pending") statusMap.set(key, c.status === "open" ? "sent" : (c.status || "pending"))
-    }
-
-    // Limite mensal do user (pro buildContactSchedule respeitar a cota)
-    const user = await User.findById(camp.userId).lean() as any
-    const userPlan = (user?.plan || "free") as keyof typeof PLAN_LIMITS
-    const accountMonthlyLimit = PLAN_LIMITS[userPlan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
-
-    return res.json({
-      campaign: {
-        id:           String(camp._id),
-        userId:       String(camp.userId),
-        name:         camp.name,
-        status:       camp.status,
-        createdAt:    camp.createdAt,
-        launchedAt:   camp.launchedAt || null,
-        accountMonthlyEmailLimit: accountMonthlyLimit,
-        campaignQuotaPct: Number(camp.campaignQuotaPct ?? 0.8),
-        initialTemplateId: camp.initialTemplateId || "",
-        schedule: camp.schedule ? {
-          sendDays:         Array.isArray(camp.schedule.sendDays) ? camp.schedule.sendDays : [1,2,3,4,5],
-          sendHourStart:    Number(camp.schedule.sendHourStart ?? 9),
-          sendHourEnd:      Number(camp.schedule.sendHourEnd   ?? 18),
-          contactsPerWeek:  Number(camp.schedule.contactsPerWeek  ?? 5),
-          loopCooldownDays: Number(camp.schedule.loopCooldownDays ?? 30),
-          startDate:        camp.schedule.startDate || null,
-        } : null,
-        followup: camp.followup ? {
-          enabled:     !!camp.followup.enabled,
-          delayDays:   Number(camp.followup.delayDays || 7),
-          steps:       Array.isArray(camp.followup.templateIds) ? camp.followup.templateIds.filter(Boolean).length : 0,
-          templateIds: Array.isArray(camp.followup.templateIds) ? camp.followup.templateIds.filter(Boolean) : [],
-        } : null,
-        openedNoreply: camp.openedNoreply ? {
-          enabled:    !!camp.openedNoreply.enabled,
-          delayDays:  Number(camp.openedNoreply.delayDays ?? 2),
-          templateId: camp.openedNoreply.templateId || "",
-        } : null,
-        queue: (camp.queue || []).map((q: any) => {
-          const bid = String(q.brandId)
-          const emails: string[] = Array.isArray(q.emails) ? q.emails : []
-          const emailStatus: Record<string, string> = {}
-          for (const e of emails) {
-            emailStatus[e] = statusMap.get(`${bid}|${String(e).toLowerCase()}`) || "pending"
-          }
-          return { brandId: bid, brandName: brandNameById.get(bid) || "(unknown)", emails, emailStatus }
-        }),
-      },
-    })
-  } catch (err) {
-    console.error("[admin/campaigns:get] error:", err)
-    return res.status(500).json({ error: "failed_to_load_campaign" })
   }
 }
 

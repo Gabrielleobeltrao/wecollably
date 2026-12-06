@@ -401,7 +401,7 @@ export default function InfluencerTemplate() {
         const nextTier: { name: string; perks: string } | null =
           plan === "free" ? { name: "Plus", perks: "10 templates + automatic follow-ups" }
           : plan === "pro" ? { name: "Plus", perks: "10 templates + automatic follow-ups" }
-          : plan === "plus" ? { name: "Max", perks: "25 templates + campaigns" }
+          : plan === "plus" ? { name: "Max", perks: "25 templates + automated follow-ups" }
           : null
         return (
           <div className="mt-5 rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 p-4 flex items-start gap-3">

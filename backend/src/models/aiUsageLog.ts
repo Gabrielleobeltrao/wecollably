@@ -9,10 +9,9 @@ const AiUsageLogSchema = new Schema(
 
     // Identifica QUAL endpoint/feature consumiu.
     //  template_generate = geração manual (Templates page / BrandPopup)
-    //  campaign_email    = geração automática por envio do campaignDispatcher
     feature: {
       type: String,
-      enum: ["template_generate", "campaign_email"],
+      enum: ["template_generate"],
       required: true,
       index: true,
     },

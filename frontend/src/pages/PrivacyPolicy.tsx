@@ -26,7 +26,7 @@ export default function PrivacyPolicy() {
           <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">1. Information we collect</h2>
           <ul className="list-disc space-y-2 pl-6">
             <li><strong>Account and profile information:</strong> name, sign-in email, username, password credential, profile details, social handles and any contact or shipping details you choose to add.</li>
-            <li><strong>Creator workspace content:</strong> templates, drafts, AI instructions, brand notes, campaign settings, messages you send or receive, attachments and inbox organization such as categories.</li>
+            <li><strong>Creator workspace content:</strong> templates, drafts, AI instructions, brand notes, messages you send or receive, attachments and inbox organization such as categories.</li>
             <li><strong>Social account information:</strong> details you enter manually. If an OAuth connection is enabled and you choose to connect an account, we may receive the profile and channel information described in the authorization screen and the social-data section below.</li>
             <li><strong>Billing and affiliate information:</strong> plan and subscription status, billing period, payment identifiers, referral attribution and commission records. Stripe processes payment details; WeCollably does not store full card numbers.</li>
             <li><strong>Device, security and usage information:</strong> browser and device details, IP address, timestamps, session/security events, feature usage and diagnostic logs.</li>

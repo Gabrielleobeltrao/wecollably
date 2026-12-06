@@ -50,8 +50,6 @@ const ConversationSchema = new Schema(
     followupDelayDays:   { type: Number, default: 15 },  // delay entre FUs
     nextFollowupAt:      { type: Date,   default: null, index: true },
     stopReason:          { type: String, default: null },
-    // Preserve campaign follow-up timing while a single queue contact is paused.
-    pausedCampaignFollowupAt: { type: Date, default: null },
     // IDs dos templates de follow-up na ordem de envio (FU#1 = [0], FU#2 = [1], ...).
     // Cada outreach captura os templates escolhidos no popup de contato — substituiu
     // o uso de user.followupTemplates (global).
@@ -65,22 +63,11 @@ const ConversationSchema = new Schema(
     openedNoreplyTemplateId: { type: String, default: "" },
     openedNoreplyBody: { type: String, default: "" },
 
-    // ===== Campaign integration =====
-    // Setado quando a conv foi criada pelo campaignDispatcher. Permite:
-    //  - Track campaign stats (sent/replied/opened) via Conversation events
-    //  - Lookup reverso ao receber reply/open pra atualizar Campaign.events
-    //  - Trigger condicional do ONR follow-up (só pra convs de campanha)
-    campaignId:         { type: Schema.Types.ObjectId, ref: "Campaign", default: null, index: true },
-    // Historial campaign memberships for a contact thread that is reused by a
-    // later campaign. `campaignId` remains the campaign currently driving its
-    // follow-up state; this array keeps prior campaign views from losing it.
-    campaignIds:        { type: [Schema.Types.ObjectId], ref: "Campaign", default: [], index: true },
-    // Set quando o pixel de open dispara E a campaign tem openedNoreply.enabled.
-    // followupSender consome esse field paralelo ao nextFollowupAt: quando dispara
+    // Set quando o pixel de open dispara e o follow-up de abertura está habilitado.
+    // followupSender consome este field paralelo ao nextFollowupAt: quando dispara
     // ONR, cancela qualquer nextFollowupAt regular (regra: open detectado → cancela
     // outros follow-ups).
     nextOnrFollowupAt:  { type: Date, default: null, index: true },
-    pausedCampaignOnrAt: { type: Date, default: null },
     // Garante que ONR só dispara 1x por conv (evita re-fire em opens posteriores).
     onrSent:            { type: Boolean, default: false },
 

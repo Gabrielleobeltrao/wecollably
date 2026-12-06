@@ -370,7 +370,7 @@ function FAQItem({ q, a }: { q: string; a: string }) {
 // Each tab swaps the description + sub-feature list + mockup, keeping the
 // page short while still showing depth on the 4 marquee features.
 // =====================================================================
-type ShowcaseTab = "campaigns" | "ai" | "followups" | "validation"
+type ShowcaseTab = "ai" | "followups" | "validation"
 const SHOWCASE_TABS: Array<{
   id: ShowcaseTab
   label: string
@@ -378,15 +378,13 @@ const SHOWCASE_TABS: Array<{
   badge?: string         // optional — só mostra quando há um plano exclusivo
   badgeCls?: string
 }> = [
-  { id: "campaigns",  label: "Campaigns",        icon: Megaphone, badge: "MAX",  badgeCls: "bg-gradient-to-r from-[#1a1834] to-[#5e51a8] text-white" },
   { id: "ai",         label: "AI Generator",     icon: Wand2 },
   { id: "followups",  label: "Follow-ups",       icon: Repeat,    badge: "PLUS", badgeCls: "bg-gradient-to-r from-amber-300 to-pink-400 text-white" },
   { id: "validation", label: "Email validation", icon: MailCheck },
 ]
 
-// Mapeia hash → tab pra deep-linking (header links #campaigns etc. ainda funcionam)
+// Mapeia hash → tab pra deep-linking.
 const HASH_TO_TAB: Record<string, ShowcaseTab> = {
-  "#campaigns":  "campaigns",
   "#ai-generator": "ai",
   "#followups":  "followups",
   "#validation": "validation",
@@ -402,7 +400,7 @@ export default function LandingPage() {
 }
 
 function LandingPageDesktop() {
-  const [activeShowcase, setActiveShowcase] = useState<ShowcaseTab>("campaigns")
+  const [activeShowcase, setActiveShowcase] = useState<ShowcaseTab>("ai")
 
   // Deep-link: lê o hash no mount e sempre que mudar pra setar a tab certa.
   useEffect(() => {
@@ -427,7 +425,6 @@ function LandingPageDesktop() {
           <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-[#615a8a]">
             <a href="#how" className="hover:text-[#2f2b54] transition">How it works</a>
             <a href="#features" className="hover:text-[#2f2b54] transition">Features</a>
-            <a href="#campaigns" className="hover:text-[#2f2b54] transition">Campaigns</a>
             <a href="#pricing" className="hover:text-[#2f2b54] transition">Pricing</a>
             <a href="#faq" className="hover:text-[#2f2b54] transition">FAQ</a>
             <Link to="/for-business" className="hover:text-[#2f2b54] transition">For Business</Link>
@@ -618,7 +615,6 @@ function LandingPageDesktop() {
               { icon: Send, title: "Multi-send", desc: "Select multiple contacts at the same brand and send a personalized message to each.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
               { icon: Inbox, title: "One organized inbox", desc: "Search conversations, use categories and bulk actions, and keep every reply with its original thread.", tint: "from-sky-100 to-blue-100", iconBg: "bg-sky-500" },
               { icon: Repeat, title: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact. Replies stop the remaining steps; open-based steps depend on a best-effort pixel signal.", tint: "from-fuchsia-100 to-pink-100", iconBg: "bg-fuchsia-500" },
-              { icon: Calendar, title: "Campaigns · Max", desc: "Set a sending schedule, review the calendar and pause, resume or remove contacts individually.", tint: "from-amber-100 to-orange-100", iconBg: "bg-orange-500" },
               { icon: Zap, title: "Optional app notifications", desc: "Install the site on supported devices and opt into push alerts for the notification types you choose.", tint: "from-violet-100 to-pink-100", iconBg: "bg-violet-500" },
               { icon: AtSign, title: "Choose your WeCollably email", desc: "Pick a suggested or custom @wecollably.com address for brands. You can change it twice; previous addresses stay linked to your account. Sign in with either email.", tint: "from-cyan-100 to-sky-100", iconBg: "bg-cyan-600" },
               { icon: BadgeCheck, title: "Official Business contacts", desc: "Messages to a brand’s WeCollably Business inbox stay in-platform and don’t use your Creator email allowance.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-600" },
@@ -655,12 +651,11 @@ function LandingPageDesktop() {
       {/* ============== FEATURE SHOWCASE (tabbed) ==============
             Substitui as 4 seções "Spotlight" individuais por UMA tabbed.
             Mesmo conteúdo (descrição + sub-features + mockup), 1/4 do scroll.
-            Hash anchors (#campaigns, #ai-generator, #followups, #validation)
+            Hash anchors (#ai-generator, #followups, #validation)
             ainda funcionam — useEffect lê o hash e seleciona a tab.        */}
       <section id="showcase" className="relative py-20 lg:py-32 overflow-hidden bg-gradient-to-br from-[#faf7ff] via-white to-[#fff1f8]">
         <div className="max-w-7xl mx-auto px-5 lg:px-10">
           {/* Hidden anchors pros links do header continuarem funcionando */}
-          <span id="campaigns"   className="block -mt-20 pt-20" aria-hidden />
           <span id="ai-generator" className="block -mt-20 pt-20" aria-hidden />
           <span id="followups"   className="block -mt-20 pt-20" aria-hidden />
           <span id="validation"  className="block -mt-20 pt-20" aria-hidden />
@@ -711,90 +706,6 @@ function LandingPageDesktop() {
           {/* Active panel — key={activeShowcase} dispara re-mount (Reveal anima de novo) */}
           <div key={activeShowcase} className="mt-10 lg:mt-14">
 
-            {/* ============== Campaigns panel ============== */}
-            {activeShowcase === "campaigns" && (
-              <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
-                <Reveal>
-                  <h3 className="text-2xl sm:text-3xl font-bold tracking-tight leading-tight">
-                    Campaigns with <span className="gradient-brand-text">clear controls</span>
-                  </h3>
-                  <p className="mt-3 text-[#615a8a] text-base">
-                    Build a campaign, choose its contacts and schedule, then monitor progress from one page.
-                    Pause, resume or remove individual contacts as your conversations change.
-                  </p>
-                  <div className="mt-6 space-y-4">
-                    {[
-                      { icon: Calendar, title: "Plan the cadence", desc: "Choose campaign send days, timing and pacing, then review the schedule before launch." },
-                      { icon: Repeat, title: "Control each contact", desc: "Pause, resume or remove a contact individually while keeping the rest of the campaign organized." },
-                      { icon: Inbox, title: "Keep replies in context", desc: "Replies appear in the creator inbox and stop that contact's pending follow-ups." },
-                      { icon: Eye, title: "Open signal is optional", desc: "When an email client loads the tracking pixel, an open can inform an opened-without-reply step. Image blocking and privacy tools can affect this signal." },
-                    ].map((mf, i) => (
-                      <div key={i} className="flex items-start gap-3">
-                        <div className="h-9 w-9 rounded-xl bg-white border border-[#e9e3ff] text-[#5e51a8] flex items-center justify-center shrink-0 shadow-sm">
-                          <mf.icon size={16} />
-                        </div>
-                        <div>
-                          <div className="text-sm font-bold text-[#2f2b54]">{mf.title}</div>
-                          <p className="text-[13px] text-[#615a8a] leading-relaxed mt-0.5">{mf.desc}</p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </Reveal>
-                <Reveal delay={120}>
-                  <div className="relative">
-                    <div className="absolute -inset-4 bg-gradient-to-br from-fuchsia-300/30 via-pink-300/20 to-amber-200/30 blur-3xl rounded-3xl" />
-                    <div className="relative rounded-3xl bg-white border border-[#efe7ff] shadow-2xl shadow-fuchsia-500/10 overflow-hidden">
-                      <div className="px-5 py-4 border-b border-[#f0f2f6] flex items-center gap-2">
-                        <div className="w-2.5 h-2.5 rounded-full bg-red-400" />
-                        <div className="w-2.5 h-2.5 rounded-full bg-amber-400" />
-                        <div className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-                        <span className="ml-3 text-[11px] font-bold text-[#64748b]">/campaigns</span>
-                      </div>
-                      <div className="p-5">
-                        <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-3">
-                          Campaign schedule preview
-                        </div>
-                        <div className="grid grid-cols-7 gap-1.5">
-                          {Array.from({ length: 28 }).map((_, i) => {
-                            const isWeekend = i % 7 === 5 || i % 7 === 6
-                            const intensity = isWeekend ? 0 : ((i * 37) % 8) + 1
-                            const bg = intensity === 0 ? "bg-[#f8f9fb]"
-                              : intensity < 3 ? "bg-[#f0eaff]"
-                              : intensity < 6 ? "bg-gradient-to-br from-[#e9d8fd] to-[#f3c4f0]"
-                              : "bg-gradient-to-br from-[#bf2d99] to-[#5e51a8]"
-                            return (
-                              <div key={i} className={`aspect-square rounded-md ${bg} flex items-center justify-center text-[8px] font-bold ${intensity >= 6 ? "text-white" : "text-[#98a2b3]"}`}>
-                                {intensity || ""}
-                              </div>
-                            )
-                          })}
-                        </div>
-                        <div className="mt-5 pt-4 border-t border-[#f0f2f6]">
-                          <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-2">Campaign brands · 6</div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {[
-                              { label: "ja***@brandA.com",  cls: "text-emerald-700 bg-emerald-50 border-emerald-200", icon: "✓",  cy: "C1" },
-                              { label: "pr***@brandB.com",  cls: "text-[#bf2d99] bg-[#fdf2fa] border-[#fbd0e8]",       icon: "↩",  cy: "C1" },
-                              { label: "ma***@brandC.com",  cls: "text-[#5e51a8] bg-[#f7f3ff] border-[#e9e3ff]",       icon: "",   cy: "C1" },
-                              { label: "ho***@brandD.com",  cls: "text-emerald-700 bg-emerald-50 border-emerald-200", icon: "✓",  cy: "C2" },
-                              { label: "co***@brandE.com",  cls: "text-[#5e51a8] bg-[#f7f3ff] border-[#e9e3ff]",       icon: "",   cy: "C2" },
-                            ].map((p, i) => (
-                              <span key={i} className={`text-[10px] font-medium border rounded-md px-1.5 py-0.5 inline-flex items-center gap-1 ${p.cls}`}>
-                                {p.icon}{p.label}
-                                <span className="opacity-70 font-bold">·{p.cy}</span>
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </Reveal>
-              </div>
-            )}
-
-            {/* ============== AI Generator panel ============== */}
             {activeShowcase === "ai" && (
               <div className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
                 <Reveal>
@@ -1059,7 +970,6 @@ function LandingPageDesktop() {
                 {SHOWCASE_TABS.find(t => t.id === activeShowcase)?.badge}
               </span>
             )}
-            {activeShowcase === "campaigns"  && <span>Campaigns are exclusive to the <strong>Max</strong> plan.</span>}
             {activeShowcase === "ai"         && <span>Tell the AI your tone and goal — it writes the subject + body for you in seconds.</span>}
             {activeShowcase === "followups"  && <span>Auto follow-ups & ONR unlock on <strong>Plus</strong> (and included in <strong>Max</strong>).</span>}
             {activeShowcase === "validation" && <span>Bounced contacts are auto-hidden — no extra setup, no wasted sends.</span>}
@@ -1232,13 +1142,12 @@ function LandingPageDesktop() {
                     <span className="text-4xl font-bold drop-shadow-[0_2px_6px_rgba(0,0,0,0.25)]">$59.99</span>
                     <span className="text-xs font-semibold text-white/70">/ month</span>
                   </div>
-                  <p className="mt-2 text-xs text-white/85">Campaigns + follow-ups at power-creator scale.</p>
+                  <p className="mt-2 text-xs text-white/85">More room for outreach and automated follow-ups.</p>
                   <ul className="mt-5 flex flex-col gap-2 text-xs">
                     <li className="flex items-start gap-2">
                       <span className="h-4 w-4 rounded-full bg-gradient-to-br from-amber-300 to-pink-300 text-[#2f2b54] flex items-center justify-center shrink-0 mt-0.5">
                         <Check size={10} strokeWidth={3} />
                       </span>
-                      <span><strong>Campaigns</strong> + follow-ups</span>
                     </li>
                     {[
                       "700 outreach emails / month",
@@ -1290,7 +1199,7 @@ function LandingPageDesktop() {
               { icon: ShieldCheck, title: "Find the right contact", text: "Browse brand details, contact options and available email-status signals." },
               { icon: Wand2, title: "Prepare a personal pitch", text: "Use a template or AI draft, then edit and preview the email before sending." },
               { icon: Inbox, title: "Manage the conversation", text: "Search and organize sent messages and replies in the inbox, with drafts and categories." },
-              { icon: Calendar, title: "Follow up with control", text: "Use plan-based follow-up schedules and campaigns, with contact-level controls." },
+              { icon: Calendar, title: "Follow up with control", text: "Use plan-based follow-up schedules with contact-level controls." },
             ].map((item, i) => (
               <Reveal key={item.title} delay={i * 60}>
                 <div className="h-full rounded-3xl border border-[#efe7ff] bg-white p-6 shadow-sm">
@@ -1345,8 +1254,8 @@ function LandingPageDesktop() {
                   a: "Follow-up schedules are configurable on eligible plans and stop for a contact when a reply is received. Open-based steps depend on email image loading and can be missed or misreported by email privacy features.",
                 },
                 {
-                  q: "Which plan includes follow-ups and campaigns?",
-                  a: "Plus includes automated follow-ups and opened-without-reply steps. Max includes those features plus campaign scheduling. Features and limits are shown on the current pricing cards and may change.",
+                  q: "Which plans include follow-ups?",
+                  a: "Plus and Max include automated follow-ups and opened-without-reply steps. Features and limits are shown on the current pricing cards and may change.",
                 },
                 {
                   q: "What do the email limits count?",

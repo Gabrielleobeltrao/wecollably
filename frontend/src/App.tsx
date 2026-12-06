@@ -20,11 +20,6 @@ import AdmMarketing from './pages/AdmMarketing'
 import AdmNotifications from './pages/AdmNotifications'
 // import AdmSearchEmail from './pages/AdmSearchEmail'
 import Inbox from './pages/Inbox'
-import Campaigns from './pages/Campaigns'
-import CampaignNew from './pages/CampaignNew'
-import CampaignDetail from './pages/CampaignDetail'
-import CampaignLogs from './pages/CampaignLogs'
-import CampaignSchedulePage from './pages/CampaignSchedulePage'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import PrivacyPolicy from './pages/PrivacyPolicy'
@@ -37,6 +32,7 @@ import BusinessHome from './pages/business/BusinessHome'
 import BusinessInbox from './pages/business/BusinessInbox'
 import BusinessCreators from './pages/business/BusinessCreators'
 import BusinessProfile from './pages/business/BusinessProfile'
+import BusinessAccount from './pages/business/BusinessAccount'
 import BusinessManage from './pages/business/BusinessManage'
 import { fetchCurrentUser } from './lib/api'
 import BrandLoadingLogo from './components/BrandLoadingLogo'
@@ -174,6 +170,7 @@ function App() {
               <Route path="creators" element={<BusinessCreators />} />
               <Route path="manage" element={<BusinessManage />} />
               <Route path="profile" element={<BusinessProfile />} />
+              <Route path="account" element={<BusinessAccount />} />
             </Route>
           </Route>
         </Route>
@@ -219,51 +216,6 @@ function App() {
             element={
               <Layout>
                 <Inbox />
-              </Layout>
-            }
-          />
-
-          <Route
-            path="/campaigns"
-            element={
-              <Layout>
-                <Campaigns />
-              </Layout>
-            }
-          />
-          {/* A página serve tanto pra criar quanto pra editar a campanha —
-              "/new" mentia no modo edição. "/new" fica como redirect pra não
-              quebrar links salvos. */}
-          <Route
-            path="/campaigns/config"
-            element={
-              <Layout>
-                <CampaignNew />
-              </Layout>
-            }
-          />
-          <Route path="/campaigns/new" element={<Navigate to="/campaigns/config" replace />} />
-          <Route
-            path="/campaigns/logs"
-            element={
-              <Layout>
-                <CampaignLogs />
-              </Layout>
-            }
-          />
-          <Route
-            path="/campaigns/schedule"
-            element={
-              <Layout>
-                <CampaignSchedulePage />
-              </Layout>
-            }
-          />
-          <Route
-            path="/campaigns/:id"
-            element={
-              <Layout>
-                <CampaignDetail />
               </Layout>
             }
           />

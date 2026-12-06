@@ -8,7 +8,6 @@ const InboxSummarySchema = new Schema(
     received: { type: Number, default: 0 },
     sent: { type: Number, default: 0 },
     followups: { type: Number, default: 0 },
-    campaign: { type: Number, default: 0 },
     unread: { type: Number, default: 0 },
     thisWeek: { type: Number, default: 0 },
     computedAt: { type: Date, default: null },
