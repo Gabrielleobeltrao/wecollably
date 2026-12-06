@@ -114,7 +114,7 @@ export default function BusinessHome() {
         <div className="flex items-center gap-3 border-b border-[#f0edf5] px-4 py-3.5">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#f2edfa] text-[#7161a2]"><UsersRound size={17} /></span>
           <div className="min-w-0 flex-1"><h2 className="text-xs font-extrabold text-[#302b4e]">Our team</h2><p className="mt-0.5 text-[10px] text-[#9690a4]">Workspace members and email activity</p></div>
-          <span className="rounded-full bg-[#f5f1fb] px-2.5 py-1 text-xs font-black text-[#655393]">{numberFormat.format(overview.team.length)}</span>
+          <span className="rounded-full bg-[#f5f1fb] px-2.5 py-1 text-xs font-black text-[#655393]">{numberFormat.format(overview.teamPagination.total)}</span>
         </div>
         <div className="border-b border-[#f0edf5] px-4 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -134,7 +134,7 @@ export default function BusinessHome() {
               </div>}
           <p className="mt-2 text-[8px] leading-4 text-[#aaa4b8]">Outbound counts include successfully sent messages; failed attempts are excluded.</p>
         </div>
-        {overview.team.length ? <div className="divide-y divide-[#f4f1f7] px-4">
+        {overview.teamPagination.total ? <div className="divide-y divide-[#f4f1f7] px-4">
           {overview.team.slice(0, 4).map((member) => {
             const roleLabel = member.role === "owner" ? "Owner" : member.role === "admin" ? "Business Admin" : member.role === "custom" ? member.customRoleName || "Custom role" : member.role === "sender" ? "Sender" : "Viewer"
             const initials = member.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()
@@ -143,7 +143,7 @@ export default function BusinessHome() {
               <span className="min-w-0 flex-1"><span className="block truncate text-[11px] font-bold text-[#514a68]">{member.name}</span><span className="mt-0.5 block truncate text-[9px] text-[#9690a4]">{roleLabel}</span></span>
             </div>
           })}
-          {overview.team.length > 4 && <p className="py-2 text-[10px] font-semibold text-[#89839a]">+{numberFormat.format(overview.team.length - 4)} more team members</p>}
+          {overview.teamPagination.total > 4 && <p className="py-2 text-[10px] font-semibold text-[#89839a]">+{numberFormat.format(overview.teamPagination.total - 4)} more team members</p>}
         </div> : <p className="px-4 py-4 text-[10px] leading-4 text-[#9690a4]">No team members yet. Create an account to share workspace access.</p>}
         <div className="border-t border-[#f0edf5] p-3">
           <Link to="/business/manage" className="flex h-9 items-center justify-between rounded-xl bg-[#faf8fd] px-3 text-[10px] font-bold text-[#655393] transition hover:bg-[#f3effb]">Manage team <ArrowRight size={14} /></Link>

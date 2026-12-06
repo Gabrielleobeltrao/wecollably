@@ -29,8 +29,8 @@ const NAV_ITEMS = [
   { path: "/business/inbox", label: "Inbox", icon: Inbox },
   { path: "/business/creators", label: "Creators", icon: UsersRound },
   { path: "/business/manage", label: "Team", icon: ContactRound },
-  { path: "/business/account", label: "Account", icon: UserRound },
   { path: "/business/profile", label: "Brand", icon: Building2 },
+  { path: "/business/account", label: "Account", icon: UserRound },
 ] as const
 const NAV_ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
 
@@ -41,11 +41,13 @@ function BusinessNav({ overview, accountPhotoUrl }: { overview: BusinessWorkspac
     || overview.membership.permissions.canManageTeam
     || overview.membership.permissions.canManageRoles
   const navItems = NAV_ITEMS.filter((item) => {
+    if (item.path === "/business/account") return false
     if (item.path === "/business/inbox") return canOpenBusinessInbox(overview)
     if (item.path === "/business/creators") return overview.membership.permissions.canSearchCreators
     if (item.path === "/business/manage") return isManager
     return true
   })
+  const accountItem = NAV_ITEMS.find((item) => item.path === "/business/account")!
   const navItem = (item: typeof NAV_ITEMS[number], mobile = false) => {
     const Icon = item.icon
     const active = location.pathname === item.path
@@ -71,12 +73,16 @@ function BusinessNav({ overview, accountPhotoUrl }: { overview: BusinessWorkspac
             {navItems.map((item) => navItem(item))}
           </nav>
         </div>
+        <div className="w-full">
+          {navItem(accountItem)}
+        </div>
       </div>
     </aside>
     <nav aria-label="Business navigation" className="fixed bottom-0 left-0 right-0 z-[200] lg:hidden">
       <div className="mx-auto max-w-[420px] px-3 pb-2 pt-2">
         <div className="flex items-center justify-around rounded-[18px] gradient-brand px-3 py-1.5 text-white shadow-xl">
           {navItems.map((item) => navItem(item, true))}
+          {navItem(accountItem, true)}
         </div>
       </div>
     </nav>

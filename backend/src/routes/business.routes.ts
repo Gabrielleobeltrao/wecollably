@@ -17,6 +17,8 @@ import {
   getBusinessFirstAccessStatus,
   completeBusinessFirstAccess,
   getMyBusinessWorkspace,
+  listBusinessTeamMembers,
+  listBusinessTeamContacts,
   getBusinessDashboardStats,
   getBusinessTeamActivityStats,
   listBusinessInAppInboxNotifications,
@@ -70,6 +72,8 @@ router.get("/business/public/workspaces/:workspaceId/banner", getPublicBusinessW
 
 router.use(requireAuth, requireBusinessMember)
 router.get("/business/me", getMyBusinessWorkspace)
+router.get("/business/me/team", requireBusinessTeamManager, listBusinessTeamMembers)
+router.get("/business/me/team-contacts", requireBusinessTeamManager, listBusinessTeamContacts)
 router.get("/business/me/dashboard-stats", requireBusinessPermission("canReadInbox"), getBusinessDashboardStats)
 router.get("/business/me/team-activity-stats", requireBusinessPermission("canReadInbox"), getBusinessTeamActivityStats)
 router.get("/business/me/creators", requireBusinessPermission("canSearchCreators"), listBusinessCreators)

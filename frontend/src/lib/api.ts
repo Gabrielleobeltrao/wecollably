@@ -815,12 +815,22 @@ export type BusinessWorkspaceOverview = {
   workspace: BusinessWorkspaceProfile
   membership: { userId: string; role: BusinessRole; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators?: boolean; firstName?: string }
   team: Array<{ userId: string; role: BusinessRole; customRoleId?: string | null; customRoleName?: string; roleBasePermissions: BusinessAccessPermissions; permissionsCustomized: boolean; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; status: string; accountStatus: "pending_setup" | "active"; name: string; email: string; platformEmail: string; joinedAt?: string }>
+  teamPagination: { page: number; pageSize: number; total: number; totalPages: number }
   invitations: Array<{ id: string; firstName: string; lastName: string; email: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; expiresAt: string; createdAt: string }>
   roles: BusinessCustomRole[]
   mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; isPrimary: boolean; isActive: boolean; createdAt?: string }>
   platformEmail: string
   mailDomain: string
 }
+export type BusinessTeamMember = BusinessWorkspaceOverview["team"][number]
+export type BusinessTeamMembersPage = {
+  members: BusinessTeamMember[]
+  page: number
+  pageSize: number
+  total: number
+  totalPages: number
+}
+export type BusinessTeamContact = { userId: string; name: string; platformEmail: string; showEmailToCreators: boolean }
 export type BusinessDashboardStats = {
   emailsReceived: number
   contacts: number
@@ -908,6 +918,19 @@ async function businessRequest<T>(path: string, method = "GET", body?: unknown):
 
 export function getMyBusinessWorkspace(): Promise<BusinessWorkspaceOverview> {
   return businessRequest("/business/me")
+}
+
+export function getBusinessTeamMembers(params: { page?: number; pageSize?: number; search?: string; role?: string }): Promise<BusinessTeamMembersPage> {
+  const query = new URLSearchParams()
+  if (params.page) query.set("page", String(params.page))
+  if (params.pageSize) query.set("pageSize", String(params.pageSize))
+  if (params.search) query.set("search", params.search)
+  if (params.role && params.role !== "all") query.set("role", params.role)
+  return businessRequest(`/business/me/team?${query.toString()}`)
+}
+
+export function getBusinessTeamContacts(): Promise<{ contacts: BusinessTeamContact[] }> {
+  return businessRequest("/business/me/team-contacts")
 }
 
 export function getBusinessFirstAccessStatus(): Promise<{ required: boolean }> {

@@ -337,6 +337,103 @@ function memberMailboxIds(req: Request): string[] | null {
   return resolveBusinessAccessPermissions(req.businessMembership).mailboxIds
 }
 
+type BusinessTeamPageOptions = { page?: unknown; pageSize?: unknown; search?: unknown; role?: unknown }
+
+function serializeBusinessTeamMember(item: any, workspace: any, domain: string, roleById: Map<string, any>) {
+  const user = item.memberUser || {}
+  const role = String(item.userId) === String(workspace.ownerUserId) ? "owner" : item.role
+  const customRole = item.customRoleId ? roleById.get(String(item.customRoleId)) : null
+  const effectivePermissions = resolveBusinessAccessPermissions({ ...item, role, rolePermissions: customRole?.permissions })
+  const roleBasePermissions = customRole
+    ? resolveBusinessAccessPermissions({ role: "custom", permissions: customRole.permissions })
+    : item.roleBasePermissions
+      ? resolveBusinessAccessPermissions({ role: "custom", permissions: item.roleBasePermissions })
+      : role === "custom"
+        ? effectivePermissions
+        : resolveBusinessAccessPermissions({ role })
+  const email = String(user.email || "")
+  const normalizedEmail = normalizeEmail(email)
+  const username = String(user.username || "")
+  const platformEmail = user.role === "Business" && domain && normalizedEmail.endsWith(`@${domain.toLowerCase()}`)
+    ? normalizedEmail
+    : username && domain ? `${username}@${domain}` : ""
+
+  return {
+    userId: String(item.userId), role, customRoleId: item.customRoleId ? String(item.customRoleId) : null,
+    customRoleName: customRole?.name || "", roleBasePermissions,
+    permissions: effectivePermissions,
+    permissionsCustomized: permissionOverridesDiffer(roleBasePermissions, effectivePermissions),
+    status: item.status,
+    accountStatus: user.mustChangePassword === true ? "pending_setup" : "active",
+    showEmailToCreators: item.showEmailToCreators === true,
+    name: String(item.memberName || [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.name || "Business team member"),
+    email, platformEmail, joinedAt: item.joinedAt || item.createdAt,
+  }
+}
+
+async function getBusinessTeamPage(workspace: any, options: BusinessTeamPageOptions, domain: string, customRoles: any[] = []) {
+  const requestedPage = Math.max(1, Math.floor(Number(options.page) || 1))
+  const pageSize = Math.min(50, Math.max(1, Math.floor(Number(options.pageSize) || 6)))
+  const role = String(options.role || "all").trim().toLowerCase()
+  const validRoles = new Set(["all", "owner", "admin", "sender", "viewer", "custom"])
+  const selectedRole = validRoles.has(role) ? role : "all"
+  const search = String(options.search || "").trim().slice(0, 120)
+  const filters: any[] = []
+
+  if (selectedRole !== "all") filters.push({ effectiveRole: selectedRole })
+  if (search) {
+    const regexSpecialChars = new Set([".", "*", "+", "?", "^", "$", "{", "}", "(", ")", "|", "[", "]", "\\"])
+    const escapedSearch = [...search].map((character) => regexSpecialChars.has(character) ? `\\${character}` : character).join("")
+    const searchExpression = new RegExp(escapedSearch, "i")
+    filters.push({ $or: [
+      { memberName: searchExpression },
+      { "memberUser.email": searchExpression },
+      { "memberUser.username": searchExpression },
+    ] })
+  }
+
+  const pipeline: any[] = [
+    { $match: { workspaceId: workspace._id, status: "active" } },
+    { $addFields: { memberObjectId: { $convert: { input: "$userId", to: "objectId", onError: null, onNull: null } } } },
+    { $lookup: { from: User.collection.name, localField: "memberObjectId", foreignField: "_id", as: "memberUser" } },
+    { $unwind: { path: "$memberUser", preserveNullAndEmptyArrays: true } },
+    { $addFields: {
+      effectiveRole: { $cond: [{ $eq: ["$userId", String(workspace.ownerUserId)] }, "owner", "$role"] },
+      memberName: {
+        $let: {
+          vars: { fullName: { $trim: { input: { $concat: [{ $ifNull: ["$memberUser.firstName", ""] }, " ", { $ifNull: ["$memberUser.lastName", ""] }] } } } },
+          in: { $cond: [{ $ne: ["$$fullName", ""] }, "$$fullName", { $ifNull: ["$memberUser.name", "Business team member"] }] },
+        },
+      },
+    } },
+    ...(filters.length ? [{ $match: { $and: filters } }] : []),
+    { $addFields: { memberSortName: { $toLower: "$memberName" } } },
+  ]
+
+  const [faceted = { members: [], totals: [] }] = await BusinessMembership.aggregate([
+    ...pipeline,
+    { $facet: {
+      members: [{ $sort: { memberSortName: 1, userId: 1 } }, { $skip: (requestedPage - 1) * pageSize }, { $limit: pageSize }],
+      totals: [{ $count: "value" }],
+    } },
+  ]).collation({ locale: "en", strength: 2 }) as any[]
+
+  const total = Number(faceted.totals?.[0]?.value || 0)
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const page = Math.min(requestedPage, totalPages)
+  let rows = faceted.members || []
+  if (page !== requestedPage) {
+    rows = await BusinessMembership.aggregate([
+      ...pipeline,
+      { $sort: { memberSortName: 1, userId: 1 } },
+      { $skip: (page - 1) * pageSize },
+      { $limit: pageSize },
+    ]).collation({ locale: "en", strength: 2 })
+  }
+  const roleById = new Map(customRoles.map((item: any) => [String(item._id), item]))
+  return { members: rows.map((item: any) => serializeBusinessTeamMember(item, workspace, domain, roleById)), page, pageSize, total, totalPages }
+}
+
 async function businessOverview(req: Request) {
   const workspace: any = req.businessWorkspace
   const membership: any = req.businessMembership
@@ -345,25 +442,18 @@ async function businessOverview(req: Request) {
     BusinessInvitation.find({ workspaceId: workspace._id, status: "pending", expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 }).lean(),
     BusinessCustomRole.find({ workspaceId: workspace._id }).sort({ name: 1 }).lean(),
   ])
-  const users = await User.find({ _id: { $in: memberships.map((item: any) => item.userId) } })
-    .select("firstName lastName name email username role mustChangePassword").lean() as any[]
-  const userById = new Map(users.map((user: any) => [String(user._id), user]))
   const fromUser = req.user as any
   const domain = getMailDomain()
   const permissions = resolveBusinessAccessPermissions(membership)
   const mayManage = ["owner", "admin"].includes(String(membership.role))
   const mayManageTeam = mayManage || permissions.canManageTeam
   const mayManageRoles = mayManage || permissions.canManageRoles
-  const roleById = new Map(customRoles.map((role: any) => [String(role._id), role]))
   // Every Business team account owns an internal inbox, even when its address
   // is hidden from the public Creator directory. Backfill older memberships
   // while preserving mailboxes intentionally archived.
   if (domain) {
     await Promise.all(memberships.map(async (item: any) => {
       if (String(item.userId) === String(workspace.ownerUserId)) return
-      const user: any = userById.get(String(item.userId))
-      const address = normalizeEmail(user?.email)
-      if (!address.endsWith(`@${domain.toLowerCase()}`)) return
       try {
         await ensureBusinessTeamMailbox(workspace, item.userId, String(workspace.ownerUserId), { reactivate: false })
       } catch (error) {
@@ -379,6 +469,9 @@ async function businessOverview(req: Request) {
     : permissions.canReadInbox
       ? mailboxes.filter((item: any) => permissions.mailboxIds?.includes(String(item._id)))
       : []
+  const teamPage = mayManageTeam
+    ? await getBusinessTeamPage(workspace, { page: 1, pageSize: 6 }, domain, customRoles)
+    : { members: [], page: 1, pageSize: 6, total: 0, totalPages: 1 }
 
   return {
     workspace: serializeWorkspace(workspace),
@@ -387,38 +480,8 @@ async function businessOverview(req: Request) {
       permissions, showEmailToCreators: membership.showEmailToCreators === true,
       firstName: String(fromUser?.firstName || fromUser?.name || "").trim().split(/\s+/)[0] || "",
     },
-    team: mayManageTeam ? memberships.map((item: any) => {
-      const user = userById.get(String(item.userId)) || {}
-      // The workspace creator remains Owner even if an older/manual membership
-      // record has a stale role. This matches the authority enforced in the
-      // business middleware and keeps the UI consistent with backend access.
-      const role = String(item.userId) === String(workspace.ownerUserId) ? "owner" : item.role
-      const customRole = item.customRoleId ? roleById.get(String(item.customRoleId)) as any : null
-      const effectivePermissions = resolveBusinessAccessPermissions({
-        ...item, role, rolePermissions: customRole?.permissions,
-      })
-      const roleBasePermissions = customRole
-        ? resolveBusinessAccessPermissions({ role: "custom", permissions: customRole.permissions })
-        : item.roleBasePermissions
-          ? resolveBusinessAccessPermissions({ role: "custom", permissions: item.roleBasePermissions })
-          : role === "custom"
-            ? effectivePermissions
-            : resolveBusinessAccessPermissions({ role })
-      return {
-        userId: String(item.userId), role, customRoleId: item.customRoleId ? String(item.customRoleId) : null,
-        customRoleName: customRole?.name || "", roleBasePermissions,
-        permissions: effectivePermissions,
-        permissionsCustomized: permissionOverridesDiffer(roleBasePermissions, effectivePermissions),
-        status: item.status,
-        accountStatus: user.mustChangePassword === true ? "pending_setup" : "active",
-        showEmailToCreators: item.showEmailToCreators === true,
-        name: [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.name || "Business team member",
-        email: user.email || "", platformEmail: user.role === "Business" && domain && String(user.email || "").toLowerCase().endsWith(`@${domain}`)
-          ? user.email
-          : user.username && domain ? `${user.username}@${domain}` : "",
-        joinedAt: item.joinedAt || item.createdAt,
-      }
-    }) : [],
+    team: teamPage.members,
+    teamPagination: { page: teamPage.page, pageSize: teamPage.pageSize, total: teamPage.total, totalPages: teamPage.totalPages },
     invitations: mayManage ? invitations.map((item: any) => ({
       id: String(item._id), email: item.email, recoveryEmail: item.recoveryEmail || "",
       firstName: item.firstName || "", lastName: item.lastName || "", role: item.role,
@@ -1040,6 +1103,43 @@ export async function createBusinessWorkspace(req: Request, res: Response) {
 
 export async function getMyBusinessWorkspace(req: Request, res: Response) {
   return res.json(await businessOverview(req))
+}
+
+export async function listBusinessTeamMembers(req: Request, res: Response) {
+  const workspace: any = req.businessWorkspace
+  const customRoles = await BusinessCustomRole.find({ workspaceId: workspace._id }).select("name permissions").lean()
+  const page = await getBusinessTeamPage(workspace, req.query, getMailDomain(), customRoles)
+  return res.json(page)
+}
+
+export async function listBusinessTeamContacts(req: Request, res: Response) {
+  const workspace: any = req.businessWorkspace
+  const domain = getMailDomain()
+  const memberships = await BusinessMembership.find({
+    workspaceId: workspace._id,
+    status: "active",
+    userId: { $ne: String(workspace.ownerUserId) },
+  }).select("userId showEmailToCreators").lean()
+  const users = await User.find({ _id: { $in: memberships.map((item: any) => item.userId) } })
+    .select("firstName lastName name email username role").lean() as any[]
+  const userById = new Map(users.map((user: any) => [String(user._id), user]))
+  const contacts = memberships.flatMap((item: any) => {
+    const user: any = userById.get(String(item.userId))
+    if (!user) return []
+    const email = String(user.email || "")
+    const platformEmail = user.role === "Business" && domain && normalizeEmail(email).endsWith(`@${domain.toLowerCase()}`)
+      ? normalizeEmail(email)
+      : user.username && domain ? `${user.username}@${domain}` : ""
+    if (!platformEmail) return []
+    return [{
+      userId: String(item.userId),
+      name: [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.name || "Business team member",
+      platformEmail,
+      showEmailToCreators: item.showEmailToCreators === true,
+    }]
+  })
+  contacts.sort((a: any, b: any) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+  return res.json({ contacts })
 }
 
 export async function getBusinessDashboardStats(req: Request, res: Response) {
