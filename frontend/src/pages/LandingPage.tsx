@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 import { DriftingSpotlight, FloatingDots, FloatingSparkles } from "../components/PlanAnimations"
+import PlanPositioningBadge from "../components/PlanPositioningBadge"
+import { BrandWordmark } from "../components/BrandIdentity"
 import { useIsMobile } from "../lib/useIsMobile"
 import LandingPageMobile from "./LandingPageMobile"
-import PlanComparisonTable from "../components/PlanComparisonTable"
 import { usePlanCatalog } from "../hooks/usePlanCatalog"
 import { formatPlanPrice, getPlanHighlights } from "../lib/planPresentation"
 import type { PlanName, PublicPlanCatalog, PublicPlanDefinition } from "../lib/api"
@@ -127,14 +128,14 @@ const DESKTOP_PLAN_STYLES: Record<PlanName, { card: string; text: string; bullet
   free: { card: "border border-[#efe7ff] bg-white", text: "text-[#2f2b54]", bullet: "bg-emerald-100 text-emerald-700", cta: "bg-[#f0eaff] text-[#2f2b54] hover:bg-[#e6dcff]", delay: 0 },
   pro: { card: "bg-[linear-gradient(135deg,#2f2b54_0%,#5e51a8_50%,#8b6fc2_100%)] text-white shadow-xl shadow-violet-500/15", text: "text-white", bullet: "bg-white/15 text-white", cta: "bg-white text-[#2f2b54] hover:opacity-90", delay: 60 },
   plus: { card: "bg-[linear-gradient(120deg,#2f2b54_0%,#5e51a8_30%,#bf2d99_70%,#e87428_100%)] bg-[length:180%_180%] animate-[plan-shimmer_8s_ease-in-out_infinite] text-white shadow-2xl shadow-fuchsia-500/20", text: "text-white", bullet: "bg-white/15 text-white", cta: "bg-white text-[#2f2b54] hover:opacity-90", delay: 120 },
-  max: { card: "bg-[linear-gradient(135deg,#2f2b54_0%,#5e51a8_25%,#bf2d99_55%,#e87428_80%,#f3bf3f_100%)] bg-[length:200%_200%] animate-[plan-shimmer_5s_ease-in-out_infinite] text-white shadow-2xl shadow-indigo-500/20 border border-white/10", text: "text-white", bullet: "bg-white/20 text-white", cta: "bg-white text-[#2f2b54] hover:opacity-90", delay: 180 },
+  max: { card: "bg-[linear-gradient(120deg,#2f2b54_0%,#5e51a8_30%,#bf2d99_70%,#e87428_100%)] bg-[length:180%_180%] animate-[plan-shimmer_8s_ease-in-out_infinite] text-white shadow-2xl shadow-indigo-500/20 border border-white/10", text: "text-white", bullet: "bg-white/20 text-white", cta: "bg-white text-[#2f2b54] hover:opacity-90", delay: 180 },
 }
 
 function DesktopPlanCard({ planKey, plan }: { planKey: PlanName; plan: PublicPlanDefinition }) {
   const style = DESKTOP_PLAN_STYLES[planKey]
   const highlights = getPlanHighlights(planKey, plan)
   const isDark = planKey !== "free"
-  const ctaLabel = planKey === "free" ? "Get started" : planKey === "pro" ? "Start with Pro" : planKey === "plus" ? "Go Plus" : "Get Max"
+  const ctaLabel = planKey === "free" ? "Start free" : planKey === "pro" ? "Start with Pro" : planKey === "plus" ? "Go Plus" : "Get Max"
 
   return (
     <Reveal delay={style.delay}>
@@ -146,7 +147,7 @@ function DesktopPlanCard({ planKey, plan }: { planKey: PlanName; plan: PublicPla
         {planKey === "max" && <Pill className="absolute top-3 right-3 z-10 bg-white/15 backdrop-blur text-white text-[9px] border border-white/20"><Sparkles size={10} /> Highest capacity</Pill>}
         <div className={`relative z-10 flex flex-1 flex-col ${style.text}`}>
           <div className={`text-xs font-bold tracking-widest uppercase ${isDark ? "text-white/80" : "text-[#98a2b3]"}`}>{plan.name}</div>
-          <div className={`mt-1 text-[9px] font-extrabold uppercase tracking-[0.16em] ${isDark ? "text-white/65" : "text-[#a19ab2]"}`}>{plan.positioning}</div>
+          <div className="mt-2"><PlanPositioningBadge label={plan.positioning} /></div>
           <div className="mt-2 flex items-baseline gap-1.5">
             <span className="text-4xl font-bold">{formatPlanPrice(plan)}</span>
             <span className={`text-xs font-semibold ${isDark ? "text-white/70" : "text-[#98a2b3]"}`}>{planKey === "free" ? "/ forever" : "/ month"}</span>
@@ -183,8 +184,12 @@ function DesktopPlanPricing({ catalog, error }: { catalog: PublicPlanCatalog | n
     <div className="mt-14 grid md:grid-cols-2 lg:grid-cols-4 gap-5 max-w-7xl mx-auto">
       {planKeys.map((key) => <DesktopPlanCard key={key} planKey={key} plan={catalog.plans[key]} />)}
     </div>
+    <div className="mt-7 flex justify-center">
+      <Link to="/plans" className="inline-flex h-10 items-center gap-2 rounded-full border border-[#dcd4ee] bg-white px-5 text-xs font-bold text-[#5e51a8] shadow-sm transition hover:border-[#b9acd8] hover:bg-[#faf8ff]">
+        Compare all plan features <ArrowRight size={14} />
+      </Link>
+    </div>
     <p className="mt-6 text-center text-[11px] text-[#98a2b3]">Paid plans renew on your billing date · Free renews on the 1st · Cancel anytime</p>
-    <PlanComparisonTable catalog={catalog} />
   </>
 }
 
@@ -260,7 +265,7 @@ function HeroMockup() {
           </span>
           <span className="flex items-center gap-1.5 rounded-xl bg-[#f6f2fb] px-2.5 py-2 font-semibold text-[#655393]">
             <ShieldCheck size={12} className="shrink-0 text-[#7b68ad]" />
-            Official WeCollably Business inboxes don’t use your Creator email allowance
+            Official WeCollably™ Business inboxes don’t use your Creator email allowance
           </span>
         </div>
       </div>
@@ -490,7 +495,7 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
         <div className="max-w-7xl mx-auto px-5 lg:px-10 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
             <img src="/wecollably.svg" alt="" className="h-8 w-8" />
-            <span className="text-lg font-bold gradient-brand-text">WeCollably</span>
+            <BrandWordmark className="text-lg font-bold gradient-brand-text" />
           </Link>
           <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-[#615a8a]">
             <a href="#how" className="hover:text-[#2f2b54] transition">How it works</a>
@@ -532,7 +537,7 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
               <span className="gradient-brand-text">a clear workflow.</span>
             </h1>
             <p className="mt-5 text-base sm:text-lg text-[#615a8a] max-w-2xl leading-relaxed">
-              Find brands and their contact details, write a personal pitch, then manage every reply in one place. WeCollably keeps your outreach, drafts and follow-up schedule organized as you grow.
+              Find brands and their contact details, write a personal pitch, then manage every reply in one place. WeCollably™ keeps your outreach, drafts and follow-up schedule organized as you grow.
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <Link
@@ -643,7 +648,7 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
             </Reveal>
             {/* Step 2 — Send pitch */}
             <Reveal delay={100}>
-              <StepCard step="02" title="Write and send" desc="Start with a saved template or write manually. Plus and Max can also create an editable AI draft; preview it before sending from your WeCollably address." tint="from-amber-400 to-orange-500">
+              <StepCard step="02" title="Write and send" desc="Start with a saved template or write manually. Plus and Max can also create an editable AI draft; preview it before sending from your WeCollably™ address." tint="from-amber-400 to-orange-500">
                 <MiniTemplatePreview />
               </StepCard>
             </Reveal>
@@ -686,8 +691,8 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
               { icon: Inbox, title: "One organized inbox", desc: "Search conversations, use categories and bulk actions, and keep every reply with its original thread.", tint: "from-sky-100 to-blue-100", iconBg: "bg-sky-500" },
               { icon: Repeat, title: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact. Replies stop the remaining steps; open-based steps depend on a best-effort pixel signal.", tint: "from-fuchsia-100 to-pink-100", iconBg: "bg-fuchsia-500" },
               { icon: Zap, title: "Optional app notifications", desc: "Install the site on supported devices and opt into push alerts for the notification types you choose.", tint: "from-violet-100 to-pink-100", iconBg: "bg-violet-500" },
-              { icon: AtSign, title: "Choose your WeCollably email", desc: "Pick a suggested or custom @wecollably.com address for brands. You can change it twice; previous addresses stay linked to your account. Sign in with either email.", tint: "from-cyan-100 to-sky-100", iconBg: "bg-cyan-600" },
-              { icon: BadgeCheck, title: "Official Business contacts", desc: "Messages to a brand’s WeCollably Business inbox stay in-platform and don’t use your Creator email allowance.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-600" },
+              { icon: AtSign, title: "Choose your WeCollably™ email", desc: "Pick a suggested or custom @wecollably.com address for brands. You can change it twice; previous addresses stay linked to your account. Sign in with either email.", tint: "from-cyan-100 to-sky-100", iconBg: "bg-cyan-600" },
+              { icon: BadgeCheck, title: "Official Business contacts", desc: "Messages to a brand’s WeCollably™ Business inbox stay in-platform and don’t use your Creator email allowance.", tint: "from-emerald-100 to-teal-100", iconBg: "bg-emerald-600" },
               { icon: Eye, title: "Creator profile and Featured Work", desc: "Present your bio, social accounts and public video or post links on your always-available creator profile.", tint: "from-rose-100 to-pink-100", iconBg: "bg-rose-500" },
             ].map((f: any, i) => (
               <Reveal key={f.title} delay={i * 60}>
@@ -1116,7 +1121,7 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
               {[
                 {
                   q: "Do I need a big audience to start?",
-                  a: "No. Brands work with creators of all sizes — what matters is the quality of your pitch and the alignment with their brand. WeCollably gives you the tools to look polished from day one.",
+                  a: "No. Brands work with creators of all sizes — what matters is the quality of your pitch and the alignment with their brand. WeCollably™ gives you the tools to look polished from day one.",
                 },
                 {
                   q: "Are the contacts really verified?",
@@ -1127,8 +1132,8 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
                   a: "Pitches are sent from your suggested or custom @wecollably.com address, not from a connected Gmail or Outlook account. You can sign in with that address or your registration email. You can change your platform address twice; previous addresses stay linked to your account. Verification and password recovery stay on your external registration email.",
                 },
                 {
-                  q: "Can I message a WeCollably Business brand without using my email allowance?",
-                  a: "Yes. Messages to an official WeCollably Business inbox stay inside the platform and are excluded from your Creator monthly email allowance. The brand’s contact card shows which inboxes are available to your plan.",
+                  q: "Can I message a WeCollably™ Business brand without using my email allowance?",
+                  a: "Yes. Messages to an official WeCollably™ Business inbox stay inside the platform and are excluded from your Creator monthly email allowance. The brand’s contact card shows which inboxes are available to your plan.",
                 },
                 {
                   q: "Can I cancel my paid plan anytime?",
@@ -1144,7 +1149,7 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
                 },
                 {
                   q: "What do the email limits count?",
-                  a: "The monthly allowance covers billable outgoing outreach and scheduled follow-ups. Manual replies and messages to official WeCollably Business inboxes do not use that Creator allowance.",
+                  a: "The monthly allowance covers billable outgoing outreach and scheduled follow-ups. Manual replies and messages to official WeCollably™ Business inboxes do not use that Creator allowance.",
                 },
                 {
                   q: "Can I connect Instagram, TikTok or YouTube now?",
@@ -1204,7 +1209,7 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
         <div className="max-w-7xl mx-auto px-5 lg:px-10 py-10 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <img src="/wecollably.svg" alt="" className="h-6 w-6" />
-            <span className="text-sm font-bold gradient-brand-text">WeCollably</span>
+            <BrandWordmark className="text-sm font-bold gradient-brand-text" />
             <span className="text-xs text-[#98a2b3] ml-2">© {new Date().getFullYear()}</span>
           </div>
           <div className="flex items-center gap-5 text-xs font-semibold text-[#615a8a]">

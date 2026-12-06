@@ -1,9 +1,10 @@
 import { Link } from "react-router-dom"
+import PlanPositioningBadge from "../components/PlanPositioningBadge"
+import { BrandWordmark } from "../components/BrandIdentity"
 import {
   ArrowRight, ArrowDown, Sparkles, Mail, Send, Repeat, ShieldCheck, Zap, Eye,
   Star, Check, Crown, MailCheck, Wand2, Inbox, Layers, Users, AtSign, BadgeCheck,
 } from "lucide-react"
-import PlanComparisonTable from "../components/PlanComparisonTable"
 import { getPlanHighlights, formatPlanPrice } from "../lib/planPresentation"
 import type { PlanName, PublicPlanCatalog } from "../lib/api"
 
@@ -141,8 +142,8 @@ function PricingCard({
   const cardCls =
     theme === "light"   ? "bg-white border border-[#efe7ff] text-[#2f2b54]" :
     theme === "violet"  ? "bg-[linear-gradient(135deg,#2f2b54_0%,#5e51a8_50%,#8b6fc2_100%)] text-white" :
-    theme === "max"     ? "bg-[linear-gradient(135deg,#1a1834_0%,#3a2d6b_50%,#5e51a8_100%)] text-white" :
-                          "bg-[linear-gradient(135deg,#3a1d4a_0%,#7a2d8a_50%,#c44569_100%)] text-white"
+    theme === "max" || theme === "premium" ? "bg-[linear-gradient(120deg,#2f2b54_0%,#5e51a8_30%,#bf2d99_70%,#e87428_100%)] bg-[length:180%_180%] animate-[plan-shimmer_8s_ease-in-out_infinite] text-white" :
+                                               "bg-[linear-gradient(135deg,#2f2b54_0%,#5e51a8_50%,#8b6fc2_100%)] text-white"
 
   return (
     <div className={`relative rounded-3xl p-6 flex flex-col overflow-hidden ${cardCls} ${highlight ? "shadow-xl shadow-violet-500/20 ring-2 ring-amber-300/50" : "shadow-md"}`}>
@@ -152,7 +153,7 @@ function PricingCard({
         </div>
       )}
       <div className={`text-xs font-bold tracking-widest uppercase ${isDark ? "text-white/80" : "text-[#98a2b3]"}`}>{name}</div>
-      {positioning && <div className={`mt-1 text-[9px] font-extrabold uppercase tracking-[0.16em] ${isDark ? "text-white/65" : "text-[#a19ab2]"}`}>{positioning}</div>}
+      {positioning && <div className="mt-2"><PlanPositioningBadge label={positioning} /></div>}
       <div className="mt-2 flex items-baseline gap-1.5">
         <span className="text-4xl font-bold">{price}</span>
         <span className={`text-xs font-semibold ${isDark ? "text-white/70" : "text-[#98a2b3]"}`}>{period}</span>
@@ -199,7 +200,7 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
         <div className="px-4 h-14 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
             <img src="/wecollably.svg" alt="" className="h-7 w-7" />
-            <span className="text-base font-bold gradient-brand-text">WeCollably</span>
+            <BrandWordmark className="text-base font-bold gradient-brand-text" />
           </Link>
           <div className="flex items-center gap-2">
             <Link
@@ -295,7 +296,7 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
             <MiniBrandsPreview />
           </StepRow>
           <StepConnector />
-          <StepRow step="02" title="Write and send" desc="Start with a saved template or write manually. Plus and Max can also create an editable AI draft. Preview the email before sending from your WeCollably address." tint="from-amber-400 to-orange-500">
+          <StepRow step="02" title="Write and send" desc="Start with a saved template or write manually. Plus and Max can also create an editable AI draft. Preview the email before sending from your WeCollably™ address." tint="from-amber-400 to-orange-500">
             <MiniTemplatePreview />
           </StepRow>
           <StepConnector />
@@ -326,8 +327,8 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
             { icon: Repeat, label: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact; a reply stops the remaining steps." },
             { icon: Eye, label: "Open signals", desc: "Open tracking depends on image loading and can be affected by email privacy settings." },
             { icon: Zap, label: "Optional app alerts", desc: "Enable push notifications on supported devices and choose which alerts to receive." },
-            { icon: AtSign, label: "Your WeCollably email", desc: "Choose a suggested or custom @wecollably.com address. Change it twice; previous addresses stay linked to your account. Sign in with either email." },
-            { icon: BadgeCheck, label: "Official Business contacts", desc: "Messages to a brand’s WeCollably Business inbox stay in-platform and don’t use your Creator email allowance." },
+            { icon: AtSign, label: "Your WeCollably™ email", desc: "Choose a suggested or custom @wecollably.com address. Change it twice; previous addresses stay linked to your account. Sign in with either email." },
+            { icon: BadgeCheck, label: "Official Business contacts", desc: "Messages to a brand’s WeCollably™ Business inbox stay in-platform and don’t use your Creator email allowance." },
             { icon: Eye, label: "Creator profile and Featured Work", desc: "Present your bio, social accounts and public video or post links on your creator profile." },
           ].map((f, i) => {
             const Icon = f.icon
@@ -392,14 +393,16 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
                   positioning={plan.positioning}
                   tagline={plan.tagline}
                   features={getPlanHighlights(key, plan).map((feature) => ({ label: feature.label, pro: feature.premium }))}
-                  ctaLabel={key === "free" ? "Get started" : `Start ${plan.name}`}
+                  ctaLabel={key === "free" ? "Start free" : `Start ${plan.name}`}
                   ctaTo="/register"
                   theme={key === "free" ? "light" : key === "pro" ? "violet" : key === "plus" ? "max" : "premium"}
                   highlight={key === "plus"}
                 />
               })}
             </div>
-            <PlanComparisonTable catalog={catalog} />
+            <Link to="/plans" className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-[#dcd4ee] bg-white px-4 text-xs font-bold text-[#5e51a8] shadow-sm transition hover:bg-[#faf8ff]">
+              Compare all plan features <ArrowRight size={14} />
+            </Link>
             <p className="mt-4 text-center text-[10px] text-[#89839a]">Paid plans renew on your billing date · Free renews on the 1st · Cancel anytime</p>
           </>
         ) : (
@@ -419,8 +422,8 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
           {[
             ["Are brand emails guaranteed to work?", "We show available contact details and email-provider status when available. A reported delivery does not guarantee inbox placement or that the person read the message."],
             ["Do messages come from my Gmail?", "No. Pitches are sent from your suggested or custom @wecollably.com address. You can sign in with that address or your registration email; verification and password recovery stay on your external registration email. You can change your platform address twice, and previous addresses stay linked to your account."],
-            ["Can I message a WeCollably Business brand without using my email allowance?", "Yes. Messages to an official WeCollably Business inbox stay inside the platform and are excluded from your Creator monthly email allowance."],
-            ["What do the plan quotas count?", "The monthly allowance covers billable outgoing outreach and scheduled follow-ups. Manual replies and messages to official WeCollably Business inboxes do not use that Creator allowance."],
+            ["Can I message a WeCollably™ Business brand without using my email allowance?", "Yes. Messages to an official WeCollably™ Business inbox stay inside the platform and are excluded from your Creator monthly email allowance."],
+            ["What do the plan quotas count?", "The monthly allowance covers billable outgoing outreach and scheduled follow-ups. Manual replies and messages to official WeCollably™ Business inboxes do not use that Creator allowance."],
             ["Can I connect my social accounts?", "You can enter profile and social details manually today. Direct social account connections are not currently available from the creator profile."],
             ["Will I get push notifications?", "Only if you choose to enable them, grant browser/device permission and use a supported browser/device. Push is optional and can be changed in settings."],
           ].map(([question, answer]) => (
@@ -462,10 +465,10 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
       <footer className="bg-[#fdfbff] text-[#615a8a] py-8 px-5 border-t border-[#efe7ff]">
         <div className="flex items-center justify-center gap-2 mb-3">
           <img src="/wecollably.svg" alt="" className="h-6 w-6" />
-          <span className="text-sm font-bold gradient-brand-text">WeCollably</span>
+          <BrandWordmark className="text-sm font-bold gradient-brand-text" />
         </div>
         <p className="text-center text-[11px]">
-          © {new Date().getFullYear()} WeCollably. Built for creators.
+          © {new Date().getFullYear()} <BrandWordmark />. Built for creators.
         </p>
         <div className="mt-3 flex items-center justify-center gap-4 text-[11px]">
           <Link to="/login" className="hover:text-[#2f2b54] transition">Login</Link>
