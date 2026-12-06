@@ -14,6 +14,7 @@ import AccountMultiSelect from "../components/admin/AccountMultiSelect"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
 import { scrollElementToTopOfContainer } from "../lib/scrollToLatestMessage"
+import { prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 import Toast from "../components/Toast"
 import {
   isAdmin,
@@ -401,7 +402,7 @@ export default function AdmMarketing() {
               Email Center
             </h1>
             <p className="mt-1 min-h-8 line-clamp-2 text-xs text-[#64748b]">
-              {tab === "inbox" ? "Read and reply from your WeCollably addresses."
+              {tab === "inbox" ? "Read and reply from your WeCollably™ addresses."
                 : tab === "senders" ? "Manage the addresses used by the inbox, broadcasts, and automations."
                 : tab === "analytics" ? "Delivery and engagement across broadcasts and automations."
                 : "Manage broadcasts, automations, and reusable email content."}
@@ -2366,7 +2367,7 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
             </Field>
             <Field label="Body">
               {readOnly
-                ? <iframe title="Email body preview" sandbox="" srcDoc={html} className="block min-h-[360px] w-full rounded-2xl border border-[#e6e8ec] bg-white" />
+                ? <iframe title="Email body preview" sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(html)} className="block min-h-[360px] w-full rounded-2xl border border-[#e6e8ec] bg-white" />
                 : <SimpleEmailEditor value={html} subject={subject} onChange={setHtml} />}
             </Field>
 
@@ -2891,7 +2892,7 @@ function FilterEditor({ filter, onChange, disabled, showSpecificRecipients = fal
       {showSpecificRecipients && <div className="rounded-xl border border-violet-100 bg-gradient-to-br from-violet-50/60 to-white p-3">
         <div className="mb-2">
           <div className="text-[11px] font-bold text-[#2f2b54]">Specific accounts <span className="font-normal text-[#98a2b3]">(optional)</span></div>
-          <p className="mt-0.5 text-[9px] text-[#64748b]">Search by account name or email, then select matching accounts. Only existing WeCollably accounts can match.</p>
+          <p className="mt-0.5 text-[9px] text-[#64748b]">Search by account name or email, then select matching accounts. Only existing WeCollably™ accounts can match.</p>
         </div>
         <AccountMultiSelect selectedEmails={filter.emails || []} onChange={updateEmailList} disabled={disabled} maxSelected={100} placeholder="Search by account name or email…" />
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#98a2b3]">
@@ -3325,7 +3326,7 @@ function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers"
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-[10px] font-bold uppercase tracking-wider text-[#64748b] sm:col-span-2">Title <span className="float-right font-medium normal-case tracking-normal text-[#98a2b3]">{scheduledTitle.length}/70</span>
-          <input required maxLength={70} value={scheduledTitle} onChange={event => setScheduledTitle(event.target.value)} placeholder="A holiday message from WeCollably" className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" />
+          <input required maxLength={70} value={scheduledTitle} onChange={event => setScheduledTitle(event.target.value)} placeholder="A holiday message from WeCollably™" className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" />
         </label>
 
         <div className="rounded-xl border border-[#e6e8ec] bg-white p-3 sm:col-span-2">
@@ -3545,8 +3546,8 @@ function AdminPopupTab({ onError, onSuccess }: { onError: (message: string) => v
         <div className="grid gap-2 border-t border-[#f0f2f6] bg-[#fafbfc] p-3 sm:grid-cols-2 sm:p-4">
           <div className="rounded-xl border border-[#e6e8ec] bg-white p-3">
             <div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">iOS · app not installed</div>
-            <div className="mt-1 text-[11px] font-bold text-[#2f2b54]">Keep WeCollably close</div>
-            <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">Add WeCollably to your Home Screen, then enable alerts for brand replies and important plan updates.</p>
+            <div className="mt-1 text-[11px] font-bold text-[#2f2b54]">Keep WeCollably™ close</div>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">Add WeCollably™ to your Home Screen, then enable alerts for brand replies and important plan updates.</p>
             <span className="mt-2 inline-flex rounded-full bg-[#f7f3ff] px-2.5 py-1 text-[9px] font-bold text-[#5e51a8]">See setup</span>
           </div>
           <div className="rounded-xl border border-[#e6e8ec] bg-white p-3">
@@ -3738,15 +3739,15 @@ function AdminPushTab({ onError, onSuccess }: { onError: (message: string) => vo
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Install signals</div><div className="mt-1 text-2xl font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : (overview?.installedUsers ?? 0).toLocaleString()}</div><p className="mt-1 text-[10px] text-[#64748b]">Accounts with an app-install signal</p></div>
       <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Registered push accounts</div><div className="mt-1 text-2xl font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : (overview?.pushEnabledUsers ?? 0).toLocaleString()}</div><p className="mt-1 text-[10px] text-[#64748b]">Accounts with a saved device subscription</p></div>
-      <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Update subscribers</div><div className="mt-1 text-2xl font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : (overview?.activeSubscriptions ?? 0).toLocaleString()}</div><p className="mt-1 text-[10px] text-[#64748b]">Active devices that opted into WeCollably announcements</p></div>
+      <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Update subscribers</div><div className="mt-1 text-2xl font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : (overview?.activeSubscriptions ?? 0).toLocaleString()}</div><p className="mt-1 text-[10px] text-[#64748b]">Active devices that opted into WeCollably™ announcements</p></div>
       <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Recent sends</div><div className="mt-1 text-2xl font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : (overview?.recent.length ?? 0)}</div><p className="mt-1 text-[10px] text-[#64748b]">Notifications retained in the admin history</p></div>
     </div>
     <p className="-mt-2 text-[10px] leading-relaxed text-[#98a2b3]">Install counts use browser signals and cannot confirm whether someone later uninstalled the app. Push counts reflect saved subscriptions; expired ones are cleared after a delivery attempt.</p>
 
     <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)]">
       <form onSubmit={event => void submit(event)} className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
-        <div className="mb-4"><h3 className="text-sm font-bold text-[#2f2b54]">Compose a push</h3><p className="mt-1 text-[11px] text-[#64748b]">Audience: devices that opted into WeCollably updates ({overview?.activeSubscriptions ?? 0}).</p></div>
-        <label className="mb-3 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Title <span className="float-right font-medium normal-case tracking-normal text-[#98a2b3]">{title.length}/70</span><input required maxLength={70} value={title} onChange={event => setTitle(event.target.value)} placeholder="A quick update from WeCollably" className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" /></label>
+        <div className="mb-4"><h3 className="text-sm font-bold text-[#2f2b54]">Compose a push</h3><p className="mt-1 text-[11px] text-[#64748b]">Audience: devices that opted into WeCollably™ updates ({overview?.activeSubscriptions ?? 0}).</p></div>
+        <label className="mb-3 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Title <span className="float-right font-medium normal-case tracking-normal text-[#98a2b3]">{title.length}/70</span><input required maxLength={70} value={title} onChange={event => setTitle(event.target.value)} placeholder="A quick update from WeCollably™" className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" /></label>
         <label className="mb-3 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Message <span className="float-right font-medium normal-case tracking-normal text-[#98a2b3]">{body.length}/180</span><textarea required maxLength={180} rows={3} value={body} onChange={event => setBody(event.target.value)} placeholder="Tell creators what’s new…" className="mt-1.5 w-full resize-y rounded-xl border border-[#e6e8ec] px-3 py-2.5 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" /></label>
         <label className="mb-4 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Open this page<input value={url} onChange={event => setUrl(event.target.value)} placeholder="/" className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" /><span className="mt-1 block font-medium normal-case tracking-normal text-[#98a2b3]">Use an internal path, such as /inbox.</span></label>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#f0f2f6] pt-4"><p className="max-w-sm text-[10px] leading-relaxed text-[#98a2b3]">The push provider confirms acceptance, but the recipient’s device controls when or whether it appears.</p><button type="submit" disabled={sending || loading || !overview?.configured || !overview.activeSubscriptions || !title.trim() || !body.trim()} className="inline-flex h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-4 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45">{sending ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}{sending ? "Sending…" : "Send push"}</button></div>
@@ -3755,7 +3756,7 @@ function AdminPushTab({ onError, onSuccess }: { onError: (message: string) => vo
       <div className="rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-4 sm:p-5">
         <div className="mb-3 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">Notification preview</div>
         <div className="rounded-2xl border border-[#e6e8ec] bg-white p-3 shadow-sm">
-          <div className="flex items-center gap-2"><img src="/wecollably.png" alt="" className="h-7 w-7 rounded-lg" /><div className="text-[10px] font-semibold text-[#475569]">WeCollably <span className="font-normal text-[#98a2b3]">· now</span></div></div>
+          <div className="flex items-center gap-2"><img src="/wecollably.png" alt="" className="h-7 w-7 rounded-lg" /><div className="text-[10px] font-semibold text-[#475569]">WeCollably™ <span className="font-normal text-[#98a2b3]">· now</span></div></div>
           <div className="mt-2 text-xs font-bold text-[#2f2b54]">{title || "Notification title"}</div>
           <p className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[#64748b]">{body || "Your message will appear here on opted-in devices."}</p>
         </div>
@@ -4311,7 +4312,7 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
                         {message.trackingEnabled && <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-semibold ${message.clickCount ? "bg-pink-50 text-[#bf2d99]" : "bg-[#f0f2f6] text-[#64748b]"}`}><MousePointerClick size={10} /> {message.clickCount} {message.clickCount === 1 ? "click" : "clicks"}</span>}
                       </div>}
                     </div>
-                    <div className="px-4 py-4">{message.html ? <iframe title={`Email content from ${message.fromAddress}`} sandbox="" srcDoc={message.html} className="min-h-[220px] w-full border-0" /> : <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-[#334155]">{message.text || "(empty message)"}</pre>}</div>
+                    <div className="px-4 py-4">{message.html ? <iframe title={`Email content from ${message.fromAddress}`} sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(message.html)} className="min-h-[220px] w-full border-0" /> : <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-[#334155]">{message.text || "(empty message)"}</pre>}</div>
                     {!!message.clicks?.length && <div className="border-t border-[#f0f2f6] px-4 py-3"><div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#bf2d99]">Clicked links</div><div className="space-y-1.5">{message.clicks.slice().reverse().slice(0, 5).map((click, index) => <div key={`${click.at}-${index}`} className="flex min-w-0 justify-between gap-3 text-[9px]"><span className="min-w-0 break-all text-[#475569]">{click.url}</span><span className="shrink-0 text-[#98a2b3]">{new Date(click.at).toLocaleString()}</span></div>)}</div></div>}
                     {!!message.attachments?.length && <div className="border-t border-[#e6e8ec] px-4 py-3"><div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Attachments</div><div className="flex flex-wrap gap-2">{message.attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" disabled={!attachment.downloadable} onClick={() => downloadAttachment(message, index)} className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#e6e8ec] px-3 py-2 text-[10px] font-semibold text-[#5e51a8] disabled:opacity-40"><span className="truncate">{attachment.filename}</span><span className="shrink-0 text-[#98a2b3]">{attachment.size ? `${Math.ceil(attachment.size / 1024)} KB` : ""}</span></button>)}</div></div>}
                     {message.status === "failed" && <p className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-600">{message.error || "Message failed to send."}</p>}
@@ -4414,7 +4415,7 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
 
                 {!to && <div className="mt-2 border-t border-[#f0edf5] pt-2.5">
                   <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold text-[#514777]">Choose a WeCollably account</span>
+                    <span className="text-[10px] font-bold text-[#514777]">Choose a WeCollably™ account</span>
                     <span className="text-[9px] text-[#98a2b3]">One recipient per email</span>
                   </div>
                   <label className="relative block">
@@ -4423,12 +4424,12 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
                       value={accountSearch}
                       onChange={event => setAccountSearch(event.target.value)}
                       placeholder="Search by name or email…"
-                      aria-label="Search WeCollably accounts by name or email"
+                      aria-label="Search WeCollably™ accounts by name or email"
                       autoComplete="off"
                       className="h-9 w-full rounded-lg border border-[#e6e8ec] bg-[#fcfbff] pl-9 pr-3 text-xs text-[#2f2b54] outline-none placeholder:text-[#a4a0af] focus:border-[#5e51a8]/50 focus:bg-white"
                     />
                   </label>
-                  {accountSearch.trim().length >= 2 && <div className="mt-1.5 max-h-48 overflow-y-auto rounded-xl border border-[#e6e8ec] bg-white shadow-sm" aria-label="Matching WeCollably account email addresses">
+                  {accountSearch.trim().length >= 2 && <div className="mt-1.5 max-h-48 overflow-y-auto rounded-xl border border-[#e6e8ec] bg-white shadow-sm" aria-label="Matching WeCollably™ account email addresses">
                     {accountSearchLoading ? <div className="px-3 py-3 text-center text-[10px] text-[#98a2b3]">Searching accounts…</div>
                       : accountMatches.length === 0 ? <div className="px-3 py-3 text-center text-[10px] text-[#98a2b3]">No matching accounts found.</div>
                       : accountMatches.map(account => (
@@ -4441,10 +4442,10 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
                             </span>
                           </div>
                           <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                            {account.platformEmail && <button type="button" aria-label={`Use ${account.platformEmail} WeCollably address`} onClick={() => commitRecipient(account.platformEmail || "", "WeCollably address")} className="flex min-w-0 items-center gap-2 rounded-lg border border-[#e9e3f5] bg-[#faf8ff] px-2.5 py-2 text-left transition hover:border-[#cfc5f4] hover:bg-[#f4efff]">
+                            {account.platformEmail && <button type="button" aria-label={`Use ${account.platformEmail} WeCollably™ address`} onClick={() => commitRecipient(account.platformEmail || "", "WeCollably™ address")} className="flex min-w-0 items-center gap-2 rounded-lg border border-[#e9e3f5] bg-[#faf8ff] px-2.5 py-2 text-left transition hover:border-[#cfc5f4] hover:bg-[#f4efff]">
                               <Mail size={12} className="shrink-0 text-[#725aa5]" />
                               <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-[#4c4277]">{account.platformEmail}</span>
-                              <span className="shrink-0 text-[8px] font-bold uppercase tracking-wide text-[#8b81aa]">WeCollably</span>
+                              <span className="shrink-0 text-[8px] font-bold uppercase tracking-wide text-[#8b81aa]">WeCollably™</span>
                             </button>}
                             {account.email && <button type="button" aria-label={`Use ${account.email} account email`} onClick={() => commitRecipient(account.email, "Account email")} className="flex min-w-0 items-center gap-2 rounded-lg border border-[#e6e8ec] bg-white px-2.5 py-2 text-left transition hover:border-[#cfc5f4] hover:bg-[#fcfbff]">
                               <Mail size={12} className="shrink-0 text-[#8b849f]" />
@@ -4491,7 +4492,7 @@ function SenderSettingsTab({ mailboxes, domain, onReload, onError, onSuccess, on
   onDelete: (mailbox: AdminEmailMailbox) => Promise<void>
 }) {
   const [localPart, setLocalPart] = useState("")
-  const [displayName, setDisplayName] = useState("WeCollably")
+  const [displayName, setDisplayName] = useState("WeCollably™")
   const [saving, setSaving] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
 
@@ -4501,7 +4502,7 @@ function SenderSettingsTab({ mailboxes, domain, onReload, onError, onSuccess, on
     try {
       await createAdminEmailMailbox({ localPart: localPart.trim().toLowerCase(), displayName: displayName.trim() })
       setLocalPart("")
-      setDisplayName("WeCollably")
+      setDisplayName("WeCollably™")
       await onReload()
       onSuccess("Sender address created")
     } catch (error: any) {
@@ -4540,7 +4541,7 @@ function SenderSettingsTab({ mailboxes, domain, onReload, onError, onSuccess, on
       <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
         <div>
           <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2"><Settings2 size={17} className="text-[#5e51a8]" /> Sender addresses</h2>
-          <p className="mt-1 text-[11px] text-[#64748b]">Create and manage the WeCollably addresses available in Inbox, broadcasts, and automations.</p>
+          <p className="mt-1 text-[11px] text-[#64748b]">Create and manage the WeCollably™ addresses available in Inbox, broadcasts, and automations.</p>
         </div>
         <span className="rounded-full bg-[#f7f3ff] px-3 py-1.5 text-[10px] font-bold text-[#5e51a8]">@{domain || "domain not configured"}</span>
       </div>
@@ -4555,7 +4556,7 @@ function SenderSettingsTab({ mailboxes, domain, onReload, onError, onSuccess, on
         </label>
         <label className="min-w-0">
           <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[#64748b]">Display name</span>
-          <input value={displayName} onChange={event => setDisplayName(event.target.value)} placeholder="WeCollably Team" className="h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-sm text-[#2f2b54] outline-none focus:border-[#8b7bd1]" />
+          <input value={displayName} onChange={event => setDisplayName(event.target.value)} placeholder="WeCollably™ Team" className="h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-sm text-[#2f2b54] outline-none focus:border-[#8b7bd1]" />
         </label>
         <button type="submit" disabled={saving || !domain} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] px-4 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-50">
           {saving ? <RefreshCw size={13} className="animate-spin" /> : <Plus size={13} />} Create address
@@ -4574,7 +4575,7 @@ function SenderSettingsTab({ mailboxes, domain, onReload, onError, onSuccess, on
                 {mailbox.protected && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-500">Protected · send only</span>}
                 {!mailbox.isActive && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-700">Archived</span>}
               </div>
-              <p className="mt-0.5 truncate text-[10px] text-[#64748b]">{mailbox.displayName || "WeCollably"} · {mailbox.protected ? "No inbox or direct replies" : "Inbox and replies enabled"}</p>
+              <p className="mt-0.5 truncate text-[10px] text-[#64748b]">{mailbox.displayName || "WeCollably™"} · {mailbox.protected ? "No inbox or direct replies" : "Inbox and replies enabled"}</p>
             </div>
             {!mailbox.protected && <div className="flex shrink-0 items-center gap-1.5">
               <button type="button" disabled={busyId === mailbox.id} onClick={() => void toggleAddress(mailbox)} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#64748b] transition hover:border-[#5e51a8]/30 hover:text-[#5e51a8] disabled:opacity-50">
@@ -5086,7 +5087,7 @@ function EmailPreview({ subject, html, title }: { subject: string; html: string;
         // overflow-x-auto pra wide HTML (CTAs com padding fixo, tabelas) não
         // ficarem clipped — scroll horizontal natural se passar do width.
         <div className="px-4 py-4 overflow-x-auto">
-          <iframe title={title || "Rendered email"} sandbox="" srcDoc={html} className="block min-h-[360px] w-full border-0 bg-white" />
+          <iframe title={title || "Rendered email"} sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(html)} className="block min-h-[360px] w-full border-0 bg-white" />
         </div>
       ) : (
         <pre className="px-4 py-3 text-[11px] text-[#64748b] whitespace-pre-wrap break-words font-mono">{html}</pre>
@@ -5199,7 +5200,7 @@ function ConfirmDialog({
 const PREVIEW_SAMPLE: Record<string, string> = {
   firstName:    "Alex",
   plan:         "Pro",
-  platformName: "WeCollably",
+  platformName: "WeCollably™",
   companyName:  "Brand Name",
 }
 function previewFill(s: string): string {
@@ -5216,7 +5217,7 @@ function previewFill(s: string): string {
 function withSampleFooter(html: string): string {
   const footer = `
     <div style="margin-top:32px;padding-top:16px;border-top:1px solid #e6e8ec;font-family:Inter,Arial,sans-serif;font-size:11px;color:#98a2b3;text-align:center;">
-      You're getting this because you have a WeCollably account.<br/>
+      You're getting this because you have a WeCollably™ account.<br/>
       <a href="#" style="color:#5e51a8;text-decoration:underline;">Unsubscribe from marketing emails</a>
     </div>`
   return html.includes("</body>")
