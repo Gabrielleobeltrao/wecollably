@@ -1,7 +1,8 @@
+import type { PlanFeatures } from "./api"
+
 export type CreatorProfileBannerId = "signature" | "sunset" | "ocean" | "blush" | "pro-ember" | "plus-prism" | "max-gold"
 export type CreatorProfilePaidPlan = "pro" | "plus" | "max"
 
-const PLAN_RANK: Record<string, number> = { free: 0, pro: 1, plus: 2, max: 3 }
 const PLAN_LABEL: Record<CreatorProfilePaidPlan, string> = { pro: "Pro", plus: "Plus", max: "Max" }
 
 export const CREATOR_PROFILE_BANNERS: Array<{
@@ -62,16 +63,16 @@ export function creatorProfileBannerPlanLabel(plan: CreatorProfilePaidPlan): str
   return PLAN_LABEL[plan]
 }
 
-export function hasCreatorProfileBannerAccess(bannerId: CreatorProfileBannerId, plan?: string | null): boolean {
+export function hasCreatorProfileBannerAccess(bannerId: CreatorProfileBannerId, features?: PlanFeatures | null): boolean {
   const banner = CREATOR_PROFILE_BANNERS.find((option) => option.id === bannerId)
   if (!banner?.requiredPlan) return Boolean(banner)
-  return (PLAN_RANK[String(plan || "free").toLowerCase()] || 0) >= PLAN_RANK[banner.requiredPlan]
+  return features?.profileBannerThemes?.includes(bannerId) === true
 }
 
-export function resolveCreatorProfileBanner(value: unknown, plan?: string | null): CreatorProfileBannerId {
+export function resolveCreatorProfileBanner(value: unknown, features?: PlanFeatures | null, trustSerializedValue = false): CreatorProfileBannerId {
   const theme = CREATOR_PROFILE_BANNERS.find((option) => option.id === value)
   if (!theme) return "signature"
-  if (!hasCreatorProfileBannerAccess(theme.id, plan)) return "signature"
+  if (theme.requiredPlan && !trustSerializedValue && !hasCreatorProfileBannerAccess(theme.id, features)) return "signature"
   return theme.id
 }
 

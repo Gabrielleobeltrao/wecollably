@@ -2,28 +2,58 @@
 export type User = { id: string; name: string; email: string }
 
 /** Tier do plano — bate com PLAN_LIMITS do backend (backend/src/models/user.ts).
- *  Quando adicionar novo tier, atualizar dos dois lados E os feature gates
- *  centralizados em hasFollowups / hasMultiSend abaixo. */
+ *  Quando adicionar um tier, atualize também o catálogo autoritativo do backend. */
 export type PlanName = "free" | "pro" | "plus" | "max"
 
-// ===== Feature gates (espelho do PLAN_FEATURES do backend) =====
-const PLAN_FEATURES: Record<PlanName, { followups: boolean; openedNoReply: boolean; multiSend: boolean; proContacts: boolean }> = {
-  free: { followups: false, openedNoReply: false, multiSend: true, proContacts: false },
-  pro:  { followups: false, openedNoReply: false, multiSend: true, proContacts: true  },
-  plus: { followups: true,  openedNoReply: true,  multiSend: true, proContacts: true  },
-  max:  { followups: true,  openedNoReply: true,  multiSend: true, proContacts: true  },
+/** Feature grants serialized from the canonical backend plan catalog. */
+export type PlanFeatures = {
+  brandDiscovery: boolean
+  standardContacts: boolean
+  proContacts: boolean
+  manualEmailSending: boolean
+  multiSend: boolean
+  inbox: boolean
+  richEmailEditor: boolean
+  internalInboxNoCreatorCredits: boolean
+  aiWriting: boolean
+  followups: boolean
+  openedNoReply: boolean
+  appNotifications: boolean
+  tierProfileBanner: boolean
+  profileBannerThemes?: string[]
 }
-export function hasFollowups(plan: string | null | undefined): boolean {
-  return PLAN_FEATURES[(plan || "free") as PlanName]?.followups ?? false
+
+export type PublicPlanDefinition = {
+  name: string
+  positioning: string
+  tagline: string
+  monthlyPriceUsd: number
+  limits: { templates: number; emailsPerMonth: number; aiCredits: number }
+  features: Omit<PlanFeatures, "profileBannerThemes">
+  profileBannerThemes: string[]
 }
-export function hasOpenedNoReply(plan: string | null | undefined): boolean {
-  return PLAN_FEATURES[(plan || "free") as PlanName]?.openedNoReply ?? false
+
+export type PublicPlanCatalog = {
+  plans: Record<PlanName, PublicPlanDefinition>
+  directoryContacts: { standard: number; premium: number; total: number }
+  aiTokensPerCredit: number
+  maxFollowupStepsPerContact: number
 }
-export function hasMultiSend(plan: string | null | undefined): boolean {
-  return PLAN_FEATURES[(plan || "free") as PlanName]?.multiSend ?? false
+
+export function hasFollowups(features: PlanFeatures | null | undefined): boolean {
+  return features?.followups === true
 }
-export function hasProContacts(plan: string | null | undefined): boolean {
-  return PLAN_FEATURES[(plan || "free") as PlanName]?.proContacts ?? false
+export function hasOpenedNoReply(features: PlanFeatures | null | undefined): boolean {
+  return features?.openedNoReply === true
+}
+export function hasMultiSend(features: PlanFeatures | null | undefined): boolean {
+  return features?.multiSend === true
+}
+export function hasProContacts(features: PlanFeatures | null | undefined): boolean {
+  return features?.proContacts === true
+}
+export function hasAiWriting(features: PlanFeatures | null | undefined): boolean {
+  return features?.aiWriting === true
 }
 /** Display name pra usar em UI (badges, billing, etc). */
 export function planLabel(plan: string | null | undefined): string {
@@ -38,6 +68,34 @@ export function planLabel(plan: string | null | undefined): string {
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8181"
 export const API_ORIGIN = BASE_URL.replace(/\/+$/, "")
+
+let publicPlanCatalogCache: { value: PublicPlanCatalog; expiresAt: number } | null = null
+let publicPlanCatalogRequest: Promise<PublicPlanCatalog> | null = null
+
+/** Fetches the backend-owned prices, quotas, feature grants and live directory counts. */
+export async function getPublicPlanCatalog(options: { refresh?: boolean } = {}): Promise<PublicPlanCatalog> {
+  if (!options.refresh && publicPlanCatalogCache && publicPlanCatalogCache.expiresAt > Date.now()) {
+    return publicPlanCatalogCache.value
+  }
+  if (!options.refresh && publicPlanCatalogRequest) return publicPlanCatalogRequest
+
+  const request = fetch(`${API_ORIGIN}/user/plans`, {
+    method: "GET",
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  }).then(async (response) => {
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(data?.error || "plan_catalog_unavailable")
+    const catalog = data as PublicPlanCatalog
+    publicPlanCatalogCache = { value: catalog, expiresAt: Date.now() + 5 * 60_000 }
+    return catalog
+  }).finally(() => {
+    if (publicPlanCatalogRequest === request) publicPlanCatalogRequest = null
+  })
+
+  publicPlanCatalogRequest = request
+  return request
+}
 
 let pendingGlobalRequests = 0
 let forcedGlobalLoadingHolds = 0
@@ -1274,6 +1332,7 @@ export async function aiGenerateTemplate(
     const code = data?.error || "ai_generation_failed"
     const msg =
       code === "ai_credits_exhausted" ? (data?.message || "You've run out of AI credits this month.")
+      : code === "ai_plan_required" ? "AI writing is available on Plus and Max plans."
       : code === "rate_limited"     ? "Too many requests. Wait a moment and try again."
       : code === "prompt_too_short" ? "Tell me a bit more about what you want."
       : code === "prompt_too_long"  ? "Prompt is too long (max 800 chars)."

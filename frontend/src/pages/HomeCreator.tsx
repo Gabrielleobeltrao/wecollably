@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal } from "lucide-react"
+import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal, Lock } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { authClient } from "../lib/authClient"
-import { apiFetch, fetchCurrentUser, getUserPushSettings, saveUserPushSubscription, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, toPublicUrl, hasFollowups, type ConversationListItem, type InboxCategory, type PlanName, type SystemPopupAction, type UserPushSettings } from "../lib/api"
+import { apiFetch, fetchCurrentUser, getUserPushSettings, saveUserPushSubscription, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, toPublicUrl, hasFollowups, hasAiWriting, type ConversationListItem, type InboxCategory, type PlanName, type PlanFeatures, type SystemPopupAction, type UserPushSettings } from "../lib/api"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import SuggestBrandModal from "../components/SuggestBrandModal"
@@ -74,6 +74,7 @@ type UserInfo = {
   username?: string  // local-part do email da plataforma: <username>@wecollably.com
   emailVerified?: boolean
   plan: PlanName
+  planFeatures?: PlanFeatures
   totalEmailsSent: number
   monthEmailsSent: number
   emailsPerMonthLimit: number
@@ -92,6 +93,7 @@ function mapHomeUser(u: any): UserInfo {
     username: u.username,
     emailVerified: !!u.emailVerified,
     plan: ((u.plan as PlanName) || "free"),
+    planFeatures: u.planFeatures,
     totalEmailsSent: u.totalEmailsSent ?? 0,
     monthEmailsSent: u.monthEmailsSent ?? 0,
     emailsPerMonthLimit: u.emailsPerMonthLimit ?? 0,
@@ -414,7 +416,7 @@ export default function Home() {
 
     // Reset hint: Pro = "Apr 15" (dia do billing); Free = "the 1st"
     const resetLabel = (() => {
-      if (hasFollowups(user?.plan) && user?.quotaResetAt) {
+      if (hasFollowups(user?.planFeatures) && user?.quotaResetAt) {
         return new Date(user.quotaResetAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })
       }
       return "the 1st"
@@ -517,7 +519,7 @@ export default function Home() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <StatTile
             icon={<Mail size={14} />}
-            label="Contacts this month"
+            label="Emails this month"
             value={emailLimit ? `${emailUsed} / ${emailLimit}` : String(emailUsed)}
             pct={emailLimit ? emailPct : null}
             warn={emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
@@ -526,15 +528,24 @@ export default function Home() {
                vão de 60px (filha direta do flex gap-6 da página). */
             hint={`Renews ${user.plan !== "free" ? resetLabel : "the 1st"}`}
           />
-          <StatTile
-            icon={<Sparkles size={14} />}
-            label="AI credits left"
-            value={aiCreditsLimit ? `${aiCreditsRemaining} / ${aiCreditsLimit}` : String(aiCreditsRemaining)}
-            /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
-            pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
-            warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
-          />
-          {hasFollowups(user.plan) ? (
+          {hasAiWriting(user.planFeatures) ? (
+            <StatTile
+              icon={<Sparkles size={14} />}
+              label="AI credits left"
+              value={`${aiCreditsRemaining} / ${aiCreditsLimit}`}
+              /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
+              pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
+              warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
+            />
+          ) : (
+            <button type="button" onClick={() => setShowUpgrade(true)} className="group relative min-h-[132px] rounded-2xl border border-[#e6e2ef] bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#c9bde0] hover:shadow-md">
+              <div className="flex items-center gap-2 text-[#71678e]"><Lock size={14} /><span className="text-[10px] font-bold uppercase tracking-wider">AI writing</span><span className="ml-auto rounded-full bg-[#f2edff] px-2 py-0.5 text-[9px] font-extrabold uppercase text-[#5e51a8]">Plus</span></div>
+              <div className="mt-4 text-lg font-extrabold text-[#2f2b54]">Unlock AI assistance</div>
+              <div className="mt-1 text-[11px] text-[#77718f]">AI writing and monthly credits start on Plus.</div>
+              <div className="mt-3 inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8]">Compare plans <ArrowRight size={11} /></div>
+            </button>
+          )}
+          {hasFollowups(user.planFeatures) ? (
             <StatTile
               icon={<Repeat size={14} />}
               label="Follow-ups this month"

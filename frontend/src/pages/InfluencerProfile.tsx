@@ -37,7 +37,7 @@ import {
   type AffiliateWithdrawalEntry,
 } from "../lib/api"
 import type { BillingInfo } from "../lib/api"
-import { hasFollowups, planLabel } from "../lib/api"
+import { hasFollowups, planLabel, type PlanFeatures } from "../lib/api"
 import { authClient } from "../lib/authClient"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
@@ -104,6 +104,7 @@ type User = {
   address?: AddressForm
   role?: string
   plan?: string
+  planFeatures?: PlanFeatures
   monthEmailsSent?: number
   emailsPerMonthLimit?: number
   followupSettings?: {
@@ -352,7 +353,7 @@ export default function InfluencerProfile() {
   })
   const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(user?.profilePhotoUrl ?? null)
   const [profilePublicSlug, setProfilePublicSlug] = useState<string>(user?.publicProfile?.slug ?? "")
-  const [profileBannerTheme, setProfileBannerTheme] = useState<CreatorProfileBannerId>(resolveCreatorProfileBanner(user?.publicProfile?.bannerTheme, user?.plan))
+  const [profileBannerTheme, setProfileBannerTheme] = useState<CreatorProfileBannerId>(resolveCreatorProfileBanner(user?.publicProfile?.bannerTheme, user?.planFeatures))
   const [bannerPickerOpen, setBannerPickerOpen] = useState(false)
   const [bannerSaving, setBannerSaving] = useState(false)
   const [headerPhotoSaving, setHeaderPhotoSaving] = useState(false)
@@ -526,7 +527,7 @@ export default function InfluencerProfile() {
       })))
     }
     setProfilePublicSlug(String(updated.publicProfile?.slug || ""))
-    setProfileBannerTheme(resolveCreatorProfileBanner(updated.publicProfile?.bannerTheme, updated.plan))
+      setProfileBannerTheme(resolveCreatorProfileBanner(updated.publicProfile?.bannerTheme, updated.planFeatures))
     setNameDraft({ firstName: String(updated.firstName || ""), lastName: String(updated.lastName || "") })
   }
 
@@ -580,7 +581,7 @@ export default function InfluencerProfile() {
   }
 
   async function selectProfileBanner(theme: CreatorProfileBannerId) {
-    if (!hasCreatorProfileBannerAccess(theme, user?.plan)) return
+    if (!hasCreatorProfileBannerAccess(theme, user?.planFeatures)) return
     if (bannerSaving) return
     setBannerSaving(true)
     try {
@@ -1011,7 +1012,7 @@ export default function InfluencerProfile() {
   // "isPro" é nome legado — na verdade significa "tem follow-ups habilitados",
   // o que hoje é Plus ou Max (Pro não tem follow-ups).
   // Pra display de badge usamos o plano específico via planLabel.
-  const isPro = hasFollowups(user?.plan)
+  const isPro = hasFollowups(user?.planFeatures as PlanFeatures | undefined)
   const isFree = (user?.plan || "free") === "free"
   const activeAffiliateCount = showLocalAffiliatePreview
     ? visibleAffiliateTierStats?.activePaidAffiliates || 0
@@ -1026,7 +1027,7 @@ export default function InfluencerProfile() {
   const avatarSrc = profilePhotoUrl
     ? (profilePhotoUrl.startsWith("http") ? profilePhotoUrl : new URL(profilePhotoUrl, API_ORIGIN).toString())
     : null
-  const activeBannerTheme = resolveCreatorProfileBanner(profileBannerTheme, user?.plan)
+  const activeBannerTheme = resolveCreatorProfileBanner(profileBannerTheme, user?.planFeatures)
   const bannerTheme = CREATOR_PROFILE_BANNERS.find((option) => option.id === activeBannerTheme) || CREATOR_PROFILE_BANNERS[0]
 
   return (
@@ -2101,7 +2102,7 @@ export default function InfluencerProfile() {
         >
           <div className="grid min-h-0 flex-1 auto-rows-max gap-3 overflow-y-auto overscroll-contain p-4 sm:grid-cols-2 sm:gap-4 sm:p-5">
             {CREATOR_PROFILE_BANNERS.map((option) => {
-              const locked = !hasCreatorProfileBannerAccess(option.id, user?.plan)
+              const locked = !hasCreatorProfileBannerAccess(option.id, user?.planFeatures)
               const selected = activeBannerTheme === option.id
               return (
                 <button key={option.id} type="button" disabled={locked || bannerSaving} onClick={() => void selectProfileBanner(option.id)} className={`group flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-white text-left transition ${selected ? "border-[#7665ae] ring-2 ring-[#7665ae]/15" : "border-[#e6e8ec] hover:border-[#cfc5e7] hover:shadow-md"} disabled:cursor-not-allowed disabled:opacity-65`}>

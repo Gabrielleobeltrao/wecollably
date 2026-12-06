@@ -3,6 +3,9 @@ import {
   ArrowRight, ArrowDown, Sparkles, Mail, Send, Repeat, ShieldCheck, Zap, Eye,
   Star, Check, Crown, MailCheck, Wand2, Inbox, Layers, Users, AtSign, BadgeCheck,
 } from "lucide-react"
+import PlanComparisonTable from "../components/PlanComparisonTable"
+import { getPlanHighlights, formatPlanPrice } from "../lib/planPresentation"
+import type { PlanName, PublicPlanCatalog } from "../lib/api"
 
 /**
  * Mobile-only landing page. Includes the creator workflow, features, plan-aware
@@ -121,12 +124,13 @@ function StepConnector() {
 // ---------- pricing card ----------
 type PlanRow = { label: string; pro?: boolean }
 function PricingCard({
-  name, price, period, tagline, features, ctaLabel, ctaTo, highlight = false, theme = "light",
+  name, price, period, tagline, positioning, features, ctaLabel, ctaTo, highlight = false, theme = "light",
 }: {
   name: string
   price: string
   period: string
   tagline: string
+  positioning?: string
   features: PlanRow[]
   ctaLabel: string
   ctaTo: string
@@ -148,6 +152,7 @@ function PricingCard({
         </div>
       )}
       <div className={`text-xs font-bold tracking-widest uppercase ${isDark ? "text-white/80" : "text-[#98a2b3]"}`}>{name}</div>
+      {positioning && <div className={`mt-1 text-[9px] font-extrabold uppercase tracking-[0.16em] ${isDark ? "text-white/65" : "text-[#a19ab2]"}`}>{positioning}</div>}
       <div className="mt-2 flex items-baseline gap-1.5">
         <span className="text-4xl font-bold">{price}</span>
         <span className={`text-xs font-semibold ${isDark ? "text-white/70" : "text-[#98a2b3]"}`}>{period}</span>
@@ -186,7 +191,7 @@ function PricingCard({
 // =====================================================================
 // MAIN
 // =====================================================================
-export default function LandingPageMobile() {
+export default function LandingPageMobile({ catalog, catalogError }: { catalog: PublicPlanCatalog | null; catalogError: boolean }) {
   return (
     <div className="w-full font-sans text-[#2f2b54] bg-[#fdfbff] overflow-x-hidden">
       {/* ============== HEADER ============== */}
@@ -290,7 +295,7 @@ export default function LandingPageMobile() {
             <MiniBrandsPreview />
           </StepRow>
           <StepConnector />
-          <StepRow step="02" title="Write and send" desc="Start with a saved template or AI draft, edit it, preview the email and send from your WeCollably address." tint="from-amber-400 to-orange-500">
+          <StepRow step="02" title="Write and send" desc="Start with a saved template or write manually. Plus and Max can also create an editable AI draft. Preview the email before sending from your WeCollably address." tint="from-amber-400 to-orange-500">
             <MiniTemplatePreview />
           </StepRow>
           <StepConnector />
@@ -315,7 +320,7 @@ export default function LandingPageMobile() {
           {[
             { icon: Users, label: "Brand discovery", desc: "Search brand profiles and filter by niche or reported reply activity." },
             { icon: ShieldCheck, label: "Email status", desc: "Review provider-reported delivery or bounce signals when available." },
-            { icon: Wand2, label: "AI pitch editor", desc: "Generate a starting point, then edit and preview the message yourself." },
+            { icon: Wand2, label: "AI pitch editor · Plus and Max", desc: "Generate a starting point, then edit and preview the message yourself." },
             { icon: Layers, label: "Templates and drafts", desc: "Save reusable messages and return to unfinished drafts." },
             { icon: Inbox, label: "One organized inbox", desc: "Search conversations, use categories and bulk actions, and keep every reply with its original thread." },
             { icon: Repeat, label: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact; a reply stops the remaining steps." },
@@ -374,71 +379,34 @@ export default function LandingPageMobile() {
           <p className="mt-3 text-sm text-[#615a8a]">No credit card required.</p>
         </div>
 
-        <div className="mt-8 flex flex-col gap-4">
-          <PricingCard
-            name="Free"
-            price="$0"
-            period="/ forever"
-            tagline="Explore the creator outreach workflow."
-            features={[
-              { label: "15 outreach emails / month" },
-              { label: "15 AI credits / month" },
-              { label: "2 templates" },
-              { label: "All-in-one inbox" },
-            ]}
-            ctaLabel="Get started"
-            ctaTo="/register"
-            theme="light"
-          />
-          <PricingCard
-            name="Pro"
-            price="$9.99"
-            period="/ month"
-            tagline="Step up your outreach with PRO contacts."
-            features={[
-              { label: "PRO contacts unlocked", pro: true },
-              { label: "100 outreach emails / month" },
-              { label: "30 AI credits / month" },
-              { label: "5 templates" },
-            ]}
-            ctaLabel="Start Pro"
-            ctaTo="/register"
-            theme="violet"
-          />
-          <PricingCard
-            name="Plus"
-            price="$29.99"
-            period="/ month"
-            tagline="Automated follow-ups for growing outreach."
-            features={[
-              { label: "PRO contacts unlocked", pro: true },
-              { label: "300 outreach emails / month" },
-              { label: "100 AI credits / month" },
-              { label: "10 templates" },
-              { label: "Auto follow-ups + opened-without-reply steps" },
-            ]}
-            ctaLabel="Go Plus"
-            ctaTo="/register"
-            theme="max"
-            highlight
-          />
-          <PricingCard
-            name="Max"
-            price="$59.99"
-            period="/ month"
-            tagline="Maximum volume, all features included."
-            features={[
-              { label: "PRO contacts unlocked", pro: true },
-              { label: "700 outreach emails / month" },
-              { label: "300 AI credits / month" },
-              { label: "25 templates" },
-              { label: "Automated follow-ups" },
-            ]}
-            ctaLabel="Go Max"
-            ctaTo="/register"
-            theme="premium"
-          />
-        </div>
+        {catalog ? (
+          <>
+            <div className="mt-8 flex flex-col gap-4">
+              {(["free", "pro", "plus", "max"] as PlanName[]).map((key) => {
+                const plan = catalog.plans[key]
+                return <PricingCard
+                  key={key}
+                  name={plan.name}
+                  price={formatPlanPrice(plan)}
+                  period={key === "free" ? "/ forever" : "/ month"}
+                  positioning={plan.positioning}
+                  tagline={plan.tagline}
+                  features={getPlanHighlights(key, plan).map((feature) => ({ label: feature.label, pro: feature.premium }))}
+                  ctaLabel={key === "free" ? "Get started" : `Start ${plan.name}`}
+                  ctaTo="/register"
+                  theme={key === "free" ? "light" : key === "pro" ? "violet" : key === "plus" ? "max" : "premium"}
+                  highlight={key === "plus"}
+                />
+              })}
+            </div>
+            <PlanComparisonTable catalog={catalog} />
+            <p className="mt-4 text-center text-[10px] text-[#89839a]">Paid plans renew on your billing date · Free renews on the 1st · Cancel anytime</p>
+          </>
+        ) : (
+          <p className="mt-8 rounded-2xl border border-[#efe7ff] bg-[#fdfbff] p-5 text-center text-sm text-[#615a8a]">
+            {catalogError ? "Pricing details are temporarily unavailable." : "Loading current plan details…"}
+          </p>
+        )}
       </section>
 
       {/* ============== FAQ ============== */}

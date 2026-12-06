@@ -1,10 +1,11 @@
 import { useMemo } from "react"
-import type { PlanName } from "../lib/api"
+import type { PlanName, PlanFeatures } from "../lib/api"
 import { hasFollowups } from "../lib/api"
 
 export type WelcomeUser = {
   firstName?: string
   plan: PlanName
+  planFeatures?: PlanFeatures
   monthEmailsSent: number
   emailsPerMonthLimit: number
   monthFollowupsSent: number
@@ -38,22 +39,28 @@ function makeWelcomeMessage(user: WelcomeUser): WelcomeMsg {
   if (limit > 0 && pct >= 80 && user.plan === "free") {
     return {
       title: `${greeting}${name ? `, ${name}` : ""}! You're ${100 - pct}% away from your monthly limit.`,
-      subtitle: `You've reached ${used} of ${limit} contacts this month. Consider upgrading to keep your cadence uninterrupted.`,
+      subtitle: `You've sent ${used} of ${limit} emails this month. Consider upgrading to keep your outreach going.`,
     }
   }
   if (used === 0) {
     return {
       title: `${greeting}${name ? `, ${name}` : ""}! Ready to get started?`,
-      subtitle: "You haven't reached any contacts this month. A small cadence now can boost your reply rate.",
+      subtitle: "You haven't sent any outreach emails this month. A small cadence now can boost your reply rate.",
+    }
+  }
+  if (fu === 0 && used > 0 && hasFollowups(user.planFeatures)) {
+    return {
+      title: `${greeting}${name ? `, ${name}` : ""}! Nice momentum — let's keep it going.`,
+      subtitle: `You've sent ${used}${limit ? ` of ${limit}` : ""} emails this month. Turn on or fine-tune follow-ups to get more replies from each send.`,
     }
   }
   if (fu === 0 && used > 0) {
     return {
       title: `${greeting}${name ? `, ${name}` : ""}! Nice momentum — let's keep it going.`,
-      subtitle: `You've reached ${used}${limit ? ` of ${limit}` : ""} contacts this month. Turn on or fine-tune follow-ups to get more replies from each send.`,
+      subtitle: `You've sent ${used}${limit ? ` of ${limit}` : ""} emails this month. Keep finding brands and managing your conversations in one inbox.`,
     }
   }
-  if (hasFollowups(user.plan) && pct >= 40) {
+  if (hasFollowups(user.planFeatures) && pct >= 40) {
     return {
       title: `${greeting}${name ? `, ${name}` : ""}! You're making great use of your plan.`,
       subtitle: `This month: ${used}${limit ? ` / ${limit}` : ""} emails and ${fu} automatic follow-ups. Keep the momentum!`,
