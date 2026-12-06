@@ -35,8 +35,8 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
       data-first-pitch-brand-card={firstPitchTarget ? "true" : undefined}
       className="group relative flex flex-col overflow-hidden rounded-[24px] border border-[#e6e8ec] bg-white cursor-pointer h-[420px]"
     >
-      {/* HERO ~70% — imagem com gradient overlay */}
-      <div className="relative flex-1 min-h-0 overflow-hidden bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
+      {/* Fixed hero height keeps every brand banner aligned regardless of footer content. */}
+      <div className="relative h-[250px] shrink-0 overflow-hidden bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
         {hasImage ? (
           <img
             src={toPublicUrl(cardImage)}
@@ -59,10 +59,9 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
         {/* Gradient bottom-to-top pra legibilidade do texto sobreposto */}
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
 
-        {(brand.isWeCollabBusinessBrand || isPopular(brand, popularThreshold)) && (
-          <div className="absolute left-3 top-3 z-10 flex flex-col items-start gap-2">
-            {brand.isWeCollabBusinessBrand && <span className="grid h-10 w-10 place-items-center rounded-full border border-white/90 bg-white/95 shadow-lg backdrop-blur" title="Official WeCollab Business brand"><WeCollabVerifiedBadge iconOnly size={23} title="Official WeCollab Business brand" /></span>}
-            {isPopular(brand, popularThreshold) && <PopularBadge variant="overlay" />}
+        {isPopular(brand, popularThreshold) && (
+          <div className="absolute left-3 top-3 z-10">
+            <PopularBadge variant="overlay" />
           </div>
         )}
 
@@ -73,7 +72,14 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
 
         {/* Conteúdo sobreposto no bottom da imagem */}
         <div className="absolute bottom-0 left-0 right-0 p-5 text-white">
-          <h2 className="text-xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>
+          <div className="flex min-w-0 items-center gap-2">
+            {brand.isWeCollabBusinessBrand && (
+              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-white/80 bg-white/95 shadow-sm" title="Official WeCollab Business brand">
+                <WeCollabVerifiedBadge iconOnly size={15} title="Official WeCollab Business brand" />
+              </span>
+            )}
+            <h2 className="min-w-0 truncate text-xl font-bold tracking-tight drop-shadow-sm">{brand.name}</h2>
+          </div>
           {tags.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-2">
               {tags.slice(0, 3).map(t => (
@@ -90,24 +96,22 @@ export default function BrandPreview({ brand, onReadMore, onContact, popularThre
       </div>
 
       {/* FOOTER — descrição compacta + stats + CTA */}
-      <div className="flex flex-col gap-3 p-4 shrink-0">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
         <p
-          className="text-xs text-[#64748b]"
+          className="min-h-[32px] text-xs text-[#64748b]"
           style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}
         >
           {brand.description}
         </p>
 
-        {/* Meta info: reply rate + contacts em texto inline (sem pílulas).
-           Popular badge migrou pra cima da imagem. Renderiza só se houver
-           pelo menos UMA stat útil. */}
+        {/* Reserve a consistent two-line stats area; official status is shown by the seal beside the name. */}
         <BrandStatsRow brand={brand} />
 
         <button
           onClick={(e) => { e.stopPropagation(); onContact() }}
           data-tour="brand-contact-btn"
           data-first-pitch-contact={firstPitchTarget ? "true" : undefined}
-          className="group/cta flex items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[40px] text-sm font-bold hover:opacity-90 transition-opacity"
+          className="group/cta mt-auto flex h-[40px] shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-sm font-bold text-white transition-opacity hover:opacity-90"
         >
           <Mail size={16} />
           Contact
@@ -125,17 +129,14 @@ function isPopular(brand: ApiBrand, threshold?: number): boolean {
 }
 
 /**
- * Meta info: reply rate + contacts em texto inline com ícones e separador
- * de ponto. Sem pílulas/backgrounds — estilo de meta info típico de cards
- * (tipo "5 min read · 2 days ago"). O Popular badge ficou na imagem.
- *
- * Se nada de útil pra mostrar, retorna null pra não comer espaço.
+ * Reply rate + contacts occupy a consistent area below each brand banner.
+ * Official status is conveyed by the shared verification seal near the brand name.
  */
 function BrandStatsRow({ brand }: { brand: ApiBrand }) {
   const replyRate = getBrandReplyRate(brand.stats)
   const { total: contactCount, pro: proCount } = getContactCounts(brand)
 
-  if (replyRate === null && contactCount === 0 && !brand.isWeCollabBusinessBrand) return null
+  if (replyRate === null && contactCount === 0) return <div className="min-h-8" aria-hidden="true" />
 
   const rateColor = replyRate === null
     ? "text-[#98a2b3]"
@@ -146,9 +147,9 @@ function BrandStatsRow({ brand }: { brand: ApiBrand }) {
         : "text-[#64748b]"
 
   return (
-    <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1 text-[11px] font-semibold text-[#64748b]">
+    <div className="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-semibold text-[#64748b]">
       {replyRate !== null && (
-        <span className={`inline-flex items-center gap-1 ${rateColor}`}>
+        <span className={`inline-flex whitespace-nowrap items-center gap-1 ${rateColor}`}>
           <Inbox size={11} /> {replyRate}% reply rate
         </span>
       )}
@@ -156,7 +157,7 @@ function BrandStatsRow({ brand }: { brand: ApiBrand }) {
         <span className="text-[#cbd5e1]">·</span>
       )}
       {contactCount > 0 && (
-        <span className="inline-flex items-center gap-1">
+        <span className="inline-flex whitespace-nowrap items-center gap-1">
           <Users size={11} /> {contactCount} contact{contactCount === 1 ? "" : "s"}
           {proCount > 0 && (
             <>
@@ -165,12 +166,6 @@ function BrandStatsRow({ brand }: { brand: ApiBrand }) {
               <span className="text-amber-700">{proCount} PRO</span>
             </>
           )}
-        </span>
-      )}
-      {brand.isWeCollabBusinessBrand && (
-        <span className="inline-flex items-center gap-1 text-[#6c5d9e]">
-          {(replyRate !== null || contactCount > 0) && <span className="text-[#cbd5e1]">·</span>}
-          Official WeCollab brand
         </span>
       )}
     </div>
