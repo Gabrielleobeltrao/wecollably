@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import Portal from "../components/Portal"
 import BrandLoadingLogo from "../components/BrandLoadingLogo"
-import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, Megaphone, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon, Forward as ForwardIcon, Menu, Tag, Plus, Folder, CalendarDays, Gift, Briefcase, Pencil } from "lucide-react"
+import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon, Forward as ForwardIcon, Menu, Tag, Plus, Folder, CalendarDays, Gift, Briefcase, Pencil } from "lucide-react"
 import ComposeEmailModal from "../components/ComposeEmailModal"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
@@ -31,8 +31,6 @@ import {
   deleteConversationForever,
   fetchManualCooldown,
   toPublicUrl,
-  listCampaigns,
-  getCampaign,
   downloadAttachment,
   type ConversationListItem,
   type ConversationDetail,
@@ -46,7 +44,7 @@ import CountdownPill from "../components/CountdownPill"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 
 type Tab = "open" | "archived" | "trash"
-type MailboxFilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup" | "campaign"
+type MailboxFilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup"
 type FilterKey = MailboxFilterKey | `category:${string}`
 
 type Bucket = "replied" | "opened" | "awaiting" | "followup" | "cold"
@@ -193,7 +191,7 @@ function fmtSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-// Chip padronizado pra status badges no inbox (Campaign / Reply / Opened /
+// Chip padronizado pra status badges no inbox (Reply / Opened /
 // Follow-up). Mesma altura, padding, font, formato — só a cor + ícone + texto
 // mudam. Acessível via title pra tooltip de detalhes.
 type ChipColor = "lavender" | "pink" | "emerald" | "gray" | "red"
@@ -487,12 +485,11 @@ function BulkCategoryPicker({
 }
 
 function CompactRow({
-  it, active, onClick, fromCampaign, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen,
+  it, active, onClick, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen,
 }: {
   it: ConversationListItem
   active: boolean
   onClick: () => void
-  fromCampaign?: boolean
   selected?: boolean
   onToggleSelected?: () => void
   categories: InboxCategory[]
@@ -529,7 +526,6 @@ function CompactRow({
       <span className="text-[11px] text-[#64748b] truncate flex-1 min-w-0">
         {it.lastDirection === "outbound" ? "You: " : ""}{it.lastPreview || it.subject || ""}
       </span>
-      {fromCampaign && <Megaphone size={10} aria-label="Campaign" className="text-[#5e51a8] shrink-0 lg:hidden" />}
       {it.lastDirection === "inbound" && <InboxIcon size={11} aria-label="Received" className="text-[#bf2d99] shrink-0 lg:hidden" />}
       {it.lastOutboundOpenedAt && <Eye size={11} aria-label="Opened" className="text-emerald-600 shrink-0 lg:hidden" />}
       <span className="text-[10px] text-[#98a2b3] tabular-nums shrink-0 w-8 lg:hidden text-right">
@@ -540,7 +536,6 @@ function CompactRow({
           {formatRelative(it.lastMessageAt)}
         </span>
         <div className="flex max-w-full flex-col items-end gap-0.5">
-          {fromCampaign && <StatusChip icon={<Megaphone size={10} />} text="Campaign" color="lavender" title="Sent as part of your campaign" />}
           {it.lastDirection === "inbound" && <StatusChip icon={<InboxIcon size={10} />} text="Received" color="pink" title="Brand sent you a message" />}
           {it.lastOutboundOpenedAt && <StatusChip icon={<Eye size={10} />} text="Opened" color="emerald" title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString()}`} />}
         </div>
@@ -552,13 +547,12 @@ function CompactRow({
 }
 
 function ConversationRow({
-  it, active, onClick, bucket, fromCampaign, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen,
+  it, active, onClick, bucket, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen,
 }: {
   it: ConversationListItem
   active: boolean
   onClick: () => void
   bucket: Bucket
-  fromCampaign?: boolean
   selected?: boolean
   onToggleSelected?: () => void
   categories: InboxCategory[]
@@ -614,10 +608,8 @@ function ConversationRow({
                 </span>
               )}
             </div>
-            {(bucket === "replied" || fromCampaign) && (
-              <span className={`text-[9px] font-semibold shrink-0 ${detailOpen ? "" : "lg:hidden"} ${bucket === "replied" ? "text-[#bf2d99]" : "text-[#5e51a8]"}`}>
-                {bucket === "replied" ? "Received" : "Campaign"}
-              </span>
+            {bucket === "replied" && (
+              <span className={`text-[9px] font-semibold text-[#bf2d99] shrink-0 ${detailOpen ? "" : "lg:hidden"}`}>Received</span>
             )}
             {!detailOpen && it.lastOutboundOpenedAt && (
               <span
@@ -651,14 +643,6 @@ function ConversationRow({
             {formatRelative(it.lastMessageAt)}
           </span>
           <div className="hidden md:flex flex-col items-end gap-0.5 max-w-full">
-            {fromCampaign && (
-              <StatusChip
-                icon={<Megaphone size={10} />}
-                text="Campaign"
-                color="lavender"
-                title="Sent as part of your campaign"
-              />
-            )}
             {(bucket === "replied" || it.lastDirection === "inbound") && (
               <StatusChip
                 icon={<InboxIcon size={10} />}
@@ -717,7 +701,6 @@ function formatStopReason(reason: string): string {
     case "monthly_followup_limit_reached": return "Follow-ups stopped — monthly limit reached"
     case "monthly_email_limit_reached":    return "Follow-ups stopped — email quota reached"
     case "paused_by_user":        return "Follow-ups paused by you"
-    case "campaign_contact_paused": return "Campaign sequence paused"
     case "disabled_by_user":      return "Follow-ups disabled in settings"
     case "no_previous_outbound":  return "Follow-ups stopped — no prior message"
     default:                      return `Follow-ups stopped (${reason})`
@@ -753,7 +736,6 @@ export default function Inbox() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialConv = searchParams.get("conv")
-  const campaignScopeId = searchParams.get("campaign")
   const firstPitchSent = searchParams.get("firstPitch") === "sent"
 
   const [tab, setTab] = useState<Tab>("open")
@@ -785,7 +767,7 @@ export default function Inbox() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
   const [query, setQuery] = useState("")
-  const [filter, setFilter] = useState<FilterKey>(() => firstPitchSent ? "awaiting_brand" : campaignScopeId ? "campaign" : "all")
+  const [filter, setFilter] = useState<FilterKey>(() => firstPitchSent ? "awaiting_brand" : "all")
   const categoryFilterId = filter.startsWith("category:") ? filter.slice("category:".length) : null
   useEffect(() => { setSelectedIds(new Set()) }, [tab, filter])
   const [dateRange, setDateRange] = useState<DateRange>("all")
@@ -1094,59 +1076,6 @@ export default function Inbox() {
     }
   }
 
-  // Conversas que pertencem à campanha ativa — usado pra mostrar selo
-  // "Campaign" na lista + filtrar. Match feito por (brandId + email) já que
-  // o scheduler ainda não popula queue.conversationId (quando popular, basta
-  // adicionar o id direto no set). Aqui matchamos qualquer conversa cujo
-  // brandId + email coincida com algum item do queue da campanha — assim o
-  // user já visualiza como vai ficar mesmo sem scheduler real rodando.
-  const [campaignConvIds, setCampaignConvIds] = useState<Set<string>>(new Set())
-  const [campaignTargets, setCampaignTargets] = useState<Set<string>>(new Set())
-  function makeTargetKey(brandId: string | null | undefined, email: string | null | undefined): string {
-    return `${brandId || ""}|${(email || "").toLowerCase()}`
-  }
-  useEffect(() => {
-    let alive = true
-    listCampaigns()
-      .then(async (items) => {
-        if (!alive) return
-        const order: Record<string, number> = {
-          active: 0, paused: 1, draft: 2, completed: 3, archived: 4,
-        }
-        const sorted = [...items].sort((a, b) => (order[a.status] ?? 99) - (order[b.status] ?? 99))
-        const top = sorted[0]
-        const scope = campaignScopeId
-          ? items.filter((item) => item._id === campaignScopeId)
-          : (top ? [top] : [])
-        if (!scope.length) return
-        try {
-          const ids = new Set<string>()
-          const targets = new Set<string>()
-          const details = await Promise.all(scope.map((item) => getCampaign(item._id)))
-          if (!alive) return
-          for (const detail of details) {
-            for (const q of detail.queue || []) {
-              if (q.conversationId) ids.add(String(q.conversationId))
-              for (const em of q.emails || []) {
-                targets.add(makeTargetKey(String(q.brandId), em))
-              }
-            }
-          }
-          setCampaignConvIds(ids)
-          setCampaignTargets(targets)
-        } catch { /* silencioso */ }
-      })
-      .catch(() => { /* idem */ })
-    return () => { alive = false }
-  }, [campaignScopeId])
-
-  // Helper: decide se uma conversa pertence à campanha (id direto OU
-  // target match por brandId + email).
-  function isFromCampaign(it: ConversationListItem): boolean {
-    if (campaignConvIds.has(it.id)) return true
-    return campaignTargets.has(makeTargetKey(it.brandId, it.brandEmail))
-  }
-
   // Mostra o cache local imediatamente quando disponível, mas sempre revalida
   // a página no servidor. Sem essa atualização em segundo plano, mensagens
   // recebidas depois da última visita ficavam escondidas no cache indefinidamente.
@@ -1346,7 +1275,6 @@ export default function Inbox() {
       if (filter === "awaiting_you"   && it.lastDirection !== "inbound") return false
       if (filter === "awaiting_brand" && it.lastDirection !== "outbound") return false
       if ((filter === "followup" || quickFilters.has("followup")) && (it.followupIndex || 0) <= 0 && !it.nextFollowupAt) return false
-      if (filter === "campaign"       && !isFromCampaign(it)) return false
       // Quick filters (AND entre eles)
       if (quickFilters.has("unread") && (it.unreadCount || 0) === 0) return false
       if (quickFilters.has("has_attachments") && !it.hasAttachments) return false
@@ -1372,7 +1300,7 @@ export default function Inbox() {
       list.sort((a, b) => (b.followupIndex || 0) - (a.followupIndex || 0))
     }
     return list
-  }, [items, query, filter, dateRange, dateFrom, dateTo, senderFilter, sortBy, quickFilters, campaignConvIds, campaignTargets, conversationFilterParams])
+  }, [items, query, filter, dateRange, dateFrom, dateTo, senderFilter, sortBy, quickFilters, conversationFilterParams])
 
   const filteredDrafts = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -1395,7 +1323,6 @@ export default function Inbox() {
     awaiting_you: summary?.received ?? 0,
     awaiting_brand: summary?.sent ?? 0,
     followup: summary?.followups ?? 0,
-    campaign: summary?.campaign ?? 0,
   }
   const draftsCountLabel = draftsLoading || draftsError ? "—" : drafts.length
   const activeFilterCount = (dateRange !== "all" ? 1 : 0)
@@ -1954,7 +1881,6 @@ export default function Inbox() {
                 { k: "awaiting_you", label: "Received", icon: <Eye size={15} /> },
                 { k: "awaiting_brand", label: "Sent", icon: <Send size={15} /> },
                 { k: "followup", label: "Follow-up", icon: <Repeat size={15} /> },
-                { k: "campaign", label: "Campaign", icon: <Megaphone size={15} /> },
               ] as Array<{ k: MailboxFilterKey; label: string; icon: React.ReactNode }>).map(({ k, label, icon }) => {
                 const selected = tab === "open" && filter === k
                 return (
@@ -2118,8 +2044,8 @@ export default function Inbox() {
 
           {tab === "open" && (filter === "all" || !!categoryFilterId) ? (
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
-              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
           ) : tab === "open" ? (
             // Agrupado em buckets (ordem importa — replied primeiro pra puxar atenção)
             (["replied", "opened", "awaiting", "followup", "cold"] as Bucket[]).map(b => {
@@ -2159,8 +2085,8 @@ export default function Inbox() {
                     )}
                   </div>
                   {!collapsed && list.map(it => density === "compact"
-                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
-                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={b} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />,
+                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
+                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={b} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />,
                   )}
                 </div>
               )
@@ -2168,8 +2094,8 @@ export default function Inbox() {
           ) : (
             // Archived: lista simples sem buckets
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} fromCampaign={isFromCampaign(it)} selected={selectedIds.has(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
-              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} fromCampaign={isFromCampaign(it)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
           )}
           {!draftsView && totalConversations > INBOX_PAGE_SIZE && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e6e8ec] px-2 py-3 sm:px-3">
             <span className="text-[11px] text-[#64748b]">Page {currentPage} of {pageCount} · {totalConversations.toLocaleString()} conversations</span>
@@ -2647,7 +2573,6 @@ export default function Inbox() {
                     { k: "awaiting_you", label: "Received", icon: <Eye size={16} /> },
                     { k: "awaiting_brand", label: "Sent", icon: <Send size={16} /> },
                     { k: "followup", label: "Follow-up", icon: <Repeat size={16} /> },
-                    { k: "campaign", label: "Campaign", icon: <Megaphone size={16} /> },
                   ] as Array<{ k: MailboxFilterKey; label: string; icon: React.ReactNode }>).map(({ k, label, icon }) => {
                     const selected = tab === "open" && filter === k
                     return (

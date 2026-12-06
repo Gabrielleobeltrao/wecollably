@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom"
 import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, Send, Inbox as InboxIcon,
   Filter as FilterIcon, RefreshCw, ArrowDownLeft, ArrowUpRight, AlertCircle, Eye, Calendar,
-  User as UserIcon, Building2, Megaphone,
+  User as UserIcon, Building2,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
@@ -247,14 +247,6 @@ export default function AdmEmails() {
                       <span className="text-sm font-semibold text-[#2f2b54] truncate">{m.subject || "(no subject)"}</span>
                       <StatusBadge status={m.status} />
                       <KindBadge isFollowup={m.isFollowup} followupIndex={m.followupIndex} direction={m.direction} />
-                      {m.campaign && (
-                        <span
-                          title={`Campaign: ${m.campaign.name}`}
-                          className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff] inline-flex items-center gap-1 uppercase tracking-wider"
-                        >
-                          <Megaphone size={10} /> Campaign
-                        </span>
-                      )}
                       {m.openCount > 0 && (
                         <span className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-blue-50 text-blue-600 inline-flex items-center gap-1">
                           <Eye size={10} /> {m.openCount}
@@ -267,9 +259,6 @@ export default function AdmEmails() {
                         ? <>To <b>{m.toAddress}</b>{m.brand?.name && <> · <span className="text-[#2f2b54] font-semibold">{m.brand.name}</span></>}</>
                         : <>From <b>{m.fromAddress}</b>{m.brand?.name && <> · <span className="text-[#2f2b54] font-semibold">{m.brand.name}</span></>}</>
                       }
-                      {m.campaign && (
-                        <> · <span className="inline-flex items-center gap-1 text-[#5e51a8] font-semibold"><Megaphone size={10} />{m.campaign.name}</span></>
-                      )}
                     </div>
                     {m.user && (
                       <div className="text-[11px] text-[#98a2b3] truncate mt-0.5">
@@ -525,20 +514,6 @@ export default function AdmEmails() {
                             )}
                             {detail.brand.name}
                           </span>
-                        }
-                      />
-                    )}
-                    {detail.campaign && (
-                      <MetaRow
-                        label="Campaign"
-                        value={
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/campaigns/${detail.campaign!.id}`)}
-                            className="inline-flex items-center gap-1.5 text-[#5e51a8] hover:underline"
-                          >
-                            <Megaphone size={12} /> {detail.campaign.name}
-                          </button>
                         }
                       />
                     )}

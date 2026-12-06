@@ -1,6 +1,5 @@
 import mongoose from "mongoose"
 import { Conversation } from "../models/conversation.js"
-import { Campaign } from "../models/campaign.js"
 import { InboxSummaryCache } from "../models/inboxSummary.js"
 
 export type InboxSummaryScope = "active" | "archived" | "trash"
@@ -9,7 +8,6 @@ export type InboxSummary = {
   received: number
   sent: number
   followups: number
-  campaign: number
   unread: number
   thisWeek: number
 }
@@ -33,23 +31,6 @@ async function computeSummary(userId: string, scope: InboxSummaryScope): Promise
     match.deletedAt = null
     match.status = scope === "archived" ? "archived" : { $ne: "archived" }
   }
-
-  const statusOrder: Record<string, number> = { active: 0, paused: 1, draft: 2, completed: 3, archived: 4 }
-  const campaignDocs = await Campaign.find({ userId: userObjectId })
-    .select({ status: 1, queue: 1 })
-    .lean()
-  campaignDocs.sort((a, b) => (statusOrder[a.status] ?? 99) - (statusOrder[b.status] ?? 99))
-  const topCampaign = campaignDocs[0] as any
-  const campaignIds = (topCampaign?.queue || []).map((item: any) => item.conversationId).filter(Boolean)
-  const campaignTargets = (topCampaign?.queue || []).flatMap((item: any) =>
-    (item.emails || []).map((email: string) => ({ brandId: item.brandId, brandEmail: email.toLowerCase() })),
-  )
-  const campaignQuery = topCampaign
-    ? { $or: [
-        ...(campaignIds.length ? [{ _id: { $in: campaignIds } }] : []),
-        ...campaignTargets.map((target: any) => ({ brandId: target.brandId, brandEmail: target.brandEmail })),
-      ] }
-    : null
 
   const [aggregate] = await Conversation.aggregate([
     { $match: match },
@@ -80,15 +61,11 @@ async function computeSummary(userId: string, scope: InboxSummaryScope): Promise
     },
   ])
 
-  const campaignCount = campaignQuery
-    ? await Conversation.countDocuments({ ...match, ...campaignQuery })
-    : 0
   return {
     total: aggregate?.total || 0,
     received: aggregate?.received || 0,
     sent: aggregate?.sent || 0,
     followups: aggregate?.followups || 0,
-    campaign: campaignCount,
     unread: aggregate?.unread || 0,
     thisWeek: aggregate?.thisWeek || 0,
   }
@@ -113,6 +90,6 @@ export async function getCachedInboxSummary(userId: string, scope: InboxSummaryS
   const isStale = forceRefresh || !cached?.computedAt || Date.now() - cached.computedAt.getTime() >= CACHE_FRESH_MS
   if (isStale) refreshInBackground(userId, scope)
   if (!cached?.computedAt) return { summary: null, computedAt: null, stale: true }
-  const { total, received, sent, followups, campaign, unread, thisWeek, computedAt } = cached
-  return { summary: { total, received, sent, followups, campaign, unread, thisWeek }, computedAt, stale: isStale }
+  const { total, received, sent, followups, unread, thisWeek, computedAt } = cached
+  return { summary: { total, received, sent, followups, unread, thisWeek }, computedAt, stale: isStale }
 }

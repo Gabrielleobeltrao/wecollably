@@ -16,7 +16,6 @@ import outreachRoutes from "./routes/outreach.routes.js"
 import inboxRoutes from "./routes/inbox.routes.js"
 import adminRoutes from "./routes/admin.routes.js"
 import socialRoutes from "./routes/social.routes.js"
-import campaignRoutes from "./routes/campaign.routes.js"
 import marketingRoutes from "./routes/marketing.routes.js"
 import affiliateRoutes from "./routes/affiliate.routes.js"
 import businessRoutes from "./routes/business.routes.js"
@@ -94,7 +93,6 @@ app.use(outreachRoutes)
 app.use(inboxRoutes)
 app.use(adminRoutes)
 app.use(socialRoutes)
-app.use(campaignRoutes)
 app.use(marketingRoutes)
 app.use(affiliateRoutes)
 app.use(businessRoutes)

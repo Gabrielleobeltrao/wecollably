@@ -7,7 +7,6 @@ import { MarketingSend, MarketingCampaign, EmailTrigger } from "../src/models/ma
 import { EmailLog } from "../src/models/emailLog.js"
 import { Conversation } from "../src/models/conversation.js"
 import { Message } from "../src/models/message.js"
-import { Campaign } from "../src/models/campaign.js"
 import { AiUsageLog } from "../src/models/aiUsageLog.js"
 
 /**
@@ -86,20 +85,19 @@ async function main() {
   console.log(`\nDeleting ${idsToDelete.length} non-preserved users (was ${before} total)…`)
 
   // Cleanup das collections que referenciam users deletados pra evitar dangling FKs.
-  // (Conversations/Messages/EmailLogs/Campaigns/AiUsageLogs/MarketingSends do user
+  // (Conversations/Messages/EmailLogs/AiUsageLogs/MarketingSends do user
   // deletado ficam órfãos sem isso.)
-  const [convDel, msgDel, logDel, campDel, aiDel, mktDel] = await Promise.all([
+  const [convDel, msgDel, logDel, aiDel, mktDel] = await Promise.all([
     Conversation.deleteMany({ userId: { $in: idsToDelete } }),
     Message.deleteMany({ userId: { $in: idsToDelete } }),
     EmailLog.deleteMany({ userId: { $in: idsToDelete } }),
-    Campaign.deleteMany({ userId: { $in: idsToDelete } }),
     AiUsageLog.deleteMany({ userId: { $in: idsToDelete } }),
     MarketingSend.deleteMany({ userId: { $in: idsToDelete } }),
   ])
   await User.deleteMany({ _id: { $in: idsToDelete } })
   console.log(`✓ Deleted ${idsToDelete.length} users + ` +
     `${convDel.deletedCount} convs, ${msgDel.deletedCount} msgs, ${logDel.deletedCount} email logs, ` +
-    `${campDel.deletedCount} campaigns, ${aiDel.deletedCount} ai logs, ${mktDel.deletedCount} mkt sends`)
+    `${aiDel.deletedCount} ai logs, ${mktDel.deletedCount} mkt sends`)
 
   // Reset stats de marketing — recipientes/clicks/etc. ficaram zoados depois do delete
   await MarketingCampaign.updateMany({}, {

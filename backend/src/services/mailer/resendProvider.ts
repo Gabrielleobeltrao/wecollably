@@ -19,8 +19,8 @@ export class ResendProvider implements EmailProvider {
     //   FROM = onboarding@resend.dev
     //   TO   = email da conta Resend
     // Setar esses env vars permite testar o circuito antes de comprar domínio.
-    // Never let test overrides redirect production mail. This guard matters
-    // especially for campaigns with an explicitly selected recipient.
+    // Never let test overrides redirect production mail, especially for messages
+    // addressed to one specific recipient.
     const production = process.env.NODE_ENV === "production"
     const fromOverride = production ? "" : (process.env.MAIL_FROM_ADDRESS_OVERRIDE || "").trim()
     const toOverride   = production ? "" : (process.env.MAIL_TO_OVERRIDE || "").trim()

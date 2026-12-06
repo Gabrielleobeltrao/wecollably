@@ -2,7 +2,6 @@ import { Request, Response } from "express"
 import { EmailLog } from "../models/emailLog.js"
 import { Message } from "../models/message.js"
 import { Conversation } from "../models/conversation.js"
-import { Campaign } from "../models/campaign.js"
 import { Brand, computeBrandScore } from "../models/brand.js"
 import { MarketingSend, MarketingCampaign, EmailTrigger } from "../models/marketing.js"
 import { AdminEmailMessage } from "../models/adminEmail.js"
@@ -76,13 +75,10 @@ export async function trackOpen(req: Request, res: Response) {
         }
       }
 
-      // ===== Campaign hooks (só dispara em FIRST open por message) =====
-      // Updates de campaign não devem segurar a response do pixel; ficam atrás
-      // do early-finish do GIF, mas await aqui pra evitar dropped writes em
-      // ambientes serverless. Em prod com long-running processo, ok.
+      // ===== Brand stats and opened-no-reply follow-up =====
       if (msg && (msg as any).conversationId && isFirstOpen) {
         const conv = await Conversation.findById((msg as any).conversationId)
-          .select("_id brandId campaignId nextOnrFollowupAt onrSent openedNoreplyEnabled openedNoreplyDelayDays openedNoreplyMode openedNoreplyTemplateId openedNoreplyBody").lean() as any
+          .select("_id brandId nextOnrFollowupAt onrSent openedNoreplyEnabled openedNoreplyDelayDays openedNoreplyMode openedNoreplyTemplateId openedNoreplyBody").lean() as any
 
         // Stats: incrementa openCount da brand na PRIMEIRA abertura de cada msg.
         // Conta uma vez por message (não por re-open) → mais fiel a "engajamento".
@@ -110,31 +106,6 @@ export async function trackOpen(req: Request, res: Response) {
             const fireAt = new Date(now.getTime() + delayDays * 86_400_000)
             await Conversation.updateOne(
               { _id: conv._id, onrSent: { $ne: true }, nextOnrFollowupAt: null },
-              { $set: { nextOnrFollowupAt: fireAt } },
-            )
-          }
-        } else if (conv && conv.campaignId) {
-          // Bump stats.totalOpened (uma vez por mensagem)
-          await Campaign.updateOne(
-            { _id: conv.campaignId },
-            {
-              $inc: { "stats.totalOpened": 1 },
-              $push: { events: { kind: "sent", at: now, text: "Open detected", detail: String(msg._id) } },
-            },
-          )
-          // Schedule ONR follow-up se a campaign tem openedNoreply.enabled
-          // e ainda não foi enviado pra essa conv.
-          const camp = await Campaign.findById(conv.campaignId)
-            .select("openedNoreply aiGeneration").lean() as any
-          // Campanha com IA não tem template de ONR — o corpo é gerado na hora
-          // do disparo, então basta o toggle estar ligado.
-          const onrReady = camp?.openedNoreply?.enabled
-            && (camp.aiGeneration?.enabled || !!camp.openedNoreply.templateId)
-          if (onrReady && !conv.onrSent) {
-            const delayDays = Number.isFinite(camp.openedNoreply.delayDays) ? camp.openedNoreply.delayDays : 2
-            const fireAt = new Date(now.getTime() + delayDays * 86_400_000)
-            await Conversation.updateOne(
-              { _id: conv._id },
               { $set: { nextOnrFollowupAt: fireAt } },
             )
           }

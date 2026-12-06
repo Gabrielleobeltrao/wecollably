@@ -41,7 +41,6 @@ const PLAN_PERKS: Record<PlanName, { copy: string; perks: Perk[] }> = {
     { label: "25 templates" },
     { label: "700 emails/month", highlight: true },
     { label: "300 AI credits/month", highlight: true },
-    { label: "Full Campaigns dashboard (sequences + analytics)", highlight: true },
     { label: "Priority on new features as we ship them", highlight: true },
   ] },
 }

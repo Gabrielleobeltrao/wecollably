@@ -316,7 +316,6 @@ type StartOutreachInput = {
   html: string
   text?: string
   trackingId?: string
-  campaignId?: string
   attachments?: Array<{ filename: string; content: string; contentType?: string }>
   // Config de follow-up POR ENVIO (substituiu o user.followupSettings global)
   followup?: {
@@ -326,8 +325,7 @@ type StartOutreachInput = {
     messages?: Array<{ mode: "manual" | "template"; templateId?: string; body?: string }>
     /**
      * Quantos follow-ups agendar. Omitido = templateIds.length (comportamento
-     * padrão). Campanhas com IA mandam explícito, porque não têm templates —
-     * o corpo de cada follow-up é gerado na hora do disparo.
+     * padrão).
      */
     steps?: number
   }
@@ -440,10 +438,8 @@ export async function startOutreach(input: StartOutreachInput) {
   const replyAddress = `creator-${replyToken}@${MAIL_FROM_DOMAIN}`
 
   // ===== Follow-up snapshot =====
-  // Config vem do POPUP de contato (por-envio) ou do campaignDispatcher.
-  // Normalmente o número de follow-ups = número de templates escolhidos. Mas
-  // campanhas com geração por IA não têm templates — nesses casos o chamador
-  // manda `steps` com a quantidade desejada.
+  // Config vem do popup de contato (por envio). Normalmente o número de
+  // follow-ups é o número de mensagens/templates escolhidos.
   const fuInput = input.followup || { enabled: false, delayDays: 15, templateIds: [] }
   const fuTemplateIds = Array.isArray(fuInput.templateIds)
     ? fuInput.templateIds.map((id) => String(id || ""))
@@ -481,10 +477,6 @@ export async function startOutreach(input: StartOutreachInput) {
     conv = await Conversation.create({
       ...conversationScope,
       brandId:       internal ? null : input.brandId,
-      ...(!internal && input.campaignId ? {
-        campaignId: new mongoose.Types.ObjectId(input.campaignId),
-        campaignIds: [new mongoose.Types.ObjectId(input.campaignId)],
-      } : {}),
       replyAddress,
       replyToken,
       subject:       input.subject,
@@ -532,12 +524,6 @@ export async function startOutreach(input: StartOutreachInput) {
       conv.replyToken = conv.replyToken || replyToken
       conv.replyAddress = `creator-${conv.replyToken}@${MAIL_FROM_DOMAIN}`
       conv.brandId = internal ? null : input.brandId
-      if (!internal && input.campaignId) {
-        const campaignObjectId = new mongoose.Types.ObjectId(input.campaignId)
-        conv.campaignId = campaignObjectId
-        const campaignIds = Array.isArray(conv.campaignIds) ? conv.campaignIds.map(String) : []
-        if (!campaignIds.includes(String(campaignObjectId))) conv.campaignIds = [...campaignIds, campaignObjectId]
-      }
       conv.subject = input.subject
       conv.lastMessageAt = new Date()
       conv.status = "open"

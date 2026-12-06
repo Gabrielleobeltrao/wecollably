@@ -62,7 +62,7 @@ const TIERS: Array<{
     key: "max",
     label: "Max",
     price: "$59.99",
-    tagline: "Campaigns at power-creator scale.",
+    tagline: "More room for outreach and follow-ups.",
     highlight: false,
     features: [
       "700 contacts / month",
@@ -70,7 +70,6 @@ const TIERS: Array<{
       "25 templates",
       "PRO contacts unlocked",
       "Automated follow-ups",
-      "Campaigns",
     ],
   },
 ]

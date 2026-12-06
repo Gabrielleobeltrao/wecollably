@@ -25,10 +25,10 @@ export type PlanName = keyof typeof PLAN_LIMITS // "free" | "pro" | "plus" | "ma
 // espalhada por dezenas de lugares (que sempre quebra quando o enum
 // cresce). Sempre que adicionar feature paga, expande aqui.
 export const PLAN_FEATURES = {
-  free: { followups: false, openedNoReply: false, campaigns: false, multiSend: true, proContacts: false },
-  pro:  { followups: false, openedNoReply: false, campaigns: false, multiSend: true, proContacts: true  },
-  plus: { followups: true,  openedNoReply: true,  campaigns: false, multiSend: true, proContacts: true  },
-  max:  { followups: true,  openedNoReply: true,  campaigns: true,  multiSend: true, proContacts: true  },
+  free: { followups: false, openedNoReply: false, multiSend: true, proContacts: false },
+  pro:  { followups: false, openedNoReply: false, multiSend: true, proContacts: true  },
+  plus: { followups: true,  openedNoReply: true,  multiSend: true, proContacts: true  },
+  max:  { followups: true,  openedNoReply: true,  multiSend: true, proContacts: true  },
 } as const
 
 /** True se o plano tem auto follow-ups (time-based) liberados. */
@@ -43,12 +43,6 @@ export function hasFollowups(plan: string | null | undefined): boolean {
 export function hasOpenedNoReply(plan: string | null | undefined): boolean {
   const p = (plan || "free") as PlanName
   return PLAN_FEATURES[p]?.openedNoReply ?? false
-}
-
-/** True se o plano libera o dashboard de Campaigns. */
-export function hasCampaigns(plan: string | null | undefined): boolean {
-  const p = (plan || "free") as PlanName
-  return PLAN_FEATURES[p]?.campaigns ?? false
 }
 
 /** True se o plano libera multi-send no popup de contato. */

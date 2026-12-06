@@ -6,7 +6,6 @@ import { Message } from "../models/message.js"
 import { EmailLog } from "../models/emailLog.js"
 import { User } from "../models/user.js"
 import { Brand, computeBrandScore } from "../models/brand.js"
-import { Campaign } from "../models/campaign.js"
 import { stripQuotedHtml, stripQuotedText } from "../services/emailParser.js"
 import { uploadAttachment } from "../services/attachmentStorage.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
@@ -856,33 +855,6 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         })
         return Brand.updateOne({ _id: b._id }, { $set: { "stats.score": newScore } })
       }).catch((err) => console.error("[replyWebhook] brand stats update failed:", err))
-    }
-
-    // ===== Campaign hook =====
-    // Se a conversa veio de uma campanha, bump stats + marca queue item como
-    // "replied" + grava event. Idempotente: usa $max em stats? não — pode
-    // ter múltiplos replies; só conta o primeiro via campo de controle.
-    if (conv.campaignId) {
-      const alreadyCounted = await Message.countDocuments({
-        conversationId: conv._id,
-        direction: "inbound",
-      })
-      // Só conta como NEW reply se essa for a primeira inbound (alreadyCounted=1
-      // pq acabamos de inserir a nova message acima)
-      if (alreadyCounted === 1) {
-        await Campaign.updateOne(
-          { _id: conv.campaignId },
-          {
-            $inc: { "stats.totalReplied": 1 },
-            $push: { events: { kind: "reply", at: new Date(), text: `Brand replied`, detail: String(conv.brandEmail) } },
-          },
-        )
-        // Marca queue item da brand como "replied"
-        await Campaign.updateOne(
-          { _id: conv.campaignId, "queue.brandId": conv.brandId },
-          { $set: { "queue.$.status": "replied" } },
-        )
-      }
     }
 
     return res.json({ ok: true, conversationId: conv._id.toString() })

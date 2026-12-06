@@ -42,7 +42,7 @@ export default function TermsOfService() {
 
           <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">3. Plans, usage and billing</h2>
           <p>
-            We offer Free, Pro, Plus and Max access with plan-specific limits and features. The current plan cards describe the available monthly email, AI-credit and template allowances. Plus includes automated follow-up features; Max includes campaigns. Limits, prices and features may change, subject to applicable notice requirements.
+            We offer Free, Pro, Plus and Max access with plan-specific limits and features. The current plan cards describe the available monthly email, AI-credit and template allowances. Plus and Max include automated follow-up features. Limits, prices and features may change, subject to applicable notice requirements.
           </p>
           <p>
             Paid subscriptions are billed through Stripe and may renew automatically as shown at checkout. You can manage or cancel an eligible Stripe subscription through Billing &amp; Payments. Administrator-granted or gifted access may not have a Stripe subscription or customer portal and may have a set expiration date instead. Cancellation generally takes effect at the end of the paid billing period, subject to the checkout terms and applicable law.
