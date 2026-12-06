@@ -7,7 +7,7 @@ import { Brand } from "../models/brand.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
 import { getMailer } from "../services/mailer/index.js"
-import { User, PLAN_LIMITS, type PlanName } from "../models/user.js"
+import { User, PLAN_LIMITS, hasFollowups, type PlanName } from "../models/user.js"
 import { getCachedInboxSummary, invalidateInboxSummary, type InboxSummaryScope } from "../services/inboxSummary.js"
 import { checkCooldown } from "../services/manualCooldown.js"
 import { injectOpenPixel, newTrackingId, startCustomEmail } from "../services/outreach.js"
@@ -698,8 +698,9 @@ export async function resumeFollowupHandler(req: Request, res: Response) {
   const user = await User.findById(userId).lean() as any
   if (!user) return res.status(401).json({ error: "user_not_found" })
 
-  // Gate: precisa ser pro + follow-up enabled
-  if (user.plan !== "pro" || !user?.followupSettings?.enabled) {
+  // Follow-up access belongs to Plus and Max. Keep authorization aligned with
+  // the canonical server plan catalog instead of the legacy "pro" string.
+  if (!hasFollowups(user.plan) || !user?.followupSettings?.enabled) {
     return res.status(403).json({ error: "followups_disabled" })
   }
   if (conv.status !== "open") {

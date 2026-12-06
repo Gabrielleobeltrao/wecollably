@@ -2,7 +2,7 @@
 // NÃO acumula entre meses (use-or-lose). Cobrado depois da chamada,
 // porque o custo só é conhecido pelo total_tokens da resposta do provider.
 
-import { User, PLAN_LIMITS, AI_CREDITS_TOKENS_PER_UNIT, type PlanName } from "../models/user.js"
+import { User, PLAN_LIMITS, AI_CREDITS_TOKENS_PER_UNIT, hasPlanFeature, normalizePlan } from "../models/user.js"
 import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
 import { notifyUsageThresholdAlerts } from "./webPush.js"
 
@@ -14,9 +14,8 @@ export type AiCreditsStatus = {
   resetAt:   string // ISO date — quando o próximo reset acontece
 }
 
-function planLimit(plan: PlanName | string): number {
-  const p = (plan as PlanName) in PLAN_LIMITS ? (plan as PlanName) : "free"
-  return PLAN_LIMITS[p].aiCredits
+function planLimit(plan: string | null | undefined): number {
+  return PLAN_LIMITS[normalizePlan(plan)].aiCredits
 }
 
 /**
@@ -49,9 +48,10 @@ export function tokensToCredits(totalTokens: number): number {
  * Pre-check: retorna { allowed: true/false, status }. Use ANTES da chamada
  * pra bloquear quando o user já está sem créditos. NÃO debita nada.
  */
-export function precheckAiCredits(user: any): { allowed: boolean; status: AiCreditsStatus } {
+export function precheckAiCredits(user: any): { allowed: boolean; planRequired: boolean; status: AiCreditsStatus } {
   const status = getAiCreditsStatus(user)
-  return { allowed: status.remaining > 0, status }
+  const planRequired = !hasPlanFeature(user?.plan, "aiWriting")
+  return { allowed: !planRequired && status.remaining > 0, planRequired, status }
 }
 
 /**
@@ -73,6 +73,7 @@ export async function chargeAiCredits(
     .select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, aiCreditsUsage: 1 })
     .lean() as any
   if (!u) throw new Error("user_not_found")
+  if (!hasPlanFeature(u.plan, "aiWriting")) throw new Error("ai_plan_required")
   const mk = getQuotaPeriodKey(u)
 
   const samePeriod = u?.aiCreditsUsage?.monthKey === mk

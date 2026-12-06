@@ -3,16 +3,15 @@ import multer from "multer"
 import sharp from "sharp"
 import { User } from "../models/user.js"
 import { parseCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
+import {
+  PROFILE_BANNER_THEMES,
+  getMinimumPlanForProfileBanner,
+  planMeetsMinimum,
+} from "../config/planCatalog.js"
 
 const PROFILE_PHOTO_MIMES = new Set(["image/jpeg", "image/png", "image/webp"])
-const PROFILE_BANNER_REQUIRED_PLANS: Record<string, "pro" | "plus" | "max"> = {
-  "pro-ember": "pro",
-  "plus-prism": "plus",
-  "max-gold": "max",
-}
 export const PUBLIC_CREATOR_ROLES = ["Creator", "Influencer"] as const
-const PROFILE_BANNER_THEMES = new Set(["signature", "sunset", "ocean", "blush", ...Object.keys(PROFILE_BANNER_REQUIRED_PLANS)])
-const PROFILE_PLAN_RANK: Record<string, number> = { free: 0, pro: 1, plus: 2, max: 3 }
+const PROFILE_BANNER_THEME_SET = new Set<string>(PROFILE_BANNER_THEMES)
 
 export const uploadCreatorProfilePhotoMiddleware = multer({
   storage: multer.memoryStorage(),
@@ -104,9 +103,9 @@ export function serializePublicCreatorProfile(user: any) {
     .filter(Boolean)
     .join(" ")
   const selectedBanner = String(settings.bannerTheme || "signature")
-  const requiredBannerPlan = PROFILE_BANNER_REQUIRED_PLANS[selectedBanner]
-  const bannerAllowed = PROFILE_BANNER_THEMES.has(selectedBanner)
-    && (!requiredBannerPlan || (PROFILE_PLAN_RANK[String(user.plan || "free").toLowerCase()] || 0) >= PROFILE_PLAN_RANK[requiredBannerPlan])
+  const requiredBannerPlan = getMinimumPlanForProfileBanner(selectedBanner)
+  const bannerAllowed = PROFILE_BANNER_THEME_SET.has(selectedBanner)
+    && (!requiredBannerPlan || planMeetsMinimum(user.plan, requiredBannerPlan))
 
   return {
     slug,
