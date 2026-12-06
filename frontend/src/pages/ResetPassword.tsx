@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react"
 import { useSearchParams, useNavigate } from "react-router-dom"
+import { BrandLogoMark } from "../components/BrandIdentity"
 import { authClient } from "../lib/authClient"
 
 export default function ResetPassword() {
@@ -42,7 +43,7 @@ export default function ResetPassword() {
   return (
     <main className="flex w-full h-dvh justify-center items-center">
       <div className="flex flex-col items-center m-10 w-full max-w-md">
-        <img src="/wecollably.svg" className="h-[128px] w-[128px]" />
+        <BrandLogoMark imageClassName="h-[128px] w-[128px]" trademarkClassName="text-[#2f2b54] text-sm" alt="WeCollably" />
         <h2 className="text-xl font-bold mb-5 mt-4">Create a new password</h2>
 
         {disabled ? (

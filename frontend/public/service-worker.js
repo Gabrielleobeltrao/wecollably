@@ -61,7 +61,7 @@ self.addEventListener("push", event => {
     payload = { body: event.data?.text?.() || "" }
   }
 
-  const title = String(payload.title || "WeCollably")
+  const title = String(payload.title || "WeCollably™")
   const receiptUrl = typeof payload.receiptUrl === "string" ? payload.receiptUrl : "/user/push/receipt"
   const options = {
     body: String(payload.body || "You have a new update."),

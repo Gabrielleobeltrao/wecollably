@@ -158,7 +158,7 @@ export default function EmailVerificationGate() {
               </h2>
               <p className="text-sm text-[#64748b] mt-1 leading-relaxed">
                 {email ? (
-                  <>We sent a verification link to <span className="font-bold text-[#2f2b54] break-all">{email}</span>. Click it to unlock your WeCollably account.</>
+                  <>We sent a verification link to <span className="font-bold text-[#2f2b54] break-all">{email}</span>. Click it to unlock your WeCollably™ account.</>
                 ) : (
                   <>This account needs an external recovery email before it can be verified. Ask your workspace owner to update it.</>
                 )}

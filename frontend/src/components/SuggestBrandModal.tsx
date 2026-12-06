@@ -65,7 +65,7 @@ export default function SuggestBrandModal({ open, onClose }: Props) {
           <div className="shrink-0 px-6 pt-6 pb-3 border-b border-[#f0f2f6]">
             <h2 className="text-lg font-semibold text-[#2f2b54]">Suggest a brand</h2>
             <p className="mt-1 text-sm text-[#64748b]">
-              Share a brand you want to see on WeCollably.
+              Share a brand you want to see on WeCollably™.
             </p>
           </div>
 

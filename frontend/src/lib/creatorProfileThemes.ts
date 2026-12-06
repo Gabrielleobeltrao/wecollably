@@ -14,8 +14,8 @@ export const CREATOR_PROFILE_BANNERS: Array<{
 }> = [
   {
     id: "signature",
-    name: "WeCollably Signature",
-    description: "The classic WeCollably gradient framed by fine orbit lines.",
+    name: "WeCollably™ Signature",
+    description: "The classic WeCollably™ gradient framed by fine orbit lines.",
     gradient: "bg-gradient-to-r from-[#2f2b54] via-[#655393] to-[#bf2d99]",
   },
   {

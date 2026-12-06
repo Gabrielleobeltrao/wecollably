@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { Building2, ContactRound, Home, Inbox, UserRound, UsersRound } from "lucide-react"
 import BrandLoadingLogo from "../BrandLoadingLogo"
+import { BrandLogoMark } from "../BrandIdentity"
 import GlobalLoadingOverlay from "../GlobalLoadingOverlay"
 import InAppInboxToasts from "../InAppInboxToasts"
 import { PwaInstallProvider } from "../PwaInstallProvider"
@@ -67,7 +68,7 @@ function BusinessNav({ overview, accountPhotoUrl }: { overview: BusinessWorkspac
       <div className="flex h-full w-16 flex-col items-center justify-between rounded-[24px] gradient-brand pb-[24px] pt-[20px]">
         <div className="flex w-full flex-col items-center">
           <Link to="/business/home" aria-label="Business home" className="flex h-10 items-center justify-center">
-            <img src="/wecollably-white.svg" alt="WeCollably" className="h-9 w-auto" />
+            <BrandLogoMark src="/wecollably-white.svg" imageClassName="h-9 w-auto" trademarkClassName="text-white" />
           </Link>
           <nav aria-label="Business navigation" className="mt-6 flex w-full flex-col gap-0.5">
             {navItems.map((item) => navItem(item))}

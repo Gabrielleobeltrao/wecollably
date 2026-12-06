@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, useLocation, useNavigate } from "react-router-dom"
 import { Mail, Lock, Eye, EyeOff, AlertCircle, ArrowRight } from "lucide-react"
 import { authClient } from "../lib/authClient"
 import AuthLayout from "../components/AuthLayout"
@@ -10,8 +10,16 @@ const ERR_MAP: Record<string, string> = {
   USER_NOT_FOUND: "Account not found. Try signing up.",
 }
 
+function getRequestedPaidPlan(search: string, fromSearch = ""): "pro" | "plus" | "max" | null {
+  const plan = new URLSearchParams(search).get("plan") || new URLSearchParams(fromSearch).get("checkoutPlan")
+  return plan === "pro" || plan === "plus" || plan === "max" ? plan : null
+}
+
 export default function Login() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const fromSearch = (location.state as { from?: { search?: string } } | null)?.from?.search || ""
+  const requestedPlan = getRequestedPaidPlan(location.search, fromSearch)
 
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -42,7 +50,7 @@ export default function Login() {
         setError("This is a Business account. Please use the Business sign-in page.")
         return
       }
-      navigate("/HomeCreator", { replace: true })
+      navigate(requestedPlan ? `/HomeCreator?checkoutPlan=${requestedPlan}` : "/HomeCreator", { replace: true })
     } catch (e: any) {
       setError(e?.message || "Sign in failed")
     } finally {
@@ -59,7 +67,7 @@ export default function Login() {
         Sign in
       </h1>
       <p className="mt-1.5 text-sm text-[#615a8a]">
-        Sign in with your account email or your WeCollably email. Both use the same password.
+        Sign in with your account email or your WeCollably™ email. Both use the same password.
       </p>
 
       {error && (
@@ -130,7 +138,7 @@ export default function Login() {
 
         <p className="text-center text-sm text-[#615a8a] mt-2">
           New here?{" "}
-          <Link to="/register" className="text-[#2f2b54] font-bold hover:underline">
+          <Link to={requestedPlan ? `/register?plan=${requestedPlan}` : "/register"} className="text-[#2f2b54] font-bold hover:underline">
             Create an account
           </Link>
         </p>

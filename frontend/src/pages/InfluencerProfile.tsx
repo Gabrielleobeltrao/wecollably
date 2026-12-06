@@ -44,6 +44,7 @@ import Toast from "../components/Toast"
 import ModalShell from "../components/ModalShell"
 import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
 import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
+import CreatorTierBannerEffects from "../components/CreatorTierBannerEffects"
 import { CreatorProfileOwnerView } from "./CreatorPublicProfile"
 import { CREATOR_PROFILE_BANNERS, creatorProfileBannerPlanLabel, hasCreatorProfileBannerAccess, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 import { normalizeCreatorProfilePhoto } from "../lib/creatorProfilePhoto"
@@ -1036,6 +1037,7 @@ export default function InfluencerProfile() {
       <section className="relative mt-10 overflow-hidden rounded-3xl border border-[#6f6aa1]/45 bg-white shadow-[0_16px_45px_rgba(47,43,84,0.12)]">
         <div className={`relative h-32 overflow-hidden sm:h-40 ${bannerTheme.gradient}`}>
           <CreatorProfileBannerArtwork theme={activeBannerTheme} />
+          <CreatorTierBannerEffects theme={activeBannerTheme} />
           <button type="button" onClick={() => setBannerPickerOpen(true)} title="Choose profile banner" aria-label="Choose profile banner" className="absolute right-4 top-4 z-20 inline-flex h-10 items-center gap-2 rounded-full border border-white/50 bg-[#211b35]/70 px-3 text-white shadow-md backdrop-blur transition hover:scale-105 hover:bg-[#211b35]/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#211b35]/40">
             <Pencil size={14} />
             <span className="text-[10px] font-extrabold">Edit banner</span>
@@ -1139,7 +1141,7 @@ export default function InfluencerProfile() {
             className="order-2"
             icon={<Mail size={14} />}
             title="Email handle"
-            subtitle="Brands can contact you through this WeCollably address. Replies to your current and previous addresses reach this inbox."
+            subtitle="Brands can contact you through this WeCollably™ address. Replies to your current and previous addresses reach this inbox."
           >
             <Field
               label="Username"
@@ -1286,7 +1288,7 @@ export default function InfluencerProfile() {
         <div className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-6 text-center">
           <UsersRound size={22} className="mx-auto text-[#9a8bc7]" />
           <p className="mt-2 text-sm font-semibold text-[#2f2b54]">Affiliate access isn’t enabled for this account</p>
-          <p className="mt-1 text-xs text-[#64748b]">If you believe this is a mistake, contact the WeCollably team.</p>
+          <p className="mt-1 text-xs text-[#64748b]">If you believe this is a mistake, contact the WeCollably™ team.</p>
           {affiliateLinkError && <p className="mt-2 text-[10px] text-red-600">{affiliateLinkError}</p>}
         </div>
       )}
@@ -1311,7 +1313,7 @@ export default function InfluencerProfile() {
                     ><CircleHelp size={15} /></button>
                   </div>
                 </div>
-                <h2 className="mt-3 text-lg font-bold tracking-tight sm:text-xl lg:text-2xl">Share WeCollably. Earn together.</h2>
+                <h2 className="mt-3 text-lg font-bold tracking-tight sm:text-xl lg:text-2xl">Share WeCollably™. Earn together.</h2>
                 <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-white/75">Share your link or any code below. They all identify your account and support you when someone signs up.</p>
               </div>
               <div className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-white/15 bg-black/10 p-3 backdrop-blur-sm">
@@ -1349,7 +1351,7 @@ export default function InfluencerProfile() {
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-white/65">No supporter codes are available yet. Contact the WeCollably team.</p>
+                <p className="text-xs text-white/65">No supporter codes are available yet. Contact the WeCollably™ team.</p>
               )}
               <p className="mt-2 text-[9px] text-white/55">Codes identify you; they don’t apply a discount.</p>
             </div>
@@ -1616,7 +1618,7 @@ export default function InfluencerProfile() {
                       <span className="text-[9px] text-[#98a2b3]">Secure bank details are collected by Stripe</span>
                     </div>
                   </div>
-                  {affiliateWithdrawals.onboarding.status !== "complete" && <p className="text-[10px] leading-relaxed text-[#64748b]">Stripe will collect and store your payout details securely. WeCollably does not receive or store your bank account information.</p>}
+                  {affiliateWithdrawals.onboarding.status !== "complete" && <p className="text-[10px] leading-relaxed text-[#64748b]">Stripe will collect and store your payout details securely. WeCollably™ does not receive or store your bank account information.</p>}
                   {payoutActionError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-[10px] text-red-700">{payoutActionError}</p>}
                   <div className="rounded-xl border border-[#edf0f3]">
                     <div className="border-b border-[#edf0f3] px-3 py-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Withdrawal history</div>
@@ -1769,7 +1771,7 @@ export default function InfluencerProfile() {
                 </div>
                 <div className="rounded-xl border border-[#fff0c2] bg-[#fffaf0] p-3">
                   <div className="font-bold text-[#7a5b13]">Your current commission rate is {commissionPercent}%</div>
-                  <p className="mt-1 text-[#7a6840]">The default rate is 20% of each subscription payment confirmed by Stripe, for any plan. WeCollably may set a custom rate for a creator. The rate saved when a payment is recorded stays with that invoice; unpaid invoices and free trials do not generate commission.</p>
+                  <p className="mt-1 text-[#7a6840]">The default rate is 20% of each subscription payment confirmed by Stripe, for any plan. WeCollably™ may set a custom rate for a creator. The rate saved when a payment is recorded stays with that invoice; unpaid invoices and free trials do not generate commission.</p>
                   <p className="mt-1 text-[#7a6840]">Minimum payout: {formatAffiliateCurrency(affiliateMinimumPayoutCents, "usd")}. Cancelling a subscription stops future recurring commissions.</p>
                 </div>
               </div>
@@ -1985,7 +1987,7 @@ export default function InfluencerProfile() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-sm font-extrabold text-[#302b4e]">Sign out</h2>
-              <p className="mt-1 text-[10px] leading-5 text-[#9690a4]">End your WeCollably session on this browser.</p>
+              <p className="mt-1 text-[10px] leading-5 text-[#9690a4]">End your WeCollably™ session on this browser.</p>
             </div>
             <button
               type="button"
@@ -2018,7 +2020,7 @@ export default function InfluencerProfile() {
         <ModalShell
           icon={<Wallet size={17} className="text-[#6f4b9d]" />}
           title="Set up payouts with Stripe"
-          subtitle="Stripe will securely collect and store your payout details. WeCollably never receives your bank account information."
+          subtitle="Stripe will securely collect and store your payout details. WeCollably™ never receives your bank account information."
           size="md"
           onClose={() => { if (!payoutSetupSaving) setPayoutSetupOpen(false) }}
         >
@@ -2108,6 +2110,7 @@ export default function InfluencerProfile() {
                 <button key={option.id} type="button" disabled={locked || bannerSaving} onClick={() => void selectProfileBanner(option.id)} className={`group flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-white text-left transition ${selected ? "border-[#7665ae] ring-2 ring-[#7665ae]/15" : "border-[#e6e8ec] hover:border-[#cfc5e7] hover:shadow-md"} disabled:cursor-not-allowed disabled:opacity-65`}>
                   <div className={`relative h-20 shrink-0 ${option.gradient}`}>
                     <CreatorProfileBannerArtwork theme={option.id} />
+                    <CreatorTierBannerEffects theme={option.id} />
                     {selected && <span className="absolute right-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-emerald-600 shadow-sm"><Check size={14} /></span>}
                     {locked && <span className="absolute right-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#211b35]/65 text-white"><LockKeyhole size={12} /></span>}
                   </div>

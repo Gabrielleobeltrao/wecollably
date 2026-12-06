@@ -22,7 +22,7 @@ export default function ProtectedRoute() {
     {sessionCheckTimedOut && <div className="max-w-sm">
       <p className="text-sm font-semibold text-[#2f2b54]">Still checking your session</p>
       <p className="mt-1 text-xs leading-relaxed text-[#64748b]">The connection is taking longer than usual. Try loading the app again.</p>
-      <button type="button" onClick={() => window.location.reload()} className="mt-4 h-9 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-5 text-xs font-bold text-white">Reload WeCollably</button>
+      <button type="button" onClick={() => window.location.reload()} className="mt-4 h-9 rounded-full bg-gradient-to-r from-[#f6c744] via-[#ed8d38] to-[#c449a7] px-5 text-xs font-bold text-white">Reload WeCollably™</button>
     </div>}
   </main>
   if (!session) return <Navigate to={location.pathname.startsWith("/business") ? "/business/login" : "/login"} replace state={{ from: location }} />

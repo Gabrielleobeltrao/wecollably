@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell } from "lucide-react"
 import { useSession } from "../../lib/authClient"
+import { BrandLogoMark } from "../BrandIdentity"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
 
@@ -121,7 +122,7 @@ export default function Menu() {
         <div className="flex flex-col justify-between items-center w-[64px] h-full pt-[20px] pb-[24px] gradient-brand rounded-[24px]">
           <div className="flex shrink-0 flex-col items-center w-full">
             <Link to={pageHome.path} aria-label="Back to creator home" className="flex shrink-0 items-center justify-center">
-              <img src="/wecollably-white.svg" className="h-[40px] w-auto" />
+              <BrandLogoMark src="/wecollably-white.svg" imageClassName="h-[40px] w-auto" trademarkClassName="text-white" />
             </Link>
             <div className="mt-[24px] flex shrink-0 flex-col w-full gap-[2px]">
               {(role === "Creator" || role === "Adm") && (
@@ -182,7 +183,7 @@ export default function Menu() {
         key: "logo",
         render: (
           <Link to={pageHome.path} aria-label="Back to creator home" title={pageHome.label} className="flex h-[40px] w-[40px] items-center justify-center text-white">
-            <img src="/wecollably-white.svg" alt="WeCollably" className="h-[28px] w-auto" />
+            <BrandLogoMark src="/wecollably-white.svg" imageClassName="h-[28px] w-auto" trademarkClassName="text-white" />
           </Link>
         ),
       },

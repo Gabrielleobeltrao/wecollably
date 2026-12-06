@@ -181,7 +181,7 @@ export default function PlanWelcomePopup({ notice, onClose }: Props) {
 
             {notice.source === "admin" && (
               <p className="text-[11px] text-[#98a2b3] italic mt-1 leading-relaxed">
-                This upgrade was granted by the WeCollably team.
+                This upgrade was granted by the WeCollably™ team.
               </p>
             )}
           </div>

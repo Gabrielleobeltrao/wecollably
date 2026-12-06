@@ -87,7 +87,7 @@ export default function PopularBadge({
             What makes a brand popular
           </div>
           <p className="text-[11px] text-[#64748b] leading-relaxed mb-2">
-            Top 10% of brands by engagement on WeCollably. Score combines:
+            Top 10% of brands by engagement on WeCollably™. Score combines:
           </p>
           <ul className="flex flex-col gap-1 text-[11px] text-[#475569]">
             <li className="flex items-center gap-1.5">
