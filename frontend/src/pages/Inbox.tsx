@@ -7,6 +7,7 @@ import ComposeEmailModal from "../components/ComposeEmailModal"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
 import { scrollElementToTopOfContainer } from "../lib/scrollToLatestMessage"
+import { prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 import {
   listConversations,
   listEmailDrafts,
@@ -231,6 +232,7 @@ function StatusChip({
  */
 function ConversationEmailFrame({ html }: { html: string }) {
   const observerRef = useRef<ResizeObserver | null>(null)
+  const safeHtml = useMemo(() => prepareEmailHtmlForExternalLinks(html), [html])
 
   useEffect(() => () => observerRef.current?.disconnect(), [])
 
@@ -273,9 +275,9 @@ function ConversationEmailFrame({ html }: { html: string }) {
   return (
     <iframe
       title="Email message"
-      sandbox="allow-same-origin"
+      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
       scrolling="no"
-      srcDoc={html}
+      srcDoc={safeHtml}
       onLoad={handleLoad}
       className="block min-h-[320px] w-full border-0 bg-white"
       style={{ height: 320 }}
@@ -916,13 +918,16 @@ export default function Inbox() {
       dateFrom: from,
       dateTo: to,
       sender: senderFilter.trim() || undefined,
+      search: query.trim() || undefined,
+      direction: filter === "awaiting_you" ? "inbound" as const : filter === "awaiting_brand" ? "outbound" as const : undefined,
       unreadOnly: quickFilters.has("unread"),
       attachmentsOnly: quickFilters.has("has_attachments"),
       followupOnly: quickFilters.has("followup") || filter === "followup",
       coldOnly: quickFilters.has("cold"),
       categoryId: categoryFilterId || undefined,
+      sortBy: (filter === "all" ? "newest" : sortBy) as SortBy,
     }
-  }, [dateRange, dateFrom, dateTo, senderFilter, quickFilters, filter, categoryFilterId])
+  }, [dateRange, dateFrom, dateTo, senderFilter, query, quickFilters, filter, categoryFilterId, sortBy])
   const pageCacheKey = `${INBOX_CACHE_PREFIX}.page:${encodeURIComponent(inboxCacheOwner())}:${tab}:${currentPage}:${encodeURIComponent(JSON.stringify(conversationFilterParams))}`
   const summaryCacheKey = `${INBOX_CACHE_PREFIX}.summary:${encodeURIComponent(inboxCacheOwner())}:${tab === "open" ? "active" : tab}`
   useEffect(() => { setCurrentPage(1) }, [tab, conversationFilterParams, query])
@@ -1099,18 +1104,16 @@ export default function Inbox() {
         const data = await listConversations({
           status: tab === "archived" ? "archived" : undefined,
           trash:  tab === "trash",
-          ...(tab === "open" ? conversationFilterParams : {}),
+          excludeArchived: tab === "open",
+          ...conversationFilterParams,
           limit: INBOX_PAGE_SIZE,
           page: currentPage,
           includeTotalUnread: false,
         })
         if (!alive) return
-        const filtered = tab === "open"
-          ? data.items.filter(c => c.status !== "archived")
-          : data.items
-        setItems(filtered)
+        setItems(data.items)
         setTotalConversations(data.total || 0)
-        writeInboxCache(pageCacheKey, { items: filtered, total: data.total || 0 })
+        writeInboxCache(pageCacheKey, { items: data.items, total: data.total || 0 })
         setLoadedPageKey(pageCacheKey)
       } catch (e: any) {
         if (alive) setListErr(e?.message || "Failed to load")
@@ -1241,49 +1244,9 @@ export default function Inbox() {
   }, [activeId, loadingDetail, messages])
 
   const filtered = useMemo(() => {
-    // Parse search: suporta `from:email.com nike` (filtra POR EMAIL + texto livre).
-    // Mantém compat com query plana — só ativa o split se detectar "from:".
-    let fromQ = ""
-    let textQ = query.trim().toLowerCase()
-    const m = textQ.match(/(?:^|\s)from:(\S+)/i)
-    if (m) {
-      fromQ = m[1].toLowerCase()
-      textQ = textQ.replace(/(?:^|\s)from:\S+/gi, "").trim()
-    }
-
-    // Mantém os filtros aplicados também na página carregada enquanto a próxima
-    // página já está sendo buscada com os mesmos critérios no backend.
-    const fromMs = conversationFilterParams.dateFrom ? +new Date(conversationFilterParams.dateFrom) : null
-    const toMs = conversationFilterParams.dateTo ? +new Date(conversationFilterParams.dateTo) : null
-    const COLD_MS = 14 * 86_400_000
-
-    const list = items.filter(it => {
-      // Search livre — name/subject/preview
-      if (textQ) {
-        const hay = `${it.brandName} ${it.subject} ${it.lastPreview}`.toLowerCase()
-        if (!hay.includes(textQ)) return false
-      }
-      // from: filtra por email do contato
-      if (fromQ && !(it.brandEmail || "").toLowerCase().includes(fromQ)) return false
-      if (senderFilter && !(it.brandEmail || "").toLowerCase().includes(senderFilter.toLowerCase())) return false
-      // Date range
-      const messageTime = +new Date(it.lastMessageAt)
-      if (fromMs !== null && messageTime < fromMs) return false
-      if (toMs !== null && messageTime > toMs) return false
-      // Primary filter pill
-      if (categoryFilterId && it.categoryId !== categoryFilterId) return false
-      if (filter === "awaiting_you"   && it.lastDirection !== "inbound") return false
-      if (filter === "awaiting_brand" && it.lastDirection !== "outbound") return false
-      if ((filter === "followup" || quickFilters.has("followup")) && (it.followupIndex || 0) <= 0 && !it.nextFollowupAt) return false
-      // Quick filters (AND entre eles)
-      if (quickFilters.has("unread") && (it.unreadCount || 0) === 0) return false
-      if (quickFilters.has("has_attachments") && !it.hasAttachments) return false
-      if (quickFilters.has("cold")) {
-        const age = Date.now() - +new Date(it.lastMessageAt)
-        if (age < COLD_MS || it.lastDirection === "inbound") return false
-      }
-      return true
-    })
+    // Filtering is applied before pagination on the server. Keep this page
+    // limited to ordering so later pages don't lose matches to local filtering.
+    const list = [...items]
 
     // All is the complete inbox timeline, always ordered by last activity.
     const activeSort = filter === "all" ? "newest" : sortBy
@@ -1300,7 +1263,7 @@ export default function Inbox() {
       list.sort((a, b) => (b.followupIndex || 0) - (a.followupIndex || 0))
     }
     return list
-  }, [items, query, filter, dateRange, dateFrom, dateTo, senderFilter, sortBy, quickFilters, conversationFilterParams])
+  }, [items, filter, sortBy])
 
   const filteredDrafts = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -1377,12 +1340,13 @@ export default function Inbox() {
       const data = await listConversations({
         status: tab === "archived" ? "archived" : undefined,
         trash:  tab === "trash",
-        ...(tab === "open" ? conversationFilterParams : {}),
+        excludeArchived: tab === "open",
+        ...conversationFilterParams,
         limit: INBOX_PAGE_SIZE,
         page: currentPage,
         includeTotalUnread: false,
       })
-      const nextItems = tab === "open" ? data.items.filter(c => c.status !== "archived") : data.items
+      const nextItems = data.items
       setItems(nextItems)
       setTotalConversations(data.total || 0)
       writeInboxCache(pageCacheKey, { items: nextItems, total: data.total || 0 })

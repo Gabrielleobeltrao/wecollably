@@ -61,7 +61,7 @@ function stripTrackingPixel(html: string): string {
 
 /**
  * GET /inbox/conversations
- * Query: ?status=open|replied|archived|closed&limit=50&before=<ISO-date>&beforeId=<id>
+ * Query: ?status=archived&excludeArchived=true&limit=50&page=1&before=<ISO-date>&beforeId=<id>
  */
 export async function listConversationsHandler(req: Request, res: Response) {
   const userId = getUserId(req)
@@ -80,6 +80,20 @@ export async function listConversationsHandler(req: Request, res: Response) {
   const dateFrom = typeof req.query.dateFrom === "string" ? new Date(req.query.dateFrom) : null
   const dateTo = typeof req.query.dateTo === "string" ? new Date(req.query.dateTo) : null
   const sender = typeof req.query.sender === "string" ? req.query.sender.trim() : ""
+  const direction = req.query.direction === "inbound" || req.query.direction === "outbound"
+    ? req.query.direction
+    : null
+  const excludeArchived = String(req.query.excludeArchived || "") === "true"
+  const sortBy = ["oldest", "unread", "most_replies"].includes(String(req.query.sortBy))
+    ? String(req.query.sortBy)
+    : "newest"
+  let searchText = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 160) : ""
+  let searchSender = ""
+  const searchFromMatch = searchText.toLowerCase().match(/(?:^|\s)from:(\S+)/)
+  if (searchFromMatch) {
+    searchSender = searchFromMatch[1]
+    searchText = searchText.replace(/(?:^|\s)from:\S+/gi, " ").replace(/\s+/g, " ").trim()
+  }
   const unreadOnly = String(req.query.unreadOnly || "") === "true"
   const attachmentsOnly = String(req.query.attachmentsOnly || "") === "true"
   const followupOnly = String(req.query.followupOnly || "") === "true"
@@ -95,21 +109,26 @@ export async function listConversationsHandler(req: Request, res: Response) {
   } else {
     q.deletedAt = null
     if (status) q.status = status
+    else if (excludeArchived) q.status = { $ne: "archived" }
   }
   if (categoryId) q.categoryId = new mongoose.Types.ObjectId(categoryId)
   const dateBounds: Record<string, Date> = {}
   if (dateFrom && !isNaN(dateFrom.getTime())) dateBounds.$gte = dateFrom
   if (dateTo && !isNaN(dateTo.getTime())) dateBounds.$lte = dateTo
-  // Narrow cold-filter pages to older conversations on the server. The inbox
-  // also checks the latest direction client-side to exclude unanswered inbound mail.
+  // Narrow cold-filter pages to older conversations on the server.
   if (coldOnly) {
     const coldBefore = new Date(Date.now() - 14 * 86_400_000)
     if (!dateBounds.$lte || coldBefore < dateBounds.$lte) dateBounds.$lte = coldBefore
   }
   if (Object.keys(dateBounds).length) q.lastMessageAt = dateBounds
-  if (sender) {
-    const escapedSender = sender.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const senderTerms = [sender, searchSender].map(value => value.trim()).filter(Boolean)
+  if (senderTerms.length === 1) {
+    const escapedSender = senderTerms[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     q.brandEmail = { $regex: escapedSender, $options: "i" }
+  } else if (senderTerms.length > 1) {
+    q.$and = [...(q.$and || []), ...senderTerms.map(value => ({
+      brandEmail: { $regex: value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" },
+    }))]
   }
   if (unreadOnly) q.unreadCount = { $gt: 0 }
   if (attachmentsOnly) q.hasAttachments = true
@@ -123,14 +142,115 @@ export async function listConversationsHandler(req: Request, res: Response) {
       : [{ lastMessageAt: { $lt: before } }]
   }
 
-  const [convs, total] = await Promise.all([
-    Conversation.find(q)
-      .sort({ lastMessageAt: -1, _id: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    Conversation.countDocuments(q),
-  ])
+  const sort: Record<string, 1 | -1> = sortBy === "oldest"
+    ? { lastMessageAt: 1, _id: 1 }
+    : sortBy === "unread"
+      ? { unreadCount: -1, lastMessageAt: -1, _id: -1 }
+      : sortBy === "most_replies"
+        ? { followupIndex: -1, lastMessageAt: -1, _id: -1 }
+        : { lastMessageAt: -1, _id: -1 }
+
+  let convs: any[]
+  let total: number
+  if (searchText || direction || coldOnly) {
+    const pipeline: any[] = [
+      // Mongoose does not cast filters passed to aggregate pipelines.
+      { $match: { ...q, userId: new mongoose.Types.ObjectId(userId) } },
+      {
+        $lookup: {
+          from: Message.collection.name,
+          let: { conversationId: "$_id" },
+          pipeline: [
+            { $match: { $expr: { $eq: ["$conversationId", "$$conversationId"] } } },
+            { $sort: { createdAt: -1, _id: -1 } },
+            { $limit: 1 },
+            { $project: { direction: 1, text: 1 } },
+          ],
+          as: "latestMessage",
+        },
+      },
+      {
+        $addFields: {
+          lastDirection: { $arrayElemAt: ["$latestMessage.direction", 0] },
+          lastPreview: { $arrayElemAt: ["$latestMessage.text", 0] },
+        },
+      },
+    ]
+    if (searchText) {
+      const escapedSearch = searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      const searchRegex = { $regex: escapedSearch, $options: "i" }
+      pipeline.push(
+        {
+          $lookup: {
+            from: Brand.collection.name,
+            let: { brandId: "$brandId" },
+            pipeline: [
+              { $match: { $expr: { $eq: ["$_id", "$$brandId"] } } },
+              { $project: { name: 1 } },
+            ],
+            as: "brandSearch",
+          },
+        },
+        { $addFields: { brandName: { $arrayElemAt: ["$brandSearch.name", 0] } } },
+        {
+          $lookup: {
+            from: BusinessMailbox.collection.name,
+            let: { mailboxAddress: "$brandEmail" },
+            pipeline: [
+              { $match: { $expr: { $eq: ["$address", "$$mailboxAddress"] } } },
+              { $project: { workspaceId: 1 } },
+              { $limit: 1 },
+            ],
+            as: "businessMailboxSearch",
+          },
+        },
+        {
+          $lookup: {
+            from: BusinessWorkspace.collection.name,
+            let: { workspaceId: { $arrayElemAt: ["$businessMailboxSearch.workspaceId", 0] } },
+            pipeline: [
+              { $match: { $expr: { $and: [
+                { $eq: ["$_id", "$$workspaceId"] },
+                { $eq: ["$status", "active"] },
+              ] } } },
+              { $project: { name: 1 } },
+              { $limit: 1 },
+            ],
+            as: "businessWorkspaceSearch",
+          },
+        },
+        { $addFields: { businessName: { $arrayElemAt: ["$businessWorkspaceSearch.name", 0] } } },
+        { $match: { $or: [
+          { brandName: searchRegex },
+          { businessName: searchRegex },
+          { brandEmail: searchRegex },
+          { subject: searchRegex },
+          { lastPreview: searchRegex },
+        ] } },
+      )
+    }
+    if (direction) pipeline.push({ $match: { lastDirection: direction } })
+    if (coldOnly) pipeline.push({ $match: { lastDirection: { $ne: "inbound" } } })
+    pipeline.push(
+      { $sort: sort },
+      {
+        $facet: {
+          rows: [{ $skip: skip }, { $limit: limit }],
+          totals: [{ $count: "value" }],
+        },
+      },
+    )
+    const [result] = await Conversation.aggregate(pipeline)
+    convs = result?.rows || []
+    total = result?.totals?.[0]?.value || 0
+  } else {
+    const [pageRows, count] = await Promise.all([
+      Conversation.find(q).sort(sort).skip(skip).limit(limit).lean(),
+      Conversation.countDocuments(q),
+    ])
+    convs = pageRows
+    total = count
+  }
   const hasMore = skip + convs.length < total
 
   // Fetch brands em batch — pula convs sem brandId (inbound de sender desconhecido)
@@ -148,7 +268,7 @@ export async function listConversationsHandler(req: Request, res: Response) {
     Promise.all(
       convs.map(c =>
         Message.findOne({ conversationId: c._id })
-          .sort({ createdAt: -1 })
+          .sort({ createdAt: -1, _id: -1 })
           .select({ direction: 1, subject: 1, text: 1, createdAt: 1 })
           .lean(),
       ),

@@ -3210,6 +3210,10 @@ export async function listConversations(opts?: {
   trash?: boolean
   limit?: number
   page?: number
+  search?: string
+  direction?: "inbound" | "outbound"
+  excludeArchived?: boolean
+  sortBy?: "newest" | "oldest" | "unread" | "most_replies"
   before?: string
   beforeId?: string
   includeTotalUnread?: boolean
@@ -3226,6 +3230,10 @@ export async function listConversations(opts?: {
   const qs = new URLSearchParams()
   if (opts?.status) qs.set("status", opts.status)
   if (opts?.trash)  qs.set("trash", "true")
+  if (opts?.search) qs.set("search", opts.search)
+  if (opts?.direction) qs.set("direction", opts.direction)
+  if (opts?.excludeArchived) qs.set("excludeArchived", "true")
+  if (opts?.sortBy) qs.set("sortBy", opts.sortBy)
   if (opts?.dateFrom) qs.set("dateFrom", opts.dateFrom)
   if (opts?.dateTo) qs.set("dateTo", opts.dateTo)
   if (opts?.sender) qs.set("sender", opts.sender)

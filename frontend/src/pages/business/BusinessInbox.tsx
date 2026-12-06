@@ -7,6 +7,7 @@ import {
 import Portal from "../../components/Portal"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
 import { scrollElementToTopOfContainer } from "../../lib/scrollToLatestMessage"
+import { prepareEmailHtmlForExternalLinks } from "../../lib/emailHtmlLinks"
 import {
   bulkUpdateBusinessConversations,
   createBusinessInboxCategory,
@@ -175,6 +176,7 @@ function BusinessComposeField({ label, value, onChange, type = "text", placehold
 function AutoHeightBusinessEmail({ html, title }: { html: string; title: string }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const [height, setHeight] = useState(48)
+  const safeHtml = useMemo(() => prepareEmailHtmlForExternalLinks(html), [html])
 
   useEffect(() => {
     const frame = frameRef.current
@@ -220,9 +222,9 @@ function AutoHeightBusinessEmail({ html, title }: { html: string; title: string 
       frameDocument?.removeEventListener("load", measure, true)
       observer?.disconnect()
     }
-  }, [html])
+  }, [safeHtml])
 
-  return <iframe ref={frameRef} title={title} sandbox="allow-same-origin" scrolling="no" srcDoc={html} style={{ height }} className="block w-full border-0 bg-white" />
+  return <iframe ref={frameRef} title={title} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" scrolling="no" srcDoc={safeHtml} style={{ height }} className="block w-full border-0 bg-white" />
 }
 
 export default function BusinessInbox() {
