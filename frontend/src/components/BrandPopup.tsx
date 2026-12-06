@@ -103,6 +103,7 @@ function BrandPopupContent({
   }, [brand])
 
   const [selectedEmails, setSelectedEmails] = useState<string[]>([])
+  const [platformInboxInfoOpen, setPlatformInboxInfoOpen] = useState(true)
   const [allTemplates, setAllTemplates] = useState<Template[]>([])
   const [selectedId, setSelectedId] = useState("")
   const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null)
@@ -694,16 +695,25 @@ function BrandPopupContent({
       return
     }
 
-    const fuStepReady = (step: FollowupDraftStep) => step.mode === "template"
-      ? !!step.templateId
-      : isBodyFilled(step.body)
+    const fuStepReady = (step: FollowupDraftStep) => {
+      const templateBody = step.mode === "template"
+        ? followupTemplates.find((template) => template.id === step.templateId)?.body
+        : undefined
+      return (step.mode !== "template" || !!step.templateId)
+        && isBodyFilled(templateBody || step.body)
+    }
     if (hasFollowups(user?.plan) && fuEnabled && (!fuSteps.length || fuSteps.some((step) => !fuStepReady(step)))) {
-      setToast({ type: "info", message: "Complete each enabled follow-up with a message or a saved template." })
+      setToast({ type: "error", message: "Auto follow-up is on, but a message is empty. Add text to every enabled follow-up or turn Auto follow-up off." })
+      document.querySelector<HTMLElement>('[data-tour="contact-followup"]')?.scrollIntoView({ behavior: "smooth", block: "nearest" })
       return
     }
-    const onrReady = onrMode === "template" ? !!onrTemplateId : isBodyFilled(onrBody)
+    const onrTemplateBody = openedNoreplyTemplates.find((template) => template.id === onrTemplateId)?.body
+    const onrReady = onrMode === "template"
+      ? !!onrTemplateId && isBodyFilled(onrTemplateBody || onrBody)
+      : isBodyFilled(onrBody)
     if (hasOpenedNoReply(user?.plan) && onrEnabled && !onrReady) {
-      setToast({ type: "info", message: "Add a message or choose a template for the opened-without-reply follow-up." })
+      setToast({ type: "error", message: "Opened but no reply is on, but its message is empty. Add text or turn this reminder off." })
+      document.querySelector<HTMLElement>('[data-tour="contact-followup"]')?.scrollIntoView({ behavior: "smooth", block: "nearest" })
       return
     }
 
@@ -1003,9 +1013,14 @@ function BrandPopupContent({
                   <p className="text-sm text-[#64748b]">No email available for this brand.</p>
                 ) : (
                   <>
-                  {options.some(opt => isPlatformMailboxAddress(opt.email)) && <div className="rounded-xl border border-[#e7def7] bg-[#f8f5fc] px-3 py-2 text-[11px] leading-relaxed text-[#62577e]">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-[#5e51a8]"><WeCollabVerifiedBadge iconOnly size={14} title="Verified WeCollab inbox. Messages stay inside the platform and do not use Creator email credits." /> WeCollab inbox</span>
-                    <span className="ml-1">Verified internal contact. Messages stay inside the platform and do not use Creator email credits. Free contacts are open to every plan; PRO contacts require Pro or above.</span>
+                  {options.some(opt => isPlatformMailboxAddress(opt.email)) && platformInboxInfoOpen && <div className="mb-3 flex items-start gap-3 rounded-xl border border-[#e7def7] bg-[#f8f5fc] px-3 py-2 text-[11px] leading-relaxed text-[#62577e]">
+                    <p className="min-w-0 flex-1">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[#5e51a8]"><WeCollabVerifiedBadge iconOnly size={14} title="Verified WeCollab inbox. Messages stay inside the platform and do not use Creator email credits." /> WeCollab inbox</span>
+                      <span className="ml-1">Verified internal contact. Messages stay inside the platform and do not use Creator email credits. Free contacts are open to every plan; PRO contacts require Pro or above.</span>
+                    </p>
+                    <button type="button" onClick={() => setPlatformInboxInfoOpen(false)} aria-label="Dismiss WeCollab inbox information" title="Dismiss" className="-mr-1 -mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-full text-[#82799a] transition hover:bg-white hover:text-[#5e51a8]">
+                      <X size={14} />
+                    </button>
                   </div>}
                   <div className="flex flex-wrap gap-2">
                     {options.map(opt => {
