@@ -8,6 +8,7 @@ import {
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
 import { UserPicker } from "../components/admin/UserPicker"
+import { prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 import {
   isAdmin,
   listAdminAiLogs, getAdminAiLog,
@@ -606,10 +607,10 @@ export default function AdmAiLogs() {
                           <div className="text-[10px] font-bold text-[#98a2b3] uppercase tracking-wider mb-1">Body (HTML)</div>
                           <iframe
                             title="Generated email HTML body"
-                            sandbox=""
+                            sandbox="allow-popups allow-popups-to-escape-sandbox"
                             referrerPolicy="no-referrer"
                             loading="lazy"
-                            srcDoc={detail.output.body || "(empty)"}
+                            srcDoc={prepareEmailHtmlForExternalLinks(detail.output.body || "(empty)")}
                             className="block min-h-[220px] w-full rounded-xl border border-[#e6e8ec] bg-white"
                           />
                           <details className="mt-2">
