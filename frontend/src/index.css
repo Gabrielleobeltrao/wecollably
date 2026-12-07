@@ -148,3 +148,66 @@ body,
     -webkit-appearance: textfield;
   }
 }
+
+/* Manager chat panel uses explicit geometry so it remains visible even before
+   Tailwind's dev scanner refreshes after a component change. */
+.manager-chat-panel {
+  position: fixed;
+  inset: 8px;
+  z-index: 400;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #e7e2ef;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 22px 80px rgba(35, 28, 64, 0.24);
+}
+
+.manager-chat-toast-stack {
+  position: fixed;
+  right: 12px;
+  bottom: calc(88px + env(safe-area-inset-bottom));
+  z-index: 850;
+  width: min(360px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.manager-chat-typing-dot {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #8b68aa;
+  animation: manager-chat-thinking 0.9s ease-in-out infinite;
+}
+
+@keyframes manager-chat-thinking {
+  0%, 60%, 100% { opacity: 0.35; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
+
+@media (min-width: 768px) {
+  .manager-chat-panel {
+    inset: auto 24px 24px auto;
+    width: min(900px, calc(100vw - 48px));
+    height: min(700px, calc(100vh - 48px));
+    height: min(700px, calc(100dvh - 48px));
+  }
+}
+
+@media (min-width: 640px) {
+  .manager-chat-toast-stack {
+    right: 24px;
+    bottom: 96px;
+    width: min(380px, calc(100vw - 48px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .manager-chat-typing-dot {
+    animation: none;
+    opacity: 1;
+  }
+}

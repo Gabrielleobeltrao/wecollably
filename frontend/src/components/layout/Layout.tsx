@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { useEffect, useState } from "react"
+import { useLocation } from "react-router-dom"
 import Menu from "./Menu"
 import EmailVerificationGate from "../EmailVerificationGate"
 import ProductTour from "../ProductTour"
@@ -7,11 +8,14 @@ import FirstPitchGuide from "../FirstPitchGuide"
 import PlanWelcomePopup from "../PlanWelcomePopup"
 import GlobalLoadingOverlay from "../GlobalLoadingOverlay"
 import { PwaInstallProvider } from "../PwaInstallProvider"
+import CreatorManagerChat from "../CreatorManagerChat"
 import { fetchCurrentUser, updateUserTimezone, type PendingPlanWelcome } from "../../lib/api"
 
 type LayoutProps = { children: ReactNode }
 
 export default function Layout({ children }: LayoutProps) {
+  const location = useLocation()
+  const showManagerChat = !location.pathname.startsWith("/adm")
   // Popup de welcome quando user sobe de tier (admin ou Stripe). Carrega o
   // user no mount; se vier com pendingPlanWelcome, mostra popup. Dismiss
   // limpa no backend.
@@ -43,6 +47,7 @@ export default function Layout({ children }: LayoutProps) {
       <div className="flex-1 overflow-auto relative z-10 pb-[60px] lg:pb-0">
         <PwaInstallProvider>{children}</PwaInstallProvider>
       </div>
+      {showManagerChat && <CreatorManagerChat />}
       <GlobalLoadingOverlay />
       {/* Bloqueia interação até verificar email (popup sem botão de fechar) */}
       <EmailVerificationGate />
