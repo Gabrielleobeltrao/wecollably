@@ -14,7 +14,7 @@ import AccountMultiSelect from "../components/admin/AccountMultiSelect"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
 import { scrollElementToTopOfContainer } from "../lib/scrollToLatestMessage"
-import { prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
+import { bindEmailHtmlLinkClicks, prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 import Toast from "../components/Toast"
 import {
   isAdmin,
@@ -2367,7 +2367,7 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
             </Field>
             <Field label="Body">
               {readOnly
-                ? <iframe title="Email body preview" sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(html)} className="block min-h-[360px] w-full rounded-2xl border border-[#e6e8ec] bg-white" />
+                ? <iframe title="Email body preview" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(html)} onLoad={(event) => bindEmailHtmlLinkClicks(event.currentTarget)} className="block min-h-[360px] w-full rounded-2xl border border-[#e6e8ec] bg-white" />
                 : <SimpleEmailEditor value={html} subject={subject} onChange={setHtml} />}
             </Field>
 
@@ -4312,7 +4312,7 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
                         {message.trackingEnabled && <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-semibold ${message.clickCount ? "bg-pink-50 text-[#bf2d99]" : "bg-[#f0f2f6] text-[#64748b]"}`}><MousePointerClick size={10} /> {message.clickCount} {message.clickCount === 1 ? "click" : "clicks"}</span>}
                       </div>}
                     </div>
-                    <div className="px-4 py-4">{message.html ? <iframe title={`Email content from ${message.fromAddress}`} sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(message.html)} className="min-h-[220px] w-full border-0" /> : <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-[#334155]">{message.text || "(empty message)"}</pre>}</div>
+                    <div className="px-4 py-4">{message.html ? <iframe title={`Email content from ${message.fromAddress}`} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(message.html)} onLoad={(event) => bindEmailHtmlLinkClicks(event.currentTarget)} className="min-h-[220px] w-full border-0" /> : <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-[#334155]">{message.text || "(empty message)"}</pre>}</div>
                     {!!message.clicks?.length && <div className="border-t border-[#f0f2f6] px-4 py-3"><div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#bf2d99]">Clicked links</div><div className="space-y-1.5">{message.clicks.slice().reverse().slice(0, 5).map((click, index) => <div key={`${click.at}-${index}`} className="flex min-w-0 justify-between gap-3 text-[9px]"><span className="min-w-0 break-all text-[#475569]">{click.url}</span><span className="shrink-0 text-[#98a2b3]">{new Date(click.at).toLocaleString()}</span></div>)}</div></div>}
                     {!!message.attachments?.length && <div className="border-t border-[#e6e8ec] px-4 py-3"><div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Attachments</div><div className="flex flex-wrap gap-2">{message.attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" disabled={!attachment.downloadable} onClick={() => downloadAttachment(message, index)} className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#e6e8ec] px-3 py-2 text-[10px] font-semibold text-[#5e51a8] disabled:opacity-40"><span className="truncate">{attachment.filename}</span><span className="shrink-0 text-[#98a2b3]">{attachment.size ? `${Math.ceil(attachment.size / 1024)} KB` : ""}</span></button>)}</div></div>}
                     {message.status === "failed" && <p className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-600">{message.error || "Message failed to send."}</p>}
@@ -5087,7 +5087,7 @@ function EmailPreview({ subject, html, title }: { subject: string; html: string;
         // overflow-x-auto pra wide HTML (CTAs com padding fixo, tabelas) não
         // ficarem clipped — scroll horizontal natural se passar do width.
         <div className="px-4 py-4 overflow-x-auto">
-          <iframe title={title || "Rendered email"} sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(html)} className="block min-h-[360px] w-full border-0 bg-white" />
+          <iframe title={title || "Rendered email"} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(html)} onLoad={(event) => bindEmailHtmlLinkClicks(event.currentTarget)} className="block min-h-[360px] w-full border-0 bg-white" />
         </div>
       ) : (
         <pre className="px-4 py-3 text-[11px] text-[#64748b] whitespace-pre-wrap break-words font-mono">{html}</pre>

@@ -8,7 +8,7 @@ import {
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
 import { UserPicker, Combobox, type ComboItem } from "../components/admin/UserPicker"
-import { prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
+import { bindEmailHtmlLinkClicks, prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 import {
   isAdmin,
   listAdminEmails, getAdminEmail, listBrands, toPublicUrl,
@@ -556,10 +556,11 @@ export default function AdmEmails() {
                       detail.html ? (
                         <iframe
                           title="Email HTML body"
-                          sandbox="allow-popups allow-popups-to-escape-sandbox"
+                          sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                           referrerPolicy="no-referrer"
                           loading="lazy"
                           srcDoc={prepareEmailHtmlForExternalLinks(detail.html)}
+                          onLoad={(event) => bindEmailHtmlLinkClicks(event.currentTarget)}
                           className="block min-h-[360px] w-full rounded-2xl border border-[#e6e8ec] bg-white"
                         />
                       ) : (

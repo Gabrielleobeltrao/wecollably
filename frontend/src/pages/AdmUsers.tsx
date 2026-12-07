@@ -12,7 +12,7 @@ import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
 import Toast from "../components/Toast"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import AiSelect from "../components/AiSelect"
-import { prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
+import { bindEmailHtmlLinkClicks, prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 import {
   AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
   AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
@@ -1424,10 +1424,11 @@ export default function AdmUsers() {
                             {m.html ? (
                               <iframe
                                 title={`Email message from ${isOut ? "creator" : "brand"}`}
-                                sandbox="allow-popups allow-popups-to-escape-sandbox"
+                                sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                                 referrerPolicy="no-referrer"
                                 loading="lazy"
                                 srcDoc={prepareEmailHtmlForExternalLinks(m.html)}
+                                onLoad={(event) => bindEmailHtmlLinkClicks(event.currentTarget)}
                                 className="block min-h-[220px] w-full rounded-xl border-0 bg-white"
                               />
                             ) : (

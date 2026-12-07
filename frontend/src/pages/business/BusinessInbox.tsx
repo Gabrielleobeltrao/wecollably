@@ -7,7 +7,7 @@ import {
 import Portal from "../../components/Portal"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
 import { scrollElementToTopOfContainer } from "../../lib/scrollToLatestMessage"
-import { prepareEmailHtmlForExternalLinks } from "../../lib/emailHtmlLinks"
+import { bindEmailHtmlLinkClicks, prepareEmailHtmlForExternalLinks } from "../../lib/emailHtmlLinks"
 import {
   bulkUpdateBusinessConversations,
   createBusinessInboxCategory,
@@ -203,6 +203,7 @@ function AutoHeightBusinessEmail({ html, title }: { html: string; title: string 
       frameDocument = frame.contentDocument
       if (!frameDocument) return
       contentBound = true
+      bindEmailHtmlLinkClicks(frame)
       measure()
       frameDocument.addEventListener("load", measure, true)
       if (typeof ResizeObserver !== "undefined") {

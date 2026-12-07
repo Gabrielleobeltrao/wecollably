@@ -7,7 +7,7 @@ import ComposeEmailModal from "../components/ComposeEmailModal"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
 import { scrollElementToTopOfContainer } from "../lib/scrollToLatestMessage"
-import { prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
+import { bindEmailHtmlLinkClicks, prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 import {
   listConversations,
   listEmailDrafts,
@@ -238,6 +238,7 @@ function ConversationEmailFrame({ html }: { html: string }) {
 
   function handleLoad(event: React.SyntheticEvent<HTMLIFrameElement>) {
     const frame = event.currentTarget
+    bindEmailHtmlLinkClicks(frame)
     observerRef.current?.disconnect()
 
     let doc: Document | null = null

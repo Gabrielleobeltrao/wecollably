@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { Eye, Monitor, Smartphone, X } from "lucide-react"
 import Portal from "./Portal"
-import { prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
+import { bindEmailHtmlLinkClicks, prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 
 type Props = {
   open: boolean
@@ -84,8 +84,9 @@ export default function EmailHtmlPreview({ open, onClose, html, subject, title =
               )}
               <iframe
                 title="Rendered email body"
-                sandbox="allow-popups allow-popups-to-escape-sandbox"
+                sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                 srcDoc={prepareEmailHtmlForExternalLinks(documentHtml)}
+                onLoad={(event) => bindEmailHtmlLinkClicks(event.currentTarget)}
                 className="block h-[calc(100vh-150px)] min-h-[320px] max-h-[720px] w-full border-0 bg-white sm:h-[calc(92vh-190px)]"
               />
             </div>
