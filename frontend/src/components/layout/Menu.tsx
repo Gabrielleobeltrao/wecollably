@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit } from "lucide-react"
 import { useSession } from "../../lib/authClient"
 import { BrandLogoMark } from "../BrandIdentity"
 
@@ -91,6 +91,13 @@ export default function Menu() {
     icon: <Bell {...ICON_PROPS} />,
   }
 
+  const pageAdmAITeam = {
+    key: "aiTeam",
+    label: "AI Team",
+    path: "/adm/ai-team",
+    icon: <BrainCircuit {...ICON_PROPS} />,
+  }
+
   // Users, Email logs, AI logs movidos pra botões DENTRO do Admin Overview.
   // Mantidos como rotas (/adm/users, /adm/emails, /adm/ai-logs) — só não
   // aparecem mais na navegação primária.
@@ -114,7 +121,7 @@ export default function Menu() {
   // =========================================================
   function SidebarDesktop() {
     const pages = isAdminRoute
-      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
+      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
       : [pageHome, pageInbox, pageBrands, pageTemplate]
 
     return (
@@ -139,7 +146,7 @@ export default function Menu() {
                     <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{page.label}</span>
                     <span
                       className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
-                        location.pathname === page.path ? "bg-white" : "bg-opacity-0"
+                        location.pathname === page.path || (page.key === "aiTeam" && location.pathname.startsWith(`${page.path}/`)) ? "bg-white" : "bg-opacity-0"
                       }`}
                     />
                   </Link>
@@ -173,8 +180,10 @@ export default function Menu() {
     const isAdm = role === "Adm"
     const adminMode = isAdm && isAdminRoute
     const navPages = adminMode
-      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications]
+      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
       : [pageInbox, pageBrands, pageTemplate]
+    const navItemSize = adminMode ? "h-[34px] w-[34px]" : "h-[40px] w-[40px]"
+    const navIconClass = adminMode ? "[&_svg]:h-5 [&_svg]:w-5" : "[&_svg]:h-6 [&_svg]:w-6"
 
     // O logo sempre volta ao espaço do creator; os quatro itens ao lado mudam
     // conforme a área atual (creator ou administração).
@@ -196,9 +205,9 @@ export default function Menu() {
           data-tour-mobile={!adminMode && page.key !== "home" ? `nav-${page.key}` : undefined}
           aria-label={page.label}
           title={page.label}
-          className={`flex h-[40px] w-[40px] items-center justify-center text-white ${location.pathname === page.path ? "rounded-full bg-white/15" : ""}`}
+          className={`flex ${navItemSize} items-center justify-center text-white ${location.pathname === page.path || (page.key === "aiTeam" && location.pathname.startsWith(`${page.path}/`)) ? "rounded-full bg-white/15" : ""}`}
         >
-          <div className="[&_svg]:h-6 [&_svg]:w-6">{page.icon}</div>
+          <div className={navIconClass}>{page.icon}</div>
         </Link>
       ),
     }))
@@ -208,8 +217,8 @@ export default function Menu() {
       {
         key: pageProfile.key,
         render: (
-          <Link to={pageProfile.path} aria-label={pageProfile.label} title={pageProfile.label} className="flex h-[40px] w-[40px] items-center justify-center text-white">
-            <div className="[&_svg]:h-6 [&_svg]:w-6">{pageProfile.icon}</div>
+          <Link to={pageProfile.path} aria-label={pageProfile.label} title={pageProfile.label} className={`flex ${adminMode ? "h-[34px] w-[34px]" : "h-[40px] w-[40px]"} items-center justify-center text-white`}>
+            <div className={navIconClass}>{pageProfile.icon}</div>
           </Link>
         ),
       },
@@ -219,13 +228,13 @@ export default function Menu() {
       <>
         <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-[200]">
           <div className="mx-auto max-w-[420px] px-3 pt-[8px] pb-[8px]">
-            <div className="rounded-[18px] gradient-brand text-white shadow-xl flex items-center justify-between px-3 py-1.5">
-              <div className="flex items-center gap-2">
+            <div className={`rounded-[18px] gradient-brand text-white shadow-xl flex items-center justify-between ${adminMode ? "gap-1 px-2 py-1.5" : "px-3 py-1.5"}`}>
+              <div className={`flex items-center ${adminMode ? "gap-1" : "gap-2"}`}>
                 {leftGroup.map(col => (
                   <div key={col.key} className="flex items-center justify-center">{col.render}</div>
                 ))}
               </div>
-              <div className="flex items-center gap-2">
+              <div className={`flex items-center ${adminMode ? "gap-1" : "gap-2"}`}>
                 {rightGroup.map(col => (
                   <div key={col.key} className="flex items-center justify-center">{col.render}</div>
                 ))}

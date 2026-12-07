@@ -19,6 +19,18 @@ import AdmEmails from './pages/AdmEmails'
 import AdmAiLogs from './pages/AdmAiLogs'
 import AdmMarketing from './pages/AdmMarketing'
 import AdmNotifications from './pages/AdmNotifications'
+import AITeamLayout from './pages/admin/ai-team/AITeamLayout'
+import AIOverview from './pages/admin/ai-team/AIOverview'
+import AIOrganization from './pages/admin/ai-team/AIOrganization'
+import AIAgents from './pages/admin/ai-team/AIAgents'
+import AIAgentDetail from './pages/admin/ai-team/AIAgentDetail'
+import AIExecutionLogs from './pages/admin/ai-team/AIExecutionLogs'
+import AIExecutionDetail from './pages/admin/ai-team/AIExecutionDetail'
+import AIUsageCosts from './pages/admin/ai-team/AIUsageCosts'
+import AITools from './pages/admin/ai-team/AITools'
+import AIToolDetail from './pages/admin/ai-team/AIToolDetail'
+import AIDepartmentDetail from './pages/admin/ai-team/AIDepartmentDetail'
+import AIAutomations from './pages/admin/ai-team/AIAutomations'
 // import AdmSearchEmail from './pages/AdmSearchEmail'
 import Inbox from './pages/Inbox'
 import ForgotPassword from './pages/ForgotPassword'
@@ -285,6 +297,20 @@ function App() {
               </Layout>
             }
           />
+
+          <Route path="/adm/ai-team" element={<Layout><AITeamLayout /></Layout>}>
+            <Route index element={<AIOverview />} />
+            <Route path="organization" element={<AIOrganization />} />
+            <Route path="organization/:departmentId" element={<AIDepartmentDetail />} />
+            <Route path="agents" element={<AIAgents />} />
+            <Route path="agents/:agentId" element={<AIAgentDetail />} />
+            <Route path="tools" element={<AITools />} />
+            <Route path="tools/:toolName" element={<AIToolDetail />} />
+            <Route path="automations" element={<AIAutomations />} />
+            <Route path="executions" element={<AIExecutionLogs />} />
+            <Route path="executions/:executionId" element={<AIExecutionDetail />} />
+            <Route path="usage" element={<AIUsageCosts />} />
+          </Route>
 
           {/* <Route 
             path="/adm/searchemail"
