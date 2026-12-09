@@ -1,6 +1,10 @@
 import type { ReactNode } from "react"
 import { Check, CircleAlert, CircleDashed, Clock3, X } from "lucide-react"
-import type { AgentStatus, AITeamAgent, LogStatus, ModelName } from "../../../lib/aiTeamMockData"
+
+type AgentStatus = "Active" | "Idle" | "Degraded" | "Planned"
+type LogStatus = "Succeeded" | "Failed" | "Partial" | "running" | "succeeded" | "partial" | "failed" | "blocked" | "skipped"
+type AITeamAgent = { initials: string; color: string }
+type ModelName = string
 
 export function AIPageHeader({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description: string; action?: ReactNode }) {
   return <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -41,14 +45,17 @@ export function AIMetricCard({ label, value, detail, icon: Icon, tone = "violet"
 }
 
 export function AIStatusBadge({ status }: { status: AgentStatus | LogStatus }) {
-  const style = status === "Active" || status === "Succeeded"
+  const normalized = String(status).toLowerCase()
+  const style = status === "Active" || normalized === "succeeded"
     ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-    : status === "Idle" || status === "Partial"
+    : status === "Planned"
+      ? "border-[#ddd6eb] bg-[#f6f4fa] text-[#77718f]"
+      : status === "Idle" || normalized === "partial" || normalized === "running"
       ? "border-amber-200 bg-amber-50 text-amber-700"
-      : status === "Degraded" || status === "Failed"
+      : status === "Degraded" || normalized === "failed"
         ? "border-rose-200 bg-rose-50 text-rose-700"
         : "border-[#e9e5ef] bg-[#f8f7fb] text-[#77718f]"
-  const Icon = status === "Active" || status === "Succeeded" ? Check : status === "Idle" || status === "Partial" ? CircleDashed : status === "Failed" || status === "Degraded" ? X : CircleAlert
+  const Icon = status === "Active" || normalized === "succeeded" ? Check : status === "Planned" ? CircleDashed : status === "Idle" || normalized === "partial" || normalized === "running" ? CircleDashed : normalized === "failed" || status === "Degraded" ? X : CircleAlert
   return <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[9px] font-bold leading-none ${style}`}><Icon size={10} />{status}</span>
 }
 
@@ -71,6 +78,14 @@ export function AIEmptyState({ title, description }: { title: string; descriptio
   </div>
 }
 
+export function AILoadingState({ label = "Loading live AI Team data…" }: { label?: string }) {
+  return <div role="status" className="rounded-2xl border border-[#e9e5ef] bg-white px-5 py-10 text-center text-xs font-medium text-[#89839a]">{label}</div>
+}
+
+export function AIRequestError({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-4 text-xs text-rose-800"><p>{message}</p>{onRetry && <button type="button" onClick={onRetry} className="mt-2 font-bold underline">Retry</button>}</div>
+}
+
 export function formatCompact(value: number) {
   return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value)
 }
@@ -80,6 +95,7 @@ export function formatNumber(value: number) {
 }
 
 export function formatUsd(value: number, compact = false) {
+  if (!Number.isFinite(value)) return "—"
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: compact ? "compact" : "standard", maximumFractionDigits: compact ? 2 : 4 }).format(value)
 }
 

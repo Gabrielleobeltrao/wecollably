@@ -272,11 +272,14 @@ function serializeWorkspace(workspace: any) {
       : [],
     tags: Array.isArray(workspace.tags) ? workspace.tags : [],
     website: workspace.website || "",
+    directoryVisible: workspace.directoryVisible !== false,
     contactEmail: workspace.contactEmail || "",
     contactEmailVisible: workspace.contactEmailVisible !== false,
     city: workspace.city || "",
     country: workspace.country || "",
     bannerUrl: workspace.hasBanner ? `/business/public/workspaces/${workspaceId}/banner?v=${version}` : "",
+    profileBannerUrl: workspace.hasBanner ? `/business/public/workspaces/${workspaceId}/banner?v=${version}` : "",
+    cardBannerUrl: workspace.hasCardBanner ? `/business/public/workspaces/${workspaceId}/card-banner?v=${version}` : "",
     logoUrl: workspace.hasLogo ? `/business/public/workspaces/${workspaceId}/logo?v=${version}` : workspace.logoUrl || "",
     contacts: (workspace.contacts || []).map((contact: any) => ({
       id: String(contact._id), name: contact.name || "", email: contact.email || "", visible: contact.visible !== false,
@@ -316,6 +319,27 @@ function permissionForMailbox(permissions: BusinessAccessPermissions, mailboxId:
   }
 }
 
+function permissionsForBusinessOverview(
+  permissions: BusinessAccessPermissions,
+  mailboxes: any[],
+  ownMailboxId: string | null,
+): BusinessAccessPermissions {
+  const mailboxPermissions = mailboxes.map((mailbox) => {
+    const mailboxId = String(mailbox._id)
+    const rolePermission = permissionForMailbox(permissions, mailboxId)
+    return mailboxId === ownMailboxId ? { ...rolePermission, canReadInbox: true } : rolePermission
+  })
+  const readableMailboxIds = mailboxPermissions.filter((permission) => permission.canReadInbox).map((permission) => permission.mailboxId)
+  return {
+    ...permissions,
+    canReadInbox: readableMailboxIds.length > 0,
+    canManageInbox: mailboxPermissions.some((permission) => permission.canManageInbox),
+    canSendEmail: mailboxPermissions.some((permission) => permission.canSendEmail),
+    mailboxIds: readableMailboxIds,
+    mailboxPermissions,
+  }
+}
+
 function permissionOverridesDiffer(base: BusinessAccessPermissions, effective: BusinessAccessPermissions) {
   if (BUSINESS_PERMISSION_KEYS.some((key) => base[key] !== effective[key])) return true
   if (base.mailboxIds === null !== (effective.mailboxIds === null)) return true
@@ -334,7 +358,10 @@ function permissionOverridesDiffer(base: BusinessAccessPermissions, effective: B
 
 function memberMailboxIds(req: Request): string[] | null {
   if (["owner", "admin"].includes(String(req.businessMembership?.role))) return null
-  return resolveBusinessAccessPermissions(req.businessMembership).mailboxIds
+  const permissions = resolveBusinessAccessPermissions(req.businessMembership)
+  if (permissions.mailboxIds === null) return null
+  const ownMailboxId = String(req.businessMembership?.ownMailboxId || "")
+  return [...new Set([...permissions.mailboxIds, ...(ownMailboxId ? [ownMailboxId] : [])])]
 }
 
 type BusinessTeamPageOptions = { page?: unknown; pageSize?: unknown; search?: unknown; role?: unknown }
@@ -444,10 +471,10 @@ async function businessOverview(req: Request) {
   ])
   const fromUser = req.user as any
   const domain = getMailDomain()
-  const permissions = resolveBusinessAccessPermissions(membership)
+  const rolePermissions = resolveBusinessAccessPermissions(membership)
   const mayManage = ["owner", "admin"].includes(String(membership.role))
-  const mayManageTeam = mayManage || permissions.canManageTeam
-  const mayManageRoles = mayManage || permissions.canManageRoles
+  const mayManageTeam = mayManage || rolePermissions.canManageTeam
+  const mayManageRoles = mayManage || rolePermissions.canManageRoles
   // Every Business team account owns an internal inbox, even when its address
   // is hidden from the public Creator directory. Backfill older memberships
   // while preserving mailboxes intentionally archived.
@@ -464,6 +491,12 @@ async function businessOverview(req: Request) {
 
   // Keep archived addresses visible so their inbox history is still reachable.
   const mailboxes = await BusinessMailbox.find({ workspaceId: workspace._id }).sort({ isActive: -1, isPrimary: -1, createdAt: 1 }).lean()
+  const currentPlatformEmail = String(fromUser?.role === "Business" && domain && normalizeEmail(fromUser?.email).endsWith(`@${domain.toLowerCase()}`)
+    ? normalizeEmail(fromUser.email)
+    : fromUser?.username && domain ? `${String(fromUser.username).trim().toLowerCase()}@${domain.toLowerCase()}` : "")
+  const ownMailboxId = String(membership.ownMailboxId || mailboxes.find((mailbox: any) => normalizeEmail(mailbox.address) === currentPlatformEmail)?._id || "") || null
+  membership.ownMailboxId = ownMailboxId
+  const permissions = permissionsForBusinessOverview(rolePermissions, mailboxes, ownMailboxId)
   const visibleMailboxes = mayManageTeam || mayManageRoles || (permissions.canReadInbox && permissions.mailboxIds === null)
     ? mailboxes
     : permissions.canReadInbox
@@ -477,7 +510,8 @@ async function businessOverview(req: Request) {
     workspace: serializeWorkspace(workspace),
     membership: {
       userId: currentUserId(req), role: membership.role, customRoleId: membership.customRoleId ? String(membership.customRoleId) : null,
-      permissions, showEmailToCreators: membership.showEmailToCreators === true,
+      customRoleName: membership.customRoleName || null,
+      ownMailboxId, permissions, showEmailToCreators: membership.showEmailToCreators === true,
       firstName: String(fromUser?.firstName || fromUser?.name || "").trim().split(/\s+/)[0] || "",
     },
     team: teamPage.members,
@@ -1448,6 +1482,10 @@ export async function updateBusinessWorkspace(req: Request, res: Response) {
     }
     patch.website = value
   }
+  if (body.directoryVisible !== undefined) {
+    if (typeof body.directoryVisible !== "boolean") return res.status(400).json({ error: "business_directory_visibility_invalid" })
+    patch.directoryVisible = body.directoryVisible
+  }
   if (body.contactEmail !== undefined) {
     const value = normalizeEmail(body.contactEmail)
     if (!EMAIL_PATTERN.test(value)) return res.status(400).json({ error: "valid_business_contact_email_required" })
@@ -1541,9 +1579,27 @@ export async function uploadBusinessWorkspaceBanner(req: Request, res: Response)
     workspace.hasBanner = true
     await workspace.save()
     await syncWorkspaceBrand(workspace)
-    return res.json({ bannerUrl: serializeWorkspace(workspace).bannerUrl })
+    const serialized = serializeWorkspace(workspace)
+    return res.json({ bannerUrl: serialized.bannerUrl, profileBannerUrl: serialized.profileBannerUrl })
   } catch (error: any) {
     return res.status(400).json({ error: error?.message || "business_banner_upload_failed" })
+  }
+}
+
+export async function uploadBusinessWorkspaceCardBanner(req: Request, res: Response) {
+  const file = req.file
+  if (!file?.buffer) return res.status(400).json({ error: "business_card_banner_image_required" })
+  try {
+    const processed = await processImageUpload(file.buffer, file.mimetype)
+    const workspace: any = req.businessWorkspace
+    workspace.cardBannerData = processed.buffer
+    workspace.cardBannerMime = processed.mime
+    workspace.hasCardBanner = true
+    await workspace.save()
+    await syncWorkspaceBrand(workspace)
+    return res.json({ cardBannerUrl: serializeWorkspace(workspace).cardBannerUrl })
+  } catch (error: any) {
+    return res.status(400).json({ error: error?.message || "business_card_banner_upload_failed" })
   }
 }
 
@@ -1572,11 +1628,11 @@ export async function getBusinessWorkspaceBanner(req: Request, res: Response) {
   }
 }
 
-async function getPublicBusinessImage(workspaceId: string, kind: "logo" | "banner", res: Response) {
+async function getPublicBusinessImage(workspaceId: string, kind: "logo" | "banner" | "card-banner", res: Response) {
   if (!mongoose.isValidObjectId(workspaceId)) return res.status(404).send("Business image not found")
-  const dataField = kind === "logo" ? "logoData" : "bannerData"
-  const mimeField = kind === "logo" ? "logoMime" : "bannerMime"
-  const hasField = kind === "logo" ? "hasLogo" : "hasBanner"
+  const dataField = kind === "logo" ? "logoData" : kind === "banner" ? "bannerData" : "cardBannerData"
+  const mimeField = kind === "logo" ? "logoMime" : kind === "banner" ? "bannerMime" : "cardBannerMime"
+  const hasField = kind === "logo" ? "hasLogo" : kind === "banner" ? "hasBanner" : "hasCardBanner"
   const workspace: any = await BusinessWorkspace.findOne({ _id: workspaceId, status: "active" })
     .select(`+${dataField} +${mimeField} ${hasField} ${kind === "logo" ? "logoUrl" : ""}`)
     .lean()
@@ -1607,6 +1663,11 @@ export async function getPublicBusinessWorkspaceLogo(req: Request, res: Response
 export async function getPublicBusinessWorkspaceBanner(req: Request, res: Response) {
   try { return await getPublicBusinessImage(String(req.params.workspaceId || ""), "banner", res) }
   catch (error) { console.error("[getPublicBusinessWorkspaceBanner] failed:", error); return res.status(404).send("Business banner not found") }
+}
+
+export async function getPublicBusinessWorkspaceCardBanner(req: Request, res: Response) {
+  try { return await getPublicBusinessImage(String(req.params.workspaceId || ""), "card-banner", res) }
+  catch (error) { console.error("[getPublicBusinessWorkspaceCardBanner] failed:", error); return res.status(404).send("Business card banner not found") }
 }
 
 export async function createBusinessMailbox(req: Request, res: Response) {

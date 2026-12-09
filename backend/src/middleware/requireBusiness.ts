@@ -1,8 +1,10 @@
 import type { NextFunction, Request, Response } from "express"
 import { BusinessMembership, resolveBusinessAccessPermissions, type BusinessAccessPermissions, type BusinessMailboxPermission } from "../models/businessMembership.js"
+import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
 import { BusinessCustomRole } from "../models/businessCustomRole.js"
 import { User } from "../models/user.js"
+import { getMailDomain } from "../services/adminEmail.js"
 
 declare global {
   namespace Express {
@@ -24,7 +26,7 @@ export async function requireBusinessMember(req: Request, res: Response, next: N
     const workspace = await BusinessWorkspace.findOne({ _id: membership.workspaceId, status: "active" })
     if (!workspace) return res.status(404).json({ error: "business_workspace_not_found" })
 
-    const account: any = await User.findById(userId).select("role mustChangePassword").lean()
+    const account: any = await User.findById(userId).select("role mustChangePassword username email").lean()
     if (account?.role === "Business" && account.mustChangePassword === true) {
       return res.status(428).json({ error: "business_first_access_required" })
     }
@@ -53,6 +55,18 @@ export async function requireBusinessMember(req: Request, res: Response, next: N
       membership.customRoleName = customRole.name || ""
     }
 
+    // Every active Business member can read their own platform inbox. Any
+    // additional mailbox access still comes from the assigned role or override.
+    const domain = getMailDomain() || "wecollably.com"
+    const accountEmail = String(account?.email || "").trim().toLowerCase()
+    const platformEmail = accountEmail.endsWith(`@${domain.toLowerCase()}`)
+      ? accountEmail
+      : account?.username ? `${String(account.username).trim().toLowerCase()}@${domain.toLowerCase()}` : ""
+    const ownMailbox = platformEmail
+      ? await BusinessMailbox.findOne({ workspaceId: workspace._id, address: platformEmail }).select("_id").lean()
+      : null
+    membership.ownMailboxId = ownMailbox?._id ? String(ownMailbox._id) : null
+
     req.businessMembership = membership
     req.businessWorkspace = workspace
     return next()
@@ -77,6 +91,7 @@ const MAILBOX_PERMISSION_KEYS = new Set<BusinessPermissionKey>(["canReadInbox", 
 export function businessHasPermission(req: Request, permission: BusinessPermissionKey) {
   if (["owner", "admin"].includes(String(req.businessMembership?.role))) return true
   const permissions = resolveBusinessAccessPermissions(req.businessMembership)
+  if (permission === "canReadInbox" && req.businessMembership?.ownMailboxId) return true
   if (MAILBOX_PERMISSION_KEYS.has(permission) && permissions.mailboxPermissions) {
     return permissions.mailboxPermissions.some((mailbox) => mailbox.canReadInbox && mailbox[permission as keyof BusinessMailboxPermission] === true)
   }
@@ -89,18 +104,22 @@ export function businessMailboxPermission(req: Request, mailboxId: string): Busi
     return { mailboxId: String(mailboxId), canReadInbox: true, canManageInbox: true, canSendEmail: true }
   }
   const permissions = resolveBusinessAccessPermissions(req.businessMembership)
+  const ownMailboxId = String(req.businessMembership?.ownMailboxId || "")
+  let rolePermission: BusinessMailboxPermission
   if (permissions.mailboxPermissions) {
-    return permissions.mailboxPermissions.find((mailbox) => mailbox.mailboxId === String(mailboxId))
+    rolePermission = permissions.mailboxPermissions.find((mailbox) => mailbox.mailboxId === String(mailboxId))
       || { mailboxId: String(mailboxId), canReadInbox: false, canManageInbox: false, canSendEmail: false }
+  } else {
+    const inScope = permissions.mailboxIds === null || permissions.mailboxIds.includes(String(mailboxId))
+    const canReadInbox = permissions.canReadInbox && inScope
+    rolePermission = {
+      mailboxId: String(mailboxId),
+      canReadInbox,
+      canManageInbox: canReadInbox && permissions.canManageInbox,
+      canSendEmail: canReadInbox && permissions.canSendEmail,
+    }
   }
-  const inScope = permissions.mailboxIds === null || permissions.mailboxIds.includes(String(mailboxId))
-  const canReadInbox = permissions.canReadInbox && inScope
-  return {
-    mailboxId: String(mailboxId),
-    canReadInbox,
-    canManageInbox: canReadInbox && permissions.canManageInbox,
-    canSendEmail: canReadInbox && permissions.canSendEmail,
-  }
+  return ownMailboxId === String(mailboxId) ? { ...rolePermission, canReadInbox: true } : rolePermission
 }
 
 export function businessCanAccessMailbox(req: Request, mailboxId: string) {

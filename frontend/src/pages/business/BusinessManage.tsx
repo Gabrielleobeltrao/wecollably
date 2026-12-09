@@ -5,6 +5,7 @@ import Portal from "../../components/Portal"
 import {
   createBusinessCustomRole,
   createBusinessTeamMember,
+  deleteBusinessMailbox,
   deleteBusinessCustomRole,
   getBusinessTeamMembers,
   getBusinessTeamLoginOptions,
@@ -118,6 +119,7 @@ export default function BusinessManage() {
   const [initialAccessExpanded, setInitialAccessExpanded] = useState(false)
   const [createdAccount, setCreatedAccount] = useState<{ userId: string; platformEmail: string; recoveryEmail: string; accessCodeSent: boolean } | null>(null)
   const [busyId, setBusyId] = useState("")
+  const [mailboxesExpanded, setMailboxesExpanded] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const customLoginValid = /^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/.test(customLoginLocalPart.trim().toLowerCase())
@@ -331,6 +333,18 @@ export default function BusinessManage() {
     finally { setBusyId("") }
   }
 
+  async function archiveMailbox(mailbox: BusinessWorkspaceOverview["mailboxes"][number]) {
+    if (!isAdmin || mailbox.isPrimary || !mailbox.isActive || busyId) return
+    if (!window.confirm(`Archive ${mailbox.address}? Existing conversation history will remain available.`)) return
+    setBusyId(mailbox.id); setError(""); setNotice("")
+    try {
+      await deleteBusinessMailbox(mailbox.id)
+      await refresh()
+      setNotice(`${mailbox.address} was archived. Its conversation history remains available.`)
+    } catch (cause: any) { setError(String(cause?.message || "Could not archive this inbox address.")) }
+    finally { setBusyId("") }
+  }
+
   if (!canManage && !canManageRoles) return <main className="mx-auto max-w-4xl px-4 py-10"><section className="rounded-3xl border border-[#ece7f2] bg-white p-7 text-center"><ShieldCheck className="mx-auto text-[#8274af]" /><h1 className="mt-3 text-lg font-black text-[#302b4e]">Manage workspace access</h1><p className="mt-2 text-sm text-[#89839a]">Your Business role does not include team or role management.</p></section></main>
 
   return <main className="mx-auto max-w-7xl px-4 py-6 sm:px-7 sm:py-9 lg:px-10">
@@ -343,6 +357,22 @@ export default function BusinessManage() {
     {notice && <div role="status" className="mb-4 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">{notice}</div>}
     {error && !createModalOpen && <div role="alert" className="mb-4 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">{error}</div>}
     {createdAccount && <div role="status" className="mb-4 rounded-2xl border border-[#e6e1f0] bg-white p-4 shadow-sm"><div className="flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-bold text-[#3b3655]">Latest team account</div><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${createdAccount.accessCodeSent ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{createdAccount.accessCodeSent ? "Access code sent" : "Access code not sent"}</span></div><div className="mt-3 flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1 break-all text-sm font-semibold text-[#514a63]">{createdAccount.platformEmail}</span><button type="button" onClick={() => void navigator.clipboard?.writeText(createdAccount.platformEmail)} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#f8f6fb] px-3 text-[10px] font-bold text-[#655393]"><Copy size={13} /> Copy login</button></div><p className="mt-2 text-[10px] leading-5 text-[#89839a]">The one-time first-access code and future recovery messages go to {createdAccount.recoveryEmail}. The teammate signs in with the WeCollably™ address above.</p>{!createdAccount.accessCodeSent && <button type="button" onClick={() => void resendSetupEmail()} disabled={busyId === "setup-email"} className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-full border border-[#ded6ed] bg-white px-3 text-[10px] font-bold text-[#655393] disabled:opacity-50">{busyId === "setup-email" ? "Sending…" : <><Mail size={12} /> Resend access code</>}</button>}</div>}
+
+    {canManage && <section className="mb-4 overflow-hidden rounded-3xl border border-[#ece7f2] bg-white shadow-sm">
+      <button type="button" aria-expanded={mailboxesExpanded} onClick={() => setMailboxesExpanded((expanded) => !expanded)} className="flex w-full items-center gap-3 px-4 py-4 text-left sm:px-6">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f3effb] text-[#6d5da2]"><Mail size={16} /></span>
+        <span className="min-w-0 flex-1"><span className="block text-xs font-extrabold text-[#302b4e]">Workspace inboxes</span><span className="mt-1 block text-[10px] text-[#89839a]">{overview.mailboxes.length} address{overview.mailboxes.length === 1 ? "" : "es"} · manage from Team</span></span>
+        <ChevronDown size={16} className={`shrink-0 text-[#7666a6] transition-transform ${mailboxesExpanded ? "rotate-180" : ""}`} />
+      </button>
+      {mailboxesExpanded && <div className="space-y-2 border-t border-[#f0edf5] px-4 py-3 sm:px-6">
+        <p className="mb-3 text-[10px] leading-5 text-[#9690a4]">These are workspace inbox addresses. Archived inboxes keep their conversation history. The primary address cannot be archived.</p>
+        {overview.mailboxes.map((mailbox) => <div key={mailbox.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#eeeaf5] px-3 py-3 sm:px-4">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f4effb] text-[#6d5da2]"><Mail size={14} /></span>
+          <div className="min-w-0 flex-1"><div className="break-all text-xs font-bold text-[#3b3655]">{mailbox.address}</div><div className="mt-0.5 text-[10px] text-[#928ba1]">{mailbox.displayName}{mailbox.isPrimary ? " · Primary" : " · Team inbox"}</div></div>
+          {!mailbox.isActive ? <span className="rounded-full bg-[#f5f3f8] px-2.5 py-1 text-[9px] font-bold text-[#82799a]">Archived · history kept</span> : mailbox.isPrimary ? <span className="rounded-full bg-[#f3effb] px-2.5 py-1 text-[9px] font-bold text-[#6c5d9e]">Primary</span> : isAdmin && <button type="button" disabled={busyId === mailbox.id} onClick={() => void archiveMailbox(mailbox)} className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[10px] font-bold text-[#8d6677] hover:bg-red-50 disabled:opacity-50"><Trash2 size={12} /> Archive</button>}
+        </div>)}
+      </div>}
+    </section>}
 
     {canManage && <section className="mb-10 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:p-6 lg:p-7">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -363,6 +393,7 @@ export default function BusinessManage() {
           const isCurrentUser = member.userId === overview.membership.userId
           const isExpanded = expandedMemberId === member.userId
           const isFullAccess = member.role === "owner" || member.role === "admin"
+          const ownMailboxId = overview.mailboxes.find((mailbox) => mailbox.address.toLowerCase() === member.platformEmail.toLowerCase())?.id
           return <article key={member.userId} className="overflow-hidden rounded-2xl border border-[#ece7f2] bg-white transition">
             <div className="flex flex-wrap items-center gap-3 p-3.5 sm:p-4">
               <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-black ${isFullAccess ? "bg-[#f3effb] text-[#6d5da2]" : "bg-[#f7f5fa] text-[#81798f]"}`}>{member.name.slice(0, 1).toUpperCase()}</span>
@@ -373,7 +404,7 @@ export default function BusinessManage() {
                 {member.role !== "owner" && !isCurrentUser ? <button type="button" onClick={() => void removeMember(member.userId)} disabled={Boolean(busyId)} aria-label={`Remove ${member.name}`} title="Remove teammate" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#a47a8e] transition hover:bg-red-50 disabled:opacity-40"><Trash2 size={15} /></button> : <span aria-hidden="true" className="h-9 w-9" />}
               </div>
             </div>
-            {isExpanded && <div className="border-t border-[#f0edf5] px-3.5 pb-4 sm:px-4">{member.role === "owner" ? <p className="pt-4 text-[11px] leading-5 text-[#89839a]">Owner is the creator and highest role. It has full access and is protected. This is separate from WeCollab platform administration.</p> : member.role === "admin" ? <><div className="mt-3 rounded-xl border border-[#e8e2f2] bg-[#faf8fd] p-3 text-[11px] leading-5 text-[#746b8b]"><strong className="font-bold text-[#625486]">Business Admin is a full-access preset.</strong> Its workspace permissions are locked. This does not grant WeCollab platform-admin access.</div><PermissionEditor permissions={member.permissions} basePermissions={member.roleBasePermissions} mailboxes={overview.mailboxes} showEmailToCreators={member.showEmailToCreators} canToggleCreatorVisibility={isAdmin || overview.membership.permissions.canManageCreatorVisibility} disabled={Boolean(busyId)} lockAccessControls onSave={(next, nextShowEmailToCreators) => void saveMember(member, next, nextShowEmailToCreators)} /></> : <PermissionEditor permissions={member.permissions} basePermissions={member.roleBasePermissions} mailboxes={overview.mailboxes} showEmailToCreators={member.showEmailToCreators} canToggleCreatorVisibility={isAdmin || overview.membership.permissions.canManageCreatorVisibility} disabled={Boolean(busyId)} onSave={(next, nextShowEmailToCreators) => void saveMember(member, next, nextShowEmailToCreators)} />}</div>}
+            {isExpanded && <div className="border-t border-[#f0edf5] px-3.5 pb-4 sm:px-4">{member.role === "owner" ? <p className="pt-4 text-[11px] leading-5 text-[#89839a]">Owner is the creator and highest role. It has full access and is protected. This is separate from WeCollab platform administration.</p> : member.role === "admin" ? <><div className="mt-3 rounded-xl border border-[#e8e2f2] bg-[#faf8fd] p-3 text-[11px] leading-5 text-[#746b8b]"><strong className="font-bold text-[#625486]">Business Admin is a full-access preset.</strong> Its workspace permissions are locked. This does not grant WeCollab platform-admin access.</div><PermissionEditor permissions={member.permissions} basePermissions={member.roleBasePermissions} mailboxes={overview.mailboxes} ownMailboxId={ownMailboxId} showEmailToCreators={member.showEmailToCreators} canToggleCreatorVisibility={isAdmin || overview.membership.permissions.canManageCreatorVisibility} disabled={Boolean(busyId)} lockAccessControls onSave={(next, nextShowEmailToCreators) => void saveMember(member, next, nextShowEmailToCreators)} /></> : <PermissionEditor permissions={member.permissions} basePermissions={member.roleBasePermissions} mailboxes={overview.mailboxes} ownMailboxId={ownMailboxId} showEmailToCreators={member.showEmailToCreators} canToggleCreatorVisibility={isAdmin || overview.membership.permissions.canManageCreatorVisibility} disabled={Boolean(busyId)} onSave={(next, nextShowEmailToCreators) => void saveMember(member, next, nextShowEmailToCreators)} />}</div>}
           </article>
         })}
         {!membersLoading && teamMembers.length === 0 && <div className="rounded-2xl border border-dashed border-[#e5dfed] px-4 py-10 text-center"><UsersRound size={22} className="mx-auto text-[#c5bed1]" /><p className="mt-2 text-xs font-semibold text-[#625b76]">No members match those filters.</p><button type="button" onClick={() => { setMemberSearch(""); setMemberRoleFilter("all"); setTeamPage(1) }} className="mt-2 text-[10px] font-bold text-[#655393] hover:underline">Clear search and role</button></div>}
@@ -388,7 +419,7 @@ export default function BusinessManage() {
       </div>}
     </section>}
 
-    {(canManageRoles || overview.roles.length > 0) && <section className="mb-4 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:p-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><KeyRound size={16} className="text-[#7b6ca8]" /> Custom roles</div><p className="mt-1 max-w-2xl text-[10px] leading-5 text-[#89839a]">Roles are reusable permission sets. Members inherit future role updates; personal changes are shown as overrides and stay unique to that member.</p></div><span className="rounded-full bg-[#f4effb] px-2.5 py-1 text-[9px] font-bold text-[#655393]">{overview.roles.length} saved</span></div>{overview.roles.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{overview.roles.map((role) => <article key={role.id} className="rounded-2xl border border-[#eeeaf5] bg-[#fdfcff] p-3.5"><div className="flex items-start gap-2"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f2eef9] text-[#6d5da2]"><ShieldCheck size={15} /></span><div className="min-w-0 flex-1"><h2 className="truncate text-xs font-extrabold text-[#3b3655]">{role.name}</h2><p className="mt-1 line-clamp-2 min-h-8 text-[10px] leading-4 text-[#89839a]">{role.description || "No description added."}</p></div></div><div className="mt-3 flex flex-wrap gap-1.5"><AccessTag enabled={role.permissions.canSearchCreators} label="Creators" /><AccessTag enabled={role.permissions.canReadInbox} label="Inbox" /><AccessTag enabled={role.permissions.canEditBusinessProfile} label="Profile" /><AccessTag enabled={role.permissions.canManageTeam} label="Team" /></div>{canManageRoles && <div className="mt-3 flex justify-end gap-2"><button type="button" onClick={() => openRoleEditor(role)} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e7e2ef] px-3 text-[10px] font-bold text-[#655393] hover:bg-white"><Pencil size={11} /> Edit</button><button type="button" disabled={busyId === `role-delete:${role.id}`} onClick={() => void deleteRole(role)} className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[10px] font-bold text-[#9b6d7e] hover:bg-red-50 disabled:opacity-50"><Trash2 size={11} /> Delete</button></div>}</article>)}</div> : <p className="mt-3 rounded-xl border border-dashed border-[#e7e2ef] px-3 py-4 text-center text-[10px] text-[#9690a4]">No custom roles yet. Create one with the exact inboxes and workspace actions this team needs.</p>}</section>}
+    {(canManageRoles || overview.roles.length > 0) && <section className="mb-4 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:p-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><KeyRound size={16} className="text-[#7b6ca8]" /> Custom roles</div><p className="mt-1 max-w-2xl text-[10px] leading-5 text-[#89839a]">Roles are reusable permission sets. Members inherit future role updates; personal changes are shown as overrides and stay unique to that member.</p></div><span className="rounded-full bg-[#f4effb] px-2.5 py-1 text-[9px] font-bold text-[#655393]">{overview.roles.length} saved</span></div>{overview.roles.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{overview.roles.map((role) => <article key={role.id} className="rounded-2xl border border-[#eeeaf5] bg-[#fdfcff] p-3.5"><div className="flex items-start gap-2"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f2eef9] text-[#6d5da2]"><ShieldCheck size={15} /></span><div className="min-w-0 flex-1"><h2 className="truncate text-xs font-extrabold text-[#3b3655]">{role.name}</h2><p className="mt-1 line-clamp-2 min-h-8 text-[10px] leading-4 text-[#89839a]">{role.description || "No description added."}</p></div></div><div className="mt-3 flex flex-wrap gap-1.5"><AccessTag enabled={role.permissions.canSearchCreators} label="Creators" /><AccessTag enabled={role.permissions.canReadInbox} label="Shared inboxes" /><AccessTag enabled={role.permissions.canEditBusinessProfile} label="Profile" /><AccessTag enabled={role.permissions.canManageTeam} label="Team" /></div>{canManageRoles && <div className="mt-3 flex justify-end gap-2"><button type="button" onClick={() => openRoleEditor(role)} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e7e2ef] px-3 text-[10px] font-bold text-[#655393] hover:bg-white"><Pencil size={11} /> Edit</button><button type="button" disabled={busyId === `role-delete:${role.id}`} onClick={() => void deleteRole(role)} className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[10px] font-bold text-[#9b6d7e] hover:bg-red-50 disabled:opacity-50"><Trash2 size={11} /> Delete</button></div>}</article>)}</div> : <p className="mt-3 rounded-xl border border-dashed border-[#e7e2ef] px-3 py-4 text-center text-[10px] text-[#9690a4]">No custom roles yet. Create one with the exact inboxes and workspace actions this team needs.</p>}</section>}
 
     {createModalOpen && <Portal><div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget && !busyId) setCreateModalOpen(false) }}><section role="dialog" aria-modal="true" aria-labelledby="create-team-account-title" onMouseDown={(event) => event.stopPropagation()} className="flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-[#e6e1ed] bg-white shadow-2xl">
       <header className="flex shrink-0 items-start gap-3 border-b border-[#eeeaf4] px-5 py-4 sm:px-6"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f3effb] text-[#6d5da2]"><Plus size={18} /></span><div className="min-w-0 flex-1"><h2 id="create-team-account-title" className="text-sm font-extrabold text-[#302b4e]">Create a team account</h2><p className="mt-1 text-[11px] leading-5 text-[#89839a]">Set up a fixed WeCollably™ sign-in address, recovery email, and the access this teammate needs.</p></div><button type="button" onClick={() => setCreateModalOpen(false)} disabled={Boolean(busyId)} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#77718b] transition hover:bg-[#f3f1f7] disabled:opacity-40"><X size={17} /></button></header>
@@ -438,16 +469,17 @@ export default function BusinessManage() {
     </section></div></Portal>}
 
     {roleModalOpen && <Portal><div className="fixed inset-0 z-[1310] flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget && !busyId) setRoleModalOpen(false) }}><form role="dialog" aria-modal="true" aria-labelledby="business-role-dialog-title" onSubmit={saveCustomRole} onMouseDown={(event) => event.stopPropagation()} className="flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-[#e6e1ed] bg-white shadow-2xl">
-      <header className="flex shrink-0 items-start gap-3 border-b border-[#eeeaf4] px-5 py-4 sm:px-6"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f3effb] text-[#6d5da2]"><KeyRound size={18} /></span><div className="min-w-0 flex-1"><h2 id="business-role-dialog-title" className="text-sm font-extrabold text-[#302b4e]">{editingRole ? `Edit ${editingRole.name}` : "Create a custom role"}</h2><p className="mt-1 text-[11px] leading-5 text-[#89839a]">Select reusable workspace permissions and access separately for each inbox. New inboxes stay unassigned until you edit the role.</p></div><button type="button" onClick={() => setRoleModalOpen(false)} disabled={Boolean(busyId)} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#77718b] transition hover:bg-[#f3f1f7] disabled:opacity-40"><X size={17} /></button></header>
+      <header className="flex shrink-0 items-start gap-3 border-b border-[#eeeaf4] px-5 py-4 sm:px-6"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f3effb] text-[#6d5da2]"><KeyRound size={18} /></span><div className="min-w-0 flex-1"><h2 id="business-role-dialog-title" className="text-sm font-extrabold text-[#302b4e]">{editingRole ? `Edit ${editingRole.name}` : "Create a custom role"}</h2><p className="mt-1 text-[11px] leading-5 text-[#89839a]">Every member can read their own inbox. These permissions control access to the Business and other team inboxes.</p></div><button type="button" onClick={() => setRoleModalOpen(false)} disabled={Boolean(busyId)} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#77718b] transition hover:bg-[#f3f1f7] disabled:opacity-40"><X size={17} /></button></header>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6"><div className="grid gap-3 sm:grid-cols-2"><label><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Role name</span><input autoFocus required minLength={2} maxLength={60} value={roleName} onChange={(event) => setRoleName(event.target.value)} placeholder="Partnerships coordinator" className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf]" /></label><label><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Description · optional</span><input maxLength={240} value={roleDescription} onChange={(event) => setRoleDescription(event.target.value)} placeholder="Can manage outreach for the partnerships team." className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf]" /></label></div><section className="rounded-2xl border border-[#eeeaf5] p-3 sm:p-4"><div className="mb-1 text-xs font-bold text-[#3b3655]">Role permissions</div><p className="mb-2 text-[10px] leading-5 text-[#9690a4]">When assigned, members inherit these permissions. Updating this role updates members who have not overridden a setting.</p><PermissionEditor permissions={rolePermissions} mailboxes={overview.mailboxes} onChange={setRolePermissions} showEmailToCreators={false} includeCreatorVisibilitySetting={false} canToggleCreatorVisibility={false} disabled={busyId === "role-save"} /></section>{error && <p role="alert" className="rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</p>}</div>
       <footer className="flex shrink-0 justify-end gap-2 border-t border-[#eeeaf4] bg-[#fcfbfd] px-5 py-3.5 sm:px-6"><button type="button" onClick={() => setRoleModalOpen(false)} disabled={Boolean(busyId)} className="h-10 rounded-full px-4 text-xs font-semibold text-[#746d84] hover:bg-[#f3f1f7] disabled:opacity-40">Cancel</button><button type="submit" disabled={busyId === "role-save" || !roleName.trim()} className="inline-flex h-10 items-center gap-2 rounded-full gradient-brand px-5 text-xs font-bold text-white shadow-sm disabled:opacity-50"><Check size={14} />{busyId === "role-save" ? "Saving role…" : editingRole ? "Save role" : "Create role"}</button></footer>
     </form></div></Portal>}
   </main>
 }
 
-function PermissionEditor({ permissions, mailboxes, onChange, onSave, showEmailToCreators, onShowEmailToCreatorsChange, disabled = false, lockAccessControls = false, basePermissions, includeCreatorVisibilitySetting = true, canToggleCreatorVisibility = true }: {
+function PermissionEditor({ permissions, mailboxes, ownMailboxId, onChange, onSave, showEmailToCreators, onShowEmailToCreatorsChange, disabled = false, lockAccessControls = false, basePermissions, includeCreatorVisibilitySetting = true, canToggleCreatorVisibility = true }: {
   permissions: BusinessAccessPermissions
   mailboxes: BusinessWorkspaceOverview["mailboxes"]
+  ownMailboxId?: string
   onChange?: (permissions: BusinessAccessPermissions) => void
   onSave?: (permissions: BusinessAccessPermissions, showEmailToCreators: boolean) => void
   showEmailToCreators: boolean
@@ -496,15 +528,18 @@ function PermissionEditor({ permissions, mailboxes, onChange, onSave, showEmailT
     </label>
   </div>
   const mailboxPermission = (mailboxId: string) => {
-    if (draft.mailboxPermissions) return draft.mailboxPermissions.find((item) => item.mailboxId === mailboxId)
-      || { mailboxId, canReadInbox: false, canManageInbox: false, canSendEmail: false }
+    if (draft.mailboxPermissions) {
+      const configured = draft.mailboxPermissions.find((item) => item.mailboxId === mailboxId)
+        || { mailboxId, canReadInbox: false, canManageInbox: false, canSendEmail: false }
+      return mailboxId === ownMailboxId ? { ...configured, canReadInbox: true } : configured
+    }
     const inScope = draft.mailboxIds === null || draft.mailboxIds.includes(mailboxId)
-    const canReadInbox = inScope && draft.canReadInbox
+    const canReadInbox = mailboxId === ownMailboxId || (inScope && draft.canReadInbox)
     return {
       mailboxId,
       canReadInbox,
-      canManageInbox: canReadInbox && draft.canManageInbox,
-      canSendEmail: canReadInbox && draft.canSendEmail,
+      canManageInbox: inScope && canReadInbox && draft.canManageInbox,
+      canSendEmail: inScope && canReadInbox && draft.canSendEmail,
     }
   }
   const mailboxPermissionFrom = (source: BusinessAccessPermissions | undefined, mailboxId: string) => {
@@ -516,13 +551,14 @@ function PermissionEditor({ permissions, mailboxes, onChange, onSave, showEmailT
     return { mailboxId, canReadInbox, canManageInbox: canReadInbox && source.canManageInbox, canSendEmail: canReadInbox && source.canSendEmail }
   }
   const toggleMailboxPermission = (mailboxId: string, key: "canReadInbox" | "canManageInbox" | "canSendEmail", value: boolean) => {
+    if (mailboxId === ownMailboxId && key === "canReadInbox") return
     const currentById = new Map(mailboxes.map((mailbox) => [mailbox.id, mailboxPermission(mailbox.id)]))
     const current = currentById.get(mailboxId) || { mailboxId, canReadInbox: false, canManageInbox: false, canSendEmail: false }
     const updated = { ...current, [key]: value }
     if (key === "canReadInbox" && !value) { updated.canManageInbox = false; updated.canSendEmail = false }
     if ((key === "canManageInbox" || key === "canSendEmail") && value) updated.canReadInbox = true
     currentById.set(mailboxId, updated)
-    const mailboxPermissions = mailboxes.map((mailbox) => currentById.get(mailbox.id)!).filter(Boolean)
+    const mailboxPermissions = mailboxes.map((mailbox) => currentById.get(mailbox.id)!).filter((item) => item && (item.mailboxId !== ownMailboxId || item.canSendEmail || item.canManageInbox))
     const mailboxIds = mailboxPermissions.filter((item) => item.canReadInbox).map((item) => item.mailboxId)
     set({
       ...draft,
@@ -548,7 +584,7 @@ function PermissionEditor({ permissions, mailboxes, onChange, onSave, showEmailT
       </> : generalPermissions.map(renderGeneralPermission)}
     </div>
     <div className="mt-3 rounded-xl border border-[#eeeaf5] bg-white p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="text-xs font-bold text-[#3b3655]">Business and team inbox access</div><p className="mt-1 text-[10px] leading-4 text-[#9690a4]">Choose the Business inbox or any teammate’s own inbox, then set Read, Send and Organize access separately. New addresses start with no access.</p></div><span className="rounded-full bg-[#f5f2fa] px-2.5 py-1 text-[9px] font-semibold text-[#746d84]">{mailboxes.length} inbox{mailboxes.length === 1 ? "" : "es"}</span></div>
+      <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="text-xs font-bold text-[#3b3655]">Business and team inbox access</div><p className="mt-1 text-[10px] leading-4 text-[#9690a4]">Every member can read their own inbox. Choose the Business or another teammate’s inbox to grant additional Read, Send and Organize access.</p></div><span className="rounded-full bg-[#f5f2fa] px-2.5 py-1 text-[9px] font-semibold text-[#746d84]">{mailboxes.length} inbox{mailboxes.length === 1 ? "" : "es"}</span></div>
       {mailboxes.length > 0 ? <>
         <label className="relative mt-3 block">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9690a4]" />
@@ -562,13 +598,13 @@ function PermissionEditor({ permissions, mailboxes, onChange, onSave, showEmailT
             const controls: Array<["canReadInbox" | "canSendEmail" | "canManageInbox", string]> = [["canReadInbox", "Read"], ["canSendEmail", "Send"], ["canManageInbox", "Organize"]]
             return <div key={mailbox.id} className="grid gap-2 rounded-xl border border-[#f0edf5] bg-[#fdfcff] p-2 sm:grid-cols-[minmax(0,1fr)_76px_76px_76px] sm:items-center sm:gap-2">
               <div className="min-w-0 px-1"><div className="text-[11px] font-semibold text-[#4b4561] [overflow-wrap:anywhere]">{mailbox.address}</div><div className="mt-0.5 flex flex-wrap gap-1.5 text-[9px] text-[#9690a4]">{mailbox.isPrimary ? <span>Business inbox</span> : mailbox.displayName && <span>{mailbox.displayName} · team inbox</span>}{!mailbox.isActive && <span className="text-amber-700">Archived</span>}</div></div>
-              <div className="grid grid-cols-3 gap-1 sm:contents">{controls.map(([key, label]) => { const isCustom = Boolean(baseMailboxAccess && baseMailboxAccess[key] !== mailboxAccess[key]); return <label key={key} className={`flex items-center justify-center gap-1.5 rounded-lg px-1.5 py-1.5 text-[9px] font-semibold text-[#746d84] sm:py-1 ${accessDisabled ? "opacity-55" : "cursor-pointer hover:bg-[#f4f1f8]"}`} title={`${label} access for ${mailbox.address}${baseMailboxAccess ? ` · ${isCustom ? "Individual override" : "Inherited from role"}` : ""}`}><input type="checkbox" aria-label={`${label} access for ${mailbox.address}`} checked={mailboxAccess[key]} disabled={accessDisabled || (key !== "canReadInbox" && !mailboxAccess.canReadInbox)} onChange={(event) => toggleMailboxPermission(mailbox.id, key, event.target.checked)} className={`h-3.5 w-3.5 shrink-0 ${isCustom ? "accent-[#d18b32]" : "accent-[#5e51a8]"}`} /><span className="sm:hidden">{label}</span></label>})}</div>
+              <div className="grid grid-cols-3 gap-1 sm:contents">{controls.map(([key, label]) => { const ownRead = mailbox.id === ownMailboxId && key === "canReadInbox"; const isCustom = mailbox.id !== ownMailboxId && Boolean(baseMailboxAccess && baseMailboxAccess[key] !== mailboxAccess[key]); return <label key={key} className={`flex items-center justify-center gap-1.5 rounded-lg px-1.5 py-1.5 text-[9px] font-semibold text-[#746d84] sm:py-1 ${accessDisabled || ownRead ? "opacity-55" : "cursor-pointer hover:bg-[#f4f1f8]"}`} title={ownRead ? `Read access to ${mailbox.address} is always enabled for its account owner.` : `${label} access for ${mailbox.address}${baseMailboxAccess ? ` · ${isCustom ? "Individual override" : "Inherited from role"}` : ""}`}><input type="checkbox" aria-label={`${label} access for ${mailbox.address}`} checked={mailboxAccess[key]} disabled={accessDisabled || ownRead || (key !== "canReadInbox" && !mailboxAccess.canReadInbox)} onChange={(event) => toggleMailboxPermission(mailbox.id, key, event.target.checked)} className={`h-3.5 w-3.5 shrink-0 ${isCustom ? "accent-[#d18b32]" : "accent-[#5e51a8]"}`} /><span className="sm:hidden">{label}</span></label>})}</div>
             </div>
           })}
           {filteredMailboxes.length === 0 && <p className="rounded-xl border border-dashed border-[#e7e2ef] bg-[#fdfcff] p-4 text-center text-[10px] text-[#9690a4]">No inboxes match “{mailboxSearch.trim()}”.</p>}
         </div>
       </> : <p className="mt-3 rounded-xl bg-[#faf9fc] p-3 text-[10px] text-[#9690a4]">No business email addresses are available yet.</p>}
-      {mailboxes.length > 0 && !draft.canReadInbox && <p className="mt-2 text-[10px] font-medium text-amber-700">No inbox access selected. This teammate will not see any conversations until you enable an address.</p>}
+      {mailboxes.length > 0 && !draft.canReadInbox && <p className="mt-2 text-[10px] font-medium text-[#746d84]">No additional inboxes are assigned. This teammate can still read their own inbox.</p>}
     </div>
     {onSave && <div className="mt-3 flex justify-end"><button type="button" disabled={!dirty || saving || disabled} onClick={() => void save()} className="inline-flex h-8 items-center gap-1.5 rounded-full gradient-brand px-3 text-[10px] font-bold text-white disabled:opacity-45">{saving ? "Saving…" : <><Check size={12} /> Save changes</>}</button></div>}
   </div>

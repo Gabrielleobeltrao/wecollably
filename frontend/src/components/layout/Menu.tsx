@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit } from "lucide-react"
 import { useSession } from "../../lib/authClient"
+import { fetchCurrentUser } from "../../lib/api"
 import { BrandLogoMark } from "../BrandIdentity"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
@@ -15,16 +16,17 @@ export default function Menu() {
   const [role, setRole] = useState<string | null>(null)
 
   useEffect(() => {
+    let active = true
     const sessionRole = (session?.user as { role?: string } | undefined)?.role
-    if (sessionRole) {
-      setRole(sessionRole)
-      return
-    }
-    const raw = localStorage.getItem("user")
-    if (raw) {
-      try { setRole(JSON.parse(raw)?.role ?? null) } catch { setRole(null) }
-    }
-  }, [session])
+    // Keep navigation in sync with the account currently authenticated by the
+    // backend. BetterAuth/localStorage can briefly retain a previous role when
+    // switching between Creator, Business, and Admin accounts.
+    if (sessionRole) setRole(sessionRole)
+    fetchCurrentUser({ globalLoading: false, timeoutMs: 12_000 })
+      .then((user) => { if (active) setRole(user?.role ? String(user.role) : null) })
+      .catch(() => { if (active && !sessionRole) setRole(null) })
+    return () => { active = false }
+  }, [session?.user?.id, (session?.user as { role?: string } | undefined)?.role])
 
   // ====== DEFINIÇÃO DAS PÁGINAS ======
   const pageHome = {

@@ -330,7 +330,9 @@ export async function checkUsernameAvailable(username: string, excludeUserId?: s
 }
 
 export async function fetchCurrentUser(options: { globalLoading?: boolean; timeoutMs?: number } = {}): Promise<any | null> {
-  const res = await apiFetch(`${BASE_URL}/user/me`, { method: "GET", ...options })
+  // `/user/me` is account-specific (including role). Never reuse a cached
+  // response after switching between Creator, Business, and Admin accounts.
+  const res = await apiFetch(`${BASE_URL}/user/me`, { method: "GET", cache: "no-store", ...options })
   if (!res.ok) return null
   return await res.json().catch(() => null)
 }
@@ -851,11 +853,14 @@ export type BusinessWorkspaceProfile = {
   categories: string[]
   tags: string[]
   website: string
+  directoryVisible: boolean
   contactEmail: string
   contactEmailVisible: boolean
   city: string
   country: string
   bannerUrl: string
+  profileBannerUrl: string
+  cardBannerUrl: string
   logoUrl?: string
   contacts: Array<{ id: string; name: string; email: string; visible: boolean }>
   createdAt?: string
@@ -871,7 +876,7 @@ export type BusinessCustomRole = {
 }
 export type BusinessWorkspaceOverview = {
   workspace: BusinessWorkspaceProfile
-  membership: { userId: string; role: BusinessRole; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators?: boolean; firstName?: string }
+  membership: { userId: string; role: BusinessRole; customRoleId?: string | null; customRoleName?: string | null; ownMailboxId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators?: boolean; firstName?: string }
   team: Array<{ userId: string; role: BusinessRole; customRoleId?: string | null; customRoleName?: string; roleBasePermissions: BusinessAccessPermissions; permissionsCustomized: boolean; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; status: string; accountStatus: "pending_setup" | "active"; name: string; email: string; platformEmail: string; joinedAt?: string }>
   teamPagination: { page: number; pageSize: number; total: number; totalPages: number }
   invitations: Array<{ id: string; firstName: string; lastName: string; email: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; expiresAt: string; createdAt: string }>
@@ -1043,13 +1048,22 @@ export async function uploadBusinessWorkspaceLogo(file: File): Promise<{ logoUrl
   return data as { logoUrl: string }
 }
 
-export async function uploadBusinessWorkspaceBanner(file: File): Promise<{ bannerUrl: string }> {
+export async function uploadBusinessWorkspaceBanner(file: File): Promise<{ bannerUrl: string; profileBannerUrl: string }> {
   const form = new FormData()
   form.append("image", file)
   const res = await apiFetch(`${BASE_URL}/business/me/banner`, { method: "POST", body: form, globalLoading: false })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not upload business banner")
-  return data as { bannerUrl: string }
+  return data as { bannerUrl: string; profileBannerUrl: string }
+}
+
+export async function uploadBusinessWorkspaceCardBanner(file: File): Promise<{ cardBannerUrl: string }> {
+  const form = new FormData()
+  form.append("image", file)
+  const res = await apiFetch(`${BASE_URL}/business/me/card-banner`, { method: "POST", body: form, globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not upload card banner")
+  return data as { cardBannerUrl: string }
 }
 
 export async function createBusinessMailbox(payload: { localPart: string; displayName?: string }) {
@@ -1352,6 +1366,247 @@ export async function aiGenerateTemplate(
     credits:  (data.credits as AiCreditsStatus) ?? null,
     user:     data.user ?? null,
   }
+}
+
+// ===== Creator Manager / AI Team =====
+export type AiTeamSettings = {
+  inboxReadEnabled: boolean
+  inboxEmbeddingEnabled: boolean
+  inboxAutoIndexEnabled: boolean
+  inboxAutoIndexIndexedCount: number
+  inboxCategoryWriteEnabled: boolean
+  autoCategorizeEnabled: boolean
+  autoCategorizeIntervalHours: 1 | 6 | 12 | 24
+  inboxDigestEnabled: boolean
+  inboxDigestIntervalHours: 24 | 168
+  timezone: string
+}
+
+export type AiTeamChatMessage = {
+  id: string
+  role: "user" | "assistant"
+  content: string
+  executionId: string | null
+  metadata?: {
+    kind: "brand_search_results" | "inbox_search" | "inbox_indexed" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker"
+    brands?: Array<{ id: string; name: string; description: string; tags: string[]; matchedTerms?: string[]; eligibleContactCount: number; replyRate: number | null }>
+    draftId?: string
+    brandId?: string
+    brandName?: string
+    subject?: string
+    fields?: string[]
+    bio?: string
+    action?: "remove" | "hide" | "show"
+    title?: string
+    hint?: string
+    choices?: Array<{ label: string; value: string; description?: string }>
+    featuredWorkItems?: Array<{ url: string; platform: "youtube" | "tiktok" | "instagram"; videoId: string; itemNumber: number; visible: boolean; thumbnailUrl: string | null }>
+    platformFilter?: "youtube" | "tiktok" | "instagram" | null
+    hasPhoto?: boolean
+    currentBanner?: string
+    bannerOptions?: Array<{ id: "signature" | "sunset" | "ocean" | "blush" | "pro-ember" | "plus-prism" | "max-gold"; available: boolean; requiredPlan?: string | null }>
+    semantic?: boolean
+    analyzedCount?: number
+    embeddedCount?: number
+    moreAvailable?: boolean
+    semanticReady?: boolean
+    results?: Array<{ conversationId: string; messageId: string; subject: string; summary: string; intent: string; category: string; urgency: string; receivedAt: string; relevance: number | null }>
+    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change"; status: "pending" | "confirmed" | "cancelled" | "expired" | "conflict"; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string }
+  } | null
+  execution?: Pick<AiTeamExecution, "id" | "status" | "intent" | "resultSummary" | "model" | "inputTokens" | "outputTokens" | "creditsCharged" | "estimatedCostUsd" | "durationMs" | "steps"> | null
+  model?: string | null
+  inputTokens?: number
+  outputTokens?: number
+  creditsCharged?: number
+  estimatedCostUsd?: number | null
+  createdAt: string
+}
+
+export type AiTeamChatConversation = {
+  id: string
+  title: string
+  updatedAt: string
+  preview: string
+  unreadCount: number
+  messages?: AiTeamChatMessage[]
+}
+
+export type AiTeamExecution = {
+  id: string
+  userId: string
+  userName: string
+  userEmail: string
+  plan: string
+  conversationId: string | null
+  automationId: string | null
+  trigger: "chat" | "schedule" | "event"
+  status: "running" | "succeeded" | "partial" | "failed" | "blocked" | "skipped"
+  intent: string
+  requestSummary: string
+  resultSummary: string
+  errorCode: string | null
+  model: string | null
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  creditsCharged: number
+  estimatedCostUsd: number | null
+  durationMs: number
+  steps: Array<{
+    agentId: string
+    agentName: string
+    kind: "manager" | "department_manager" | "specialist" | "workflow" | "tool" | "policy"
+    status: "succeeded" | "failed" | "skipped"
+    model?: string | null
+    toolName?: string | null
+    promptSummary: string
+    outputSummary: string
+    durationMs: number
+    inputTokens: number
+    outputTokens: number
+    creditsCharged?: number
+    estimatedCostUsd?: number | null
+  }>
+  createdAt: string
+  completedAt: string | null
+}
+
+export type AiTeamAgentConfig = {
+  id: string
+  name: string
+  initials: string
+  kind: "General Manager" | "Department Manager" | "Specialist" | "Workflow Service"
+  title: string
+  department: string
+  model: string
+  reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max"
+  version: string
+  status: "Active" | "Idle" | "Degraded" | "Planned"
+  availability: "Active" | "Planned"
+  summary: string
+  responsibilities: string[]
+  promptVersion: string
+  promptSummary: string
+  tools: Array<{ name: string; purpose: string; access: "Read" | "Write" | "Internal" }>
+  permissions: string[]
+  dependencies: string[]
+  inputContract: {
+    summary: string
+    fields: Array<{
+      name: string
+      requirement: "required" | "optional" | "conditional"
+      condition?: string
+      type: string
+      format: string
+      source: string
+      stage: "coordinator" | "runtime" | "model"
+      description: string
+    }>
+    outputFormat: string
+  } | null
+  metrics: { calls: number; failures: number; inputTokens: number; outputTokens: number; tokens: number; averageDurationMs: number; estimatedCostUsd: number | null }
+}
+
+export type AiTeamDepartmentConfig = { id: string; name: string; summary: string; managerId: string | null; agentIds: string[]; availability: "Active" | "Planned" }
+export type AiTeamToolConfig = { name: string; purpose: string; access: "Read" | "Write" | "Internal"; agentIds: string[]; availability: "Active" | "Planned"; executionCount: number; recentExecutionAt: string | null }
+export type AiTeamAutomationConfig = { id: string; name: string; trigger: string; description: string; sequence: string[]; requiredSettings: string[]; availability: "Active" | "Planned"; executionCount: number; recentExecutionAt: string | null }
+export type AiTeamAdminCatalog = {
+  generatedAt: string
+  organization: { generalManagerId: string; managerHandoffAgentIds: string[]; departments: AiTeamDepartmentConfig[] }
+  agents: AiTeamAgentConfig[]
+  tools: AiTeamToolConfig[]
+  automations: AiTeamAutomationConfig[]
+  totalConfiguredExecutions: number
+  lastExecutionAt: string | null
+}
+
+export type AiTeamUsage = {
+  days: number
+  summary: { calls: number; succeeded: number; failed: number; inputTokens: number; outputTokens: number; totalTokens: number; credits: number; estimatedCostUsd: number | null; averageDurationMs: number }
+  byAgent: Array<{ _id: string; label: string; calls: number; inputTokens: number; outputTokens: number; creditsCharged: number; failures: number; averageDurationMs: number; estimatedCostUsd: number | null }>
+  byModel: Array<{ _id: string | null; calls: number; inputTokens: number; outputTokens: number; credits: number; estimatedCostUsd: number | null }>
+  daily: Array<{ _id: string; calls: number; tokens: number; credits: number }>
+}
+
+async function aiTeamRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiFetch(`${BASE_URL}/ai-team/${path.replace(/^\//, "")}`, {
+    ...init,
+    globalLoading: false,
+    timeoutMs: init.method === "POST" ? 90_000 : 30_000,
+  })
+  const text = await response.text().catch(() => "")
+  let data: any = {}
+  try { data = text ? JSON.parse(text) : {} } catch {}
+  if (!response.ok) {
+    const error: any = new Error(data?.error || "ai_team_request_failed")
+    error.code = data?.error || "ai_team_request_failed"
+    error.status = response.status
+    error.details = data?.details || data?.credits || null
+    throw error
+  }
+  return data as T
+}
+
+export function getCreatorManagerSettings() {
+  return aiTeamRequest<{ settings: AiTeamSettings; plan: string; canUseAI: boolean; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus; modelsByAgent: Partial<Record<"general-manager" | "pitch-writer" | "follow-up-writer" | "inbox-classifier" | "brand-enrichment-specialist", { model: string; reasoningEffort: string }>>; categoriesLimit: number }>("manager/settings")
+}
+
+export function updateCreatorManagerSettings(patch: Partial<AiTeamSettings>) {
+  return aiTeamRequest<{ ok: boolean; settings: AiTeamSettings; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus }>("manager/settings", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
+  })
+}
+
+export function listCreatorManagerConversations() {
+  return aiTeamRequest<{ conversations: AiTeamChatConversation[] }>("manager/conversations")
+}
+
+export function createCreatorManagerConversation() {
+  return aiTeamRequest<{ conversation: AiTeamChatConversation }>("manager/conversations", { method: "POST" })
+}
+
+export function getCreatorManagerConversation(id: string) {
+  return aiTeamRequest<{ conversation: AiTeamChatConversation }>(`manager/conversations/${encodeURIComponent(id)}`)
+}
+
+export function renameCreatorManagerConversation(id: string, title: string) {
+  return aiTeamRequest<{ conversation: AiTeamChatConversation }>(`manager/conversations/${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }),
+  })
+}
+
+export function deleteCreatorManagerConversation(id: string) {
+  return aiTeamRequest<{ ok: boolean }>(`manager/conversations/${encodeURIComponent(id)}`, { method: "DELETE" })
+}
+
+export function sendCreatorManagerMessage(id: string, content: string, requestId: string, context?: { selectedBrandId?: string }) {
+  return aiTeamRequest<{ conversationId: string; message: AiTeamChatMessage; execution: AiTeamExecution; credits: AiCreditsStatus | null; errorCode: string | null }>(`manager/conversations/${encodeURIComponent(id)}/messages`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, requestId, context }),
+  })
+}
+
+export function decideCreatorManagerAction(conversationId: string, actionId: string, decision: "confirm" | "cancel") {
+  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled"; username?: string; domain?: string; code?: string; ownerName?: string }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }),
+  })
+}
+
+export function getAdminAiTeamCatalog() {
+  return aiTeamRequest<AiTeamAdminCatalog>("admin/catalog")
+}
+
+export function listAdminAiTeamExecutions(params: Record<string, string | number | undefined> = {}) {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== "") query.set(key, String(value))
+  return aiTeamRequest<{ data: AiTeamExecution[]; page: number; limit: number; total: number; pages: number }>(`admin/executions${query.size ? `?${query}` : ""}`)
+}
+
+export function getAdminAiTeamExecution(id: string) {
+  return aiTeamRequest<{ execution: AiTeamExecution }>(`admin/executions/${encodeURIComponent(id)}`)
+}
+
+export function getAdminAiTeamUsage(days = 30) {
+  return aiTeamRequest<AiTeamUsage>(`admin/usage?days=${days}`)
 }
 
 export async function deleteTemplate(id: string) {
@@ -2103,6 +2358,7 @@ export type AdminAiUsageLogRow = {
   feature: "template_generate" | string
   provider: string
   model: string
+  agentId: string | null
   user: { id: string; email: string; name: string; plan: PlanName }
   inputPreview: string
   outputPreview: string
@@ -2135,7 +2391,9 @@ export type AdminAiUsageLogDetail = {
     raw: {
       request: {
         model: string
-        temperature: number
+        temperature: number | null
+        agentId: string
+        reasoningEffort: string
         messages: Array<{ role: "system" | "user"; content: string }>
       }
       responseContent: string
@@ -2250,9 +2508,15 @@ export type BrandEmail = {
 }
 
 export type BrandAiContext = {
-  // O texto do contexto vive em `Brand.description` agora — aqui só metadado.
+  summary?: string
   fetchedAt?: string | null
   source?: "openai_web_search" | "manual" | null
+  descriptionNeedsReview?: boolean
+  model?: string | null
+  researchVersion?: string | null
+  recencyWindowMonths?: number
+  recentItems?: Array<{ title: string; summary: string; eventDate: string; sourceUrl: string; sourceTitle: string }>
+  sources?: Array<{ title: string; url: string }>
 }
 
 export type Brand = {
@@ -2265,6 +2529,8 @@ export type Brand = {
   imageUrl?: string
   /** Business cover image; `imageUrl` remains the business logo/avatar. */
   bannerUrl?: string
+  /** Wide Business profile cover; falls back to bannerUrl for older brands. */
+  profileBannerUrl?: string
   isWeCollabBusinessBrand?: boolean
   createdAt?: string
   updatedAt?: string
@@ -2422,6 +2688,7 @@ export async function createBrand(payload: {
   description: string
   tags: [string, string]
   emailList?: BrandEmail[]
+  descriptionGeneratedByAi?: boolean
 }): Promise<Brand> {
   const res = await apiFetch(`${BASE_URL}/brands`, {
     method: "POST",
@@ -2492,7 +2759,15 @@ export async function uploadBrandImage(id: string, file: File): Promise<Brand> {
   return data as Brand
 }
 
-/** Admin-only: força refresh do contexto AI (web search). Sobrescreve `description`. */
+/** Admin-only: loads sourced research and its review status without vector data. */
+export async function getBrandAiResearch(id: string): Promise<BrandAiContext | null> {
+  const res = await apiFetch(`${BASE_URL}/brands/${id}/ai-context`)
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.message || data?.error || "Failed to load brand research")
+  return (data?.aiContext as BrandAiContext) ?? null
+}
+
+/** Admin-only: refreshes sourced brand research without replacing the curated description. */
 export async function refreshBrandAiContext(id: string): Promise<{ description: string; aiContext: BrandAiContext | null }> {
   const res = await apiFetch(`${BASE_URL}/brands/${id}/ai-context/refresh`, {
     method: "POST",
@@ -2511,8 +2786,8 @@ export async function refreshBrandAiContext(id: string): Promise<{ description: 
   }
 }
 
-/** Admin-only: preview pra brand AINDA não salva. Retorna o summary sem persistir. */
-export async function previewBrandAiContext(args: { name: string; tags?: string[] }): Promise<string> {
+/** Admin-only: preview for a brand that has not been saved yet. */
+export async function previewBrandAiContext(args: { name: string; tags?: string[] }): Promise<BrandAiContext> {
   const res = await apiFetch(`${BASE_URL}/brands/preview-ai-context`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -2524,7 +2799,15 @@ export async function previewBrandAiContext(args: { name: string; tags?: string[
     err.code = data?.error
     throw err
   }
-  return String(data?.summary ?? "")
+  return {
+    summary: String(data?.summary ?? ""),
+    recentItems: Array.isArray(data?.recentItems) ? data.recentItems : [],
+    sources: Array.isArray(data?.sources) ? data.sources : [],
+    model: data?.model ? String(data.model) : null,
+    fetchedAt: data?.fetchedAt ? String(data.fetchedAt) : null,
+    source: "openai_web_search",
+    recencyWindowMonths: Number(data?.recencyWindowMonths) || 6,
+  }
 }
 
 // ===== Users =====

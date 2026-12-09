@@ -972,6 +972,11 @@ function FeaturedWorkEditorModal({
   const [urls, setUrls] = useState<Record<FeaturedVideoPlatform, string>>({ youtube: "", tiktok: "", instagram: "" })
   const [errors, setErrors] = useState<Partial<Record<FeaturedVideoPlatform, string>>>({})
   const [saveError, setSaveError] = useState("")
+  useEffect(() => {
+    setItems(initialItems)
+    setPlatformOrder(initialPlatformOrder)
+    setPlatformVisibility(initialPlatformVisibility)
+  }, [initialItems, initialPlatformOrder, initialPlatformVisibility])
   const verticalCount = items.filter((item) => item.platform === "tiktok" || item.platform === "instagram").length
   const youtubeCount = items.filter((item) => item.platform === "youtube").length
   const platformCount = (platform: FeaturedVideoPlatform) => platform === "youtube" ? youtubeCount : verticalCount
@@ -1206,6 +1211,12 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
 
   useEffect(() => {
     if (!new URLSearchParams(window.location.search).has("social")) void load()
+  }, [])
+
+  useEffect(() => {
+    const refreshAfterManagerWrite = () => { void load() }
+    window.addEventListener("wecollably:creator-profile-updated", refreshAfterManagerWrite)
+    return () => window.removeEventListener("wecollably:creator-profile-updated", refreshAfterManagerWrite)
   }, [])
 
   useEffect(() => {

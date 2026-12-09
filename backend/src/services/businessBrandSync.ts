@@ -272,8 +272,10 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
 
   const update: Record<string, unknown> = {
     sourceWorkspaceId: workspace._id,
+    sourceWorkspaceVisible: workspace.directoryVisible !== false,
     sourceWorkspaceUpdatedAt: listingUpdatedAt,
     sourceWorkspaceHasBanner: workspace.hasBanner === true,
+    sourceWorkspaceHasCardBanner: workspace.hasCardBanner === true,
     name: workspace.name,
     nameLower: String(workspace.name || "").toLowerCase(),
     description: String(workspace.description || `${workspace.name} business profile.`).slice(0, 3000),
@@ -311,7 +313,7 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
 /** Idempotently materializes legacy workspaces as Creator-visible brand records. */
 export async function syncBusinessBrandListings() {
   const workspaces = await BusinessWorkspace.find({ status: "active" })
-    .select("name description category categories tags contactEmail contactEmailVisible contacts hasLogo hasBanner updatedAt")
+    .select("name description category categories tags contactEmail contactEmailVisible contacts hasLogo hasBanner hasCardBanner directoryVisible updatedAt")
     .lean() as any[]
   if (!workspaces.length) return
   const brands = await Brand.find({ _id: { $in: workspaces.map((workspace) => workspace._id) } })

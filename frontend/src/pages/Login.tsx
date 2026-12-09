@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom"
 import { Mail, Lock, Eye, EyeOff, AlertCircle, ArrowRight } from "lucide-react"
 import { authClient } from "../lib/authClient"
 import AuthLayout from "../components/AuthLayout"
-import { fetchCurrentUser } from "../lib/api"
+import { API_ORIGIN, apiFetch } from "../lib/api"
 
 const ERR_MAP: Record<string, string> = {
   INVALID_EMAIL_OR_PASSWORD: "Invalid email or password.",
@@ -15,9 +15,20 @@ function getRequestedPaidPlan(search: string, fromSearch = ""): "pro" | "plus" |
   return plan === "pro" || plan === "plus" || plan === "max" ? plan : null
 }
 
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timeoutId: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = window.setTimeout(() => reject(new Error(message)), timeoutMs)
+  })
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+  })
+}
+
 export default function Login() {
   const navigate = useNavigate()
   const location = useLocation()
+  const { refetch: refreshSession } = authClient.useSession()
   const fromSearch = (location.state as { from?: { search?: string } } | null)?.from?.search || ""
   const requestedPlan = getRequestedPaidPlan(location.search, fromSearch)
 
@@ -32,19 +43,54 @@ export default function Login() {
     setError(null)
     setLoading(true)
     try {
-      const { error } = await authClient.signIn.email({ email, password, rememberMe: true })
-      if (error) {
-        const code = String(error.code || "")
-        setError(ERR_MAP[code] || error.message || "Sign in failed")
+      const signIn = await authClient.signIn.email({ email, password, rememberMe: true })
+      if (signIn.error) {
+        const code = String(signIn.error.code || "")
+        setError(ERR_MAP[code] || signIn.error.message || "Sign in failed")
         return
       }
-      // A confirmação de sessão evita uma corrida com ProtectedRoute, mas não
-      // pode prender o login caso o primeiro request do Safari/PWA fique lento.
-      await Promise.race([
-        authClient.getSession().catch(() => undefined),
-        new Promise<void>(resolve => window.setTimeout(resolve, 8_000)),
-      ])
-      const currentUser: any = await fetchCurrentUser({ globalLoading: false, timeoutMs: 8_000 }).catch(() => null)
+
+      // signIn updates BetterAuth's session hook asynchronously. Refresh that
+      // hook before navigating so ProtectedRoute doesn't see the previous
+      // signed-out session and immediately send the user back to this page.
+      const sessionConfirmed = await withTimeout((async () => {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const sessionResult = await authClient.getSession({ query: { disableCookieCache: true } })
+          if (!sessionResult.error && sessionResult.data?.session && sessionResult.data?.user) return true
+          if (attempt < 2) await new Promise(resolve => window.setTimeout(resolve, 250 * (attempt + 1)))
+        }
+        return false
+      })(), 12_000, "We couldn't confirm your sign-in. Please try again.")
+
+      if (!sessionConfirmed) {
+        setError("We couldn't confirm your sign-in. Please try again.")
+        return
+      }
+
+      await withTimeout(
+        refreshSession({ query: { disableCookieCache: true } }),
+        12_000,
+        "Your account signed in, but the session is taking too long to sync. Please try again.",
+      )
+
+      // Use a fresh, non-cacheable profile response to distinguish Creator and
+      // Business accounts. Never navigate into a protected route if this check
+      // fails; doing so unmounts the form and loses the typed credentials.
+      const userResponse = await apiFetch(`${API_ORIGIN}/user/me`, {
+        method: "GET",
+        globalLoading: false,
+        timeoutMs: 12_000,
+        cache: "no-store",
+      })
+      if (!userResponse.ok) {
+        setError("We couldn't verify your account right now. Please try again.")
+        return
+      }
+      const currentUser: any = await userResponse.json().catch(() => null)
+      if (!currentUser) {
+        setError("We couldn't verify your account right now. Please try again.")
+        return
+      }
       if (currentUser?.role === "Business") {
         await authClient.signOut().catch(() => undefined)
         setError("This is a Business account. Please use the Business sign-in page.")

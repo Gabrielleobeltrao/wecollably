@@ -28,6 +28,11 @@ import { runScheduledPushAlertsOnBoot, scheduleScheduledPushAlerts } from "./sch
 import { ensureSystemTriggers } from "./services/systemEmailTriggers.js"
 import { ensureMarketingSendIndexes } from "./models/marketing.js"
 import { retireLegacyOutreachAutomation } from "./services/retireLegacyOutreachAutomation.js"
+import { scheduleAiTeamAutomations, runAiTeamAutomationsOnBoot } from "./scheduler/aiTeamAutomations.js"
+import { AiTeamConversation } from "./models/aiTeamConversation.js"
+import { AiTeamExecution } from "./models/aiTeamExecution.js"
+import { AiTeamSettings } from "./models/aiTeamSettings.js"
+import { AiEmailAnalysis } from "./models/aiEmailAnalysis.js"
 // import {
 //   scheduleReplyPoller,
 //   runReplyPollerOnBoot
@@ -36,6 +41,16 @@ import { retireLegacyOutreachAutomation } from "./services/retireLegacyOutreachA
 ;(async () => {
   try {
     await connectBD()
+
+    // Create the AI Team's per-user uniqueness and idempotency indexes before
+    // any worker or request can run. `createIndexes()` only adds declared
+    // indexes; it does not drop or rewrite existing data.
+    await Promise.all([
+      AiTeamConversation.createIndexes(),
+      AiTeamExecution.createIndexes(),
+      AiTeamSettings.createIndexes(),
+      AiEmailAnalysis.createIndexes(),
+    ])
 
     // Corrige os índices antigos de deduplicação antes dos schedulers ou de
     // qualquer envio: um sparse compound antigo bloqueava broadcasts distintos.
@@ -75,6 +90,10 @@ import { retireLegacyOutreachAutomation } from "./services/retireLegacyOutreachA
 
     // ===== Email marketing (broadcasts agendadas + triggers automáticos) =====
     scheduleMarketing()
+
+    // ===== Creator Manager AI workflows (Max inbox preparation + opted-in automations) =====
+    await runAiTeamAutomationsOnBoot()
+    scheduleAiTeamAutomations()
 
     // ===== Replies ===== (desativado)
     // await runReplyPollerOnBoot()

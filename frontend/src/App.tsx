@@ -9,6 +9,7 @@ import InfluencerTemplate from './pages/InfluencerTemplate'
 import InfluencerProfile from './pages/InfluencerProfile'
 import PublicCreatorProfile from './pages/CreatorPublicProfile'
 import ProtectedRoute from './components/ProtectedRoute'
+import { authClient } from './lib/authClient'
 import LandingPage from './pages/LandingPage'
 import PlanComparisonPage from './pages/PlanComparisonPage'
 import Register from './pages/Registrer'
@@ -105,7 +106,16 @@ function CreatorAdminAccountRoute() {
     let active = true
     setLoadFailed(false)
     fetchCurrentUser({ globalLoading: false, timeoutMs: 12_000 })
-      .then((user: any) => { if (active) setRole(String(user?.role || 'Creator')) })
+      .then((user: any) => {
+        if (!active) return
+        // A failed /user/me response is not evidence that this is a Creator.
+        if (!user?.role) {
+          setRole(null)
+          setLoadFailed(true)
+          return
+        }
+        setRole(String(user.role))
+      })
       .catch(() => { if (active) setLoadFailed(true) })
     return () => { active = false }
   }, [attempt])
@@ -117,6 +127,36 @@ function CreatorAdminAccountRoute() {
     <Outlet />
     <InAppInboxToasts mode={role === "Adm" ? "admin" : "creator"} />
   </>
+}
+
+/** Admin routes are deliberately isolated from the Business workspace router. */
+function PlatformAdminAccountRoute() {
+  const [role, setRole] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    let active = true
+    setLoadFailed(false)
+    fetchCurrentUser({ globalLoading: false, timeoutMs: 12_000 })
+      .then((user: any) => {
+        if (!active) return
+        if (!user?.role) {
+          setRole(null)
+          setLoadFailed(true)
+          return
+        }
+        setRole(String(user.role))
+      })
+      .catch(() => { if (active) setLoadFailed(true) })
+    return () => { active = false }
+  }, [attempt])
+
+  if (role === null && !loadFailed) return <main role="status" aria-label="Loading account" className="fixed inset-0 z-[20000] flex items-center justify-center bg-white"><BrandLoadingLogo className="h-16 w-16" /></main>
+  if (loadFailed) return <main className="fixed inset-0 z-[20000] flex items-center justify-center bg-white px-5"><div className="max-w-sm text-center"><h1 className="text-sm font-bold text-[#2f2b54]">Could not verify this account</h1><p className="mt-2 text-xs leading-5 text-[#77718f]">Reconnect to WeCollably™ and try again before opening Admin.</p><button type="button" onClick={() => { setRole(null); setAttempt((current) => current + 1) }} className="mt-4 h-9 rounded-full gradient-brand px-5 text-xs font-bold text-white">Try again</button></div></main>
+  if (role !== "Adm") return <main className="fixed inset-0 z-[20000] flex items-center justify-center bg-white px-5"><div className="max-w-md rounded-3xl border border-[#e8e4f0] bg-white p-7 text-center shadow-sm"><h1 className="text-base font-bold text-[#2f2b54]">Platform Admin account required</h1><p className="mt-2 text-sm leading-6 text-[#77718f]">AI Team is a WeCollably platform function. It does not use or require a Business workspace. This session is signed in as a {role === "Business" ? "Business" : "Creator"} account.</p><button type="button" onClick={async () => { await authClient.signOut().catch(() => undefined); navigate("/login", { replace: true }) }} className="mt-5 h-10 rounded-full gradient-brand px-5 text-xs font-bold text-white">Switch to an Admin account</button></div></main>
+  return <Outlet />
 }
 
 function App() {
@@ -197,141 +237,36 @@ function App() {
         />
 
         <Route element={<ProtectedRoute />}>
-
           <Route element={<CreatorAdminAccountRoute />}>
-
-          <Route 
-            path="/HomeCreator" 
-            element={
-              <Layout>
-                <HomeCreator />
-              </Layout>
-            }
-          />
-          <Route 
-            path="/brands" 
-            element={
-              <Layout>
-                <Brands />
-              </Layout>
-            }
-          />
-
-          <Route 
-            path="/template" 
-            element={
-              <Layout>
-                <InfluencerTemplate />
-              </Layout>
-            }
-          />
-
-          <Route
-            path="/inbox"
-            element={
-              <Layout>
-                <Inbox />
-              </Layout>
-            }
-          />
-
-          <Route
-            path="/adm"
-            element={
-              <Layout>
-                <AdmDashboard />
-              </Layout>
-            }
-          />
-
-          <Route
-            path="/adm/brands"
-            element={
-              <Layout>
-                <AdmBrands />
-              </Layout>
-            }
-          />
-
-          <Route
-            path="/adm/users"
-            element={
-              <Layout>
-                <AdmUsers />
-              </Layout>
-            }
-          />
-
-          <Route
-            path="/adm/emails"
-            element={
-              <Layout>
-                <AdmEmails />
-              </Layout>
-            }
-          />
-
-          <Route
-            path="/adm/ai-logs"
-            element={
-              <Layout>
-                <AdmAiLogs />
-              </Layout>
-            }
-          />
-
-          <Route
-            path="/adm/marketing"
-            element={
-              <Layout>
-                <AdmMarketing />
-              </Layout>
-            }
-          />
-
-          <Route
-            path="/adm/notifications"
-            element={
-              <Layout>
-                <AdmNotifications />
-              </Layout>
-            }
-          />
-
-          <Route path="/adm/ai-team" element={<Layout><AITeamLayout /></Layout>}>
-            <Route index element={<AIOverview />} />
-            <Route path="organization" element={<AIOrganization />} />
-            <Route path="organization/:departmentId" element={<AIDepartmentDetail />} />
-            <Route path="agents" element={<AIAgents />} />
-            <Route path="agents/:agentId" element={<AIAgentDetail />} />
-            <Route path="tools" element={<AITools />} />
-            <Route path="tools/:toolName" element={<AIToolDetail />} />
-            <Route path="automations" element={<AIAutomations />} />
-            <Route path="executions" element={<AIExecutionLogs />} />
-            <Route path="executions/:executionId" element={<AIExecutionDetail />} />
-            <Route path="usage" element={<AIUsageCosts />} />
+            <Route path="/HomeCreator" element={<Layout><HomeCreator /></Layout>} />
+            <Route path="/brands" element={<Layout><Brands /></Layout>} />
+            <Route path="/template" element={<Layout><InfluencerTemplate /></Layout>} />
+            <Route path="/inbox" element={<Layout><Inbox /></Layout>} />
+            <Route path="/profile-influencer" element={<Layout><InfluencerProfile /></Layout>} />
           </Route>
 
-          {/* <Route 
-            path="/adm/searchemail"
-            element={
-              <Layout>
-                <AdmSearchEmail />
-              </Layout>
-            }
-          /> */}
-
-          <Route 
-            path="/profile-influencer" 
-            element={
-              <Layout>
-                <InfluencerProfile />
-              </Layout>
-            }
-          />
-
+          <Route element={<PlatformAdminAccountRoute />}>
+            <Route path="/adm" element={<Layout><AdmDashboard /></Layout>} />
+            <Route path="/adm/brands" element={<Layout><AdmBrands /></Layout>} />
+            <Route path="/adm/users" element={<Layout><AdmUsers /></Layout>} />
+            <Route path="/adm/emails" element={<Layout><AdmEmails /></Layout>} />
+            <Route path="/adm/ai-logs" element={<Layout><AdmAiLogs /></Layout>} />
+            <Route path="/adm/marketing" element={<Layout><AdmMarketing /></Layout>} />
+            <Route path="/adm/notifications" element={<Layout><AdmNotifications /></Layout>} />
+            <Route path="/adm/ai-team" element={<Layout><AITeamLayout /></Layout>}>
+              <Route index element={<AIOverview />} />
+              <Route path="organization" element={<AIOrganization />} />
+              <Route path="organization/:departmentId" element={<AIDepartmentDetail />} />
+              <Route path="agents" element={<AIAgents />} />
+              <Route path="agents/:agentId" element={<AIAgentDetail />} />
+              <Route path="tools" element={<AITools />} />
+              <Route path="tools/:toolName" element={<AIToolDetail />} />
+              <Route path="automations" element={<AIAutomations />} />
+              <Route path="executions" element={<AIExecutionLogs />} />
+              <Route path="executions/:executionId" element={<AIExecutionDetail />} />
+              <Route path="usage" element={<AIUsageCosts />} />
+            </Route>
           </Route>
-
         </Route>
 
         <Route 

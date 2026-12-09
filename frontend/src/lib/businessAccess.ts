@@ -22,5 +22,8 @@ export function canOpenBusinessPath(pathname: string, overview: BusinessWorkspac
       || overview.membership.permissions.canManageTeam
       || overview.membership.permissions.canManageRoles
   }
+  if (pathname === "/business/profile" || pathname.startsWith("/business/profile/")) {
+    return overview.membership.permissions.canEditBusinessProfile
+  }
   return true
 }

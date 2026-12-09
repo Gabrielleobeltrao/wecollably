@@ -324,6 +324,7 @@ export default function AdmAiLogs() {
                       </span>
                     )}
                     <span className="text-[10px] text-[#98a2b3] uppercase tracking-wider font-bold">{r.feature.replace(/_/g, " ")}</span>
+                    {r.agentId && <span className="rounded-full bg-[#f1edf8] px-2 py-0.5 text-[9px] font-bold text-[#5e51a8]">{aiAgentLabel(r.agentId)}</span>}
                   </div>
                   <div className="text-xs text-[#64748b] truncate mt-0.5">
                     <span className="font-semibold">→</span> {r.outputPreview || "(no preview)"}
@@ -560,6 +561,7 @@ export default function AdmAiLogs() {
                         <Row label="Plan"      value={detail.user.plan} />
                         <Row label="When"      value={fmtDateTime(detail.createdAt)} />
                         <Row label="Feature"   value={detail.feature.replace(/_/g, " ")} />
+                        <Row label="AI specialist" value={detail.agentId ? aiAgentLabel(detail.agentId) : "Not recorded"} />
                         <Row label="Model"     value={`${detail.provider} · ${detail.model}`} />
                       </div>
                     </section>
@@ -635,7 +637,9 @@ export default function AdmAiLogs() {
                           <>
                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                               <Row label="Model"       value={detail.raw.request.model} />
-                              <Row label="Temperature" value={String(detail.raw.request.temperature)} />
+                              <Row label="Agent"       value={detail.raw.request.agentId || detail.agentId || "Not recorded"} />
+                              <Row label="Reasoning"   value={detail.raw.request.reasoningEffort || "Not recorded"} />
+                              {detail.raw.request.temperature != null && <Row label="Temperature" value={String(detail.raw.request.temperature)} />}
                               <Row label="Messages"    value={String(detail.raw.request.messages.length)} />
                             </div>
                             {detail.raw.request.messages.map((m, i) => (
@@ -727,4 +731,14 @@ function Chip({ label, value }: { label: string; value: string }) {
       <span className="opacity-60 uppercase tracking-wider">{label}:</span> {value}
     </span>
   )
+}
+
+function aiAgentLabel(id: string) {
+  const labels: Record<string, string> = {
+    "pitch-writer": "Pitch Writer",
+    "plus-pitch-writer": "Pitch Writer",
+    "follow-up-writer": "Follow-up Writer",
+    "plus-follow-up-writer": "Follow-up Writer",
+  }
+  return labels[id] || id.replace(/-/g, " ")
 }

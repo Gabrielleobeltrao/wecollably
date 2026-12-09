@@ -55,8 +55,9 @@ export function precheckAiCredits(user: any): { allowed: boolean; planRequired: 
 }
 
 /**
- * Debita `cost` créditos do user. Atomic — usa $inc/$set numa updateOne.
- * Se o monthKey persistido ≠ atual, reseta used pra `cost` antes de incrementar.
+ * Debita `cost` créditos do user com uma atualização atômica no Mongo.
+ * O pipeline evita que duas chamadas concorrentes leiam o mesmo `used` e uma
+ * sobrescreva o débito da outra. Se o ciclo persistido mudou, inicia em `cost`.
  * Retorna o status atualizado.
  */
 export async function chargeAiCredits(
@@ -76,18 +77,24 @@ export async function chargeAiCredits(
   if (!hasPlanFeature(u.plan, "aiWriting")) throw new Error("ai_plan_required")
   const mk = getQuotaPeriodKey(u)
 
-  const samePeriod = u?.aiCreditsUsage?.monthKey === mk
-  const newUsed = samePeriod ? (u.aiCreditsUsage.used || 0) + cost : cost
-
-  await User.updateOne(
+  const updated: any = await User.findOneAndUpdate(
     { _id: userId },
-    {
-      $set: {
-        "aiCreditsUsage.monthKey": mk,
-        "aiCreditsUsage.used":     newUsed,
+    [{ $set: {
+      aiCreditsUsage: {
+        monthKey: { $literal: mk },
+        used: {
+          $cond: [
+            { $eq: ["$aiCreditsUsage.monthKey", { $literal: mk }] },
+            { $add: [{ $ifNull: ["$aiCreditsUsage.used", 0] }, cost] },
+            cost,
+          ],
+        },
       },
-    },
-  )
+    } }],
+    { new: true },
+  ).select({ aiCreditsUsage: 1 }).lean()
+  if (!updated) throw new Error("user_not_found")
+  const newUsed = Math.max(0, Number(updated.aiCreditsUsage?.used) || 0)
   void notifyUsageThresholdAlerts(userId)
 
   const limit = planLimit(u.plan || "free")

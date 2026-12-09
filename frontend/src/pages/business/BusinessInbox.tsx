@@ -229,7 +229,12 @@ function AutoHeightBusinessEmail({ html, title }: { html: string; title: string 
 
 export default function BusinessInbox() {
   const { overview } = useBusinessWorkspace()
-  const mailboxes = overview.mailboxes
+  const mailboxes = useMemo(() => overview.mailboxes.filter((mailbox) => {
+    const permissions = overview.membership.permissions
+    const mailboxPermission = permissions.mailboxPermissions?.find((item) => item.mailboxId === mailbox.id)
+    if (Array.isArray(permissions.mailboxPermissions)) return mailboxPermission?.canReadInbox === true
+    return permissions.canReadInbox && (permissions.mailboxIds === null || permissions.mailboxIds.includes(mailbox.id))
+  }), [overview.mailboxes, overview.membership.permissions])
   const [mailboxId, setMailboxId] = useState(overview.mailboxes[0]?.id || "")
   const [folder, setFolder] = useState<FolderKey>("inbox")
   const [filter, setFilter] = useState<InboxFilter>("all")

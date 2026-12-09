@@ -9,6 +9,7 @@ import {
   uploadBrandImage,
   uploadBrandImageMiddleware,
   getBrandImageFile, // 👈 novo import
+  getBrandAiResearch,
   refreshBrandAiContext,
   previewBrandAiContext,
 } from "../controllers/brand.controller.js"
@@ -39,7 +40,10 @@ router.post(
   uploadBrandImage
 )
 
-// admin: força refresh do contexto AI web-cached da brand (sobrescreve description)
+// admin-only sourced research; never returns the embedding vector.
+router.get("/:id/ai-context", requireAuth, requireAdm, getBrandAiResearch)
+
+// admin: refreshes sourced brand research without replacing description
 router.post("/:id/ai-context/refresh", requireAuth, requireAdm, refreshBrandAiContext)
 
 // admin: preview pra brand AINDA não salva — devolve summary sem persistir

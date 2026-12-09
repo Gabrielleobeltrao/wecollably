@@ -8,7 +8,7 @@ import { ensureAffiliateReferralCode } from "../services/affiliateCode.js"
 import { ensureAffiliateSupportCode, normalizeAffiliateSupportCode } from "../services/affiliateSupportCodes.js"
 import { affiliateAccessQuery, isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { AFFILIATE_MINIMUM_PAYOUT_CENTS, backfillAffiliatePaymentCommissions, calculateAffiliateCommissionCents, getAffiliateCommissionRateBps } from "../services/affiliateCommission.js"
-import { sendPushOnce } from "../services/webPush.js"
+import { applyAffiliateSupportCodeForUser, resolveActiveAffiliateSupportCode } from "../services/affiliateSupport.js"
 import {
   AFFILIATE_ATTRIBUTION_TTL_MS,
   AFFILIATE_COOKIE_DOMAIN,
@@ -400,80 +400,6 @@ export async function listAffiliateReferrals(req: Request, res: Response) {
   }
 }
 
-async function findActiveSupportCode(rawCode: unknown) {
-  const code = normalizeAffiliateSupportCode(rawCode)
-  if (!code) return null
-  const codeDoc = await AffiliateSupportCode.findOne({ code, active: true }).lean() as any
-  if (!codeDoc) return null
-  const owner = await User.findOne({ _id: codeDoc.ownerUserId, ...affiliateAccessQuery })
-    .select({ _id: 1, name: 1, firstName: 1, lastName: 1, email: 1 }).lean() as any
-  return owner ? { codeDoc, owner } : null
-}
-
-async function storeSupportCodeAttribution(input: {
-  referredUserId: string
-  referrerUserId: string
-  code: string
-  actorUserId: string
-}) {
-  const now = new Date()
-  const current = await AffiliateAttribution.findOne({ referredUserId: input.referredUserId }).lean() as any
-  const keepsSameCreator = current?.status === "active" && String(current.referrerUserId) === input.referrerUserId
-  if (current?.status === "active" && String(current.referrerUserId) === input.referrerUserId && current.referralCode === input.code) {
-    return { changed: false }
-  }
-
-  const tokenId = randomBytes(32).toString("base64url")
-  const historyEvent = {
-    action: "code_assigned",
-    fromReferrerUserId: current ? String(current.referrerUserId) : null,
-    fromReferralCode: current ? String(current.referralCode) : null,
-    toReferrerUserId: input.referrerUserId,
-    toReferralCode: input.code,
-    performedByUserId: input.actorUserId,
-    at: now,
-  }
-
-  if (current) {
-    const result = await AffiliateAttribution.updateOne(
-      { _id: current._id },
-      {
-        $set: {
-          referrerUserId: input.referrerUserId,
-          referralCode: input.code,
-          tokenHash: hashAffiliateToken(tokenId),
-          clickedAt: now,
-          // Changing between aliases owned by the same creator must not restart
-          // the referral's qualification cycle.
-          claimedAt: keepsSameCreator ? current.claimedAt || current.clickedAt : now,
-          source: "code",
-          status: "active",
-        },
-        $unset: { expiresAt: 1, cancelledAt: 1, cancelledByUserId: 1 },
-        $push: { history: historyEvent },
-      },
-    )
-    if (result.modifiedCount === 0) throw new Error("referral_changed_concurrently")
-  } else {
-    await AffiliateAttribution.create({
-      referrerUserId: input.referrerUserId,
-      referralCode: input.code,
-      tokenHash: hashAffiliateToken(tokenId),
-      clickedAt: now,
-      referredUserId: input.referredUserId,
-      claimedAt: now,
-      source: "code",
-      status: "active",
-      history: [historyEvent],
-    })
-  }
-
-  return {
-    changed: true,
-    notifyReferrer: !keepsSameCreator,
-  }
-}
-
 export async function getAffiliateSupport(req: Request, res: Response) {
   const userId = String((req as any).user?._id || "")
   if (!userId) return res.status(401).json({ error: "unauthorized" })
@@ -511,42 +437,13 @@ export async function applyAffiliateSupportCode(req: Request, res: Response) {
   if (!normalizedCode) return res.status(400).json({ error: "code_required" })
 
   try {
-    // Reject every code belonging to the signed-in account, including the
-    // primary referral-link code and inactive/older supporter-code aliases.
-    const [account, ownSupportCode] = await Promise.all([
-      User.findById(userId).select({ affiliateReferralCode: 1 }).lean() as any,
-      AffiliateSupportCode.findOne({ ownerUserId: userId, code: normalizedCode }).select({ _id: 1 }).lean(),
-    ])
-    if (
-      (account?.affiliateReferralCode && normalizeAffiliateSupportCode(account.affiliateReferralCode) === normalizedCode)
-      || ownSupportCode
-    ) return res.status(400).json({ error: "self_referral_not_allowed" })
-
-    const resolved = await findActiveSupportCode(normalizedCode)
-    if (!resolved) return res.status(404).json({ error: "support_code_not_found" })
-    const referrerUserId = String(resolved.owner._id)
-    if (referrerUserId === userId) return res.status(400).json({ error: "self_referral_not_allowed" })
-
-    const result = await storeSupportCodeAttribution({
-      referredUserId: userId,
-      referrerUserId,
-      code: resolved.codeDoc.code,
-      actorUserId: userId,
-    })
-    if (result.changed && result.notifyReferrer) {
-      void sendPushOnce(
-        referrerUserId,
-        `affiliate:code-used:${userId}`,
-        "affiliate",
-        {
-          title: "Someone used your creator code",
-          body: "A creator selected your code. They’ll appear in your Affiliate dashboard until their first confirmed payment.",
-          url: "/profile-influencer?section=affiliate",
-        },
-      ).catch(error => console.warn("[affiliate] supporter-code push failed:", error?.message || error))
-    }
+    const result = await applyAffiliateSupportCodeForUser({ referredUserId: userId, rawCode: normalizedCode, actorUserId: userId })
     return res.json({ ok: true, changed: result.changed })
   } catch (error: any) {
+    if (error?.message === "code_required") return res.status(400).json({ error: "code_required" })
+    if (error?.message === "self_referral_not_allowed") return res.status(400).json({ error: "self_referral_not_allowed" })
+    if (error?.message === "support_code_not_found") return res.status(404).json({ error: "support_code_not_found" })
+    if (error?.message === "user_not_found") return res.status(404).json({ error: "user_not_found" })
     if (error?.code === 11000) return res.status(409).json({ error: "referral_attribution_conflict" })
     if (error?.message === "referral_changed_concurrently") return res.status(409).json({ error: error.message })
     console.error("[affiliate] could not apply support code:", error)
@@ -559,7 +456,7 @@ export async function trackAffiliateSupportCode(req: Request, res: Response) {
   const normalizedCode = normalizeAffiliateSupportCode(req.body?.code)
   if (!normalizedCode) return res.status(400).json({ error: "code_required" })
 
-  const resolved = await findActiveSupportCode(normalizedCode)
+  const resolved = await resolveActiveAffiliateSupportCode(normalizedCode)
   if (!resolved) return res.status(404).json({ error: "support_code_not_found" })
   try {
     const tokenId = randomBytes(32).toString("base64url")

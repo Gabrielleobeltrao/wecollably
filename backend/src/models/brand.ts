@@ -44,11 +44,29 @@ export interface BrandStats {
 }
 
 export interface BrandAiContext {
-  // O texto em si vive em `description` (campo único pra economizar storage e
-  // manter sempre fresco). Aqui ficam só metadados: quando foi a última busca
-  // web e a fonte (auto via web_search ou edição manual do admin).
-  fetchedAt: Date
-  source?: "openai_web_search" | "manual"
+  /** Research text is kept apart from the human-curated directory description. */
+  summary?: string
+  fetchedAt?: Date | null
+  source?: "openai_web_search" | "manual" | null
+  /** AI-generated directory copy remains hidden until an admin reviews it. */
+  descriptionNeedsReview?: boolean
+  model?: string | null
+  researchVersion?: string | null
+  recencyWindowMonths?: number
+  recentItems?: Array<{
+    title: string
+    summary: string
+    eventDate: Date
+    sourceUrl: string
+    sourceTitle: string
+  }>
+  sources?: Array<{ title: string; url: string }>
+  /** Atlas Vector Search data. Never returned by public brand serializers. */
+  embedding?: number[]
+  embeddingProvider?: string | null
+  embeddingModel?: string | null
+  embeddingDimensions?: number | null
+  embeddedAt?: Date | null
 }
 
 export interface BrandDocument extends Document {
@@ -60,10 +78,14 @@ export interface BrandDocument extends Document {
   emailVerificationHistory?: BrandEmailVerificationHistory[]
   /** Set when the record is a synchronized business workspace brand listing. */
   sourceWorkspaceId?: mongoose.Types.ObjectId | null
+  /** Whether the source Business currently allows this listing in Creator Brands. */
+  sourceWorkspaceVisible?: boolean
   /** Workspace version last copied into this directory record. */
   sourceWorkspaceUpdatedAt?: Date | null
   /** A business workspace cover image is distinct from its inbox/avatar logo. */
   sourceWorkspaceHasBanner?: boolean
+  /** Optional custom image for the compact directory card. */
+  sourceWorkspaceHasCardBanner?: boolean
 
   // campo que você já tinha (mas agora vai ser calculado antes de mandar pro front)
   imageUrl?: string
@@ -114,8 +136,10 @@ const brandSchema = new Schema<BrandDocument>(
     name: { type: String, required: true, trim: true },
     nameLower: { type: String, index: true },
     sourceWorkspaceId: { type: Schema.Types.ObjectId, ref: "BusinessWorkspace", default: null, index: true },
+    sourceWorkspaceVisible: { type: Boolean, default: true, index: true },
     sourceWorkspaceUpdatedAt: { type: Date, default: null },
     sourceWorkspaceHasBanner: { type: Boolean, default: false },
+    sourceWorkspaceHasCardBanner: { type: Boolean, default: false },
     description: { type: String, required: true },
     tags: { type: [String], validate: (v: string[]) => v.length >= 1 && v.length <= 6 },
     emailList: { type: [emailSchema], default: [] },
@@ -141,10 +165,34 @@ const brandSchema = new Schema<BrandDocument>(
       updatedAt:         { type: Date,   default: () => new Date() },
     },
 
-    // Metadados do web context — o texto em si fica em `description`.
+    // Sourced research and optional semantic vector live separately from the
+    // curated description shown in the directory and edited by the admin.
     aiContext: {
       fetchedAt: { type: Date,   default: null },
       source:    { type: String, default: null },
+      descriptionNeedsReview: { type: Boolean, default: false },
+      summary: { type: String, default: "", maxlength: 3000 },
+      model: { type: String, default: null, maxlength: 100 },
+      researchVersion: { type: String, default: null, maxlength: 80 },
+      recencyWindowMonths: { type: Number, default: 6, min: 1, max: 24 },
+      recentItems: [{
+        _id: false,
+        title: { type: String, required: true, maxlength: 180 },
+        summary: { type: String, required: true, maxlength: 500 },
+        eventDate: { type: Date, required: true },
+        sourceUrl: { type: String, required: true, maxlength: 500 },
+        sourceTitle: { type: String, required: true, maxlength: 180 },
+      }],
+      sources: [{
+        _id: false,
+        title: { type: String, required: true, maxlength: 180 },
+        url: { type: String, required: true, maxlength: 500 },
+      }],
+      embedding: { type: [Number], default: undefined, select: false },
+      embeddingProvider: { type: String, default: null, maxlength: 40 },
+      embeddingModel: { type: String, default: null, maxlength: 100 },
+      embeddingDimensions: { type: Number, default: null, min: 1 },
+      embeddedAt: { type: Date, default: null },
     },
   },
   {

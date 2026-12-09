@@ -183,6 +183,10 @@ body,
   animation: manager-chat-thinking 0.9s ease-in-out infinite;
 }
 
+.manager-team-trace[open] > summary svg {
+  transform: rotate(180deg);
+}
+
 @keyframes manager-chat-thinking {
   0%, 60%, 100% { opacity: 0.35; transform: translateY(0); }
   30% { opacity: 1; transform: translateY(-3px); }

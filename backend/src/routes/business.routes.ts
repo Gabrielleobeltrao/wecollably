@@ -26,6 +26,7 @@ import {
   getBusinessWorkspaceBanner,
   getPublicBusinessWorkspaceLogo,
   getPublicBusinessWorkspaceBanner,
+  getPublicBusinessWorkspaceCardBanner,
   removeBusinessMember,
   listBusinessCreators,
   listBusinessConversations,
@@ -48,13 +49,17 @@ import {
   updateBusinessWorkspace,
   uploadBusinessWorkspaceLogo,
   uploadBusinessWorkspaceBanner,
+  uploadBusinessWorkspaceCardBanner,
 } from "../controllers/business.controller.js"
 
 const router = Router()
 
 // Keep workspace routes available locally for the demo, but closed in production
 // unless the Business feature is explicitly enabled.
-router.use(requireBusinessFeature)
+// This router is mounted at the app root alongside Creator, Admin, and AI Team
+// routes. Scope its middleware explicitly so a Business gate cannot intercept
+// unrelated paths such as /ai-team/*.
+router.use("/business", requireBusinessFeature)
 
 // Workspace owners are provisioned only after a Better Auth session exists.
 router.post("/business/workspaces", requireBusinessSignup, requireAuth, createBusinessWorkspace)
@@ -69,8 +74,9 @@ router.post("/business/first-access/complete", requireAuth, completeBusinessFirs
 // or on future brand directory cards. Only active workspaces are served.
 router.get("/business/public/workspaces/:workspaceId/logo", getPublicBusinessWorkspaceLogo)
 router.get("/business/public/workspaces/:workspaceId/banner", getPublicBusinessWorkspaceBanner)
+router.get("/business/public/workspaces/:workspaceId/card-banner", getPublicBusinessWorkspaceCardBanner)
 
-router.use(requireAuth, requireBusinessMember)
+router.use("/business", requireAuth, requireBusinessMember)
 router.get("/business/me", getMyBusinessWorkspace)
 router.get("/business/me/team", requireBusinessTeamManager, listBusinessTeamMembers)
 router.get("/business/me/team-contacts", requireBusinessTeamManager, listBusinessTeamContacts)
@@ -82,6 +88,7 @@ router.get("/business/me/banner", getBusinessWorkspaceBanner)
 router.put("/business/me", requireBusinessPermission("canEditBusinessProfile"), updateBusinessWorkspace)
 router.post("/business/me/logo", requireBusinessPermission("canEditBusinessProfile"), imageUploadMiddleware, uploadBusinessWorkspaceLogo)
 router.post("/business/me/banner", requireBusinessPermission("canEditBusinessProfile"), imageUploadMiddleware, uploadBusinessWorkspaceBanner)
+router.post("/business/me/card-banner", requireBusinessPermission("canEditBusinessProfile"), imageUploadMiddleware, uploadBusinessWorkspaceCardBanner)
 router.post("/business/me/mailboxes", requireBusinessManager, createBusinessMailbox)
 router.delete("/business/me/mailboxes/:mailboxId", requireBusinessManager, deleteBusinessMailbox)
 router.post("/business/me/team", requireBusinessTeamManager, createBusinessTeamMember)

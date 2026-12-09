@@ -41,6 +41,7 @@ export type Brand = {
   emailList: BrandEmail[] | string[] // tolera legado
   imageUrl?: string
   bannerUrl?: string
+  profileBannerUrl?: string
   isWeCollabBusinessBrand?: boolean
   // Stats pré-computadas — opcional pq nem todo caller passa (criar/edit forms).
   stats?: {
@@ -870,9 +871,9 @@ function BrandPopupContent({
           <>
             {/* HERO image — full-width, same vibe do card */}
             <div className="relative h-[260px] shrink-0 overflow-hidden bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1]">
-              {(brand.bannerUrl || brand.imageUrl) ? (
+              {(brand.profileBannerUrl || brand.bannerUrl || brand.imageUrl) ? (
                 <img
-                  src={toPublicUrl(brand.bannerUrl || brand.imageUrl)}
+                  src={toPublicUrl(brand.profileBannerUrl || brand.bannerUrl || brand.imageUrl)}
                   alt={brand.name}
                   className="absolute inset-0 w-full h-full min-w-full min-h-full object-cover object-center"
                 />

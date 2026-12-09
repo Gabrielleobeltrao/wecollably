@@ -1,0 +1,44 @@
+import { Schema, model, Types, InferSchemaType } from "mongoose"
+
+const AiEmailAnalysisSchema = new Schema({
+  userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  // Atlas Vector Search filters use this scalar tenant key. It duplicates the
+  // owner ID in a format that is straightforward to configure as a filter field.
+  userScope: { type: String, required: true, maxlength: 40 },
+  conversationId: { type: Schema.Types.ObjectId, ref: "Conversation", required: true, index: true },
+  messageId: { type: Schema.Types.ObjectId, ref: "Message", required: true, index: true },
+  contentHash: { type: String, required: true, maxlength: 64 },
+  analysisVersion: { type: String, required: true, maxlength: 80 },
+  provider: { type: String, required: true, maxlength: 40 },
+  model: { type: String, required: true, maxlength: 100 },
+  intent: { type: String, default: "other", maxlength: 60 },
+  suggestedCategory: { type: String, default: "", maxlength: 40 },
+  confidence: { type: Number, min: 0, max: 1, default: 0 },
+  reason: { type: String, default: "", maxlength: 240 },
+  summary: { type: String, default: "", maxlength: 500 },
+  requestedAction: { type: String, default: "", maxlength: 300 },
+  urgency: { type: String, enum: ["low", "normal", "high", "unknown"], default: "unknown" },
+  sentiment: { type: String, enum: ["positive", "neutral", "negative", "mixed", "unknown"], default: "unknown" },
+  entities: {
+    brands: { type: [String], default: [] },
+    products: { type: [String], default: [] },
+    dates: { type: [String], default: [] },
+  },
+  analyzedAt: { type: Date, default: Date.now },
+  embedding: { type: [Number], default: undefined, select: false },
+  embeddingProvider: { type: String, default: null, maxlength: 40 },
+  embeddingModel: { type: String, default: null, maxlength: 100 },
+  embeddingDimensions: { type: Number, default: null, min: 1 },
+  embeddedAt: { type: Date, default: null },
+}, { timestamps: true })
+
+// A message/content/model version is analyzed once per account. Reprocessing a
+// message after a body change or an intentional model-version upgrade creates
+// a separate immutable analysis record instead of silently rewriting history.
+AiEmailAnalysisSchema.index({ userId: 1, messageId: 1, contentHash: 1, analysisVersion: 1 }, { unique: true })
+AiEmailAnalysisSchema.index({ userId: 1, analysisVersion: 1, messageId: 1 })
+AiEmailAnalysisSchema.index({ userId: 1, conversationId: 1, analyzedAt: -1 })
+AiEmailAnalysisSchema.index({ userId: 1, intent: 1, analyzedAt: -1 })
+
+export type AiEmailAnalysisDoc = InferSchemaType<typeof AiEmailAnalysisSchema> & { _id: Types.ObjectId }
+export const AiEmailAnalysis = model<AiEmailAnalysisDoc>("AiEmailAnalysis", AiEmailAnalysisSchema)

@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react"
-import { Building2, Eye, EyeOff, ImagePlus, Mail, MapPin, Plus, Save, Settings2, Trash2, UsersRound } from "lucide-react"
+import { Building2, Eye, EyeOff, ImagePlus, Mail, MapPin, Plus, Save, Trash2, UsersRound } from "lucide-react"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
 import BusinessBrandPreviewModal from "../../components/business/BusinessBrandPreviewModal"
+import BusinessBannerManagerModal from "../../components/business/BusinessBannerManagerModal"
 import {
-  deleteBusinessMailbox,
   updateBusinessWorkspace,
   toPublicUrl,
   uploadBusinessWorkspaceLogo,
   uploadBusinessWorkspaceBanner,
+  uploadBusinessWorkspaceCardBanner,
   BUSINESS_CATEGORIES,
   updateBusinessMemberCreatorVisibility,
   getBusinessTeamContacts,
@@ -16,23 +17,22 @@ import {
 } from "../../lib/api"
 
 type ProfileDraft = BusinessWorkspaceOverview["workspace"]
-type Tab = "profile" | "settings"
 export default function BusinessProfile() {
   const { overview, refresh, setOverview } = useBusinessWorkspace()
-  const [tab, setTab] = useState<Tab>("profile")
   const [draft, setDraft] = useState<ProfileDraft>(overview.workspace)
   const [saving, setSaving] = useState(false)
-  const [bannerUploading, setBannerUploading] = useState(false)
+  const [directorySaving, setDirectorySaving] = useState(false)
+  const [profileBannerUploading, setProfileBannerUploading] = useState(false)
+  const [cardBannerUploading, setCardBannerUploading] = useState(false)
   const [logoUploading, setLogoUploading] = useState(false)
   const [notice, setNotice] = useState("")
   const [error, setError] = useState("")
   const [busyId, setBusyId] = useState("")
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [bannerManagerOpen, setBannerManagerOpen] = useState(false)
   const [teamContacts, setTeamContacts] = useState<BusinessTeamContact[]>([])
 
-  useEffect(() => setDraft(overview.workspace), [overview.workspace])
   const isAdmin = overview.membership.role === "owner" || overview.membership.role === "admin"
-  const canManage = isAdmin
   const canEditProfile = isAdmin || overview.membership.permissions.canEditBusinessProfile
   const canManageTeam = isAdmin || overview.membership.permissions.canManageTeam
   const canManageCreatorVisibility = isAdmin || overview.membership.permissions.canManageCreatorVisibility
@@ -68,7 +68,8 @@ export default function BusinessProfile() {
     tags: [...new Set([...(draft.categories?.length ? draft.categories : [draft.category]), ...draft.tags].filter(Boolean))],
     emailList: previewEmailList,
     imageUrl: draft.logoUrl,
-    bannerUrl: draft.bannerUrl,
+    bannerUrl: draft.cardBannerUrl || draft.profileBannerUrl || draft.bannerUrl,
+    profileBannerUrl: draft.profileBannerUrl || draft.bannerUrl,
     isWeCollabBusinessBrand: true,
   }
 
@@ -76,9 +77,26 @@ export default function BusinessProfile() {
     setDraft((current) => ({ ...current, [key]: value }))
   }
 
+  async function toggleCreatorDirectoryVisibility() {
+    if (!canEditProfile || saving || directorySaving) return
+    const previous = draft.directoryVisible !== false
+    const next = !previous
+    setDirectorySaving(true); setError(""); setNotice("")
+    setField("directoryVisible", next)
+    try {
+      const fresh = await updateBusinessWorkspace({ directoryVisible: next })
+      setOverview(fresh)
+      setField("directoryVisible", fresh.workspace.directoryVisible !== false)
+      setNotice(next ? "Your Business profile is visible in the Creator Brands directory." : "Your Business profile is hidden from the Creator Brands directory.")
+    } catch (cause: any) {
+      setField("directoryVisible", previous)
+      setError(String(cause?.message || "Could not update Creator directory visibility."))
+    } finally { setDirectorySaving(false) }
+  }
+
   async function saveProfile(event: FormEvent) {
     event.preventDefault()
-    if (!canEditProfile || saving) return
+    if (!canEditProfile || saving || directorySaving) return
     setSaving(true); setError(""); setNotice("")
     try {
       const fresh = await updateBusinessWorkspace({
@@ -94,24 +112,45 @@ export default function BusinessProfile() {
     finally { setSaving(false) }
   }
 
-  async function uploadBanner(file?: File) {
-    if (!file || !canEditProfile || bannerUploading) return
+  function validateBannerFile(file: File) {
     if (!/^image\/(png|jpe?g|webp|gif)$/i.test(file.type)) {
       setError("Use a PNG, JPG, WEBP or GIF image.")
-      return
+      return false
     }
     if (file.size > 5 * 1024 * 1024) {
       setError("The banner must be 5 MB or smaller.")
-      return
+      return false
     }
-    setBannerUploading(true); setError(""); setNotice("")
+    return true
+  }
+
+  async function uploadProfileBanner(file?: File) {
+    if (!file || !canEditProfile || profileBannerUploading || cardBannerUploading) return
+    if (!validateBannerFile(file)) return
+    setProfileBannerUploading(true); setError(""); setNotice("")
     try {
       const result = await uploadBusinessWorkspaceBanner(file)
       setField("bannerUrl", result.bannerUrl)
-      setNotice("Business banner uploaded.")
+      setField("profileBannerUrl", result.profileBannerUrl)
+      await refresh().catch(() => undefined)
+      setNotice("Expanded profile banner uploaded.")
     } catch (cause: any) {
-      setError(String(cause?.message || "Could not upload business banner."))
-    } finally { setBannerUploading(false) }
+      setError(String(cause?.message || "Could not upload profile banner."))
+    } finally { setProfileBannerUploading(false) }
+  }
+
+  async function uploadCardBanner(file?: File) {
+    if (!file || !canEditProfile || cardBannerUploading || profileBannerUploading) return
+    if (!validateBannerFile(file)) return
+    setCardBannerUploading(true); setError(""); setNotice("")
+    try {
+      const result = await uploadBusinessWorkspaceCardBanner(file)
+      setField("cardBannerUrl", result.cardBannerUrl)
+      await refresh().catch(() => undefined)
+      setNotice("Directory card banner uploaded.")
+    } catch (cause: any) {
+      setError(String(cause?.message || "Could not upload card banner."))
+    } finally { setCardBannerUploading(false) }
   }
 
   async function uploadLogo(file?: File) {
@@ -132,14 +171,6 @@ export default function BusinessProfile() {
     } catch (cause: any) {
       setError(String(cause?.message || "Could not upload business logo."))
     } finally { setLogoUploading(false) }
-  }
-
-  async function archiveMailbox(id: string) {
-    if (!canManage || busyId) return
-    setBusyId(id); setError(""); setNotice("")
-    try { await deleteBusinessMailbox(id); await refresh(); setNotice("Business address removed from this workspace.") }
-    catch (cause: any) { setError(String(cause?.message || "Could not remove business address.")) }
-    finally { setBusyId("") }
   }
 
   function updateContact(index: number, key: "name" | "email", value: string) {
@@ -165,13 +196,12 @@ export default function BusinessProfile() {
 
   return <section className="mx-auto min-h-full max-w-7xl px-4 py-5 sm:px-7 sm:py-8 lg:px-10">
     <section className="relative mt-2 overflow-hidden rounded-3xl border border-[#6f6aa1]/35 bg-white shadow-[0_16px_45px_rgba(47,43,84,0.10)] sm:mt-4">
-      <div className="relative h-32 overflow-hidden bg-gradient-to-r from-[#2f2b54] via-[#6f6aa1] to-[#bf2d99] sm:h-40" style={draft.bannerUrl ? { backgroundImage: `linear-gradient(90deg, rgba(31,27,57,.35), rgba(31,27,57,.08)), url("${toPublicUrl(draft.bannerUrl)}")`, backgroundPosition: "center", backgroundSize: "cover" } : undefined}>
-        {!draft.bannerUrl && <><div className="absolute -right-12 -top-24 h-64 w-64 rounded-full border border-white/20" /><div className="absolute right-20 -top-28 h-64 w-64 rounded-full border border-white/15" /><div className="absolute inset-0 bg-gradient-to-r from-[#2f2b54]/35 via-transparent to-[#bf2d99]/25" /></>}
-        <label className={`absolute right-3 top-3 z-10 inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-white/50 bg-[#211b35]/75 px-3 text-white shadow-md backdrop-blur transition hover:scale-[1.02] hover:bg-[#211b35]/90 focus-within:ring-2 focus-within:ring-white ${!canEditProfile || bannerUploading ? "pointer-events-none opacity-60" : ""}`} title="Upload business banner">
+      <div className="relative h-32 overflow-hidden bg-gradient-to-r from-[#2f2b54] via-[#6f6aa1] to-[#bf2d99] sm:h-40" style={(draft.profileBannerUrl || draft.bannerUrl) ? { backgroundImage: `linear-gradient(90deg, rgba(31,27,57,.35), rgba(31,27,57,.08)), url("${toPublicUrl(draft.profileBannerUrl || draft.bannerUrl)}")`, backgroundPosition: "center", backgroundSize: "cover" } : undefined}>
+        {!(draft.profileBannerUrl || draft.bannerUrl) && <><div className="absolute -right-12 -top-24 h-64 w-64 rounded-full border border-white/20" /><div className="absolute right-20 -top-28 h-64 w-64 rounded-full border border-white/15" /><div className="absolute inset-0 bg-gradient-to-r from-[#2f2b54]/35 via-transparent to-[#bf2d99]/25" /></>}
+        <button type="button" onClick={() => { setError(""); setNotice(""); setBannerManagerOpen(true) }} disabled={!canEditProfile || profileBannerUploading || cardBannerUploading} className="absolute right-3 top-3 z-10 inline-flex h-10 items-center gap-2 rounded-full border border-white/50 bg-[#211b35]/75 px-3 text-white shadow-md backdrop-blur transition hover:scale-[1.02] hover:bg-[#211b35]/90 disabled:cursor-not-allowed disabled:opacity-60" title="Manage Business banners">
           <ImagePlus size={15} />
-          <span className="text-[10px] font-extrabold">{bannerUploading ? "Uploading…" : draft.bannerUrl ? "Change banner" : "Upload banner"}</span>
-          <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={!canEditProfile || bannerUploading} onChange={(event) => { void uploadBanner(event.target.files?.[0]); event.currentTarget.value = "" }} className="sr-only" />
-        </label>
+          <span className="text-[10px] font-extrabold">Manage banners</span>
+        </button>
       </div>
       <div className="px-4 pb-5 pt-4 sm:px-6 sm:pb-6 lg:px-7">
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -194,14 +224,21 @@ export default function BusinessProfile() {
       </div>
     </section>
 
-    <nav aria-label="Business profile sections" className="mt-4 flex items-center overflow-x-auto rounded-2xl border border-[#e6e8ec] bg-white p-1">
-      <BusinessTabButton active={tab === "profile"} onClick={() => setTab("profile")} icon={<Building2 size={14} />}>Profile</BusinessTabButton>
-      <BusinessTabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Settings2 size={14} />}>Settings</BusinessTabButton>
-    </nav>
+    <section className="mt-4 flex flex-wrap items-center gap-4 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:px-5">
+      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${draft.directoryVisible !== false ? "bg-emerald-50 text-emerald-700" : "bg-[#f5f3f8] text-[#82799a]"}`}>{draft.directoryVisible !== false ? <Eye size={18} /> : <EyeOff size={18} />}</span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2"><h2 className="text-xs font-extrabold text-[#302b4e]">Creator Brands directory</h2><span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${draft.directoryVisible !== false ? "bg-emerald-50 text-emerald-700" : "bg-[#f5f3f8] text-[#82799a]"}`}>{draft.directoryVisible !== false ? "Visible" : "Hidden"}</span></div>
+        <p className="mt-1 max-w-2xl text-[10px] leading-5 text-[#89839a]">{draft.directoryVisible !== false ? "Creators can find your Business card and profile. Turning this off hides it from the directory; your workspace, inboxes and existing conversations stay intact." : "Your Business card and profile are hidden from the Creator directory. Turn visibility back on whenever you are ready."}</p>
+      </div>
+      <button type="button" role="switch" aria-checked={draft.directoryVisible !== false} aria-label="Show Business profile in Creator Brands directory" onClick={() => void toggleCreatorDirectoryVisibility()} disabled={!canEditProfile || saving || directorySaving} className={`relative inline-flex h-8 w-[58px] shrink-0 items-center rounded-full p-1 transition disabled:cursor-not-allowed disabled:opacity-50 ${draft.directoryVisible !== false ? "bg-gradient-to-r from-[#6255a5] to-[#bf2d99]" : "bg-[#c8c4d0]"}`}>
+        <span className={`h-6 w-6 rounded-full bg-white shadow transition-transform ${draft.directoryVisible !== false ? "translate-x-[26px]" : "translate-x-0"}`} />
+        {directorySaving && <span className="absolute inset-0 flex items-center justify-center"><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/70 border-t-transparent" /></span>}
+      </button>
+    </section>
 
     {notice && <div role="status" className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">{notice}</div>}{error && <div role="alert" className="mt-4 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">{error}</div>}
 
-    {tab === "profile" ? <form onSubmit={saveProfile} className="mt-4 space-y-5">
+    <form onSubmit={saveProfile} className="mt-4 space-y-5">
       <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7">
         <div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><Building2 size={17} className="text-[#7b6ca8]" /> Business details</div>
         <p className="mt-1 text-xs leading-5 text-[#89839a]">Your profile appears in the Creator Brands directory. The square logo is used as the brand avatar; the banner is the profile cover.</p>
@@ -227,12 +264,21 @@ export default function BusinessProfile() {
       </section>
 
       {canEditProfile && <div className="flex justify-end"><button type="submit" disabled={saving} className="inline-flex h-11 items-center gap-2 rounded-full gradient-brand px-6 text-sm font-bold text-white shadow-md disabled:opacity-55">{saving ? "Saving…" : <><Save size={15} /> Save business profile</>}</button></div>}
-    </form> : <div className="mt-4 space-y-5">
-      <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7"><div className="flex items-start justify-between gap-4"><div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><Mail size={17} className="text-[#7b6ca8]" /> Business email addresses</div><p className="mt-1 max-w-2xl text-xs leading-5 text-[#89839a]">The primary address belongs to this business account. Employee addresses are created with Team accounts and appear here automatically; manage team members and their creator visibility in Team.</p></div></div><div className="mt-4 space-y-2">{overview.mailboxes.map((mailbox) => <div key={mailbox.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#eeeaf5] px-4 py-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f4effb] text-[#6d5da2]"><Mail size={16} /></span><div className="min-w-0 flex-1"><div className="truncate text-sm font-bold text-[#3b3655]">{mailbox.address}</div><div className="mt-0.5 text-[10px] text-[#928ba1]">{mailbox.displayName}{mailbox.isPrimary ? " · Primary platform address" : " · Team address"}</div></div>{mailbox.isPrimary ? <span className="rounded-full bg-[#f3effb] px-2.5 py-1 text-[9px] font-bold text-[#6c5d9e]">Primary</span> : canManage && <button type="button" disabled={busyId === mailbox.id} onClick={() => void archiveMailbox(mailbox.id)} className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[10px] font-bold text-[#8d6677] hover:bg-red-50 disabled:opacity-50"><Trash2 size={12} /> Remove</button>}</div>)}</div></section>
-
-
-    </div>}
+    </form>
     {previewOpen && <BusinessBrandPreviewModal brand={previewBrand} onClose={() => setPreviewOpen(false)} />}
+    {bannerManagerOpen && <BusinessBannerManagerModal
+      businessName={draft.name}
+      cardBannerUrl={draft.cardBannerUrl}
+      cardFallbackUrl={draft.profileBannerUrl || draft.bannerUrl}
+      profileBannerUrl={draft.profileBannerUrl || draft.bannerUrl}
+      cardUploading={cardBannerUploading}
+      profileUploading={profileBannerUploading}
+      notice={notice}
+      error={error}
+      onUploadCard={(file) => void uploadCardBanner(file)}
+      onUploadProfile={(file) => void uploadProfileBanner(file)}
+      onClose={() => setBannerManagerOpen(false)}
+    />}
   </section>
 }
 
@@ -246,16 +292,4 @@ function VisibilityToggle({ visible, onClick, disabled = false, compact = false 
   const Icon = visible ? Eye : EyeOff
   const action = visible ? "Hide from creators" : "Show to creators"
   return <button type="button" onClick={onClick} disabled={disabled} aria-pressed={visible} aria-label={action} title={action} className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border transition disabled:cursor-not-allowed disabled:opacity-50 ${visible ? "border-[#e7e2ef] text-[#72669b] hover:bg-[#f7f4fc]" : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"} ${compact ? "w-9" : "px-2.5 text-[10px] font-bold"}`}><Icon size={14} />{!compact && (visible ? "Visible to creators" : "Hidden from creators")}</button>
-}
-
-function BusinessTabButton({ active, onClick, icon, children }: {
-  active: boolean
-  onClick: () => void
-  icon: React.ReactNode
-  children: React.ReactNode
-}) {
-  return <button type="button" onClick={onClick} className={`flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-xs font-bold transition sm:flex-none ${active ? "bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54]"}`}>
-    {icon}
-    {children}
-  </button>
 }

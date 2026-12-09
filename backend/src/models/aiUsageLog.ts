@@ -19,6 +19,7 @@ const AiUsageLogSchema = new Schema(
     // Provider + model usados — facilita migrar/comparar custos
     provider: { type: String, default: "openai" },
     model:    { type: String, default: "gpt-4o-mini" },
+    agentId:  { type: String, default: null, maxlength: 80, index: true },
 
     // Input completo: prompt do user + estruturados (tone/length/goal/etc)
     input: {
@@ -60,7 +61,9 @@ const AiUsageLogSchema = new Schema(
     raw: {
       request: {
         model:       { type: String, default: "" },
-        temperature: { type: Number, default: 0   },
+        temperature: { type: Number, default: null },
+        agentId:     { type: String, default: "" },
+        reasoningEffort: { type: String, default: "" },
         messages: [{
           _id:     false,
           role:    { type: String, default: "" },  // "system" | "user"

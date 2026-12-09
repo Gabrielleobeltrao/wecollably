@@ -1,163 +1,106 @@
-import { ArrowRight, GitBranch, Network, Route, Sparkles, Zap } from "lucide-react"
+import { ArrowDown, ArrowRight, Bot, GitBranch, Layers3, Network, Sparkles, Wrench } from "lucide-react"
 import { Link } from "react-router-dom"
-import { AIAgentAvatar, AIPanel, AIPageHeader, AIStatusBadge, formatCompact, formatUsd } from "../../../components/admin/ai-team/AITeamUI"
-import { AI_TEAM_AGENTS, AI_TEAM_ORGANIZATION, getAITeamAgent } from "../../../lib/aiTeamMockData"
-
-type RouteNodeKind = "product" | "coordinator" | "department" | "specialist" | "response" | "parallel"
-type RouteNode = { kind: Exclude<RouteNodeKind, "parallel">; label: string; agentId?: string }
-type RouteStep = RouteNode | { kind: "parallel"; label: string; agents: string[] }
-type RoutingExample = { title: string; useWhen: string; overhead: string; icon: typeof Route; steps: RouteStep[] }
-
-const ROUTING_EXAMPLES: RoutingExample[] = [
-  {
-    title: "Known action · route directly",
-    useWhen: "The product action already identifies the task, such as suggesting an inbox category.",
-    overhead: "Lowest routing overhead",
-    icon: Zap,
-    steps: [
-      { kind: "product", label: "Inbox · Suggest category" },
-      { kind: "specialist", label: "Inbox Classifier", agentId: "inbox-classifier" },
-      { kind: "response", label: "Return label suggestion" },
-    ],
-  },
-  {
-    title: "Coordinator · direct specialist",
-    useWhen: "The request is clear, but needs the coordinator to interpret it and choose one specialist.",
-    overhead: "Skips the department manager",
-    icon: Route,
-    steps: [
-      { kind: "product", label: "User request" },
-      { kind: "coordinator", label: "General Manager", agentId: AI_TEAM_ORGANIZATION.generalManagerId },
-      { kind: "specialist", label: "Brand Researcher", agentId: "brand-researcher" },
-      { kind: "response", label: "Return result" },
-    ],
-  },
-  {
-    title: "Department · specialist",
-    useWhen: "The task needs domain planning, more than one step, or a department-level review.",
-    overhead: "Adds domain coordination",
-    icon: GitBranch,
-    steps: [
-      { kind: "product", label: "User request" },
-      { kind: "coordinator", label: "General Manager", agentId: AI_TEAM_ORGANIZATION.generalManagerId },
-      { kind: "department", label: "Creator Experience Manager", agentId: "creator-experience-manager" },
-      { kind: "specialist", label: "Pitch Writer", agentId: "pitch-writer" },
-      { kind: "response", label: "Return reviewed draft" },
-    ],
-  },
-  {
-    title: "Parallel specialists · synthesis",
-    useWhen: "Independent work can happen at the same time, then the coordinator combines the results.",
-    overhead: "More specialist work · less serial waiting",
-    icon: Sparkles,
-    steps: [
-      { kind: "product", label: "Cross-domain request" },
-      { kind: "coordinator", label: "General Manager", agentId: AI_TEAM_ORGANIZATION.generalManagerId },
-      { kind: "parallel", label: "Run independent tasks", agents: ["brand-researcher", "pitch-writer"] },
-      { kind: "coordinator", label: "General Manager synthesizes", agentId: AI_TEAM_ORGANIZATION.generalManagerId },
-      { kind: "response", label: "Return combined result" },
-    ],
-  },
-]
+import { AIAgentAvatar, AIEmptyState, AIPanel, AIPageHeader, AIRequestError, AIStatusBadge, AILoadingState, formatCompact } from "../../../components/admin/ai-team/AITeamUI"
+import { useAiTeamAdminCatalog, avatarAgent } from "./useAiTeamAdmin"
 
 export default function AIOrganization() {
-  const generalManager = getAITeamAgent(AI_TEAM_ORGANIZATION.generalManagerId)!
+  const { catalog, loading, error, reload } = useAiTeamAdminCatalog()
+  if (loading) return <><AIPageHeader eyebrow="Team structure and routing" title="Organization" description="See the AI Team by role, responsibility, and the paths requests can take." /><AILoadingState /></>
+  if (error || !catalog) return <><AIPageHeader eyebrow="Team structure and routing" title="Organization" description="See the AI Team by role, responsibility, and the paths requests can take." /><AIRequestError message={error || "AI Team catalog is unavailable."} onRetry={() => void reload()} /></>
+
+  const manager = catalog.agents.find((agent) => agent.id === catalog.organization.generalManagerId)
+  const departmentManagers = catalog.agents.filter((agent) => agent.kind === "Department Manager")
+  const specialists = catalog.agents.filter((agent) => agent.kind === "Specialist")
+  const workflowServices = catalog.agents.filter((agent) => agent.kind === "Workflow Service")
+  const activeSpecialists = specialists.filter((agent) => agent.availability === "Active").length
+  const modelAgentCount = catalog.agents.filter((agent) => agent.kind !== "Workflow Service").length
 
   return <>
-    <AIPageHeader
-      eyebrow="Team structure and routing"
-      title="Organization"
-      description="Departments define ownership. Execution can route directly to a specialist, through a department manager, or across parallel specialists."
-      action={<span className="inline-flex items-center gap-1.5 rounded-full bg-[#f1edf8] px-3 py-2 text-[10px] font-bold text-[#5e51a8]"><Network size={13} /> {AI_TEAM_AGENTS.length} agents</span>}
-    />
+    <AIPageHeader eyebrow="Team structure and routing" title="Organization" description="Model-backed agents have three tiers. Deterministic backend workflows sit beside the hierarchy and do not make model calls." action={<span className="inline-flex items-center gap-1.5 rounded-full bg-[#f1edf8] px-3 py-2 text-[10px] font-bold text-[#5e51a8]"><Network size={13} /> {modelAgentCount} agents · {workflowServices.length} backend workflows</span>} />
 
-    <AIPanel title="Execution routing" description="These are allowed paths, not a mandatory ladder. Choose the lightest path that can complete the request safely." action={<span className="rounded-full border border-[#e9e5ef] bg-[#faf9fc] px-2.5 py-1.5 text-[8px] font-bold text-[#77718f]">Routing design preview</span>}>
-      <div className="grid min-w-0 gap-2.5 xl:grid-cols-2">
-        {ROUTING_EXAMPLES.map((example) => {
-          const Icon = example.icon
-          return <article key={example.title} className="min-w-0 rounded-2xl border border-[#e9e5ef] bg-[#fcfbfe] p-3.5 sm:p-4">
-            <div className="flex min-w-0 items-start gap-2.5">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f1edf8] text-[#6d5da7]"><Icon size={15} /></span>
-              <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-[10px] font-extrabold text-[#2f2b54] sm:text-[11px]">{example.title}</h3><span className="rounded-full bg-white px-2 py-1 text-[7px] font-bold text-[#7969b7]">{example.overhead}</span></div><p className="mt-1 text-[8px] leading-relaxed text-[#89839a]">{example.useWhen}</p></div>
-            </div>
-            <div className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5" aria-label={`${example.title} path`}>
-              {example.steps.map((step, index) => <span key={`${example.title}-${index}`} className="contents">
-                {index > 0 && <ArrowRight size={11} className="shrink-0 text-[#aaa4b5]" aria-hidden="true" />}
-                <RouteStepView step={step} />
-              </span>)}
-            </div>
-          </article>
+    <AIPanel title="Model-backed agent hierarchy" description="Tier 2 is a real model-backed domain agent only where it adds interpretation or coordination. Clear requests can go straight to a server workflow or specialist to avoid an unnecessary model call.">
+      <TierHeading number="1" title="Orchestration" subtitle="Understands the request, checks scope and permissions, and selects the route." />
+      {manager ? <Link to={`/adm/ai-team/agents/${manager.id}`} className="mx-auto mt-2 flex max-w-[680px] min-w-0 items-center gap-3 rounded-2xl border border-[#d9d1eb] bg-[#f7f3fc] p-3.5 transition hover:border-[#bdb1d7] hover:shadow-sm sm:rounded-3xl sm:p-4">
+        <AIAgentAvatar agent={avatarAgent(manager)} size="md" />
+        <span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2"><strong className="text-[11px] font-extrabold text-[#514786]">{manager.name}</strong><AIStatusBadge status={manager.availability} /></span><span className="mt-1 block text-[9px] leading-relaxed text-[#77718f]">Routes to a specialist directly, hands work to a department, or combines independent results when that workflow supports it.</span></span>
+        <ArrowRight size={15} className="shrink-0 text-[#8d80b3]" />
+      </Link> : <AIEmptyState title="No General Manager configured" description="Register the General Manager in the backend catalog." />}
+
+      <div className="flex justify-center py-2"><ArrowDown size={15} className="text-[#b2a8c6]" /></div>
+      <TierHeading number="2" title="Domain managers" subtitle="Model-backed domain agents reason about ambiguous or multi-step requests, then hand validated tasks to backend tools or specialists." />
+      <div className="mt-2 grid min-w-0 gap-2 md:grid-cols-3">
+        {departmentManagers.length ? departmentManagers.map((agent) => {
+          const department = catalog.organization.departments.find((item) => item.managerId === agent.id)
+          const assigned = catalog.agents.filter((item) => department?.agentIds.includes(item.id))
+          return <Link key={agent.id} to={`/adm/ai-team/agents/${agent.id}`} className="group min-w-0 rounded-2xl border border-[#e9e5ef] bg-white p-3 transition hover:-translate-y-0.5 hover:border-[#cfc4e4] hover:shadow-sm sm:rounded-3xl sm:p-3.5">
+            <div className="flex min-w-0 items-center gap-2"><AIAgentAvatar agent={avatarAgent(agent)} size="sm" /><span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-extrabold text-[#514786]">{agent.name}</span><span className="mt-0.5 block truncate text-[8px] font-semibold text-[#9690a4]">{department?.name || agent.department}</span></span><AIStatusBadge status={agent.availability} /></div>
+            <p className="mt-2 min-h-[32px] text-[9px] leading-relaxed text-[#77718f]">{agent.summary}</p>
+            <div className="mt-2 flex items-center justify-between border-t border-[#f0edf5] pt-2 text-[8px]"><span className="font-semibold text-[#89839a]">Coordinates {assigned.length} specialist{assigned.length === 1 ? "" : "s"}</span><span className="font-bold text-[#514786]">{formatCompact(agent.metrics.calls)} steps</span></div>
+          </Link>
+        }) : <AIEmptyState title="No department managers" description="Department managers are registered in the backend catalog." />}
+      </div>
+
+      <div className="flex justify-center py-2"><ArrowDown size={15} className="text-[#b2a8c6]" /></div>
+      <TierHeading number="3" title="Specialists" subtitle="Each specialist has one defined area of work. It does not route requests or delegate to other agents; it performs its task and returns the result." action={<span className="rounded-full bg-[#f1edf8] px-2.5 py-1 text-[8px] font-bold text-[#5e51a8]">{activeSpecialists} active · {specialists.length - activeSpecialists} planned</span>} />
+      <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {specialists.map((agent) => {
+          const department = catalog.organization.departments.find((item) => item.agentIds.includes(agent.id))
+          return <Link key={agent.id} to={`/adm/ai-team/agents/${agent.id}`} className="group min-w-0 rounded-2xl border border-[#e9e5ef] bg-white p-3 transition hover:-translate-y-0.5 hover:border-[#cfc4e4] hover:shadow-sm sm:rounded-3xl sm:p-3.5">
+            <div className="flex min-w-0 items-center gap-2.5"><AIAgentAvatar agent={avatarAgent(agent)} size="sm" /><span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-1.5"><strong className="truncate text-[10px] font-extrabold text-[#514786]">{agent.name}</strong><AIStatusBadge status={agent.availability} /></span><span className="mt-0.5 block truncate text-[8px] font-semibold text-[#9690a4]">Specialist · {department?.name || agent.department}</span></span><ArrowRight size={12} className="shrink-0 text-[#a29bad] transition group-hover:translate-x-0.5 group-hover:text-[#5e51a8]" /></div>
+            <p className="mt-2 min-h-[34px] text-[9px] leading-relaxed text-[#77718f]">{agent.summary}</p>
+            <div className="mt-2 flex items-center justify-between border-t border-[#f0edf5] pt-2 text-[8px]"><span className="font-semibold text-[#89839a]">Fixed scope · returns result</span><span className="font-bold text-[#514786]">{formatCompact(agent.metrics.calls)} steps</span></div>
+          </Link>
         })}
       </div>
-      <div className="mt-3 flex items-start gap-2 rounded-xl border border-[#e9e5ef] bg-white px-3 py-2.5 text-[8px] leading-relaxed text-[#89839a] sm:text-[9px]">
-        <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-[#8d7bbb]" />
-        <p><strong className="text-[#65588c]">Routing rule:</strong> use a direct specialist for a narrow, known task; add a department manager when the work needs domain planning or review; use parallel specialists only for independent subtasks. Keep permissions and approval checks enforced by the application on every path.</p>
+
+      <div className="mt-4 border-t border-[#f0edf5] pt-4">
+        <TierHeading number="—" title="Backend workflows" subtitle="Server routines that validate permissions, load or save data, and invoke a specialist when needed. They do not reason with an LLM." action={<span className="rounded-full bg-[#f1edf8] px-2.5 py-1 text-[8px] font-bold text-[#5e51a8]">{workflowServices.length} services</span>} />
+        <div className="mt-2 grid min-w-0 gap-2 md:grid-cols-2 xl:grid-cols-4">
+          {workflowServices.map((service) => <Link key={service.id} to={`/adm/ai-team/agents/${service.id}`} className="group min-w-0 rounded-2xl border border-[#e9e5ef] bg-[#fbfaff] p-3 transition hover:-translate-y-0.5 hover:border-[#cfc4e4] hover:shadow-sm sm:rounded-3xl sm:p-3.5">
+            <div className="flex min-w-0 items-center gap-2"><AIAgentAvatar agent={avatarAgent(service)} size="sm" /><span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-extrabold text-[#514786]">{service.name}</span><span className="mt-0.5 block truncate text-[8px] font-semibold text-[#9690a4]">{service.department} · no model</span></span><ArrowRight size={12} className="shrink-0 text-[#a29bad] transition group-hover:translate-x-0.5 group-hover:text-[#5e51a8]" /></div>
+            <p className="mt-2 min-h-[42px] text-[9px] leading-relaxed text-[#77718f]">{service.summary}</p>
+            <div className="mt-2 flex items-center justify-between border-t border-[#f0edf5] pt-2 text-[8px]"><span className="font-semibold text-[#89839a]">{service.tools.length} assigned tools</span><span className="font-bold text-[#514786]">{formatCompact(service.metrics.calls)} logged steps</span></div>
+          </Link>)}
+        </div>
       </div>
+
+      <div className="mt-3 flex items-start gap-2 rounded-xl border border-[#e9e5ef] bg-[#fbfaff] px-3 py-2.5 text-[9px] leading-relaxed text-[#77718f]"><Wrench size={13} className="mt-0.5 shrink-0 text-[#7969b7]" /><span><strong className="text-[#514786]">Tools are capabilities, not agents.</strong> Backend workflows and model agents use permission-scoped tools to read or change platform data. A tool performs an operation; it does not make decisions by itself.</span></div>
     </AIPanel>
 
-    <section aria-labelledby="ownership-map-title" className="mt-4">
-      <TierHeading id="ownership-map-title" number="01" title="Ownership map" description="This is who owns each area and its specialist capabilities. Ownership does not require every request to pass through each manager." />
-      <Link to={`/adm/ai-team/agents/${generalManager.id}`} className="mx-auto mt-3 flex max-w-[620px] min-w-0 items-center gap-3 rounded-2xl border border-[#d9d1eb] bg-gradient-to-br from-white via-[#fbfaff] to-[#f4f0fc] p-3.5 shadow-[0_2px_10px_rgba(47,43,84,0.04)] transition hover:-translate-y-0.5 hover:border-[#bdb1d7] hover:shadow-md sm:rounded-3xl sm:p-4">
-        <AIAgentAvatar agent={generalManager} size="md" />
-        <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-xs font-extrabold text-[#2f2b54]">{generalManager.name}</h3><AIStatusBadge status={generalManager.status} /></div><p className="mt-1 truncate text-[9px] text-[#77718f]">Cross-domain coordinator · can choose a department, specialist, or parallel route</p></div>
-        <div className="hidden shrink-0 text-right sm:block"><p className="text-[8px] font-bold uppercase tracking-wide text-[#9690a4]">Department ownership</p><p className="mt-1 text-[10px] font-extrabold text-[#514786]">{AI_TEAM_ORGANIZATION.departments.length} domains · {AI_TEAM_AGENTS.filter((item) => item.kind === "Specialist").length} specialists</p></div>
-        <ArrowRight size={15} className="shrink-0 text-[#7969b7]" />
-      </Link>
+    <AIPanel className="mt-4" title="How a request is routed" description="The hierarchy describes responsibility. A route can skip a department when the request already matches one specialist's defined scope.">
+      <div className="grid min-w-0 gap-2 md:grid-cols-2 xl:grid-cols-3">
+        <RouteCard icon={<Sparkles size={14} />} title="Direct specialist route" path="General Manager → Profile Bio Writer" detail="A focused bio request skips Tier 2. The specialist reads only allowed profile facts and returns a draft for approval. Inbox categorization calls its classifier directly too." state="Live" />
+        <RouteCard icon={<Wrench size={14} />} title="Direct account operation" path="General Manager → Creator Account Tools" detail="Clear profile reads, exact edits, and username checks go straight to server tools. The backend enforces account scope and required confirmations." state="Live" />
+        <RouteCard icon={<Sparkles size={14} />} title="Direct Plus AI writing" path="Creator AI button → Pitch / Follow-up Writer" detail="The writing action calls one fixed specialist, uses that agent's model and logs its cost. It bypasses the Max Manager and returns copy for review." state="Live · Plus/Max credits" />
+        <RouteCard icon={<GitBranch size={14} />} title="Tier 2 account reasoning" path="General Manager → Creator Account Manager → Tools / Bio Writer" detail="Only ambiguous or compound account requests add this model call. The manager interprets the task, then the server runs a scoped operation or calls the bio specialist." state="Live · model call" />
+        <RouteCard icon={<Layers3 size={14} />} title="Parallel specialists" path="General Manager → Specialist A + Specialist B" detail="Independent tasks can run together and have their results combined. This route is still planned." state="Planned" />
+      </div>
+      <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 px-3 py-2.5 text-[9px] leading-relaxed text-emerald-800"><strong>Inbox Classifier example:</strong> it belongs to the Inbox Operations department, but remains a Tier 3 specialist. The categorization workflow calls it directly because it does not need a department manager to decide the steps.</div>
+    </AIPanel>
 
-      <div className="my-4 flex items-center gap-2 text-[8px] font-bold uppercase tracking-[.12em] text-[#9a93a8]"><span className="h-px flex-1 bg-[#e9e5ef]" />Domain ownership · optional execution hop<span className="h-px flex-1 bg-[#e9e5ef]" /></div>
-
-      <div className="grid min-w-0 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-        {AI_TEAM_ORGANIZATION.departments.map((department) => {
-          const manager = getAITeamAgent(department.managerId)!
-          const specialists = department.agentIds.map((id) => getAITeamAgent(id)!).filter(Boolean)
-          const members = [manager, ...specialists]
-          const activeCount = members.filter((agent) => agent.status === "Active").length
-          const calls = members.reduce((sum, agent) => sum + agent.metrics.calls, 0)
-          const failures = members.reduce((sum, agent) => sum + agent.metrics.failures, 0)
-          const cost = members.reduce((sum, agent) => sum + agent.metrics.estimatedCostUsd, 0)
-
-          return <Link key={department.id} to={`/adm/ai-team/organization/${department.id}`} className="group flex min-w-0 flex-col rounded-2xl border border-[#e9e5ef] bg-white p-3.5 transition hover:-translate-y-0.5 hover:border-[#cfc4e4] hover:shadow-md sm:p-4">
-            <div className="flex min-w-0 items-center gap-2.5"><AIAgentAvatar agent={manager} size="sm" /><div className="min-w-0 flex-1"><p className="truncate text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]">Department</p><h3 className="mt-0.5 truncate text-[11px] font-extrabold text-[#2f2b54]">{department.name}</h3></div><ArrowRight size={14} className="shrink-0 text-[#a29bad] transition group-hover:translate-x-0.5 group-hover:text-[#5e51a8]" /></div>
-            <p className="mt-3 min-h-[32px] text-[9px] leading-relaxed text-[#77718f]">{department.summary}</p>
-            <div className="mt-3 flex min-w-0 items-center gap-2 border-t border-[#f0edf5] pt-3"><span className="text-[8px] font-bold uppercase tracking-wide text-[#9690a4]">Domain lead</span><span className="min-w-0 flex-1 truncate text-[9px] font-semibold text-[#514786]">{manager.name}</span><AIStatusBadge status={manager.status} /></div>
-            <div className="mt-3 grid grid-cols-3 gap-1.5"><MiniStat label="Members" value={String(members.length)} /><MiniStat label="Active" value={`${activeCount}/${members.length}`} /><MiniStat label="Failures" value={String(failures)} /></div>
-            <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-[#faf9fc] px-2.5 py-2"><span className="text-[8px] font-semibold text-[#89839a]">{formatCompact(calls)} sample calls</span><span className="text-[9px] font-extrabold tabular-nums text-[#514786]">{formatUsd(cost, true)}</span></div>
-            <div className="mt-3 flex items-center justify-between border-t border-[#f0edf5] pt-2.5"><span className="text-[8px] font-semibold text-[#9690a4]">{specialists.length} specialists · directly addressable</span><span className="text-[9px] font-bold text-[#5e51a8]">View department</span></div>
+    <section className="mt-5">
+      <div className="flex flex-wrap items-end justify-between gap-2"><div><h3 className="text-sm font-extrabold text-[#2f2b54]">Department ownership</h3><p className="mt-1 text-[10px] text-[#89839a]">Departments group specialists, tools, and execution history; only some need a separate manager.</p></div><span className="inline-flex items-center gap-1.5 rounded-full border border-[#e9e5ef] bg-white px-2.5 py-1.5 text-[8px] font-semibold text-[#77718f]"><Bot size={11} className="text-[#7969b7]" /> {catalog.organization.departments.length} departments</span></div>
+      <div className="mt-3 grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {catalog.organization.departments.map((department) => {
+          const departmentManager = department.managerId ? catalog.agents.find((agent) => agent.id === department.managerId) : undefined
+          const departmentSpecialists = catalog.agents.filter((agent) => department.agentIds.includes(agent.id))
+          const activeMembers = [departmentManager, ...departmentSpecialists].filter((agent) => agent?.availability === "Active").length
+          const recorded = [departmentManager, ...departmentSpecialists].reduce((sum, agent) => sum + (agent?.metrics.calls || 0), 0)
+          return <Link key={department.id} to={`/adm/ai-team/organization/${department.id}`} className="group min-w-0 rounded-2xl border border-[#e9e5ef] bg-white p-4 transition hover:-translate-y-0.5 hover:border-[#cfc4e4] hover:shadow-md sm:rounded-3xl">
+            <div className="flex min-w-0 items-center gap-2.5">{departmentManager ? <AIAgentAvatar agent={avatarAgent(departmentManager)} size="sm" /> : <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#f1edf8] text-[#7969b7]"><GitBranch size={15} /></span>}<div className="min-w-0 flex-1"><p className="text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]">{departmentManager ? departmentManager.name : "Direct specialist routes"}</p><h4 className="mt-0.5 truncate text-[11px] font-extrabold text-[#2f2b54]">{department.name}</h4></div><AIStatusBadge status={department.availability} /><ArrowRight size={14} className="text-[#a29bad] transition group-hover:translate-x-0.5 group-hover:text-[#5e51a8]" /></div>
+            <p className="mt-3 min-h-[34px] text-[9px] leading-relaxed text-[#77718f]">{department.summary}</p>
+            <div className="mt-3 flex items-center justify-between border-t border-[#f0edf5] pt-3 text-[9px]"><span className="font-semibold text-[#89839a]">{departmentSpecialists.length} specialists · {activeMembers} live</span><span className="font-bold text-[#514786]">{formatCompact(recorded)} real steps</span></div>
           </Link>
         })}
       </div>
     </section>
-
-    <p className="mt-3 rounded-xl bg-[#f8f7fb] px-3 py-2.5 text-[9px] leading-relaxed text-[#89839a]">This page describes the proposed routing architecture using preview data. It does not launch agent calls; the runtime, route policy, and audit persistence still need backend implementation.</p>
   </>
 }
 
-function RouteStepView({ step }: { step: RouteStep }) {
-  if (step.kind === "parallel") {
-    return <span className="min-w-0 rounded-xl border border-dashed border-[#cfc4e2] bg-white p-2">
-      <span className="mb-1 block text-[7px] font-extrabold uppercase tracking-wide text-[#7969b7]">Parallel · independent tasks</span>
-      <span className="grid grid-cols-2 gap-1">{step.agents.map((agentId) => {
-        const agent = getAITeamAgent(agentId)
-        return <span key={agentId} className="flex min-w-0 items-center gap-1 rounded-lg bg-[#f8f6fb] px-1.5 py-1"><AIAgentAvatar agent={agent || { initials: "AI", color: "from-[#5e51a8] to-[#bf2d99]" }} size="sm" /><span className="min-w-0 truncate text-[7px] font-bold text-[#514786]">{agent?.name || agentId}</span></span>
-      })}</span>
-    </span>
-  }
-
-  const agent = step.agentId ? getAITeamAgent(step.agentId) : null
-  const palette: Record<Exclude<RouteNodeKind, "parallel">, string> = {
-    product: "border-[#e9e5ef] bg-white text-[#77718f]",
-    coordinator: "border-[#d9d1eb] bg-[#f4f0fc] text-[#514786]",
-    department: "border-[#f0dfca] bg-[#fff8ee] text-[#8a5b2a]",
-    specialist: "border-[#d6e9e8] bg-[#f0faf9] text-[#327477]",
-    response: "border-[#e9e5ef] bg-[#faf9fc] text-[#77718f]",
-  }
-  return <span className={`inline-flex min-h-9 max-w-[150px] min-w-0 items-center gap-1.5 rounded-xl border px-2 py-1.5 text-[7px] font-bold leading-tight ${palette[step.kind]}`}>
-    {agent && <AIAgentAvatar agent={agent} size="sm" />}
-    <span className="min-w-0 break-words">{step.label}</span>
-  </span>
+function TierHeading({ number, title, subtitle, action }: { number: string; title: string; subtitle: string; action?: React.ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-2"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#5e51a8] text-[9px] font-extrabold text-white">{number}</span><div className="min-w-0 flex-1"><h3 className="text-[10px] font-extrabold uppercase tracking-wide text-[#514786]">{title}</h3><p className="mt-0.5 text-[9px] leading-relaxed text-[#89839a]">{subtitle}</p></div>{action}</div>
 }
 
-function TierHeading({ id, number, title, description }: { id?: string; number: string; title: string; description: string }) {
-  return <div className="min-w-0"><p className="text-[8px] font-extrabold uppercase tracking-[.16em] text-[#9a93a8]">{number}</p><h2 id={id} className="mt-1 text-xs font-extrabold text-[#2f2b54] sm:text-sm">{title}</h2><p className="mt-1 max-w-3xl text-[9px] leading-relaxed text-[#89839a]">{description}</p></div>
+function RouteCard({ icon, title, path, detail, state }: { icon: React.ReactNode; title: string; path: string; detail: string; state: string }) {
+  return <div className="min-w-0 rounded-2xl border border-[#e9e5ef] bg-white p-3"><div className="flex items-center gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#f1edf8] text-[#7969b7]">{icon}</span><h4 className="text-[10px] font-extrabold text-[#514786]">{title}</h4></div><p className="mt-2 rounded-lg bg-[#fbfaff] px-2 py-1.5 text-[8px] font-bold text-[#66558f]">{path}</p><p className="mt-2 min-h-[38px] text-[9px] leading-relaxed text-[#77718f]">{detail}</p><span className="mt-2 inline-flex rounded-full bg-[#f1edf8] px-2 py-1 text-[8px] font-bold text-[#75669f]">{state}</span></div>
 }
-function MiniStat({ label, value }: { label: string; value: string }) { return <div className="min-w-0 rounded-lg bg-[#f8f7fb] px-2 py-1.5"><p className="text-[7px] font-bold uppercase tracking-wide text-[#a29bad]">{label}</p><p className="mt-0.5 truncate text-[9px] font-extrabold tabular-nums text-[#514786]">{value}</p></div> }

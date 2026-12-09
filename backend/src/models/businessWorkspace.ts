@@ -30,6 +30,7 @@ const BusinessWorkspaceSchema = new Schema({
   categories: { type: [String], default: [] },
   tags: { type: [String], default: [] },
   website: { type: String, default: "", trim: true, maxlength: 500 },
+  directoryVisible: { type: Boolean, default: true, index: true },
   contactEmail: { type: String, default: "", lowercase: true, trim: true, maxlength: 254 },
   contactEmailVisible: { type: Boolean, default: true },
   contactPhone: { type: String, default: "", trim: true, maxlength: 40 },
@@ -38,6 +39,9 @@ const BusinessWorkspaceSchema = new Schema({
   bannerData: { type: Buffer, default: undefined, select: false },
   bannerMime: { type: String, default: null, select: false },
   hasBanner: { type: Boolean, default: false },
+  cardBannerData: { type: Buffer, default: undefined, select: false },
+  cardBannerMime: { type: String, default: null, select: false },
+  hasCardBanner: { type: Boolean, default: false },
   // The square logo is used as an inbox/avatar mark. The wide banner stays a cover image.
   logoUrl: { type: String, default: "", trim: true, maxlength: 1000 },
   logoData: { type: Buffer, default: undefined, select: false },
@@ -57,6 +61,7 @@ export type BusinessWorkspaceDoc = {
   categories: string[]
   tags: string[]
   website: string
+  directoryVisible: boolean
   contactEmail: string
   contactEmailVisible: boolean
   contactPhone: string
@@ -65,6 +70,9 @@ export type BusinessWorkspaceDoc = {
   bannerData?: Buffer
   bannerMime?: string | null
   hasBanner?: boolean
+  cardBannerData?: Buffer
+  cardBannerMime?: string | null
+  hasCardBanner?: boolean
   logoUrl: string
   logoData?: Buffer
   logoMime?: string | null

@@ -18,6 +18,7 @@ import {
   updateBrand,
   deleteBrand as apiDeleteBrand,
   uploadBrandImage,
+  getBrandAiResearch,
   refreshBrandAiContext,
   previewBrandAiContext,
   adminClearBrandEmailBounce,
@@ -93,6 +94,18 @@ export default function AdmBrands() {
   const [brandActivity, setBrandActivity] = useState<AdminBrandEmailActivityResponse | null>(null)
   const [brandActivityLoading, setBrandActivityLoading] = useState(false)
   const [brandActivityError, setBrandActivityError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const id = selectedBrand?._id
+    if (!id || selectedBrand?.aiContext?.summary) return
+    let alive = true
+    getBrandAiResearch(id).then((aiContext) => {
+      if (alive && aiContext) {
+        setSelectedBrand((current) => current?._id === id ? { ...current, aiContext } : current)
+      }
+    }).catch(() => undefined)
+    return () => { alive = false }
+  }, [selectedBrand?._id, selectedBrand?.aiContext?.summary])
 
   // upload de imagem
   const fileRef = useRef<HTMLInputElement>(null)
@@ -394,10 +407,12 @@ export default function AdmBrands() {
           firstname: r.firstname?.trim() || undefined,
           pro: !!r.pro,
         })),
+        descriptionGeneratedByAi: selectedBrand.aiContext?.descriptionNeedsReview === true,
       }
+      const { descriptionGeneratedByAi, ...brandContent } = payload
 
       if (selectedBrand._id) {
-        const saved = await updateBrand(selectedBrand._id, payload)
+        const saved = await updateBrand(selectedBrand._id, brandContent)
         pickBrand(saved)
       } else {
         const created = await createBrand(payload)
@@ -405,7 +420,12 @@ export default function AdmBrands() {
       }
 
       setRefreshKey(k => k + 1)
-      setToast({ type: "success", message: "Brand saved successfully." })
+      setToast({
+        type: "success",
+        message: descriptionGeneratedByAi
+          ? "Brand saved. Add and save reviewed copy before its description appears to creators."
+          : "Brand saved successfully.",
+      })
     } catch (e: any) {
       setToast({ type: "error", message: "Failed to save brand: " + (e?.message || e) })
     }
@@ -425,8 +445,8 @@ export default function AdmBrands() {
     }
   }
 
-  // Fetch AI: brand existente → refresh (sobrescreve description); brand nova →
-  // preview (preenche o textarea sem persistir, user clica "Create" pra salvar).
+  // Saved-brand research is separate from the curated description. New-brand
+  // previews can fill an evergreen summary for review before the brand is saved.
   const [refreshingAi, setRefreshingAi] = useState(false)
   async function handleFetchAiDescription() {
     if (!selectedBrand) return
@@ -438,16 +458,18 @@ export default function AdmBrands() {
     setRefreshingAi(true)
     try {
       if (selectedBrand._id) {
-        // Brand já salva — refresh persiste e devolve a nova description
-        const { description, aiContext } = await refreshBrandAiContext(selectedBrand._id)
-        setSelectedBrand(prev => prev ? { ...prev, description, aiContext: aiContext || undefined } : prev)
-        setToast({ type: "success", message: "Description refreshed from web." })
+        const { aiContext } = await refreshBrandAiContext(selectedBrand._id)
+        setSelectedBrand(prev => prev ? { ...prev, aiContext: aiContext || undefined } : prev)
+        setToast({ type: "success", message: "Brand research refreshed. Curated description was left unchanged." })
       } else {
-        // Brand nova — preview retorna summary sem persistir
         const tags = (selectedBrand.tags || []).filter((t): t is string => !!t && t.trim() !== "")
-        const summary = await previewBrandAiContext({ name, tags })
-        setSelectedBrand(prev => prev ? { ...prev, description: summary } : prev)
-        setToast({ type: "success", message: "Description filled — review and click Create." })
+        const research = await previewBrandAiContext({ name, tags })
+        setSelectedBrand(prev => prev ? {
+          ...prev,
+          description: research.summary || prev.description,
+          aiContext: { ...research, descriptionNeedsReview: true },
+        } : prev)
+        setToast({ type: "success", message: "Evergreen summary filled. Review it and check dated research before creating the brand." })
       }
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Failed to fetch AI description" })
@@ -939,9 +961,7 @@ export default function AdmBrands() {
                   </div>
                 </div>
 
-                {/* Description — pode ser editada à mão ou gerada via web search.
-                    Botão acima do textarea: pra brand nova faz preview (sem
-                    persistir); pra existente faz refresh (sobrescreve no Mongo). */}
+                {/* Curated description remains independent of sourced research. */}
                 <div>
                   <div className="mb-2 flex items-center justify-between gap-3">
                     <label className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">Description *</label>
@@ -955,7 +975,7 @@ export default function AdmBrands() {
                         type="button"
                         onClick={handleFetchAiDescription}
                         disabled={refreshingAi || !selectedBrand.name?.trim()}
-                        title={selectedBrand._id ? "Refresh description from web" : "Fetch description from web (preview)"}
+                        title={selectedBrand._id ? "Refresh sourced brand research" : "Preview sourced brand research"}
                         className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[11px] font-bold gradient-brand text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90 transition"
                       >
                         {refreshingAi
@@ -967,12 +987,73 @@ export default function AdmBrands() {
                       </button>
                     </div>
                   </div>
+                  {selectedBrand.aiContext?.descriptionNeedsReview && (
+                    <div className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
+                      This description was generated by web research and has not been reviewed. It stays hidden from creators and Manager recommendations until you edit and save reviewed copy.
+                    </div>
+                  )}
                   <textarea
                     className="w-full min-h-[120px] rounded-2xl border border-[#e6e8ec] bg-white p-4 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 resize-y"
-                    placeholder="What does this brand do? Tone of voice, ideal collab style… Or click 'AI fetch' to pull from the web."
+                    placeholder="What does this brand do? Tone of voice, ideal collab style… Use AI fetch to draft an evergreen summary for review."
                     value={selectedBrand.description}
-                    onChange={(e) => setField("description", e.target.value)}
+                    onChange={(e) => setSelectedBrand(prev => prev ? {
+                      ...prev,
+                      description: e.target.value,
+                      aiContext: prev.aiContext?.descriptionNeedsReview
+                        ? { ...prev.aiContext, descriptionNeedsReview: false }
+                        : prev.aiContext,
+                    } : prev)}
                   />
+                  {selectedBrand.aiContext?.summary && (
+                    <section className="mt-3 rounded-2xl border border-[#e7e2f0] bg-[#faf9fd] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-extrabold text-[#2f2b54]">
+                          <Sparkles size={14} className="text-[#7867b5]" />
+                          Sourced brand research
+                        </div>
+                        <span className="text-[10px] font-semibold text-[#89839a]">
+                          {selectedBrand.aiContext.fetchedAt ? `Updated ${formatRelative(selectedBrand.aiContext.fetchedAt)}` : "Preview · not saved yet"}
+                          {selectedBrand.aiContext.model ? ` · ${selectedBrand.aiContext.model}` : ""}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed text-[#5f5a70]">{selectedBrand.aiContext.summary}</p>
+                      {selectedBrand.aiContext.recentItems?.length ? (
+                        <div className="mt-3 space-y-2">
+                          <p className="text-[10px] font-bold uppercase tracking-wide text-[#6d6590]">Date-checked updates</p>
+                          {selectedBrand.aiContext.recentItems.map((item, index) => (
+                            <div key={`${item.eventDate}-${item.sourceUrl}-${index}`} className="rounded-xl border border-[#ece8f2] bg-white px-3 py-2.5">
+                              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                                <strong className="text-xs text-[#2f2b54]">{item.title}</strong>
+                                <time className="text-[10px] font-semibold text-[#7b7296]" dateTime={item.eventDate}>
+                                  {new Date(item.eventDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                                </time>
+                              </div>
+                              <p className="mt-1 text-[11px] leading-relaxed text-[#68748a]">{item.summary}</p>
+                              <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" className="mt-1.5 inline-block text-[10px] font-semibold text-[#6555a1] underline underline-offset-2">
+                                Source: {item.sourceTitle || "Open source"}
+                              </a>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="mt-3 rounded-xl border border-[#ece8f2] bg-white px-3 py-2.5 text-[11px] leading-relaxed text-[#77718f]">
+                          No launches or campaigns with an exact, source-linked date in the last {selectedBrand.aiContext.recencyWindowMonths || 6} months passed validation. Older or undated mentions stay out of the current-updates list.
+                        </p>
+                      )}
+                      {!!selectedBrand.aiContext.sources?.length && (
+                        <details className="mt-3">
+                          <summary className="cursor-pointer text-[10px] font-bold text-[#6555a1]">View {selectedBrand.aiContext.sources.length} research sources</summary>
+                          <ul className="mt-2 space-y-1.5">
+                            {selectedBrand.aiContext.sources.map((source, index) => (
+                              <li key={`${source.url}-${index}`} className="truncate text-[10px] text-[#747087]">
+                                <a href={source.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-[#514786]">{source.title || source.url}</a>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+                    </section>
+                  )}
                 </div>
 
                 {/* Tags */}

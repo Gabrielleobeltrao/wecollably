@@ -46,6 +46,7 @@ function BusinessNav({ overview, accountPhotoUrl }: { overview: BusinessWorkspac
     if (item.path === "/business/inbox") return canOpenBusinessInbox(overview)
     if (item.path === "/business/creators") return overview.membership.permissions.canSearchCreators
     if (item.path === "/business/manage") return isManager
+    if (item.path === "/business/profile") return overview.membership.permissions.canEditBusinessProfile
     return true
   })
   const accountItem = NAV_ITEMS.find((item) => item.path === "/business/account")!

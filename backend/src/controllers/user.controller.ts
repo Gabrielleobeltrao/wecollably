@@ -37,6 +37,9 @@ type FollowupSettingsUpdates = {
 }
 
 export async function getMe(req: Request, res: Response) {
+  // This response drives account-specific UI and role routing. It must never
+  // be reused after a sign-out/account switch in the same browser.
+  res.setHeader("Cache-Control", "private, no-store, max-age=0, must-revalidate")
   try {
     const authUser = (req as any).user
     const userId = authUser?._id
@@ -61,6 +64,10 @@ export async function getMe(req: Request, res: Response) {
       payload.verificationEmail = doc.role === "Business" ? businessExternalEmail : doc.email
     }
     delete payload.recoveryEmail
+    // The authenticated /user/me endpoint only returns the current user's
+    // private recovery address to that same account. Business teammates need
+    // to be able to verify where password recovery messages will be delivered.
+    if (doc.role === "Business") payload.recoveryEmail = String(doc.recoveryEmail || "")
     let profileSlug = String(doc.publicProfile?.slug || "")
     if (doc.role === "Creator" && !profileSlug) {
       try {

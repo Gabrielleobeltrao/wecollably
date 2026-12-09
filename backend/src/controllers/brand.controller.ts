@@ -1,6 +1,6 @@
 import { Request, Response } from "express"
 import { Brand } from "../models/brand.js"
-import { getBrandAiContext, fetchBrandSummary } from "../services/brandAiContext.js"
+import { getBrandAiContext, getCurrentBrandRecentItems, fetchBrandSummary, brandDescriptionNeedsReview, recordBrandResearchExecution } from "../services/brandAiContext.js"
 import { imageUploadMiddleware, processImageUpload } from "../services/imageUpload.js"
 import { syncBusinessBrandListings } from "../services/businessBrandSync.js"
 
@@ -53,6 +53,7 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
     imageData: _imageData,
     imageMime: _imageMime,
     emailVerificationHistory: _emailVerificationHistory,
+    aiContext: _aiContext,
     ...rest
   } = doc
   // Filtra emails marcados como inválidos (bounced) — escondidos automaticamente
@@ -67,10 +68,16 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
     : rest.emailList
   return {
     ...rest,
+    // Older web refreshes wrote unreviewed research into this public field.
+    // Hide that copy until an admin replaces it with reviewed directory text.
+    description: brandDescriptionNeedsReview(doc) ? "" : rest.description,
     emailList,
     isWeCollabBusinessBrand: Boolean(doc.sourceWorkspaceId),
     imageUrl: hasImage ? `/brands/${doc._id.toString()}/image/file` : undefined,
-    bannerUrl: doc.sourceWorkspaceHasBanner && doc.sourceWorkspaceId
+    bannerUrl: doc.sourceWorkspaceId && (doc.sourceWorkspaceHasCardBanner || doc.sourceWorkspaceHasBanner)
+      ? `/business/public/workspaces/${doc.sourceWorkspaceId.toString()}/${doc.sourceWorkspaceHasCardBanner ? "card-banner" : "banner"}?v=${encodeURIComponent(String(doc.sourceWorkspaceUpdatedAt?.getTime?.() || Date.now()))}`
+      : undefined,
+    profileBannerUrl: doc.sourceWorkspaceHasBanner && doc.sourceWorkspaceId
       ? `/business/public/workspaces/${doc.sourceWorkspaceId.toString()}/banner?v=${encodeURIComponent(String(doc.sourceWorkspaceUpdatedAt?.getTime?.() || Date.now()))}`
       : undefined,
   }
@@ -96,6 +103,9 @@ export async function listBrands(req: Request, res: Response) {
     const limitNum = Math.min(Math.max(parseInt(limit || "10", 10), 1), 100)
 
     const filter: any = {}
+    // Workspace-synced brands can be hidden from the Creator directory by
+    // their Business owner. Ordinary admin-managed brands remain listed.
+    filter.sourceWorkspaceVisible = { $ne: false }
 
     // busca textual
     if (q && q.trim()) {
@@ -243,11 +253,12 @@ export async function getBrand(req: Request, res: Response) {
 // ============================
 export async function createBrand(req: Request, res: Response) {
   try {
-    const { name, description, tags, emailList } = req.body as {
+    const { name, description, tags, emailList, descriptionGeneratedByAi } = req.body as {
       name?: string
       description?: string
       tags?: string[]
       emailList?: IncomingEmail[]
+      descriptionGeneratedByAi?: boolean
     }
 
     if (!name || !description || !Array.isArray(tags) || tags.length !== 2) {
@@ -270,6 +281,7 @@ export async function createBrand(req: Request, res: Response) {
       description: description.trim(),
       tags: tags.map(t => t.trim()),
       emailList: emails,
+      ...(descriptionGeneratedByAi === true ? { aiContext: { descriptionNeedsReview: true } } : {}),
     })
 
     const created = createdDoc.toObject()
@@ -285,7 +297,14 @@ export async function createBrand(req: Request, res: Response) {
 // ============================
 export async function updateBrand(req: Request, res: Response) {
   try {
-    const existingBrand = await Brand.findById(req.params.id).select("sourceWorkspaceId").lean()
+    const existingBrand: any = await Brand.findById(req.params.id).select({
+      sourceWorkspaceId: 1,
+      description: 1,
+      "aiContext.source": 1,
+      "aiContext.researchVersion": 1,
+      "aiContext.summary": 1,
+      "aiContext.descriptionNeedsReview": 1,
+    }).lean()
     if (existingBrand?.sourceWorkspaceId) {
       return res.status(409).json({ error: "business_brand_managed_in_workspace" })
     }
@@ -299,7 +318,13 @@ export async function updateBrand(req: Request, res: Response) {
     const update: any = {}
 
     if (name) update.name = name.trim()
-    if (description) update.description = description.trim()
+    if (description !== undefined) {
+      update.description = description.trim()
+      if (description.trim() !== String(existingBrand?.description || "") && brandDescriptionNeedsReview(existingBrand)) {
+        // A deliberate admin edit promotes the copy to human-reviewed text.
+        update["aiContext.descriptionNeedsReview"] = false
+      }
+    }
 
     if (tags) {
       if (!Array.isArray(tags) || tags.length !== 2) {
@@ -505,33 +530,90 @@ export async function getBrandImageFile(req: Request, res: Response) {
 }
 
 // ============================
+// GET /brands/:id/ai-context (admin)
+// ============================
+export async function getBrandAiResearch(req: Request, res: Response) {
+  try {
+    const brand: any = await Brand.findById(req.params.id).select({
+      "aiContext.summary": 1,
+      "aiContext.fetchedAt": 1,
+      "aiContext.source": 1,
+      "aiContext.model": 1,
+      "aiContext.researchVersion": 1,
+      "aiContext.descriptionNeedsReview": 1,
+      "aiContext.recencyWindowMonths": 1,
+      "aiContext.recentItems": 1,
+      "aiContext.sources": 1,
+    }).lean()
+    if (!brand) return res.status(404).json({ error: "brand_not_found" })
+    return res.json({
+      aiContext: brand.aiContext ? {
+        ...brand.aiContext,
+        descriptionNeedsReview: brandDescriptionNeedsReview(brand),
+        recentItems: getCurrentBrandRecentItems(brand.aiContext.recentItems),
+      } : null,
+    })
+  } catch {
+    return res.status(400).json({ error: "Invalid id" })
+  }
+}
+
+// ============================
 // POST /brands/:id/ai-context/refresh  (admin)
 // ============================
-// Força nova busca web do contexto da brand, ignorando o cache. Util pra
-// invalidar manualmente quando a brand muda de posicionamento ou se desconfia
-// do summary cacheado.
+// Refreshes sourced research separately from the directory description.
 export async function refreshBrandAiContext(req: Request, res: Response) {
   try {
     const id = req.params.id
-    const brand = await Brand.findById(id).lean()
+    const brand = await Brand.findById(id).select({ name: 1 }).lean()
     if (!brand) return res.status(404).json({ error: "brand_not_found" })
 
-    const { summary, reason } = await getBrandAiContext(id, { force: true })
-    if (!summary) {
-      const fresh = await Brand.findById(id).lean()
+    const { summary, reason, updated } = await getBrandAiContext(id, { force: true, actorUserId: String((req as any).user?._id || "") })
+    if (!summary || !updated) {
+      const fresh: any = await Brand.findById(id).select({
+        description: 1,
+        "aiContext.summary": 1,
+        "aiContext.fetchedAt": 1,
+        "aiContext.source": 1,
+        "aiContext.model": 1,
+        "aiContext.researchVersion": 1,
+        "aiContext.descriptionNeedsReview": 1,
+        "aiContext.recencyWindowMonths": 1,
+        "aiContext.recentItems": 1,
+        "aiContext.sources": 1,
+      }).lean()
       return res.status(502).json({
         error: "ai_context_unavailable",
-        message: `Couldn't fetch fresh context (${reason || "unknown"}). Description unchanged.`,
+        message: `Couldn't refresh brand research (${reason || "unknown"}). The stored description and previous research were preserved.`,
         reason,
-        description: (fresh as any)?.description ?? null,
-        aiContext:   (fresh as any)?.aiContext   ?? null,
+        description: fresh ? (brandDescriptionNeedsReview(fresh) ? "" : fresh.description ?? null) : null,
+        aiContext: fresh?.aiContext ? {
+          ...fresh.aiContext,
+          descriptionNeedsReview: brandDescriptionNeedsReview(fresh),
+          recentItems: getCurrentBrandRecentItems(fresh.aiContext.recentItems),
+        } : null,
       })
     }
 
-    const fresh = await Brand.findById(id).lean()
+    const fresh: any = await Brand.findById(id).select({
+      description: 1,
+      "aiContext.summary": 1,
+      "aiContext.fetchedAt": 1,
+      "aiContext.source": 1,
+      "aiContext.model": 1,
+      "aiContext.researchVersion": 1,
+      "aiContext.descriptionNeedsReview": 1,
+      "aiContext.recencyWindowMonths": 1,
+      "aiContext.recentItems": 1,
+      "aiContext.sources": 1,
+    }).lean()
     return res.json({
-      description: (fresh as any)?.description ?? summary,
-      aiContext:   (fresh as any)?.aiContext   ?? null,
+      description: fresh ? (brandDescriptionNeedsReview(fresh) ? "" : fresh.description ?? summary) : summary,
+      aiContext: fresh?.aiContext ? {
+        ...fresh.aiContext,
+        descriptionNeedsReview: brandDescriptionNeedsReview(fresh),
+        recentItems: getCurrentBrandRecentItems(fresh.aiContext.recentItems),
+      } : null,
     })
   } catch (e: any) {
     console.error("refreshBrandAiContext error", e)
@@ -542,9 +624,8 @@ export async function refreshBrandAiContext(req: Request, res: Response) {
 // ============================
 // POST /brands/preview-ai-context  (admin)
 // ============================
-// Preview pra brand AINDA não salva. Aceita {name, tags}, faz a busca web e
-// devolve o summary — sem persistir. O frontend usa pra pré-preencher o textarea
-// de description antes do user clicar "Create brand".
+// Preview pra brand AINDA não salva. The stable summary can be reviewed in the
+// description field, while dated items and source links stay visible as research.
 export async function previewBrandAiContext(req: Request, res: Response) {
   try {
     const body = req.body || {}
@@ -553,7 +634,13 @@ export async function previewBrandAiContext(req: Request, res: Response) {
     if (!name || name.length < 2) {
       return res.status(400).json({ error: "brand_name_required" })
     }
-    const { summary, reason } = await fetchBrandSummary({ name, tags })
+    const startedAt = Date.now()
+    const result = await fetchBrandSummary({ name, tags })
+    const { summary, reason } = result
+    await recordBrandResearchExecution({
+      actorUserId: String((req as any).user?._id || ""), brandName: name,
+      result, durationMs: Date.now() - startedAt, persisted: false,
+    })
     if (!summary) {
       return res.status(502).json({
         error: "ai_context_unavailable",
@@ -561,7 +648,14 @@ export async function previewBrandAiContext(req: Request, res: Response) {
         reason,
       })
     }
-    return res.json({ summary })
+    return res.json({
+      summary: result.summary,
+      recentItems: result.recentItems,
+      sources: result.sources,
+      model: result.model || null,
+      recencyWindowMonths: result.recencyWindowMonths || 6,
+      fetchedAt: new Date().toISOString(),
+    })
   } catch (e: any) {
     console.error("previewBrandAiContext error", e)
     return res.status(500).json({ error: "internal_error", message: e?.message })

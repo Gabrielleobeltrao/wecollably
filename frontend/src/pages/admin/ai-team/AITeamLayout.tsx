@@ -1,7 +1,5 @@
-import { useEffect, useState } from "react"
-import { BrainCircuit, Activity, BarChart3, Bot, CircleAlert, LayoutDashboard, Network, Workflow, Wrench } from "lucide-react"
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
-import { isAdmin } from "../../../lib/api"
+import { BrainCircuit, Activity, BarChart3, Bot, CircleAlert, LayoutDashboard, MessageCircle, Network, Workflow, Wrench } from "lucide-react"
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom"
 
 const AI_TEAM_NAV = [
   { label: "Overview", path: "/adm/ai-team", icon: LayoutDashboard, match: (path: string) => path === "/adm/ai-team" },
@@ -14,30 +12,7 @@ const AI_TEAM_NAV = [
 ]
 
 export default function AITeamLayout() {
-  const navigate = useNavigate()
   const location = useLocation()
-  const [accessChecked, setAccessChecked] = useState(false)
-
-  useEffect(() => {
-    let active = true
-    isAdmin()
-      .then((allowed) => {
-        if (!active) return
-        if (!allowed) navigate("/HomeCreator", { replace: true })
-        setAccessChecked(true)
-      })
-      .catch(() => {
-        if (active) {
-          navigate("/HomeCreator", { replace: true })
-          setAccessChecked(true)
-        }
-      })
-    return () => { active = false }
-  }, [navigate])
-
-  if (!accessChecked) {
-    return <div role="status" className="flex min-h-[60vh] items-center justify-center text-sm text-[#77718f]">Verifying admin access…</div>
-  }
 
   return (
     <div className="min-h-full bg-white px-3 pb-10 pt-4 text-[#2f2b54] sm:px-5 sm:pt-6 lg:px-8">
@@ -50,19 +25,19 @@ export default function AITeamLayout() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">AI Team</h1>
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#e5dff0] bg-white px-2 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#6b5da5]"><CircleAlert size={11} /> Monitor only</span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#e5dff0] bg-white px-2 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#6b5da5]"><CircleAlert size={11} /> Read only</span>
               </div>
-              <p className="mt-0.5 text-xs text-[#77718f] sm:text-sm">A read-only view of the planned WeCollably™ agent organization.</p>
+              <p className="mt-0.5 text-xs text-[#77718f] sm:text-sm">AI Team architecture, runtime status, executions, and usage.</p>
             </div>
           </div>
           <div className="inline-flex w-fit items-center gap-2 rounded-full border border-[#e9e3f3] bg-white px-3 py-2 text-[10px] font-semibold text-[#77718f]">
-            <span className="h-2 w-2 rounded-full bg-amber-400" /> OpenAI · preview data
+            <span className="h-2 w-2 rounded-full bg-emerald-500" /> OpenAI · gpt-6-luna
           </div>
         </header>
 
         <div role="status" className="mb-4 flex items-start gap-2.5 rounded-2xl border border-[#ebdff4] bg-gradient-to-r from-white to-[#fbf7ff] px-3.5 py-3 shadow-sm sm:items-center sm:px-4">
           <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#f1edf8] text-[#5e51a8] sm:mt-0"><CircleAlert size={15} /></span>
-          <p className="text-[11px] leading-relaxed text-[#665d7e] sm:text-xs"><strong className="font-extrabold text-[#514786]">Preview Mode</strong> — AI infrastructure and live execution data are not connected yet.</p>
+          <div className="min-w-0 flex-1"><p className="text-[11px] leading-relaxed text-[#665d7e] sm:text-xs"><strong className="font-extrabold text-[#514786]">AI Team control room:</strong> inspect the coordinator, departments, agents, tools, automations, execution paths, and real usage here. The user-facing Manager is the floating conversation button in the Creator workspace; chat requests currently run through enabled workflows.</p><Link to="/HomeCreator" className="mt-2 inline-flex items-center gap-1.5 text-[10px] font-extrabold text-[#5e51a8] hover:underline"><MessageCircle size={12} /> Open Creator workspace and Manager chat</Link></div>
         </div>
 
         <nav aria-label="AI Team pages" className="mb-5 -mx-1 flex gap-1 overflow-x-auto rounded-2xl border border-[#ebe7f2] bg-white p-1.5 shadow-sm [scrollbar-width:thin]">

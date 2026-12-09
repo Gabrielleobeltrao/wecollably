@@ -1,0 +1,55 @@
+import { Schema, model, Types, InferSchemaType } from "mongoose"
+
+const AiTeamExecutionStepSchema = new Schema({
+  agentId: { type: String, required: true, maxlength: 80 },
+  agentName: { type: String, required: true, maxlength: 100 },
+  kind: { type: String, enum: ["manager", "department_manager", "specialist", "workflow", "tool", "policy"], required: true },
+  status: { type: String, enum: ["succeeded", "failed", "skipped"], default: "succeeded" },
+  model: { type: String, default: null, maxlength: 80 },
+  toolName: { type: String, default: null, maxlength: 100 },
+  promptSummary: { type: String, default: "", maxlength: 1200 },
+  outputSummary: { type: String, default: "", maxlength: 1600 },
+  durationMs: { type: Number, min: 0, default: 0 },
+  inputTokens: { type: Number, min: 0, default: 0 },
+  outputTokens: { type: Number, min: 0, default: 0 },
+  creditsCharged: { type: Number, min: 0, default: 0 },
+  estimatedCostUsd: { type: Number, min: 0, default: null },
+}, { _id: false })
+
+const AiTeamExecutionSchema = new Schema({
+  userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  conversationId: { type: Schema.Types.ObjectId, ref: "AiTeamConversation", default: null, index: true },
+  // Client-generated idempotency key prevents a retried chat POST from running
+  // the same LLM request or charging credits twice.
+  clientRequestId: { type: String, default: null, maxlength: 80 },
+  automationId: { type: String, default: null, maxlength: 80, index: true },
+  trigger: { type: String, enum: ["chat", "schedule", "event"], required: true },
+  status: { type: String, enum: ["running", "succeeded", "partial", "failed", "blocked", "skipped"], default: "running", index: true },
+  intent: { type: String, default: "", maxlength: 100 },
+  requestSummary: { type: String, default: "", maxlength: 1200 },
+  resultSummary: { type: String, default: "", maxlength: 2000 },
+  errorCode: { type: String, default: null, maxlength: 100 },
+  planSnapshot: { type: String, default: "free", maxlength: 20 },
+  model: { type: String, default: null, maxlength: 80 },
+  inputTokens: { type: Number, min: 0, default: 0 },
+  outputTokens: { type: Number, min: 0, default: 0 },
+  creditsCharged: { type: Number, min: 0, default: 0 },
+  // Estimated from the model's current official token rates, with optional
+  // server-side rate overrides; this is not a provider invoice amount.
+  estimatedCostUsd: { type: Number, min: 0, default: null },
+  durationMs: { type: Number, min: 0, default: 0 },
+  steps: { type: [AiTeamExecutionStepSchema], default: [] },
+  startedAt: { type: Date, default: Date.now, index: true },
+  createdAt: { type: Date, default: Date.now, index: true },
+  completedAt: { type: Date, default: null },
+}, { timestamps: false })
+
+AiTeamExecutionSchema.index({ userId: 1, createdAt: -1 })
+AiTeamExecutionSchema.index({ status: 1, createdAt: -1 })
+AiTeamExecutionSchema.index(
+  { userId: 1, clientRequestId: 1 },
+  { unique: true, partialFilterExpression: { clientRequestId: { $type: "string" } } },
+)
+
+export type AiTeamExecutionDoc = InferSchemaType<typeof AiTeamExecutionSchema> & { _id: Types.ObjectId }
+export const AiTeamExecution = model<AiTeamExecutionDoc>("AiTeamExecution", AiTeamExecutionSchema)

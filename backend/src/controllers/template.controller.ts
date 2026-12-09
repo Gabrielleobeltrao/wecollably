@@ -1,6 +1,8 @@
 import { Request, Response } from "express"
 import { Types } from "mongoose"
 import { User, PLAN_LIMITS, normalizePlan } from "../models/user.js"
+import { Brand } from "../models/brand.js"
+import { AiTeamExecution } from "../models/aiTeamExecution.js"
 import {
   generateTemplate,
   TONE_VALUES, LENGTH_VALUES, GOAL_VALUES,
@@ -9,7 +11,8 @@ import {
   type TemplateLanguage, type TemplateFormat, type TemplateEmoji,
 } from "../services/aiTemplateGenerator.js"
 import { precheckAiCredits, chargeAiCredits, tokensToCredits } from "../services/aiCredits.js"
-import { getBrandAiContext } from "../services/brandAiContext.js"
+import { brandDescriptionNeedsReview, formatBrandAiContextForPrompt, getBrandAiContext } from "../services/brandAiContext.js"
+import { estimateAiModelCostUsd } from "../services/aiModelCosts.js"
 import { AiUsageLog } from "../models/aiUsageLog.js"
 
 function getUserId(req: Request): string {
@@ -19,6 +22,99 @@ function getUserId(req: Request): string {
     (req as any).user?.id
   if (!id) throw new Error("Unauthorized")
   return String(id)
+}
+
+function cleanContextText(value: unknown, limit: number): string {
+  return String(value || "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, limit)
+}
+
+/** Only the relevant pitch facts are sent to the provider; login and address fields are excluded. */
+function buildCreatorWritingContext(user: any): string {
+  const profile = user?.creatorProfile || {}
+  const lines: string[] = []
+  const add = (label: string, value: unknown, limit: number) => {
+    const text = cleanContextText(value, limit)
+    if (text) lines.push(`${label}: ${text}`)
+  }
+  add("Niche", profile.niche, 120)
+  add("Content style", profile.contentStyle, 240)
+  add("Creator bio", profile.bio, 480)
+  add("Languages", Array.isArray(profile.languages) ? profile.languages.join(", ") : "", 180)
+
+  const accounts = user?.socialAccounts || {}
+  for (const [key, label] of [["instagram", "Instagram"], ["tiktok", "TikTok"], ["youtube", "YouTube"]] as const) {
+    const account = accounts[key]
+    if (!account?.connected) continue
+    const facts: string[] = []
+    const handle = cleanContextText(account.handle, 80)
+    if (handle) facts.push(`handle ${handle}`)
+    const followers = Math.max(0, Math.floor(Number(account.followers) || 0))
+    if (followers) facts.push(`${followers.toLocaleString("en-US")} followers/subscribers`)
+    const avgViews = Math.max(0, Math.floor(Number(account.avgViews) || 0))
+    if (avgViews) facts.push(`${avgViews.toLocaleString("en-US")} average views`)
+    const engagement = Number(account.engagementRate) || 0
+    if (engagement > 0 && engagement <= 100) facts.push(`${engagement.toFixed(1).replace(/\.0$/, "")}% engagement`)
+    const topCountry = cleanContextText(account.topCountry, 80)
+    if (topCountry) facts.push(`top audience country ${topCountry}`)
+    if (facts.length) lines.push(`${label}: ${facts.join("; ")}`)
+  }
+  return lines.join("\n").slice(0, 1800)
+}
+
+async function recordDirectWritingExecution({
+  userId, plan, type, brandSelected, sourcedBrandContextAvailable, agentId, agentName,
+  model, inputTokens, outputTokens, creditsCharged, durationMs,
+}: {
+  userId: string; plan: string; type: "initial" | "followup" | "opened_noreply";
+  brandSelected: boolean; sourcedBrandContextAvailable: boolean; agentId: string; agentName: string;
+  model: string; inputTokens: number; outputTokens: number;
+  creditsCharged: number; durationMs: number;
+}) {
+  const now = new Date()
+  const estimatedCostUsd = estimateAiModelCostUsd(model, inputTokens, outputTokens)
+  const intent = type === "initial" ? "creator_pitch_generate" : type === "followup" ? "creator_followup_generate" : "creator_opened_no_reply_generate"
+  const actionLabel = type === "initial" ? "initial pitch" : type === "followup" ? "follow-up" : "opened-no-reply follow-up"
+  const steps: any[] = [
+    {
+      agentId, agentName, kind: "tool", toolName: "read_creator_profile", status: "succeeded",
+      promptSummary: "Load only the signed-in creator's relevant writing profile and connected social facts; exclude login and address fields.",
+      outputSummary: "Relevant creator facts and current-value placeholders were provided to the writing specialist.",
+    },
+  ]
+  if (brandSelected) {
+    steps.push({
+      agentId, agentName, kind: "tool", toolName: "read_brand_record", status: "succeeded",
+      promptSummary: "Load the selected brand's public directory record after checking it is visible to creators.",
+      outputSummary: "The selected brand's visible record was included in the writing context.",
+    })
+    steps.push({
+      agentId, agentName, kind: "tool", toolName: "load_sourced_brand_context", status: "succeeded",
+      promptSummary: "Reuse cached stable research and source-backed dated updates for the selected brand.",
+      outputSummary: sourcedBrandContextAvailable ? "Cached sourced context was available; dated claims are bounded by the configured recency window." : "No sourced research was available; the specialist used the visible directory record and supplied prompt.",
+    })
+  }
+  steps.push({
+    agentId, agentName, kind: "specialist", status: "succeeded", model,
+    promptSummary: `Write one ${actionLabel} from the creator's explicit request and authorized context.`,
+    outputSummary: "Returned editable copy to the creator; no email was sent by this generation action.",
+    durationMs: Math.max(0, durationMs), inputTokens, outputTokens, creditsCharged, estimatedCostUsd,
+  })
+  return AiTeamExecution.create({
+    userId: new Types.ObjectId(userId), automationId: type === "initial" ? "pitch-draft" : "follow-up-draft",
+    trigger: "event", status: "succeeded", intent,
+    requestSummary: `Creator requested direct AI generation for an ${actionLabel}.`,
+    resultSummary: `Creator ${actionLabel} copy was generated and returned to the editor for review. No message was sent.`,
+    planSnapshot: String(plan || "free"), model, inputTokens, outputTokens, creditsCharged, estimatedCostUsd,
+    durationMs: Math.max(0, durationMs), steps,
+    startedAt: new Date(now.getTime() - Math.max(0, durationMs)), createdAt: now, completedAt: now,
+  })
 }
 
 type TemplateAttachmentPayload = {
@@ -193,9 +289,32 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     // Falha silenciosa: se não conseguir, gerador roda sem o contexto.
     const rawBrandId = String(body.brandId || "").trim()
     let brandContext: string | null = null
+    let sourcedBrandContextAvailable = false
+    let brandRecencyWindowMonths = 6
     if (rawBrandId && Types.ObjectId.isValid(rawBrandId)) {
-      const ctx = await getBrandAiContext(rawBrandId)
-      brandContext = ctx.summary
+      const visibleBrand: any = await Brand.findOne({ _id: rawBrandId, sourceWorkspaceVisible: { $ne: false } })
+        .select({ name: 1, description: 1, tags: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.descriptionNeedsReview": 1 })
+        .lean()
+      if (!visibleBrand) return res.status(404).json({ error: "brand_not_found" })
+      const visibleRecord = [
+        `Brand: ${cleanContextText(visibleBrand.name, 180)}`,
+        Array.isArray(visibleBrand.tags) && visibleBrand.tags.length ? `Categories: ${visibleBrand.tags.map((tag: unknown) => cleanContextText(tag, 80)).filter(Boolean).join(", ")}` : "",
+        !brandDescriptionNeedsReview(visibleBrand) && visibleBrand.description ? `Curated brand description: ${cleanContextText(visibleBrand.description, 1200)}` : "",
+      ].filter(Boolean).join("\n")
+      try {
+        const ctx = await getBrandAiContext(rawBrandId, { actorUserId: userId })
+        const sourcedContext = formatBrandAiContextForPrompt(ctx)
+        sourcedBrandContextAvailable = Boolean(
+          sourcedContext.trim() && (ctx.model || ctx.sources.length || ctx.recentItems.length),
+        )
+        brandContext = [visibleRecord, sourcedContext].filter(Boolean).join("\n\n")
+        brandRecencyWindowMonths = ctx.recencyWindowMonths || 6
+      } catch (error: any) {
+        // Enrichment is helpful but optional; the already-authorized public
+        // directory record remains available when research is unavailable.
+        brandContext = visibleRecord
+        console.warn("[ai-template] brand context unavailable", error?.message || "unknown")
+      }
     }
 
     // Quais variáveis o user tem dados pra preencher? Computa via buildSocialVars
@@ -209,11 +328,17 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       if (v && String(v).trim()) availableVars.push(k)
     }
 
+    const agentId = type === "initial" ? "pitch-writer" : "follow-up-writer"
+    const creatorContext = buildCreatorWritingContext(user)
+    const generationStartedAt = Date.now()
     const { template: generated, usage, raw } = await generateTemplate({
       prompt: rawPrompt, type,
       tone, length, goal, language, format, emoji,
       availableVars,
+      creatorContext: creatorContext || undefined,
       brandContext: brandContext || undefined,
+      brandRecencyWindowMonths,
+      agentId,
       // BrandPopup gera draft one-off (não salva como template) → economiza
       // tokens omitindo o "name" no schema.
       includeName: !hasBrandId,
@@ -229,7 +354,8 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       userId,
       feature:  "template_generate",
       provider: "openai",
-      model:    "gpt-4o-mini",
+      model:    raw.request.model,
+      agentId,
       input: {
         prompt: rawPrompt,
         type,
@@ -260,12 +386,28 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       raw: {
         request: {
           model:       raw.request.model,
-          temperature: raw.request.temperature,
+          agentId:     raw.request.agentId,
+          reasoningEffort: raw.request.reasoningEffort,
           messages:    raw.request.messages,
         },
         responseContent: raw.responseContent,
       },
     }).catch((err) => console.error("[ai-log] failed to write usage log:", err))
+
+    await recordDirectWritingExecution({
+      userId,
+      plan: String(user.plan || "free"),
+      type,
+      brandSelected: hasBrandId,
+      sourcedBrandContextAvailable,
+      agentId: raw.request.agentId,
+      agentName: type === "initial" ? "Pitch Writer" : "Follow-up Writer",
+      model: raw.request.model,
+      inputTokens: usage.promptTokens,
+      outputTokens: usage.completionTokens,
+      creditsCharged: cost,
+      durationMs: Date.now() - generationStartedAt,
+    }).catch((err) => console.error("[ai-template] direct specialist execution log failed:", err?.message || "unknown"))
 
     // Silent persistence: salva a config usada como defaults pro próximo abrir.
     // Strings vazias = "Auto". `type` não é persistido (vem do contexto de criação).
