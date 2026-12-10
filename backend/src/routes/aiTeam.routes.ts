@@ -1,5 +1,6 @@
-import { Router } from "express"
+import { Router, type RequestHandler } from "express"
 import rateLimit from "express-rate-limit"
+import multer from "multer"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
 import {
   createCreatorManagerConversation,
@@ -14,6 +15,7 @@ import {
   listCreatorManagerConversations,
   renameCreatorManagerConversation,
   sendCreatorManagerMessage,
+  transcribeCreatorManagerAudio,
   updateCreatorManagerSettings,
 } from "../controllers/aiTeam.controller.js"
 
@@ -25,6 +27,32 @@ const managerWriteLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "manager_rate_limit_reached" },
 })
+const managerTranscriptionLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "manager_transcription_rate_limit_reached" },
+})
+const managerAudioUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024, files: 1, fields: 2 },
+  fileFilter: (_req, file, callback) => {
+    const mime = String(file.mimetype || "").toLowerCase().split(";")[0].trim()
+    if (["audio/flac", "audio/m4a", "audio/mp3", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/webm", "audio/x-m4a", "audio/x-wav"].includes(mime)) callback(null, true)
+    else callback(new Error("manager_audio_format_unsupported"))
+  },
+}).single("audio")
+const handleManagerAudioUpload: RequestHandler = (req, res, next) => {
+  managerAudioUpload(req, res, (error: any) => {
+    if (!error) return next()
+    if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+      return res.status(413).json({ error: "manager_audio_too_large", maxBytes: 15 * 1024 * 1024 })
+    }
+    if (error instanceof multer.MulterError) return res.status(400).json({ error: "manager_audio_invalid" })
+    return res.status(415).json({ error: "manager_audio_format_unsupported" })
+  })
+}
 
 router.get("/manager/settings", requireAuth, getCreatorManagerSettings)
 router.put("/manager/settings", requireAuth, managerWriteLimiter, updateCreatorManagerSettings)
@@ -35,6 +63,7 @@ router.patch("/manager/conversations/:id", requireAuth, managerWriteLimiter, ren
 router.delete("/manager/conversations/:id", requireAuth, managerWriteLimiter, deleteCreatorManagerConversation)
 router.post("/manager/conversations/:id/actions/:actionId", requireAuth, managerWriteLimiter, decideCreatorManagerAction)
 router.post("/manager/conversations/:id/messages", requireAuth, managerWriteLimiter, sendCreatorManagerMessage)
+router.post("/manager/transcribe", requireAuth, managerTranscriptionLimiter, handleManagerAudioUpload, transcribeCreatorManagerAudio)
 
 router.get("/admin/catalog", requireAuth, requireAdm, getAdminAiTeamCatalog)
 router.get("/admin/executions", requireAuth, requireAdm, listAdminAiTeamExecutions)

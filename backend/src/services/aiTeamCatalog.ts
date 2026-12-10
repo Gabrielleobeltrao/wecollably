@@ -6,6 +6,7 @@
 export const AI_AGENT_MODEL_CONFIG = {
   "general-manager": { model: "gpt-6.2-sol", reasoningEffort: "low" },
   "creator-account-manager": { model: "gpt-6.2-sol", reasoningEffort: "low" },
+  "template-content-writer": { model: "gpt-6-luna", reasoningEffort: "none" },
   "affiliate-specialist": { model: "gpt-6-luna", reasoningEffort: "none" },
   "profile-bio-writer": { model: "gpt-6-luna", reasoningEffort: "none" },
   // One Pitch Writer serves both the direct editor and Max Manager chat paths.
@@ -107,15 +108,18 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     outputFormat: "Server-authored facts for the current user's affiliate account, or a pending confirmation card. Never send money or modify commission/payment history.",
   },
   "creator-writing-manager": {
-    summary: "Backend workflow contract: creator and selected-brand context are loaded by the server, contact eligibility is checked, and Pitch Writer returns an unsent draft.",
+    summary: "Deterministic brand-outreach workflow: resolve one visible brand, enforce contact eligibility, load only the required context, and call the shared Pitch Writer. It can save an unsent draft or, after a direct chat send request and account permission, send one email to one selected eligible contact.",
     fields: [
       { name: "creatorScope", requirement: "required", type: "User/ObjectId context", format: "Authenticated account id injected by the server", source: "Session", stage: "runtime", description: "All creator data and draft writes stay within the signed-in account." },
-      { name: "writingTask", requirement: "required", type: "enum", format: "draft_brand_pitch", source: "Validated General Manager route", stage: "coordinator", description: "The supported Manager chat task for this domain. It never requests sending an email." },
-      { name: "creatorRequest", requirement: "required", type: "string", format: "Creator's writing goal, up to 1,200 characters", source: "Current request and selected brand action", stage: "coordinator", description: "The creator's requested angle and constraints are passed to Pitch Writer." },
+      { name: "writingTask", requirement: "required", type: "enum", format: "draft_brand_pitch or send_brand_email", source: "Validated General Manager route", stage: "coordinator", description: "A send task is accepted only for a clear, direct request to send now and an enabled account permission." },
+      { name: "creatorRequest", requirement: "required", type: "string", format: "Creator's request, up to 1,200 characters", source: "Current request and selected brand action", stage: "coordinator", description: "The creator's requested angle and constraints are passed to Pitch Writer. Missing brand or goal details are clarified in the same conversation." },
+      { name: "brandOutreachGoal", requirement: "conditional", condition: "Required before a send_brand_email task can compose", type: "string", format: "Creator-stated email goal, such as PR request or paid collaboration", source: "Current request or answer to a Manager clarification", stage: "coordinator", description: "The workflow never invents a product experience, rate, relationship, or offer." },
       { name: "selectedVisibleBrand", requirement: "required", type: "object", format: "One selected, visible brand resolved by server", source: "App-selected brand id or server-side name resolution", stage: "runtime", description: "The manager checks visibility and plan-eligible contacts before asking the writer to draft." },
       { name: "creatorProfileContext", requirement: "required", type: "object", format: "Name, niche, style, bio, languages and connected social facts; private login/recovery data excluded", source: "Allowlisted creator profile read", stage: "runtime", description: "Only context needed for the selected writing task is passed to Pitch Writer by the server workflow." },
+      { name: "chatSendPermission", requirement: "conditional", condition: "Required for send_brand_email", type: "boolean", format: "Saved per-account Manager setting", source: "Server-side permission", stage: "runtime", description: "The server blocks sending if the account permission is off, even when a model routes to this workflow." },
+      { name: "eligibleContact", requirement: "conditional", condition: "Exactly one is required to send", type: "contact option", format: "One current, non-bounced brand email allowed by the creator's plan", source: "Server-side brand contact validation or creator's picker choice", stage: "runtime", description: "When multiple contacts are eligible, the workflow asks the creator to choose one; it never sends to all by default." },
     ],
-    outputFormat: "One validated unsent draft saved for the creator to review. The backend workflow and Pitch Writer never send email.",
+    outputFormat: "Either a private unsent draft for creator review, or one chat-requested email sent to the creator's explicitly selected set of eligible contacts through the existing outreach service after explicit intent, saved permission, per-contact eligibility and anti-spam checks, and quota validation for the selected external recipients. Scheduled/event-triggered sends, attachments, and follow-up sequences remain separate.",
   },
   "profile-bio-writer": {
     summary: "Tier 3 profile writing specialist. The General Manager may route a focused bio request directly here; the writer can read the same allowlisted profile fields as Creator Account Manager, or receive context from that manager for a broader request. It returns a draft only.",
@@ -127,11 +131,12 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     outputFormat: "Strict JSON { bio: string }; return an editable draft under 900 characters. Do not save, publish, or claim the bio was updated.",
   },
   "brand-intelligence-manager": {
-    summary: "Internal handoff envelope for discovery: account scope and eligible directory records are supplied by the server.",
+    summary: "Internal directory-search workflow: it matches explicit brand/category/product terms against visible curated fields and optional sourced brand embeddings. It does not invent creator-brand fit or send contact addresses to the model.",
     fields: [
       { name: "creatorAccount", requirement: "required", type: "User/ObjectId context", format: "Authenticated account id", source: "Session", stage: "runtime", description: "Scopes plan-based contact eligibility for directory results." },
       { name: "searchTerms", requirement: "required", type: "string[]", format: "1–8 explicit phrases from the request", source: "Validated General Manager plan", stage: "coordinator", description: "The brand, category, product, or collaboration terms the creator asked to search." },
-      { name: "visibleBrandCandidates", requirement: "required", type: "array<object>", format: "Directory records visible to creators and with at least one plan-eligible contact", source: "Server-side directory query", stage: "runtime", description: "Hidden brands and ineligible contacts are filtered before results are assembled." },
+      { name: "visibleBrandCandidates", requirement: "required", type: "array<object>", format: "Directory records visible to creators and with at least one plan-eligible contact", source: "Server-side directory query", stage: "runtime", description: "Hidden brands and brands without a plan-eligible, non-bounced contact are filtered before results are assembled. Contact addresses stay out of the model response." },
+      { name: "brandSearchKnowledge", requirement: "optional", type: "vector search result set", format: "Brand ids and similarity scores from stored sourced context; omitted when Voyage/Atlas Vector Search is not configured", source: "Brand Enrichment Specialist metadata", stage: "runtime", description: "Semantic retrieval supplements exact text/category/tag matching. It does not require a second metadata-generating agent." },
     ],
     outputFormat: "Brand directory search results ordered by query relevance, with matched terms and eligible-contact counts; never return contact email addresses in chat or claim creator-brand fit.",
   },
@@ -200,6 +205,26 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     ],
     outputFormat: "Strict JSON { stableSummary, recentItems[] }; each recent item must include title, summary, exact eventDate, sourceUrl and sourceTitle. Server validates source/date before persistence.",
   },
+  "creator-template-tools": {
+    summary: "Deterministic, account-scoped tools to list, inspect, create, update, and delete the signed-in creator's saved email templates, with plan quota and follow-up entitlements checked on the server.",
+    fields: [
+      { name: "creatorScope", requirement: "required", type: "Authenticated account scope", format: "User id injected by the server; never chosen by the model", source: "Session", stage: "runtime", description: "Every read or write is restricted to the signed-in creator's own template records." },
+      { name: "operation", requirement: "required", type: "enum", format: "list | read | check_quota | propose_create | propose_update | propose_delete", source: "Validated Manager plan", stage: "coordinator", description: "Only registered template operations are accepted. All changes are proposed first and need a separate creator confirmation." },
+      { name: "templateId", requirement: "conditional", condition: "Required to read, update, or delete one selected template; resolved only from a server-owned selection or exact name match", type: "ObjectId", format: "One template subdocument id", source: "Authenticated creator's template list", stage: "runtime", description: "The model never supplies a database id. The backend rechecks that the subdocument belongs to the signed-in creator." },
+      { name: "templateDraft", requirement: "conditional", condition: "Required for a create or update proposal", type: "object", format: "name, title, HTML body, and initial | followup | opened_noreply type", source: "Creator's exact request or Template Content Writer draft", stage: "coordinator", description: "The backend sanitizes HTML, enforces subject and type requirements, checks quota/plan, and waits for an explicit save confirmation." },
+    ],
+    outputFormat: "Server-authored template list, quota summary, selected template detail, or a time-limited confirmation proposal. Deletes and writes are applied only after the creator clicks Confirm.",
+  },
+  "template-content-writer": {
+    summary: "Creates or revises email-safe HTML for initial pitches, regular follow-ups, and opened-no-reply templates. It returns a draft for review and never saves, schedules, or sends email.",
+    fields: [
+      { name: "templateType", requirement: "required", type: "enum", format: "initial | followup | opened_noreply", source: "Validated Creator Template Tools request", stage: "coordinator", description: "Determines whether the draft is a first-contact email or an in-thread follow-up." },
+      { name: "creatorInstruction", requirement: "required", type: "string", format: "Creator's style, purpose, visual, and content request", source: "Manager conversation", stage: "coordinator", description: "Use only facts provided by the creator or the optional selected-brand context. Never invent experience, results, promises, or a brand relationship." },
+      { name: "currentTemplate", requirement: "optional", type: "object", format: "Current name, subject, and bounded HTML body", source: "One creator-owned template loaded by the server", stage: "runtime", description: "Included only for an explicitly selected template edit. Preserve its meaning unless the creator requested a content change." },
+      { name: "inlineImageUrl", requirement: "optional", type: "HTTPS URL", format: "One creator-supplied public image URL", source: "Creator request", stage: "coordinator", description: "May be embedded as an image in the HTML draft. Uploaded files and image bytes are not sent to the model." },
+    ],
+    outputFormat: "Strict JSON { name, title, body, notes }; body is email-safe HTML and is returned only as a reviewable draft. Follow-up types use an empty subject because they continue the existing thread.",
+  },
 } satisfies Record<string, AiAgentInputContract>
 
 export function getAiAgentInputContract(agentId: string): AiAgentInputContract | null {
@@ -216,6 +241,8 @@ export const AI_MANAGER_ROUTE_TARGET_IDS = [
   ...AI_MANAGER_HANDOFF_AGENT_IDS,
   "creator-account-service",
   "profile-bio-writer",
+  "creator-template-tools",
+  "template-content-writer",
 ] as const
 
 /**
@@ -238,7 +265,7 @@ export const AI_TEAM_AGENTS = [
       { name: "dispatch_registered_route", purpose: "Dispatch an approved typed request to a registered AI agent or backend workflow.", access: "Internal" },
     ],
     permissions: ["Read the signed-in creator's request", "Route only approved workflows", "Return a structured response"],
-    dependencies: ["creator-account-manager", "creator-account-service", "creator-affiliate-tools", "affiliate-specialist", "creator-writing-manager", "brand-intelligence-manager", "inbox-operations-manager", "profile-bio-writer"],
+    dependencies: ["creator-account-manager", "creator-account-service", "creator-affiliate-tools", "affiliate-specialist", "creator-writing-manager", "brand-intelligence-manager", "inbox-operations-manager", "profile-bio-writer", "creator-template-tools", "template-content-writer"],
   },
   {
     id: "creator-account-manager", name: "Creator Account Manager", initials: "CA", kind: "Department Manager",
@@ -281,6 +308,24 @@ export const AI_TEAM_AGENTS = [
     dependencies: [],
   },
   {
+    id: "creator-template-tools", name: "Creator Template Tools", initials: "TT", kind: "Workflow Service",
+    title: "Account-scoped email template management", department: "Creator Templates", model: "Backend tools",
+    version: "creator-template-tools-1.0.0", status: "Active", availability: "Active",
+    summary: "Deterministic tools list and inspect the signed-in creator's initial, regular follow-up, and opened-no-reply templates; report plan quota; and prepare confirmed create, edit, or delete actions.",
+    responsibilities: ["List saved templates and show remaining plan capacity", "Read one exact selected template", "Check follow-up entitlements and template quota", "Prepare create/edit/delete proposals", "Apply changes only after explicit confirmation", "Preserve existing attachments when editing a template"],
+    promptVersion: "Backend tools", promptSummary: "All reads and writes are scoped to the signed-in creator. Every mutation is revalidated and requires a separate confirmation click.",
+    tools: [
+      { name: "list_creator_templates", purpose: "List the signed-in creator's saved templates with type, subject, attachments, and remaining plan quota.", access: "Read" },
+      { name: "read_creator_template", purpose: "Read one creator-owned template selected from the creator's own list.", access: "Read" },
+      { name: "check_creator_template_quota", purpose: "Report used, allowed, and remaining template slots for the current plan.", access: "Read" },
+      { name: "create_creator_template", purpose: "Prepare a new initial, regular follow-up, or opened-no-reply template after checking plan entitlement and quota; save only after creator confirmation.", access: "Write" },
+      { name: "update_creator_template", purpose: "Prepare exact name, subject, or HTML changes for one creator-owned template while preserving its attachments; save only after confirmation.", access: "Write" },
+      { name: "delete_creator_template", purpose: "Delete one creator-owned template only after showing its identity and receiving explicit confirmation.", access: "Write" },
+    ],
+    permissions: ["Read only templates belonging to the signed-in creator", "Check template quota and follow-up plan features on the server", "Sanitize HTML and allow only safe HTTPS image URLs", "Never send email or schedule follow-ups", "Require confirmation before saving or deleting"],
+    dependencies: ["template-content-writer"],
+  },
+  {
     id: "creator-affiliate-tools", name: "Creator Affiliate Tools", initials: "AF", kind: "Workflow Service",
     title: "Private affiliate data and Creator Support changes", department: "Creator Affiliates", model: "Backend tools",
     version: "creator-affiliate-tools-1.0.0", status: "Active", availability: "Active",
@@ -312,19 +357,23 @@ export const AI_TEAM_AGENTS = [
     dependencies: ["creator-affiliate-tools"],
   },
   {
-    id: "creator-writing-manager", name: "Creator Pitch Workflow", initials: "CW", kind: "Workflow Service",
-    title: "Creator-to-brand pitch workflow", department: "Creator Writing", model: "Backend workflow",
+    id: "creator-writing-manager", name: "Brand Outreach Workflow", initials: "BO", kind: "Workflow Service",
+    title: "Creator-to-brand contact and pitch workflow", department: "Brands & Writing", model: "Backend workflow",
     version: "creator-writing-manager-1.0.0", status: "Active", availability: "Active",
-    summary: "A deterministic backend workflow, not an AI agent. It checks the selected visible brand and eligible contact, loads relevant creator and sourced brand context, calls Pitch Writer, and stores an unsent draft.",
-    responsibilities: ["Resolve the selected visible brand", "Check contact eligibility for the creator's plan", "Gather the minimum creator and brand context", "Delegate pitch composition to Pitch Writer", "Save an unsent draft for creator review"],
-    promptVersion: "Backend workflow", promptSummary: "No model call at this layer. Server code enforces contact access, context loading, and draft persistence; no email is sent.",
+    summary: "A deterministic backend workflow, not an AI agent. It checks a selected visible brand and eligible contacts, loads relevant creator and sourced brand context, and calls Pitch Writer. It can save an unsent draft or send one email to one or more explicitly selected eligible contacts after an explicit chat request and enabled account permission.",
+    responsibilities: ["Resolve the selected visible brand", "Check current contact eligibility for the creator's plan", "Gather the minimum creator and sourced brand context", "Delegate pitch composition to the shared Pitch Writer", "Save an unsent draft without recipients preselected", "For a direct chat send request, let the creator explicitly choose one or more eligible recipients and apply per-contact cooldown plus selected-batch quota checks", "Keep scheduled sends, attachments, and follow-up sequences in their separate workflows"],
+    promptVersion: "Backend workflow", promptSummary: "Model output alone cannot send. Server code rechecks the explicit chat request, saved permission, brand visibility, every selected contact, plan quota, and each external contact's anti-spam window before using the existing outreach service.",
     tools: [
       { name: "read_creator_profile", purpose: "Load profile fields needed for the selected writing task.", access: "Read" },
       { name: "read_brand_record", purpose: "Load the selected visible brand record and check its eligible contacts.", access: "Read" },
       { name: "load_sourced_brand_context", purpose: "Reuse current source-backed brand context when available.", access: "Read" },
       { name: "save_email_draft", purpose: "Save a private, unsent pitch for creator review.", access: "Write" },
+      { name: "check_brand_contact_eligibility", purpose: "Filter visible, non-bounced contacts by the creator's current plan.", access: "Read" },
+      { name: "check_outreach_cooldown", purpose: "Apply the existing per-contact anti-spam cooldown before a chat-requested external email.", access: "Read" },
+      { name: "send_brand_email", purpose: "Send one creator-requested message to the explicitly selected set of eligible brand contacts through the existing outreach service after permission, plan, quota, and per-contact cooldown checks.", access: "Write" },
+      { name: "open_brand_contact_composer", purpose: "Open the existing composer for recipient selection, manual/template copy, attachments, follow-ups, and explicit send review.", access: "Internal" },
     ],
-    permissions: ["Read only the signed-in creator's relevant fields", "Use only one selected visible brand", "Respect plan-based contact eligibility", "Never send email"],
+    permissions: ["Read only the signed-in creator's relevant fields", "Use only one selected visible brand", "Respect plan-based contact eligibility for every recipient", "Never preselect recipients; send only to the creator's explicitly selected set", "Model output alone never authorizes a send", "Never start scheduled or event-triggered outreach from this chat permission"],
     dependencies: ["pitch-writer"],
   },
   {
@@ -398,6 +447,20 @@ export const AI_TEAM_AGENTS = [
     permissions: ["Read only the signed-in creator's relevant profile fields", "Use only the selected brand and prior-pitch context supplied by the app", "Return editable copy only; never send or schedule email"], dependencies: [],
   },
   {
+    id: "template-content-writer", name: "Template Content Writer", initials: "TW", kind: "Specialist",
+    title: "Email-safe HTML template drafts", department: "Creator Templates", model: AI_AGENT_MODEL_CONFIG["template-content-writer"].model,
+    reasoningEffort: AI_AGENT_MODEL_CONFIG["template-content-writer"].reasoningEffort,
+    version: "template-content-writer-1.0.0", status: "Active", availability: "Active",
+    summary: "Writes or revises clean, responsive email HTML for first pitches and both follow-up types. It returns an editable preview; Creator Template Tools handles quota, validation, and confirmation-gated saving.",
+    responsibilities: ["Draft initial, regular follow-up, and opened-no-reply templates", "Improve email layout and inline styling without changing factual claims", "Use only supported placeholders and creator-supplied HTTPS image URLs", "Return a preview for creator review", "Never save, schedule, or send email"],
+    promptVersion: "template-content-writer-1.0", promptSummary: "The writer produces review-only HTML. The server sanitizes output and saves only after a separate creator confirmation.",
+    tools: [
+      { name: "write_template_html_draft", purpose: "Generate or revise email-safe HTML and return it for creator review. It never saves or sends email.", access: "Model" },
+    ],
+    permissions: ["Receive only the selected template and creator's current instruction", "Use supported placeholders only", "Return editable draft content only", "Never mutate saved templates or send email"],
+    dependencies: ["creator-template-tools"],
+  },
+  {
     id: "brand-enrichment-specialist", name: "Brand Enrichment Specialist", initials: "BE", kind: "Specialist",
     title: "Current, sourced brand research and reusable brand knowledge", department: "Brand Intelligence", model: AI_AGENT_MODEL_CONFIG["brand-enrichment-specialist"].model,
     reasoningEffort: AI_AGENT_MODEL_CONFIG["brand-enrichment-specialist"].reasoningEffort,
@@ -446,6 +509,7 @@ export const AI_TEAM_DEPARTMENTS = [
   { id: "creator-account", name: "Creator Account", summary: "Clear reads and exact changes go directly to scoped account tools. Ambiguous or compound requests use the model-backed Creator Account Manager; public bio writing uses Profile Bio Writer.", managerId: "creator-account-manager", agentIds: ["profile-bio-writer"], availability: "Active" },
   { id: "creator-affiliates", name: "Creator Affiliates", summary: "Affiliate Specialist interprets the question, then deterministic tools return exact account-scoped codes, referral status, payments, commission totals, and payout rules. Creator Support changes require confirmation.", managerId: null, agentIds: ["affiliate-specialist", "creator-affiliate-tools"], availability: "Active" },
   { id: "creator-experience", name: "Creator Writing", summary: "A backend workflow gathers eligible brand and creator context, then calls Pitch Writer to prepare an unsent draft. Plus AI buttons call the same writing specialists directly.", managerId: null, agentIds: ["pitch-writer", "follow-up-writer"], availability: "Active" },
+  { id: "creator-templates", name: "Creator Templates", summary: "Creator Template Tools manage saved templates and plan limits; Template Content Writer prepares reviewable email-safe HTML drafts. Saving and deleting require confirmation.", managerId: null, agentIds: ["creator-template-tools", "template-content-writer"], availability: "Active" },
   { id: "brand-intelligence", name: "Brand Intelligence", summary: "Directory search is a backend workflow; source research and enrichment use the dedicated Brand Enrichment Specialist.", managerId: null, agentIds: ["brand-enrichment-specialist"], availability: "Active" },
   { id: "inbox-operations", name: "Inbox Operations", summary: "Backend workflows handle account-scoped search and persistence; Inbox Classifier performs model-based classification directly.", managerId: null, agentIds: ["inbox-classifier", "reply-draft-assistant"], availability: "Active" },
 ] as const
@@ -453,6 +517,13 @@ export const AI_TEAM_DEPARTMENTS = [
 export const AI_TEAM_TOOLS = [
   { name: "dispatch_registered_route", purpose: "Dispatch an approved typed request to a model-backed agent or deterministic backend workflow registered for that capability.", access: "Internal", agentIds: ["general-manager"], availability: "Active" },
   { name: "delegate_agent", purpose: "Assign domain work to a named specialist when a future model-backed router supports it.", access: "Internal", agentIds: [], availability: "Planned" },
+  { name: "list_creator_templates", purpose: "List only the signed-in creator's saved template names, types, subjects, attachment names, and current quota.", access: "Read", agentIds: ["creator-template-tools"], availability: "Active" },
+  { name: "read_creator_template", purpose: "Read one exact template selected from the signed-in creator's own template list; the model never chooses a database id.", access: "Read", agentIds: ["creator-template-tools"], availability: "Active" },
+  { name: "check_creator_template_quota", purpose: "Return server-calculated template usage, plan limit, remaining slots, and follow-up feature availability.", access: "Read", agentIds: ["creator-template-tools"], availability: "Active" },
+  { name: "create_creator_template", purpose: "Prepare a new initial, regular follow-up, or opened-no-reply template after server-side quota and plan checks; save after confirmation only.", access: "Write", agentIds: ["creator-template-tools"], availability: "Active" },
+  { name: "update_creator_template", purpose: "Propose exact name, subject, or email-safe HTML changes for one creator-owned template; preserve existing attachments and save after confirmation only.", access: "Write", agentIds: ["creator-template-tools"], availability: "Active" },
+  { name: "delete_creator_template", purpose: "Remove one selected creator-owned template after the creator confirms the named template.", access: "Write", agentIds: ["creator-template-tools"], availability: "Active" },
+  { name: "write_template_html_draft", purpose: "Generate or revise email-safe HTML for review using the configured Template Content Writer; never save or send the message.", access: "Model", agentIds: ["template-content-writer"], availability: "Active" },
   { name: "read_creator_profile", purpose: "Read only explicitly allowlisted fields from the requesting creator's profile; never exposes login/recovery credentials or address.", access: "Read", agentIds: ["creator-account-service", "profile-bio-writer", "creator-writing-manager", "pitch-writer", "follow-up-writer"], availability: "Active" },
   { name: "read_creator_plan_summary", purpose: "Read the signed-in creator's current plan and a safe renewal, expiry, or admin-grant summary without exposing payment details.", access: "Read", agentIds: ["creator-account-service"], availability: "Active" },
   { name: "read_brand_record", purpose: "Read the selected brand's visible directory record.", access: "Read", agentIds: ["creator-writing-manager", "pitch-writer", "follow-up-writer"], availability: "Active" },
@@ -462,6 +533,10 @@ export const AI_TEAM_TOOLS = [
   { name: "validate_brand_recency", purpose: "Validate event dates, future dates, and source URLs on the server before recent items can be saved or used in pitches.", access: "Internal", agentIds: ["brand-enrichment-specialist"], availability: "Active" },
   { name: "persist_brand_knowledge", purpose: "Store a brand's evergreen research, recent dated items, provenance, and optional Voyage embedding separately from the curated description.", access: "Write", agentIds: ["brand-enrichment-specialist"], availability: "Active" },
   { name: "semantic_search_brand_knowledge", purpose: "Retrieve visible brand records using saved Voyage embeddings for explicit search terms when the Atlas brand vector index is enabled; otherwise use explicit query-term matching.", access: "Read", agentIds: ["brand-intelligence-manager", "brand-enrichment-specialist"], availability: "Active" },
+  { name: "check_brand_contact_eligibility", purpose: "Filter brand contact options against current plan access and bounced status before drafting, sending from chat, or showing the contact composer; recipient addresses stay server-side and are not passed to the LLM.", access: "Read", agentIds: ["brand-intelligence-manager", "creator-writing-manager"], availability: "Active" },
+  { name: "check_outreach_cooldown", purpose: "Check the existing anti-spam cooldown for one external brand contact before a chat-requested send; internal WeCollab contacts bypass external cooldown checks.", access: "Read", agentIds: ["creator-writing-manager"], availability: "Active" },
+  { name: "send_brand_email", purpose: "Send a creator-requested first-contact email to the explicitly selected set of currently eligible recipients through the existing outreach service after server-side permission, contact, plan, quota, and per-contact anti-spam validation; never schedules or sends follow-ups.", access: "Write", agentIds: ["creator-writing-manager"], availability: "Active" },
+  { name: "open_brand_contact_composer", purpose: "Open the existing account-scoped brand email composer for a selected visible brand or unsent AI draft. The creator chooses exact recipients, saved/manual copy, attachments, and follow-ups there; it never sends on open.", access: "Internal", agentIds: ["creator-writing-manager"], availability: "Active" },
   { name: "read_conversation_excerpt", purpose: "Read a bounded excerpt from a creator-owned conversation.", access: "Read", agentIds: ["reply-draft-assistant"], availability: "Planned" },
   { name: "read_creator_settings", purpose: "Read creator-approved writing and workflow preferences.", access: "Read", agentIds: ["reply-draft-assistant"], availability: "Planned" },
   { name: "read_creator_inbox", purpose: "Read up to eight recent inbound conversations after creator consent.", access: "Read", agentIds: ["inbox-operations-manager", "inbox-classifier"], availability: "Active" },
@@ -522,6 +597,12 @@ export const AI_TEAM_AUTOMATIONS = [
     requiredSettings: ["Richer creator profile and audience data", "Enriched brand data", "brandDiscoveryEnabled", "brandDiscoveryInterval"], availability: "Planned",
   },
   {
+    id: "template-management", name: "Creator template management", trigger: "Creator asks Manager to list, inspect, create, edit, or delete a saved email template",
+    description: "An on-demand, account-scoped workflow for initial pitches, regular follow-ups, and opened-no-reply templates. Creator Template Tools reads quota and saved templates; Template Content Writer can draft or polish HTML. Every mutation is previewed and requires a separate confirmation. No email is sent or scheduled.",
+    sequence: ["General Manager routes the template request", "Creator Template Tools checks account ownership, plan quota, and follow-up entitlements", "Load the exact selected template or present the creator's saved template list", "For writing or visual changes, Template Content Writer prepares email-safe HTML", "Sanitize and preview the proposed content", "Save or delete only after the creator confirms; otherwise leave the saved template unchanged"],
+    requiredSettings: ["Active Max plan to use the Manager chat", "Available AI credits when Template Content Writer is used", "Plan template quota for new templates", "Follow-up entitlement for the selected follow-up type"], availability: "Active",
+  },
+  {
     id: "pitch-draft", name: "Personalized pitch draft", trigger: "Creator clicks Generate with AI in a pitch or template editor",
     description: "A direct Plus/Max writing action uses the same Pitch Writer specialist and model as Max Manager chat. The backend checks plan and credits, loads account-scoped creator context and (for a selected visible brand) reviewed/source-backed context, then returns editable copy for review. It does not send an email.",
     sequence: ["Check Plus/Max AI-writing entitlement and remaining credits", "Load relevant profile facts and available placeholders for the signed-in creator", "For a selected visible brand, load curated details and cached/date-validated research", "Call the shared Pitch Writer specialist with the configured model", "Validate structured output and charge credits from actual token usage", "Return an editable unsent pitch to the creator"],
@@ -546,6 +627,95 @@ export const AI_TEAM_AUTOMATIONS = [
     requiredSettings: ["globalAvailability", "explicitCreatorAuthorization", "approvedReplyRule"], availability: "Planned",
   },
 ] as const
+
+// Domain tags are shared by the admin catalogs so agents, tools, and
+// automations can be browsed with the same filters. A record may belong to
+// more than one area when it coordinates or combines those workflows.
+export const AI_TEAM_DOMAIN_TAGS = ["Profile", "Affiliate", "Inbox", "Brands", "Writing", "Templates", "Orchestration"] as const
+export type AiTeamDomainTag = typeof AI_TEAM_DOMAIN_TAGS[number]
+
+export const AI_TEAM_AGENT_TAGS = {
+  "general-manager": ["Profile", "Affiliate", "Inbox", "Brands", "Writing", "Templates", "Orchestration"],
+  "creator-account-manager": ["Profile"],
+  "creator-account-service": ["Profile"],
+  "creator-template-tools": ["Templates", "Writing"],
+  "template-content-writer": ["Templates", "Writing"],
+  "creator-affiliate-tools": ["Profile", "Affiliate"],
+  "affiliate-specialist": ["Profile", "Affiliate"],
+  "creator-writing-manager": ["Profile", "Brands", "Writing"],
+  "profile-bio-writer": ["Profile", "Writing"],
+  "brand-intelligence-manager": ["Brands"],
+  "inbox-operations-manager": ["Inbox"],
+  "pitch-writer": ["Profile", "Brands", "Writing"],
+  "follow-up-writer": ["Profile", "Brands", "Inbox", "Writing"],
+  "brand-enrichment-specialist": ["Brands"],
+  "inbox-classifier": ["Inbox"],
+  "reply-draft-assistant": ["Inbox", "Writing"],
+} satisfies Record<(typeof AI_TEAM_AGENTS)[number]["id"], readonly AiTeamDomainTag[]>
+
+export const AI_TEAM_TOOL_TAGS = {
+  dispatch_registered_route: ["Orchestration"],
+  delegate_agent: ["Orchestration"],
+  read_creator_profile: ["Profile"],
+  read_creator_plan_summary: ["Profile"],
+  read_brand_record: ["Brands", "Writing"],
+  load_sourced_brand_context: ["Brands", "Writing"],
+  search_brand_directory: ["Brands"],
+  research_brand_sources: ["Brands"],
+  validate_brand_recency: ["Brands"],
+  persist_brand_knowledge: ["Brands"],
+  semantic_search_brand_knowledge: ["Brands"],
+  check_brand_contact_eligibility: ["Brands"],
+  check_outreach_cooldown: ["Brands", "Writing"],
+  send_brand_email: ["Brands", "Writing"],
+  open_brand_contact_composer: ["Brands", "Writing", "Templates"],
+  read_conversation_excerpt: ["Inbox", "Writing"],
+  read_creator_settings: ["Profile", "Writing"],
+  read_creator_inbox: ["Inbox"],
+  index_creator_inbox_metadata: ["Inbox"],
+  create_inbox_metadata_embeddings: ["Inbox"],
+  persist_inbox_metadata: ["Inbox"],
+  search_creator_inbox: ["Inbox"],
+  semantic_search_creator_inbox: ["Inbox"],
+  create_or_assign_category: ["Inbox"],
+  save_email_draft: ["Inbox", "Writing"],
+  list_creator_templates: ["Templates"],
+  read_creator_template: ["Templates"],
+  check_creator_template_quota: ["Templates"],
+  create_creator_template: ["Templates", "Writing"],
+  update_creator_template: ["Templates", "Writing"],
+  delete_creator_template: ["Templates"],
+  write_template_html_draft: ["Templates", "Writing"],
+  update_creator_profile: ["Profile"],
+  update_manual_social_account: ["Profile"],
+  add_creator_featured_work_link: ["Profile"],
+  remove_creator_featured_work_link: ["Profile"],
+  set_creator_featured_work_item_visibility: ["Profile"],
+  reorder_creator_social_accounts: ["Profile"],
+  reorder_creator_featured_work: ["Profile"],
+  set_creator_profile_visibility: ["Profile"],
+  set_creator_profile_banner: ["Profile"],
+  add_creator_address: ["Profile"],
+  update_creator_notification_preferences: ["Profile"],
+  propose_platform_email_username_change: ["Profile"],
+  confirm_platform_email_username_change: ["Profile"],
+  read_creator_affiliate_snapshot: ["Profile", "Affiliate"],
+  validate_creator_support_code: ["Profile", "Affiliate"],
+  confirm_creator_support_code: ["Profile", "Affiliate"],
+} satisfies Record<(typeof AI_TEAM_TOOLS)[number]["name"], readonly AiTeamDomainTag[]>
+
+export const AI_TEAM_AUTOMATION_TAGS = {
+  "brand-context-refresh": ["Brands"],
+  "template-management": ["Templates", "Writing"],
+  "max-inbox-auto-index": ["Inbox"],
+  "inbox-auto-categorize": ["Inbox"],
+  "inbox-digest": ["Inbox"],
+  "brand-discovery": ["Profile", "Brands"],
+  "pitch-draft": ["Profile", "Brands", "Writing"],
+  "follow-up-draft": ["Profile", "Brands", "Inbox", "Writing"],
+  "reply-draft": ["Inbox", "Writing"],
+  "auto-reply": ["Inbox", "Writing"],
+} satisfies Record<(typeof AI_TEAM_AUTOMATIONS)[number]["id"], readonly AiTeamDomainTag[]>
 
 export function getAiAgent(agentId: string) {
   return AI_TEAM_AGENTS.find((agent) => agent.id === agentId) || null

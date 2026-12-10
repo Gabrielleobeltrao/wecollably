@@ -135,6 +135,12 @@ export default function InfluencerTemplate() {
     }
   }, [refreshKey])
 
+  useEffect(() => {
+    const refreshTemplatesFromManager = () => setRefreshKey((key) => key + 1)
+    window.addEventListener("wecollably:creator-templates-updated", refreshTemplatesFromManager)
+    return () => window.removeEventListener("wecollably:creator-templates-updated", refreshTemplatesFromManager)
+  }, [])
+
   const initialTemplates  = useMemo(() => allTemplates.filter((t) => (t.type || "initial") === "initial"), [allTemplates])
   const followupTemplates = useMemo(() => allTemplates.filter((t) => t.type === "followup"), [allTemplates])
   const openedNoreplyTemplates = useMemo(() => allTemplates.filter((t) => t.type === "opened_noreply"), [allTemplates])

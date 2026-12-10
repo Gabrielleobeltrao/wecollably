@@ -1379,6 +1379,12 @@ export type AiTeamSettings = {
   autoCategorizeIntervalHours: 1 | 6 | 12 | 24
   inboxDigestEnabled: boolean
   inboxDigestIntervalHours: 24 | 168
+  brandOutreachMode: "manual" | "approval" | "send_on_request" | "custom"
+  brandSearchEnabled: boolean
+  brandPitchDraftEnabled: boolean
+  brandFollowupDraftEnabled: boolean
+  brandOpenedNoReplyDraftEnabled: boolean
+  brandChatSendEnabled: boolean
   timezone: string
 }
 
@@ -1388,7 +1394,7 @@ export type AiTeamChatMessage = {
   content: string
   executionId: string | null
   metadata?: {
-    kind: "brand_search_results" | "inbox_search" | "inbox_indexed" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker"
+    kind: "brand_search_results" | "brand_send_clarification" | "brand_send_contact_picker" | "brand_email_sent" | "inbox_search" | "inbox_indexed" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker" | "creator_templates" | "creator_template_quota" | "creator_template_detail" | "creator_template_change"
     brands?: Array<{ id: string; name: string; description: string; tags: string[]; matchedTerms?: string[]; eligibleContactCount: number; replyRate: number | null }>
     draftId?: string
     brandId?: string
@@ -1400,18 +1406,34 @@ export type AiTeamChatMessage = {
     title?: string
     hint?: string
     choices?: Array<{ label: string; value: string; description?: string }>
+    pendingActionId?: string
+    contactCount?: number
+    multipleRecipients?: boolean
+    totalEligibleContactCount?: number
+    sentCount?: number
+    skippedCount?: number
+    failedCount?: number
+    language?: "pt" | "en"
+    internal?: boolean
+    conversationId?: string
     featuredWorkItems?: Array<{ url: string; platform: "youtube" | "tiktok" | "instagram"; videoId: string; itemNumber: number; visible: boolean; thumbnailUrl: string | null }>
     platformFilter?: "youtube" | "tiktok" | "instagram" | null
     hasPhoto?: boolean
     currentBanner?: string
     bannerOptions?: Array<{ id: "signature" | "sunset" | "ocean" | "blush" | "pro-ember" | "plus-prism" | "max-gold"; available: boolean; requiredPlan?: string | null }>
+    quota?: { used: number; limit: number; remaining: number }
+    followupsAvailable?: boolean
+    openedNoReplyAvailable?: boolean
+    template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply"; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }
+    templates?: Array<{ id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply"; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }>
+    operation?: "list" | "quota" | "read" | "create" | "update" | "delete"
     semantic?: boolean
     analyzedCount?: number
     embeddedCount?: number
     moreAvailable?: boolean
     semanticReady?: boolean
     results?: Array<{ conversationId: string; messageId: string; subject: string; summary: string; intent: string; category: string; urgency: string; receivedAt: string; relevance: number | null }>
-    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change"; status: "pending" | "confirmed" | "cancelled" | "expired" | "conflict"; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string }
+    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change" | "template_change"; operation?: "create" | "update" | "delete"; status: "pending" | "confirmed" | "cancelled" | "expired" | "conflict"; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string; template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply"; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null } }
   } | null
   execution?: Pick<AiTeamExecution, "id" | "status" | "intent" | "resultSummary" | "model" | "inputTokens" | "outputTokens" | "creditsCharged" | "estimatedCostUsd" | "durationMs" | "steps"> | null
   model?: string | null
@@ -1484,6 +1506,7 @@ export type AiTeamAgentConfig = {
   status: "Active" | "Idle" | "Degraded" | "Planned"
   availability: "Active" | "Planned"
   summary: string
+  tags: string[]
   responsibilities: string[]
   promptVersion: string
   promptSummary: string
@@ -1508,8 +1531,8 @@ export type AiTeamAgentConfig = {
 }
 
 export type AiTeamDepartmentConfig = { id: string; name: string; summary: string; managerId: string | null; agentIds: string[]; availability: "Active" | "Planned" }
-export type AiTeamToolConfig = { name: string; purpose: string; access: "Read" | "Write" | "Internal"; agentIds: string[]; availability: "Active" | "Planned"; executionCount: number; recentExecutionAt: string | null }
-export type AiTeamAutomationConfig = { id: string; name: string; trigger: string; description: string; sequence: string[]; requiredSettings: string[]; availability: "Active" | "Planned"; executionCount: number; recentExecutionAt: string | null }
+export type AiTeamToolConfig = { name: string; purpose: string; access: "Read" | "Write" | "Internal"; agentIds: string[]; tags: string[]; availability: "Active" | "Planned"; executionCount: number; recentExecutionAt: string | null }
+export type AiTeamAutomationConfig = { id: string; name: string; trigger: string; description: string; sequence: string[]; requiredSettings: string[]; tags: string[]; availability: "Active" | "Planned"; executionCount: number; recentExecutionAt: string | null }
 export type AiTeamAdminCatalog = {
   generatedAt: string
   organization: { generalManagerId: string; managerHandoffAgentIds: string[]; departments: AiTeamDepartmentConfig[] }
@@ -1579,14 +1602,25 @@ export function deleteCreatorManagerConversation(id: string) {
   return aiTeamRequest<{ ok: boolean }>(`manager/conversations/${encodeURIComponent(id)}`, { method: "DELETE" })
 }
 
-export function sendCreatorManagerMessage(id: string, content: string, requestId: string, context?: { selectedBrandId?: string }) {
+export function sendCreatorManagerMessage(id: string, content: string, requestId: string, context?: { selectedBrandId?: string; selectedTemplateId?: string; selectedBrandContactEmails?: string[] }) {
   return aiTeamRequest<{ conversationId: string; message: AiTeamChatMessage; execution: AiTeamExecution; credits: AiCreditsStatus | null; errorCode: string | null }>(`manager/conversations/${encodeURIComponent(id)}/messages`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, requestId, context }),
   })
 }
 
+export function transcribeCreatorManagerAudio(audio: Blob, durationMs: number) {
+  const body = new FormData()
+  const mime = audio.type.toLowerCase().split(";")[0]
+  const extension = mime.includes("webm") ? "webm" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "mp4"
+  body.append("audio", audio, `manager-voice.${extension}`)
+  body.append("durationMs", String(Math.max(0, Math.round(durationMs))))
+  return aiTeamRequest<{ text: string; languages: string[]; durationMs: number }>("manager/transcribe", {
+    method: "POST", body,
+  })
+}
+
 export function decideCreatorManagerAction(conversationId: string, actionId: string, decision: "confirm" | "cancel") {
-  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled"; username?: string; domain?: string; code?: string; ownerName?: string }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
+  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled"; username?: string; domain?: string; code?: string; ownerName?: string; operation?: "create" | "update" | "delete"; name?: string; templateType?: "initial" | "followup" | "opened_noreply" }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }),
   })
 }

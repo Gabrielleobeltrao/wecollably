@@ -7,7 +7,7 @@ import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { AiEmailAnalysis } from "../models/aiEmailAnalysis.js"
 import { Conversation } from "../models/conversation.js"
 import { InboxCategory } from "../models/inboxCategory.js"
-import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATIONS, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig } from "../services/aiTeamCatalog.js"
+import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig } from "../services/aiTeamCatalog.js"
 import { AiTeamError, appendAutomationMessage, createAutomationExecution, createScheduledDigest, decideCreatorUsernameChange, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, loadNewInboundForDigest, loadUncategorizedInboxSince, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox } from "../services/aiTeamManager.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
 import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
@@ -43,6 +43,9 @@ function safeUserMessage(error: any) {
   if (code === "ai_plan_required" || code === "ai_max_plan_required") return "The WeCollably Manager chat is included with Max."
   if (code === "ai_credits_exhausted") return "You’ve used your AI credits for this billing period. Your credits reset with your plan cycle."
   if (code === "ai_not_configured") return "The AI service is not configured yet. No inbox changes were made."
+  if (code === "template_limit_reached") return "You’ve reached the template limit for your plan. No template was saved."
+  if (code === "template_feature_plan_required") return "Your current plan does not include this follow-up template type. No template was changed."
+  if (code === "manager_template_changed") return "That template changed or was removed before confirmation. No action was applied. Please refresh the template list and try again."
   if (code === "ai_provider_rate_limited") return "The AI service is busy. Wait a moment, then try again. No inbox changes were made."
   if (code === "ai_provider_timeout") return "The inbox review took too long. No inbox changes were made; please try again."
   return "I couldn’t finish that request. No inbox changes were made. Please try again."
@@ -113,7 +116,7 @@ function serializeExecutionSteps(execution: any) {
     if (value?.agentId === "creator-account-manager" && value?.kind === "department_manager" && !hasModelCall) return []
     const workflowServiceNames: Record<string, string> = {
       "creator-account-service": "Creator Account Tools",
-      "creator-writing-manager": "Creator Pitch Workflow",
+      "creator-writing-manager": "Brand Outreach Workflow",
       "brand-intelligence-manager": "Brand Directory Workflow",
       "inbox-operations-manager": "Inbox Workflow Service",
     }
@@ -211,6 +214,12 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
       autoCategorizeIntervalHours: Number(settings?.autoCategorizeIntervalHours || 24),
       inboxDigestEnabled: isCreatorAccount && settings?.inboxDigestEnabled === true,
       inboxDigestIntervalHours: Number(settings?.inboxDigestIntervalHours || 168),
+      brandOutreachMode: ["manual", "approval", "send_on_request", "custom"].includes(String(settings?.brandOutreachMode)) ? settings.brandOutreachMode : "approval",
+      brandSearchEnabled: settings?.brandSearchEnabled !== false,
+      brandPitchDraftEnabled: settings?.brandPitchDraftEnabled !== false,
+      brandFollowupDraftEnabled: settings?.brandFollowupDraftEnabled !== false,
+      brandOpenedNoReplyDraftEnabled: settings?.brandOpenedNoReplyDraftEnabled !== false,
+      brandChatSendEnabled: settings?.brandChatSendEnabled === true,
       timezone: String(settings?.timezone || (user as any).timezone || "UTC"),
     },
     plan: String((user as any).plan || "free"),
@@ -223,6 +232,75 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
     modelsByAgent: AI_AGENT_MODEL_CONFIG,
     categoriesLimit: CATEGORIES_LIMIT,
   })
+}
+
+const MAX_MANAGER_AUDIO_DURATION_MS = 3 * 60 * 1000
+const MANAGER_AUDIO_EXTENSIONS: Record<string, string> = {
+  "audio/flac": "flac",
+  "audio/m4a": "m4a",
+  "audio/mp3": "mp3",
+  "audio/mp4": "mp4",
+  "audio/mpeg": "mp3",
+  "audio/ogg": "ogg",
+  "audio/wav": "wav",
+  "audio/webm": "webm",
+  "audio/x-m4a": "m4a",
+  "audio/x-wav": "wav",
+}
+
+/** Transcribe a short creator recording into editable chat text; audio is never persisted. */
+export async function transcribeCreatorManagerAudio(req: Request, res: Response) {
+  if (!guardCreatorManager(req, res)) return
+
+  const file = (req as Request & { file?: Express.Multer.File }).file
+  if (!file?.buffer?.length) return res.status(400).json({ error: "manager_audio_required" })
+
+  const mime = String(file.mimetype || "").toLowerCase().split(";")[0].trim()
+  const extension = MANAGER_AUDIO_EXTENSIONS[mime]
+  if (!extension) return res.status(415).json({ error: "manager_audio_format_unsupported" })
+
+  const durationMs = Number(req.body?.durationMs)
+  if (!Number.isFinite(durationMs) || durationMs <= 0 || durationMs > MAX_MANAGER_AUDIO_DURATION_MS) {
+    return res.status(400).json({ error: "manager_audio_duration_invalid", maxDurationMs: MAX_MANAGER_AUDIO_DURATION_MS })
+  }
+
+  const apiKey = process.env.OPENAI_API_KEY?.trim()
+  if (!apiKey) return res.status(503).json({ error: "ai_not_configured" })
+
+  const form = new FormData()
+  const bytes = new Uint8Array(file.buffer.byteLength)
+  bytes.set(file.buffer)
+  form.append("file", new Blob([bytes.buffer], { type: mime }), `manager-voice.${extension}`)
+  form.append("model", "gpt-transcribe")
+  form.append("response_format", "json")
+  form.append("prompt", "Transcribe accurately in the language spoken. Do not translate. Product terms may include WeCollably, Creator, Manager, inbox, bio, TikTok, Instagram, and YouTube.")
+
+  let providerResponse: globalThis.Response
+  try {
+    providerResponse = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal: AbortSignal.timeout(90_000),
+    })
+  } catch (error: any) {
+    return res.status(503).json({ error: error?.name === "TimeoutError" ? "ai_provider_timeout" : "ai_provider_unavailable" })
+  }
+
+  if (!providerResponse.ok) {
+    // Never log audio, transcript, or provider response content.
+    console.error("[ai-team-transcription] OpenAI request failed", providerResponse.status)
+    return res.status(providerResponse.status === 429 ? 429 : 502).json({ error: providerResponse.status === 429 ? "ai_provider_rate_limited" : "manager_audio_transcription_failed" })
+  }
+
+  const payload: any = await providerResponse.json().catch(() => null)
+  const text = String(payload?.text || "").trim()
+  if (!text) return res.status(502).json({ error: "manager_audio_transcription_empty" })
+  const languages = Array.isArray(payload?.languages)
+    ? payload.languages.map((item: any) => String(item?.code || "").trim().toLowerCase()).filter(Boolean).slice(0, 4)
+    : []
+
+  return res.json({ text, languages, durationMs: Math.min(MAX_MANAGER_AUDIO_DURATION_MS, Math.round(durationMs)) })
 }
 
 export async function updateCreatorManagerSettings(req: Request, res: Response) {
@@ -255,6 +333,30 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   let inboxCategoryWriteEnabled = boolField("inboxCategoryWriteEnabled", existing?.inboxCategoryWriteEnabled === true)
   let autoCategorizeEnabled = boolField("autoCategorizeEnabled", existing?.autoCategorizeEnabled === true)
   let inboxDigestEnabled = boolField("inboxDigestEnabled", existing?.inboxDigestEnabled === true)
+  const requestedBrandMode = String(body.brandOutreachMode ?? existing?.brandOutreachMode ?? "approval")
+  if (!["manual", "approval", "send_on_request", "custom"].includes(requestedBrandMode)) {
+    return res.status(400).json({ error: "manager_brand_outreach_mode_invalid" })
+  }
+  let brandOutreachMode = requestedBrandMode as "manual" | "approval" | "send_on_request" | "custom"
+  const presetDefaults = brandOutreachMode === "manual"
+    ? { search: true, pitch: false, followup: false, openedNoReply: false, chatSend: false }
+    : { search: true, pitch: true, followup: true, openedNoReply: true, chatSend: brandOutreachMode === "send_on_request" }
+  const brandSearchEnabled = boolField("brandSearchEnabled", existing?.brandSearchEnabled ?? presetDefaults.search)
+  const brandPitchDraftEnabled = boolField("brandPitchDraftEnabled", existing?.brandPitchDraftEnabled ?? presetDefaults.pitch)
+  const brandFollowupDraftEnabled = boolField("brandFollowupDraftEnabled", existing?.brandFollowupDraftEnabled ?? presetDefaults.followup)
+  const brandOpenedNoReplyDraftEnabled = boolField("brandOpenedNoReplyDraftEnabled", existing?.brandOpenedNoReplyDraftEnabled ?? presetDefaults.openedNoReply)
+  const brandChatSendEnabled = boolField("brandChatSendEnabled", existing?.brandChatSendEnabled ?? presetDefaults.chatSend)
+  if (brandChatSendEnabled && !brandPitchDraftEnabled) {
+    return res.status(400).json({ error: "manager_chat_send_requires_pitch_writer" })
+  }
+  const matchesManualPreset = brandSearchEnabled && !brandPitchDraftEnabled && !brandFollowupDraftEnabled && !brandOpenedNoReplyDraftEnabled
+  const matchesApprovalPreset = brandSearchEnabled && brandPitchDraftEnabled && brandFollowupDraftEnabled && brandOpenedNoReplyDraftEnabled
+  const matchesSendOnRequestPreset = matchesApprovalPreset && brandChatSendEnabled
+  if ((brandOutreachMode === "manual" && (!matchesManualPreset || brandChatSendEnabled))
+    || (brandOutreachMode === "approval" && (!matchesApprovalPreset || brandChatSendEnabled))
+    || (brandOutreachMode === "send_on_request" && !matchesSendOnRequestPreset)) {
+    brandOutreachMode = "custom"
+  }
   if (!isCreatorAccount) {
     if (body.inboxAutoIndexEnabled === true || body.autoCategorizeEnabled === true || body.inboxDigestEnabled === true) {
       return res.status(403).json({ error: "automatic_inbox_workflows_creator_only" })
@@ -306,6 +408,12 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
       autoCategorizeIntervalHours: autoInterval,
       inboxDigestEnabled,
       inboxDigestIntervalHours: digestInterval,
+      brandOutreachMode,
+      brandSearchEnabled,
+      brandPitchDraftEnabled,
+      brandFollowupDraftEnabled,
+      brandOpenedNoReplyDraftEnabled,
+      brandChatSendEnabled,
       timezone,
       nextAutoCategorizeAt,
       nextInboxDigestAt,
@@ -413,6 +521,18 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   if (suppliedRequestId && !/^[A-Za-z0-9_-]{16,80}$/.test(suppliedRequestId)) return res.status(400).json({ error: "manager_request_id_invalid" })
   const requestedBrandId = String(req.body?.context?.selectedBrandId || "").trim()
   if (requestedBrandId && !mongoose.isValidObjectId(requestedBrandId)) return res.status(400).json({ error: "manager_brand_id_invalid" })
+  const requestedTemplateId = String(req.body?.context?.selectedTemplateId || "").trim()
+  if (requestedTemplateId && !mongoose.isValidObjectId(requestedTemplateId)) return res.status(400).json({ error: "manager_template_id_invalid" })
+  const rawSelectedContacts = req.body?.context?.selectedBrandContactEmails
+  if (rawSelectedContacts !== undefined && (!Array.isArray(rawSelectedContacts) || rawSelectedContacts.length > 100)) {
+    return res.status(400).json({ error: "manager_brand_contact_selection_invalid" })
+  }
+  const selectedBrandContactEmails = Array.isArray(rawSelectedContacts)
+    ? [...new Set(rawSelectedContacts.map((value: unknown) => String(value || "").trim().toLowerCase()))]
+    : undefined
+  if (selectedBrandContactEmails?.some((email: string) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    return res.status(400).json({ error: "manager_brand_contact_selection_invalid" })
+  }
   const requestId = suppliedRequestId || new mongoose.Types.ObjectId().toString()
   const user = await User.findById(userId).select({ plan: 1, aiCreditsUsage: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, timezone: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
   if (!user) return res.status(404).json({ error: "user_not_found" })
@@ -442,7 +562,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
 
   let result: any
   try {
-    result = await executeCreatorManagerRequest({ user, conversation, prompt: content, settings, execution, context: { selectedBrandId: requestedBrandId || null } })
+    result = await executeCreatorManagerRequest({ user, conversation, prompt: content, settings, execution, context: { selectedBrandId: requestedBrandId || null, selectedTemplateId: requestedTemplateId || null, selectedBrandContactEmails } })
   } catch (error: any) {
     execution.status = "failed"
     execution.errorCode = String(error?.code || "ai_execution_failed").slice(0, 100)
@@ -512,6 +632,7 @@ export async function getAdminAiTeamCatalog(_req: Request, res: Response) {
   const byAutomation = new Map(automationUsage.map((row: any) => [row._id, row]))
   const agents = AI_TEAM_AGENTS.map((agent) => ({
     ...agent,
+    tags: AI_TEAM_AGENT_TAGS[agent.id],
     inputContract: getAiAgentInputContract(agent.id),
     metrics: (() => {
       const agentIds = agent.id === "pitch-writer" ? ["pitch-writer", "plus-pitch-writer"]
@@ -530,11 +651,11 @@ export async function getAdminAiTeamCatalog(_req: Request, res: Response) {
   }))
   const tools = AI_TEAM_TOOLS.map((tool) => {
     const row: any = byTool.get(tool.name)
-    return { ...tool, executionCount: Number(row?.calls || 0), recentExecutionAt: row?.latestAt || null }
+    return { ...tool, tags: AI_TEAM_TOOL_TAGS[tool.name], executionCount: Number(row?.calls || 0), recentExecutionAt: row?.latestAt || null }
   })
   const automations = AI_TEAM_AUTOMATIONS.map((automation) => {
     const row: any = byAutomation.get(automation.id)
-    return { ...automation, executionCount: Number(row?.calls || 0), recentExecutionAt: row?.latestAt || null }
+    return { ...automation, tags: AI_TEAM_AUTOMATION_TAGS[automation.id], executionCount: Number(row?.calls || 0), recentExecutionAt: row?.latestAt || null }
   })
   return res.json({
     generatedAt: new Date().toISOString(),

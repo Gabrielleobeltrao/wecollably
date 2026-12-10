@@ -1,18 +1,22 @@
 import { useMemo, useState } from "react"
 import { ArrowRight, Search, Users, Wrench } from "lucide-react"
 import { Link } from "react-router-dom"
-import { AIPanel, AIEmptyState, AIPageHeader, AIRequestError, AILoadingState, formatCompact, formatDateTime } from "../../../components/admin/ai-team/AITeamUI"
+import { AIDomainTags, AIPanel, AIEmptyState, AIPageHeader, AIRequestError, AILoadingState, formatCompact, formatDateTime } from "../../../components/admin/ai-team/AITeamUI"
 import { useAiTeamAdminCatalog } from "./useAiTeamAdmin"
 
 export default function AITools() {
   const { catalog, loading, error, reload } = useAiTeamAdminCatalog()
   const [query, setQuery] = useState("")
   const [access, setAccess] = useState("All access")
+  const [tag, setTag] = useState("All areas")
+  const tags = [...new Set((catalog?.tools || []).flatMap((tool) => tool.tags || []))].sort()
   const filtered = useMemo(() => (catalog?.tools || []).filter((tool) => {
     const ownerNames = tool.agentIds.map((id) => catalog?.agents.find((agent) => agent.id === id)?.name || id).join(" ")
-    const searchable = `${tool.name} ${tool.purpose} ${ownerNames}`.toLowerCase()
-    return (!query.trim() || searchable.includes(query.trim().toLowerCase())) && (access === "All access" || tool.access === access)
-  }), [catalog, query, access])
+    const searchable = `${tool.name} ${tool.purpose} ${ownerNames} ${tool.tags.join(" ")}`.toLowerCase()
+    return (!query.trim() || searchable.includes(query.trim().toLowerCase()))
+      && (access === "All access" || tool.access === access)
+      && (tag === "All areas" || tool.tags.includes(tag))
+  }), [catalog, query, access, tag])
   if (loading) return <><AIPageHeader eyebrow="Tool registry" title="Tools" description="The full tool design, with live invocations separated from planned capabilities." /><AILoadingState /></>
   if (error || !catalog) return <><AIPageHeader eyebrow="Tool registry" title="Tools" description="The full tool design, with live invocations separated from planned capabilities." /><AIRequestError message={error || "AI Team catalog is unavailable."} onRetry={() => void reload()} /></>
 
@@ -21,12 +25,13 @@ export default function AITools() {
   return <>
     <AIPageHeader eyebrow="Tool registry" title="Tools" description="Review each tool's purpose, access level, owning agents, and real usage. Planned tools are visible for architecture review but are not callable." action={<span className="inline-flex items-center gap-1.5 rounded-full bg-[#f1edf8] px-3 py-2 text-[10px] font-bold text-[#5e51a8]"><Wrench size={13} /> {filtered.length} shown</span>} />
     <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3"><Summary label="Tools in roster" value={String(catalog.tools.length)} detail={`${liveTools.length} wired · ${plannedTools.length} planned`} /><Summary label="Agent assignments" value={String(catalog.tools.reduce((sum, tool) => sum + tool.agentIds.length, 0))} detail="Declared ownership links" /><Summary label="Real calls" value={formatCompact(catalog.tools.reduce((sum, tool) => sum + tool.executionCount, 0))} detail="Persisted execution steps" /></div>
-    <AIPanel title="Find a tool" description="Search by tool name, purpose, owner, or access level."><div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_190px]"><label className="relative block"><span className="sr-only">Search tools</span><Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9690a4]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search tools or agents…" className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-white pl-9 pr-3 text-xs outline-none placeholder:text-[#aaa4b5] focus:border-[#a99aca]" /></label><label><span className="sr-only">Filter by access</span><select value={access} onChange={(event) => setAccess(event.target.value)} className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-white px-3 text-xs font-semibold text-[#5d5670] outline-none focus:border-[#a99aca]"><option>All access</option><option>Read</option><option>Write</option><option>Internal</option></select></label></div></AIPanel>
+    <AIPanel title="Find a tool" description="Search by name, purpose, owner, access level, or domain tag."><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_170px_155px]"><label className="relative block"><span className="sr-only">Search tools</span><Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9690a4]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search tools, agents, or tags…" className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-white pl-9 pr-3 text-xs outline-none placeholder:text-[#aaa4b5] focus:border-[#a99aca]" /></label><label><span className="sr-only">Filter by access</span><select value={access} onChange={(event) => setAccess(event.target.value)} className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-white px-3 text-xs font-semibold text-[#5d5670] outline-none focus:border-[#a99aca]"><option>All access</option><option>Read</option><option>Write</option><option>Internal</option></select></label><label><span className="sr-only">Filter by domain tag</span><select value={tag} onChange={(event) => setTag(event.target.value)} className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-white px-3 text-xs font-semibold text-[#5d5670] outline-none focus:border-[#a99aca]"><option>All areas</option>{tags.map((item) => <option key={item}>{item}</option>)}</select></label></div></AIPanel>
 
     {filtered.length ? <div className="mt-4 grid min-w-0 gap-3 md:grid-cols-2 2xl:grid-cols-3">{filtered.map((tool) => {
       const observedAgentIds = catalog.agents.filter((agent) => agent.availability === "Active" && tool.agentIds.includes(agent.id)).map((agent) => agent.id)
       return <Link key={tool.name} to={`/adm/ai-team/tools/${encodeURIComponent(tool.name)}`} className="group min-w-0 rounded-2xl border border-[#e9e5ef] bg-white p-3.5 shadow-[0_2px_10px_rgba(47,43,84,0.035)] transition hover:-translate-y-0.5 hover:border-[#cfc4e4] hover:shadow-md sm:rounded-3xl sm:p-4">
         <div className="flex min-w-0 items-start gap-2.5"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f1edf8] text-[#5e51a8]"><Wrench size={15} /></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-1.5"><h3 className="break-all font-mono text-[11px] font-extrabold text-[#2f2b54]">{tool.name}</h3><Badge className={tool.access === "Internal" ? "bg-[#f0edfa] text-[#6551a8]" : tool.access === "Write" ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700"}>{tool.access}</Badge><Badge className={tool.availability === "Active" ? "bg-emerald-50 text-emerald-700" : "bg-[#f5f3f8] text-[#89839a]"}>{tool.availability}</Badge></div><p className="mt-1.5 line-clamp-2 min-h-[30px] text-[9px] leading-relaxed text-[#77718f]">{tool.purpose}</p></div></div>
+        <AIDomainTags tags={tool.tags} className="mt-3" />
         <div className="mt-3 grid grid-cols-2 gap-2"><SmallMetric label={tool.availability === "Active" ? "Real calls" : "Runtime"} value={tool.availability === "Active" ? formatCompact(tool.executionCount) : "Not connected"} /><SmallMetric label="Agents" value={`${observedAgentIds.length} live · ${tool.agentIds.length} assigned`} /></div>
         <div className="mt-3 flex min-w-0 items-center justify-between gap-2 border-t border-[#f0edf5] pt-2.5"><span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[8px] font-semibold text-[#89839a]"><Users size={11} className="shrink-0" />{tool.agentIds.map((id) => catalog.agents.find((agent) => agent.id === id)?.name || id).join(", ")}</span><span className="inline-flex shrink-0 items-center gap-1 text-[9px] font-bold text-[#5e51a8] group-hover:gap-1.5">Details <ArrowRight size={11} /></span></div>
         <p className="mt-1.5 text-[8px] text-[#aaa4b5]">{tool.availability === "Active" ? `Last invocation · ${tool.recentExecutionAt ? formatDateTime(tool.recentExecutionAt) : "None recorded"}` : "Architecture entry · not callable"}</p>

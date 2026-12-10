@@ -27,6 +27,14 @@ const AiTeamSettingsSchema = new Schema({
   autoCategorizeIntervalHours: { type: Number, enum: [1, 6, 12, 24], default: 24 },
   inboxDigestEnabled: { type: Boolean, default: false },
   inboxDigestIntervalHours: { type: Number, enum: [24, 168], default: 168 },
+  // Chat sending requires a direct request in the conversation. This is
+  // separate from future time- or event-triggered autonomous automations.
+  brandOutreachMode: { type: String, enum: ["manual", "approval", "send_on_request", "custom"], default: "approval" },
+  brandSearchEnabled: { type: Boolean, default: true },
+  brandPitchDraftEnabled: { type: Boolean, default: true },
+  brandFollowupDraftEnabled: { type: Boolean, default: true },
+  brandOpenedNoReplyDraftEnabled: { type: Boolean, default: true },
+  brandChatSendEnabled: { type: Boolean, default: false },
   timezone: { type: String, default: "UTC", maxlength: 80 },
   nextAutoCategorizeAt: { type: Date, default: null, index: true },
   nextInboxDigestAt: { type: Date, default: null, index: true },

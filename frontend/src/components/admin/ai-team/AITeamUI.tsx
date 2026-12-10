@@ -72,6 +72,13 @@ export function AIReadOnlyTag() {
   return <span className="inline-flex items-center gap-1 rounded-lg border border-[#e9e5ef] bg-[#faf9fc] px-2 py-1 text-[9px] font-bold text-[#77718f]"><Clock3 size={10} /> Read only</span>
 }
 
+export function AIDomainTags({ tags, className = "" }: { tags: string[]; className?: string }) {
+  if (!tags.length) return null
+  return <div className={`flex flex-wrap gap-1.5 ${className}`} aria-label="Domain tags">
+    {tags.map((tag) => <span key={tag} className="inline-flex rounded-full border border-[#e6e0ef] bg-[#f8f5fb] px-2 py-1 text-[8px] font-bold text-[#6b5a9c]">{tag}</span>)}
+  </div>
+}
+
 export function AIEmptyState({ title, description }: { title: string; description: string }) {
   return <div className="rounded-2xl border border-dashed border-[#ded8e9] bg-[#fbfaff] px-5 py-10 text-center">
     <p className="text-sm font-bold text-[#514786]">{title}</p><p className="mt-1 text-xs leading-relaxed text-[#89839a]">{description}</p>

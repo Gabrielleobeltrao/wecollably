@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { ArrowLeft, Clock3, Wrench } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
-import { AIAgentAvatar, AIEmptyState, AIPanel, AIPageHeader, AIRequestError, AIStatusBadge, AILoadingState, formatCompact, formatDateTime, formatLatency } from "../../../components/admin/ai-team/AITeamUI"
+import { AIAgentAvatar, AIDomainTags, AIEmptyState, AIPanel, AIPageHeader, AIRequestError, AIStatusBadge, AILoadingState, formatCompact, formatDateTime, formatLatency } from "../../../components/admin/ai-team/AITeamUI"
 import { listAdminAiTeamExecutions, type AiTeamExecution } from "../../../lib/api"
 import { useAiTeamAdminCatalog, avatarAgent } from "./useAiTeamAdmin"
 
@@ -23,7 +23,7 @@ export default function AIToolDetail() {
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4"><Summary label="Availability" value={tool.availability} /><Summary label="Real calls" value={tool.availability === "Active" ? formatCompact(tool.executionCount) : "Not connected"} /><Summary label="Assigned agents" value={String(agents.length)} /><Summary label="Latest call" value={tool.availability === "Active" && tool.recentExecutionAt ? formatDateTime(tool.recentExecutionAt) : "None"} /></div>
     <div className="mt-3 grid min-w-0 gap-3 xl:grid-cols-[.8fr_1.2fr]">
       <AIPanel title="Specification" description={tool.availability === "Active" ? "Backend-defined tool contract." : "Recovered from the original AI Team architecture. This capability is not connected to the runtime."} action={<span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f1edf8] text-[#5e51a8]"><Wrench size={14} /></span>}>
-        <div className="space-y-2"><Spec label="Name" value={tool.name} mono /><Spec label="Permission level" value={tool.access} /><Spec label="Purpose" value={tool.purpose} /><Spec label="Status" value={tool.availability === "Active" ? tool.executionCount ? "Active · invocation recorded" : "Active · no calls yet" : "Planned · not callable"} /></div>
+        <div className="space-y-2"><Spec label="Name" value={tool.name} mono /><Spec label="Permission level" value={tool.access} /><Spec label="Purpose" value={tool.purpose} /><Spec label="Status" value={tool.availability === "Active" ? tool.executionCount ? "Active · invocation recorded" : "Active · no calls yet" : "Planned · not callable"} /><div className="rounded-xl bg-[#faf9fc] px-3 py-2.5"><span className="mb-2 block text-[8px] font-bold uppercase tracking-wide text-[#9690a4]">Domain tags</span><AIDomainTags tags={tool.tags} /></div></div>
         <h3 className="mt-4 text-[9px] font-extrabold uppercase tracking-wide text-[#9690a4]">Assigned agents</h3>
         <div className="mt-2 space-y-2">{agents.map((agent) => <Link key={agent.id} to={`/adm/ai-team/agents/${agent.id}`} className="flex min-w-0 items-center gap-2 rounded-xl border border-[#eeeaf4] bg-[#fbfaff] p-2.5"><AIAgentAvatar agent={avatarAgent(agent)} size="sm" /><span className="min-w-0 flex-1"><span className="block truncate text-[9px] font-bold text-[#514786]">{agent.name}</span><span className="block truncate text-[8px] text-[#89839a]">{agent.department}</span></span></Link>)}</div>
       </AIPanel>

@@ -17,13 +17,26 @@ const AiTeamMessageSchema = new Schema({
 
 const AiTeamPendingActionSchema = new Schema({
   actionId: { type: String, required: true, maxlength: 48 },
-  type: { type: String, enum: ["username_change", "affiliate_support_change"], required: true },
-  status: { type: String, enum: ["pending", "confirmed", "cancelled", "expired", "conflict"], default: "pending" },
+  type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send"], required: true },
+  status: { type: String, enum: ["pending", "processing", "confirmed", "cancelled", "expired", "conflict", "failed"], default: "pending" },
   currentUsername: { type: String, default: null, maxlength: 30 },
   requestedUsername: { type: String, default: null, maxlength: 30 },
   currentCode: { type: String, default: null, maxlength: 20 },
   requestedCode: { type: String, default: null, maxlength: 20 },
   requestedOwnerName: { type: String, default: null, maxlength: 120 },
+  templateOperation: { type: String, enum: ["create", "update", "delete", null], default: null },
+  templateId: { type: Schema.Types.ObjectId, default: null },
+  templateUpdatedAt: { type: Date, default: null },
+  templateType: { type: String, enum: ["initial", "followup", "opened_noreply", null], default: null },
+  templateName: { type: String, default: null, maxlength: 120 },
+  templateTitle: { type: String, default: null, maxlength: 180 },
+  templateBody: { type: String, default: null, maxlength: 12000 },
+  brandId: { type: Schema.Types.ObjectId, ref: "Brand", default: null },
+  brandSendGoal: { type: String, default: null, maxlength: 800 },
+  brandSendLanguage: { type: String, enum: ["pt", "en", null], default: null },
+  brandSendSubject: { type: String, default: null, maxlength: 180 },
+  brandSendText: { type: String, default: null, maxlength: 6000 },
+  brandSendContactEmails: { type: [String], default: [] },
   createdAt: { type: Date, default: Date.now },
   expiresAt: { type: Date, required: true },
   completedAt: { type: Date, default: null },
@@ -33,8 +46,8 @@ const AiTeamConversationSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
   title: { type: String, required: true, trim: true, maxlength: 80, default: "New conversation" },
   messages: { type: [AiTeamMessageSchema], default: [] },
-  // Sensitive changes are proposed by the assistant, but the server only
-  // applies them after a separate, explicit user confirmation.
+  // Pending chat workflows. Account mutations use explicit confirmation;
+  // brand sends wait for an explicit set of eligible contact selections when needed.
   pendingActions: { type: [AiTeamPendingActionSchema], default: [] },
   unreadCount: { type: Number, min: 0, default: 0 },
   // Automation-created threads have stable keys so a scheduler never creates

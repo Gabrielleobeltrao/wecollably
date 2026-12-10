@@ -66,6 +66,8 @@ type Props = {
   popularThreshold?: number
   outreachDraft?: EmailDraft | null
   onOutreachDraftConsumed?: () => void
+  /** Manager-only AI permissions. Normal creator composer behavior is unchanged. */
+  managerAiPermissions?: { pitchDraft: boolean; regularFollowupDraft: boolean; openedNoReplyDraft: boolean }
   /** Read-only version used inside the Business profile preview. */
   previewOnly?: boolean
   /** Constrain the read-only preview overlay to its parent panel instead of the viewport. */
@@ -92,6 +94,7 @@ function BrandPopupContent({
   popularThreshold,
   outreachDraft = null,
   onOutreachDraftConsumed,
+  managerAiPermissions,
   previewOnly = false,
   containedPreview = false,
 }: Omit<Props, "brand"> & { brand: Brand }) {
@@ -630,6 +633,8 @@ function BrandPopupContent({
 
   async function generateFollowupWithAi(type: "followup" | "opened_noreply", prompt: string) {
     if (!brand || previewOnly) throw new Error("AI generation is unavailable in preview.")
+    if (type === "followup" && managerAiPermissions?.regularFollowupDraft === false) throw new Error("AI regular follow-up drafts are disabled in Manager settings.")
+    if (type === "opened_noreply" && managerAiPermissions?.openedNoReplyDraft === false) throw new Error("AI opened-no-reply drafts are disabled in Manager settings.")
     if (!hasAiWriting(user?.planFeatures)) throw new Error("AI-assisted writing is available on Plus and Max.")
     const context = [
       `Write a concise ${type === "opened_noreply" ? "follow-up for a brand that opened the creator's pitch but did not reply" : "polite follow-up to the creator's initial brand pitch"}.`,
@@ -1194,6 +1199,7 @@ function BrandPopupContent({
                   <button
                     type="button"
                     onClick={() => {
+                      if (managerAiPermissions?.pitchDraft === false) return
                       if (!hasAiWriting(user?.planFeatures)) {
                         openUpgradeModal("plus", "AI-assisted writing is available on Plus and Max.")
                         return
@@ -1206,11 +1212,12 @@ function BrandPopupContent({
                         }))
                       }
                     }}
+                    disabled={managerAiPermissions?.pitchDraft === false}
                     data-first-pitch-ai-toggle="true"
                     aria-expanded={aiOpen}
-                    title={hasAiWriting(user?.planFeatures) ? "Generate an email for this brand" : "AI writing is locked. Upgrade to Plus"}
-                    aria-label={hasAiWriting(user?.planFeatures) ? "Generate an email for this brand" : "AI writing locked. Upgrade to Plus"}
-                    className={`shrink-0 inline-flex items-center gap-1.5 h-[44px] px-3 sm:px-5 rounded-2xl text-xs font-bold transition shadow-sm ${
+                    title={managerAiPermissions?.pitchDraft === false ? "AI pitch drafts are disabled in Manager settings" : hasAiWriting(user?.planFeatures) ? "Generate an email for this brand" : "AI writing is locked. Upgrade to Plus"}
+                    aria-label={managerAiPermissions?.pitchDraft === false ? "AI pitch drafts are disabled in Manager settings" : hasAiWriting(user?.planFeatures) ? "Generate an email for this brand" : "AI writing locked. Upgrade to Plus"}
+                    className={`shrink-0 inline-flex items-center gap-1.5 h-[44px] px-3 sm:px-5 rounded-2xl text-xs font-bold transition shadow-sm disabled:cursor-not-allowed disabled:opacity-45 ${
                       aiOpen
                         ? "bg-[#2f2b54] text-white"
                         : hasAiWriting(user?.planFeatures)
@@ -1434,6 +1441,8 @@ function BrandPopupContent({
                 onrDelayDays={onrDelayDays}
                 onrDelayChange={(v) => setOnrDelayDays(Math.max(0, Math.min(14, v)))}
                 openedNoreplyTemplates={openedNoreplyTemplates}
+                allowAiFollowupDrafts={managerAiPermissions?.regularFollowupDraft !== false}
+                allowAiOpenedNoReplyDrafts={managerAiPermissions?.openedNoReplyDraft !== false}
               />
             </div>
             </div>
@@ -1699,6 +1708,8 @@ type FollowupSectionProps = {
   maxCount: number
   onUpgrade: () => void
   onGenerateAi: (type: "followup" | "opened_noreply", prompt: string) => Promise<string>
+  allowAiFollowupDrafts: boolean
+  allowAiOpenedNoReplyDrafts: boolean
   onrEnabled: boolean
   onOnrEnabledChange: (value: boolean) => void
   onrMode: "manual" | "template"
@@ -1828,23 +1839,24 @@ function FollowupSection(props: FollowupSectionProps) {
     </div>
   }
 
-  function AiWriter({ id }: { id: string }) {
+  function AiWriter({ id, enabled = true }: { id: string; enabled?: boolean }) {
     const open = !!aiOpenKeys[id]
     return <button
       type="button"
-      aria-label="Generate with AI"
+      disabled={!enabled}
+      aria-label={enabled ? "Generate with AI" : "AI follow-up drafts are disabled in Manager settings"}
       aria-expanded={open}
-      title="Generate with AI"
-      onClick={() => setAiOpenKeys((current) => ({ ...current, [id]: !current[id] }))}
-      className={`inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-2xl px-3 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e80bf] focus-visible:ring-offset-2 ${compactAiLabels ? "w-[68px]" : "min-w-[132px]"} ${open ? "bg-[#2f2b54] text-white" : "gradient-brand text-white hover:opacity-90"}`}
+      title={enabled ? "Generate with AI" : "AI follow-up drafts are disabled in Manager settings"}
+      onClick={() => enabled && setAiOpenKeys((current) => ({ ...current, [id]: !current[id] }))}
+      className={`inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-2xl px-3 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e80bf] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45 ${compactAiLabels ? "w-[68px]" : "min-w-[132px]"} ${open ? "bg-[#2f2b54] text-white" : "gradient-brand text-white hover:opacity-90"}`}
     >
       <Sparkles size={14} />
-      <span>{compactAiLabels ? "AI" : "Generate with AI"}</span>
+      <span>{enabled ? (compactAiLabels ? "AI" : "Generate with AI") : "AI off"}</span>
     </button>
   }
 
-  function AiPrompt({ id, type, onApply }: { id: string; type: "followup" | "opened_noreply"; onApply: (body: string) => void }) {
-    if (!aiOpenKeys[id]) return null
+  function AiPrompt({ id, type, onApply, enabled = true }: { id: string; type: "followup" | "opened_noreply"; onApply: (body: string) => void; enabled?: boolean }) {
+    if (!enabled || !aiOpenKeys[id]) return null
     return <div className="rounded-xl border border-[#e8e4f5] bg-white p-2.5">
       <textarea value={prompts[id] || ""} onChange={(event) => setPrompts((current) => ({ ...current, [id]: event.target.value.slice(0, 800) }))} rows={2} maxLength={800} placeholder="Optional direction for this follow-up" className="w-full resize-y rounded-lg border border-[#e6e8ec] px-2.5 py-2 text-[11px] text-[#2f2b54] outline-none focus:border-[#8e80bf]" />
       <button type="button" disabled={generating !== null} onClick={() => void generate(id, type, onApply)} className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-full bg-[#f1edff] px-3 text-[10px] font-bold text-[#5e51a8] hover:bg-[#e8e0ff] disabled:opacity-50">
@@ -1895,9 +1907,9 @@ function FollowupSection(props: FollowupSectionProps) {
                     }}
                     templates={props.followupTemplates}
                   />
-                    <AiWriter id={`fu-${index}`} />
+                    <AiWriter id={`fu-${index}`} enabled={props.allowAiFollowupDrafts} />
                   </div>
-                  <AiPrompt id={`fu-${index}`} type="followup" onApply={(body) => updateStep(index, { mode: "manual", templateId: "", body })} />
+                  <AiPrompt id={`fu-${index}`} type="followup" enabled={props.allowAiFollowupDrafts} onApply={(body) => updateStep(index, { mode: "manual", templateId: "", body })} />
                   <SimpleEmailEditor
                     value={step.mode === "template" ? (savedTemplate?.body || step.body) : step.body}
                     subject="Follow-up"
@@ -1930,9 +1942,9 @@ function FollowupSection(props: FollowupSectionProps) {
                 }}
                 templates={props.openedNoreplyTemplates}
               />
-            <AiWriter id="onr" />
+            <AiWriter id="onr" enabled={props.allowAiOpenedNoReplyDrafts} />
             </div>
-            <AiPrompt id="onr" type="opened_noreply" onApply={(body) => { props.onOnrModeChange("manual"); props.onOnrTemplateIdChange(""); props.onOnrBodyChange(body) }} />
+            <AiPrompt id="onr" type="opened_noreply" enabled={props.allowAiOpenedNoReplyDrafts} onApply={(body) => { props.onOnrModeChange("manual"); props.onOnrTemplateIdChange(""); props.onOnrBodyChange(body) }} />
             <SimpleEmailEditor
               value={props.onrMode === "template"
                 ? (props.openedNoreplyTemplates.find((template) => template.id === props.onrTemplateId)?.body || props.onrBody)
