@@ -78,6 +78,10 @@ const ConversationSchema = new Schema(
     // Sinaliza se alguma mensagem da thread tem anexo (in OU out). Mantido na
     // conversa pra que o filtro "Attachments" no inbox liste sem JOIN.
     hasAttachments:    { type: Boolean, default: false, index: true },
+    // One conservative automatic PR acknowledgement per thread. This lease
+    // source is reserved atomically before sending so separate worker instances
+    // cannot reply twice to multiple inbound messages in the same conversation.
+    managerPrGiftAutoReplySourceMessageId: { type: Schema.Types.ObjectId, ref: "Message", default: null },
   },
   { timestamps: true }
 )

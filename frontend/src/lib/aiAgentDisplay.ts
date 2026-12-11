@@ -12,7 +12,7 @@ export const AI_AGENT_DISPLAY_IDENTITIES: Record<string, AiAgentDisplayIdentity>
   "pitch-writer": { name: "Theo", function: "writes brand pitches" },
   "brand-intelligence-manager": { name: "Clara", function: "finds matching brands" },
   "brand-enrichment-specialist": { name: "Noah", function: "researches brand information" },
-  "inbox-classifier": { name: "Bia", function: "classifies inbox messages" },
+  "inbox-classifier": { name: "Bia", function: "classifies messages and reply risks" },
   "inbox-operations-manager": { name: "Davi", function: "handles inbox workflows" },
   "follow-up-writer": { name: "Elena", function: "writes follow-up drafts" },
   "reply-draft-assistant": { name: "Caio", function: "drafts email replies" },

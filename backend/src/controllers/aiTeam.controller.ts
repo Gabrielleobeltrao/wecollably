@@ -7,10 +7,15 @@ import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { AiEmailAnalysis } from "../models/aiEmailAnalysis.js"
 import { Conversation } from "../models/conversation.js"
 import { InboxCategory } from "../models/inboxCategory.js"
+import { Message } from "../models/message.js"
+import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig } from "../services/aiTeamCatalog.js"
-import { AiTeamError, appendAutomationMessage, createAutomationExecution, createScheduledDigest, decideCreatorUsernameChange, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, loadNewInboundForDigest, loadUncategorizedInboxSince, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox } from "../services/aiTeamManager.js"
+import { AiTeamError, analyzeCreatorInboundReplyMetadata, appendAutomationMessage, createAutomationExecution, createScheduledDigest, decideCreatorUsernameChange, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, loadNewInboundForDigest, loadUncategorizedInboxSince, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml } from "../services/aiTeamManager.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
 import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
+import { invalidateInboxSummary } from "../services/inboxSummary.js"
+import { archiveConversationHandler, deleteConversationHandler, replyToConversationHandler, restoreConversationHandler, setConversationCategoryHandler, trashConversationHandler } from "./inbox.controller.js"
+import { sendCustomEmailHandler } from "./outreach.controller.js"
 
 const MINUTE = 60_000
 const MAX_USER_RUNS_PER_DAY = 80
@@ -115,6 +120,7 @@ function serializeExecutionSteps(execution: any) {
     // the remaining service traces so the log never implies an LLM call.
     if (value?.agentId === "creator-account-manager" && value?.kind === "department_manager" && !hasModelCall) return []
     const workflowServiceNames: Record<string, string> = {
+      "platform-knowledge-service": "Platform Knowledge Retrieval",
       "creator-account-service": "Creator Account Tools",
       "creator-writing-manager": "Brand Outreach Workflow",
       "brand-intelligence-manager": "Brand Directory Workflow",
@@ -192,10 +198,10 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
   if (!user) return res.status(404).json({ error: "user_not_found" })
   const canAutoIndexInbox = isActiveMaxCreatorPlan(user)
   const isCreatorAccount = String((user as any).role || "").toLowerCase() === "creator"
-  if (!isCreatorAccount && (initialSettings?.inboxAutoIndexEnabled || initialSettings?.autoCategorizeEnabled || initialSettings?.inboxDigestEnabled)) {
+  if (!isCreatorAccount && (initialSettings?.inboxAutoIndexEnabled || initialSettings?.autoCategorizeEnabled || initialSettings?.inboxDigestEnabled || initialSettings?.inboxReplyTriageEnabled || initialSettings?.inboxAutoReplyGiftOnlyEnabled || initialSettings?.inboxAutoSharePrimaryAddressEnabled)) {
     initialSettings = await AiTeamSettings.findOneAndUpdate(
       { userId: new mongoose.Types.ObjectId(userId) },
-      { $set: { inboxAutoIndexEnabled: false, autoCategorizeEnabled: false, inboxDigestEnabled: false, inboxAutoIndexUserDisabled: true }, $unset: { inboxAutoIndexLeaseId: 1, inboxAutoIndexLeaseUntil: 1 } },
+      { $set: { inboxAutoIndexEnabled: false, autoCategorizeEnabled: false, inboxDigestEnabled: false, inboxReplyTriageEnabled: false, inboxAutoReplyGiftOnlyEnabled: false, inboxAutoSharePrimaryAddressEnabled: false, inboxAutoIndexUserDisabled: true }, $unset: { inboxAutoIndexLeaseId: 1, inboxAutoIndexLeaseUntil: 1 } },
       { new: true },
     ).lean()
   }
@@ -210,6 +216,14 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
       inboxAutoIndexEnabled: isCreatorAccount && settings?.inboxAutoIndexEnabled === true,
       inboxAutoIndexIndexedCount: Math.max(indexedCount, Number(settings?.inboxAutoIndexIndexedCount || 0)),
       inboxCategoryWriteEnabled: settings?.inboxCategoryWriteEnabled === true,
+      inboxReplyEnabled: settings?.inboxReplyEnabled === true,
+      inboxComposeEnabled: settings?.inboxComposeEnabled === true,
+      inboxReplyTriageEnabled: isCreatorAccount && settings?.inboxReplyTriageEnabled === true,
+      inboxAutoReplyGiftOnlyEnabled: isCreatorAccount && settings?.inboxAutoReplyGiftOnlyEnabled === true,
+      inboxAutoSharePrimaryAddressEnabled: isCreatorAccount && settings?.inboxAutoSharePrimaryAddressEnabled === true,
+      inboxArchiveEnabled: settings?.inboxArchiveEnabled === true,
+      inboxTrashEnabled: settings?.inboxTrashEnabled === true,
+      inboxPermanentDeleteEnabled: settings?.inboxPermanentDeleteEnabled === true,
       autoCategorizeEnabled: isCreatorAccount && settings?.autoCategorizeEnabled === true,
       autoCategorizeIntervalHours: Number(settings?.autoCategorizeIntervalHours || 24),
       inboxDigestEnabled: isCreatorAccount && settings?.inboxDigestEnabled === true,
@@ -331,6 +345,14 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
     inboxAutoIndexEnabled = existing?.inboxAutoIndexEnabled === true
   }
   let inboxCategoryWriteEnabled = boolField("inboxCategoryWriteEnabled", existing?.inboxCategoryWriteEnabled === true)
+  let inboxReplyEnabled = boolField("inboxReplyEnabled", existing?.inboxReplyEnabled === true)
+  let inboxComposeEnabled = boolField("inboxComposeEnabled", existing?.inboxComposeEnabled === true)
+  let inboxReplyTriageEnabled = boolField("inboxReplyTriageEnabled", existing?.inboxReplyTriageEnabled === true)
+  let inboxAutoReplyGiftOnlyEnabled = boolField("inboxAutoReplyGiftOnlyEnabled", existing?.inboxAutoReplyGiftOnlyEnabled === true)
+  let inboxAutoSharePrimaryAddressEnabled = boolField("inboxAutoSharePrimaryAddressEnabled", existing?.inboxAutoSharePrimaryAddressEnabled === true)
+  let inboxArchiveEnabled = boolField("inboxArchiveEnabled", existing?.inboxArchiveEnabled === true)
+  let inboxTrashEnabled = boolField("inboxTrashEnabled", existing?.inboxTrashEnabled === true)
+  let inboxPermanentDeleteEnabled = boolField("inboxPermanentDeleteEnabled", existing?.inboxPermanentDeleteEnabled === true)
   let autoCategorizeEnabled = boolField("autoCategorizeEnabled", existing?.autoCategorizeEnabled === true)
   let inboxDigestEnabled = boolField("inboxDigestEnabled", existing?.inboxDigestEnabled === true)
   const requestedBrandMode = String(body.brandOutreachMode ?? existing?.brandOutreachMode ?? "approval")
@@ -358,12 +380,15 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
     brandOutreachMode = "custom"
   }
   if (!isCreatorAccount) {
-    if (body.inboxAutoIndexEnabled === true || body.autoCategorizeEnabled === true || body.inboxDigestEnabled === true) {
+    if (body.inboxAutoIndexEnabled === true || body.autoCategorizeEnabled === true || body.inboxDigestEnabled === true || body.inboxReplyTriageEnabled === true || body.inboxAutoReplyGiftOnlyEnabled === true || body.inboxAutoSharePrimaryAddressEnabled === true) {
       return res.status(403).json({ error: "automatic_inbox_workflows_creator_only" })
     }
     inboxAutoIndexEnabled = false
     autoCategorizeEnabled = false
     inboxDigestEnabled = false
+    inboxReplyTriageEnabled = false
+    inboxAutoReplyGiftOnlyEnabled = false
+    inboxAutoSharePrimaryAddressEnabled = false
   }
   const autoInterval = Number(body.autoCategorizeIntervalHours ?? existing?.autoCategorizeIntervalHours ?? 24)
   const digestInterval = Number(body.inboxDigestIntervalHours ?? existing?.inboxDigestIntervalHours ?? 168)
@@ -376,6 +401,14 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
     inboxCategoryWriteEnabled = false
     inboxEmbeddingEnabled = false
     inboxAutoIndexEnabled = false
+    inboxReplyEnabled = false
+    inboxComposeEnabled = false
+    inboxReplyTriageEnabled = false
+    inboxAutoReplyGiftOnlyEnabled = false
+    inboxAutoSharePrimaryAddressEnabled = false
+    inboxArchiveEnabled = false
+    inboxTrashEnabled = false
+    inboxPermanentDeleteEnabled = false
     if (activeMaxPlan || existing?.inboxAutoIndexEnabled === true) {
       inboxAutoIndexUserDisabled = true
     }
@@ -385,6 +418,18 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   if (inboxDigestEnabled && !inboxReadEnabled) return res.status(400).json({ error: "manager_digest_requires_inbox_read" })
   if ((autoCategorizeEnabled || inboxDigestEnabled) && !activeMaxPlan) {
     return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
+  }
+  if ((inboxReplyTriageEnabled || inboxAutoReplyGiftOnlyEnabled || inboxAutoSharePrimaryAddressEnabled) && !activeMaxPlan) {
+    return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
+  }
+  if ((inboxReplyTriageEnabled || inboxAutoReplyGiftOnlyEnabled || inboxAutoSharePrimaryAddressEnabled) && !inboxReadEnabled) {
+    return res.status(400).json({ error: "manager_inbox_triage_requires_read_permission" })
+  }
+  if (inboxAutoReplyGiftOnlyEnabled && (!inboxReplyTriageEnabled || !inboxReplyEnabled)) {
+    return res.status(400).json({ error: "manager_safe_pr_reply_requires_triage_and_reply_permissions" })
+  }
+  if (inboxAutoSharePrimaryAddressEnabled && !inboxAutoReplyGiftOnlyEnabled) {
+    return res.status(400).json({ error: "manager_address_sharing_requires_safe_pr_replies" })
   }
   if (!inboxReadEnabled) { autoCategorizeEnabled = false; inboxDigestEnabled = false }
 
@@ -404,6 +449,14 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
       // must not silently opt them out before they ever upgrade to Max.
       inboxAutoIndexInitializedAt: existing?.inboxAutoIndexInitializedAt || (activeMaxPlan && body.inboxAutoIndexEnabled !== undefined ? new Date() : null),
       inboxCategoryWriteEnabled,
+      inboxReplyEnabled,
+      inboxComposeEnabled,
+      inboxReplyTriageEnabled,
+      inboxAutoReplyGiftOnlyEnabled,
+      inboxAutoSharePrimaryAddressEnabled,
+      inboxArchiveEnabled,
+      inboxTrashEnabled,
+      inboxPermanentDeleteEnabled,
       autoCategorizeEnabled,
       autoCategorizeIntervalHours: autoInterval,
       inboxDigestEnabled,
@@ -492,6 +545,189 @@ export async function deleteCreatorManagerConversation(req: Request, res: Respon
   return res.json({ ok: true })
 }
 
+function setInboxActionState(conversation: any, actionId: string, status: string, content?: string) {
+  const action = (conversation.pendingActions || []).find((item: any) => item.type === "inbox_action" && String(item.actionId) === actionId)
+  if (action) { action.status = status; action.completedAt = new Date() }
+  for (const message of conversation.messages || []) {
+    if (String(message?.metadata?.pendingAction?.actionId || "") !== actionId) continue
+    message.metadata = { ...message.metadata, pendingAction: { ...message.metadata.pendingAction, status } }
+    if (content !== undefined) message.content = content
+    else if (status === "cancelled") message.content = "Inbox action cancelled. No inbox changes were made."
+    else if (status === "expired") message.content = "This inbox confirmation expired. No inbox changes were made."
+    else if (status === "failed") message.content = "The inbox action could not be completed. Check the error and try again."
+  }
+}
+
+async function recordInboxActionExecution({ conversation, userId, actionId, operation, status, durationMs, outputSummary }: {
+  conversation: any; userId: string; actionId: string; operation: string; status: "succeeded" | "partial" | "failed"; durationMs: number; outputSummary: string
+}) {
+  try {
+    const assistantMessage = (conversation.messages || []).find((message: any) => String(message?.metadata?.pendingAction?.actionId || "") === actionId)
+    const executionId = String(assistantMessage?.executionId || "")
+    if (!mongoose.isValidObjectId(executionId)) return
+    const execution: any = await AiTeamExecution.findOne({ _id: executionId, userId: new mongoose.Types.ObjectId(userId) })
+    if (!execution) return
+    const toolByOperation: Record<string, string> = {
+      reply: "send_creator_inbox_reply", compose: "send_creator_inbox_email", archive: "archive_creator_conversation", unarchive: "unarchive_creator_conversation",
+      trash: "trash_creator_conversation", restore: "restore_creator_conversation",
+      delete_permanently: "permanently_delete_creator_conversation", categorize: "assign_creator_inbox_category",
+    }
+    execution.steps.push({
+      agentId: "inbox-operations-manager", agentName: "Inbox Operations Manager", kind: "tool",
+      toolName: toolByOperation[operation] || "manage_creator_inbox", status: status === "failed" ? "failed" : "succeeded",
+      promptSummary: `Run the creator-confirmed ${operation.replace(/_/g, " ")} operation through the existing account-scoped inbox handler.`,
+      outputSummary: String(outputSummary).slice(0, 500), durationMs: Math.max(0, durationMs),
+    })
+    if (status === "failed" || status === "partial") execution.status = "partial"
+    execution.resultSummary = `${String(execution.resultSummary || "Inbox workflow completed.").slice(0, 1400)} Inbox action: ${String(outputSummary).slice(0, 500)}`
+    execution.completedAt = new Date()
+    execution.durationMs = Math.max(Number(execution.durationMs || 0), Date.now() - new Date(execution.startedAt || Date.now()).getTime())
+    await execution.save()
+  } catch (error) {
+    // The email action has already run through the existing handler. A log
+    // update must never turn a successful send into a failed user action.
+    console.error("[ai-team] could not append inbox action to execution log", error)
+  }
+}
+
+async function runManagerInboxController(handler: (req: any, res: any) => Promise<any>, input: { userId: string; id?: string; body: any; managerAutoReplySourceMessageId?: string }) {
+  let statusCode = 200
+  let result: any = null
+  const response = {
+    status(code: number) { statusCode = code; return this },
+    json(payload: any) { result = payload; return this },
+  }
+  await handler({ user: { _id: input.userId }, params: input.id ? { id: input.id } : {}, body: input.body || {}, query: {}, ...(input.managerAutoReplySourceMessageId ? { managerAutoReplySourceMessageId: input.managerAutoReplySourceMessageId } : {}) }, response)
+  if (statusCode >= 400 || result?.error) throw new AiTeamError(String(result?.error || "manager_inbox_action_failed"), statusCode >= 400 ? statusCode : 400)
+  return result || { ok: true }
+}
+
+async function decideCreatorInboxAction({ userId, conversationId, actionId, decision, payload = {} }: { userId: string; conversationId: string; actionId: string; decision: "confirm" | "cancel"; payload?: any }) {
+  const ownerId = new mongoose.Types.ObjectId(userId)
+  const conversation: any = await AiTeamConversation.findOne({ _id: conversationId, userId: ownerId })
+  if (!conversation) throw new AiTeamError("manager_conversation_not_found", 404)
+  const action = (conversation.pendingActions || []).find((item: any) => item.type === "inbox_action" && String(item.actionId) === actionId)
+  if (!action) throw new AiTeamError("manager_action_not_found", 404)
+  if (["confirmed", "cancelled"].includes(String(action.status))) return { status: action.status, operation: action.inboxOperation, message: action.status === "confirmed" ? "Inbox action completed." : "Inbox action cancelled." }
+  if (action.status !== "pending") throw new AiTeamError("manager_action_not_pending", 409)
+  if (new Date(action.expiresAt).getTime() <= Date.now()) {
+    setInboxActionState(conversation, actionId, "expired")
+    await conversation.save()
+    throw new AiTeamError("manager_action_expired", 410)
+  }
+  if (decision === "cancel") {
+    setInboxActionState(conversation, actionId, "cancelled")
+    await conversation.save()
+    return { status: "cancelled", operation: action.inboxOperation, message: "No inbox changes were made." }
+  }
+
+  const claimed: any = await AiTeamConversation.findOneAndUpdate(
+    { _id: conversation._id, userId: ownerId, pendingActions: { $elemMatch: { actionId, type: "inbox_action", status: "pending", expiresAt: { $gt: new Date() } } } },
+    { $set: { "pendingActions.$[pending].status": "processing" } },
+    { arrayFilters: [{ "pending.actionId": actionId, "pending.type": "inbox_action", "pending.status": "pending" }], new: true },
+  )
+  const claimedAction: any = (claimed?.pendingActions || []).find((item: any) => item.type === "inbox_action" && String(item.actionId) === actionId)
+  if (!claimedAction || claimedAction.status !== "processing") throw new AiTeamError("manager_action_already_used", 409)
+
+  try {
+    const user: any = await getAiTeamUser(userId)
+    if (!user || !isActiveMaxInboxPlan(user)) throw new AiTeamError("ai_max_plan_required", 403)
+    const settings: any = await getAiTeamSettings(userId)
+    if (settings?.inboxReadEnabled !== true) throw new AiTeamError("ai_inbox_permission_required", 403)
+    const operation = String(claimedAction.inboxOperation || "")
+    const permissionByOperation: Record<string, string> = {
+      reply: "inboxReplyEnabled", compose: "inboxComposeEnabled", archive: "inboxArchiveEnabled", unarchive: "inboxArchiveEnabled",
+      restore: "inboxArchiveEnabled", trash: "inboxTrashEnabled", delete_permanently: "inboxPermanentDeleteEnabled",
+      categorize: "inboxCategoryWriteEnabled",
+    }
+    const permission = permissionByOperation[operation]
+    if (!permission || settings?.[permission] !== true) throw new AiTeamError("ai_inbox_action_permission_required", 403)
+
+    const threadId = claimedAction.inboxConversationId ? String(claimedAction.inboxConversationId) : ""
+    let actionResult: any = { ok: true }
+    if (operation === "reply") {
+      if (!mongoose.isValidObjectId(threadId)) throw new AiTeamError("manager_inbox_conversation_required", 400)
+      const thread = await Conversation.findOne({ _id: threadId, userId: ownerId, deletedAt: null }).select({ _id: 1 }).lean()
+      if (!thread) throw new AiTeamError("manager_inbox_conversation_unavailable", 404)
+      const html = sanitizeManagerEmailHtml(payload.html ?? claimedAction.inboxHtml ?? "").slice(0, 12000)
+      const text = String(payload.text ?? claimedAction.inboxText ?? "").slice(0, 6000)
+      const subject = String(payload.subject ?? claimedAction.inboxSubject ?? "").slice(0, 180)
+      if (!html.trim()) throw new AiTeamError("manager_inbox_message_empty", 400)
+      actionResult = await runManagerInboxController(replyToConversationHandler, { userId, id: threadId, body: { html, text, subject, attachments: Array.isArray(payload.attachments) ? payload.attachments : [] } })
+    } else if (operation === "compose") {
+      const submittedRecipients = Array.isArray(payload.recipientEmails) ? payload.recipientEmails : claimedAction.inboxRecipients || []
+      const normalizedRecipients: string[] = submittedRecipients.map((email: unknown): string => String(email || "").trim().toLowerCase())
+      const recipients: string[] = [...new Set<string>(normalizedRecipients.filter((email) => Boolean(email)))]
+      if (!recipients.length || recipients.length > 20 || recipients.some((email: string) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new AiTeamError("manager_inbox_recipients_invalid", 400)
+      const subject = String(payload.subject ?? claimedAction.inboxSubject ?? "").trim().slice(0, 180)
+      const html = sanitizeManagerEmailHtml(payload.html ?? claimedAction.inboxHtml ?? "").slice(0, 12000)
+      const text = String(payload.text ?? claimedAction.inboxText ?? "").slice(0, 6000)
+      if (!subject || !html.trim()) throw new AiTeamError("manager_inbox_message_empty", 400)
+      actionResult = await runManagerInboxController(sendCustomEmailHandler, { userId, body: { toEmails: recipients, subject, html, text, attachments: Array.isArray(payload.attachments) ? payload.attachments : [] } })
+      if (Number(actionResult?.sent || 0) === 0) throw new AiTeamError("manager_inbox_send_failed", 502)
+    } else {
+      if (!mongoose.isValidObjectId(threadId)) throw new AiTeamError("manager_inbox_conversation_required", 400)
+      const thread: any = await Conversation.findOne({ _id: threadId, userId: ownerId }).select({ _id: 1, deletedAt: 1, status: 1 }).lean()
+      if (!thread) throw new AiTeamError("manager_inbox_conversation_unavailable", 404)
+      if (operation === "archive") {
+        actionResult = await runManagerInboxController(archiveConversationHandler, { userId, id: threadId, body: { archived: true } })
+        actionResult.message = "Conversation archived."
+      } else if (operation === "unarchive") {
+        if (thread.deletedAt) throw new AiTeamError("manager_inbox_unarchive_from_trash_unavailable", 409)
+        actionResult = await runManagerInboxController(archiveConversationHandler, { userId, id: threadId, body: { archived: false } })
+        actionResult.message = "Conversation restored to Inbox."
+      } else if (operation === "trash") {
+        actionResult = await runManagerInboxController(trashConversationHandler, { userId, id: threadId, body: {} })
+        actionResult.message = "Conversation moved to Trash."
+      } else if (operation === "restore") {
+        actionResult = await runManagerInboxController(restoreConversationHandler, { userId, id: threadId, body: {} })
+        actionResult.message = "Conversation restored."
+      } else if (operation === "delete_permanently") {
+        if (!thread.deletedAt) throw new AiTeamError("manager_inbox_must_be_trashed_first", 409)
+        actionResult = await runManagerInboxController(deleteConversationHandler, { userId, id: threadId, body: {} })
+        actionResult.message = "Conversation permanently deleted."
+      } else if (operation === "categorize") {
+        const categoryId = claimedAction.inboxCategoryId ? String(claimedAction.inboxCategoryId) : ""
+        if (!mongoose.isValidObjectId(categoryId) || !(await InboxCategory.exists({ _id: categoryId, userId: ownerId }))) throw new AiTeamError("manager_inbox_category_unavailable", 404)
+        actionResult = await runManagerInboxController(setConversationCategoryHandler, { userId, id: threadId, body: { categoryId } })
+        actionResult = { ok: true, message: `Conversation moved to ${String(claimedAction.inboxCategoryName || "category")}.` }
+      } else {
+        throw new AiTeamError("manager_inbox_operation_unsupported", 400)
+      }
+      await invalidateInboxSummary(userId)
+    }
+
+    const failedCount = Array.isArray(actionResult?.failed) ? actionResult.failed.length : 0
+    const actionSummary = operation === "reply"
+      ? actionResult?.internal ? "Reply delivered inside WeCollably." : "Reply sent through the existing inbox reply handler."
+      : operation === "compose"
+        ? `Sent ${Number(actionResult?.sent || 0)} email(s)${failedCount ? `; ${failedCount} recipient(s) failed` : ""} through the existing inbox compose handler.`
+        : String(actionResult?.message || `Confirmed ${operation.replace(/_/g, " ")} operation completed.`)
+    await recordInboxActionExecution({
+      conversation, userId, actionId, operation, status: failedCount && Number(actionResult?.sent || 0) > 0 ? "partial" : "succeeded",
+      durationMs: Date.now() - new Date(claimedAction.createdAt || Date.now()).getTime(), outputSummary: actionSummary,
+    })
+
+    const sent = operation === "reply" ? (actionResult?.internal ? "Reply delivered inside WeCollably." : "Reply sent.")
+      : operation === "compose" ? `Sent ${Number(actionResult?.sent || 0)} email(s)${failedCount ? `; ${failedCount} failed` : ""}.`
+      : String(actionResult?.message || "Inbox action completed.")
+    const latest: any = await AiTeamConversation.findOne({ _id: conversation._id, userId: ownerId })
+    if (latest) {
+      setInboxActionState(latest, actionId, "confirmed", sent)
+      await latest.save()
+    }
+    return { status: "confirmed", operation, message: sent, sent: actionResult?.sent, failedCount, conversationIds: actionResult?.conversationIds }
+  } catch (error: any) {
+    await recordInboxActionExecution({
+      conversation, userId, actionId, operation: String(action.inboxOperation || "inbox action"), status: "failed",
+      durationMs: 0, outputSummary: `The confirmed inbox tool did not complete (${String(error?.code || "inbox action failed").slice(0, 100)}). No email contents were added to the execution log.`,
+    })
+    const latest: any = await AiTeamConversation.findOne({ _id: conversation._id, userId: ownerId })
+    if (latest) { setInboxActionState(latest, actionId, "failed"); await latest.save() }
+    throw error instanceof AiTeamError ? error : new AiTeamError("manager_inbox_action_failed", 502)
+  }
+}
+
 export async function decideCreatorManagerAction(req: Request, res: Response) {
   if (!guardCreatorManager(req, res)) return
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
@@ -500,6 +736,13 @@ export async function decideCreatorManagerAction(req: Request, res: Response) {
   const decision = String(req.body?.decision || "")
   if (decision !== "confirm" && decision !== "cancel") return res.status(400).json({ error: "manager_action_decision_invalid" })
   try {
+    const ownerId = new mongoose.Types.ObjectId(uid(req))
+    const conversation: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: ownerId }).select({ pendingActions: 1 }).lean()
+    const pendingAction: any = (conversation?.pendingActions || []).find((item: any) => String(item.actionId) === actionId)
+    if (pendingAction?.type === "inbox_action") {
+      const result = await decideCreatorInboxAction({ userId: uid(req), conversationId: req.params.id, actionId, decision, payload: req.body?.payload || {} })
+      return res.json({ ok: true, ...result })
+    }
     const result = await decideCreatorUsernameChange({
       userId: uid(req), conversationId: req.params.id, actionId, decision,
     })
@@ -523,6 +766,8 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   if (requestedBrandId && !mongoose.isValidObjectId(requestedBrandId)) return res.status(400).json({ error: "manager_brand_id_invalid" })
   const requestedTemplateId = String(req.body?.context?.selectedTemplateId || "").trim()
   if (requestedTemplateId && !mongoose.isValidObjectId(requestedTemplateId)) return res.status(400).json({ error: "manager_template_id_invalid" })
+  const requestedInboxConversationId = String(req.body?.context?.selectedInboxConversationId || "").trim()
+  if (requestedInboxConversationId && !mongoose.isValidObjectId(requestedInboxConversationId)) return res.status(400).json({ error: "manager_inbox_conversation_id_invalid" })
   const rawSelectedContacts = req.body?.context?.selectedBrandContactEmails
   if (rawSelectedContacts !== undefined && (!Array.isArray(rawSelectedContacts) || rawSelectedContacts.length > 100)) {
     return res.status(400).json({ error: "manager_brand_contact_selection_invalid" })
@@ -543,6 +788,15 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   const runsToday = await AiTeamExecution.countDocuments({ userId: new mongoose.Types.ObjectId(userId), trigger: "chat", createdAt: { $gte: new Date(now.getTime() - 24 * 60 * 60_000) } })
   if (runsToday >= MAX_USER_RUNS_PER_DAY) return res.status(429).json({ error: "manager_daily_run_limit_reached" })
   const settings: any = await getAiTeamSettings(userId)
+  const previousMessages: any[] = conversation.messages || []
+  const previousMessage: any = previousMessages[previousMessages.length - 1]
+  const previousInboxClarification = previousMessage?.role === "assistant"
+    && previousMessage?.metadata?.kind === "inbox_reply_clarification"
+    && Number.isFinite(new Date(previousMessage.createdAt || 0).getTime())
+    && Date.now() - new Date(previousMessage.createdAt || 0).getTime() <= 20 * 60_000
+    ? String(previousMessage.metadata?.conversationId || "")
+    : ""
+  const selectedInboxConversationId = requestedInboxConversationId || (mongoose.isValidObjectId(previousInboxClarification) ? previousInboxClarification : "")
   let execution: any
   try {
     execution = await AiTeamExecution.create({
@@ -561,8 +815,9 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   await conversation.save()
 
   let result: any
+  const managerContext: any = { selectedBrandId: requestedBrandId || null, selectedTemplateId: requestedTemplateId || null, selectedBrandContactEmails, selectedInboxConversationId: selectedInboxConversationId || null }
   try {
-    result = await executeCreatorManagerRequest({ user, conversation, prompt: content, settings, execution, context: { selectedBrandId: requestedBrandId || null, selectedTemplateId: requestedTemplateId || null, selectedBrandContactEmails } })
+    result = await executeCreatorManagerRequest({ user, conversation, prompt: content, settings, execution, context: managerContext })
   } catch (error: any) {
     execution.status = "failed"
     execution.errorCode = String(error?.code || "ai_execution_failed").slice(0, 100)
@@ -571,6 +826,12 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     execution.durationMs = Date.now() - now.getTime()
     await execution.save()
     result = { text: safeUserMessage(error), execution, credits: null, errorCode: error?.code || "ai_execution_failed" }
+  }
+  if (Array.isArray(managerContext.platformKnowledgeSources) && managerContext.platformKnowledgeSources.length) {
+    result.metadata = {
+      ...(result.metadata && typeof result.metadata === "object" ? result.metadata : { kind: "platform_knowledge" }),
+      platformKnowledgeSources: managerContext.platformKnowledgeSources,
+    }
   }
   conversation.messages.push({
     role: "assistant", content: String(result.text || "").slice(0, 6000), executionId: execution._id,
@@ -614,7 +875,7 @@ export async function getAdminAiTeamCatalog(_req: Request, res: Response) {
       { $match: { "steps.agentId": { $ne: "creator-fit-analyst" }, $or: [
         { "steps.kind": { $in: ["manager", "department_manager", "specialist"] }, "steps.model": { $type: "string", $ne: "" } },
         { "steps.kind": "workflow" },
-        { "steps.kind": "tool", "steps.agentId": { $in: ["creator-account-service", "creator-writing-manager", "brand-intelligence-manager", "inbox-operations-manager"] } },
+        { "steps.kind": "tool", "steps.agentId": { $in: ["platform-knowledge-service", "creator-account-service", "creator-writing-manager", "brand-intelligence-manager", "inbox-operations-manager"] } },
       ] } },
       { $group: { _id: "$steps.agentId", calls: { $sum: 1 }, inputTokens: { $sum: "$steps.inputTokens" }, outputTokens: { $sum: "$steps.outputTokens" }, creditsCharged: { $sum: "$steps.creditsCharged" }, failures: { $sum: { $cond: [{ $eq: ["$steps.status", "failed"] }, 1, 0] } }, averageDurationMs: { $avg: "$steps.durationMs" }, estimatedCostUsd: { $sum: "$steps.estimatedCostUsd" }, knownCostSteps: { $sum: { $cond: [{ $isNumber: "$steps.estimatedCostUsd" }, 1, 0] } } } },
     ]),
@@ -759,8 +1020,320 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
   })
 }
 
+function safePrimaryShippingAddress(user: any) {
+  const entries = Array.isArray(user?.addresses) ? user.addresses : []
+  const address = entries.find((item: any) => item?.isPrimary === true) || (entries.length === 1 ? entries[0] : null)
+  const legacyAddress = !address && user?.address && typeof user.address === "object"
+    ? { ...user.address, city: user.city, country: user.country }
+    : null
+  const source = address || legacyAddress
+  if (!source) return null
+  const values = {
+    street: String(source.street || "").trim(),
+    number: String(source.number || "").trim(),
+    complement: String(source.complement || "").trim(),
+    neighborhood: String(source.neighborhood || "").trim(),
+    city: String(source.city || "").trim(),
+    state: String(source.state || "").trim(),
+    zipCode: String(source.zipCode || "").trim(),
+    country: String(source.country || "").trim(),
+  }
+  // Do not send a partial address to a brand. Keep the user's stored data out
+  // of model prompts, execution logs, and Manager chat messages.
+  if (!values.street || !values.city || !values.zipCode || !values.country) return null
+  return [
+    [values.street, values.number].filter(Boolean).join(", "),
+    values.complement,
+    values.neighborhood,
+    [values.city, values.state, values.zipCode].filter(Boolean).join(", "),
+    values.country,
+  ].filter(Boolean).join("\n")
+}
+
+function serverDetectedReplyRisk(messages: any[]) {
+  const inbound = messages.filter((message) => message.direction === "inbound")
+  const text = inbound.map((message) => `${message.subject || ""}\n${message.text || message.html || ""}`).join("\n").toLowerCase()
+  const hasAttachments = inbound.some((message) => Array.isArray(message.attachments) && message.attachments.length > 0)
+  const hasLinks = inbound.some((message) => /https?:\/\/|href\s*=|www\./i.test(`${message.text || ""}\n${message.html || ""}`))
+  const hasPossibleDeliverable = ["post", "posting", "video", "reel", "story", "stories", "review", "content", "deliverable", "publish", "upload", "tag us", "share on", "campaign", "obligation", "commitment", "publicar", "publicação", "vídeo", "reels", "resenha", "conteúdo", "entrega", "marcar", "obrigação", "compromisso"].some((term) => text.includes(term))
+  const hasPossibleDealTerms = ["contract", "agreement", "rights", "usage", "whitelist", "exclusiv", "deadline", "due date", "paid", "payment", "compensation", "fee", "rate", "budget", "commission", "contrato", "direitos", "uso de imagem", "exclusividade", "prazo", "data limite", "pago", "pagamento", "remuneração", "cachê", "orçamento"].some((term) => text.includes(term))
+  return { hasAttachments, hasLinks, hasPossibleDeliverable, hasPossibleDealTerms }
+}
+
+function inboundReplyReviewReason(assessment: any, risk: ReturnType<typeof serverDetectedReplyRisk>, alreadyRepliedAutomatically = false) {
+  if (alreadyRepliedAutomatically) return "I already sent or reserved one automatic acknowledgement in this thread, so I did not send another. Please review the new message."
+  if (assessment?.hasCollaborationProposal) return "The brand proposed a collaboration or campaign. Please review the terms and decide how to respond."
+  if (assessment?.hasRequiredContentDeliverable || risk.hasPossibleDeliverable) return "The thread mentions content, a post, a video, or another deliverable that needs your decision."
+  if (assessment?.hasPaymentOrCompensation || assessment?.hasContractOrLegalTerms || assessment?.hasUsageRightsOrExclusivity || risk.hasPossibleDealTerms) return "The thread includes payment, contract, usage-rights, or exclusivity terms for you to review."
+  if (assessment?.hasDeadlineOrCommitment) return "The thread includes a date or commitment that needs your approval."
+  if (risk.hasAttachments || risk.hasLinks) return "The thread includes a link or attachment, so I left the reply for your review."
+  if (assessment?.requestsShippingAddress) return "The sender requested a shipping address, but automatic address sharing is not authorized or a complete primary address is not saved."
+  if (assessment?.giftedProductOffer) return "I found a possible gifted-product offer, but it did not meet every condition for an automatic reply."
+  return "This message may need your decision or a personal response. I did not reply."
+}
+
+async function runCreatorInboundReplyTriageBatch(now = new Date()) {
+  const staleClaim = new Date(now.getTime() - 15 * MINUTE)
+  for (let processed = 0; processed < 12; processed += 1) {
+    const candidate: any = await Message.findOne({
+      direction: "inbound",
+      $or: [
+        { managerReplyTriageStatus: "queued" },
+        { managerReplyTriageStatus: "processing", managerReplyTriageClaimedAt: { $lt: staleClaim } },
+      ],
+    }).sort({ _id: 1 }).select({ _id: 1 }).lean()
+    if (!candidate) return
+    const claimed: any = await Message.findOneAndUpdate({
+      _id: candidate._id,
+      direction: "inbound",
+      $or: [
+        { managerReplyTriageStatus: "queued" },
+        { managerReplyTriageStatus: "processing", managerReplyTriageClaimedAt: { $lt: staleClaim } },
+      ],
+    }, { $set: { managerReplyTriageStatus: "processing", managerReplyTriageClaimedAt: now } }, { new: true }).lean()
+    if (!claimed) { processed -= 1; continue }
+
+    const userId = String(claimed.userId || "")
+    let execution: any = null
+    let didSend = false
+    let autoReplyAttempted = false
+    const startedAt = Date.now()
+    try {
+      const [user, settings, conversation] = await Promise.all([
+        User.findById(userId).select({ role: 1, plan: 1, planGrantedAt: 1, planExpiresAt: 1, stripe: 1, firstName: 1, addresses: 1 }).lean() as any,
+        AiTeamSettings.findOne({ userId: claimed.userId, inboxReadEnabled: true, inboxReplyTriageEnabled: true }).lean() as any,
+        Conversation.findOne({ _id: claimed.conversationId, userId: claimed.userId, deletedAt: null }).lean() as any,
+      ])
+      if (!user || String(user.role || "").toLowerCase() !== "creator" || !isActiveMaxCreatorPlan(user) || !settings || !conversation) {
+        await Message.updateOne({ _id: claimed._id, managerReplyTriageStatus: "processing" }, { $set: { managerReplyTriageStatus: "skipped", managerReplyTriageProcessedAt: new Date() } })
+        continue
+      }
+
+      const recentRows: any[] = await Message.find({ conversationId: conversation._id, userId: claimed.userId })
+        .sort({ createdAt: -1, _id: -1 }).limit(6)
+        .select({ _id: 1, direction: 1, subject: 1, text: 1, html: 1, attachments: 1, createdAt: 1 }).lean()
+      const thread = recentRows.reverse()
+      if (!thread.some((message) => String(message._id) === String(claimed._id))) {
+        await Message.updateOne({ _id: claimed._id, managerReplyTriageStatus: "processing" }, { $set: { managerReplyTriageStatus: "skipped", managerReplyTriageProcessedAt: new Date() } })
+        continue
+      }
+
+      execution = await AiTeamExecution.create({
+        userId: claimed.userId,
+        automationId: "inbound-triage",
+        trigger: "event",
+        status: "running",
+        intent: "inbound_message_triage",
+        requestSummary: "Classify a newly received inbox message and assess whether the creator needs to act.",
+        planSnapshot: "max",
+        startedAt: new Date(startedAt),
+      })
+      const risk = serverDetectedReplyRisk(thread)
+      const classifierStartedAt = Date.now()
+      const { assessment, model, modelCalled, summary } = await analyzeCreatorInboundReplyMetadata({
+        user,
+        message: thread.find((message) => String(message._id) === String(claimed._id)),
+        thread,
+        settings,
+        execution,
+      })
+      const classificationDuration = Math.max(0, Date.now() - classifierStartedAt)
+      execution.model = model
+      if (!modelCalled) {
+        execution.steps.push({
+          agentId: "inbox-classifier", agentName: "Inbox Classifier", kind: "specialist", status: "succeeded",
+          model, promptSummary: "Reuse the saved, account-scoped Inbox Classifier metadata for this exact inbound message.",
+          outputSummary: "Reused saved intent, summary, and reply-risk flags; no second model call was needed.",
+          durationMs: classificationDuration, inputTokens: 0, outputTokens: 0, creditsCharged: 0, estimatedCostUsd: 0,
+        })
+      }
+      const policyStartedAt = Date.now()
+      const brand: any = conversation.brandId
+        ? await Brand.findOne({ _id: conversation.brandId, sourceWorkspaceVisible: { $ne: false } }).select({ emailList: 1 }).lean()
+        : null
+      const conversationBrandEmail = String(conversation.brandEmail || "").trim().toLowerCase()
+      const exactKnownBrandContact = Boolean(brand && (brand.emailList || []).some((contact: any) =>
+        String(contact.email || "").trim().toLowerCase() === conversationBrandEmail && !contact.bouncedAt,
+      ))
+      const requestedAddress = assessment.requestsShippingAddress === true
+      const currentSettings: any = await AiTeamSettings.findOne({
+        userId: claimed.userId,
+        inboxReadEnabled: true,
+        inboxReplyTriageEnabled: true,
+      }).lean()
+      const currentPlanUser: any = await getAiTeamUser(userId)
+      const addressOwner: any = requestedAddress && currentSettings?.inboxAutoSharePrimaryAddressEnabled === true
+        ? await User.findById(userId).select({ addresses: 1, address: 1, city: 1, country: 1 }).lean()
+        : null
+      const primaryAddress = requestedAddress && currentSettings?.inboxAutoSharePrimaryAddressEnabled === true
+        ? safePrimaryShippingAddress(addressOwner)
+        : null
+      const classificationSafe = assessment.giftedProductOffer === true
+        && assessment.noObligationDetected === true
+        && assessment.hasCollaborationProposal === false
+        && assessment.requiresCreatorAction === false
+        && Number(assessment.confidence) >= 0.9
+        && assessment.hasPaymentOrCompensation === false
+        && assessment.hasRequiredContentDeliverable === false
+        && assessment.hasContractOrLegalTerms === false
+        && assessment.hasUsageRightsOrExclusivity === false
+        && assessment.hasDeadlineOrCommitment === false
+      const permissionSafe = currentSettings?.inboxReplyEnabled === true
+        && currentSettings?.inboxAutoReplyGiftOnlyEnabled === true
+        && Boolean(currentPlanUser && isActiveMaxCreatorPlan(currentPlanUser))
+      const contentSafe = !risk.hasAttachments && !risk.hasLinks && !risk.hasPossibleDeliverable && !risk.hasPossibleDealTerms
+      const addressSafe = !requestedAddress || Boolean(primaryAddress && currentSettings?.inboxAutoSharePrimaryAddressEnabled === true)
+      const autoReplyEligible = Boolean(classificationSafe && permissionSafe && contentSafe && addressSafe && exactKnownBrandContact)
+      execution.steps.push({
+        agentId: "inbox-operations-manager", agentName: "Inbox Operations Manager", kind: "tool", status: "succeeded",
+        toolName: "apply_inbound_reply_policy", promptSummary: "Apply creator opt-ins, plan, thread ownership, attachment/link checks, known-sender checks, and reply idempotency on the server.",
+        outputSummary: "Used the saved risk flags and deterministic server rules to route for review or evaluate the separately enabled gift-only acknowledgement.",
+        durationMs: Math.max(0, Date.now() - policyStartedAt), inputTokens: 0, outputTokens: 0, creditsCharged: 0, estimatedCostUsd: 0,
+      })
+      // Reserve the conversation before sending. The same inbound event may
+      // reclaim its own reservation after a worker restart, but later messages
+      // in this thread can never trigger a second automatic response.
+      const replyReservation: any = autoReplyEligible
+        ? await Conversation.findOneAndUpdate({
+          _id: conversation._id,
+          userId: claimed.userId,
+          $or: [
+            { managerPrGiftAutoReplySourceMessageId: null },
+            { managerPrGiftAutoReplySourceMessageId: claimed._id },
+          ],
+        }, { $set: { managerPrGiftAutoReplySourceMessageId: claimed._id } }, { new: true }).select({ _id: 1 }).lean()
+        : null
+      const mayAutoReply = Boolean(autoReplyEligible && replyReservation)
+      const autoReplyAlreadyReserved = autoReplyEligible && !replyReservation
+
+      if (mayAutoReply) {
+        // The model never writes or approves the response. The only outbound
+        // copy is this fixed acknowledgement, with an address appended only
+        // after the separate address-sharing opt-in and complete-address check.
+        const language = assessment.responseLanguage === "pt" ? "pt" : "en"
+        const replyText = language === "pt"
+          ? `Olá! Obrigada pelo contato e pela oferta do produto. Confirmo que posso receber o presente sem obrigação de publicar conteúdo.${primaryAddress ? `\n\nEndereço para envio:\n${primaryAddress}` : ""}\n\nObrigada!`
+          : `Hi! Thank you for reaching out and offering the product. I’m happy to receive it as a gift with no obligation to publish content.${primaryAddress ? `\n\nShipping address:\n${primaryAddress}` : ""}\n\nThank you!`
+        const html = `<p>${replyText.split("\n\n").map((part) => part.split("\n").map((line) => escapeManagerHtml(line)).join("<br>")).join("</p><p>")}</p>`
+        execution.automationId = "auto-reply"
+        autoReplyAttempted = true
+        await runManagerInboxController(replyToConversationHandler, {
+          userId,
+          id: String(conversation._id),
+          body: { html, text: replyText },
+          managerAutoReplySourceMessageId: String(claimed._id),
+        })
+        didSend = true
+        execution.steps.push({
+          agentId: "inbox-operations-manager", agentName: "Inbox Operations Manager", kind: "tool", status: "succeeded",
+          toolName: "send_creator_pr_gift_reply", promptSummary: "Send the fixed, permission-gated no-obligation gift acknowledgement through the existing thread reply handler.",
+          outputSummary: primaryAddress ? "The fixed acknowledgement and separately authorized saved shipping address were sent." : "The fixed acknowledgement was sent; no shipping address was included.",
+          durationMs: Math.max(0, Date.now() - classifierStartedAt - classificationDuration),
+        })
+        await Message.updateOne({ _id: claimed._id, managerReplyTriageStatus: "processing" }, { $set: { managerReplyTriageStatus: "auto_replied", managerReplyTriageProcessedAt: new Date() } })
+        execution.status = "succeeded"
+        execution.resultSummary = "Sent the fixed no-obligation PR acknowledgement after all account permissions and server safety checks passed."
+        await appendAutomationMessage({
+          userId, systemKey: "inbox-reply-review", title: "Inbox reply review",
+          text: primaryAddress
+            ? "I sent a fixed thank-you for a clearly no-obligation gifted-product offer and shared your saved shipping address because you enabled that separately. No post, video, paid terms, or contract was accepted."
+            : "I sent a fixed thank-you for a clearly no-obligation gifted-product offer. No post, video, paid terms, or contract was accepted.",
+          executionId: execution._id,
+          metadata: { kind: "inbox_reply_review", state: "auto_replied", conversationId: String(conversation._id), subject: safeMessageText(conversation.subject || claimed.subject || "Inbox conversation", 160), summary: "A fixed acknowledgement was sent after the no-obligation and permission checks passed." },
+        })
+      } else {
+        const shouldNotify = assessment.requiresCreatorAction === true
+          || assessment.giftedProductOffer === true
+          || assessment.hasCollaborationProposal === true
+          || assessment.hasPaymentOrCompensation === true
+          || assessment.hasRequiredContentDeliverable === true
+          || assessment.hasContractOrLegalTerms === true
+          || assessment.hasUsageRightsOrExclusivity === true
+          || assessment.hasDeadlineOrCommitment === true
+          || Number(assessment.confidence) < 0.7
+          || risk.hasAttachments
+          || risk.hasLinks
+          || risk.hasPossibleDeliverable
+          || risk.hasPossibleDealTerms
+        if (shouldNotify) {
+          const reason = inboundReplyReviewReason(assessment, risk, autoReplyAlreadyReserved)
+          await Message.updateOne({ _id: claimed._id, managerReplyTriageStatus: "processing" }, { $set: { managerReplyTriageStatus: "review_notified", managerReplyTriageProcessedAt: new Date() } })
+          execution.status = "succeeded"
+          execution.resultSummary = "Routed a message needing creator review to the private Manager chat. No reply was sent."
+          await appendAutomationMessage({
+            userId, systemKey: "inbox-reply-review", title: "Inbox reply review",
+            text: `A brand replied and this needs your decision. I did not send a response. ${reason}`,
+            executionId: execution._id,
+            metadata: { kind: "inbox_reply_review", state: "needs_review", conversationId: String(conversation._id), subject: safeMessageText(conversation.subject || claimed.subject || "Inbox conversation", 160), summary: [summary, reason].filter(Boolean).join(" ").slice(0, 500) },
+          })
+        } else {
+          await Message.updateOne({ _id: claimed._id, managerReplyTriageStatus: "processing" }, { $set: { managerReplyTriageStatus: "no_action", managerReplyTriageProcessedAt: new Date() } })
+          execution.status = "succeeded"
+          execution.resultSummary = "No creator decision or safe automatic reply was identified. No outbound message was sent."
+        }
+      }
+      execution.completedAt = new Date()
+      execution.durationMs = Math.max(0, execution.completedAt.getTime() - new Date(execution.startedAt || now).getTime())
+      await execution.save()
+    } catch (error: any) {
+      const code = String(error?.code || "inbound_reply_triage_failed").slice(0, 100)
+      if (!didSend) {
+        await Message.updateOne({ _id: claimed._id, managerReplyTriageStatus: "processing" }, { $set: { managerReplyTriageStatus: "review_notified", managerReplyTriageProcessedAt: new Date() } })
+      }
+      if (execution) {
+        const usage = error?.details && typeof error.details === "object" ? error.details : null
+        if (usage) {
+          execution.model = usage.model || execution.model
+          execution.inputTokens = Number(usage.inputTokens || 0)
+          execution.outputTokens = Number(usage.outputTokens || 0)
+          execution.estimatedCostUsd = usage.estimatedCostUsd ?? null
+        }
+        execution.status = didSend ? "partial" : "failed"
+        execution.errorCode = code
+        execution.resultSummary = didSend
+          ? "The safe reply was sent, but its chat notification or execution record did not finish."
+          : autoReplyAttempted
+            ? "The automatic reply could not be confirmed. The creator was directed to check the thread before sending anything else."
+            : "Triage failed closed. No automatic reply was sent; the inbound thread needs manual review."
+        execution.completedAt = new Date()
+        execution.durationMs = Math.max(0, execution.completedAt.getTime() - new Date(execution.startedAt || now).getTime())
+        await execution.save().catch(() => undefined)
+        if (!didSend) {
+          await appendAutomationMessage({
+            userId, systemKey: "inbox-reply-review", title: "Inbox reply review",
+            text: autoReplyAttempted
+              ? "I couldn’t confirm delivery of the automatic PR acknowledgement. Please check the inbox thread before sending another reply."
+              : "I couldn’t safely review a new brand reply, so I did not answer it. Please open the inbox thread and decide what to send.",
+            executionId: execution._id,
+            metadata: { kind: "inbox_reply_review", state: "needs_review", conversationId: String(claimed.conversationId), subject: safeMessageText(claimed.subject || "Inbox conversation", 160), summary: autoReplyAttempted ? "Delivery of the automatic reply could not be confirmed. Check the thread before replying again." : "Automatic review failed safely. No reply was sent." },
+          }).catch(() => undefined)
+        }
+      } else {
+        await Message.updateOne({ _id: claimed._id }, { $set: { managerReplyTriageStatus: "failed", managerReplyTriageProcessedAt: new Date() } })
+      }
+      console.error("[ai-team] inbound reply triage failed:", code)
+    }
+  }
+}
+
+function safeMessageText(value: unknown, maxLength = 400) {
+  return String(value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength)
+}
+
+function escapeManagerHtml(value: unknown) {
+  return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
+}
+
 export async function runAiTeamAutomationsTick() {
   const now = new Date()
+
+  // Process only newly received messages that were queued while the Creator
+  // explicitly had inbox triage enabled. This is bounded per scheduler tick.
+  try {
+    await runCreatorInboundReplyTriageBatch(now)
+  } catch (error: any) {
+    console.error("[ai-team] inbound reply triage queue failed:", String(error?.code || "queue_error").slice(0, 100))
+  }
 
   // Materialize background inbox processing only for active Creator Max accounts.
   // Admin/demo workspaces may use the Manager chat, but are not scanned in the background.

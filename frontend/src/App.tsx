@@ -32,6 +32,7 @@ import AITools from './pages/admin/ai-team/AITools'
 import AIToolDetail from './pages/admin/ai-team/AIToolDetail'
 import AIDepartmentDetail from './pages/admin/ai-team/AIDepartmentDetail'
 import AIAutomations from './pages/admin/ai-team/AIAutomations'
+import AIKnowledge from './pages/admin/ai-team/AIKnowledge'
 // import AdmSearchEmail from './pages/AdmSearchEmail'
 import Inbox from './pages/Inbox'
 import ForgotPassword from './pages/ForgotPassword'
@@ -262,6 +263,7 @@ function App() {
               <Route path="tools" element={<AITools />} />
               <Route path="tools/:toolName" element={<AIToolDetail />} />
               <Route path="automations" element={<AIAutomations />} />
+              <Route path="knowledge" element={<AIKnowledge />} />
               <Route path="executions" element={<AIExecutionLogs />} />
               <Route path="executions/:executionId" element={<AIExecutionDetail />} />
               <Route path="usage" element={<AIUsageCosts />} />

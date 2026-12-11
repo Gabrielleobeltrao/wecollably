@@ -66,6 +66,13 @@ const MessageSchema = new Schema(
       contentType: { type: String, default: "" },
       gridfsId:    { type: Schema.Types.ObjectId, default: null }, // bucket "attachments"
     }],
+    // Account-authorized inbound reply triage queue. Only messages received
+    // while the creator has opted in are queued by the inbound webhook.
+    managerReplyTriageStatus: { type: String, enum: ["queued", "processing", "review_notified", "auto_replied", "no_action", "failed", "skipped", null], default: null, index: true },
+    managerReplyTriageClaimedAt: { type: Date, default: null },
+    managerReplyTriageProcessedAt: { type: Date, default: null },
+    // Prevent a retried triage worker from sending the same automatic reply twice.
+    managerAutoReplySourceMessageId: { type: Schema.Types.ObjectId, ref: "Message", default: null },
   },
   { timestamps: true }
 )
@@ -75,6 +82,8 @@ MessageSchema.index({ userId: 1, createdAt: -1 })
 MessageSchema.index({ userId: 1, direction: 1, createdAt: 1 })
 MessageSchema.index({ userId: 1, direction: 1, _id: 1 })
 MessageSchema.index({ messageId: 1 })
+MessageSchema.index({ managerAutoReplySourceMessageId: 1 }, { unique: true, partialFilterExpression: { managerAutoReplySourceMessageId: { $type: "objectId" } } })
+MessageSchema.index({ direction: 1, managerReplyTriageStatus: 1, managerReplyTriageClaimedAt: 1, _id: 1 })
 MessageSchema.index({ toAddress: 1, provider: 1, direction: 1, status: 1, updatedAt: -1 })
 MessageSchema.index(
   { internalDeliveryId: 1 },

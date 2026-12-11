@@ -23,6 +23,19 @@ const AiTeamSettingsSchema = new Schema({
   lastInboxAutoIndexAt: { type: Date, default: null },
   lastInboxAutoIndexError: { type: String, default: null, maxlength: 100 },
   inboxCategoryWriteEnabled: { type: Boolean, default: false },
+  // Manager inbox actions are individually consented. Outbound messages and
+  // irreversible deletion remain off until the account owner enables them.
+  inboxReplyEnabled: { type: Boolean, default: false },
+  inboxComposeEnabled: { type: Boolean, default: false },
+  // New inbound messages may be triaged into a private Manager chat item.
+  // Narrow PR replies and sharing the saved primary address are independent
+  // opt-ins, both off by default.
+  inboxReplyTriageEnabled: { type: Boolean, default: false },
+  inboxAutoReplyGiftOnlyEnabled: { type: Boolean, default: false },
+  inboxAutoSharePrimaryAddressEnabled: { type: Boolean, default: false },
+  inboxArchiveEnabled: { type: Boolean, default: false },
+  inboxTrashEnabled: { type: Boolean, default: false },
+  inboxPermanentDeleteEnabled: { type: Boolean, default: false },
   autoCategorizeEnabled: { type: Boolean, default: false },
   autoCategorizeIntervalHours: { type: Number, enum: [1, 6, 12, 24], default: 24 },
   inboxDigestEnabled: { type: Boolean, default: false },

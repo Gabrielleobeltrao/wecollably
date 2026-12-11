@@ -18,6 +18,14 @@ import {
   transcribeCreatorManagerAudio,
   updateCreatorManagerSettings,
 } from "../controllers/aiTeam.controller.js"
+import {
+  createAdminAiKnowledge,
+  deleteAdminAiKnowledge,
+  listAdminAiKnowledge,
+  publishAdminAiKnowledge,
+  unpublishAdminAiKnowledge,
+  updateAdminAiKnowledge,
+} from "../controllers/aiKnowledge.controller.js"
 
 const router = Router()
 const managerWriteLimiter = rateLimit({
@@ -66,6 +74,12 @@ router.post("/manager/conversations/:id/messages", requireAuth, managerWriteLimi
 router.post("/manager/transcribe", requireAuth, managerTranscriptionLimiter, handleManagerAudioUpload, transcribeCreatorManagerAudio)
 
 router.get("/admin/catalog", requireAuth, requireAdm, getAdminAiTeamCatalog)
+router.get("/admin/knowledge", requireAuth, requireAdm, listAdminAiKnowledge)
+router.post("/admin/knowledge", requireAuth, requireAdm, managerWriteLimiter, createAdminAiKnowledge)
+router.patch("/admin/knowledge/:id", requireAuth, requireAdm, managerWriteLimiter, updateAdminAiKnowledge)
+router.post("/admin/knowledge/:id/publish", requireAuth, requireAdm, managerWriteLimiter, publishAdminAiKnowledge)
+router.post("/admin/knowledge/:id/unpublish", requireAuth, requireAdm, managerWriteLimiter, unpublishAdminAiKnowledge)
+router.delete("/admin/knowledge/:id", requireAuth, requireAdm, managerWriteLimiter, deleteAdminAiKnowledge)
 router.get("/admin/executions", requireAuth, requireAdm, listAdminAiTeamExecutions)
 router.get("/admin/executions/:id", requireAuth, requireAdm, getAdminAiTeamExecution)
 router.get("/admin/usage", requireAuth, requireAdm, getAdminAiTeamUsage)

@@ -9,6 +9,10 @@ const AiEmailAnalysisSchema = new Schema({
   messageId: { type: Schema.Types.ObjectId, ref: "Message", required: true, index: true },
   contentHash: { type: String, required: true, maxlength: 64 },
   analysisVersion: { type: String, required: true, maxlength: 80 },
+  // Hash of the bounded prior thread messages used for reply-risk context.
+  // Empty-thread analyses can be reused for first messages; reply assessments
+  // are refreshed if their available thread context differs.
+  replyTriageContextHash: { type: String, default: "", maxlength: 64 },
   provider: { type: String, required: true, maxlength: 40 },
   model: { type: String, required: true, maxlength: 100 },
   intent: { type: String, default: "other", maxlength: 60 },
@@ -19,6 +23,24 @@ const AiEmailAnalysisSchema = new Schema({
   requestedAction: { type: String, default: "", maxlength: 300 },
   urgency: { type: String, enum: ["low", "normal", "high", "unknown"], default: "unknown" },
   sentiment: { type: String, enum: ["positive", "neutral", "negative", "mixed", "unknown"], default: "unknown" },
+  // Safety metadata is produced by the same account-scoped Inbox Classifier
+  // analysis as intent/category metadata. The server alone applies permissions
+  // and decides whether any reply may be sent.
+  replyTriage: {
+    giftedProductOffer: { type: Boolean, default: false },
+    noObligationDetected: { type: Boolean, default: false },
+    hasCollaborationProposal: { type: Boolean, default: false },
+    requestsShippingAddress: { type: Boolean, default: false },
+    hasPaymentOrCompensation: { type: Boolean, default: false },
+    hasRequiredContentDeliverable: { type: Boolean, default: false },
+    hasContractOrLegalTerms: { type: Boolean, default: false },
+    hasUsageRightsOrExclusivity: { type: Boolean, default: false },
+    hasDeadlineOrCommitment: { type: Boolean, default: false },
+    requiresCreatorAction: { type: Boolean, default: false },
+    confidence: { type: Number, min: 0, max: 1, default: 0 },
+    responseLanguage: { type: String, enum: ["pt", "en"], default: "en" },
+    reason: { type: String, default: "", maxlength: 220 },
+  },
   entities: {
     brands: { type: [String], default: [] },
     products: { type: [String], default: [] },

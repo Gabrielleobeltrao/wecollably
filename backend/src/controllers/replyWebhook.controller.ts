@@ -3,6 +3,7 @@ import mongoose from "mongoose"
 import crypto from "crypto"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
+import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { EmailLog } from "../models/emailLog.js"
 import { User } from "../models/user.js"
 import { Brand, computeBrandScore } from "../models/brand.js"
@@ -712,6 +713,14 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         payload.Attachments.map(a => `${a.Name}[${a.ContentDisposition || "?"}]`).join(", "))
     }
 
+    const replyTriageEnabled = await AiTeamSettings.exists({
+      userId: conv.userId,
+      inboxReadEnabled: true,
+      inboxReplyTriageEnabled: true,
+    }).catch((error) => {
+      console.warn("[inboundReply] Manager triage preference check failed:", error?.message || error)
+      return null
+    })
     const newMsg = await Message.create({
       conversationId: conv._id,
       userId:         conv.userId,
@@ -727,6 +736,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       references:     refs,
       provider,
       status:         "received",
+      managerReplyTriageStatus: replyTriageEnabled ? "queued" : null,
     })
 
     // Sobe anexos pro GridFS — se algum falhar, ainda registra metadata sem gridfsId.

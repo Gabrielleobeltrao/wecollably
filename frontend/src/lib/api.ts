@@ -1375,6 +1375,14 @@ export type AiTeamSettings = {
   inboxAutoIndexEnabled: boolean
   inboxAutoIndexIndexedCount: number
   inboxCategoryWriteEnabled: boolean
+  inboxReplyEnabled: boolean
+  inboxComposeEnabled: boolean
+  inboxReplyTriageEnabled: boolean
+  inboxAutoReplyGiftOnlyEnabled: boolean
+  inboxAutoSharePrimaryAddressEnabled: boolean
+  inboxArchiveEnabled: boolean
+  inboxTrashEnabled: boolean
+  inboxPermanentDeleteEnabled: boolean
   autoCategorizeEnabled: boolean
   autoCategorizeIntervalHours: 1 | 6 | 12 | 24
   inboxDigestEnabled: boolean
@@ -1394,7 +1402,7 @@ export type AiTeamChatMessage = {
   content: string
   executionId: string | null
   metadata?: {
-    kind: "brand_search_results" | "brand_send_clarification" | "brand_send_contact_picker" | "brand_email_sent" | "inbox_search" | "inbox_indexed" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker" | "creator_templates" | "creator_template_quota" | "creator_template_detail" | "creator_template_change"
+    kind: "brand_search_results" | "brand_send_clarification" | "brand_send_contact_picker" | "brand_email_sent" | "inbox_search" | "inbox_indexed" | "inbox_action" | "inbox_thread_preview" | "inbox_conversation_picker" | "inbox_category_picker" | "inbox_category_created" | "inbox_reply_clarification" | "inbox_compose_clarification" | "inbox_reply_review" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker" | "creator_templates" | "creator_template_quota" | "creator_template_detail" | "creator_template_change" | "platform_knowledge"
     brands?: Array<{ id: string; name: string; description: string; tags: string[]; matchedTerms?: string[]; eligibleContactCount: number; replyRate: number | null }>
     draftId?: string
     brandId?: string
@@ -1416,6 +1424,8 @@ export type AiTeamChatMessage = {
     language?: "pt" | "en"
     internal?: boolean
     conversationId?: string
+    state?: "needs_review" | "auto_replied"
+    summary?: string
     featuredWorkItems?: Array<{ url: string; platform: "youtube" | "tiktok" | "instagram"; videoId: string; itemNumber: number; visible: boolean; thumbnailUrl: string | null }>
     platformFilter?: "youtube" | "tiktok" | "instagram" | null
     hasPhoto?: boolean
@@ -1424,16 +1434,25 @@ export type AiTeamChatMessage = {
     quota?: { used: number; limit: number; remaining: number }
     followupsAvailable?: boolean
     openedNoReplyAvailable?: boolean
+    platformKnowledgeSources?: Array<{ id: string; title: string; kind: "tutorial" | "playbook"; topic: string; summary: string; steps: Array<{ title: string; body: string; icon: string; path: string }>; version: number; updatedAt: string | Date | null }>
     template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply"; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }
     templates?: Array<{ id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply"; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }>
-    operation?: "list" | "quota" | "read" | "create" | "update" | "delete"
+    operation?: "list" | "quota" | "read" | "create" | "update" | "delete" | "search" | "filter" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize" | "create_category"
     semantic?: boolean
     analyzedCount?: number
     embeddedCount?: number
     moreAvailable?: boolean
     semanticReady?: boolean
-    results?: Array<{ conversationId: string; messageId: string; subject: string; summary: string; intent: string; category: string; urgency: string; receivedAt: string; relevance: number | null }>
-    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change" | "template_change"; operation?: "create" | "update" | "delete"; status: "pending" | "confirmed" | "cancelled" | "expired" | "conflict"; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string; template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply"; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null } }
+    results?: Array<{ conversationId: string; messageId: string; subject: string; summary: string; intent: string; category: string; urgency: string; receivedAt: string; relevance: number | null; status?: string; unreadCount?: number; hasAttachments?: boolean }>
+    inboxOperation?: "search" | "filter" | "read" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize" | "create_category"
+    requestPrompt?: string
+    autoSend?: boolean
+    capabilities?: { read?: boolean; reply?: boolean; compose?: boolean; categorize?: boolean; archive?: boolean; trash?: boolean; permanentlyDelete?: boolean }
+    categories?: Array<{ id: string; name: string; color: string; icon: string }>
+    canSend?: boolean
+    inboxDraft?: { conversationId: string | null; recipients: string[]; subject: string; html?: string; text?: string; categoryName?: string }
+    messages?: Array<{ direction: "inbound" | "outbound"; body: string; createdAt: string; attachmentCount: number }>
+    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change" | "template_change" | "inbox_action"; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; status: "pending" | "processing" | "confirmed" | "cancelled" | "expired" | "conflict" | "failed"; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string; template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply"; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null } }
   } | null
   execution?: Pick<AiTeamExecution, "id" | "status" | "intent" | "resultSummary" | "model" | "inputTokens" | "outputTokens" | "creditsCharged" | "estimatedCostUsd" | "durationMs" | "steps"> | null
   model?: string | null
@@ -1543,6 +1562,36 @@ export type AiTeamAdminCatalog = {
   lastExecutionAt: string | null
 }
 
+export type AiKnowledgeStep = { title: string; body: string; icon: string; path: string }
+export type AiKnowledgeContent = {
+  title: string
+  kind: "tutorial" | "playbook"
+  topic: string
+  audience: "creator" | "business" | "both"
+  language: "pt" | "en" | "both"
+  tags: string[]
+  summary: string
+  body: string
+  steps: AiKnowledgeStep[]
+}
+export type AiKnowledgeDocument = {
+  id: string
+  slug: string
+  draft: AiKnowledgeContent
+  published: AiKnowledgeContent | null
+  status: "draft" | "published" | "draft_update" | "archived"
+  publishedVersion: number
+  publishedAt: string | null
+  updatedAt: string
+  createdAt: string
+  createdByUserId: string
+  updatedByUserId: string
+  publishedByUserId: string | null
+  embedded: boolean
+}
+export type AiPlatformGuardrail = { id: string; title: string; detail: string; enforcement: string; source: string }
+export type AiKnowledgeLibrary = { documents: AiKnowledgeDocument[]; guardrails: AiPlatformGuardrail[]; semanticConfigured: boolean }
+
 export type AiTeamUsage = {
   days: number
   summary: { calls: number; succeeded: number; failed: number; inputTokens: number; outputTokens: number; totalTokens: number; credits: number; estimatedCostUsd: number | null; averageDurationMs: number }
@@ -1602,7 +1651,7 @@ export function deleteCreatorManagerConversation(id: string) {
   return aiTeamRequest<{ ok: boolean }>(`manager/conversations/${encodeURIComponent(id)}`, { method: "DELETE" })
 }
 
-export function sendCreatorManagerMessage(id: string, content: string, requestId: string, context?: { selectedBrandId?: string; selectedTemplateId?: string; selectedBrandContactEmails?: string[] }) {
+export function sendCreatorManagerMessage(id: string, content: string, requestId: string, context?: { selectedBrandId?: string; selectedTemplateId?: string; selectedBrandContactEmails?: string[]; selectedInboxConversationId?: string }) {
   return aiTeamRequest<{ conversationId: string; message: AiTeamChatMessage; execution: AiTeamExecution; credits: AiCreditsStatus | null; errorCode: string | null }>(`manager/conversations/${encodeURIComponent(id)}/messages`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, requestId, context }),
   })
@@ -1619,14 +1668,42 @@ export function transcribeCreatorManagerAudio(audio: Blob, durationMs: number) {
   })
 }
 
-export function decideCreatorManagerAction(conversationId: string, actionId: string, decision: "confirm" | "cancel") {
-  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled"; username?: string; domain?: string; code?: string; ownerName?: string; operation?: "create" | "update" | "delete"; name?: string; templateType?: "initial" | "followup" | "opened_noreply" }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }),
+export function decideCreatorManagerAction(conversationId: string, actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) {
+  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled" | "failed" | "expired"; username?: string; domain?: string; code?: string; ownerName?: string; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; name?: string; templateType?: "initial" | "followup" | "opened_noreply"; message?: string; sent?: number; failedCount?: number; conversationIds?: string[] }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, payload }),
   })
 }
 
 export function getAdminAiTeamCatalog() {
   return aiTeamRequest<AiTeamAdminCatalog>("admin/catalog")
+}
+
+export function getAdminAiKnowledge() {
+  return aiTeamRequest<AiKnowledgeLibrary>("admin/knowledge")
+}
+
+export function createAdminAiKnowledge(draft: AiKnowledgeContent) {
+  return aiTeamRequest<{ document: AiKnowledgeDocument }>("admin/knowledge", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft),
+  })
+}
+
+export function updateAdminAiKnowledge(id: string, draft: AiKnowledgeContent) {
+  return aiTeamRequest<{ document: AiKnowledgeDocument }>(`admin/knowledge/${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft),
+  })
+}
+
+export function publishAdminAiKnowledge(id: string) {
+  return aiTeamRequest<{ document: AiKnowledgeDocument; embedded: boolean }>(`admin/knowledge/${encodeURIComponent(id)}/publish`, { method: "POST" })
+}
+
+export function unpublishAdminAiKnowledge(id: string) {
+  return aiTeamRequest<{ document: AiKnowledgeDocument }>(`admin/knowledge/${encodeURIComponent(id)}/unpublish`, { method: "POST" })
+}
+
+export function deleteAdminAiKnowledge(id: string) {
+  return aiTeamRequest<{ ok: boolean }>(`admin/knowledge/${encodeURIComponent(id)}`, { method: "DELETE" })
 }
 
 export function listAdminAiTeamExecutions(params: Record<string, string | number | undefined> = {}) {

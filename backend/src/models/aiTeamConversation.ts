@@ -17,7 +17,7 @@ const AiTeamMessageSchema = new Schema({
 
 const AiTeamPendingActionSchema = new Schema({
   actionId: { type: String, required: true, maxlength: 48 },
-  type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send"], required: true },
+  type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "inbox_action"], required: true },
   status: { type: String, enum: ["pending", "processing", "confirmed", "cancelled", "expired", "conflict", "failed"], default: "pending" },
   currentUsername: { type: String, default: null, maxlength: 30 },
   requestedUsername: { type: String, default: null, maxlength: 30 },
@@ -37,6 +37,14 @@ const AiTeamPendingActionSchema = new Schema({
   brandSendSubject: { type: String, default: null, maxlength: 180 },
   brandSendText: { type: String, default: null, maxlength: 6000 },
   brandSendContactEmails: { type: [String], default: [] },
+  inboxOperation: { type: String, enum: ["reply", "compose", "archive", "unarchive", "trash", "restore", "delete_permanently", "categorize"], default: null },
+  inboxConversationId: { type: Schema.Types.ObjectId, ref: "Conversation", default: null },
+  inboxRecipients: { type: [String], default: [] },
+  inboxSubject: { type: String, default: null, maxlength: 180 },
+  inboxHtml: { type: String, default: null, maxlength: 16000 },
+  inboxText: { type: String, default: null, maxlength: 12000 },
+  inboxCategoryId: { type: Schema.Types.ObjectId, ref: "InboxCategory", default: null },
+  inboxCategoryName: { type: String, default: null, maxlength: 40 },
   createdAt: { type: Date, default: Date.now },
   expiresAt: { type: Date, required: true },
   completedAt: { type: Date, default: null },

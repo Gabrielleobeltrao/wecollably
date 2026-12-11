@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { createPortal } from "react-dom"
 import { useNavigate } from "react-router-dom"
 import {
-  ArrowLeft, ArrowUp, ArrowUpRight, Bot, Camera, Check, ChevronDown, Database, Eye, EyeOff, LoaderCircle, LockKeyhole,
+  ArrowLeft, ArrowUp, ArrowUpRight, BookOpen, Bot, Building2, Camera, Check, ChevronDown, CircleHelp, Database, Eye, EyeOff, FileText, House, Inbox, LoaderCircle, LockKeyhole,
   Maximize2, MessageCircle, MessageSquarePlus, Mic, Monitor, MoreHorizontal, Pencil, Play, Search, Settings2, Smartphone, Square,
-  Mail, Sparkles, Trash2, X,
+  Mail, MailPlus, Megaphone, Paperclip, Send, Sparkles, Trash2, Upload, UserRound, X,
 } from "lucide-react"
 import {
   createCreatorManagerConversation, deleteCreatorManagerConversation,
@@ -12,7 +12,7 @@ import {
   API_ORIGIN, deleteMyCreatorProfilePhoto, fetchCurrentUser, getBrand, getCreatorManagerConversation, getCreatorManagerSettings,
   listCreatorManagerConversations, listEmailDrafts, renameCreatorManagerConversation,
   saveProfile, sendCreatorManagerMessage, transcribeCreatorManagerAudio, updateCreatorManagerSettings, uploadMyCreatorProfilePhoto,
-  type AiTeamChatConversation, type AiTeamChatMessage, type AiTeamSettings, type Brand as ApiBrand, type EmailDraft,
+  type AiTeamChatConversation, type AiTeamChatMessage, type AiTeamSettings, type Brand as ApiBrand, type EmailDraft, type ReplyAttachment,
 } from "../lib/api"
 import { aiAgentDisplayName, aiAgentFunction, aiAgentType } from "../lib/aiAgentDisplay"
 import BrandPopup from "./BrandPopup"
@@ -20,6 +20,7 @@ import CreatorProfileBannerArtwork from "./CreatorProfileBannerArtwork"
 import CreatorTierBannerEffects from "./CreatorTierBannerEffects"
 import { normalizeCreatorProfilePhoto } from "../lib/creatorProfilePhoto"
 import { CREATOR_PROFILE_BANNERS, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
+import SimpleEmailEditor from "./SimpleEmailEditor"
 
 type ChatMessage = AiTeamChatMessage
 type ManagerBrandSearchResult = { id: string; name: string; description: string; tags: string[]; matchedTerms?: string[]; eligibleContactCount: number; replyRate: number | null }
@@ -39,13 +40,21 @@ const DEMO_AGENT_ACTIVITY = [
   { agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "workflow" },
   { agentId: "pitch-writer", agentName: "Pitch Writer", kind: "specialist" },
 ] as const
-const STARTER_PROMPTS = ["What is my current bio?", "Draft a new bio", "Manage my email templates", "Search brands by category", "Index my inbox for search"]
+const STARTER_PROMPTS = ["What is my current bio?", "Draft a new bio", "Manage my email templates", "Search brands by category", "Search my inbox"]
 const DEFAULT_SETTINGS: AiTeamSettings = {
   inboxReadEnabled: false,
   inboxEmbeddingEnabled: false,
   inboxAutoIndexEnabled: false,
   inboxAutoIndexIndexedCount: 0,
   inboxCategoryWriteEnabled: false,
+  inboxReplyEnabled: false,
+  inboxComposeEnabled: false,
+  inboxReplyTriageEnabled: false,
+  inboxAutoReplyGiftOnlyEnabled: false,
+  inboxAutoSharePrimaryAddressEnabled: false,
+  inboxArchiveEnabled: false,
+  inboxTrashEnabled: false,
+  inboxPermanentDeleteEnabled: false,
   autoCategorizeEnabled: false,
   autoCategorizeIntervalHours: 24,
   inboxDigestEnabled: false,
@@ -418,7 +427,7 @@ export default function CreatorManagerChat() {
     } catch (cause: any) { setError(friendlyError(cause)) }
   }
 
-  async function submitManagerRequest(content: string, context?: { selectedBrandId?: string; selectedTemplateId?: string; selectedBrandContactEmails?: string[] }) {
+  async function submitManagerRequest(content: string, context?: { selectedBrandId?: string; selectedTemplateId?: string; selectedBrandContactEmails?: string[]; selectedInboxConversationId?: string }) {
     if (!content || sending) return
     if (selectedConversation?.id === DEMO_TEMPLATES_PREVIEW_ID) {
       const createdAt = new Date().toISOString()
@@ -476,6 +485,54 @@ export default function CreatorManagerChat() {
       setConversations((items) => items.map((item) => item.id === conversationId
         ? { ...item, title, preview: assistant.content, updatedAt: new Date().toISOString(), messages: [...item.messages, assistant] }
         : item))
+      const inboxPending = assistant.metadata?.kind === "inbox_action" && assistant.metadata.autoSend === true
+        ? assistant.metadata.pendingAction
+        : null
+      const inboxPendingActionId = inboxPending?.actionId
+      if (inboxPendingActionId) {
+        try {
+          const inboxDraft = assistant.metadata?.inboxDraft
+          const sent = await decideCreatorManagerAction(conversationId, inboxPendingActionId, "confirm", {
+            subject: inboxDraft?.subject || "",
+            html: inboxDraft?.html || "",
+            text: inboxDraft?.text || "",
+            recipientEmails: inboxDraft?.recipients || [],
+          })
+          setConversations((items) => items.map((item) => item.id !== conversationId ? item : {
+            ...item,
+            preview: sent.message || "Inbox message sent.",
+            messages: item.messages.map((entry) => entry.id !== assistant.id ? entry : {
+              ...entry,
+              content: sent.message || "Inbox message sent.",
+              metadata: entry.metadata ? { ...entry.metadata, autoSend: false, pendingAction: { ...inboxPending, actionId: inboxPendingActionId, status: sent.status } } : entry.metadata,
+            }),
+          }))
+          window.dispatchEvent(new Event("wecollably:inbox-updated"))
+          try {
+            const fresh = await getCreatorManagerConversation(conversationId)
+            setConversations((items) => items.map((item) => item.id === conversationId
+              ? { ...item, messages: fresh.conversation.messages || [] }
+              : item))
+          } catch {}
+        } catch (sendError: any) {
+          const sendFailure = friendlyError(sendError)
+          setError(sendFailure)
+          setConversations((items) => items.map((item) => item.id !== conversationId ? item : {
+            ...item,
+            messages: item.messages.map((entry) => entry.id !== assistant.id ? entry : {
+              ...entry,
+              content: `The draft is ready, but the send did not complete: ${sendFailure}`,
+              metadata: entry.metadata ? { ...entry.metadata, autoSend: false, pendingAction: { ...inboxPending, actionId: inboxPendingActionId, status: "failed" } } : entry.metadata,
+            }),
+          }))
+          try {
+            const fresh = await getCreatorManagerConversation(conversationId)
+            setConversations((items) => items.map((item) => item.id === conversationId
+              ? { ...item, messages: fresh.conversation.messages || [] }
+              : item))
+          } catch {}
+        }
+      }
     } catch (cause: any) {
       setError(friendlyError(cause))
       if (conversation) {
@@ -707,6 +764,32 @@ export default function CreatorManagerChat() {
     navigate(`/inbox?conv=${encodeURIComponent(conversationId)}`)
   }
 
+  function selectInboxConversation(conversationId: string, operation: string, requestPrompt?: string) {
+    if (!conversationId || sending) return
+    const prompt = requestPrompt?.trim() || ({
+      read: "Open and summarize this selected inbox conversation.",
+      reply: "Draft a reply to this selected inbox conversation.",
+      archive: "Archive this selected inbox conversation.",
+      unarchive: "Move this selected archived inbox conversation back to Inbox.",
+      trash: "Move this selected inbox conversation to Trash.",
+      restore: "Restore this selected inbox conversation from Trash.",
+      delete_permanently: "Permanently delete this selected conversation from Trash.",
+      categorize: "Categorize this selected inbox conversation.",
+    } as Record<string, string>)[operation] || "Open this selected inbox conversation."
+    void submitManagerRequest(prompt, { selectedInboxConversationId: conversationId })
+  }
+
+  function chooseInboxCategory(conversationId: string, categoryName: string) {
+    if (!conversationId || !categoryName || sending) return
+    void submitManagerRequest(`Categorize this selected inbox conversation as “${categoryName}”.`, { selectedInboxConversationId: conversationId })
+  }
+
+  function createInboxCategory(name: string) {
+    const value = name.trim().replace(/\s+/g, " ")
+    if (!value || sending) return
+    void submitManagerRequest(`Create an inbox category named “${value}”.`)
+  }
+
   function chooseFeaturedWorkAction(url: string, action: "remove" | "hide" | "show") {
     if (!url || sending) return
     if (selectedConversation?.id === DEMO_FEATURED_WORK_PREVIEW_ID) {
@@ -827,7 +910,7 @@ export default function CreatorManagerChat() {
     }
   }
 
-  async function decideUsernameChange(actionId: string, decision: "confirm" | "cancel") {
+  async function decideUsernameChange(actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) {
     if (!selectedConversation || usernameActionBusy) return
     if (selectedConversation.id === DEMO_TEMPLATES_PREVIEW_ID) {
       const status = decision === "confirm" ? "confirmed" : "cancelled"
@@ -851,7 +934,7 @@ export default function CreatorManagerChat() {
     setUsernameActionBusy(true)
     setError("")
     try {
-      const result = await decideCreatorManagerAction(selectedConversation.id, actionId, decision)
+      const result = await decideCreatorManagerAction(selectedConversation.id, actionId, decision, payload)
       setConversations((items) => items.map((conversation) => conversation.id !== selectedConversation.id ? conversation : {
         ...conversation,
         messages: conversation.messages.map((message) => {
@@ -859,6 +942,7 @@ export default function CreatorManagerChat() {
           const pending = metadata?.pendingAction
           if (!metadata || !pending || pending.actionId !== actionId) return message
           const isTemplateAction = metadata.kind === "creator_template_change"
+          const isInboxAction = pending.type === "inbox_action"
           return {
             ...message,
             content: isTemplateAction
@@ -869,6 +953,8 @@ export default function CreatorManagerChat() {
                 : pending.operation === "delete"
                   ? "Template deletion cancelled. Your saved template is unchanged."
                   : "Template change cancelled. Your saved template is unchanged."
+              : isInboxAction
+                ? result.message || (result.status === "confirmed" ? "Inbox action completed." : "Inbox action cancelled. No inbox changes were made.")
               : pending.type === "affiliate_support_change"
               ? result.status === "confirmed"
                 ? `Creator Support is now assigned to ${result.ownerName || "the selected creator"} with code ${result.code || pending.requestedCode}. Previously confirmed affiliate payments remain unchanged.`
@@ -880,6 +966,15 @@ export default function CreatorManagerChat() {
           }
         }),
       }))
+      if (result.status === "confirmed" && selectedConversation.messages.some((message) => message.metadata?.pendingAction?.actionId === actionId && message.metadata?.pendingAction?.type === "inbox_action")) {
+        window.dispatchEvent(new Event("wecollably:inbox-updated"))
+        try {
+          const fresh = await getCreatorManagerConversation(selectedConversation.id)
+          setConversations((items) => items.map((item) => item.id === selectedConversation.id
+            ? { ...item, messages: fresh.conversation.messages || [] }
+            : item))
+        } catch {}
+      }
       if (result.status === "confirmed" && result.operation && ["create", "update", "delete"].includes(result.operation)) {
         try {
           const freshUser = await fetchCurrentUser({ globalLoading: false })
@@ -1004,6 +1099,7 @@ export default function CreatorManagerChat() {
             <button type="button" onClick={() => setMobileView("list")} aria-label="Back to conversations" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#766f86] hover:bg-[#f5f2f8] md:hidden"><ArrowLeft size={16} /></button>
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#f0ebf8] text-[#66558f]"><Bot size={15} /></span>
             <div className="min-w-0 flex-1"><h3 className="truncate text-[10px] font-extrabold text-[#413a55]">{selectedConversation?.title || "New conversation"}</h3><p className="mt-0.5 text-[8px] text-[#9690a4]">Manager · inbox and category workflows</p></div>
+            <button type="button" onClick={() => setDraft("Compose a new email. Ask me for any missing recipient or message details, then prepare an editable draft.")} aria-label="Start a new inbox email" title="New inbox email" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#766f86] hover:bg-[#f5f2f8]"><MailPlus size={14} /></button>
             <button type="button" onClick={() => void startNewConversation()} aria-label="Start a new conversation" title="New conversation" className="hidden h-8 w-8 shrink-0 place-items-center rounded-full text-[#766f86] hover:bg-[#f5f2f8] sm:grid"><MessageSquarePlus size={14} /></button>
           </div>
 
@@ -1016,7 +1112,7 @@ export default function CreatorManagerChat() {
               <div className="mt-4 flex flex-wrap justify-center gap-1.5">{STARTER_PROMPTS.map((prompt) => <button key={prompt} type="button" onClick={() => setDraft(prompt)} className="rounded-full border border-[#e7e2ef] bg-white px-2.5 py-1.5 text-[8px] font-semibold text-[#716a83] transition hover:border-[#cfc2e0] hover:text-[#51417a]">{prompt}</button>)}</div>
             </div> : <>
               <div className="mb-4 text-center"><span className="rounded-full border border-[#ece8f2] bg-white px-2.5 py-1 text-[8px] font-semibold text-[#9891a5]">Private Manager conversation</span></div>
-              {selectedConversation.messages.map((message, index) => <ChatMessage key={message.id} message={message} demoFeaturedWorkPreview={selectedConversation.id === DEMO_FEATURED_WORK_PREVIEW_ID} demoTextChoicePreview={selectedConversation.id === DEMO_TEXT_CHOICE_PREVIEW_ID} demoTemplatePreview={selectedConversation.id === DEMO_TEMPLATES_PREVIEW_ID} textChoicePending={selectedConversation.id === DEMO_TEXT_CHOICE_PREVIEW_ID || index === selectedConversation.messages.length - 1} demoNotice={selectedConversation.id === DEMO_FEATURED_WORK_PREVIEW_ID ? demoFeaturedWorkNotice : ""} profilePhotoHasPhoto={profilePhotoExists ?? (message.metadata?.kind === "profile_photo_actions" && message.metadata.hasPhoto === true)} profilePhotoUrl={profilePhotoUrl} profilePhotoBusy={profilePhotoBusy} profilePhotoNotice={profilePhotoNotice} onUploadProfilePhoto={uploadProfilePhoto} onRemoveProfilePhoto={removeProfilePhoto} bannerBusyId={bannerBusyId} bannerNotice={bannerNotice} onChooseProfileBanner={chooseProfileBanner} onDraftPitch={draftPitchForBrand} onStartBrandOutreach={startBrandOutreach} brandPitchDraftEnabled={settings.brandPitchDraftEnabled} brandComposerLoadingId={brandComposerLoadingId} onApplyBioDraft={applyBioDraft} onOpenDraft={openSavedDraft} onOpenInboxConversation={openInboxConversation} onIndexNext={() => void submitManagerRequest("Index the next batch of recent inbox messages for search.")} onChooseFeaturedWorkAction={chooseFeaturedWorkAction} onChooseBrandContacts={(emails, language) => void submitManagerRequest(language === "pt" ? `Enviar para ${emails.length} contato(s) selecionado(s).` : `Send to ${emails.length} selected contact(s).`, { selectedBrandContactEmails: emails })} onChooseTextChoice={(option) => void submitManagerRequest(option.value)} onChooseTemplate={chooseTemplateAction} onDecideUsername={decideUsernameChange} actionDisabled={sending || !canUseAI} usernameActionDisabled={sending || usernameActionBusy} />)}
+              {selectedConversation.messages.map((message, index) => <ChatMessage key={message.id} message={message} onOpenKnowledgePath={(path) => { if (path.startsWith("/") && !path.startsWith("//")) navigate(path) }} demoFeaturedWorkPreview={selectedConversation.id === DEMO_FEATURED_WORK_PREVIEW_ID} demoTextChoicePreview={selectedConversation.id === DEMO_TEXT_CHOICE_PREVIEW_ID} demoTemplatePreview={selectedConversation.id === DEMO_TEMPLATES_PREVIEW_ID} textChoicePending={selectedConversation.id === DEMO_TEXT_CHOICE_PREVIEW_ID || index === selectedConversation.messages.length - 1} demoNotice={selectedConversation.id === DEMO_FEATURED_WORK_PREVIEW_ID ? demoFeaturedWorkNotice : ""} profilePhotoHasPhoto={profilePhotoExists ?? (message.metadata?.kind === "profile_photo_actions" && message.metadata.hasPhoto === true)} profilePhotoUrl={profilePhotoUrl} profilePhotoBusy={profilePhotoBusy} profilePhotoNotice={profilePhotoNotice} onUploadProfilePhoto={uploadProfilePhoto} onRemoveProfilePhoto={removeProfilePhoto} bannerBusyId={bannerBusyId} bannerNotice={bannerNotice} onChooseProfileBanner={chooseProfileBanner} onDraftPitch={draftPitchForBrand} onStartBrandOutreach={startBrandOutreach} brandPitchDraftEnabled={settings.brandPitchDraftEnabled} brandComposerLoadingId={brandComposerLoadingId} onApplyBioDraft={applyBioDraft} onOpenDraft={openSavedDraft} onOpenInboxConversation={openInboxConversation} onSelectInboxConversation={selectInboxConversation} onChooseInboxCategory={chooseInboxCategory} onCreateInboxCategory={createInboxCategory} onIndexNext={() => void submitManagerRequest("Index the next batch of recent inbox messages for search.")} onChooseFeaturedWorkAction={chooseFeaturedWorkAction} onChooseBrandContacts={(emails, language) => void submitManagerRequest(language === "pt" ? `Enviar para ${emails.length} contato(s) selecionado(s).` : `Send to ${emails.length} selected contact(s).`, { selectedBrandContactEmails: emails })} onChooseTextChoice={(option) => void submitManagerRequest(option.value)} onChooseTemplate={chooseTemplateAction} onDecideUsername={decideUsernameChange} actionDisabled={sending || !canUseAI} usernameActionDisabled={sending || usernameActionBusy} />)}
               {demoLoadingPreviewEnabled && selectedConversation?.id === DEMO_LOADING_PREVIEW_ID && !sending
                 ? <DemoAgentThinkingIndicator />
                 : sending ? <TypingIndicator /> : null}
@@ -1101,6 +1197,14 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
         next.inboxEmbeddingEnabled = false
         next.inboxAutoIndexEnabled = false
         next.inboxCategoryWriteEnabled = false
+        next.inboxReplyEnabled = false
+        next.inboxComposeEnabled = false
+        next.inboxReplyTriageEnabled = false
+        next.inboxAutoReplyGiftOnlyEnabled = false
+        next.inboxAutoSharePrimaryAddressEnabled = false
+        next.inboxArchiveEnabled = false
+        next.inboxTrashEnabled = false
+        next.inboxPermanentDeleteEnabled = false
         next.autoCategorizeEnabled = false
         next.inboxDigestEnabled = false
       }
@@ -1108,6 +1212,15 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
         next.inboxReadEnabled = true
       }
       if (key === "inboxCategoryWriteEnabled" && !value) next.autoCategorizeEnabled = false
+      if (key === "inboxReplyEnabled" && !value) {
+        next.inboxAutoReplyGiftOnlyEnabled = false
+        next.inboxAutoSharePrimaryAddressEnabled = false
+      }
+      if (key === "inboxReplyTriageEnabled" && !value) {
+        next.inboxAutoReplyGiftOnlyEnabled = false
+        next.inboxAutoSharePrimaryAddressEnabled = false
+      }
+      if (key === "inboxAutoReplyGiftOnlyEnabled" && !value) next.inboxAutoSharePrimaryAddressEnabled = false
       return next
     })
     setSaved(false)
@@ -1154,7 +1267,15 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
         <SettingToggle title="Allow Manager to read my inbox" description={canAutoIndexInbox && draft.inboxAutoIndexEnabled ? "Max prepares all inbound messages, including marketing, for search automatically. The configured AI model processes excerpts of up to 650 characters; it saves short metadata, not raw email bodies. When semantic search is enabled, only derived metadata is sent to Voyage." : "When you request search, indexing, or organization, selected inbound message excerpts are processed by the configured AI service. Saved analysis contains short metadata, not the raw email body."} checked={draft.inboxReadEnabled} onChange={(value) => toggle("inboxReadEnabled", value)} />
         <SettingToggle title="Enable semantic inbox search" description="With your permission, WeCollably saves compact summaries and sends those derived summaries to Voyage AI to create private search embeddings. Raw email bodies are not sent to Voyage by this setting; Voyage usage may have separate provider charges." checked={draft.inboxEmbeddingEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxEmbeddingEnabled", value)} />
         <SettingToggle title="Automatically index my inbox (Max)" description={canAutoIndexInbox ? `Max prepares old and new inbound messages for Manager search in background batches of eight. Provider usage is covered by the platform, not deducted from your monthly AI credits. You can pause this anytime. ${formatCompact(draft.inboxAutoIndexIndexedCount)} messages indexed so far.` : draft.inboxAutoIndexEnabled ? "Indexing is paused until this account has Max again. Turn it off to keep it paused if you upgrade later." : canUseAI ? "Automatic inbox indexing is available only for active Creator Max accounts. Admin and demo workspaces are excluded." : "Upgrade to Max to automatically prepare old and new inbound messages for Manager search."} checked={draft.inboxAutoIndexEnabled} disabled={!canAutoIndexInbox && !draft.inboxAutoIndexEnabled} onChange={(value) => toggle("inboxAutoIndexEnabled", value)} />
-        <SettingToggle title="Create categories and organize inbox" description="Allow category creation and assignment to your conversations. Email sending, replies, archive, and deletion are never enabled by this permission." checked={draft.inboxCategoryWriteEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxCategoryWriteEnabled", value)} />
+        <SettingToggle title="Create categories and organize inbox" description="Allow category creation and assignment to your conversations. Other inbox actions have separate permissions below." checked={draft.inboxCategoryWriteEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxCategoryWriteEnabled", value)} />
+        <SettingToggle title="Send replies from Manager chat" description="Allow the Manager to send a reply after an explicit send request in chat or after you confirm the prepared draft. The existing inbox reply handler still enforces threading, attachments, cooldowns, and delivery rules." checked={draft.inboxReplyEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxReplyEnabled", value)} />
+        <SettingToggle title="Review incoming inbox messages in Manager (Max)" description="Analyze each new message, whether it starts a conversation or replies to one, save its inbox and risk metadata together, and post a private review note when you need to decide. This does not accept terms or send a reply." checked={draft.inboxReplyTriageEnabled} disabled={!canAutoIndexInbox || !draft.inboxReadEnabled} onChange={(value) => toggle("inboxReplyTriageEnabled", value)} />
+        <SettingToggle title="Auto-reply only to no-obligation PR gifts" description="Allow a thank-you reply only when the message clearly offers a gifted product with no required post, video, payment, contract, usage rights, exclusivity, or deadline. Ambiguous messages or anything requiring your decision go to Manager chat for review." checked={draft.inboxAutoReplyGiftOnlyEnabled} disabled={!canAutoIndexInbox || !draft.inboxReplyTriageEnabled || !draft.inboxReplyEnabled || !draft.inboxReadEnabled} onChange={(value) => toggle("inboxAutoReplyGiftOnlyEnabled", value)} />
+        <SettingToggle title="Share my saved shipping address for eligible PR gifts" description="Separate permission to send your saved primary (or only) address to the exact sender of a qualifying no-obligation PR offer. If no complete address is saved or the message is unclear, nothing is sent and Manager asks you to review it." checked={draft.inboxAutoSharePrimaryAddressEnabled} disabled={!canAutoIndexInbox || !draft.inboxAutoReplyGiftOnlyEnabled} onChange={(value) => toggle("inboxAutoSharePrimaryAddressEnabled", value)} />
+        <SettingToggle title="Send new emails from Manager chat" description="Allow the Manager to send a new email after an explicit send request in chat or after you confirm the prepared draft. Confirm recipients, subject, body, and attachments; existing recipient and monthly quota checks still apply." checked={draft.inboxComposeEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxComposeEnabled", value)} />
+        <SettingToggle title="Archive conversations from Manager chat" description="Allow archive and restore actions from chat. Each change is shown for confirmation before it is applied." checked={draft.inboxArchiveEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxArchiveEnabled", value)} />
+        <SettingToggle title="Move conversations to Trash from Manager chat" description="Allow moving selected conversations to Trash. The existing recovery window is preserved; each action asks for confirmation." checked={draft.inboxTrashEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxTrashEnabled", value)} />
+        <SettingToggle title="Permanently delete trashed conversations" description="Allow permanent deletion only for conversations already in Trash. Manager always asks for a separate confirmation." checked={draft.inboxPermanentDeleteEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxPermanentDeleteEnabled", value)} />
         <p className="px-1 text-[8px] leading-4 text-[#9690a4]">Turning off semantic search removes saved embeddings but keeps metadata. Turning off inbox access removes both metadata and embeddings for this account.</p>
       </div>
 
@@ -1436,11 +1557,19 @@ function createDemoCreatorTemplatesPreviewConversation(): Conversation {
   return { id: DEMO_TEMPLATES_PREVIEW_ID, title: "Demonstração · templates", updatedAt: createdAt, preview: "Listar, criar, visualizar, editar e excluir templates", unreadCount: 0, messages }
 }
 
-function ChatMessage({ message, onDraftPitch, onStartBrandOutreach, brandPitchDraftEnabled = true, brandComposerLoadingId, onApplyBioDraft, onOpenDraft, onOpenInboxConversation, onIndexNext, onChooseFeaturedWorkAction, onChooseBrandContacts, onChooseTextChoice, onChooseTemplate, onDecideUsername, onUploadProfilePhoto, onRemoveProfilePhoto, onChooseProfileBanner, actionDisabled = false, usernameActionDisabled = false, demoFeaturedWorkPreview = false, demoTextChoicePreview = false, demoTemplatePreview = false, textChoicePending = false, demoNotice = "", profilePhotoHasPhoto = false, profilePhotoUrl, profilePhotoBusy = false, profilePhotoNotice = "", bannerBusyId = null, bannerNotice = "" }: { message: ChatMessage; onDraftPitch?: (brand: ManagerBrandSearchResult) => void; onStartBrandOutreach?: (brand: ManagerBrandSearchResult) => void; brandPitchDraftEnabled?: boolean; brandComposerLoadingId?: string | null; onApplyBioDraft?: (bio: string) => void; onOpenDraft?: (draftId: string) => void; onOpenInboxConversation?: (conversationId: string) => void; onIndexNext?: () => void; onChooseFeaturedWorkAction?: (url: string, action: "remove" | "hide" | "show") => void; onChooseBrandContacts?: (emails: string[], language: "pt" | "en") => void; onChooseTextChoice?: (option: { label: string; value: string }) => void; onChooseTemplate?: (id: string, name: string, action: "read" | "update" | "delete") => void; onDecideUsername?: (actionId: string, decision: "confirm" | "cancel") => void; onUploadProfilePhoto?: (file?: File) => void; onRemoveProfilePhoto?: () => void; onChooseProfileBanner?: (bannerId: string) => void; actionDisabled?: boolean; usernameActionDisabled?: boolean; demoFeaturedWorkPreview?: boolean; demoTextChoicePreview?: boolean; demoTemplatePreview?: boolean; textChoicePending?: boolean; demoNotice?: string; profilePhotoHasPhoto?: boolean; profilePhotoUrl?: string | null; profilePhotoBusy?: boolean; profilePhotoNotice?: string; bannerBusyId?: string | null; bannerNotice?: string }) {
+const KNOWLEDGE_ICON_COMPONENTS = { help: CircleHelp, home: House, profile: UserRound, brands: Building2, inbox: Inbox, templates: FileText, settings: Settings2, search: Search, email: Mail, upload: Upload, sparkles: Sparkles, campaign: Megaphone }
+
+function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandOutreach, brandPitchDraftEnabled = true, brandComposerLoadingId, onApplyBioDraft, onOpenDraft, onOpenInboxConversation, onSelectInboxConversation, onChooseInboxCategory, onCreateInboxCategory, onIndexNext, onChooseFeaturedWorkAction, onChooseBrandContacts, onChooseTextChoice, onChooseTemplate, onDecideUsername, onUploadProfilePhoto, onRemoveProfilePhoto, onChooseProfileBanner, actionDisabled = false, usernameActionDisabled = false, demoFeaturedWorkPreview = false, demoTextChoicePreview = false, demoTemplatePreview = false, textChoicePending = false, demoNotice = "", profilePhotoHasPhoto = false, profilePhotoUrl, profilePhotoBusy = false, profilePhotoNotice = "", bannerBusyId = null, bannerNotice = "" }: { message: ChatMessage; onOpenKnowledgePath?: (path: string) => void; onDraftPitch?: (brand: ManagerBrandSearchResult) => void; onStartBrandOutreach?: (brand: ManagerBrandSearchResult) => void; brandPitchDraftEnabled?: boolean; brandComposerLoadingId?: string | null; onApplyBioDraft?: (bio: string) => void; onOpenDraft?: (draftId: string) => void; onOpenInboxConversation?: (conversationId: string) => void; onSelectInboxConversation?: (conversationId: string, operation: string, requestPrompt?: string) => void; onChooseInboxCategory?: (conversationId: string, categoryName: string) => void; onCreateInboxCategory?: (name: string) => void; onIndexNext?: () => void; onChooseFeaturedWorkAction?: (url: string, action: "remove" | "hide" | "show") => void; onChooseBrandContacts?: (emails: string[], language: "pt" | "en") => void; onChooseTextChoice?: (option: { label: string; value: string }) => void; onChooseTemplate?: (id: string, name: string, action: "read" | "update" | "delete") => void; onDecideUsername?: (actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) => void; onUploadProfilePhoto?: (file?: File) => void; onRemoveProfilePhoto?: () => void; onChooseProfileBanner?: (bannerId: string) => void; actionDisabled?: boolean; usernameActionDisabled?: boolean; demoFeaturedWorkPreview?: boolean; demoTextChoicePreview?: boolean; demoTemplatePreview?: boolean; textChoicePending?: boolean; demoNotice?: string; profilePhotoHasPhoto?: boolean; profilePhotoUrl?: string | null; profilePhotoBusy?: boolean; profilePhotoNotice?: string; bannerBusyId?: string | null; bannerNotice?: string }) {
   if (message.role === "user") return <div className="mb-3 flex justify-end"><div className="max-w-[88%] rounded-2xl rounded-br-md bg-[#67558f] px-3 py-2.5 text-white shadow-sm"><p className="whitespace-pre-wrap text-[10px] leading-4">{message.content}</p></div></div>
   const brandResults = message.metadata?.kind === "brand_search_results" ? message.metadata.brands || [] : []
   const inboxMatches = message.metadata?.kind === "inbox_search" ? message.metadata.results || [] : []
+  const inboxPicker = message.metadata?.kind === "inbox_conversation_picker" ? message.metadata : null
+  const inboxCategoriesPicker = message.metadata?.kind === "inbox_category_picker" ? message.metadata : null
+  const inboxThread = message.metadata?.kind === "inbox_thread_preview" ? message.metadata : null
+  const inboxClarification = message.metadata?.kind === "inbox_reply_clarification" || message.metadata?.kind === "inbox_compose_clarification" ? message.metadata : null
+  const inboxAction = message.metadata?.kind === "inbox_action" ? message.metadata : null
   const inboxIndex = message.metadata?.kind === "inbox_indexed" ? message.metadata : null
+  const inboxReplyReview = message.metadata?.kind === "inbox_reply_review" ? message.metadata : null
   const pendingUsername = message.metadata?.kind === "pending_username_change" ? message.metadata.pendingAction : null
   const pendingSupportCode = message.metadata?.kind === "pending_affiliate_support_change" ? message.metadata.pendingAction : null
   const bioDraft = message.metadata?.kind === "profile_bio_draft" ? message.metadata.bio : null
@@ -1453,10 +1582,12 @@ function ChatMessage({ message, onDraftPitch, onStartBrandOutreach, brandPitchDr
   const templateDetail = message.metadata?.kind === "creator_template_detail" ? message.metadata.template : null
   const templateChange = message.metadata?.kind === "creator_template_change" ? message.metadata.pendingAction : null
   const templateQuota = message.metadata?.kind === "creator_template_quota" ? message.metadata : null
+  const knowledgeSources = message.metadata?.platformKnowledgeSources || []
   const execution = message.execution
   return <div className="mb-3 flex min-w-0 items-end gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-[#f0ebf8] text-[#66558f]"><Bot size={14} /></span><div className="min-w-0 w-full flex-1 rounded-2xl rounded-bl-md border border-[#eeeaf4] bg-white p-3 shadow-[0_2px_8px_rgba(35,28,64,0.035)]">
     {(demoFeaturedWorkPreview || demoTemplatePreview) && <span className="mb-1.5 inline-flex rounded-full border border-[#e5ddf0] bg-[#f7f3fb] px-2 py-0.5 text-[7px] font-bold uppercase tracking-wide text-[#776398]">Visual demo · local only</span>}
     <p className="whitespace-pre-wrap text-[10px] leading-4 text-[#514a66]">{message.content}</p>
+    {knowledgeSources.length > 0 && <section className="mt-3 space-y-2" aria-label="Published WeCollab guidance used"><p className="flex items-center gap-1.5 text-[8px] font-extrabold uppercase tracking-wide text-[#776398]"><BookOpen size={11} /> WeCollab guidance</p>{knowledgeSources.map((source) => <article key={source.id} className="rounded-xl border border-[#e9e2f0] bg-[#fbf9fd] p-2.5"><div className="flex flex-wrap items-center gap-1.5"><span className="rounded-full bg-[#f1edf8] px-2 py-0.5 text-[7px] font-bold uppercase text-[#66558f]">{source.kind === "tutorial" ? "Guide" : "Playbook"}</span><span className="text-[8px] font-bold text-[#49415f]">{source.title}</span><span className="ml-auto text-[7px] text-[#9690a4]">v{source.version}</span></div>{source.summary && <p className="mt-1.5 text-[8px] leading-4 text-[#77718f]">{source.summary}</p>}{source.kind === "tutorial" && source.steps.length > 0 && <ol className="mt-2 space-y-1.5">{source.steps.slice(0, 5).map((step, index) => { const Icon = KNOWLEDGE_ICON_COMPONENTS[step.icon as keyof typeof KNOWLEDGE_ICON_COMPONENTS] || CircleHelp; return <li key={`${source.id}-${index}`} className="flex items-start gap-2 rounded-lg bg-white px-2 py-1.5"><span className="mt-0.5 text-[#7968ad]"><Icon size={11} /></span><span className="min-w-0 flex-1 text-[8px] leading-4 text-[#6f687e]"><strong className="text-[#514786]">{step.title}</strong>{step.body ? ` · ${step.body}` : ""}</span>{step.path.startsWith("/") && !step.path.startsWith("//") && <button type="button" onClick={() => onOpenKnowledgePath?.(step.path)} className="shrink-0 text-[7px] font-bold text-[#66558f] hover:underline">Open</button>}</li> })}</ol>}</article>)}</section>}
     {brandSendContactPicker && <BrandSendContactPicker metadata={brandSendContactPicker} disabled={actionDisabled || !textChoicePending} onSelect={onChooseBrandContacts} />}
     {textChoice && <TextChoicePicker metadata={textChoice} disabled={demoTextChoicePreview ? !textChoicePending : actionDisabled || !textChoicePending} onChoose={onChooseTextChoice} />}
     {message.metadata?.kind === "brand_email_sent" && <section className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-2.5"><p className="text-[9px] font-extrabold text-emerald-800">Email sent · {message.metadata.brandName}{Number(message.metadata.sentCount || 1) > 1 ? ` · ${message.metadata.sentCount} contacts` : ""}</p><p className="mt-1 text-[8px] leading-4 text-emerald-800/75">{message.metadata.internal ? "Delivered through the internal WeCollab inbox; no external email provider or Creator email credits were used." : "Sent through your existing brand outreach service and recorded in your inbox."}</p></section>}
@@ -1465,7 +1596,13 @@ function ChatMessage({ message, onDraftPitch, onStartBrandOutreach, brandPitchDr
     {templateChange && <CreatorTemplateChange pending={templateChange} disabled={demoTemplatePreview ? false : usernameActionDisabled} onDecide={onDecideUsername} />}
     {templateQuota && <TemplateQuotaCard metadata={templateQuota} />}
     {inboxIndex && <section className="mt-3 rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5"><div className="flex items-start gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#f0ebf8] text-[#66558f]"><Database size={13} /></span><div className="min-w-0 flex-1"><p className="text-[8px] font-extrabold text-[#514786]">Inbox search index</p><p className="mt-1 text-[8px] leading-4 text-[#77718f]">{inboxIndex.analyzedCount || 0} new message analyses · {inboxIndex.embeddedCount || 0} embeddings{inboxIndex.semanticReady ? " · semantic ready" : " · text search ready"}</p>{inboxIndex.moreAvailable && <button type="button" disabled={!onIndexNext || actionDisabled} onClick={onIndexNext} className="mt-2 h-7 rounded-full gradient-brand px-3 text-[8px] font-bold text-white disabled:opacity-50">Index next batch</button>}</div></div></section>}
-    {inboxMatches.length > 0 && <div className="mt-3 space-y-2">{inboxMatches.map((result) => <button key={result.messageId} type="button" onClick={() => onOpenInboxConversation?.(result.conversationId)} className="block w-full rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5 text-left transition hover:border-[#cfc3e0] hover:bg-white"><span className="flex items-start justify-between gap-2"><span className="min-w-0 truncate text-[9px] font-extrabold text-[#413a55]">{result.subject}</span><span className="shrink-0 text-[7px] font-medium text-[#9690a4]">{dateLabel(result.receivedAt)}</span></span><span className="mt-1 block line-clamp-2 text-[8px] leading-4 text-[#77718f]">{result.summary}</span><span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[7px] font-semibold text-[#827b92]"><span className="rounded-full bg-[#f0ebf8] px-1.5 py-0.5">{result.category || result.intent.replace(/_/g, " ")}</span>{result.urgency === "high" && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-amber-800">High priority</span>}{result.relevance != null && <span>Relevance {result.relevance}</span>}</span></button>)}</div>}
+    {inboxReplyReview && <InboxReplyReviewCard metadata={inboxReplyReview} disabled={actionDisabled} onOpen={onOpenInboxConversation} />}
+    {inboxMatches.length > 0 && <InboxConversationResults results={inboxMatches} capabilities={message.metadata?.capabilities} disabled={actionDisabled} onSelect={onSelectInboxConversation} onOpen={onOpenInboxConversation} />}
+    {inboxPicker && <InboxConversationResults results={inboxPicker.results || []} capabilities={inboxPicker.capabilities} pickerPrompt={inboxPicker.requestPrompt} pickerOperation={String(inboxPicker.operation || "read")} disabled={actionDisabled} onSelect={onSelectInboxConversation} onOpen={onOpenInboxConversation} />}
+    {inboxCategoriesPicker && <InboxCategoryPicker metadata={inboxCategoriesPicker} disabled={actionDisabled} onChoose={onChooseInboxCategory} onCreate={onCreateInboxCategory} />}
+    {inboxThread && <InboxThreadPreview metadata={inboxThread} disabled={actionDisabled} onOpen={onOpenInboxConversation} onSelect={onSelectInboxConversation} />}
+    {inboxClarification && <InboxClarificationCard metadata={inboxClarification} disabled={actionDisabled} onOpen={onOpenInboxConversation} />}
+    {inboxAction && <InboxActionCard metadata={inboxAction} disabled={actionDisabled || usernameActionDisabled} onDecide={onDecideUsername} />}
     {featuredWorkPicker && <FeaturedWorkActionPicker metadata={featuredWorkPicker} disabled={demoFeaturedWorkPreview ? false : actionDisabled} demoInteractive={demoFeaturedWorkPreview} onChoose={onChooseFeaturedWorkAction} />}
     {demoFeaturedWorkPreview && demoNotice && <p role="status" className="mt-2 rounded-lg border border-emerald-100 bg-emerald-50 px-2.5 py-2 text-[8px] leading-4 text-emerald-800">{demoNotice}</p>}
     {profilePhotoActions && <ProfilePhotoActions hasPhoto={profilePhotoHasPhoto} photoUrl={profilePhotoUrl} busy={profilePhotoBusy} notice={profilePhotoNotice} onUpload={onUploadProfilePhoto} onRemove={onRemoveProfilePhoto} />}
@@ -1478,6 +1615,244 @@ function ChatMessage({ message, onDraftPitch, onStartBrandOutreach, brandPitchDr
     {bioDraft && <section className="mt-3 rounded-xl border border-[#e5dcef] bg-[#faf8fd] p-2.5"><p className="text-[8px] font-extrabold text-[#514786]">Bio draft · review before applying</p><p className="mt-1.5 whitespace-pre-wrap text-[9px] leading-4 text-[#514a66]">{bioDraft}</p><button type="button" disabled={actionDisabled} onClick={() => onApplyBioDraft?.(bioDraft)} className="mt-2 inline-flex h-7 items-center gap-1 rounded-full gradient-brand px-3 text-[8px] font-bold text-white disabled:opacity-50"><Check size={10} /> Use this bio</button></section>}
     {execution?.steps?.length ? <ExecutionTeamTrace steps={execution.steps} /> : null}
   </div></div>
+}
+
+function InboxReplyReviewCard({ metadata, disabled, onOpen }: { metadata: NonNullable<ChatMessage["metadata"]>; disabled: boolean; onOpen?: (conversationId: string) => void }) {
+  const sent = metadata.state === "auto_replied"
+  const conversationId = String(metadata.conversationId || "")
+  return <section className={"mt-3 rounded-xl border p-2.5 " + (sent ? "border-emerald-100 bg-emerald-50/70" : "border-amber-200 bg-amber-50/70")}>
+    <div className="flex items-start gap-2">
+      <span className={"grid h-7 w-7 shrink-0 place-items-center rounded-lg " + (sent ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}><Mail size={12} /></span>
+      <div className="min-w-0 flex-1">
+        <p className={"text-[8px] font-extrabold " + (sent ? "text-emerald-800" : "text-amber-900")}>{sent ? "Safe PR reply sent" : "Your decision needed"}</p>
+        {metadata.subject && <p className="mt-0.5 truncate text-[8px] font-semibold text-[#514a66]">{metadata.subject}</p>}
+        <p className="mt-1 text-[8px] leading-4 text-[#77718f]">{metadata.summary || (sent ? "A fixed acknowledgement was sent after the safety checks passed." : "No reply was sent. Open the thread to review and respond.")}</p>
+      </div>
+    </div>
+    {conversationId && <button type="button" disabled={disabled} onClick={() => onOpen?.(conversationId)} className="mt-2 inline-flex h-7 items-center gap-1 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[8px] font-bold text-[#5e51a8] disabled:opacity-50">Open inbox conversation <ArrowUpRight size={9} /></button>}
+  </section>
+}
+
+type InboxCapabilities = NonNullable<ChatMessage["metadata"]>["capabilities"]
+type InboxResult = NonNullable<NonNullable<ChatMessage["metadata"]>["results"]>[number]
+
+function InboxConversationResults({ results, capabilities, pickerPrompt, pickerOperation, disabled, onSelect, onOpen }: {
+  results: InboxResult[]
+  capabilities?: InboxCapabilities
+  pickerPrompt?: string
+  pickerOperation?: string
+  disabled: boolean
+  onSelect?: (conversationId: string, operation: string, requestPrompt?: string) => void
+  onOpen?: (conversationId: string) => void
+}) {
+  const picker = Boolean(pickerPrompt)
+  return <section className="mt-3 space-y-2" aria-label={picker ? "Select an inbox conversation" : "Inbox search results"}>
+    {results.map((result) => <article key={result.conversationId} className="rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5">
+      <button type="button" disabled={disabled} onClick={() => picker
+        ? onSelect?.(result.conversationId, pickerOperation || "read", pickerPrompt)
+        : onSelect?.(result.conversationId, "read")}
+        className="block w-full text-left disabled:opacity-50">
+        <span className="flex items-start justify-between gap-2"><span className="min-w-0 truncate text-[9px] font-extrabold text-[#413a55]">{result.subject || "(no subject)"}</span><span className="shrink-0 text-[7px] font-medium text-[#9690a4]">{dateLabel(result.receivedAt)}</span></span>
+        <span className="mt-1 block line-clamp-2 text-[8px] leading-4 text-[#77718f]">{result.summary}</span>
+        <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[7px] font-semibold text-[#827b92]">
+          <span className="rounded-full bg-[#f0ebf8] px-1.5 py-0.5">{result.category || result.intent.replace(/_/g, " ")}</span>
+          <span className="rounded-full bg-white px-1.5 py-0.5">{result.intent === "sent" ? "Sent" : result.intent === "received" ? "Received" : result.intent.replace(/_/g, " ")}</span>
+          {result.status && <span className="rounded-full bg-white px-1.5 py-0.5">{result.status === "trash" ? "Trash" : result.status === "archived" ? "Archived" : "Inbox"}</span>}
+          {result.unreadCount ? <span className="rounded-full bg-violet-50 px-1.5 py-0.5 text-violet-700">{result.unreadCount} unread</span> : null}
+          {result.hasAttachments && <span className="inline-flex items-center gap-1"><Paperclip size={8} />Attachment</span>}
+          {result.relevance != null && <span>Relevance {result.relevance}</span>}
+        </span>
+      </button>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {picker
+          ? <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, pickerOperation || "read", pickerPrompt)} className="h-7 rounded-full gradient-brand px-2.5 text-[8px] font-bold text-white disabled:opacity-50">Select this conversation</button>
+          : <>
+            {result.status !== "trash" && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "reply")} className="inline-flex h-7 items-center gap-1 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[8px] font-bold text-[#5e51a8] disabled:opacity-50"><Mail size={9} /> Reply</button>}
+            {capabilities?.categorize && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "categorize")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[8px] font-bold text-[#5e51a8] disabled:opacity-50">Categorize</button>}
+            {result.status === "trash"
+              ? <>
+                {capabilities?.archive && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "restore")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[8px] font-bold text-[#5e51a8] disabled:opacity-50">Restore</button>}
+                {capabilities?.permanentlyDelete && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "delete_permanently")} className="h-7 rounded-full border border-rose-200 bg-white px-2.5 text-[8px] font-bold text-rose-700 disabled:opacity-50">Delete permanently</button>}
+              </>
+              : <>
+                {result.status === "archived" && capabilities?.archive && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "unarchive")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[8px] font-bold text-[#5e51a8] disabled:opacity-50">Move to Inbox</button>}
+                {capabilities?.archive && result.status !== "archived" && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "archive")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[8px] font-bold text-[#5e51a8] disabled:opacity-50">Archive</button>}
+                {capabilities?.trash && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "trash")} className="h-7 rounded-full border border-rose-100 bg-white px-2.5 text-[8px] font-bold text-rose-700 disabled:opacity-50">Trash</button>}
+              </>}
+            <button type="button" disabled={disabled} onClick={() => onOpen?.(result.conversationId)} className="ml-auto h-7 rounded-full px-2.5 text-[8px] font-semibold text-[#8a8299] hover:bg-white disabled:opacity-50">Open inbox</button>
+          </>}
+      </div>
+    </article>)}
+    {!results.length && <p className="rounded-lg bg-white px-3 py-2 text-[8px] text-[#827b92]">No matching conversations.</p>}
+    {picker && pickerOperation === "categorize" && <p className="px-1 text-[7px] leading-4 text-[#9690a4]">Select the conversation first; then choose an existing category.</p>}
+  </section>
+}
+
+function InboxCategoryPicker({ metadata, disabled, onChoose, onCreate }: {
+  metadata: NonNullable<ChatMessage["metadata"]>
+  disabled: boolean
+  onChoose?: (conversationId: string, categoryName: string) => void
+  onCreate?: (name: string) => void
+}) {
+  const [newName, setNewName] = useState("")
+  const conversationId = String(metadata.conversationId || "")
+  const categories = metadata.categories || []
+  return <section className="mt-3 rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5">
+    <p className="text-[8px] font-extrabold text-[#514786]">Choose an inbox category</p>
+    {categories.length ? <div className="mt-2 flex flex-wrap gap-1.5">{categories.map((category) => <button key={category.id} type="button" disabled={disabled} onClick={() => onChoose?.(conversationId, category.name)} className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[8px] font-bold text-[#5e51a8] disabled:opacity-50"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: category.color }} />{category.name}</button>)}</div> : <p className="mt-1 text-[8px] text-[#827b92]">There are no saved categories yet.</p>}
+    <form className="mt-3 flex gap-1.5" onSubmit={(event) => { event.preventDefault(); onCreate?.(newName); setNewName("") }}>
+      <input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={40} placeholder="Create a category" className="h-8 min-w-0 flex-1 rounded-lg border border-[#e5dfec] bg-white px-2 text-[8px] text-[#514a66] outline-none focus:border-[#b5a6ce]" />
+      <button type="submit" disabled={disabled || newName.trim().length < 2} className="h-8 rounded-lg gradient-brand px-2.5 text-[8px] font-bold text-white disabled:opacity-50">Create</button>
+    </form>
+  </section>
+}
+
+function InboxThreadPreview({ metadata, disabled, onOpen, onSelect }: {
+  metadata: NonNullable<ChatMessage["metadata"]>
+  disabled: boolean
+  onOpen?: (conversationId: string) => void
+  onSelect?: (conversationId: string, operation: string, requestPrompt?: string) => void
+}) {
+  const conversationId = String(metadata.conversationId || "")
+  return <section className="mt-3 rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5">
+    <div className="flex items-center justify-between gap-2"><p className="min-w-0 truncate text-[9px] font-extrabold text-[#413a55]">{metadata.subject || "Inbox conversation"}</p><span className="shrink-0 rounded-full bg-[#f0ebf8] px-2 py-0.5 text-[7px] font-bold text-[#66558f]">Recent messages</span></div>
+    <div className="mt-2 space-y-2">{(metadata.messages || []).map((item, index) => <div key={index} className={"max-w-[92%] rounded-xl px-2.5 py-2 " + (item.direction === "outbound" ? "ml-auto bg-[#eee9f7] text-[#514a66]" : "bg-white text-[#514a66]")}><p className="mb-1 text-[7px] font-bold uppercase tracking-wide text-[#8c839d]">{item.direction === "outbound" ? "You sent" : "Received"} · {dateLabel(item.createdAt)}</p><p className="whitespace-pre-wrap break-words text-[8px] leading-4">{item.body}</p>{item.attachmentCount > 0 && <span className="mt-1 inline-flex items-center gap-1 text-[7px] text-[#827b92]"><Paperclip size={8} />{item.attachmentCount} attachment(s)</span>}</div>)}</div>
+    <div className="mt-2 flex flex-wrap gap-1.5"><button type="button" disabled={disabled} onClick={() => onSelect?.(conversationId, "reply")} className="inline-flex h-7 items-center gap-1 rounded-full gradient-brand px-2.5 text-[8px] font-bold text-white disabled:opacity-50"><Mail size={9} /> Draft a reply</button><button type="button" disabled={disabled} onClick={() => onOpen?.(conversationId)} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[8px] font-bold text-[#5e51a8] disabled:opacity-50">Open full conversation</button></div>
+    {!metadata.capabilities?.reply && <p className="mt-1 text-[7px] text-[#89839a]">You can prepare a draft; enable reply sending in Manager settings to send it.</p>}
+  </section>
+}
+
+function InboxClarificationCard({ metadata, disabled, onOpen }: {
+  metadata: NonNullable<ChatMessage["metadata"]>
+  disabled: boolean
+  onOpen?: (conversationId: string) => void
+}) {
+  const isReply = metadata.kind === "inbox_reply_clarification"
+  const conversationId = String(metadata.conversationId || "")
+  return <section className="mt-3 flex items-center gap-2 rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] px-2.5 py-2">
+    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#f0ebf8] text-[#66558f]"><Mail size={12} /></span>
+    <p className="min-w-0 flex-1 text-[8px] leading-4 text-[#77718f]">{isReply ? "Reply draft paused for your clarification. Answer in the chat to continue; nothing has been sent." : "New email paused for recipient details. Reply with one or more email addresses; nothing has been sent."}</p>
+    {isReply && conversationId && <button type="button" disabled={disabled} onClick={() => onOpen?.(conversationId)} className="shrink-0 rounded-full border border-[#e4ddee] bg-white px-2.5 py-1.5 text-[7px] font-bold text-[#5e51a8] disabled:opacity-50">Open thread</button>}
+  </section>
+}
+
+function InboxActionCard({ metadata, disabled, onDecide }: {
+  metadata: NonNullable<ChatMessage["metadata"]>
+  disabled: boolean
+  onDecide?: (actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) => void
+}) {
+  const draft = metadata.inboxDraft
+  const operation = String(metadata.operation || "")
+  const pending = metadata.pendingAction
+  const [subject, setSubject] = useState(draft?.subject || "")
+  const [html, setHtml] = useState(draft?.html || (draft?.text ? "<p>" + escapeHtmlForEmail(draft.text).replace(/\n/g, "<br>") + "</p>" : "<p></p>"))
+  const [recipients, setRecipients] = useState<string[]>(draft?.recipients || [])
+  const [recipientInput, setRecipientInput] = useState("")
+  const [attachments, setAttachments] = useState<ReplyAttachment[]>([])
+  const [attachmentBytes, setAttachmentBytes] = useState(0)
+  const [notice, setNotice] = useState("")
+  const fileInput = useRef<HTMLInputElement>(null)
+  const terminal = ["confirmed", "cancelled", "expired", "failed", "conflict"].includes(String(pending?.status || ""))
+
+  useEffect(() => {
+    setSubject(draft?.subject || "")
+    setHtml(draft?.html || (draft?.text ? "<p>" + escapeHtmlForEmail(draft.text).replace(/\n/g, "<br>") + "</p>" : "<p></p>"))
+    setRecipients(draft?.recipients || [])
+    setAttachments([])
+    setAttachmentBytes(0)
+    setNotice("")
+  }, [pending?.actionId, draft?.subject, draft?.html, draft?.text, (draft?.recipients || []).join(",")])
+
+  function addRecipientTokens(raw: string) {
+    const tokens = raw.split(/[\s,;]+/).map((value) => value.trim().toLowerCase()).filter(Boolean)
+    const valid = tokens.filter((value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))
+    const invalid = tokens.filter((value) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))
+    setNotice(invalid.length ? "Check this email address: " + invalid[0] : "")
+    setRecipients((current) => Array.from(new Set([...current, ...valid])).slice(0, 20))
+    setRecipientInput("")
+  }
+
+  async function addFiles(files: FileList | null) {
+    if (!files?.length) return
+    setNotice("")
+    const available = Array.from(files).slice(0, Math.max(0, 5 - attachments.length))
+    if (available.length < files.length) setNotice("A message can have up to five attachments.")
+    const accepted: ReplyAttachment[] = []
+    let bytes = attachmentBytes
+    for (const file of available) {
+      if (bytes + file.size > 10 * 1024 * 1024) { setNotice("Attachments must total 10 MB or less."); break }
+      try {
+        const content = await readFileAsBase64(file)
+        accepted.push({ filename: file.name.slice(0, 180), content, contentType: file.type || "application/octet-stream" })
+        bytes += file.size
+      } catch { setNotice("Could not read " + file.name + ". Choose it again.") }
+    }
+    if (accepted.length) {
+      setAttachments((current) => [...current, ...accepted].slice(0, 5))
+      setAttachmentBytes(bytes)
+    }
+  }
+
+  function removeAttachment(index: number) {
+    const attachment = attachments[index]
+    if (!attachment) return
+    const approxBytes = Math.floor(attachment.content.length * 0.75)
+    setAttachmentBytes((value) => Math.max(0, value - approxBytes))
+    setAttachments((items) => items.filter((_, i) => i !== index))
+  }
+
+  const plainText = htmlToPlainText(html)
+  const validRecipients = recipients.length > 0 && recipients.every((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+  const isMessage = operation === "reply" || operation === "compose"
+  const readyToSend = Boolean(pending?.actionId && pending.status === "pending" && metadata.canSend && !disabled && (!isMessage || (subject.trim() && plainText.trim() && (operation !== "compose" || validRecipients))))
+  const actionLabel = operation === "reply" ? "Send reply"
+    : operation === "compose" ? "Send email"
+      : operation === "archive" ? "Archive conversation"
+        : operation === "unarchive" ? "Move to Inbox"
+        : operation === "trash" ? "Move to Trash"
+          : operation === "restore" ? "Restore conversation"
+            : operation === "delete_permanently" ? "Delete permanently"
+              : operation === "categorize" ? "Apply " + (draft?.categoryName ? "“" + draft.categoryName + "”" : "category")
+                : "Confirm inbox action"
+
+  return <section className="mt-3 rounded-xl border border-[#ddd4eb] bg-[#faf8fd] p-2.5">
+    <div className="flex items-start gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#efeaf6] text-[#66558f]"><Mail size={13} /></span><div className="min-w-0 flex-1"><p className="text-[8px] font-extrabold text-[#514786]">{operation === "reply" ? "Reply draft" : operation === "compose" ? "New email draft" : actionLabel}</p><p className="mt-0.5 text-[7px] leading-4 text-[#827b92]">{operation === "delete_permanently" ? "This permanently deletes the conversation and its messages. It must already be in Trash." : isMessage ? "Edit the message below. Sending uses your existing inbox limits and delivery checks." : "Review the selected conversation and confirm the inbox change."}</p></div></div>
+    {isMessage && <div className="mt-2 space-y-2">
+      {operation === "compose" && <div><label className="mb-1 block text-[7px] font-bold text-[#756d86]">To</label><div className="flex min-h-9 flex-wrap items-center gap-1 rounded-lg border border-[#e5dfec] bg-white p-1.5">{recipients.map((email) => <span key={email} className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#f0ebf8] px-2 py-1 text-[7px] font-semibold text-[#5e51a8]">{email}<button type="button" disabled={disabled || terminal} onClick={() => setRecipients((items) => items.filter((item) => item !== email))} aria-label={"Remove " + email} className="text-[#89839a] hover:text-rose-600"><X size={9} /></button></span>)}<input value={recipientInput} onChange={(event) => setRecipientInput(event.target.value)} onKeyDown={(event) => { if (["Enter", ",", ";"].includes(event.key)) { event.preventDefault(); addRecipientTokens(recipientInput) } }} onBlur={() => recipientInput.trim() && addRecipientTokens(recipientInput)} disabled={disabled || terminal || recipients.length >= 20} placeholder={recipients.length ? "Add recipient and press Enter" : "Enter one or more email addresses"} className="min-w-[150px] flex-1 border-0 bg-transparent px-1 py-1 text-[8px] text-[#514a66] outline-none placeholder:text-[#aaa3b4]" /></div><p className="mt-1 text-[7px] text-[#9690a4]">Only the addresses you enter are used; multiple recipients are supported.</p></div>}
+      <div><label className="mb-1 block text-[7px] font-bold text-[#756d86]">Subject</label><input value={subject} onChange={(event) => setSubject(event.target.value)} maxLength={180} disabled={disabled || terminal} placeholder="Email subject" className="h-9 w-full rounded-lg border border-[#e5dfec] bg-white px-2.5 text-[8px] text-[#514a66] outline-none focus:border-[#b5a6ce] disabled:opacity-60" /></div>
+      <div className={terminal ? "pointer-events-none opacity-70" : ""}><label className="mb-1 block text-[7px] font-bold text-[#756d86]">Message</label><SimpleEmailEditor value={html} onChange={setHtml} subject={subject} /></div>
+      <input ref={fileInput} type="file" multiple className="hidden" onChange={(event) => { void addFiles(event.target.files); event.currentTarget.value = "" }} />
+      <div className="flex flex-wrap items-center gap-1.5"><button type="button" disabled={disabled || terminal || attachments.length >= 5} onClick={() => fileInput.current?.click()} className="inline-flex h-7 items-center gap-1 rounded-full border border-[#e5dfec] bg-white px-2.5 text-[8px] font-bold text-[#5e51a8] disabled:opacity-50"><Paperclip size={9} />Attach files</button><span className="text-[7px] text-[#9690a4]">Up to 5 files · 10 MB total</span></div>
+      {attachments.length > 0 && <div className="flex flex-wrap gap-1.5">{attachments.map((attachment, index) => <span key={attachment.filename + index} className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#e5dfec] bg-white px-2 py-1 text-[7px] text-[#716a83]"><Paperclip size={8} /><span className="max-w-[150px] truncate">{attachment.filename}</span><button type="button" disabled={disabled || terminal} onClick={() => removeAttachment(index)} aria-label={"Remove " + attachment.filename}><X size={8} /></button></span>)}</div>}
+    </div>}
+    {notice && <p role="status" className="mt-2 rounded-lg bg-amber-50 px-2 py-1.5 text-[7px] text-amber-800">{notice}</p>}
+    {pending?.status === "pending" && metadata.autoSend && <p role="status" className="mt-2 text-[8px] font-semibold text-[#66558f]">Sending through the protected inbox route…</p>}
+    {pending?.status === "pending" && !metadata.autoSend && <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      <button type="button" disabled={!readyToSend} onClick={() => pending.actionId && onDecide?.(pending.actionId, "confirm", isMessage ? { subject, html, text: plainText, ...(operation === "compose" ? { recipientEmails: recipients } : {}), attachments } : undefined)} className={"inline-flex h-7 items-center gap-1 rounded-full px-3 text-[8px] font-bold text-white disabled:opacity-45 " + (operation === "trash" || operation === "delete_permanently" ? "bg-rose-600 hover:bg-rose-700" : "gradient-brand")}>{isMessage ? <Send size={9} /> : <Check size={9} />}{actionLabel}</button>
+      <button type="button" disabled={disabled} onClick={() => pending.actionId && onDecide?.(pending.actionId, "cancel")} className="h-7 rounded-full border border-[#e5dfec] bg-white px-3 text-[8px] font-bold text-[#716a83] disabled:opacity-50">Cancel</button>
+      <span className="text-[7px] text-[#9690a4]">{pending.expiresAt ? "Expires " + dateLabel(pending.expiresAt) : "Confirm only when ready."}</span>
+    </div>}
+    {(!pending || pending.status === "pending") && !metadata.canSend && <p className="mt-2 rounded-lg border border-amber-100 bg-amber-50/70 px-2.5 py-2 text-[7px] leading-4 text-amber-800">This draft is not sent. Turn on the matching permission in Manager settings to send from chat.</p>}
+    {pending && pending.status !== "pending" && <p className={"mt-2 rounded-lg px-2.5 py-2 text-[8px] font-semibold " + (pending.status === "confirmed" ? "bg-emerald-50 text-emerald-800" : pending.status === "failed" ? "bg-rose-50 text-rose-700" : "bg-white text-[#827b92]")}>{pending.status === "confirmed" ? (operation === "reply" || operation === "compose" ? "Message sent." : "Inbox action completed.") : pending.status === "cancelled" ? "Cancelled. No inbox changes were made." : pending.status === "failed" ? "The action could not be completed. No further changes were made." : pending.status === "expired" ? "This confirmation expired. Ask again to create a fresh action." : "This action is no longer available."}</p>}
+  </section>
+}
+
+function escapeHtmlForEmail(value: string) {
+  return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
+}
+
+function htmlToPlainText(value: string) {
+  if (typeof DOMParser !== "undefined") return new DOMParser().parseFromString(value || "", "text/html").body.textContent?.replace(/\s+/g, " ").trim() || ""
+  return String(value || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim()
+}
+
+function readFileAsBase64(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => { const encoded = String(reader.result || ""); const comma = encoded.indexOf(","); resolve(comma >= 0 ? encoded.slice(comma + 1) : encoded) }
+    reader.onerror = () => reject(reader.error || new Error("file_read_failed"))
+    reader.readAsDataURL(file)
+  })
 }
 
 function TextChoicePicker({ metadata, disabled, onChoose }: { metadata: NonNullable<ChatMessage["metadata"]>; disabled: boolean; onChoose?: (option: { label: string; value: string }) => void }) {
