@@ -263,6 +263,7 @@ export default function AdmUsers() {
       // refresh detail + list row
       const d = await getAdminUser(openId)
       setDetail(d)
+      setEditing(current => current ? { ...current, templates: d.user.templates || [] } : current)
       setEditingSocials({})
       setRows(prev => prev.map(r =>
         r.id === openId
@@ -896,17 +897,18 @@ export default function AdmUsers() {
                     {tab === "templates" && (() => {
                       const allTpls = editing.templates || []
                       const sections: Array<{
-                        type: "initial" | "followup" | "opened_noreply"
+                        type: "initial" | "followup" | "opened_noreply" | "signature"
                         title: string
                         pillCls: string
                       }> = [
                         { type: "initial",        title: "Initial outreach",  pillCls: "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]" },
                         { type: "followup",       title: "Follow-ups",        pillCls: "bg-pink-100 text-pink-700 border border-pink-200" },
                         { type: "opened_noreply", title: "Opened · No reply", pillCls: "bg-cyan-100 text-cyan-700 border border-cyan-200" },
+                        { type: "signature",      title: "Email signatures",  pillCls: "bg-emerald-50 text-emerald-700 border border-emerald-200" },
                       ]
                       const removeAt = (idx: number) =>
                         setEditing(p => ({ ...p, templates: (p.templates || []).filter((_, i) => i !== idx) }))
-                      const openBlank = (type: "initial" | "followup" | "opened_noreply") =>
+                      const openBlank = (type: "initial" | "followup" | "opened_noreply" | "signature") =>
                         setEditingTemplate({ id: "", name: "", title: "", body: "<p></p>", type })
                       const openAi = (type: "initial" | "followup" | "opened_noreply") => {
                         setAiCreate({ type })
@@ -935,25 +937,34 @@ export default function AdmUsers() {
                                       onDelete={() => removeAt(idx)}
                                     />
                                   ))}
-                                  {/* Card "+ New" — split Blank / AI, mesma vibe da página real */}
-                                  <div className="rounded-2xl border-2 border-dashed border-[#cbd5e1] min-h-[160px] grid grid-cols-2 overflow-hidden hover:border-[#2f2b54]/60 transition">
-                                    <button
-                                      type="button"
-                                      onClick={() => openBlank(sec.type)}
-                                      className="flex flex-col items-center justify-center gap-1 text-[#98a2b3] font-bold hover:text-[#2f2b54] hover:bg-[#f8f9fb] transition border-r-2 border-dashed border-[#cbd5e1]"
-                                    >
-                                      <span className="text-2xl leading-none">+</span>
-                                      <span className="text-xs">Blank</span>
+                                  {/* Signatures are written for the selected user, so avoid generating them from the admin account's own profile context. */}
+                                  {sec.type === "signature" ? (
+                                    <button type="button" onClick={() => openBlank(sec.type)} className="min-h-[160px] rounded-2xl border-2 border-dashed border-[#cbd5e1] flex flex-col items-center justify-center gap-2 text-emerald-700 font-bold hover:border-emerald-400 hover:bg-emerald-50/40 transition">
+                                      <span className="grid h-9 w-9 place-items-center rounded-full bg-emerald-50 text-lg leading-none">+</span>
+                                      <span className="text-xs">New signature</span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => openAi(sec.type)}
-                                      className="flex flex-col items-center justify-center gap-1 text-[#5e51a8] font-bold hover:text-[#bf2d99] hover:bg-gradient-to-br hover:from-[#f7f3ff] hover:to-[#fff1f8] transition"
-                                    >
-                                      <Sparkles size={16} />
-                                      <span className="text-xs">AI</span>
-                                    </button>
-                                  </div>
+                                  ) : (
+                                    <div className="rounded-2xl border-2 border-dashed border-[#cbd5e1] min-h-[160px] grid grid-cols-2 overflow-hidden hover:border-[#2f2b54]/60 transition">
+                                      <button
+                                        type="button"
+                                        onClick={() => openBlank(sec.type)}
+                                        className="flex flex-col items-center justify-center gap-1 text-[#98a2b3] font-bold hover:text-[#2f2b54] hover:bg-[#f8f9fb] transition border-r-2 border-dashed border-[#cbd5e1]"
+                                      >
+                                        <span className="text-2xl leading-none">+</span>
+                                        <span className="text-xs">Blank</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (sec.type !== "signature") openAi(sec.type)
+                                        }}
+                                        className="flex flex-col items-center justify-center gap-1 text-[#5e51a8] font-bold hover:text-[#bf2d99] hover:bg-gradient-to-br hover:from-[#f7f3ff] hover:to-[#fff1f8] transition"
+                                      >
+                                        <Sparkles size={16} />
+                                        <span className="text-xs">AI</span>
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             )
@@ -1136,10 +1147,12 @@ export default function AdmUsers() {
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec] shrink-0">
                 <h3 className="text-base font-bold text-[#2f2b54] truncate">
-                  {editingTemplate.id ? `Edit "${editingTemplate.name || "untitled"}"` : "New template"}
+                  {editingTemplate.id
+                    ? `${editingTemplate.type === "signature" ? "Edit signature" : "Edit"} "${editingTemplate.name || "untitled"}"`
+                    : editingTemplate.type === "signature" ? "New email signature" : "New template"}
                 </h3>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
+                  {editingTemplate.type !== "signature" && <button
                     onClick={() => {
                       const type = (editingTemplate.type || "initial") as "initial" | "followup" | "opened_noreply"
                       setAiCreate({ type })
@@ -1148,7 +1161,7 @@ export default function AdmUsers() {
                     className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full gradient-brand text-white text-xs font-bold hover:opacity-90 transition"
                   >
                     <Sparkles size={12} /> AI
-                  </button>
+                  </button>}
                   <button
                     onClick={() => setEditingTemplate(null)}
                     className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"
@@ -1159,7 +1172,7 @@ export default function AdmUsers() {
                 </div>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto p-5 flex flex-col gap-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={`grid grid-cols-1 ${editingTemplate.type === "signature" ? "" : "sm:grid-cols-2"} gap-3`}>
                   <Field label="Template name">
                     <TextInput value={editingTemplate.name} onChange={(v) => setEditingTemplate(t => t && ({ ...t, name: v }))} />
                   </Field>
@@ -1170,15 +1183,20 @@ export default function AdmUsers() {
                       { value: "initial",        label: "Initial outreach",  hint: "First contact pitch to the brand" },
                       { value: "followup",       label: "Follow-up",         hint: "Auto-sent N days later with no reply" },
                       { value: "opened_noreply", label: "Opened · No reply", hint: "Fires when brand opened but didn't reply" },
+                      { value: "signature",      label: "Email signature",   hint: "Reusable email footer inserted with its signature variable" },
                     ]}
                     onChange={(v) => setEditingTemplate(t => t && ({ ...t, type: v as AdminTemplate["type"] }))}
                   />
                 </div>
-                <Field label="Email subject">
+                {editingTemplate.type !== "signature" && <Field label="Email subject">
                   <TextInput value={editingTemplate.title} onChange={(v) => setEditingTemplate(t => t && ({ ...t, title: v }))} />
-                </Field>
+                </Field>}
+                {editingTemplate.type === "signature" && <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2.5 text-xs text-emerald-900">
+                  <div className="font-bold">Reusable signature</div>
+                  <div className="mt-1">{editingTemplate.signatureKey ? <code className="font-mono">{`{{signature_${editingTemplate.signatureKey}}}`}</code> : "A unique signature variable will be assigned when changes are saved."}</div>
+                </div>}
                 <div>
-                  <Label>Message</Label>
+                  <Label>{editingTemplate.type === "signature" ? "Signature body" : "Message"}</Label>
                   <SimpleEmailEditor
                     value={editingTemplate.body}
                     subject={editingTemplate.title}
@@ -1208,6 +1226,8 @@ export default function AdmUsers() {
                       title: editingTemplate.title.trim(),
                       body:  editingTemplate.body,
                       type:  editingTemplate.type || "initial",
+                      signatureKey: editingTemplate.signatureKey || "",
+                      attachments: editingTemplate.attachments || [],
                     }
                     setEditing(p => {
                       const list = [...(p.templates || [])]
@@ -1223,7 +1243,7 @@ export default function AdmUsers() {
                   }}
                   className="flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90"
                 >
-                  {editingTemplate.id ? "Update template" : "Add template"}
+                  {editingTemplate.id ? (editingTemplate.type === "signature" ? "Update signature" : "Update template") : editingTemplate.type === "signature" ? "Add signature" : "Add template"}
                 </button>
               </div>
             </div>
@@ -2647,6 +2667,11 @@ function AdminTemplateCard({
           <p className="text-[11px] text-[#64748b] truncate w-full">
             <span className="font-semibold">Subject:</span> {t.title}
           </p>
+        )}
+        {t.type === "signature" && t.signatureKey && (
+          <code className="w-fit max-w-full truncate rounded-md bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700">
+            {`{{signature_${t.signatureKey}}}`}
+          </code>
         )}
         <p
           className="text-[11px] text-[#64748b] leading-relaxed w-full"

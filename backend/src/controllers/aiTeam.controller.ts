@@ -49,6 +49,7 @@ function safeUserMessage(error: any) {
   if (code === "ai_credits_exhausted") return "You’ve used your AI credits for this billing period. Your credits reset with your plan cycle."
   if (code === "ai_not_configured") return "The AI service is not configured yet. No inbox changes were made."
   if (code === "template_limit_reached") return "You’ve reached the template limit for your plan. No template was saved."
+  if (code === "signature_feature_plan_required") return "Email signatures are available on Pro and above. No signature was changed."
   if (code === "template_feature_plan_required") return "Your current plan does not include this follow-up template type. No template was changed."
   if (code === "manager_template_changed") return "That template changed or was removed before confirmation. No action was applied. Please refresh the template list and try again."
   if (code === "ai_provider_rate_limited") return "The AI service is busy. Wait a moment, then try again. No inbox changes were made."

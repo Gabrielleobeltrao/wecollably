@@ -125,9 +125,13 @@ export async function listBrands(req: Request, res: Response) {
       .filter(Boolean)
     const mode = tagsMode === "all" ? "all" : "any"
     if (tags?.length) {
+      // Tag options in the admin editor collapse legacy capitalization variants
+      // (for example, "Beauty" and "beauty"). Match case-insensitively so a
+      // canonical option still finds brands carrying an older spelling.
+      const tagPatterns = tags.map(tag => new RegExp(`^${escapeRegExp(tag)}$`, "i"))
       filter.tags = mode === "all"
-        ? { $all: tags }
-        : { $in: tags }
+        ? { $all: tagPatterns }
+        : { $in: tagPatterns }
     }
 
     // filtro por email dentro de emailList
@@ -568,7 +572,7 @@ export async function refreshBrandAiContext(req: Request, res: Response) {
     const brand = await Brand.findById(id).select({ name: 1 }).lean()
     if (!brand) return res.status(404).json({ error: "brand_not_found" })
 
-    const { summary, reason, updated } = await getBrandAiContext(id, { force: true, actorUserId: String((req as any).user?._id || "") })
+    const { summary, reason, updated, suggestedTags = [] } = await getBrandAiContext(id, { force: true, suggestTags: true, actorUserId: String((req as any).user?._id || "") })
     if (!summary || !updated) {
       const fresh: any = await Brand.findById(id).select({
         description: 1,
@@ -586,6 +590,7 @@ export async function refreshBrandAiContext(req: Request, res: Response) {
         error: "ai_context_unavailable",
         message: `Couldn't refresh brand research (${reason || "unknown"}). The stored description and previous research were preserved.`,
         reason,
+        suggestedTags,
         description: fresh ? (brandDescriptionNeedsReview(fresh) ? "" : fresh.description ?? null) : null,
         aiContext: fresh?.aiContext ? {
           ...fresh.aiContext,
@@ -609,6 +614,7 @@ export async function refreshBrandAiContext(req: Request, res: Response) {
     }).lean()
     return res.json({
       description: fresh ? (brandDescriptionNeedsReview(fresh) ? "" : fresh.description ?? summary) : summary,
+      suggestedTags,
       aiContext: fresh?.aiContext ? {
         ...fresh.aiContext,
         descriptionNeedsReview: brandDescriptionNeedsReview(fresh),
@@ -635,7 +641,7 @@ export async function previewBrandAiContext(req: Request, res: Response) {
       return res.status(400).json({ error: "brand_name_required" })
     }
     const startedAt = Date.now()
-    const result = await fetchBrandSummary({ name, tags })
+    const result = await fetchBrandSummary({ name, tags, suggestTags: true })
     const { summary, reason } = result
     await recordBrandResearchExecution({
       actorUserId: String((req as any).user?._id || ""), brandName: name,
@@ -652,6 +658,7 @@ export async function previewBrandAiContext(req: Request, res: Response) {
       summary: result.summary,
       recentItems: result.recentItems,
       sources: result.sources,
+      suggestedTags: result.suggestedTags || [],
       model: result.model || null,
       recencyWindowMonths: result.recencyWindowMonths || 6,
       fetchedAt: new Date().toISOString(),

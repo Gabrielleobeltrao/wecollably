@@ -74,7 +74,9 @@ const TemplateSchema = new Schema(
     // "followup"       = ping na thread (subject opcional, regular time-based)
     // "opened_noreply" = ping específico pra quem ABRIU mas não respondeu
     //                    (subject opcional — fire condicional, requer open tracking)
-    type:  { type: String, enum: ["initial", "followup", "opened_noreply"], default: "initial", index: true },
+    // "signature"      = reusable email footer, referenced by a named variable
+    type:  { type: String, enum: ["initial", "followup", "opened_noreply", "signature"], default: "initial", index: true },
+    signatureKey: { type: String, default: "", trim: true },
     attachments: { type: [TemplateAttachmentSchema], default: [] },
   },
   { timestamps: true }
@@ -461,6 +463,7 @@ userSchema.set("toJSON", {
         title: t.title,
         body: t.body,
         type: t.type || "initial",
+        signatureKey: t.signatureKey || "",
         createdAt: t.createdAt,
         updatedAt: t.updatedAt,
       }))

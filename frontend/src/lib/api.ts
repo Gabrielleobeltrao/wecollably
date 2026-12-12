@@ -1253,7 +1253,7 @@ export async function deleteMyCreatorProfilePhoto(): Promise<void> {
 }
 
 // ===== Templates =====
-export type TemplateType = "initial" | "followup" | "opened_noreply"
+export type TemplateType = "initial" | "followup" | "opened_noreply" | "signature"
 
 type TemplatePayload = {
   id?: string
@@ -1261,6 +1261,7 @@ type TemplatePayload = {
   title: string
   body: string
   type?: TemplateType
+  signatureKey?: string
   attachments?: Array<{ filename: string; contentType?: string; content: string; size?: number }>
 }
 
@@ -1278,6 +1279,9 @@ export async function saveTemplate(payload: TemplatePayload) {
   if (!res.ok) {
     if (data?.error === "template_limit_reached") {
       throw new Error("You've reached your plan's template limit.")
+    }
+    if (data?.error === "signature_feature_plan_required") {
+      throw new Error("Email signatures are available on Pro and above.")
     }
     throw new Error(data?.error || text || "Failed to save template")
   }
@@ -1432,11 +1436,13 @@ export type AiTeamChatMessage = {
     currentBanner?: string
     bannerOptions?: Array<{ id: "signature" | "sunset" | "ocean" | "blush" | "pro-ember" | "plus-prism" | "max-gold"; available: boolean; requiredPlan?: string | null }>
     quota?: { used: number; limit: number; remaining: number }
+    templateGroup?: "all" | "signature"
+    signatureCount?: number
     followupsAvailable?: boolean
     openedNoReplyAvailable?: boolean
     platformKnowledgeSources?: Array<{ id: string; title: string; kind: "tutorial" | "playbook"; topic: string; summary: string; steps: Array<{ title: string; body: string; icon: string; path: string }>; version: number; updatedAt: string | Date | null }>
-    template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply"; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }
-    templates?: Array<{ id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply"; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }>
+    template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }
+    templates?: Array<{ id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }>
     operation?: "list" | "quota" | "read" | "create" | "update" | "delete" | "search" | "filter" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize" | "create_category"
     semantic?: boolean
     analyzedCount?: number
@@ -1452,7 +1458,7 @@ export type AiTeamChatMessage = {
     canSend?: boolean
     inboxDraft?: { conversationId: string | null; recipients: string[]; subject: string; html?: string; text?: string; categoryName?: string }
     messages?: Array<{ direction: "inbound" | "outbound"; body: string; createdAt: string; attachmentCount: number }>
-    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change" | "template_change" | "inbox_action"; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; status: "pending" | "processing" | "confirmed" | "cancelled" | "expired" | "conflict" | "failed"; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string; template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply"; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null } }
+    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change" | "template_change" | "inbox_action"; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; status: "pending" | "processing" | "confirmed" | "cancelled" | "expired" | "conflict" | "failed"; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string; template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null } }
   } | null
   execution?: Pick<AiTeamExecution, "id" | "status" | "intent" | "resultSummary" | "model" | "inputTokens" | "outputTokens" | "creditsCharged" | "estimatedCostUsd" | "durationMs" | "steps"> | null
   model?: string | null
@@ -1669,7 +1675,7 @@ export function transcribeCreatorManagerAudio(audio: Blob, durationMs: number) {
 }
 
 export function decideCreatorManagerAction(conversationId: string, actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) {
-  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled" | "failed" | "expired"; username?: string; domain?: string; code?: string; ownerName?: string; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; name?: string; templateType?: "initial" | "followup" | "opened_noreply"; message?: string; sent?: number; failedCount?: number; conversationIds?: string[] }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
+  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled" | "failed" | "expired"; username?: string; domain?: string; code?: string; ownerName?: string; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; name?: string; templateType?: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; message?: string; sent?: number; failedCount?: number; conversationIds?: string[] }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, payload }),
   })
 }
@@ -1782,7 +1788,10 @@ export type AdminOverview = {
   brands: {
     total: number
     newThisMonth: number
+    /** Legacy count of brands with at least one PRO contact. */
     withProEmails: number
+    /** Total email-list entries whose contact is marked pro:true. */
+    proEmailAddresses: number
     totalEmailAddresses: number
     avgEmailsPerBrand: number
     uniqueTags: number
@@ -2033,7 +2042,9 @@ export type AdminTemplate = {
   name: string
   title: string
   body: string
-  type?: "initial" | "followup" | "opened_noreply"
+  type?: "initial" | "followup" | "opened_noreply" | "signature"
+  signatureKey?: string
+  attachments?: Array<{ filename: string; contentType?: string; content?: string; size?: number }>
   updatedAt?: string
   createdAt?: string
 }
@@ -2620,6 +2631,8 @@ export type BrandEmail = {
 
 export type BrandAiContext = {
   summary?: string
+  /** Ephemeral suggestions returned by the admin AI fetch; never stored in aiContext. */
+  suggestedTags?: string[]
   fetchedAt?: string | null
   source?: "openai_web_search" | "manual" | null
   descriptionNeedsReview?: boolean
@@ -2879,7 +2892,7 @@ export async function getBrandAiResearch(id: string): Promise<BrandAiContext | n
 }
 
 /** Admin-only: refreshes sourced brand research without replacing the curated description. */
-export async function refreshBrandAiContext(id: string): Promise<{ description: string; aiContext: BrandAiContext | null }> {
+export async function refreshBrandAiContext(id: string): Promise<{ description: string; aiContext: BrandAiContext | null; suggestedTags: string[] }> {
   const res = await apiFetch(`${BASE_URL}/brands/${id}/ai-context/refresh`, {
     method: "POST",
   })
@@ -2894,6 +2907,7 @@ export async function refreshBrandAiContext(id: string): Promise<{ description: 
   return {
     description: String(data?.description ?? ""),
     aiContext:   (data?.aiContext as BrandAiContext) ?? null,
+    suggestedTags: Array.isArray(data?.suggestedTags) ? data.suggestedTags.map(String) : [],
   }
 }
 
@@ -2912,6 +2926,7 @@ export async function previewBrandAiContext(args: { name: string; tags?: string[
   }
   return {
     summary: String(data?.summary ?? ""),
+    suggestedTags: Array.isArray(data?.suggestedTags) ? data.suggestedTags.map(String) : [],
     recentItems: Array.isArray(data?.recentItems) ? data.recentItems : [],
     sources: Array.isArray(data?.sources) ? data.sources : [],
     model: data?.model ? String(data.model) : null,
@@ -4062,6 +4077,7 @@ export type AdminEmailMailbox = {
   isActive: boolean
   protected: boolean
   inboxEnabled: boolean
+  unreadCount?: number
   createdAt?: string
   updatedAt?: string
 }
@@ -4071,6 +4087,7 @@ export type AdminEmailMessage = {
   threadId: string | null
   contactEmail: string
   threadMessageCount: number
+  unreadCount?: number
   direction: "inbound" | "outbound"
   fromAddress: string
   fromName: string

@@ -1,4 +1,5 @@
 import { useEditor, useEditorState, EditorContent } from "@tiptap/react"
+import { Node, mergeAttributes } from "@tiptap/core"
 import StarterKit from "@tiptap/starter-kit"
 import Underline from "@tiptap/extension-underline"
 import Link from "@tiptap/extension-link"
@@ -24,6 +25,31 @@ type Props = {
 // Mantém cores da marca consistentes em todas as inboxes.
 const LINK_INLINE_STYLE = "color:#5e51a8;font-weight:600;text-decoration:underline"
 
+// Preserve externally hosted creator photos in AI-generated signature HTML.
+// The email editor otherwise drops <img> nodes when opening saved HTML visually.
+const EmailImage = Node.create({
+  name: "image",
+  inline: true,
+  group: "inline",
+  atom: true,
+  addAttributes() {
+    return {
+      src: { default: null },
+      alt: { default: null },
+      title: { default: null },
+      width: { default: null },
+      height: { default: null },
+      style: { default: null },
+    }
+  },
+  parseHTML() {
+    return [{ tag: "img[src]" }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["img", mergeAttributes(HTMLAttributes)]
+  },
+})
+
 function toColorInputValue(value?: string) {
   const color = String(value || "").trim()
   if (/^#[\da-f]{6}$/i.test(color)) return color
@@ -48,6 +74,7 @@ export default function SimpleEmailEditor({ value, onChange, subject }: Props) {
   const editor = useEditor({
     extensions: [
       StarterKit,
+      EmailImage,
       Underline,
       Link.configure({
         openOnClick: false,

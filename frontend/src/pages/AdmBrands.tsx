@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, AlertTriangle, HelpCircle, Loader2, RotateCcw, Send, Reply, Clock3 } from "lucide-react"
+import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, AlertTriangle, HelpCircle, Loader2, RotateCcw, Send, Reply, Clock3, Check } from "lucide-react"
 import EmailVerifiedBadge from "../components/EmailVerifiedBadge"
 import WeCollabVerifiedBadge from "../components/WeCollabVerifiedBadge"
 import InputText from "../components/InputText"
@@ -11,6 +11,8 @@ import Toast from "../components/Toast"
 import {
   isAdmin,
   listBrands,
+  listBrandTags,
+  type BrandTagCount,
   type Brand as ApiBrand,
   type BrandEmail,
   type BrandAiContext,
@@ -36,6 +38,24 @@ const LS_PER_PAGE = "admBrandsPerPage"
 
 function isPlatformMailboxAddress(email: unknown) {
   return String(email || "").trim().toLowerCase().endsWith("@wecollably.com")
+}
+
+function normalizeBrandTagKey(value: unknown) {
+  return String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase()
+}
+
+function canonicalBrandTagOptions(rows: BrandTagCount[]) {
+  const byKey = new Map<string, BrandTagCount>()
+  for (const row of rows) {
+    const label = String(row.id || "").trim().replace(/\s+/g, " ")
+    const key = normalizeBrandTagKey(label)
+    if (!key) continue
+    const current = byKey.get(key)
+    if (!current || row.amount > current.amount || (row.amount === current.amount && label.localeCompare(current.id) < 0)) {
+      byKey.set(key, { ...row, id: label })
+    }
+  }
+  return [...byKey.values()].sort((a, b) => a.id.localeCompare(b.id, undefined, { sensitivity: "base" }))
 }
 
 // debounce simples para o search
@@ -83,6 +103,9 @@ export default function AdmBrands() {
   const [listLoading, setListLoading] = useState(false)
 
   const [pageBrands, setPageBrands] = useState<ApiBrand[]>([])
+  const [brandTagOptions, setBrandTagOptions] = useState<BrandTagCount[]>([])
+  const [newTagTarget, setNewTagTarget] = useState<0 | 1 | null>(null)
+  const [newTagInput, setNewTagInput] = useState("")
   const [selectedBrand, setSelectedBrand] = useState<BrandForm | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const [emailActivityByBrand, setEmailActivityByBrand] = useState<Record<string, AdminBrandEmailActivitySummary>>({})
@@ -129,6 +152,16 @@ export default function AdmBrands() {
   useEffect(() => { localStorage.setItem(LS_VIEW, viewMode) }, [viewMode])
   useEffect(() => { localStorage.setItem(LS_PER_PAGE, String(perPage)) }, [perPage])
   useEffect(() => { setPage(1) }, [perPage, selectedTags])
+
+  // The tag list is derived from saved brands. New tags are added to the
+  // current form immediately and become globally available after that brand is saved.
+  useEffect(() => {
+    let alive = true
+    listBrandTags()
+      .then((rows) => { if (alive) setBrandTagOptions(canonicalBrandTagOptions(rows)) })
+      .catch(() => undefined)
+    return () => { alive = false }
+  }, [refreshKey])
 
   // ref para rolar topo da lista ao paginar
   const listRef = useRef<HTMLDivElement>(null)
@@ -247,6 +280,8 @@ export default function AdmBrands() {
       imageUrl: b.imageUrl,
       aiContext: b.aiContext,
     })
+    setNewTagTarget(null)
+    setNewTagInput("")
     setEditorTab("details")
     setActivityPage(1)
     setBrandActivity(null)
@@ -269,6 +304,8 @@ export default function AdmBrands() {
 
   function openNewBrand() {
     setSelectedBrand(newEmptyBrand())
+    setNewTagTarget(null)
+    setNewTagInput("")
     setEditorTab("details")
     setActivityPage(1)
     setBrandActivity(null)
@@ -287,6 +324,26 @@ export default function AdmBrands() {
       arr[idx] = value
       return { ...prev, tags: [arr[0], arr[1]] }
     })
+  }
+  function canonicalTagValue(value: unknown) {
+    const key = normalizeBrandTagKey(value)
+    return brandTagOptions.find((option) => normalizeBrandTagKey(option.id) === key)?.id || String(value || "").trim().replace(/\s+/g, " ")
+  }
+  function createTagForBrand() {
+    if (newTagTarget == null || !selectedBrand) return
+    const label = newTagInput.trim().replace(/\s+/g, " ")
+    if (!label) return
+    const key = normalizeBrandTagKey(label)
+    const otherIndex = newTagTarget === 0 ? 1 : 0
+    if (normalizeBrandTagKey(selectedBrand.tags?.[otherIndex]) === key) {
+      setToast({ type: "error", message: "Choose two different tags for this brand." })
+      return
+    }
+    const existing = brandTagOptions.find((option) => normalizeBrandTagKey(option.id) === key)
+    const tag = existing?.id || label
+    setTag(newTagTarget, tag)
+    setNewTagTarget(null)
+    setNewTagInput("")
   }
   function addEmailRow() {
     setSelectedBrand(prev =>
@@ -379,8 +436,9 @@ export default function AdmBrands() {
   function validate(b: BrandForm): string | null {
     if (!b.name.trim()) return "Name is required."
     if (!b.description.trim()) return "Description is required."
-    const t0 = (b.tags?.[0] || "").trim()
-    if (!t0) return "Please provide at least 1 tag."
+    const tagValues = [0, 1].map((index) => String(b.tags?.[index] || "").trim())
+    if (tagValues.some((tag) => !tag)) return "Please choose exactly 2 tags."
+    if (normalizeBrandTagKey(tagValues[0]) === normalizeBrandTagKey(tagValues[1])) return "Choose two different tags."
     for (const { email } of b.emailList) {
       if (!email.trim()) return "There are empty emails in the list."
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) return `Invalid email: ${email}`
@@ -401,7 +459,7 @@ export default function AdmBrands() {
       const payload = {
         name: selectedBrand.name,
         description: selectedBrand.description,
-        tags: [String(selectedBrand.tags[0] ?? ""), String(selectedBrand.tags[1] ?? "")] as [string, string],
+        tags: [canonicalTagValue(selectedBrand.tags[0]), canonicalTagValue(selectedBrand.tags[1])] as [string, string],
         emailList: selectedBrand.emailList.map(r => ({
           email: r.email.trim(),
           firstname: r.firstname?.trim() || undefined,
@@ -457,20 +515,32 @@ export default function AdmBrands() {
     }
     setRefreshingAi(true)
     try {
+      let aiContext: BrandAiContext | null = null
+      let suggestedTags: string[] = []
       if (selectedBrand._id) {
-        const { aiContext } = await refreshBrandAiContext(selectedBrand._id)
-        setSelectedBrand(prev => prev ? { ...prev, aiContext: aiContext || undefined } : prev)
-        setToast({ type: "success", message: "Brand research refreshed. Curated description was left unchanged." })
+        const refreshed = await refreshBrandAiContext(selectedBrand._id)
+        aiContext = refreshed.aiContext
+        suggestedTags = refreshed.suggestedTags
       } else {
         const tags = (selectedBrand.tags || []).filter((t): t is string => !!t && t.trim() !== "")
         const research = await previewBrandAiContext({ name, tags })
-        setSelectedBrand(prev => prev ? {
-          ...prev,
-          description: research.summary || prev.description,
-          aiContext: { ...research, descriptionNeedsReview: true },
-        } : prev)
-        setToast({ type: "success", message: "Evergreen summary filled. Review it and check dated research before creating the brand." })
+        aiContext = { ...research, descriptionNeedsReview: true }
+        suggestedTags = research.suggestedTags || []
       }
+      const tagSlots = [...new Set(suggestedTags.map((tag) => canonicalTagValue(tag)).filter(Boolean))].slice(0, 2)
+      setSelectedBrand(prev => prev ? {
+        ...prev,
+        ...(!prev._id ? { description: aiContext?.summary || prev.description } : {}),
+        tags: [tagSlots[0] || "", tagSlots[1] || ""],
+        aiContext: aiContext || prev.aiContext,
+      } : prev)
+      const tagSummary = tagSlots.length ? ` Filled ${tagSlots.length} existing tag suggestion${tagSlots.length === 1 ? "" : "s"};` : " No existing tag fit was found;"
+      setToast({
+        type: "success",
+        message: selectedBrand._id
+          ? `Brand research refreshed.${tagSummary} review and save the brand to apply tag changes. The curated description was left unchanged.`
+          : `AI research filled the description draft.${tagSummary} review the fields and save the brand.`,
+      })
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Failed to fetch AI description" })
     } finally {
@@ -975,7 +1045,7 @@ export default function AdmBrands() {
                         type="button"
                         onClick={handleFetchAiDescription}
                         disabled={refreshingAi || !selectedBrand.name?.trim()}
-                        title={selectedBrand._id ? "Refresh sourced brand research" : "Preview sourced brand research"}
+                        title={selectedBrand._id ? "Refresh research and suggest existing tags" : "Research the brand and suggest existing tags"}
                         className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[11px] font-bold gradient-brand text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90 transition"
                       >
                         {refreshingAi
@@ -983,7 +1053,7 @@ export default function AdmBrands() {
                           : <Sparkles size={12} />}
                         {refreshingAi
                           ? "Fetching…"
-                          : selectedBrand._id ? "Refresh from web" : "AI fetch"}
+                          : selectedBrand._id ? "Refresh + tags" : "AI fetch + tags"}
                       </button>
                     </div>
                   </div>
@@ -1058,19 +1128,66 @@ export default function AdmBrands() {
 
                 {/* Tags */}
                 <div>
-                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Tags (exactly 2) *</label>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-1 block uppercase tracking-wide">Brand tags (choose 2) *</label>
+                  <p className="mb-2 text-[10px] leading-4 text-[#7b7890]">Choose two different tags from the shared list or create a new one.</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <InputText
-                      placeholder="e.g. beauty"
-                      value={selectedBrand.tags?.[0] ?? ""}
-                      onChange={(e) => setTag(0, e.target.value)}
-                    />
-                    <InputText
-                      placeholder="e.g. skincare"
-                      value={selectedBrand.tags?.[1] ?? ""}
-                      onChange={(e) => setTag(1, e.target.value)}
-                    />
+                    {([0, 1] as const).map((idx) => {
+                      const currentValue = canonicalTagValue(selectedBrand.tags?.[idx] ?? "")
+                      const otherValue = canonicalTagValue(selectedBrand.tags?.[idx === 0 ? 1 : 0] ?? "")
+                      const otherKey = normalizeBrandTagKey(otherValue)
+                      const currentFormTags = (selectedBrand.tags || []).map((tag) => ({ id: String(tag || ""), amount: 0 }))
+                      const options = canonicalBrandTagOptions([...brandTagOptions, ...currentFormTags]).filter((option) => {
+                        const key = normalizeBrandTagKey(option.id)
+                        return key !== otherKey || key === normalizeBrandTagKey(currentValue)
+                      })
+                      return (
+                        <label key={idx} className="flex min-w-0 flex-col gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wide text-[#7b7890]">Tag {idx + 1} · required</span>
+                          <select
+                            value={currentValue}
+                            onChange={(event) => {
+                              if (event.target.value === "__create_new_brand_tag__") {
+                                setNewTagTarget(idx)
+                                setNewTagInput("")
+                                return
+                              }
+                              setNewTagTarget((target) => target === idx ? null : target)
+                              setTag(idx, event.target.value)
+                            }}
+                            className="h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs font-semibold text-[#2f2b54] outline-none transition focus:border-[#5e51a8]/50 focus:ring-2 focus:ring-[#5e51a8]/10"
+                          >
+                            <option value="">Choose a tag…</option>
+                            {options.map((option) => <option key={option.id} value={option.id}>{option.id}</option>)}
+                            <option value="__create_new_brand_tag__">＋ New tag…</option>
+                          </select>
+                        </label>
+                      )
+                    })}
                   </div>
+                  {newTagTarget != null && (
+                    <div className="mt-3 rounded-xl border border-[#e7e1f0] bg-[#faf8fd] p-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <label htmlFor="new-brand-tag" className="text-[10px] font-bold uppercase tracking-wide text-[#514786]">Create tag for slot {newTagTarget + 1}</label>
+                        <button type="button" onClick={() => { setNewTagTarget(null); setNewTagInput("") }} className="rounded-full p-1 text-[#807895] hover:bg-white hover:text-[#514786]" aria-label="Cancel new tag"><X size={13} /></button>
+                      </div>
+                      <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                        <input
+                          id="new-brand-tag"
+                          autoFocus
+                          value={newTagInput}
+                          onChange={(event) => setNewTagInput(event.target.value)}
+                          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); createTagForBrand() } }}
+                          placeholder="e.g. Beauty & Skincare"
+                          maxLength={40}
+                          className="h-10 min-w-0 flex-1 rounded-lg border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] outline-none focus:border-[#5e51a8]/50"
+                        />
+                        <button type="button" onClick={createTagForBrand} disabled={!newTagInput.trim()} className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#5e51a8] px-3 text-xs font-bold text-white transition hover:bg-[#4f438f] disabled:cursor-not-allowed disabled:opacity-45">
+                          <Check size={13} /> Use tag
+                        </button>
+                      </div>
+                      <p className="mt-2 text-[10px] leading-4 text-[#7b7890]">If this name already exists with different capitalization, the existing tag will be reused. Save the brand to add a new tag to the shared list.</p>
+                    </div>
+                  )}
                 </div>
 
                 {/* Email list */}

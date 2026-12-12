@@ -508,9 +508,10 @@ function CompactRow({
          bucket. Bucket fica visível pelo header sticky em cima da seção, então
          não perdemos a info de status. min-w-4 reserva espaço quando NÃO há
          unread pra evitar shift de layout entre rows. */}
-      <span className={`min-w-4 h-4 shrink-0 inline-flex items-center justify-center ${
+      <span aria-label={unread ? `${it.unreadCount} unread messages` : undefined} title={unread ? `${it.unreadCount} unread message${it.unreadCount === 1 ? "" : "s"}` : undefined} className={`min-w-4 h-4 shrink-0 inline-flex items-center justify-center ${
         unread ? "gradient-brand text-white text-[9px] font-bold rounded-full px-1 tabular-nums" : ""
       }`}>
+        {unread && <span className="sr-only">Unread messages: </span>}
         {unread ? it.unreadCount : ""}
       </span>
       <div className={`w-6 h-6 rounded-full shrink-0 overflow-hidden ${
@@ -538,6 +539,7 @@ function CompactRow({
           {formatRelative(it.lastMessageAt)}
         </span>
         <div className="flex max-w-full flex-col items-end gap-0.5">
+          {unread && <StatusChip icon={<InboxIcon size={10} />} text={`Unread${(it.unreadCount || 0) > 1 ? ` · ${it.unreadCount}` : ""}`} color="lavender" title={`${it.unreadCount} unread message${it.unreadCount === 1 ? "" : "s"} in this conversation`} />}
           {it.lastDirection === "inbound" && <StatusChip icon={<InboxIcon size={10} />} text="Received" color="pink" title="Brand sent you a message" />}
           {it.lastOutboundOpenedAt && <StatusChip icon={<Eye size={10} />} text="Opened" color="emerald" title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString()}`} />}
         </div>
@@ -604,6 +606,9 @@ function ConversationRow({
               <span className={`text-[13px] truncate ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#2f2b54]"}`}>
                 {it.brandName}
               </span>
+              {unread && <span className="inline-flex shrink-0 items-center rounded-full bg-[#f7f3ff] px-1.5 py-0.5 text-[9px] font-bold text-[#5e51a8]" title={`${it.unreadCount} unread message${it.unreadCount === 1 ? "" : "s"}`}>
+                Unread{(it.unreadCount || 0) > 1 ? ` · ${it.unreadCount}` : ""}
+              </span>}
               {showEmail && (
                 <span className={`text-[10px] text-[#6f6aa1] truncate font-mono ${detailOpen ? "hidden" : "hidden lg:inline"}`}>
                   {maskEmail(it.brandEmail!)}
@@ -645,6 +650,14 @@ function ConversationRow({
             {formatRelative(it.lastMessageAt)}
           </span>
           <div className="hidden md:flex flex-col items-end gap-0.5 max-w-full">
+            {unread && (
+              <StatusChip
+                icon={<InboxIcon size={10} />}
+                text={`Unread${(it.unreadCount || 0) > 1 ? ` · ${it.unreadCount}` : ""}`}
+                color="lavender"
+                title={`${it.unreadCount} unread message${it.unreadCount === 1 ? "" : "s"} in this conversation`}
+              />
+            )}
             {(bucket === "replied" || it.lastDirection === "inbound") && (
               <StatusChip
                 icon={<InboxIcon size={10} />}

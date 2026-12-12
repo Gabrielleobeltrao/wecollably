@@ -1,6 +1,6 @@
 import { Request, Response } from "express"
 import { Types } from "mongoose"
-import { User, PLAN_LIMITS, normalizePlan } from "../models/user.js"
+import { User, PLAN_LIMITS, normalizePlan, hasProContacts } from "../models/user.js"
 import { Brand } from "../models/brand.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
 import {
@@ -14,6 +14,7 @@ import { precheckAiCredits, chargeAiCredits, tokensToCredits } from "../services
 import { brandDescriptionNeedsReview, formatBrandAiContextForPrompt, getBrandAiContext } from "../services/brandAiContext.js"
 import { estimateAiModelCostUsd } from "../services/aiModelCosts.js"
 import { AiUsageLog } from "../models/aiUsageLog.js"
+import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 
 function getUserId(req: Request): string {
   const id =
@@ -68,24 +69,70 @@ function buildCreatorWritingContext(user: any): string {
   return lines.join("\n").slice(0, 1800)
 }
 
+/** Only current creator-facing facts; never include login or recovery email. */
+function buildCreatorSignatureContext(user: any): string {
+  const profile = user?.creatorProfile || {}
+  const lines: string[] = []
+  const name = cleanContextText([user?.firstName, user?.lastName].filter(Boolean).join(" "), 120)
+  if (name) lines.push(`Creator name: ${name}`)
+  const username = cleanContextText(user?.username, 80).toLowerCase()
+  const domain = String(process.env.MAIL_FROM_DOMAIN || "wecollably.com").trim().toLowerCase().replace(/^@/, "")
+  if (username && domain) lines.push(`Creator's WeCollab contact email: ${username}@${domain}`)
+  const niche = cleanContextText(profile.niche, 120)
+  if (niche) lines.push(`Creator niche: ${niche}`)
+  const bio = cleanContextText(profile.bio, 480)
+  if (bio) lines.push(`Creator bio: ${bio}`)
+
+  const publicProfile = user?.publicProfile || {}
+  const socialAccounts = user?.socialAccounts || {}
+  for (const [key, label, visibilityKey] of [[
+    "instagram", "Instagram", "showInstagram",
+  ], [
+    "tiktok", "TikTok", "showTikTok",
+  ], [
+    "youtube", "YouTube", "showYouTube",
+  ]] as const) {
+    if (publicProfile.socialVisibilityConfigured === true && publicProfile[visibilityKey] !== true) continue
+    const account = socialAccounts[key]
+    const handle = cleanContextText(account?.handle, 80)
+    if (handle) lines.push(`${label} handle: ${handle}`)
+  }
+
+  const slug = cleanContextText(publicProfile.slug || username, 80).toLowerCase()
+  if (publicProfile.published === true && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    lines.push(`Public creator profile: https://wecollably.com/creator/${slug}`)
+  }
+  if (publicProfile.published === true && user?.profilePhotoMime && slug && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    try {
+      const photoOrigin = new URL(getPublicApiBaseUrl())
+      if (!/(^localhost$|^127\.|\.local$)/i.test(photoOrigin.hostname)) {
+        lines.push(`Public creator profile photo URL (use only if an image improves the requested signature): ${photoOrigin.origin}/user/public-profile/${slug}/photo`)
+      }
+    } catch {}
+  }
+  return lines.join("\n").slice(0, 1600)
+}
+
 async function recordDirectWritingExecution({
   userId, plan, type, brandSelected, sourcedBrandContextAvailable, agentId, agentName,
   model, inputTokens, outputTokens, creditsCharged, durationMs,
 }: {
-  userId: string; plan: string; type: "initial" | "followup" | "opened_noreply";
+  userId: string; plan: string; type: "initial" | "followup" | "opened_noreply" | "signature";
   brandSelected: boolean; sourcedBrandContextAvailable: boolean; agentId: string; agentName: string;
   model: string; inputTokens: number; outputTokens: number;
   creditsCharged: number; durationMs: number;
 }) {
   const now = new Date()
   const estimatedCostUsd = estimateAiModelCostUsd(model, inputTokens, outputTokens)
-  const intent = type === "initial" ? "creator_pitch_generate" : type === "followup" ? "creator_followup_generate" : "creator_opened_no_reply_generate"
-  const actionLabel = type === "initial" ? "initial pitch" : type === "followup" ? "follow-up" : "opened-no-reply follow-up"
+  const intent = type === "initial" ? "creator_pitch_generate" : type === "followup" ? "creator_followup_generate" : type === "opened_noreply" ? "creator_opened_no_reply_generate" : "creator_signature_generate"
+  const actionLabel = type === "initial" ? "initial pitch" : type === "followup" ? "follow-up" : type === "opened_noreply" ? "opened-no-reply follow-up" : "email signature"
   const steps: any[] = [
     {
       agentId, agentName, kind: "tool", toolName: "read_creator_profile", status: "succeeded",
       promptSummary: "Load only the signed-in creator's relevant writing profile and connected social facts; exclude login and address fields.",
-      outputSummary: "Relevant creator facts and current-value placeholders were provided to the writing specialist.",
+      outputSummary: type === "signature"
+        ? "Current creator contact details, profile facts, and an available public profile photo URL were provided for a signature draft."
+        : "Relevant creator facts and current-value placeholders were provided to the writing specialist.",
     },
   ]
   if (brandSelected) {
@@ -107,7 +154,7 @@ async function recordDirectWritingExecution({
     durationMs: Math.max(0, durationMs), inputTokens, outputTokens, creditsCharged, estimatedCostUsd,
   })
   return AiTeamExecution.create({
-    userId: new Types.ObjectId(userId), automationId: type === "initial" ? "pitch-draft" : "follow-up-draft",
+    userId: new Types.ObjectId(userId), automationId: type === "initial" ? "pitch-draft" : type === "signature" ? "signature-draft" : "follow-up-draft",
     trigger: "event", status: "succeeded", intent,
     requestSummary: `Creator requested direct AI generation for an ${actionLabel}.`,
     resultSummary: `Creator ${actionLabel} copy was generated and returned to the editor for review. No message was sent.`,
@@ -129,12 +176,37 @@ type TemplatePayload = {
   name: string
   title: string
   body: string
-  type?: "initial" | "followup" | "opened_noreply"
+  type?: "initial" | "followup" | "opened_noreply" | "signature"
+  signatureKey?: string
   attachments?: TemplateAttachmentPayload[]
 }
 
 const MAX_TPL_ATTACHMENTS  = 5
 const MAX_TPL_ATTACH_BYTES = 10 * 1024 * 1024
+
+function signatureKeyBase(name: string): string {
+  const key = String(name || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40)
+  return key || "signature"
+}
+
+function uniqueSignatureKey(name: string, templates: any[], ignoreId?: string): string {
+  const base = signatureKeyBase(name)
+  const existing = new Set(templates
+    .filter((template) => template.type === "signature" && String(template._id) !== String(ignoreId || ""))
+    .map((template) => String(template.signatureKey || "")))
+  if (!existing.has(base)) return base
+  for (let suffix = 2; suffix < 10000; suffix++) {
+    const candidate = `${base.slice(0, 35)}_${suffix}`
+    if (!existing.has(candidate)) return candidate
+  }
+  return `${base.slice(0, 30)}_${Date.now().toString(36)}`
+}
 
 function sanitizeTplAttachments(raw: unknown): TemplateAttachmentPayload[] {
   if (!Array.isArray(raw)) return []
@@ -158,26 +230,28 @@ export async function upsertTemplate(req: Request, res: Response) {
   try {
     const userId = getUserId(req)
     const { id, name, title, body, type, attachments } = (req.body || {}) as Partial<TemplatePayload>
-
-    // Subject (title) é obrigatório só pra initial. Follow-ups e opened_noreply
-    // vão na mesma thread do envio inicial — sem subject novo.
-    const tplType: "initial" | "followup" | "opened_noreply" =
-      type === "followup" ? "followup"
-      : type === "opened_noreply" ? "opened_noreply"
-      : "initial"
+    const validTypes = ["initial", "followup", "opened_noreply", "signature"] as const
+    if (type != null && !validTypes.includes(type as typeof validTypes[number])) {
+      return res.status(400).json({ error: "invalid_template_type" })
+    }
+    const requestedType = type as typeof validTypes[number] | undefined
     if (!name || !body) {
       return res.status(400).json({ error: "name e body são obrigatórios" })
     }
-    if (tplType === "initial" && !title) {
-      return res.status(400).json({ error: "subject (title) é obrigatório pra templates initial" })
-    }
-
-    const cleanAttachments = sanitizeTplAttachments(attachments)
 
     const user = await User.findById(userId)
     if (!user) return res.status(404).json({ error: "User not found" })
 
     if (!id) {
+      // Subject (title) is required only for an initial pitch.
+      const tplType = requestedType || "initial"
+      if (tplType === "initial" && !title) {
+        return res.status(400).json({ error: "subject (title) é obrigatório pra templates initial" })
+      }
+      const cleanAttachments = tplType === "signature" ? [] : sanitizeTplAttachments(attachments)
+      if (tplType === "signature" && !hasProContacts(user.plan)) {
+        return res.status(403).json({ error: "signature_feature_plan_required", requiredPlan: "pro", message: "Email signatures are available on Pro and above." })
+      }
       const limit =
         typeof (user as any).getTemplateLimit === "function"
           ? (user as any).getTemplateLimit()
@@ -189,7 +263,8 @@ export async function upsertTemplate(req: Request, res: Response) {
           .json({ error: "template_limit_reached", message: "Você atingiu o limite de templates do seu plano." })
       }
 
-      const created = user.templates.create({ name, title: title || "", body, type: tplType, attachments: cleanAttachments })
+      const signatureKey = tplType === "signature" ? uniqueSignatureKey(name, user.templates as any[]) : ""
+      const created = user.templates.create({ name, title: tplType === "initial" ? title || "" : "", body, type: tplType, signatureKey, attachments: cleanAttachments })
       user.templates.push(created)
       await user.save()
       return res.status(200).json({ user: (user as any).toJSON() })
@@ -204,7 +279,25 @@ export async function upsertTemplate(req: Request, res: Response) {
       return res.status(404).json({ error: "Template não encontrado" })
     }
 
-    existing.set({ name, title: title || "", body, type: tplType, attachments: cleanAttachments })
+    // Updates retain the saved type as the source of truth. This prevents an
+    // older client or stale payload without `type` from reclassifying a
+    // follow-up as an initial pitch. Type conversion is intentionally not an
+    // edit supported by this endpoint.
+    const existingType = validTypes.includes(existing.type) ? existing.type : requestedType || "initial"
+    const tplType = existingType as typeof validTypes[number]
+    if (tplType === "initial" && !title) {
+      return res.status(400).json({ error: "subject (title) é obrigatório pra templates initial" })
+    }
+    const cleanAttachments = tplType === "signature" ? [] : sanitizeTplAttachments(attachments)
+
+    if (tplType === "signature" && !hasProContacts(user.plan) && existing.type !== "signature") {
+      return res.status(403).json({ error: "signature_feature_plan_required", requiredPlan: "pro", message: "Email signatures are available on Pro and above." })
+    }
+
+    const signatureKey = tplType === "signature"
+      ? String(existing.signatureKey || uniqueSignatureKey(name, user.templates as any[], id))
+      : ""
+    existing.set({ name, title: tplType === "initial" ? title || "" : "", body, type: tplType, signatureKey, attachments: cleanAttachments })
     await user.save()
 
     return res.status(200).json({ user: (user as any).toJSON() })
@@ -216,7 +309,7 @@ export async function upsertTemplate(req: Request, res: Response) {
 
 /**
  * POST /templates/ai-generate
- * Body: { prompt: string, type: "initial" | "followup" }
+ * Body: { prompt: string, type: "initial" | "followup" | "opened_noreply" | "signature" }
  *
  * Gera um template via OpenAI a partir do prompt. Não persiste — apenas
  * devolve { name, subject, body } pra UI popular o editor e o user revisar
@@ -262,9 +355,10 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     if (rawPrompt.length > 800) {
       return res.status(400).json({ error: "prompt_too_long", max: 800 })
     }
-    const type: "initial" | "followup" | "opened_noreply" =
+    const type: "initial" | "followup" | "opened_noreply" | "signature" =
       rawType === "followup" ? "followup"
       : rawType === "opened_noreply" ? "opened_noreply"
+      : rawType === "signature" ? "signature"
       : "initial"
 
     // Opcionais — só passam pro gerador se vierem com valor válido
@@ -276,7 +370,7 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     // (web search) já dá material concreto pra IA escrever em cima. Na Templates
     // page (sem brand), goal sozinho deixaria o template muito genérico — então
     // ainda exigimos o prompt mínimo.
-    const hasBrandId = !!body.brandId && Types.ObjectId.isValid(String(body.brandId))
+    const hasBrandId = type !== "signature" && !!body.brandId && Types.ObjectId.isValid(String(body.brandId))
     if ((!rawPrompt || rawPrompt.length < 5) && !hasBrandId) {
       return res.status(400).json({ error: "prompt_too_short", min: 5 })
     }
@@ -287,7 +381,7 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     // Brand context opcional — vem do BrandPopup quando gera "ad-hoc" pra uma
     // brand específica. Usa cache + web search por baixo (60 dias TTL).
     // Falha silenciosa: se não conseguir, gerador roda sem o contexto.
-    const rawBrandId = String(body.brandId || "").trim()
+    const rawBrandId = type === "signature" ? "" : String(body.brandId || "").trim()
     let brandContext: string | null = null
     let sourcedBrandContextAvailable = false
     let brandRecencyWindowMonths = 6
@@ -328,8 +422,8 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       if (v && String(v).trim()) availableVars.push(k)
     }
 
-    const agentId = type === "initial" ? "pitch-writer" : "follow-up-writer"
-    const creatorContext = buildCreatorWritingContext(user)
+    const agentId = type === "initial" ? "pitch-writer" : type === "signature" ? "template-content-writer" : "follow-up-writer"
+    const creatorContext = type === "signature" ? buildCreatorSignatureContext(user) : buildCreatorWritingContext(user)
     const generationStartedAt = Date.now()
     const { template: generated, usage, raw } = await generateTemplate({
       prompt: rawPrompt, type,
@@ -352,7 +446,7 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     // Log de auditoria — fire-and-forget (não bloqueia o response)
     AiUsageLog.create({
       userId,
-      feature:  "template_generate",
+      feature:  type === "signature" ? "template_signature_generate" : "template_generate",
       provider: "openai",
       model:    raw.request.model,
       agentId,
@@ -401,7 +495,7 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       brandSelected: hasBrandId,
       sourcedBrandContextAvailable,
       agentId: raw.request.agentId,
-      agentName: type === "initial" ? "Pitch Writer" : "Follow-up Writer",
+      agentName: type === "initial" ? "Pitch Writer" : type === "signature" ? "Template Content Writer" : "Follow-up Writer",
       model: raw.request.model,
       inputTokens: usage.promptTokens,
       outputTokens: usage.completionTokens,
@@ -411,20 +505,22 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
 
     // Silent persistence: salva a config usada como defaults pro próximo abrir.
     // Strings vazias = "Auto". `type` não é persistido (vem do contexto de criação).
-    await User.updateOne(
-      { _id: userId },
-      {
-        $set: {
-          "aiGeneratorDefaults.tone":      tone     || "",
-          "aiGeneratorDefaults.length":    length   || "",
-          "aiGeneratorDefaults.goal":      goal     || "",
-          "aiGeneratorDefaults.language":  language || "",
-          "aiGeneratorDefaults.format":    format   || "",
-          "aiGeneratorDefaults.emoji":     emoji    || "",
-          "aiGeneratorDefaults.updatedAt": new Date(),
+    if (type !== "signature") {
+      await User.updateOne(
+        { _id: userId },
+        {
+          $set: {
+            "aiGeneratorDefaults.tone":      tone     || "",
+            "aiGeneratorDefaults.length":    length   || "",
+            "aiGeneratorDefaults.goal":      goal     || "",
+            "aiGeneratorDefaults.language":  language || "",
+            "aiGeneratorDefaults.format":    format   || "",
+            "aiGeneratorDefaults.emoji":     emoji    || "",
+            "aiGeneratorDefaults.updatedAt": new Date(),
+          },
         },
-      },
-    ).catch((err) => console.error("[ai-template] aiGeneratorDefaults update error:", err))
+      ).catch((err) => console.error("[ai-template] aiGeneratorDefaults update error:", err))
+    }
 
     // Devolve user fresco pro frontend atualizar localStorage e refletir tudo em sync.
     let freshUser: any = null

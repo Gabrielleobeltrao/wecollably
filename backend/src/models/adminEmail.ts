@@ -18,6 +18,14 @@ const AdminEmailClickSchema = new Schema(
   { _id: false },
 )
 
+const AdminEmailReadReceiptSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    readAt: { type: Date, required: true, default: Date.now },
+  },
+  { _id: false },
+)
+
 /** Endereços administrativos do domínio já configurado no MAIL_FROM_DOMAIN. */
 const AdminEmailMailboxSchema = new Schema(
   {
@@ -54,6 +62,7 @@ const AdminEmailMessageSchema = new Schema(
     firstClickAt: { type: Date, default: null },
     clickCount: { type: Number, default: 0 },
     clicks: { type: [AdminEmailClickSchema], default: [] },
+    readBy: { type: [AdminEmailReadReceiptSchema], default: [] },
     status: { type: String, enum: ["sent", "received", "failed"], default: "received" },
     error: { type: String, default: null },
     attachments: { type: [AdminEmailAttachmentSchema], default: [] },

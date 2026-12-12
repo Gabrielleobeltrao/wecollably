@@ -25,6 +25,7 @@ const RECENCY_WINDOW_MONTHS = Math.max(1, Math.min(24, Number(process.env.BRAND_
 const TTL_MS = TTL_DAYS * 24 * 60 * 60 * 1000
 const MAX_SOURCES = 10
 const MAX_RECENT_ITEMS = 6
+const MAX_BRAND_TAG_CANDIDATES = 300
 
 export type BrandResearchSource = { title: string; url: string }
 export type RecentBrandItem = {
@@ -48,6 +49,8 @@ export type BrandAiContextResult = {
   /** Internal execution usage; controllers must not return this object directly. */
   usage?: { inputTokens: number; outputTokens: number }
   rejectedRecentItems?: number
+  /** Ephemeral admin suggestions; only values from the existing directory tag list. */
+  suggestedTags?: string[]
 }
 
 type BrandResearchResponse = {
@@ -59,13 +62,12 @@ type BrandResearchResponse = {
     sourceUrl: string
     sourceTitle: string
   }>
+  suggestedTags?: string[]
 }
 
-const RESPONSE_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["stableSummary", "recentItems"],
-  properties: {
+function buildResponseSchema(suggestTags: boolean, tagCandidates: string[]) {
+  const required = ["stableSummary", "recentItems"]
+  const properties: Record<string, unknown> = {
     stableSummary: { type: "string" },
     recentItems: {
       type: "array",
@@ -83,8 +85,17 @@ const RESPONSE_SCHEMA = {
         },
       },
     },
-  },
-} as const
+  }
+  if (suggestTags) {
+    required.push("suggestedTags")
+    properties.suggestedTags = {
+      type: "array",
+      maxItems: tagCandidates.length ? 2 : 0,
+      items: tagCandidates.length ? { type: "string", enum: tagCandidates } : { type: "string" },
+    }
+  }
+  return { type: "object", additionalProperties: false, required, properties }
+}
 
 function clampMonthWindow(date: Date, months: number) {
   const result = new Date(date)
@@ -258,6 +269,26 @@ function resultFromStoredContext(brand: any, reason: string | null = null): Bran
   }
 }
 
+async function loadExistingBrandTagCandidates(): Promise<string[]> {
+  const rows: Array<{ _id: string; amount: number }> = await Brand.aggregate([
+    { $unwind: "$tags" },
+    { $match: { tags: { $type: "string" } } },
+    { $project: { label: { $trim: { input: "$tags" } } } },
+    { $match: { label: { $ne: "" } } },
+    { $group: { _id: "$label", amount: { $sum: 1 } } },
+    { $sort: { amount: -1, _id: 1 } },
+    { $limit: MAX_BRAND_TAG_CANDIDATES * 4 },
+  ])
+  const canonical = new Map<string, string>()
+  for (const row of rows) {
+    const label = cleanText(row._id, 80).replace(/\s+/g, " ")
+    const key = label.toLocaleLowerCase()
+    if (key && !canonical.has(key)) canonical.set(key, label)
+    if (canonical.size >= MAX_BRAND_TAG_CANDIDATES) break
+  }
+  return [...canonical.values()]
+}
+
 export function buildBrandKnowledgeText(brand: any) {
   const currentItems = serializeRecentItems(brand?.aiContext?.recentItems)
   const descriptionNeedsReview = brandDescriptionNeedsReview(brand)
@@ -343,7 +374,7 @@ export async function recordBrandResearchExecution({
   }
 }
 
-export async function getBrandAiContext(brandId: string, opts?: { force?: boolean; actorUserId?: string | null }): Promise<BrandAiContextResult> {
+export async function getBrandAiContext(brandId: string, opts?: { force?: boolean; actorUserId?: string | null; suggestTags?: boolean }): Promise<BrandAiContextResult> {
   const brand: any = await Brand.findById(brandId).lean()
   if (!brand) return { summary: null, recentItems: [], sources: [], reason: "brand_not_found" }
 
@@ -353,7 +384,7 @@ export async function getBrandAiContext(brandId: string, opts?: { force?: boolea
   }
 
   const startedAt = Date.now()
-  const fresh = await fetchBrandSummary({ name: brand.name, tags: brand.tags })
+  const fresh = await fetchBrandSummary({ name: brand.name, tags: brand.tags, suggestTags: opts?.suggestTags === true })
   if (!fresh.summary) {
     await recordBrandResearchExecution({ actorUserId: opts?.actorUserId, brandId, brandName: brand.name, result: fresh, durationMs: Date.now() - startedAt })
     if (!opts?.force && (brand.aiContext?.summary || brand.description)) {
@@ -408,10 +439,11 @@ export async function getBrandAiContext(brandId: string, opts?: { force?: boolea
 }
 
 /** One live, sourced web research pass. Does not write to Mongo. */
-export async function fetchBrandSummary(args: { name: string; tags?: string[] }): Promise<BrandAiContextResult> {
+export async function fetchBrandSummary(args: { name: string; tags?: string[]; suggestTags?: boolean }): Promise<BrandAiContextResult> {
   const modelConfig = getAiAgentModelConfig(AGENT_ID)
   const empty = (reason: string, usage = { inputTokens: 0, outputTokens: 0 }): BrandAiContextResult => ({
     summary: null, recentItems: [], sources: [], reason, model: modelConfig.model, usage, recencyWindowMonths: RECENCY_WINDOW_MONTHS,
+    ...(args.suggestTags ? { suggestedTags: [] } : {}),
   })
   const apiKey = process.env.OPENAI_API_KEY?.trim()
   if (!apiKey) {
@@ -426,7 +458,8 @@ export async function fetchBrandSummary(args: { name: string; tags?: string[] })
   const todayText = today.toISOString().slice(0, 10)
   const cutoffText = cutoff.toISOString().slice(0, 10)
   const categories = (Array.isArray(args.tags) ? args.tags : []).map((tag) => cleanText(tag, 80)).filter(Boolean).slice(0, 6)
-  const prompt = `Research the public brand named ${JSON.stringify(name)}${categories.length ? ` (categories: ${categories.join(", ")})` : ""}. Today is ${todayText}. The recent-event window begins ${cutoffText} and ends ${todayText}.
+  const tagCandidates = args.suggestTags ? await loadExistingBrandTagCandidates() : []
+  const prompt = `Research the public brand named ${JSON.stringify(name)}${categories.length ? ` (current categories: ${categories.join(", ")})` : ""}. Today is ${todayText}. The recent-event window begins ${cutoffText} and ends ${todayText}.${args.suggestTags ? `\n\nAlso recommend zero, one, or two of the best-fitting existing directory tags from this exact list: ${JSON.stringify(tagCandidates)}. Return only exact labels from the list. Do not invent, rename, or create tags. If the list is empty or none fit, return an empty suggestedTags array.` : ""}
 
 Return an evergreen stableSummary in English about current brand positioning, core products, tone, and typical creator partnerships. Do not include dated launches, old campaigns, founder history, or claims that something is new/currently launching. Do not use dates or words such as recent, latest, newly launched, or just released in stableSummary.
 
@@ -446,7 +479,7 @@ Put a launch, collaboration, campaign, or company update in recentItems only whe
         include: ["web_search_call.action.sources"],
         instructions: `You are Brand Enrichment Specialist, a Tier 3 fixed-scope public-source researcher. Use live web search. Return only the requested JSON. Never change a brand description, contacts, or data. Separate evergreen facts from dated events. Never call an event recent unless the exact event date is supported by a source and passes the date window supplied in the user request.`,
         input: prompt,
-        text: { format: { type: "json_schema", name: "brand_research", strict: true, schema: RESPONSE_SCHEMA } },
+        text: { format: { type: "json_schema", name: "brand_research", strict: true, schema: buildResponseSchema(args.suggestTags === true, tagCandidates) } },
         max_output_tokens: 1800,
       }),
     })
@@ -472,9 +505,16 @@ Put a launch, collaboration, campaign, or company update in recentItems only whe
     const summary = sanitizeStableSummary(parsed?.stableSummary)
     if (summary.length < 30) return { ...empty("no_supported_stable_summary", usage), sources: sourceList, rejectedRecentItems: Array.isArray(parsed?.recentItems) ? parsed.recentItems.length : 0 }
     const { accepted, rejected } = validateRecentItems(parsed?.recentItems, sourceList, today)
+    const canonicalCandidates = new Map(tagCandidates.map((tag) => [tag.toLocaleLowerCase(), tag]))
+    const suggestedTags = args.suggestTags
+      ? [...new Set((Array.isArray(parsed?.suggestedTags) ? parsed.suggestedTags : [])
+          .map((tag) => canonicalCandidates.get(cleanText(tag, 80).replace(/\s+/g, " ").toLocaleLowerCase()) || "")
+          .filter(Boolean))].slice(0, 2)
+      : undefined
     return {
       summary, recentItems: accepted, sources: sourceList, model: String(data?.model || modelConfig.model),
       reason: null, usage, rejectedRecentItems: rejected, recencyWindowMonths: RECENCY_WINDOW_MONTHS,
+      ...(args.suggestTags ? { suggestedTags: suggestedTags || [] } : {}),
     }
   } catch (error: any) {
     console.error("[brandAiContext] web research failed", error?.name || "unknown")

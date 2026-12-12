@@ -31,6 +31,26 @@ function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+function adminSignatureKeyBase(value: string): string {
+  const key = String(value || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40)
+  return key || "signature"
+}
+
+function uniqueAdminSignatureKey(base: string, used: Set<string>): string {
+  if (!used.has(base)) return base
+  for (let suffix = 2; suffix < 10000; suffix++) {
+    const candidate = `${base.slice(0, 35)}_${suffix}`
+    if (!used.has(candidate)) return candidate
+  }
+  return `${base.slice(0, 30)}_${Date.now().toString(36)}`
+}
+
 function affiliateLinkForCode(code: string | null | undefined): string | null {
   if (!code) return null
   const base = String(process.env.FRONT_BASE_URL || "http://localhost:5180").trim().replace(/\/+$/, "")
@@ -231,8 +251,15 @@ export async function getOverview(req: Request, res: Response) {
       Brand.countDocuments({ createdAt: { $gte: monthStart } }),
       Brand.countDocuments({ "emailList.pro": true }),
       Brand.aggregate([
-        { $project: { count: { $size: { $ifNull: ["$emailList", []] } } } },
-        { $group: { _id: null, total: { $sum: "$count" }, brands: { $sum: 1 }, avg: { $avg: "$count" } } },
+        { $project: {
+          count: { $size: { $ifNull: ["$emailList", []] } },
+          proCount: { $size: { $filter: {
+            input: { $ifNull: ["$emailList", []] },
+            as: "contact",
+            cond: { $eq: ["$$contact.pro", true] },
+          } } },
+        } },
+        { $group: { _id: null, total: { $sum: "$count" }, proTotal: { $sum: "$proCount" }, brands: { $sum: 1 }, avg: { $avg: "$count" } } },
       ]),
       Brand.aggregate([
         { $unwind: "$tags" },
@@ -747,7 +774,9 @@ export async function getOverview(req: Request, res: Response) {
       brands: {
         total: totalBrands,
         newThisMonth: brandsThisMonth,
+        // Legacy metric: number of brands that have at least one PRO contact.
         withProEmails: brandsWithProEmails,
+        proEmailAddresses: brandEmailStats.proTotal || 0,
         totalEmailAddresses: brandEmailStats.total || 0,
         avgEmailsPerBrand: brandEmailStats.brands ? Math.round((brandEmailStats.avg || 0) * 10) / 10 : 0,
         uniqueTags:        uniqueTagsCount as number,
@@ -1463,7 +1492,17 @@ export async function getUserDetail(req: Request, res: Response) {
         },
         followupSettings:        user.followupSettings || {},
         followupTemplates:       Array.isArray(user.followupTemplates) ? user.followupTemplates : [],
-        templates:               Array.isArray(user.templates) ? user.templates : [],
+        templates: Array.isArray(user.templates) ? user.templates.map((template: any) => ({
+          id: String(template?._id || template?.id || ""),
+          name: String(template?.name || ""),
+          title: String(template?.title || ""),
+          body: String(template?.body || ""),
+          type: ["initial", "followup", "opened_noreply", "signature"].includes(String(template?.type)) ? template.type : "initial",
+          signatureKey: String(template?.signatureKey || ""),
+          attachments: Array.isArray(template?.attachments) ? template.attachments : [],
+          createdAt: template?.createdAt || null,
+          updatedAt: template?.updatedAt || null,
+        })) : [],
         // AI credits (com período aplicado) + billing info pra admin ver renovação
         aiCredits: {
           limit:     aiLimit,
@@ -2008,13 +2047,43 @@ export async function updateUserByAdmin(req: Request, res: Response) {
 
     // templates (array completo substitui)
     if (Array.isArray(req.body.templates)) {
+      const usedSignatureKeys = new Set<string>()
+      const existingTemplateById = new Map<string, any>((Array.isArray(previousUser.templates) ? previousUser.templates : [])
+        .map((template: any) => [String(template?._id || template?.id || ""), template] as [string, any]))
       $set.templates = (req.body.templates as any[])
-        .map((t) => ({
-          id:    String(t?.id || ""),
-          name:  String(t?.name || "").trim(),
-          title: String(t?.title || "").trim(),
-          body:  String(t?.body || "").trim(),
-        }))
+        .map((t) => {
+          const name = String(t?.name || "").trim()
+          const id = String(t?.id || t?._id || "")
+          const validTypes = ["initial", "followup", "opened_noreply", "signature"]
+          const rawType = String(t?.type || "")
+          const previousType = String(existingTemplateById.get(id)?.type || "")
+          // Admin clients may omit type when editing unrelated template data.
+          // Preserve the stored classification unless the UI explicitly sends
+          // a supported replacement type.
+          const type = (validTypes.includes(rawType) ? rawType : validTypes.includes(previousType) ? previousType : "initial") as "initial" | "followup" | "opened_noreply" | "signature"
+          let signatureKey = ""
+          if (type === "signature") {
+            const requestedKey = String(t?.signatureKey || "").trim()
+            const base = adminSignatureKeyBase(requestedKey || name)
+            signatureKey = uniqueAdminSignatureKey(base, usedSignatureKeys)
+            usedSignatureKeys.add(signatureKey)
+          }
+          const attachments = Array.isArray(t?.attachments) ? t.attachments.slice(0, 5).map((attachment: any) => ({
+            filename: String(attachment?.filename || "attachment").slice(0, 180),
+            contentType: String(attachment?.contentType || "application/octet-stream").slice(0, 120),
+            content: String(attachment?.content || ""),
+            size: Math.max(0, Number(attachment?.size) || 0),
+          })) : []
+          return {
+            ...(mongoose.isValidObjectId(id) ? { _id: new mongoose.Types.ObjectId(id) } : {}),
+            name,
+            title: String(t?.title || "").trim(),
+            body: String(t?.body || "").trim(),
+            type,
+            signatureKey,
+            attachments: type === "signature" ? [] : attachments,
+          }
+        })
         .filter((t) => t.name.length > 0)
     }
 
