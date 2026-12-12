@@ -231,8 +231,15 @@ export async function getOverview(req: Request, res: Response) {
       Brand.countDocuments({ createdAt: { $gte: monthStart } }),
       Brand.countDocuments({ "emailList.pro": true }),
       Brand.aggregate([
-        { $project: { count: { $size: { $ifNull: ["$emailList", []] } } } },
-        { $group: { _id: null, total: { $sum: "$count" }, brands: { $sum: 1 }, avg: { $avg: "$count" } } },
+        { $project: {
+          count: { $size: { $ifNull: ["$emailList", []] } },
+          proCount: { $size: { $filter: {
+            input: { $ifNull: ["$emailList", []] },
+            as: "contact",
+            cond: { $eq: ["$$contact.pro", true] },
+          } } },
+        } },
+        { $group: { _id: null, total: { $sum: "$count" }, proTotal: { $sum: "$proCount" }, brands: { $sum: 1 }, avg: { $avg: "$count" } } },
       ]),
       Brand.aggregate([
         { $unwind: "$tags" },
@@ -747,7 +754,9 @@ export async function getOverview(req: Request, res: Response) {
       brands: {
         total: totalBrands,
         newThisMonth: brandsThisMonth,
+        // Legacy metric: number of brands that have at least one PRO contact.
         withProEmails: brandsWithProEmails,
+        proEmailAddresses: brandEmailStats.proTotal || 0,
         totalEmailAddresses: brandEmailStats.total || 0,
         avgEmailsPerBrand: brandEmailStats.brands ? Math.round((brandEmailStats.avg || 0) * 10) / 10 : 0,
         uniqueTags:        uniqueTagsCount as number,

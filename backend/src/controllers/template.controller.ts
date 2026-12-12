@@ -72,16 +72,15 @@ export async function upsertTemplate(req: Request, res: Response) {
     if (!name || !body) {
       return res.status(400).json({ error: "name e body são obrigatórios" })
     }
-    if (tplType === "initial" && !title) {
-      return res.status(400).json({ error: "subject (title) é obrigatório pra templates initial" })
-    }
-
     const cleanAttachments = sanitizeTplAttachments(attachments)
 
     const user = await User.findById(userId)
     if (!user) return res.status(404).json({ error: "User not found" })
 
     if (!id) {
+      if (tplType === "initial" && !title) {
+        return res.status(400).json({ error: "subject (title) é obrigatório pra templates initial" })
+      }
       const limit =
         typeof (user as any).getTemplateLimit === "function"
           ? (user as any).getTemplateLimit()
@@ -108,7 +107,16 @@ export async function upsertTemplate(req: Request, res: Response) {
       return res.status(404).json({ error: "Template não encontrado" })
     }
 
-    existing.set({ name, title: title || "", body, type: tplType, attachments: cleanAttachments })
+    // An edit may update content, but the saved category is authoritative.
+    // Older clients can submit their default `initial` value while editing a
+    // follow-up, which previously moved that template out of its category.
+    const existingType = (["initial", "followup", "opened_noreply"] as const).includes(existing.type)
+      ? existing.type
+      : tplType
+    if (existingType === "initial" && !title) {
+      return res.status(400).json({ error: "subject (title) é obrigatório pra templates initial" })
+    }
+    existing.set({ name, title: existingType === "initial" ? title || "" : "", body, type: existingType, attachments: cleanAttachments })
     await user.save()
 
     return res.status(200).json({ user: (user as any).toJSON() })

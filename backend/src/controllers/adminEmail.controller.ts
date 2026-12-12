@@ -78,6 +78,7 @@ function serializeMessage(m: any) {
     threadId: m.threadId || null,
     contactEmail,
     threadMessageCount: Math.max(1, Number(m.threadMessageCount || 1)),
+    unreadCount: Number(m.unreadCount || 0),
     error: m.error || null,
     trackingEnabled: !!m.trackingId,
     firstOpenAt: m.firstOpenAt || null,
@@ -113,16 +114,30 @@ function adminId(req: Request): string | null {
   return user?._id ? String(user._id) : null
 }
 
-export async function listAdminMailboxes(_req: Request, res: Response) {
+export async function listAdminMailboxes(req: Request, res: Response) {
   try {
     const domain = getMailDomain()
     if (!domain) return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
+    const userId = adminId(req)
+    if (!userId || !mongoose.isValidObjectId(userId)) return res.status(401).json({ error: "unauthorized" })
+    const readerId = new mongoose.Types.ObjectId(userId)
     const rows = await AdminEmailMailbox.find().sort({ isActive: -1, localPart: 1 }).lean()
+    const unreadByMailbox = rows.length ? await AdminEmailMessage.aggregate([
+      {
+        $match: {
+          mailboxId: { $in: rows.map((row: any) => row._id) },
+          direction: "inbound",
+          "readBy.userId": { $ne: readerId },
+        },
+      },
+      { $group: { _id: "$mailboxId", unreadCount: { $sum: 1 } } },
+    ]) : []
+    const unreadCountByMailbox = new Map(unreadByMailbox.map((item: any) => [String(item._id), Number(item.unreadCount || 0)]))
     return res.json({
       domain,
       data: [
-        { id: "system-noreply", localPart: "noreply", address: getNoReplyAddress(), displayName: "WeCollably", isActive: true, protected: true, inboxEnabled: false },
-        ...rows.map((row: any) => ({ ...serializeAdminMailbox(row), protected: false, inboxEnabled: true })),
+        { id: "system-noreply", localPart: "noreply", address: getNoReplyAddress(), displayName: "WeCollably", isActive: true, protected: true, inboxEnabled: false, unreadCount: 0 },
+        ...rows.map((row: any) => ({ ...serializeAdminMailbox(row), protected: false, inboxEnabled: true, unreadCount: unreadCountByMailbox.get(String(row._id)) || 0 })),
       ],
     })
   } catch (e) {
@@ -282,6 +297,9 @@ export async function listAdminMailboxMessages(req: Request, res: Response) {
       : await AdminEmailMailbox.findOne({ localPart }).lean()
     if (!isNoReply && !mailbox) return res.status(404).json({ error: "mailbox_not_found" })
     if (mailbox) await backfillAdminEmailThreadIds(mailbox._id)
+    const readerUserId = adminId(req)
+    if (!readerUserId || !mongoose.isValidObjectId(readerUserId)) return res.status(401).json({ error: "unauthorized" })
+    const readerId = new mongoose.Types.ObjectId(readerUserId)
 
     const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 100)
     const skip = Math.max(Number(req.query.skip) || 0, 0)
@@ -358,7 +376,7 @@ export async function listAdminMailboxMessages(req: Request, res: Response) {
       marketingQuery.$and = [...(marketingQuery.$and || []), { email: { $in: inboxContacts } }]
     }
 
-    const [directGroups, marketingRows, marketingContacts] = await Promise.all([
+    const [directGroups, marketingRows, marketingContacts, unreadThreadGroups] = await Promise.all([
       isNoReply ? Promise.resolve([]) : AdminEmailMessage.aggregate([
         { $match: directThreadQuery },
         { $sort: { createdAt: -1, _id: -1 } },
@@ -372,12 +390,25 @@ export async function listAdminMailboxMessages(req: Request, res: Response) {
         .populate({ path: "triggerId", select: "name subject html" })
         .lean(),
       MarketingSend.distinct("email", marketingQuery),
+      !isNoReply && directThreadIds.length ? AdminEmailMessage.aggregate([
+        {
+          $match: {
+            mailboxId: mailbox._id,
+            threadId: { $in: directThreadIds },
+            direction: "inbound",
+            "readBy.userId": { $ne: readerId },
+          },
+        },
+        { $group: { _id: "$threadId", unreadCount: { $sum: 1 } } },
+      ]) : Promise.resolve([]),
     ])
 
+    const unreadByThread = new Map((unreadThreadGroups as any[]).map(group => [String(group._id), Number(group.unreadCount || 0)]))
     const direct = (directGroups as any[]).map((group) => serializeMessage({
       ...group.latest,
       threadId: group._id,
       threadMessageCount: group.messageCount,
+      unreadCount: unreadByThread.get(String(group._id)) || 0,
       contactEmail: group.latest.direction === "inbound" ? group.latest.fromAddress : group.latest.toAddress,
     }))
     const marketing = (marketingRows as any[]).map((s) => {
@@ -445,6 +476,20 @@ export async function getAdminMailboxThread(req: Request, res: Response) {
     }
     const expectedThreadId = getAdminEmailThreadId(mailbox?._id || "system-noreply", contactEmail)
     if (threadId !== expectedThreadId) return res.status(404).json({ error: "thread_not_found" })
+
+    if (mailbox) await backfillAdminEmailThreadIds(mailbox._id)
+
+    // Opening a conversation marks all inbound messages in it as read for this
+    // admin account. Receipts are per admin so other administrators retain
+    // their own unread state.
+    const userId = adminId(req)
+    if (mailbox && userId && mongoose.isValidObjectId(userId)) {
+      const readerId = new mongoose.Types.ObjectId(userId)
+      await AdminEmailMessage.updateMany(
+        { mailboxId: mailbox._id, threadId, direction: "inbound", "readBy.userId": { $ne: readerId } },
+        { $push: { readBy: { userId: readerId, readAt: new Date() } } },
+      )
+    }
 
     const [directRows, marketingRows] = await Promise.all([
       mailbox ? AdminEmailMessage.find({ mailboxId: mailbox._id, threadId }).sort({ createdAt: 1 }).lean() : Promise.resolve([]),

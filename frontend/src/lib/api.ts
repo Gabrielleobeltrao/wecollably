@@ -1416,7 +1416,10 @@ export type AdminOverview = {
   brands: {
     total: number
     newThisMonth: number
+    /** Legacy count of brands with at least one PRO contact. */
     withProEmails: number
+    /** Total email-list entries whose contact is marked pro:true. */
+    proEmailAddresses: number
     totalEmailAddresses: number
     avgEmailsPerBrand: number
     uniqueTags: number
@@ -3668,6 +3671,7 @@ export type AdminEmailMailbox = {
   isActive: boolean
   protected: boolean
   inboxEnabled: boolean
+  unreadCount?: number
   createdAt?: string
   updatedAt?: string
 }
@@ -3677,6 +3681,7 @@ export type AdminEmailMessage = {
   threadId: string | null
   contactEmail: string
   threadMessageCount: number
+  unreadCount?: number
   direction: "inbound" | "outbound"
   fromAddress: string
   fromName: string

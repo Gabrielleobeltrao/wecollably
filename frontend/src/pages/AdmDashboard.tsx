@@ -7,9 +7,11 @@ import {
   LogIn, Activity, Timer, Gift, RefreshCw, Smartphone, Bell, Copy, ChevronDown,
 } from "lucide-react"
 import {
-  fetchAdminOverview, getAdminPushOverview, getAdminSystemPopups, getMarketingStats, isAdmin, toPublicUrl,
+  fetchAdminOverview, getAdminPushOverview, getAdminSystemPopups,
+  getMarketingStats, isAdmin, toPublicUrl,
   getAdminAffiliateWithdrawals, updateAffiliateWithdrawalSettings, adminDecideAffiliateWithdrawal, adminRetryAffiliateWithdrawalNotification,
-  type AdminNotificationWindow, type AdminOverview, type AdminPushOverview, type AdminSystemPopupsOverview, type MarketingStatsResponse,
+  type AdminNotificationWindow, type AdminOverview, type AdminPushOverview, type AdminSystemPopupsOverview,
+  type MarketingStatsResponse,
   type AffiliateWithdrawalSettings, type AdminAffiliateWithdrawal,
 } from "../lib/api"
 
@@ -354,7 +356,7 @@ export default function AdmDashboard() {
           />
           <SubGrid>
             <SubStat icon={<Mail size={12} />}    label="Email addresses" value={data.brands.totalEmailAddresses} hint={`${data.brands.avgEmailsPerBrand} avg`} />
-            <SubStat icon={<Crown size={12} />}   label="With PRO emails" value={data.brands.withProEmails}       hint={`${Math.round((data.brands.withProEmails / Math.max(data.brands.total,1)) * 100)}%`} />
+            <SubStat icon={<Crown size={12} />}   label="PRO email addresses" value={data.brands.proEmailAddresses} hint={`${Math.round((data.brands.proEmailAddresses / Math.max(data.brands.totalEmailAddresses, 1)) * 100)}% of contacts`} />
             <SubStat icon={<TagIcon size={12} />} label="Unique tags"     value={data.brands.uniqueTags}          hint={data.brands.topTags[0]?.tag ? `top: ${data.brands.topTags[0].tag}` : "—"} />
             <SubStat icon={<Building2 size={12} />} label="Top tag count" value={data.brands.topTags[0]?.count || 0} hint={data.brands.topTags[0]?.tag || "—"} />
           </SubGrid>
