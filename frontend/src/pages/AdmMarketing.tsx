@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import {
   Megaphone, Mail, Plus, Send, Clock, CheckCircle2, X, Trash2, Edit3,
@@ -14,7 +14,7 @@ import AccountMultiSelect from "../components/admin/AccountMultiSelect"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlPreview"
 import { scrollElementToTopOfContainer } from "../lib/scrollToLatestMessage"
-import { bindEmailHtmlLinkClicks, prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
+import { prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 import Toast from "../components/Toast"
 import {
   isAdmin,
@@ -111,6 +111,8 @@ export default function AdmMarketing() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const notificationMailbox = searchParams.get("mailbox") || ""
+  const notificationThreadId = searchParams.get("thread") || ""
+  const notificationContactEmail = searchParams.get("contact") || ""
   const [tab, setTab] = useState<Tab>("inbox")
   const [campaigns, setCampaigns] = useState<MarketingCampaign[]>([])
   const [triggers, setTriggers] = useState<EmailTrigger[]>([])
@@ -168,6 +170,16 @@ export default function AdmMarketing() {
       setLoading(false)
     }
   }
+
+  const refreshInboxMailboxes = useCallback(async () => {
+    try {
+      const inboxData = await listAdminEmailMailboxes()
+      setMailboxes(inboxData.mailboxes)
+      setMailDomain(inboxData.domain)
+    } catch {
+      // Keep the current unread counters through temporary network errors.
+    }
+  }, [])
 
   function openNewCampaign() {
     setEditingCampaign(null)
@@ -493,7 +505,10 @@ export default function AdmMarketing() {
         {tab === "inbox" && (
           <CompanyInboxTab
             mailboxes={mailboxes}
+            onMailboxRefresh={refreshInboxMailboxes}
             initialMailboxLocalPart={notificationMailbox}
+            initialThreadId={notificationThreadId}
+            initialThreadContactEmail={notificationContactEmail}
             onManageSenders={() => setTab("senders")}
             onError={(msg) => setToast({ type: "error", message: msg })}
             onSuccess={(msg) => setToast({ type: "success", message: msg })}
@@ -2367,7 +2382,7 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
             </Field>
             <Field label="Body">
               {readOnly
-                ? <iframe title="Email body preview" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(html)} onLoad={(event) => bindEmailHtmlLinkClicks(event.currentTarget)} className="block min-h-[360px] w-full rounded-2xl border border-[#e6e8ec] bg-white" />
+                ? <iframe title="Email body preview" sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(html)} className="block min-h-[360px] w-full rounded-2xl border border-[#e6e8ec] bg-white" />
                 : <SimpleEmailEditor value={html} subject={subject} onChange={setHtml} />}
             </Field>
 
@@ -3115,20 +3130,106 @@ function UseTemplatePicker({ templates, onPick }: {
 }
 
 export function AdminNotificationsTab({ onError, onSuccess }: { onError: (message: string) => void; onSuccess: (message: string) => void }) {
-  const [section, setSection] = useState<"push" | "triggers" | "scheduled" | "popups" | "activity">("triggers")
+  const [section, setSection] = useState<"push" | "triggers" | "scheduled" | "popups" | "system" | "activity">("triggers")
   return <section className="flex flex-col gap-4 pb-6">
     <nav aria-label="Notification types" className="flex w-full max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-[#e6e8ec] bg-white p-1 shadow-sm sm:w-fit">
       <button type="button" role="tab" aria-selected={section === "push"} onClick={() => setSection("push")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "push" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Smartphone size={14} /> App push</button>
       <button type="button" role="tab" aria-selected={section === "triggers"} onClick={() => setSection("triggers")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "triggers" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><AlertCircle size={14} /> Automatic triggers</button>
       <button type="button" role="tab" aria-selected={section === "scheduled"} onClick={() => setSection("scheduled")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "scheduled" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Clock size={14} /> Scheduled alerts</button>
-      <button type="button" role="tab" aria-selected={section === "popups"} onClick={() => setSection("popups")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "popups" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Bell size={14} /> In-app pop-ups</button>
+      <button type="button" role="tab" aria-selected={section === "popups"} onClick={() => setSection("popups")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "popups" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Bell size={14} /> App install &amp; alerts</button>
+      <button type="button" role="tab" aria-selected={section === "system"} onClick={() => setSection("system")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "system" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><Sparkles size={14} /> System pop-ups</button>
       <button type="button" role="tab" aria-selected={section === "activity"} onClick={() => setSection("activity")} className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition ${section === "activity" ? "bg-[#2f2b54] text-white shadow-sm" : "text-[#64748b] hover:bg-[#f7f3ff] hover:text-[#5e51a8]"}`}><FileCode size={14} /> Activity log</button>
     </nav>
     {section === "push" ? <AdminPushTab onError={onError} onSuccess={onSuccess} />
       : section === "triggers" ? <AdminPushAutomationTab view="triggers" onError={onError} onSuccess={onSuccess} />
         : section === "scheduled" ? <AdminPushAutomationTab view="scheduled" onError={onError} onSuccess={onSuccess} />
           : section === "popups" ? <AdminPopupTab onError={onError} onSuccess={onSuccess} />
+          : section === "system" ? <AdminSystemDialogCatalog />
             : <AdminNotificationAuditTab onError={onError} />}
+  </section>
+}
+
+type SystemDialogKind = "Modal" | "Plan gate" | "Verification gate" | "Confirmation" | "Toast" | "Onboarding"
+type SystemDialogSpec = {
+  title: string
+  kind: SystemDialogKind
+  trigger: string
+  behavior: string
+  source: string
+  preview: React.ReactNode
+}
+
+function AdminSystemDialogCatalog() {
+  const dialogs: SystemDialogSpec[] = [
+    {
+      title: "Plan upgrade welcome",
+      kind: "Modal",
+      trigger: "A plan upgrade is recorded on the account. It appears the next time the user opens the app.",
+      behavior: "The user closes the welcome screen; the app records the dismissal so it does not reopen.",
+      source: "Account plan change · creator app",
+      preview: <div className="mx-auto w-full max-w-[230px] overflow-hidden rounded-xl border border-[#e8e5f1] bg-white shadow-sm"><div className="bg-gradient-to-r from-[#2f2b54] via-[#5e51a8] to-[#bf2d99] px-3 py-4 text-center text-white"><div className="mx-auto mb-2 grid h-7 w-7 place-items-center rounded-lg bg-white/20"><Sparkles size={14} /></div><div className="text-[8px] font-bold uppercase tracking-widest text-white/70">Welcome to</div><div className="mt-1 text-sm font-extrabold">Your new plan</div></div><div className="p-3 text-center"><div className="text-[9px] text-[#64748b]">Explore the features now available to you.</div><div className="mx-auto mt-2 h-6 w-24 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#bf2d99]" /></div></div>,
+    },
+    {
+      title: "Choose an upgrade plan",
+      kind: "Plan gate",
+      trigger: "A user opens a feature or contact that requires a higher plan, or reaches a plan limit.",
+      behavior: "Shows eligible paid plans and their features. Checkout begins only after the user selects a plan and confirms.",
+      source: "Feature access · billing",
+      preview: <div className="mx-auto w-full max-w-[250px] rounded-xl border border-[#e8e5f1] bg-white p-3 shadow-sm"><div className="text-center text-xs font-extrabold text-[#2f2b54]">Choose your plan</div><div className="mt-3 grid grid-cols-2 gap-2"><div className="rounded-lg border border-[#e7e3f2] p-2"><div className="text-[9px] font-bold text-[#2f2b54]">PRO</div><div className="mt-2 h-1.5 w-4/5 rounded bg-[#eeeaf7]" /><div className="mt-1.5 h-1.5 w-3/5 rounded bg-[#eeeaf7]" /></div><div className="rounded-lg border-2 border-[#8d63b5] bg-[#faf7ff] p-2"><div className="text-[9px] font-bold text-[#8b338e]">PLUS</div><div className="mt-2 h-1.5 w-4/5 rounded bg-[#eeeaf7]" /><div className="mt-1.5 h-1.5 w-3/5 rounded bg-[#eeeaf7]" /></div></div></div>,
+    },
+    {
+      title: "Email verification required",
+      kind: "Verification gate",
+      trigger: "An authenticated account has not verified its email address.",
+      behavior: "Blocks app interaction until verification succeeds; the user can resend the verification email or update the address.",
+      source: "Account security · authentication",
+      preview: <div className="mx-auto w-full max-w-[230px] rounded-xl border border-[#e8e5f1] bg-white p-4 text-center shadow-sm"><div className="mx-auto grid h-8 w-8 place-items-center rounded-full bg-[#fff4d6] text-[#b77716]"><AlertCircle size={16} /></div><div className="mt-2 text-xs font-extrabold text-[#2f2b54]">Verify your email</div><div className="mt-1 text-[9px] text-[#64748b]">Check your inbox to continue.</div><div className="mx-auto mt-3 h-6 w-28 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#bf2d99]" /></div>,
+    },
+    {
+      title: "Action confirmation",
+      kind: "Confirmation",
+      trigger: "A user attempts a destructive or consequential action, such as deleting data or changing billing.",
+      behavior: "Asks the user to confirm or cancel before the action continues. Some older actions still use the browser's native confirmation dialog.",
+      source: "Sensitive actions · shared and page-level dialogs",
+      preview: <div className="mx-auto w-full max-w-[230px] rounded-xl border border-[#e8e5f1] bg-white p-4 shadow-sm"><div className="text-xs font-extrabold text-[#2f2b54]">Delete this item?</div><div className="mt-1 text-[9px] leading-relaxed text-[#64748b]">This action may not be reversible.</div><div className="mt-4 flex justify-end gap-1.5"><span className="rounded-full border border-[#e6e8ec] px-2.5 py-1 text-[8px] font-bold text-[#64748b]">Cancel</span><span className="rounded-full bg-red-600 px-2.5 py-1 text-[8px] font-bold text-white">Delete</span></div></div>,
+    },
+    {
+      title: "Success, error and info messages",
+      kind: "Toast",
+      trigger: "A page completes an action, encounters an error, or needs to show a brief status or validation message.",
+      behavior: "Appears temporarily above the page content and can usually be dismissed. Message and duration depend on the action.",
+      source: "Shared Toast component · page actions",
+      preview: <div className="mx-auto flex w-full max-w-[250px] flex-col gap-2"><div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-white p-2.5 shadow-sm"><CheckCircle2 size={14} className="shrink-0 text-emerald-600" /><span className="text-[9px] font-semibold text-[#334155]">Changes saved.</span></div><div className="flex items-center gap-2 rounded-xl border border-red-200 bg-white p-2.5 shadow-sm"><AlertCircle size={14} className="shrink-0 text-red-600" /><span className="text-[9px] font-semibold text-[#334155]">Could not complete the action.</span></div></div>,
+    },
+    {
+      title: "Product tours and first-pitch guide",
+      kind: "Onboarding",
+      trigger: "The creator is eligible for a tour or has a pending first-pitch walkthrough.",
+      behavior: "Guides the user across screens and controls. Tour completion or progress is saved to the account/browser.",
+      source: "Creator onboarding · Home and Brands",
+      preview: <div className="mx-auto w-full max-w-[230px] rounded-xl border border-[#e8e5f1] bg-white p-3 shadow-sm"><div className="flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-lg bg-[#f7f3ff] text-[#6f5bc4]"><Sparkles size={13} /></span><div className="text-[10px] font-extrabold text-[#2f2b54]">Let's send your first pitch</div></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#eeeaf7]"><div className="h-full w-1/3 rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99]" /></div><div className="mt-2 text-[9px] leading-relaxed text-[#64748b]">Follow a few quick steps to contact your first brand.</div><div className="mt-2 flex justify-end"><span className="rounded-full bg-[#5e51a8] px-2.5 py-1 text-[8px] font-bold text-white">Next</span></div></div>,
+    },
+  ]
+
+  return <section className="flex flex-col gap-4 pb-6">
+    <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
+      <div className="flex items-start gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#f7f3ff] text-[#6f5bc4]"><Sparkles size={16} /></span>
+        <div><h2 className="text-sm font-bold text-[#2f2b54]">System pop-ups and dialogs</h2><p className="mt-1 max-w-3xl text-xs leading-relaxed text-[#64748b]">A reference for product-owned dialogs creators may see: plan changes, verification, confirmations, and feedback. These are part of app behavior, not promotional campaigns. The app-install and notification prompt remains in <strong>App install &amp; alerts</strong>.</p></div>
+      </div>
+      <div className="mt-4 rounded-xl border border-[#f2dfbd] bg-[#fffaf0] px-3.5 py-3 text-[10px] leading-relaxed text-[#805c2c]">This page documents the current user experience. Dialog triggers and copy are currently controlled by the product code; this catalog does not create or edit live dialogs.</div>
+    </div>
+    <div className="grid gap-3 xl:grid-cols-2">
+      {dialogs.map(dialog => <article key={dialog.title} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
+        <div className="flex items-center justify-between gap-2 border-b border-[#f0f2f6] px-4 py-3"><h3 className="text-xs font-extrabold text-[#2f2b54]">{dialog.title}</h3><span className="shrink-0 rounded-full bg-[#f7f3ff] px-2.5 py-1 text-[9px] font-bold text-[#5e51a8]">{dialog.kind}</span></div>
+        <div className="bg-[#fafbfc] px-3 py-4 sm:px-4">{dialog.preview}</div>
+        <div className="grid gap-3 p-4 sm:grid-cols-2">
+          <div><div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">When it appears</div><p className="mt-1 text-[10px] leading-relaxed text-[#475467]">{dialog.trigger}</p></div>
+          <div><div className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Behavior</div><p className="mt-1 text-[10px] leading-relaxed text-[#475467]">{dialog.behavior}</p></div>
+        </div>
+        <div className="border-t border-[#f0f2f6] px-4 py-2.5 text-[9px] text-[#98a2b3]">{dialog.source}</div>
+      </article>)}
+    </div>
   </section>
 }
 
@@ -3514,7 +3615,7 @@ function AdminPopupTab({ onError, onSuccess }: { onError: (message: string) => v
     <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
       <div className="flex min-w-0 items-start gap-3">
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#f7f3ff] text-[#6f5bc4]"><Bell size={16} /></span>
-        <div><h2 className="text-sm font-bold text-[#2f2b54]">In-app pop-ups</h2><p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#64748b]">See which built-in reminders appeared, who saw them, and how people responded. Pause a pop-up here to stop future appearances.</p></div>
+        <div><h2 className="text-sm font-bold text-[#2f2b54]">App install &amp; notification prompt</h2><p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#64748b]">Manage the app-install and push-notification reminder, see who saw it, and review how people responded.</p></div>
       </div>
       <button type="button" onClick={() => void refreshPopups()} disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-full border border-[#e6e8ec] bg-white px-3 text-[11px] font-bold text-[#64748b] hover:text-[#5e51a8] disabled:opacity-50"><RefreshCw size={12} className={loading ? "animate-spin" : ""} /> Refresh</button>
     </div>
@@ -3561,7 +3662,7 @@ function AdminPopupTab({ onError, onSuccess }: { onError: (message: string) => v
           It appears on the first authenticated launch of an installed app. For browser users, it becomes eligible after 2 distinct visit days and can appear at the next visit, at most once every 2 days. On iOS before installation, the button opens setup guidance; otherwise it requests notification permission and registers the device directly. This switch pauses or resumes future appearances.
         </div>
       </article>)}
-      {!loading && !overview?.popups.length && <div className="rounded-2xl border border-dashed border-[#e6e8ec] bg-white px-5 py-10 text-center text-xs text-[#98a2b3]">No in-app pop-ups are registered.</div>}
+      {!loading && !overview?.popups.length && <div className="rounded-2xl border border-dashed border-[#e6e8ec] bg-white px-5 py-10 text-center text-xs text-[#98a2b3]">No app-install prompts are registered.</div>}
       {loading && !overview && <div className="rounded-2xl border border-[#e6e8ec] bg-white px-5 py-10 text-center text-xs text-[#98a2b3]">Loading pop-up settings…</div>}
     </div>
 
@@ -3773,9 +3874,12 @@ function AdminPushTab({ onError, onSuccess }: { onError: (message: string) => vo
   </section>
 }
 
-function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, onError, onSuccess }: {
+function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart, initialThreadId, initialThreadContactEmail, onManageSenders, onError, onSuccess }: {
   mailboxes: AdminEmailMailbox[]
+  onMailboxRefresh: () => void
   initialMailboxLocalPart: string
+  initialThreadId: string
+  initialThreadContactEmail: string
   onManageSenders: () => void
   onError: (msg: string) => void
   onSuccess: (msg: string) => void
@@ -3788,6 +3892,7 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
   const [activeThreadMessages, setActiveThreadMessages] = useState<AdminEmailMessage[]>([])
   const [threadLoading, setThreadLoading] = useState(false)
   const threadRequestRef = useRef(0)
+  const autoOpenedThreadRef = useRef("")
   const latestCompanyMessageRef = useRef<HTMLDivElement | null>(null)
   const companyThreadScrollRef = useRef<HTMLDivElement | null>(null)
   const [mobileStage, setMobileStage] = useState<"addresses" | "messages" | "message">("addresses")
@@ -3823,6 +3928,7 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
   const replyFormRef = useRef<HTMLFormElement | null>(null)
   const pageSize = 30
   const current = mailboxes.find(m => m.localPart === selected)
+  const totalUnreadAcrossMailboxes = mailboxes.reduce((total, mailbox) => total + (mailbox.unreadCount || 0), 0)
   const isNoReply = current?.protected === true
   const latestReplyMessage = activeThreadMessages[activeThreadMessages.length - 1] || null
   const latestReplyRecipient = latestReplyMessage ? (latestReplyMessage.direction === "inbound" ? latestReplyMessage.fromAddress : latestReplyMessage.toAddress) : ""
@@ -3857,6 +3963,18 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
     const timer = window.setTimeout(() => setSearch(searchDraft.trim()), 250)
     return () => window.clearTimeout(timer)
   }, [searchDraft])
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "visible") onMailboxRefresh()
+    }
+    const timer = window.setInterval(refresh, 30_000)
+    window.addEventListener("focus", refresh)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener("focus", refresh)
+    }
+  }, [onMailboxRefresh])
 
   useEffect(() => {
     const query = accountSearch.trim()
@@ -3899,6 +4017,37 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
       setFolder(firstInbox ? "inbox" : "sent")
     }
   }, [initialMailboxLocalPart, mailboxes, selected])
+
+  useEffect(() => {
+    if (!initialMailboxLocalPart || !initialThreadId || !initialThreadContactEmail || selected !== initialMailboxLocalPart) return
+    const key = `${initialMailboxLocalPart}:${initialThreadId}:${initialThreadContactEmail.toLowerCase()}`
+    if (autoOpenedThreadRef.current === key) return
+    autoOpenedThreadRef.current = key
+    const existing = messages.find(message => message.threadId === initialThreadId && message.contactEmail.toLowerCase() === initialThreadContactEmail.toLowerCase())
+    const notificationMessage = existing || ({
+      id: `notification-${initialThreadId}`,
+      threadId: initialThreadId,
+      contactEmail: initialThreadContactEmail.toLowerCase(),
+      threadMessageCount: 1,
+      direction: "inbound",
+      fromAddress: initialThreadContactEmail.toLowerCase(),
+      fromName: "",
+      toAddress: current?.address || "",
+      subject: "",
+      html: "",
+      text: "",
+      date: new Date().toISOString(),
+      status: "received",
+      source: "inbox",
+      trackingEnabled: false,
+      firstOpenAt: null,
+      firstClickAt: null,
+      clickCount: 0,
+      clicks: [],
+      attachments: [],
+    } satisfies AdminEmailMessage)
+    void selectThread(notificationMessage, initialMailboxLocalPart)
+  }, [initialMailboxLocalPart, initialThreadId, initialThreadContactEmail, selected, messages, current?.address])
 
   useEffect(() => {
     if (!selected || (isNoReply && folder !== "sent")) return
@@ -3959,7 +4108,11 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
     setThreadLoading(true)
     try {
       const thread = await getAdminEmailThread(mailboxLocalPart, message.threadId, message.contactEmail)
-      if (threadRequestRef.current === requestId) setActiveThreadMessages(thread.data.length ? thread.data : [message])
+      if (threadRequestRef.current === requestId) {
+        setActiveThreadMessages(thread.data.length ? thread.data : [message])
+        setMessages(current => current.map(row => row.threadId === message.threadId ? { ...row, unreadCount: 0 } : row))
+        onMailboxRefresh()
+      }
     } catch (e: any) {
       if (threadRequestRef.current === requestId) {
         setActiveThreadMessages([message])
@@ -4134,7 +4287,7 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
     <section className="w-full lg:flex lg:h-dvh lg:min-h-0 lg:shrink-0 lg:flex-col lg:overflow-hidden">
       <div className="hidden shrink-0 px-4 sm:px-5 py-3 border-b border-[#e6e8ec] md:flex md:flex-wrap md:items-center md:gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2"><InboxIcon size={17} className="text-[#5e51a8]" /> Inbox</h2>
+          <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2"><InboxIcon size={17} className="text-[#5e51a8]" /> Inbox{totalUnreadAcrossMailboxes > 0 && <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] px-1.5 text-[10px] font-extrabold tabular-nums text-white" aria-label={`${totalUnreadAcrossMailboxes} unread messages`}>{totalUnreadAcrossMailboxes}</span>}</h2>
           <p className="mt-1 text-[11px] text-[#64748b]">Choose an address to read, reply, or review sent messages.</p>
         </div>
         <button type="button" onClick={onManageSenders} className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full border border-[#e6e8ec] bg-white text-xs font-bold text-[#5e51a8] hover:bg-[#f7f3ff]">
@@ -4146,7 +4299,7 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
         <div className="shrink-0 border-b border-[#e6e8ec] bg-gradient-to-r from-[#faf8ff] to-white px-4 py-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[#5e51a8]"><InboxIcon size={17} /><span className="text-[10px] font-bold uppercase tracking-widest">Company inbox</span></div>
+              <div className="flex items-center gap-2 text-[#5e51a8]"><InboxIcon size={17} /><span className="text-[10px] font-bold uppercase tracking-widest">Company inbox</span>{totalUnreadAcrossMailboxes > 0 && <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] px-1.5 text-[10px] font-extrabold tabular-nums text-white">{totalUnreadAcrossMailboxes}</span>}</div>
               <h2 className="mt-1 text-lg font-bold text-[#2f2b54]">Choose an address</h2>
               <p className="mt-1 text-xs leading-relaxed text-[#64748b]">Open a mailbox to see its sent and received messages.</p>
             </div>
@@ -4154,13 +4307,13 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
               <Settings2 size={14} /> Manage
             </button>
           </div>
-          <div className="mt-3 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">{mailboxes.length} {mailboxes.length === 1 ? "address" : "addresses"}</div>
+          <div className="mt-3 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]"><span>{mailboxes.length} {mailboxes.length === 1 ? "address" : "addresses"}</span>{totalUnreadAcrossMailboxes > 0 && <span className="rounded-full bg-[#f7f3ff] px-2.5 py-1 normal-case tracking-normal text-[#5e51a8]">{totalUnreadAcrossMailboxes} unread</span>}</div>
         </div>
         <div className="p-0">
           <div className="flex flex-col gap-2.5">
             {mailboxes.map(mailbox => (
               <button key={mailbox.id} type="button" onClick={() => selectMailbox(mailbox.localPart)} className="flex min-h-[88px] w-full items-center gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4 text-left shadow-sm transition active:scale-[0.99] hover:border-[#cfc5f4] hover:bg-[#fcfbff]">
-                <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl ${mailbox.protected ? "bg-slate-100 text-slate-500" : "bg-[#f0eaff] text-[#5e51a8]"}`}><Mail size={19} /></span>
+                <span className={`relative grid h-11 w-11 shrink-0 place-items-center rounded-2xl ${mailbox.protected ? "bg-slate-100 text-slate-500" : "bg-[#f0eaff] text-[#5e51a8]"}`}><Mail size={19} />{(mailbox.unreadCount || 0) > 0 && <span className="absolute -left-1.5 -top-1.5 inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] px-1 text-[9px] font-extrabold tabular-nums text-white shadow-sm">{mailbox.unreadCount}</span>}</span>
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-bold text-[#2f2b54]">{mailbox.localPart}</span>
@@ -4180,12 +4333,12 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
 
       <div className={`w-full ${mobileStage === "addresses" ? "hidden md:grid" : "grid"} ${activeMessage ? "md:grid-cols-1" : "md:grid-cols-[220px_minmax(0,1fr)]"} lg:min-h-0 lg:flex-1 lg:overflow-hidden`}>
         <aside className={`${activeMessage ? "hidden" : "hidden md:block"} border-r border-[#e6e8ec] p-3 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain`}>
-          <div className="hidden px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] md:block">Addresses ({mailboxes.length})</div>
+          <div className="hidden items-center justify-between gap-1 px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] md:flex"><span>Addresses ({mailboxes.length})</span>{totalUnreadAcrossMailboxes > 0 && <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] px-1.5 text-[9px] font-extrabold tabular-nums text-white" title={`${totalUnreadAcrossMailboxes} unread messages`}>{totalUnreadAcrossMailboxes}</span>}</div>
           {mailboxes.map(mailbox => (
             <div key={mailbox.id} className={`group flex shrink-0 items-center gap-1 rounded-xl md:w-full ${selected === mailbox.localPart ? "bg-[#f7f3ff]" : "hover:bg-[#fafbfc]"}`}>
               <button type="button" onClick={() => selectMailbox(mailbox.localPart)} className="min-w-0 w-[190px] text-left px-2.5 py-2 md:w-full md:py-2.5">
                 <div className="flex items-center gap-1.5">
-                  <Mail size={13} className={mailbox.protected ? "text-[#98a2b3]" : "text-[#5e51a8]"} />
+                  <span className="relative grid h-5 w-5 shrink-0 place-items-center"><Mail size={13} className={mailbox.protected ? "text-[#98a2b3]" : "text-[#5e51a8]"} />{(mailbox.unreadCount || 0) > 0 && <span className="absolute -left-1 -top-1 inline-flex min-w-4 h-4 items-center justify-center rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] px-1 text-[8px] font-extrabold leading-none text-white">{mailbox.unreadCount}</span>}</span>
                   <span className="text-xs font-bold text-[#2f2b54] truncate">{mailbox.localPart}</span>
                   {mailbox.protected && <span className="text-[9px] font-bold uppercase text-[#98a2b3]">send only</span>}
                 </div>
@@ -4262,11 +4415,15 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
               <div className="divide-y divide-[#f0f2f6] lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
                 {busy ? <p className="p-6 text-center text-xs text-[#64748b]">Loading messages…</p>
                   : messages.length === 0 ? <div className="p-8 text-center"><Mail size={22} className="mx-auto mb-2 text-[#cbd5e1]" /><p className="text-xs text-[#98a2b3]">No messages in this view.</p></div>
-                  : messages.map(message => <button key={message.threadId || message.id} type="button" onClick={() => { void selectThread(message) }} className={`w-full text-left px-3 py-3.5 hover:bg-[#fafbfc] ${activeMessage?.threadId === message.threadId ? "bg-[#f7f3ff]" : ""}`}>
-                      <div className="flex items-center gap-2"><span className="flex-1 min-w-0 text-xs font-bold text-[#2f2b54] truncate">{message.direction === "inbound" ? (message.fromName || message.fromAddress) : message.toAddress}</span><span className="text-[9px] text-[#98a2b3] shrink-0">{message.date ? new Date(message.date).toLocaleDateString() : ""}</span></div>
-                      <div className="mt-1 text-[11px] font-semibold text-[#475569] truncate">{message.subject || "(no subject)"}</div>
+                  : messages.map(message => {
+                    const unreadCount = message.unreadCount || 0
+                    const unread = unreadCount > 0
+                    return <button key={message.threadId || message.id} type="button" onClick={() => { void selectThread(message) }} className={`w-full text-left px-3 py-3.5 transition hover:bg-[#fafbfc] ${activeMessage?.threadId === message.threadId ? "bg-[#f7f3ff]" : unread ? "bg-[#fcfaff]" : ""}`}>
+                      <div className="flex items-center gap-2"><span className={`flex-1 min-w-0 truncate text-xs ${unread ? "font-extrabold text-[#2f2b54]" : "font-bold text-[#2f2b54]"}`}>{message.direction === "inbound" ? (message.fromName || message.fromAddress) : message.toAddress}</span><span className="shrink-0 text-[9px] text-[#98a2b3]">{message.date ? new Date(message.date).toLocaleDateString() : ""}</span></div>
+                      <div className={`mt-1 truncate text-[11px] ${unread ? "font-bold text-[#334155]" : "font-semibold text-[#475569]"}`}>{message.subject || "(no subject)"}</div>
                       <div className="mt-1 flex items-center gap-2 text-[10px] text-[#98a2b3]"><span className="min-w-0 flex-1 truncate">{message.source !== "inbox" ? message.source : message.text || ""}</span><span className="shrink-0">{message.threadMessageCount} {message.threadMessageCount === 1 ? "message" : "messages"}</span></div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {unread && <span className="inline-flex items-center gap-1 rounded-full bg-[#f7f3ff] px-2 py-0.5 text-[9px] font-extrabold text-[#5e51a8]"><span className="h-1.5 w-1.5 rounded-full bg-[#bf2d99]" /> Unread{unreadCount > 1 ? ` · ${unreadCount}` : ""}</span>}
                         {message.direction === "inbound" ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-pink-50 px-2 py-0.5 text-[9px] font-bold text-[#bf2d99]"><InboxIcon size={10} /> Received</span>
                         ) : (
@@ -4277,7 +4434,8 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
                           </>
                         )}
                       </div>
-                    </button>)}
+                    </button>
+                  })}
               </div>
               <div className="shrink-0 px-3 py-2 border-t border-[#e6e8ec] flex items-center justify-between text-[10px] text-[#98a2b3]">
                 <span>{total ? `${skip + 1}–${Math.min(skip + pageSize, total)} of ${total} conversations` : "0 conversations"}</span>
@@ -4312,7 +4470,7 @@ function CompanyInboxTab({ mailboxes, initialMailboxLocalPart, onManageSenders, 
                         {message.trackingEnabled && <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-semibold ${message.clickCount ? "bg-pink-50 text-[#bf2d99]" : "bg-[#f0f2f6] text-[#64748b]"}`}><MousePointerClick size={10} /> {message.clickCount} {message.clickCount === 1 ? "click" : "clicks"}</span>}
                       </div>}
                     </div>
-                    <div className="px-4 py-4">{message.html ? <iframe title={`Email content from ${message.fromAddress}`} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(message.html)} onLoad={(event) => bindEmailHtmlLinkClicks(event.currentTarget)} className="min-h-[220px] w-full border-0" /> : <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-[#334155]">{message.text || "(empty message)"}</pre>}</div>
+                    <div className="px-4 py-4">{message.html ? <iframe title={`Email content from ${message.fromAddress}`} sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(message.html)} className="min-h-[220px] w-full border-0" /> : <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-[#334155]">{message.text || "(empty message)"}</pre>}</div>
                     {!!message.clicks?.length && <div className="border-t border-[#f0f2f6] px-4 py-3"><div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#bf2d99]">Clicked links</div><div className="space-y-1.5">{message.clicks.slice().reverse().slice(0, 5).map((click, index) => <div key={`${click.at}-${index}`} className="flex min-w-0 justify-between gap-3 text-[9px]"><span className="min-w-0 break-all text-[#475569]">{click.url}</span><span className="shrink-0 text-[#98a2b3]">{new Date(click.at).toLocaleString()}</span></div>)}</div></div>}
                     {!!message.attachments?.length && <div className="border-t border-[#e6e8ec] px-4 py-3"><div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Attachments</div><div className="flex flex-wrap gap-2">{message.attachments.map((attachment, index) => <button key={`${attachment.filename}-${index}`} type="button" disabled={!attachment.downloadable} onClick={() => downloadAttachment(message, index)} className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#e6e8ec] px-3 py-2 text-[10px] font-semibold text-[#5e51a8] disabled:opacity-40"><span className="truncate">{attachment.filename}</span><span className="shrink-0 text-[#98a2b3]">{attachment.size ? `${Math.ceil(attachment.size / 1024)} KB` : ""}</span></button>)}</div></div>}
                     {message.status === "failed" && <p className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-600">{message.error || "Message failed to send."}</p>}
@@ -5087,7 +5245,7 @@ function EmailPreview({ subject, html, title }: { subject: string; html: string;
         // overflow-x-auto pra wide HTML (CTAs com padding fixo, tabelas) não
         // ficarem clipped — scroll horizontal natural se passar do width.
         <div className="px-4 py-4 overflow-x-auto">
-          <iframe title={title || "Rendered email"} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(html)} onLoad={(event) => bindEmailHtmlLinkClicks(event.currentTarget)} className="block min-h-[360px] w-full border-0 bg-white" />
+          <iframe title={title || "Rendered email"} sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={prepareEmailHtmlForExternalLinks(html)} className="block min-h-[360px] w-full border-0 bg-white" />
         </div>
       ) : (
         <pre className="px-4 py-3 text-[11px] text-[#64748b] whitespace-pre-wrap break-words font-mono">{html}</pre>

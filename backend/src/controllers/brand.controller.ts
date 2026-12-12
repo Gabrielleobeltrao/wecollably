@@ -115,9 +115,13 @@ export async function listBrands(req: Request, res: Response) {
       .filter(Boolean)
     const mode = tagsMode === "all" ? "all" : "any"
     if (tags?.length) {
+      // Tag options in the admin editor collapse legacy capitalization variants
+      // (for example, "Beauty" and "beauty"). Match case-insensitively so a
+      // canonical option still finds brands carrying an older spelling.
+      const tagPatterns = tags.map(tag => new RegExp(`^${escapeRegExp(tag)}$`, "i"))
       filter.tags = mode === "all"
-        ? { $all: tags }
-        : { $in: tags }
+        ? { $all: tagPatterns }
+        : { $in: tagPatterns }
     }
 
     // filtro por email dentro de emailList
