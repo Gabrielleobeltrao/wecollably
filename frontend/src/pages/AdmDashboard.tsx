@@ -301,7 +301,10 @@ export default function AdmDashboard() {
       <RevenueSection data={data} onRefresh={() => setAffiliateRefreshToken(value => value + 1)} />
 
       {/* ===== AI Team operations + emergency visibility control ===== */}
-      <AiTeamAdminSection window={aiTeamUsageWindow} onWindowChange={setAiTeamUsageWindow} />
+      <AiTeamAdminSection
+        window={aiTeamUsageWindow}
+        onWindowChange={setAiTeamUsageWindow}
+      />
 
       {/* ===== Rolling usage snapshot — depois do bloco financeiro/afiliados ===== */}
       <UsageSnapshotSection
@@ -391,12 +394,6 @@ export default function AdmDashboard() {
 
       {/* ===== Access log panel ===== */}
       <AccessLogSection data={data} />
-
-      {/* ===== AI usage panel ===== */}
-      <AiUsageSection data={data} />
-
-      {/* ===== AI usage charts ===== */}
-      <AiChartsSection data={data} />
 
       {/* ===== Trends (charts) ===== */}
       <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
@@ -638,67 +635,36 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
   onWindowChange: (window: AdminNotificationWindow) => void
 }) {
   const number = (value: number) => value.toLocaleString()
-  const money = (value: number) => {
-    const minDigits = value > 0 && value < 0.01 ? 4 : 2
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: "USD",
-      minimumFractionDigits: minDigits,
-      maximumFractionDigits: 4,
-    }).format(value)
-  }
-
-  const last7d = data.ai.last7d || {
-    calls: 0,
-    promptTokens: 0,
-    completionTokens: 0,
-    totalTokens: 0,
-    credits: 0,
-    estCostUSD: 0,
-  }
-  const last30d = data.ai.last30d || {
-    calls: 0,
-    promptTokens: 0,
-    completionTokens: 0,
-    totalTokens: 0,
-    credits: 0,
-    estCostUSD: 0,
-  }
   const usageByWindow = {
     "24h": {
       title: "Last 24 hours",
       emailCount: data.messages.outboundLast24h || 0,
       receivedCount: data.messages.inboundLast24h || 0,
       traffic: data.messages.emailTrafficLast24h,
-      ai: data.ai.last24h,
     },
     "7d": {
       title: "Last 7 days",
       emailCount: data.messages.outboundLast7d || 0,
       receivedCount: data.messages.inboundLast7d || 0,
       traffic: data.messages.emailTrafficLast7d,
-      ai: last7d,
     },
     "30d": {
       title: "Last 30 days",
       emailCount: data.messages.outboundLast30d || 0,
       receivedCount: data.messages.inboundLast30d || 0,
       traffic: data.messages.emailTrafficLast30d,
-      ai: last30d,
     },
     all: {
       title: "All time",
       emailCount: data.messages.outboundAllTime ?? data.messages.totalOutbound,
       receivedCount: data.messages.inboundAllTime ?? data.messages.totalInbound,
       traffic: data.messages.emailTrafficAllTime,
-      ai: data.ai.lifetime,
     },
   } satisfies Record<AdminNotificationWindow, {
     title: string
     emailCount: number
     receivedCount: number
     traffic?: { wecollab: number; resend: number }
-    ai: { calls: number; totalTokens: number; credits: number; estCostUSD?: number }
   }>
   const selectedUsage = usageByWindow[window]
   const totalEmailCount = selectedUsage.traffic
@@ -731,7 +697,6 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
               </button>
             ))}
           </div>
-          <span className="text-[10px] text-[#98a2b3]">AI cost is an estimate at current gpt-4o-mini rates</span>
         </div>
       </div>
 
@@ -740,9 +705,7 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
         totalEmailCount={totalEmailCount}
         resendCount={resendCount}
         wecollabCount={wecollabCount}
-        ai={selectedUsage.ai}
         number={number}
-        money={money}
         accent="violet"
       />
 
@@ -954,15 +917,13 @@ function MonthlyEmailUsage({
 }
 
 function UsageWindow({
-  title, totalEmailCount, resendCount, wecollabCount, ai, number, money, accent,
+  title, totalEmailCount, resendCount, wecollabCount, number, accent,
 }: {
   title: string
   totalEmailCount: number
   resendCount: number
   wecollabCount: number
-  ai: { calls: number; totalTokens: number; credits: number; estCostUSD?: number }
   number: (value: number) => string
-  money: (value: number) => string
   accent: "violet" | "amber"
 }) {
   return (
@@ -977,9 +938,6 @@ function UsageWindow({
         <UsageMiniStat icon={<Mail size={11} />} label="Total inbox messages" value={number(totalEmailCount)} hint="Sent + received" />
         <UsageMiniStat icon={<Send size={11} />} label="Resend inbox traffic" value={number(resendCount)} hint="Creator inbox · external" />
         <UsageMiniStat icon={<MailCheck size={11} />} label="WeCollab internal" value={number(wecollabCount)} hint="Included in total · no creator quota" />
-        <UsageMiniStat icon={<Sparkles size={11} />} label="AI tokens" value={number(ai.totalTokens)} />
-        <UsageMiniStat icon={<Sparkles size={11} />} label="AI credits" value={number(ai.credits)} hint={`${number(ai.calls)} calls`} />
-        <UsageMiniStat icon={<DollarSign size={11} />} label="Est. AI cost" value={money(ai.estCostUSD || 0)} />
       </div>
     </div>
   )
@@ -1882,7 +1840,7 @@ function EmailValiditySection({ data }: { data: AdminOverview }) {
         <ValidityTile icon={<Send size={12} />}        label="Outbound (lifetime)" value={total}     hint={null} />
         <ValidityTile icon={<MailCheck size={12} />}   label={`Delivered (${deliveryRate}%)`} value={delivered} hint="provider confirmed" tone="ok" />
         <ValidityTile icon={<AlertTriangle size={12} />} label={`Bounced (${bounceRate}%)`}    value={bounced}   hint={bounceRate > 5 ? "above 5% threshold" : "healthy"} tone={bounceTone} />
-        <ValidityTile icon={<Eye size={12} />}         label={`Opened (${openRate}%)`}        value={opened}    hint="open pixel hits" />
+        <ValidityTile icon={<Eye size={12} />}         label={`Open signals (${openRate}%)`} value={opened}    hint="Pixel fetches that passed automation checks; not confirmed reads" />
         <ValidityTile icon={<InboxIcon size={12} />}   label={`Replied (${replyRate}%)`}      value={replied}   hint="convs with reply" />
       </div>
 
@@ -2073,7 +2031,10 @@ function AccessKpiTile({
   )
 }
 
-function AiTeamAdminSection({ window, onWindowChange }: { window: AdminNotificationWindow; onWindowChange: (window: AdminNotificationWindow) => void }) {
+function AiTeamAdminSection({ window, onWindowChange }: {
+  window: AdminNotificationWindow
+  onWindowChange: (window: AdminNotificationWindow) => void
+}) {
   const [usage, setUsage] = useState<AiTeamUsage | null>(null)
   const [control, setControl] = useState<AdminAiTeamPlatformControl | null>(null)
   const [loading, setLoading] = useState(true)
@@ -2109,17 +2070,24 @@ function AiTeamAdminSection({ window, onWindowChange }: { window: AdminNotificat
   }
 
   const summary = usage?.summary
-  const periodLabel = window === "24h" ? "last 24 hours" : window === "7d" ? "last 7 days" : window === "30d" ? "last 30 days" : "all time"
+  const providerRows = usage?.providerUsage?.byProvider || []
+  const voyageUsage = summarizeExternalUsage(providerRows.filter((row) => row.provider === "voyage"))
+  const transcriptionUsage = summarizeExternalUsage(providerRows.filter((row) => row.provider === "openai"))
+  const externalCost = [voyageUsage.cost, transcriptionUsage.cost].some((value) => value != null)
+    ? (voyageUsage.cost || 0) + (transcriptionUsage.cost || 0)
+    : null
   const periodShortLabel = window === "24h" ? "24 hours" : window === "7d" ? "7 days" : window === "30d" ? "30 days" : "all time"
   const formattedCost = summary?.estimatedCostUsd == null
     ? "—"
     : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(summary.estimatedCostUsd)
   const kpis = [
-    { label: `AI requests · ${periodShortLabel}`, value: summary ? summary.calls.toLocaleString() : "—" },
+    { label: `AI Team executions · ${periodShortLabel}`, value: summary ? summary.calls.toLocaleString() : "—" },
     { label: "Credits charged", value: summary ? summary.credits.toLocaleString() : "—" },
     { label: "Tokens processed", value: summary ? summary.totalTokens.toLocaleString() : "—" },
-    { label: "Estimated cost", value: formattedCost },
+    { label: "Model estimated cost", value: formattedCost },
   ]
+  const agentRows = usage?.byAgent.slice(0, 5) || []
+  const accountRows = usage?.byUser.slice(0, 5) || []
 
   return (
     <section className="mt-4 overflow-hidden rounded-2xl border border-[#e7e1f0] bg-white shadow-sm">
@@ -2127,8 +2095,8 @@ function AiTeamAdminSection({ window, onWindowChange }: { window: AdminNotificat
         <div className="flex items-center gap-3">
           <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-[#6a55a4] to-[#bf2d99] text-white shadow-sm"><Bot size={17} /></div>
           <div>
-            <h2 className="text-sm font-bold text-[#2f2b54]">AI Team</h2>
-            <p className="text-[10px] text-[#817a95]">Manager usage and account visibility · {periodLabel}</p>
+            <h2 className="text-sm font-bold text-[#2f2b54]">AI Team & usage</h2>
+            <p className="text-[10px] text-[#817a95]">Manager, AI features, tokens and platform access</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2.5">
@@ -2146,6 +2114,7 @@ function AiTeamAdminSection({ window, onWindowChange }: { window: AdminNotificat
             <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${control?.managerChatEnabled ? "left-6" : "left-1"}`} />
           </button>
           <Link to="/adm/ai-team/overview" className="hidden text-[10px] font-bold text-[#6554ad] hover:underline sm:inline-flex sm:items-center sm:gap-1">AI Team overview <ArrowRight size={11} /></Link>
+          <Link to="/adm/ai-team/executions" className="hidden text-[10px] font-bold text-[#6554ad] hover:underline sm:inline-flex sm:items-center sm:gap-1">Execution logs <ArrowRight size={11} /></Link>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2.5 p-4 sm:grid-cols-4 lg:gap-3 lg:p-5">
@@ -2154,237 +2123,71 @@ function AiTeamAdminSection({ window, onWindowChange }: { window: AdminNotificat
           <div className="mt-1 truncate text-lg font-extrabold tabular-nums text-[#342d5d]" title={item.value}>{loading ? "…" : item.value}</div>
         </div>)}
       </div>
+      <div className="mx-4 mb-4 rounded-xl border border-[#e7e1f0] bg-[#fcfbfe] p-3 lg:mx-5">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-[10px] font-bold text-[#342d5d]">External AI provider costs</h3><p className="text-[8px] text-[#89839a]">Separate from model tokens · {periodShortLabel}</p></div><span className="rounded-full bg-white px-2.5 py-1 text-[8px] font-bold text-[#5e51a8]">{formatAiCost(externalCost)} estimated total</span></div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <div className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-[#eeeaf4] bg-white px-3 py-2.5"><div className="min-w-0"><p className="truncate text-[9px] font-bold text-[#514786]">Voyage embeddings</p><p className="mt-0.5 text-[8px] text-[#89839a]">{voyageUsage.calls.toLocaleString()} requests · {voyageUsage.quantity.toLocaleString()} tokens</p></div><span className="shrink-0 text-[10px] font-bold tabular-nums text-[#5e51a8]">{formatAiCost(voyageUsage.cost)}</span></div>
+          <div className="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-[#eeeaf4] bg-white px-3 py-2.5"><div className="min-w-0"><p className="truncate text-[9px] font-bold text-[#514786]">Voice transcription</p><p className="mt-0.5 text-[8px] text-[#89839a]">{transcriptionUsage.calls.toLocaleString()} requests · {transcriptionUsage.quantity.toFixed(2)} audio minutes</p></div><span className="shrink-0 text-[10px] font-bold tabular-nums text-[#5e51a8]">{formatAiCost(transcriptionUsage.cost)}</span></div>
+        </div>
+        <p className="mt-2 text-[8px] leading-relaxed text-[#9891a8]">Rate-based estimates. Voyage's free account allowance is not deducted, so the list-rate estimate may exceed the actual invoice. Detailed tracking starts with this release; earlier requests cannot be reconstructed.</p>
+      </div>
       {error && <div role="alert" className="mx-4 mb-4 rounded-xl border border-rose-100 bg-rose-50 px-3 py-2 text-[10px] text-rose-700 lg:mx-5">{error}</div>}
-      <p className="px-5 pb-4 text-[9px] leading-4 text-[#9891a8]">The global switch blocks Manager chat requests and hides the chat for eligible accounts. It does not pause separate scheduled AI workflows. Cost is an estimate from recorded model usage.</p>
-    </section>
-  )
-}
-
-// ===== AI Usage section =====
-function AiUsageSection({ data }: { data: AdminOverview }) {
-  const ai = data.ai
-  if (!ai) return null
-
-  const fmt = (n: number) => n.toLocaleString()
-  const fmtMoneyUSD = (n: number) => {
-    try {
-      return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(n)
-    } catch { return `$${n.toFixed(4)}` }
-  }
-
-  return (
-    <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
-      <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#f0eaff] to-[#fff1f8] text-[#5e51a8] flex items-center justify-center">
-            <Sparkles size={14} />
-          </div>
-          <h2 className="text-sm font-bold text-[#2f2b54]">AI usage</h2>
-        </div>
-        <Link
-          to="/adm/ai-logs"
-          className="text-xs font-bold text-[#5e51a8] hover:underline inline-flex items-center gap-1"
-        >
-          View all logs <ArrowRight size={12} />
-        </Link>
-      </div>
-
-      {/* KPI strip — Lifetime · This month · Last 24h · Active users (range) · Cost */}
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
-        <AiKpi
-          label="Lifetime calls"
-          value={fmt(ai.lifetime.calls)}
-          hint={`${fmt(ai.lifetime.credits)} credits · ${fmt(ai.lifetime.totalTokens)} tokens`}
-        />
-        <AiKpi
-          label="Calls this month"
-          value={fmt(ai.thisMonth.calls)}
-          hint={`${fmt(ai.thisMonth.credits)} credits`}
-        />
-        <AiKpi
-          label="Calls last 24h"
-          value={fmt(ai.last24h.calls)}
-          hint={`${fmt(ai.last24h.credits)} credits`}
-          accent="warm"
-        />
-        <AiKpi
-          label="Active users (range)"
-          value={fmt(ai.activeUsersInRange)}
-          hint="distinct users"
-        />
-        <AiKpi
-          label="Est. cost (lifetime)"
-          value={fmtMoneyUSD(ai.lifetime.estCostUSD)}
-          hint={`${fmt(ai.lifetime.promptTokens)} in · ${fmt(ai.lifetime.completionTokens)} out`}
-        />
-      </div>
-
-      {/* Top consumers (range) */}
-      <div className="mt-5">
-        <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3] mb-2">
-          Top consumers in range
-        </div>
-        {ai.topConsumers.length === 0 ? (
-          <p className="text-xs text-[#64748b] py-3">No AI usage in the selected period yet.</p>
-        ) : (
-          <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec] overflow-hidden">
-            {ai.topConsumers.map((u, i) => (
-              <li key={u.userId} className="flex items-center gap-3 px-4 py-2.5 text-xs">
-                <span className="w-6 h-6 rounded-full bg-[#f0f2f6] text-[#64748b] text-[11px] font-bold flex items-center justify-center shrink-0">
-                  {i + 1}
-                </span>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
-                    {u.plan === "pro" && (
-                      <span className="text-[9px] font-bold rounded-full px-1.5 py-0.5 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider">
-                        <Crown size={9} /> Pro
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-[#98a2b3] truncate">{u.email}</div>
+      <p className="px-5 pb-4 text-[9px] leading-4 text-[#9891a8]">The global switch blocks Manager chat requests and hides the chat for eligible accounts. It does not pause separate scheduled AI workflows. Token and cost totals come from recorded model usage; executions without a model call contribute no tokens or model cost.</p>
+      <div className="grid gap-3 border-t border-[#eeeaf4] p-4 sm:grid-cols-2 lg:p-5">
+        <AiUsageBreakdown title="Most used agents" empty="No model-backed agent usage in this period." loading={loading} hasRows={agentRows.length > 0}>
+          {agentRows.map((agent) => (
+            <li key={agent._id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-bold text-[#342d5d]">{agent.label}</div>
+                <div className="mt-0.5 text-[10px] text-[#89839c]">{agent.calls.toLocaleString()} calls · {(agent.inputTokens + agent.outputTokens).toLocaleString()} tokens</div>
+              </div>
+              <span className="shrink-0 text-[10px] font-bold tabular-nums text-[#5e51a8]">{formatAiCost(agent.estimatedCostUsd)}</span>
+            </li>
+          ))}
+        </AiUsageBreakdown>
+        <AiUsageBreakdown title="Most active accounts" empty="No account usage in this period." loading={loading} hasRows={accountRows.length > 0}>
+          {accountRows.map((account) => (
+            <li key={account.userId} className="flex items-center justify-between gap-3 px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-xs font-bold text-[#342d5d]">{account.name}</span>
+                  <span className="shrink-0 rounded-full bg-[#f2eff8] px-1.5 py-0.5 text-[8px] font-bold uppercase text-[#746b91]">{account.plan}</span>
                 </div>
-                <div className="text-right shrink-0">
-                  <div className="text-sm font-bold text-[#5e51a8] tabular-nums">{fmt(u.credits)} <span className="text-[10px] font-semibold text-[#98a2b3] uppercase">cr</span></div>
-                  <div className="text-[10px] text-[#98a2b3] tabular-nums">{fmt(u.calls)} calls</div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+                <div className="mt-0.5 text-[10px] text-[#89839c]">{account.calls.toLocaleString()} executions · {account.totalTokens.toLocaleString()} tokens</div>
+              </div>
+              <span className="shrink-0 text-[10px] font-bold tabular-nums text-[#5e51a8]">{formatAiCost(account.estimatedCostUsd)}</span>
+            </li>
+          ))}
+        </AiUsageBreakdown>
       </div>
     </section>
   )
 }
 
-function AiKpi({
-  label, value, hint, accent,
-}: {
-  label: string
-  value: string
-  hint?: string
-  accent?: "warm"
+function formatAiCost(value: number | null | undefined): string {
+  if (value == null) return "Cost unavailable"
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(value)
+}
+
+function summarizeExternalUsage(rows: NonNullable<AiTeamUsage["providerUsage"]>["byProvider"]) {
+  return rows.reduce((summary, row) => ({
+    calls: summary.calls + row.calls,
+    quantity: summary.quantity + row.quantity,
+    cost: summary.cost == null && row.estimatedCostUsd == null ? null : (summary.cost || 0) + (row.estimatedCostUsd || 0),
+  }), { calls: 0, quantity: 0, cost: null as number | null })
+}
+
+function AiUsageBreakdown({ title, empty, loading, hasRows, children }: {
+  title: string
+  empty: string
+  loading: boolean
+  hasRows: boolean
+  children: ReactNode
 }) {
   return (
-    <div className={`rounded-2xl border p-4 ${
-      accent === "warm"
-        ? "border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50"
-        : "border-[#e6e8ec] bg-white"
-    }`}>
-      <div className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">{label}</div>
-      <div className="text-xl font-bold text-[#2f2b54] tabular-nums mt-1">{value}</div>
-      {hint && <div className="text-[10px] text-[#64748b] mt-1 truncate" title={hint}>{hint}</div>}
+    <div className="overflow-hidden rounded-xl border border-[#eeeaf4] bg-[#fdfcff]">
+      <h3 className="border-b border-[#eeeaf4] px-3 py-2.5 text-[10px] font-extrabold uppercase tracking-wide text-[#817a95]">{title}</h3>
+      {loading ? <p className="px-3 py-4 text-[10px] text-[#9891a8]">Loading usage…</p> : hasRows ? <ul className="divide-y divide-[#f0edf5]">{children}</ul> : <p className="px-3 py-4 text-[10px] text-[#9891a8]">{empty}</p>}
     </div>
-  )
-}
-
-// ===== AI Charts section — daily calls + credits area charts + top consumers bars =====
-function AiChartsSection({ data }: { data: AdminOverview }) {
-  const ai = data.ai
-  if (!ai) return null
-
-  const callsPoints   = ai.trend.map(p => ({ date: p.date, count: p.count }))
-  const creditsPoints = ai.trend.map(p => ({ date: p.date, count: p.credits }))
-  const totalCalls    = ai.trend.reduce((a, p) => a + p.count, 0)
-  const totalCredits  = ai.trend.reduce((a, p) => a + p.credits, 0)
-
-  return (
-    <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
-      <div className="grid gap-6 grid-cols-1 lg:grid-cols-2">
-        {/* Calls per day */}
-        <div>
-          <div className="flex items-baseline justify-between mb-3">
-            <div>
-              <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
-                <Sparkles size={14} className="text-[#5e51a8]" /> AI calls per day
-              </h3>
-              <p className="text-[11px] text-[#98a2b3]">{ai.trend.length} day{ai.trend.length === 1 ? "" : "s"} · LLM requests</p>
-            </div>
-            <div className="text-right">
-              <div className="text-2xl font-bold text-[#2f2b54] tabular-nums">{totalCalls.toLocaleString()}</div>
-              <div className="text-[11px] text-[#98a2b3]">calls in range</div>
-            </div>
-          </div>
-          <AreaChart points={callsPoints} color="#5e51a8" gradientId="g-ai-calls" />
-        </div>
-
-        {/* Credits per day */}
-        <div>
-          <div className="flex items-baseline justify-between mb-3">
-            <div>
-              <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
-                <Sparkles size={14} className="text-[#bf2d99]" /> Credits spent per day
-              </h3>
-              <p className="text-[11px] text-[#98a2b3]">1 credit ≈ 100 tokens · sum across all users</p>
-            </div>
-            <div className="text-right">
-              <div className="text-2xl font-bold text-[#2f2b54] tabular-nums">{totalCredits.toLocaleString()}</div>
-              <div className="text-[11px] text-[#98a2b3]">credits in range</div>
-            </div>
-          </div>
-          <AreaChart points={creditsPoints} color="#bf2d99" gradientId="g-ai-credits" />
-        </div>
-      </div>
-
-      {/* Top consumers — horizontal bars */}
-      <div className="mt-6 pt-5 border-t border-[#f0f2f6]">
-        <div className="flex items-baseline justify-between mb-3">
-          <h3 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
-            <Crown size={14} className="text-amber-500" /> Top consumers by credits
-          </h3>
-          <span className="text-[11px] text-[#98a2b3]">
-            {ai.topConsumers.length > 0 ? `Top ${ai.topConsumers.length} in selected range` : "No usage yet"}
-          </span>
-        </div>
-        {ai.topConsumers.length === 0 ? (
-          <p className="text-xs text-[#64748b] italic">No AI usage in the selected period yet.</p>
-        ) : (
-          <AiTopConsumersBars items={ai.topConsumers} />
-        )}
-      </div>
-    </section>
-  )
-}
-
-function AiTopConsumersBars({
-  items,
-}: {
-  items: Array<{ userId: string; name: string; email: string; plan: string; calls: number; credits: number }>
-}) {
-  const max = Math.max(1, ...items.map(i => i.credits))
-  return (
-    <ul className="flex flex-col gap-2">
-      {items.map((u, i) => {
-        const pct = (u.credits / max) * 100
-        return (
-          <li key={u.userId} className="flex items-center gap-3 text-xs">
-            <span className="w-5 h-5 rounded-full bg-[#f0f2f6] text-[#64748b] text-[10px] font-bold flex items-center justify-center shrink-0">
-              {i + 1}
-            </span>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
-                  {u.plan === "pro" && (
-                    <span className="text-[9px] font-bold rounded-full px-1.5 py-0.5 bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1 uppercase tracking-wider shrink-0">
-                      <Crown size={9} /> Pro
-                    </span>
-                  )}
-                </div>
-                <span className="text-[11px] text-[#5e51a8] font-bold tabular-nums shrink-0">
-                  {u.credits.toLocaleString()} <span className="text-[10px] text-[#98a2b3] font-semibold uppercase">cr · {u.calls} calls</span>
-                </span>
-              </div>
-              <div className="h-2 w-full bg-[#f0f2f6] rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] rounded-full transition-all"
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-            </div>
-          </li>
-        )
-      })}
-    </ul>
   )
 }

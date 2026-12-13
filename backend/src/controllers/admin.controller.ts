@@ -173,14 +173,6 @@ export async function getOverview(req: Request, res: Response) {
       newProInRange,
       endingSoonCount,
       uniqueTagsCount,
-      aiUsageLifetimeAgg,
-      aiUsageMonthAgg,
-      aiUsage24hAgg,
-      aiUsage7dAgg,
-      aiUsage30dAgg,
-      aiActiveUsersRangeAgg,
-      aiTrendDailyAgg,
-      aiTopConsumersAgg,
       // ===== Email validity (lifetime) =====
       deliveredLifetime,
       bouncedLifetime,
@@ -386,93 +378,10 @@ export async function getOverview(req: Request, res: Response) {
       }),
       // Distinct tags across all brands (real count, não capado em 8)
       Brand.distinct("tags").then((arr: any[]) => arr.filter(t => t && String(t).trim() !== "").length).catch(() => 0),
-      // ===== AI usage (LLM calls) =====
-      // Total lifetime: { calls, tokens, credits }
-      AiUsageLog.aggregate([
-        { $group: {
-          _id: null,
-          calls:           { $sum: 1 },
-          promptTokens:    { $sum: "$tokens.prompt" },
-          completionTokens:{ $sum: "$tokens.completion" },
-          totalTokens:     { $sum: "$tokens.total" },
-          credits:         { $sum: "$credits.cost" },
-        } },
-      ]).catch(() => []),
-      // This month
-      AiUsageLog.aggregate([
-        { $match: { createdAt: { $gte: monthStart } } },
-        { $group: {
-          _id: null,
-          calls:        { $sum: 1 },
-          totalTokens:  { $sum: "$tokens.total" },
-          credits:      { $sum: "$credits.cost" },
-        } },
-      ]).catch(() => []),
-      // Last 24h
-      AiUsageLog.aggregate([
-        { $match: { createdAt: { $gte: oneDayAgo } } },
-        { $group: {
-          _id: null,
-          calls:        { $sum: 1 },
-          promptTokens: { $sum: "$tokens.prompt" },
-          completionTokens: { $sum: "$tokens.completion" },
-          totalTokens:  { $sum: "$tokens.total" },
-          credits:      { $sum: "$credits.cost" },
-        } },
-      ]).catch(() => []),
-      // Last 7 days — static quick snapshot, independent of chart range filter.
-      AiUsageLog.aggregate([
-        { $match: { createdAt: { $gte: oneWeekAgo } } },
-        { $group: {
-          _id: null,
-          calls:        { $sum: 1 },
-          promptTokens: { $sum: "$tokens.prompt" },
-          completionTokens: { $sum: "$tokens.completion" },
-          totalTokens:  { $sum: "$tokens.total" },
-          credits:      { $sum: "$credits.cost" },
-        } },
-      ]).catch(() => []),
-      // Last 30 days — quick usage snapshot, independent of chart range.
-      AiUsageLog.aggregate([
-        { $match: { createdAt: { $gte: thirtyDaysAgo } } },
-        { $group: {
-          _id: null,
-          calls:        { $sum: 1 },
-          promptTokens: { $sum: "$tokens.prompt" },
-          completionTokens: { $sum: "$tokens.completion" },
-          totalTokens:  { $sum: "$tokens.total" },
-          credits:      { $sum: "$credits.cost" },
-        } },
-      ]).catch(() => []),
-      // Active AI users (distinct userId within range)
-      AiUsageLog.aggregate([
-        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
-        { $group: { _id: "$userId" } },
-        { $count: "n" },
-      ]).catch(() => [{ n: 0 }]),
-      // Trend — daily calls in selected range
-      AiUsageLog.aggregate([
-        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
-        { $group: {
-          _id:     { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
-          count:   { $sum: 1 },
-          credits: { $sum: "$credits.cost" },
-        } },
-      ]).catch(() => []),
-      // Top 5 consumers by credits (range)
-      AiUsageLog.aggregate([
-        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
-        { $group: { _id: "$userId", credits: { $sum: "$credits.cost" }, calls: { $sum: 1 } } },
-        { $sort: { credits: -1 } },
-        { $limit: 5 },
-        { $lookup: { from: "users", localField: "_id", foreignField: "_id", as: "u" } },
-        { $unwind: { path: "$u", preserveNullAndEmptyArrays: true } },
-        { $project: { _id: 0, userId: "$_id", credits: 1, calls: 1, name: "$u.name", firstName: "$u.firstName", lastName: "$u.lastName", email: "$u.email", plan: "$u.plan" } },
-      ]).catch(() => []),
-      // Email validity lifetime — status="delivered" / "bounced" + firstOpenAt
+      // Email validity lifetime — delivered/bounced and actionable pixel signals
       Message.countDocuments({ direction: "outbound", status: "delivered" }),
       Message.countDocuments({ direction: "outbound", status: "bounced" }),
-      Message.countDocuments({ direction: "outbound", firstOpenAt: { $ne: null } }),
+      Message.countDocuments({ direction: "outbound", firstActionableOpenAt: { $ne: null } }),
       // Sessions — lifetime: total logins + usuários únicos que já entraram
       // + duração média de sessão (proxy de tempo na plataforma).
       sessionsModel.aggregate([
@@ -813,76 +722,6 @@ export async function getOverview(req: Request, res: Response) {
         bouncedLifetime,
         openedLifetime,
       },
-      ai: (() => {
-        const lifetime = (aiUsageLifetimeAgg as any[])[0] || {}
-        const month    = (aiUsageMonthAgg    as any[])[0] || {}
-        const day24    = (aiUsage24hAgg      as any[])[0] || {}
-        const week7    = (aiUsage7dAgg       as any[])[0] || {}
-        const month30  = (aiUsage30dAgg      as any[])[0] || {}
-        // Cost estimate: gpt-4o-mini $0.15/M input, $0.60/M output (USD)
-        const estCostUSD = ((lifetime.promptTokens || 0) * 0.15 + (lifetime.completionTokens || 0) * 0.60) / 1_000_000
-        const estCost24hUSD = ((day24.promptTokens || 0) * 0.15 + (day24.completionTokens || 0) * 0.60) / 1_000_000
-        const estCost7dUSD = ((week7.promptTokens || 0) * 0.15 + (week7.completionTokens || 0) * 0.60) / 1_000_000
-        const estCost30dUSD = ((month30.promptTokens || 0) * 0.15 + (month30.completionTokens || 0) * 0.60) / 1_000_000
-        const trendMap = new Map<string, { count: number; credits: number }>()
-        for (const r of (aiTrendDailyAgg as any[])) {
-          trendMap.set(String(r._id), { count: r.count, credits: r.credits || 0 })
-        }
-        const trend = trendDays.map((d) => ({
-          date: d,
-          count:   trendMap.get(d)?.count   || 0,
-          credits: trendMap.get(d)?.credits || 0,
-        }))
-        return {
-          lifetime: {
-            calls:            lifetime.calls            || 0,
-            promptTokens:     lifetime.promptTokens     || 0,
-            completionTokens: lifetime.completionTokens || 0,
-            totalTokens:      lifetime.totalTokens      || 0,
-            credits:          lifetime.credits          || 0,
-            estCostUSD:       Math.round(estCostUSD * 10000) / 10000, // 4 decimals
-          },
-          thisMonth: {
-            calls:       month.calls       || 0,
-            totalTokens: month.totalTokens || 0,
-            credits:     month.credits     || 0,
-          },
-          last24h: {
-            calls:            day24.calls            || 0,
-            promptTokens:     day24.promptTokens     || 0,
-            completionTokens: day24.completionTokens || 0,
-            totalTokens:      day24.totalTokens      || 0,
-            credits:          day24.credits          || 0,
-            estCostUSD:       Math.round(estCost24hUSD * 10000) / 10000,
-          },
-          last7d: {
-            calls:            week7.calls            || 0,
-            promptTokens:     week7.promptTokens     || 0,
-            completionTokens: week7.completionTokens || 0,
-            totalTokens:      week7.totalTokens      || 0,
-            credits:          week7.credits          || 0,
-            estCostUSD:       Math.round(estCost7dUSD * 10000) / 10000,
-          },
-          last30d: {
-            calls:            month30.calls            || 0,
-            promptTokens:     month30.promptTokens     || 0,
-            completionTokens: month30.completionTokens || 0,
-            totalTokens:      month30.totalTokens      || 0,
-            credits:          month30.credits          || 0,
-            estCostUSD:       Math.round(estCost30dUSD * 10000) / 10000,
-          },
-          activeUsersInRange: (aiActiveUsersRangeAgg as any[])[0]?.n || 0,
-          trend,
-          topConsumers: (aiTopConsumersAgg as any[]).map((u) => ({
-            userId:  String(u.userId),
-            name:    u.name || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email || "(unknown)",
-            email:   u.email,
-            plan:    u.plan || "free",
-            calls:   u.calls,
-            credits: u.credits,
-          })),
-        }
-      })(),
       topBrands: (topBrandsAgg as any[]).map((b) => ({
         brandId: String(b.brandId),
         name: b.name || "(unknown)",
@@ -1074,7 +913,11 @@ export async function adminGetConversation(req: Request, res: Response) {
         isFollowup,
         followupIndex,
         firstOpenAt:  m.firstOpenAt || null,
-        openCount:    Array.isArray(m.openEvents) ? m.openEvents.length : 0,
+        firstActionableOpenAt: m.firstActionableOpenAt || null,
+        openSignalClassification: Array.isArray(m.openEvents) && m.openEvents.length
+          ? m.openEvents[m.openEvents.length - 1].classification || "unverified"
+          : m.firstOpenAt ? "unverified" : "none",
+        openCount:    Number(m.openSignalCount ?? (Array.isArray(m.openEvents) ? m.openEvents.length : 0)),
         error:        m.error || null,
       }
     })
@@ -1276,11 +1119,11 @@ export async function getUserDetail(req: Request, res: Response) {
       // Email validity:
       //   delivered = messages com status="delivered" (Resend confirmou)
       //   bounced   = status="bounced" (hard/soft bounce)
-      //   opened    = mensagens com firstOpenAt set
+      //   opened    = actionable pixel signals after the automation heuristics
       //   replied   = conversations com status="replied"
       Message.countDocuments({ userId: oid, direction: "outbound", status: "delivered" }),
       Message.countDocuments({ userId: oid, direction: "outbound", status: "bounced" }),
-      Message.countDocuments({ userId: oid, direction: "outbound", firstOpenAt: { $ne: null } }),
+      Message.countDocuments({ userId: oid, direction: "outbound", firstActionableOpenAt: { $ne: null } }),
       Conversation.countDocuments({ userId: oid, status: "replied" }),
       // Stats de sessão agregadas
       sessionsCol.aggregate([
@@ -1565,7 +1408,7 @@ export async function getUserDetail(req: Request, res: Response) {
       },
       // ===== Email validity stats =====
       // Derivado dos Messages do user. Resend webhook popula status (delivered
-      // / bounced) e firstOpenAt; Conversation.status="replied" indica reply.
+      // / bounced) and actionable open signals; Conversation.status="replied" indicates a reply.
       // rates calculados frontend-side (cuidado com divisão por zero).
       emailStats: {
         outbound:  outboundCount,
@@ -2287,7 +2130,11 @@ export async function listAllEmails(req: Request, res: Response) {
           toAddress:    m.toAddress,
           createdAt:    m.createdAt,
           firstOpenAt:  m.firstOpenAt || null,
-          openCount:    Array.isArray(m.openEvents) ? m.openEvents.length : 0,
+          firstActionableOpenAt: m.firstActionableOpenAt || null,
+          openSignalClassification: Array.isArray(m.openEvents) && m.openEvents.length
+            ? m.openEvents[m.openEvents.length - 1].classification || "unverified"
+            : m.firstOpenAt ? "unverified" : "none",
+          openCount:    Number(m.openSignalCount ?? (Array.isArray(m.openEvents) ? m.openEvents.length : 0)),
           error:        m.error || null,
           isFollowup:   !!m.isFollowup,
           followupIndex: m.followupIndex ?? null,
@@ -2354,9 +2201,18 @@ export async function getEmailDetail(req: Request, res: Response) {
       references:    m.references || null,
       createdAt:     m.createdAt,
       firstOpenAt:   m.firstOpenAt || null,
-      openCount:     Array.isArray(m.openEvents) ? m.openEvents.length : 0,
+      firstActionableOpenAt: m.firstActionableOpenAt || null,
+      openSignalClassification: Array.isArray(m.openEvents) && m.openEvents.length
+        ? m.openEvents[m.openEvents.length - 1].classification || "unverified"
+        : m.firstOpenAt ? "unverified" : "none",
+      openCount:     Number(m.openSignalCount ?? (Array.isArray(m.openEvents) ? m.openEvents.length : 0)),
       openEvents:    Array.isArray(m.openEvents) ? m.openEvents.slice(0, 50).map((e: any) => ({
         at: e.at, ip: e.ip || "", ua: e.ua || "",
+        classification: e.classification || "unverified",
+        reason: e.reason || "",
+        reasons: Array.isArray(e.reasons) ? e.reasons : [],
+        secondsAfterSend: e.secondsAfterSend ?? null,
+        proxyHint: !!e.proxyHint,
       })) : [],
       error:         m.error || null,
       isFollowup:    !!m.isFollowup,

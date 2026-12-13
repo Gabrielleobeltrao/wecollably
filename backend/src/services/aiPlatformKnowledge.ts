@@ -57,15 +57,15 @@ export function shouldRetrievePlatformKnowledge(prompt: string) {
   return /\b(?:how|why|what|where|which|can i|should i|explain|tell me|show me|help|guide|tutorial|steps?|strategy|strategies|pr|public relations|paid|campaign|advertis(?:e|ing)|brand outreach|follow.?up|como|por que|porque|o que|onde|qual|quais|posso|devo|explica|me explique|me ajuda|guia|tutorial|passos?|estrategia|estrategias|propaganda|anuncio|campanha|publicidade|marcas?|follow.?up|abordagem|conseguir pr)\b/i.test(String(prompt || "")) || /[?？]/.test(String(prompt || ""))
 }
 
-export async function embedAiKnowledgeContent(content: any) {
+export async function embedAiKnowledgeContent(content: any, userId?: string) {
   if (!isVoyageConfigured()) return { vector: null as number[] | null, model: null as string | null, dimensions: null as number | null }
-  const embedding = await createVoyageEmbedding(contentText(content).slice(0, 12_000), "document")
+  const embedding = await createVoyageEmbedding(contentText(content).slice(0, 12_000), "document", { userId, operation: "platform_knowledge_embedding" })
   return embedding
     ? { vector: embedding.vector, model: embedding.model, dimensions: embedding.dimensions }
     : { vector: null, model: null, dimensions: null }
 }
 
-export async function searchAiPlatformKnowledge(prompt: string, audience: AiKnowledgeAudience, limit = 4) {
+export async function searchAiPlatformKnowledge(prompt: string, audience: AiKnowledgeAudience, limit = 4, userId?: string) {
   const empty = { hits: [] as AiKnowledgeHit[], searched: false, semantic: false }
   if (!shouldRetrievePlatformKnowledge(prompt)) return empty
 
@@ -81,7 +81,7 @@ export async function searchAiPlatformKnowledge(prompt: string, audience: AiKnow
   const queryTokens = [...new Set(tokenize(safeQuery))]
   let queryVector: number[] | null = null
   if (isVoyageConfigured() && docs.some((doc) => Array.isArray(doc.embedding) && String(doc.embeddingModel || "") === getVoyageEmbeddingModel())) {
-    const queryEmbedding = await createVoyageEmbedding(safeQuery, "query")
+    const queryEmbedding = await createVoyageEmbedding(safeQuery, "query", { userId, operation: "platform_knowledge_search" })
     queryVector = queryEmbedding?.vector || null
   }
 
