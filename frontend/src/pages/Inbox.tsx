@@ -51,7 +51,7 @@ type FilterKey = MailboxFilterKey | `category:${string}`
 type Bucket = "replied" | "opened" | "awaiting" | "followup" | "cold"
 const BUCKET_LABEL: Record<Bucket, string> = {
   replied:   "Brand replied",
-  opened:    "Email opened · awaiting reply",
+  opened:    "Open signal · awaiting reply",
   awaiting:  "Awaiting brand reply",
   followup:  "Follow-up in progress",
   cold:      "No activity",
@@ -102,11 +102,34 @@ function bucketFor(it: ConversationListItem): Bucket {
   if (it.lastDirection === "inbound") return "replied"
   if (it.nextFollowupAt) return "followup"
   if (it.lastDirection === "outbound") {
-    // Brand abriu o email mas ainda não respondeu — sinal de interesse
+    // A pixel signal passed the automation heuristics; this is not proof of a read.
     if (it.lastOutboundOpenedAt) return "opened"
     return "awaiting"
   }
   return "cold"
+}
+
+function openSignalPresentation(it: ConversationListItem) {
+  if (!it.lastOutboundOpenSignalAt) return null
+  if (it.lastOutboundOpenedAt) {
+    return {
+      label: "Open signal",
+      tone: "emerald" as const,
+      title: `The recipient's email client fetched the tracking pixel at ${new Date(it.lastOutboundOpenedAt).toLocaleString()}. This is not proof that a person read the email.`,
+    }
+  }
+  if (it.lastOutboundOpenClassification === "suspected_automated") {
+    return {
+      label: "Possible automated signal",
+      tone: "amber" as const,
+      title: "A pixel fetch matched an automation heuristic and was excluded from opened-no-reply follow-ups.",
+    }
+  }
+  return {
+    label: "Unverified signal",
+    tone: "gray" as const,
+    title: "A tracking pixel was fetched. This historical or incomplete signal cannot confirm a human read.",
+  }
 }
 
 // Mascara um email: "sarahbeauty@brand.com" → "sar***@brand.com" (privacidade
@@ -192,10 +215,10 @@ function fmtSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-// Chip padronizado pra status badges no inbox (Reply / Opened /
+// Chip padronizado pra status badges no inbox (Reply / open signal /
 // Follow-up). Mesma altura, padding, font, formato — só a cor + ícone + texto
 // mudam. Acessível via title pra tooltip de detalhes.
-type ChipColor = "lavender" | "pink" | "emerald" | "gray" | "red"
+type ChipColor = "lavender" | "pink" | "emerald" | "amber" | "gray" | "red"
 function StatusChip({
   icon, text, color, title,
 }: {
@@ -211,6 +234,7 @@ function StatusChip({
     lavender: "text-[#5e51a8]",
     pink:     "text-[#bf2d99]",
     emerald:  "text-emerald-600",
+    amber:    "text-amber-600",
     gray:     "text-[#6f6aa1]",
     red:      "text-red-500",
   }
@@ -531,7 +555,7 @@ function CompactRow({
         {it.lastDirection === "outbound" ? "You: " : ""}{it.lastPreview || it.subject || ""}
       </span>
       {it.lastDirection === "inbound" && <InboxIcon size={11} aria-label="Received" className="text-[#bf2d99] shrink-0 lg:hidden" />}
-      {it.lastOutboundOpenedAt && <Eye size={11} aria-label="Opened" className="text-emerald-600 shrink-0 lg:hidden" />}
+      {openSignalPresentation(it) && <span title={openSignalPresentation(it)!.title} className="shrink-0 lg:hidden"><Eye size={11} aria-label="Open signal" className={openSignalPresentation(it)!.tone === "amber" ? "text-amber-600" : openSignalPresentation(it)!.tone === "gray" ? "text-[#64748b]" : "text-emerald-600"} /></span>}
       <span className="text-[10px] text-[#98a2b3] tabular-nums shrink-0 w-8 lg:hidden text-right">
         {formatRelative(it.lastMessageAt)}
       </span>
@@ -542,7 +566,7 @@ function CompactRow({
         <div className="flex max-w-full flex-col items-end gap-0.5">
           {unread && <StatusChip icon={<InboxIcon size={10} />} text={`Unread${(it.unreadCount || 0) > 1 ? ` · ${it.unreadCount}` : ""}`} color="lavender" title={`${it.unreadCount} unread message${it.unreadCount === 1 ? "" : "s"} in this conversation`} />}
           {it.lastDirection === "inbound" && <StatusChip icon={<InboxIcon size={10} />} text="Received" color="pink" title="Brand sent you a message" />}
-          {it.lastOutboundOpenedAt && <StatusChip icon={<Eye size={10} />} text="Opened" color="emerald" title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString()}`} />}
+          {openSignalPresentation(it) && <StatusChip icon={<Eye size={10} />} text={openSignalPresentation(it)!.label} color={openSignalPresentation(it)!.tone} title={openSignalPresentation(it)!.title} />}
         </div>
       </div>
       </button>
@@ -619,12 +643,12 @@ function ConversationRow({
             {bucket === "replied" && (
               <span className={`text-[9px] font-semibold text-[#bf2d99] shrink-0 ${detailOpen ? "" : "lg:hidden"}`}>Received</span>
             )}
-            {!detailOpen && it.lastOutboundOpenedAt && (
+            {!detailOpen && openSignalPresentation(it) && (
               <span
-                className="inline-flex shrink-0 items-center gap-1 text-[9px] font-semibold text-emerald-600 lg:hidden"
-                title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString()}`}
+                className={`inline-flex shrink-0 items-center gap-1 text-[9px] font-semibold lg:hidden ${openSignalPresentation(it)!.tone === "amber" ? "text-amber-600" : openSignalPresentation(it)!.tone === "gray" ? "text-[#64748b]" : "text-emerald-600"}`}
+                title={openSignalPresentation(it)!.title}
               >
-                <Eye size={10} /> Opened
+                <Eye size={10} /> {openSignalPresentation(it)!.label}
               </span>
             )}
             <span className={`text-[10px] tabular-nums whitespace-nowrap shrink-0 ${detailOpen ? "" : "lg:hidden"} ${unread ? "font-bold text-[#bf2d99]" : "text-[#98a2b3]"}`}>
@@ -667,12 +691,12 @@ function ConversationRow({
                 title="Brand sent you a message"
               />
             )}
-            {it.lastOutboundOpenedAt && (
+            {openSignalPresentation(it) && (
               <StatusChip
                 icon={<Eye size={10} />}
-                text="Opened"
-                color="emerald"
-                title={`Opened ${new Date(it.lastOutboundOpenedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`}
+                text={openSignalPresentation(it)!.label}
+                color={openSignalPresentation(it)!.tone}
+                title={openSignalPresentation(it)!.title}
               />
             )}
             {it.followupMax > 0 && it.nextFollowupAt && (
@@ -2262,13 +2286,15 @@ export default function Inbox() {
                     )}
                     {isOut && m.openCount > 0 && (
                       <span
-                        className="inline-flex items-center gap-1 font-semibold text-emerald-600"
-                        title={m.firstOpenAt
-                          ? `Opened on ${new Date(m.firstOpenAt).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
-                          : "Opened"}
+                        className={`inline-flex items-center gap-1 font-semibold ${m.openSignalClassification === "suspected_automated" && !m.firstActionableOpenAt ? "text-amber-600" : m.firstActionableOpenAt ? "text-emerald-600" : "text-[#64748b]"}`}
+                        title={m.firstActionableOpenAt
+                          ? `Tracking pixel fetched at ${new Date(m.firstActionableOpenAt).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}. This is not proof that a person read the email.`
+                          : m.openSignalClassification === "suspected_automated"
+                            ? "A pixel fetch matched an automation heuristic and was excluded from opened-no-reply follow-ups."
+                            : "A tracking pixel was fetched, but this signal does not confirm that a person read the email."}
                       >
                         <Eye size={10} />
-                        Opened
+                        {m.openSignalClassification === "suspected_automated" && !m.firstActionableOpenAt ? "Possible automated signal" : m.firstActionableOpenAt ? "Open signal" : "Unverified signal"}
                       </span>
                     )}
                     <button

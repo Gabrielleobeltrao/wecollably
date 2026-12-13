@@ -1,4 +1,5 @@
 import { model, Schema, Types } from "mongoose"
+import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
 
 export const BUSINESS_CATEGORIES = [
   "Beauty & Personal Care",
@@ -24,7 +25,7 @@ const BusinessContactSchema = new Schema({
 const BusinessWorkspaceSchema = new Schema({
   name: { type: String, required: true, trim: true, maxlength: 120 },
   slug: { type: String, required: true, lowercase: true, trim: true, unique: true },
-  description: { type: String, default: "", trim: true, maxlength: 3000 },
+  description: { type: String, default: "", trim: true, maxlength: BRAND_DESCRIPTION_MAX_LENGTH },
   // Keep `category` as the primary category for older integrations; new profiles choose two.
   category: { type: String, default: "Other", trim: true, maxlength: 80 },
   categories: { type: [String], default: [] },

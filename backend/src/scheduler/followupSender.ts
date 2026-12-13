@@ -269,7 +269,7 @@ async function processOneConversation(conv: any) {
 
     await Message.updateOne(
       { _id: msg._id },
-      { $set: { status: "sent", providerMsgId: result.providerMsgId, messageId: result.messageId } },
+      { $set: { status: "sent", sentAt: new Date(), providerMsgId: result.providerMsgId, messageId: result.messageId } },
     )
 
     const hasMore = newIndex < maxCount
@@ -336,6 +336,20 @@ async function processOneOnr(conv: any) {
     })
     return
   }
+  const qualifyingTrigger = conv.onrTriggerMessageId
+    ? await Message.exists({
+        _id: conv.onrTriggerMessageId,
+        conversationId: conv._id,
+        direction: "outbound",
+        firstActionableOpenAt: { $ne: null },
+      })
+    : null
+  if (!qualifyingTrigger) {
+    await Conversation.updateOne({ _id: conv._id }, {
+      $set: { nextOnrFollowupAt: null, onrTriggerMessageId: null },
+    })
+    return
+  }
   const directConfig = conv.openedNoreplyEnabled ? {
     enabled: true,
     delayDays: Number(conv.openedNoreplyDelayDays ?? 2),
@@ -347,7 +361,7 @@ async function processOneOnr(conv: any) {
   if (!user || !directConfig?.enabled
       || (directConfig.mode === "template" && !directConfig.templateId)
       || (directConfig.mode === "manual" && !directConfig.body.trim())) {
-    await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null } })
+    await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null, onrTriggerMessageId: null } })
     return
   }
   // Conv já respondida? skip
@@ -438,7 +452,7 @@ async function processOneOnr(conv: any) {
     })
     await Message.updateOne(
       { _id: msg._id },
-      { $set: { status: "sent", providerMsgId: result.providerMsgId, messageId: result.messageId } },
+      { $set: { status: "sent", sentAt: new Date(), providerMsgId: result.providerMsgId, messageId: result.messageId } },
     )
     // Marca ONR como enviado + cancela qualquer follow-up regular pendente
     await Conversation.updateOne(
@@ -447,6 +461,7 @@ async function processOneOnr(conv: any) {
         $set: {
           onrSent: true,
           nextOnrFollowupAt: null,
+          onrTriggerMessageId: null,
           nextFollowupAt: null,       // open detectado → cancela follow-ups regulares
           stopReason: "onr_sent",
           lastMessageAt: new Date(),

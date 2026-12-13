@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { AlertCircle, ArrowRight, Building2, Lock, Mail, UserRound } from "lucide-react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { authClient } from "../../lib/authClient"
@@ -8,8 +8,19 @@ import { BrandWordmark } from "../../components/BrandIdentity"
 
 type Mode = "login" | "register"
 
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timeoutId: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = window.setTimeout(() => reject(new Error(message)), timeoutMs)
+  })
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+  })
+}
+
 export default function BusinessAuth({ mode }: { mode: Mode }) {
   const navigate = useNavigate()
+  const { refetch: refreshSession } = authClient.useSession()
   const [searchParams] = useSearchParams()
   const inviteToken = searchParams.get("invite") || ""
   const firstAccessRedirect = searchParams.get("firstAccess") === "1"
@@ -27,6 +38,7 @@ export default function BusinessAuth({ mode }: { mode: Mode }) {
   const [confirmNewPassword, setConfirmNewPassword] = useState("")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
+  const submitting = useRef(false)
 
   useEffect(() => {
     if (!inviteToken) { setInviteInfo(null); setInviteLoading(false); return }
@@ -50,32 +62,65 @@ export default function BusinessAuth({ mode }: { mode: Mode }) {
     return () => { active = false }
   }, [inviteToken])
 
-  async function onSubmit(event: FormEvent) {
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+
+    // Safari/password managers may fill controlled fields without firing
+    // React's onChange. Read the actual submitted values before busy state
+    // triggers a render, then sync them into React state to prevent emptying.
+    const formData = new FormData(event.currentTarget)
+    const submittedEmail = String(formData.get("email") ?? email).trim().toLowerCase()
+    const submittedPassword = String(formData.get("password") ?? formData.get("newPassword") ?? password)
+    const submittedTemporaryPassword = String(formData.get("temporaryPassword") ?? temporaryPassword)
+    const submittedNewPassword = String(formData.get("newPassword") ?? newPassword)
+    const submittedConfirmNewPassword = String(formData.get("confirmNewPassword") ?? confirmNewPassword)
+    if (submitting.current) return
+
+    if (firstAccessPending) {
+      setNewPassword(submittedNewPassword)
+      setConfirmNewPassword(submittedConfirmNewPassword)
+    } else {
+      setEmail(submittedEmail)
+      setPassword(submittedPassword)
+    }
+    submitting.current = true
     setError("")
     setBusy(true)
-    const normalizedEmail = (inviteInfo?.email || email).trim().toLowerCase()
+    const normalizedEmail = (inviteInfo?.email || submittedEmail).trim().toLowerCase()
     try {
       if (inviteToken && !inviteInfo) throw new Error("This team invitation is invalid or expired.")
       if (mode === "login") {
         if (firstAccessPending) {
-          if (newPassword.length < 8) throw new Error("Password must contain at least 8 characters.")
-          if (newPassword !== confirmNewPassword) throw new Error("The passwords do not match.")
+          if (submittedNewPassword.length < 8) throw new Error("Password must contain at least 8 characters.")
+          if (submittedNewPassword !== submittedConfirmNewPassword) throw new Error("The passwords do not match.")
           const changed: any = await (authClient as any).changePassword({
-            currentPassword: temporaryPassword,
-            newPassword,
+            currentPassword: submittedTemporaryPassword,
+            newPassword: submittedNewPassword,
             revokeOtherSessions: true,
           })
           if (changed?.error) throw new Error(changed.error.message || "Could not set your password.")
-          await completeBusinessFirstAccess(newPassword)
+          await completeBusinessFirstAccess(submittedNewPassword)
           const workspace = await getMyBusinessWorkspace()
           navigate(getBusinessLandingPath(workspace), { replace: true })
           return
         }
 
-        const result = await authClient.signIn.email({ email: normalizedEmail, password, rememberMe: true })
+        const result = await authClient.signIn.email({ email: normalizedEmail, password: submittedPassword, rememberMe: true })
         if (result.error) throw new Error(result.error.message || "Business sign in failed.")
-        await authClient.getSession()
+        const sessionConfirmed = await withTimeout((async () => {
+          for (let attempt = 0; attempt < 6; attempt += 1) {
+            const sessionResult = await authClient.getSession({ query: { disableCookieCache: true } })
+            if (!sessionResult.error && sessionResult.data?.session && sessionResult.data?.user) return true
+            if (attempt < 5) await new Promise(resolve => window.setTimeout(resolve, [250, 500, 750, 1_000, 1_500][attempt]))
+          }
+          return false
+        })(), 15_000, "We couldn't confirm your sign-in. Please try again.")
+        if (!sessionConfirmed) throw new Error("We couldn't confirm your sign-in. Please try again.")
+        await withTimeout(
+          refreshSession({ query: { disableCookieCache: true } }),
+          12_000,
+          "Your account signed in, but the session is taking too long to sync. Please try again.",
+        )
         if (inviteToken) await acceptBusinessInvitation(inviteToken)
         const firstAccess = await getBusinessFirstAccessStatus()
         if (firstAccess.required) {
@@ -94,13 +139,13 @@ export default function BusinessAuth({ mode }: { mode: Mode }) {
       const signupFirstName = inviteInfo?.firstName || firstName.trim()
       const signupLastName = inviteInfo?.lastName || lastName.trim()
       if (!signupFirstName || !signupLastName) throw new Error("Enter the account owner’s first and last name.")
-      if (password.length < 8) throw new Error("Password must contain at least 8 characters.")
+      if (submittedPassword.length < 8) throw new Error("Password must contain at least 8 characters.")
       if (!inviteToken && !contactEmail.trim()) throw new Error("Enter a business contact email.")
 
       const fullName = `${signupFirstName} ${signupLastName}`
       const signup = await authClient.signUp.email({
         email: normalizedEmail,
-        password,
+        password: submittedPassword,
         name: fullName,
         firstName: signupFirstName,
         lastName: signupLastName,
@@ -108,9 +153,22 @@ export default function BusinessAuth({ mode }: { mode: Mode }) {
         ...(inviteInfo?.platformLogin ? { fetchOptions: { headers: { "x-business-invite-token": inviteToken } } } : {}),
       } as any)
       if (signup.error) throw new Error(signup.error.message || "Business account creation failed.")
-      const signIn = await authClient.signIn.email({ email: normalizedEmail, password, rememberMe: true })
+      const signIn = await authClient.signIn.email({ email: normalizedEmail, password: submittedPassword, rememberMe: true })
       if (signIn.error) throw new Error(signIn.error.message || "Business sign in failed after account creation.")
-      await authClient.getSession()
+      const sessionConfirmed = await withTimeout((async () => {
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          const sessionResult = await authClient.getSession({ query: { disableCookieCache: true } })
+          if (!sessionResult.error && sessionResult.data?.session && sessionResult.data?.user) return true
+          if (attempt < 5) await new Promise(resolve => window.setTimeout(resolve, [250, 500, 750, 1_000, 1_500][attempt]))
+        }
+        return false
+      })(), 15_000, "We couldn't confirm your sign-in. Please try again.")
+      if (!sessionConfirmed) throw new Error("We couldn't confirm your sign-in. Please try again.")
+      await withTimeout(
+        refreshSession({ query: { disableCookieCache: true } }),
+        12_000,
+        "Your account signed in, but the session is taking too long to sync. Please try again.",
+      )
       let workspace
       if (inviteToken) {
         await acceptBusinessInvitation(inviteToken)
@@ -129,6 +187,7 @@ export default function BusinessAuth({ mode }: { mode: Mode }) {
         setError("An account already uses this email. Sign in, or use the invitation link if you were invited to a workspace.")
       } else setError(message.replaceAll("_", " "))
     } finally {
+      submitting.current = false
       setBusy(false)
     }
   }
@@ -147,15 +206,15 @@ export default function BusinessAuth({ mode }: { mode: Mode }) {
           <div className="grid grid-cols-2 gap-3"><Field label="First name" icon={<UserRound size={15} />} value={firstName} onChange={setFirstName} placeholder="First name" autoComplete="given-name" required /><Field label="Last name" value={lastName} onChange={setLastName} placeholder="Last name" autoComplete="family-name" required /></div>
           {!inviteToken && <Field label="Business name" icon={<Building2 size={15} />} value={businessName} onChange={setBusinessName} placeholder="Your company" required />}
         </>}
-        {!firstAccessPending && <Field label={inviteInfo?.platformLogin ? "WeCollably™ sign-in email" : mode === "login" ? "Email" : !inviteToken ? "Personal account email" : "Account email"} icon={<Mail size={15} />} type="email" value={inviteInfo?.email || email} onChange={setEmail} placeholder={inviteInfo?.platformLogin || mode === "login" ? "first.business@wecollably.com" : "you@company.com"} autoComplete="email" required readOnly={Boolean(inviteToken)} />}
+        {!firstAccessPending && <Field name="email" label={inviteInfo?.platformLogin ? "WeCollably™ sign-in email" : mode === "login" ? "Email" : !inviteToken ? "Personal account email" : "Account email"} icon={<Mail size={15} />} type="email" value={inviteInfo?.email || email} onChange={setEmail} placeholder={inviteInfo?.platformLogin || mode === "login" ? "first.business@wecollably.com" : "you@company.com"} autoComplete="email" required readOnly={Boolean(inviteToken)} />}
         {mode === "register" && !inviteToken && <>
           <Field label="Business contact email" icon={<Mail size={15} />} type="email" value={contactEmail} onChange={setContactEmail} placeholder="partnerships@company.com" autoComplete="email" required />
         </>}
         {firstAccessPending ? <>
           <div className="rounded-2xl border border-[#e9e4f1] bg-white px-4 py-3"><div className="text-[9px] font-extrabold uppercase tracking-wide text-[#8a7db5]">WeCollably™ sign-in email</div><div className="mt-1 break-all text-sm font-bold text-[#514a68]">{email}</div><p className="mt-1 text-[10px] leading-4 text-[#9690a4]">Your recovery email is only used for account recovery; sign in with this WeCollably™ address.</p></div>
-          <Field label="New password" icon={<Lock size={15} />} type="password" value={newPassword} onChange={setNewPassword} placeholder="At least 8 characters" autoComplete="new-password" required />
-          <Field label="Confirm new password" icon={<Lock size={15} />} type="password" value={confirmNewPassword} onChange={setConfirmNewPassword} placeholder="Enter your new password again" autoComplete="new-password" required />
-        </> : <Field label={mode === "login" ? "Password or temporary access code" : "Password"} icon={<Lock size={15} />} type="password" value={password} onChange={setPassword} placeholder="At least 8 characters" autoComplete={mode === "login" ? "current-password" : "new-password"} required />}
+          <Field name="newPassword" label="New password" icon={<Lock size={15} />} type="password" value={newPassword} onChange={setNewPassword} placeholder="At least 8 characters" autoComplete="new-password" required />
+          <Field name="confirmNewPassword" label="Confirm new password" icon={<Lock size={15} />} type="password" value={confirmNewPassword} onChange={setConfirmNewPassword} placeholder="Enter your new password again" autoComplete="new-password" required />
+        </> : <Field name={mode === "login" ? "password" : "newPassword"} label={mode === "login" ? "Password or temporary access code" : "Password"} icon={<Lock size={15} />} type="password" value={password} onChange={setPassword} placeholder="At least 8 characters" autoComplete={mode === "login" ? "current-password" : "new-password"} required />}
         <button type="submit" disabled={busy || inviteLoading || Boolean(inviteToken && !inviteInfo)} className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full gradient-brand text-sm font-bold text-white shadow-lg shadow-fuchsia-500/15 disabled:opacity-55">{busy || inviteLoading ? "Please wait…" : <>{firstAccessPending ? "Set password and continue" : mode === "login" ? "Sign in to business" : inviteToken ? "Accept invitation" : "Create account + workspace"} <ArrowRight size={16} /></>}</button>
       </form>
       {!firstAccessPending && <p className="mt-6 text-center text-sm text-[#77718f]">{mode === "login" ? <>New to WeCollably™ for Business? <Link to={inviteToken ? `/business/register?invite=${encodeURIComponent(inviteToken)}` : "/business/register"} className="font-bold text-[#5e51a8]">Create an account</Link></> : <>Already have an account? <Link to={loginHref} className="font-bold text-[#5e51a8]">Business log in</Link></>}</p>}
@@ -164,9 +223,10 @@ export default function BusinessAuth({ mode }: { mode: Mode }) {
   </main>
 }
 
-function Field({ label, icon, type = "text", value, onChange, placeholder, autoComplete, required = false, readOnly = false }: {
+function Field({ name, label, icon, type = "text", value, onChange, placeholder, autoComplete, required = false, readOnly = false }: {
+  name?: string
   label: string; icon?: React.ReactNode; type?: string; value: string; onChange: (value: string) => void
   placeholder: string; autoComplete?: string; required?: boolean; readOnly?: boolean
 }) {
-  return <label className="block"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#655d79]">{label}</span><span className="relative block">{icon && <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[#a09aae]">{icon}</span>}<input type={type} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} autoComplete={autoComplete} required={required} readOnly={readOnly} className={`h-12 w-full rounded-2xl border border-[#e6e1ee] bg-white text-sm text-[#2f2b54] outline-none transition placeholder:text-[#aaa4b8] focus:border-[#8e80bf] focus:ring-2 focus:ring-[#8e80bf]/10 read-only:bg-[#faf9fc] ${icon ? "pl-11" : "px-4"}`} /></span></label>
+  return <label className="block"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#655d79]">{label}</span><span className="relative block">{icon && <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[#a09aae]">{icon}</span>}<input name={name} type={type} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} autoComplete={autoComplete} required={required} readOnly={readOnly} className={`h-12 w-full rounded-2xl border border-[#e6e1ee] bg-white text-sm text-[#2f2b54] outline-none transition placeholder:text-[#aaa4b8] focus:border-[#8e80bf] focus:ring-2 focus:ring-[#8e80bf]/10 read-only:bg-[#faf9fc] ${icon ? "pl-11" : "px-4"}`} /></span></label>
 }

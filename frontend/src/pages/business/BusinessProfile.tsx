@@ -1,14 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react"
-import { Building2, Eye, EyeOff, ImagePlus, Mail, MapPin, Plus, Save, Trash2, UsersRound } from "lucide-react"
+import { Building2, Eye, EyeOff, Mail, MapPin, Plus, Save, Trash2, UsersRound } from "lucide-react"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
-import BusinessBrandPreviewModal from "../../components/business/BusinessBrandPreviewModal"
-import BusinessBannerManagerModal from "../../components/business/BusinessBannerManagerModal"
+import { useBusinessBrandHeaderDraft } from "../../components/business/BusinessBrandSections"
+import { BRAND_DESCRIPTION_MAX_LENGTH } from "../../lib/brandDescription"
 import {
   updateBusinessWorkspace,
-  toPublicUrl,
-  uploadBusinessWorkspaceLogo,
-  uploadBusinessWorkspaceBanner,
-  uploadBusinessWorkspaceCardBanner,
   BUSINESS_CATEGORIES,
   updateBusinessMemberCreatorVisibility,
   getBusinessTeamContacts,
@@ -19,17 +15,13 @@ import {
 type ProfileDraft = BusinessWorkspaceOverview["workspace"]
 export default function BusinessProfile() {
   const { overview, refresh, setOverview } = useBusinessWorkspace()
+  const registerHeaderDraft = useBusinessBrandHeaderDraft()
   const [draft, setDraft] = useState<ProfileDraft>(overview.workspace)
   const [saving, setSaving] = useState(false)
   const [directorySaving, setDirectorySaving] = useState(false)
-  const [profileBannerUploading, setProfileBannerUploading] = useState(false)
-  const [cardBannerUploading, setCardBannerUploading] = useState(false)
-  const [logoUploading, setLogoUploading] = useState(false)
   const [notice, setNotice] = useState("")
   const [error, setError] = useState("")
   const [busyId, setBusyId] = useState("")
-  const [previewOpen, setPreviewOpen] = useState(false)
-  const [bannerManagerOpen, setBannerManagerOpen] = useState(false)
   const [teamContacts, setTeamContacts] = useState<BusinessTeamContact[]>([])
 
   const isAdmin = overview.membership.role === "owner" || overview.membership.role === "admin"
@@ -47,31 +39,20 @@ export default function BusinessProfile() {
       .catch(() => { if (active) setTeamContacts([]) })
     return () => { active = false }
   }, [canManageTeam, overview.workspace.id])
-  const previewEmailList = [
-    ...(draft.contactEmail && draft.contactEmailVisible !== false ? [{ email: draft.contactEmail, pro: false }] : []),
-    ...draft.contacts.filter((contact) => contact.visible !== false).map((contact) => ({
-      email: contact.email,
-      firstname: contact.name.trim().split(/\s+/)[0] || "",
-      pro: true,
-    })),
-  ]
-  const previewEmailSet = new Set(previewEmailList.map((entry) => entry.email.toLowerCase()))
-  for (const member of teamContacts) {
-    if (!member.showEmailToCreators || previewEmailSet.has(member.platformEmail.toLowerCase())) continue
-    previewEmailSet.add(member.platformEmail.toLowerCase())
-    previewEmailList.push({ email: member.platformEmail, firstname: member.name.trim().split(/\s+/)[0] || "", pro: true })
-  }
-  const previewBrand = {
-    _id: draft.id,
-    name: draft.name || "Business name",
-    description: draft.description || "",
-    tags: [...new Set([...(draft.categories?.length ? draft.categories : [draft.category]), ...draft.tags].filter(Boolean))],
-    emailList: previewEmailList,
-    imageUrl: draft.logoUrl,
-    bannerUrl: draft.cardBannerUrl || draft.profileBannerUrl || draft.bannerUrl,
-    profileBannerUrl: draft.profileBannerUrl || draft.bannerUrl,
-    isWeCollabBusinessBrand: true,
-  }
+  useEffect(() => {
+    registerHeaderDraft(draft)
+  }, [registerHeaderDraft, draft])
+  useEffect(() => () => registerHeaderDraft(null), [registerHeaderDraft])
+
+  useEffect(() => {
+    setDraft((current) => ({
+      ...current,
+      logoUrl: overview.workspace.logoUrl,
+      bannerUrl: overview.workspace.bannerUrl,
+      profileBannerUrl: overview.workspace.profileBannerUrl,
+      cardBannerUrl: overview.workspace.cardBannerUrl,
+    }))
+  }, [overview.workspace.logoUrl, overview.workspace.bannerUrl, overview.workspace.profileBannerUrl, overview.workspace.cardBannerUrl])
 
   function setField<K extends keyof ProfileDraft>(key: K, value: ProfileDraft[K]) {
     setDraft((current) => ({ ...current, [key]: value }))
@@ -97,6 +78,10 @@ export default function BusinessProfile() {
   async function saveProfile(event: FormEvent) {
     event.preventDefault()
     if (!canEditProfile || saving || directorySaving) return
+    if (draft.description.trim().length > BRAND_DESCRIPTION_MAX_LENGTH) {
+      setError(`Description must be ${BRAND_DESCRIPTION_MAX_LENGTH} characters or fewer.`)
+      return
+    }
     setSaving(true); setError(""); setNotice("")
     try {
       const fresh = await updateBusinessWorkspace({
@@ -110,67 +95,6 @@ export default function BusinessProfile() {
       setNotice("Business profile saved.")
     } catch (cause: any) { setError(String(cause?.message || "Could not save business profile.")) }
     finally { setSaving(false) }
-  }
-
-  function validateBannerFile(file: File) {
-    if (!/^image\/(png|jpe?g|webp|gif)$/i.test(file.type)) {
-      setError("Use a PNG, JPG, WEBP or GIF image.")
-      return false
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setError("The banner must be 5 MB or smaller.")
-      return false
-    }
-    return true
-  }
-
-  async function uploadProfileBanner(file?: File) {
-    if (!file || !canEditProfile || profileBannerUploading || cardBannerUploading) return
-    if (!validateBannerFile(file)) return
-    setProfileBannerUploading(true); setError(""); setNotice("")
-    try {
-      const result = await uploadBusinessWorkspaceBanner(file)
-      setField("bannerUrl", result.bannerUrl)
-      setField("profileBannerUrl", result.profileBannerUrl)
-      await refresh().catch(() => undefined)
-      setNotice("Expanded profile banner uploaded.")
-    } catch (cause: any) {
-      setError(String(cause?.message || "Could not upload profile banner."))
-    } finally { setProfileBannerUploading(false) }
-  }
-
-  async function uploadCardBanner(file?: File) {
-    if (!file || !canEditProfile || cardBannerUploading || profileBannerUploading) return
-    if (!validateBannerFile(file)) return
-    setCardBannerUploading(true); setError(""); setNotice("")
-    try {
-      const result = await uploadBusinessWorkspaceCardBanner(file)
-      setField("cardBannerUrl", result.cardBannerUrl)
-      await refresh().catch(() => undefined)
-      setNotice("Directory card banner uploaded.")
-    } catch (cause: any) {
-      setError(String(cause?.message || "Could not upload card banner."))
-    } finally { setCardBannerUploading(false) }
-  }
-
-  async function uploadLogo(file?: File) {
-    if (!file || !canEditProfile || logoUploading) return
-    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
-      setError("Use a PNG, JPG or WEBP image for the business logo.")
-      return
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setError("The business logo must be 5 MB or smaller.")
-      return
-    }
-    setLogoUploading(true); setError(""); setNotice("")
-    try {
-      const result = await uploadBusinessWorkspaceLogo(file)
-      setField("logoUrl", result.logoUrl)
-      setNotice("Business logo uploaded. It will appear as the business avatar in Creator Inbox.")
-    } catch (cause: any) {
-      setError(String(cause?.message || "Could not upload business logo."))
-    } finally { setLogoUploading(false) }
   }
 
   function updateContact(index: number, key: "name" | "email", value: string) {
@@ -194,37 +118,10 @@ export default function BusinessProfile() {
     } finally { setBusyId("") }
   }
 
-  return <section className="mx-auto min-h-full max-w-7xl px-4 py-5 sm:px-7 sm:py-8 lg:px-10">
-    <section className="relative mt-2 overflow-hidden rounded-3xl border border-[#6f6aa1]/35 bg-white shadow-[0_16px_45px_rgba(47,43,84,0.10)] sm:mt-4">
-      <div className="relative h-32 overflow-hidden bg-gradient-to-r from-[#2f2b54] via-[#6f6aa1] to-[#bf2d99] sm:h-40" style={(draft.profileBannerUrl || draft.bannerUrl) ? { backgroundImage: `linear-gradient(90deg, rgba(31,27,57,.35), rgba(31,27,57,.08)), url("${toPublicUrl(draft.profileBannerUrl || draft.bannerUrl)}")`, backgroundPosition: "center", backgroundSize: "cover" } : undefined}>
-        {!(draft.profileBannerUrl || draft.bannerUrl) && <><div className="absolute -right-12 -top-24 h-64 w-64 rounded-full border border-white/20" /><div className="absolute right-20 -top-28 h-64 w-64 rounded-full border border-white/15" /><div className="absolute inset-0 bg-gradient-to-r from-[#2f2b54]/35 via-transparent to-[#bf2d99]/25" /></>}
-        <button type="button" onClick={() => { setError(""); setNotice(""); setBannerManagerOpen(true) }} disabled={!canEditProfile || profileBannerUploading || cardBannerUploading} className="absolute right-3 top-3 z-10 inline-flex h-10 items-center gap-2 rounded-full border border-white/50 bg-[#211b35]/75 px-3 text-white shadow-md backdrop-blur transition hover:scale-[1.02] hover:bg-[#211b35]/90 disabled:cursor-not-allowed disabled:opacity-60" title="Manage Business banners">
-          <ImagePlus size={15} />
-          <span className="text-[10px] font-extrabold">Manage banners</span>
-        </button>
-      </div>
-      <div className="px-4 pb-5 pt-4 sm:px-6 sm:pb-6 lg:px-7">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-end gap-4">
-            <div className="relative -mt-11 h-[76px] w-[76px] shrink-0 rounded-full border-4 border-white bg-white shadow-md sm:h-[84px] sm:w-[84px]">
-              <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-[#f3effb] to-[#e7dff4] text-[#75689f]">{draft.logoUrl ? <img src={toPublicUrl(draft.logoUrl)} alt={`${draft.name || "Business"} logo`} className="h-full w-full object-cover" /> : <Building2 size={29} />}</span>
-              {canEditProfile && <label title="Upload business logo" className={`absolute bottom-0 right-0 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 border-white gradient-brand text-white shadow-sm ${logoUploading ? "pointer-events-none opacity-60" : "hover:scale-105"}`}><ImagePlus size={13} /><input type="file" accept="image/png,image/jpeg,image/webp" disabled={logoUploading} onChange={(event) => { void uploadLogo(event.target.files?.[0]); event.currentTarget.value = "" }} className="sr-only" /></label>}
-            </div>
-            <div className="min-w-0 flex-1 pb-1">
-              <div className="text-[9px] font-extrabold uppercase tracking-[.16em] text-[#8a7db5]">Business profile</div>
-              <h1 className="mt-1 truncate text-xl font-black tracking-tight text-[#2f2b54] sm:text-2xl">{draft.name || "Business name"}</h1>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="text-[11px] font-semibold text-[#5e5874] sm:text-xs">{overview.platformEmail || "Platform address is being set up"}</span>
-                {(draft.categories?.length ? draft.categories : [draft.category]).filter(Boolean).map((category) => <span key={category} className="rounded-full bg-[#f3effb] px-2.5 py-1 text-[9px] font-bold text-[#6f629f]">{category}</span>)}
-              </div>
-            </div>
-          </div>
-          <button type="button" onClick={() => setPreviewOpen(true)} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-[#e5e0ef] bg-white px-4 text-[11px] font-bold text-[#655393] shadow-sm transition hover:border-[#b8acd7] hover:bg-[#faf8ff]"><Eye size={14} /> Preview</button>
-        </div>
-      </div>
-    </section>
+  if (!canEditProfile) return null
 
-    <section className="mt-4 flex flex-wrap items-center gap-4 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:px-5">
+  return <section className="min-h-full">
+    <section className="flex flex-wrap items-center gap-4 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:px-5">
       <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${draft.directoryVisible !== false ? "bg-emerald-50 text-emerald-700" : "bg-[#f5f3f8] text-[#82799a]"}`}>{draft.directoryVisible !== false ? <Eye size={18} /> : <EyeOff size={18} />}</span>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2"><h2 className="text-xs font-extrabold text-[#302b4e]">Creator Brands directory</h2><span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${draft.directoryVisible !== false ? "bg-emerald-50 text-emerald-700" : "bg-[#f5f3f8] text-[#82799a]"}`}>{draft.directoryVisible !== false ? "Visible" : "Hidden"}</span></div>
@@ -239,15 +136,51 @@ export default function BusinessProfile() {
     {notice && <div role="status" className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">{notice}</div>}{error && <div role="alert" className="mt-4 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">{error}</div>}
 
     <form onSubmit={saveProfile} className="mt-4 space-y-5">
-      <section className="rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7">
-        <div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><Building2 size={17} className="text-[#7b6ca8]" /> Business details</div>
-        <p className="mt-1 text-xs leading-5 text-[#89839a]">Your profile appears in the Creator Brands directory. The square logo is used as the brand avatar; the banner is the profile cover.</p>
+      <section id="business-details" className="scroll-mt-6 rounded-3xl border border-[#ece7f2] bg-white p-5 sm:p-7">
+        <div><div className="flex items-center gap-2 text-sm font-extrabold text-[#302b4e]"><Building2 size={17} className="text-[#7b6ca8]" /> Business details</div><p className="mt-1 text-xs leading-5 text-[#89839a]">Your profile appears in the Creator Brands directory. The square logo is used as the brand avatar; the banner is the profile cover.</p></div>
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           <FormInput label="Business name" value={draft.name} onChange={(value) => setField("name", value)} disabled={!canEditProfile} required />
-          <div className="min-w-0 md:col-span-2"><div className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Categories · choose 2</div><div className="grid gap-3 sm:grid-cols-2"><label className="block min-w-0"><span className="sr-only">First category</span><select value={draft.categories?.[0] || (BUSINESS_CATEGORIES.includes(draft.category as typeof BUSINESS_CATEGORIES[number]) ? draft.category : "")} onChange={(event) => setField("categories", [event.target.value, ...(draft.categories?.slice(1) || [])])} disabled={!canEditProfile} required className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-xs text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc]"><option value="" disabled>Select a category</option>{BUSINESS_CATEGORIES.map((category) => <option key={category} value={category} disabled={draft.categories?.[1] === category}>{category}</option>)}</select></label><label className="block min-w-0"><span className="sr-only">Second category</span><select value={draft.categories?.[1] || ""} onChange={(event) => setField("categories", [draft.categories?.[0] || (BUSINESS_CATEGORIES.includes(draft.category as typeof BUSINESS_CATEGORIES[number]) ? draft.category : "Other"), event.target.value])} disabled={!canEditProfile} required className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-xs text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc]"><option value="" disabled>Select a second category</option>{BUSINESS_CATEGORIES.map((category) => <option key={category} value={category} disabled={(draft.categories?.[0] || draft.category) === category}>{category}</option>)}</select></label></div><p className="mt-1.5 text-[10px] text-[#89839a]">Choose two distinct categories, like Creator Brands.</p></div>
+          <div className="min-w-0 md:col-span-2">
+            <div className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Categories</div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block min-w-0">
+                <span className="sr-only">Required category</span>
+                <select
+                  value={draft.categories?.[0] || (BUSINESS_CATEGORIES.includes(draft.category as typeof BUSINESS_CATEGORIES[number]) ? draft.category : "")}
+                  onChange={(event) => {
+                    const first = event.target.value
+                    const second = draft.categories?.[1]
+                    setField("categories", second && second !== first ? [first, second] : [first])
+                  }}
+                  disabled={!canEditProfile}
+                  required
+                  className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-xs text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc]"
+                >
+                  <option value="" disabled>Select a category</option>
+                  {BUSINESS_CATEGORIES.map((category) => <option key={category} value={category} disabled={draft.categories?.[1] === category}>{category}</option>)}
+                </select>
+              </label>
+              <label className="block min-w-0">
+                <span className="sr-only">Optional second category</span>
+                <select
+                  value={draft.categories?.[1] || ""}
+                  onChange={(event) => {
+                    const first = draft.categories?.[0] || (BUSINESS_CATEGORIES.includes(draft.category as typeof BUSINESS_CATEGORIES[number]) ? draft.category : "")
+                    setField("categories", event.target.value && first ? [first, event.target.value] : first ? [first] : [])
+                  }}
+                  disabled={!canEditProfile}
+                  className="h-10 w-full rounded-xl border border-[#e7e2ef] bg-white px-3 text-xs text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc]"
+                >
+                  <option value="">No second category · optional</option>
+                  {BUSINESS_CATEGORIES.map((category) => <option key={category} value={category} disabled={(draft.categories?.[0] || draft.category) === category}>{category}</option>)}
+                </select>
+              </label>
+            </div>
+            <p className="mt-1.5 text-[10px] text-[#89839a]">Choose one category; a second distinct category is optional.</p>
+          </div>
           <FormInput label="Website" value={draft.website} onChange={(value) => setField("website", value)} disabled={!canEditProfile} placeholder="https://yourbrand.com" />
           <div className="min-w-0"><FormInput label="WeCollab contact email · Free" icon={<Mail size={14} />} type="email" value={draft.contactEmail} onChange={(value) => setField("contactEmail", value)} disabled={!canEditProfile} required /><div className="mt-1.5 flex justify-end"><VisibilityToggle visible={draft.contactEmailVisible !== false} onClick={() => setField("contactEmailVisible", draft.contactEmailVisible === false)} disabled={!canEditProfile} /></div></div>
-          <label className="block md:col-span-2"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Description</span><textarea value={draft.description} onChange={(event) => setField("description", event.target.value)} disabled={!canEditProfile} rows={4} placeholder="Tell creators about your business and the partnerships you are looking for." className="w-full resize-y rounded-2xl border border-[#e7e2ef] px-4 py-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc]" /></label>
+          <label className="block md:col-span-2"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#746d84]">Description</span><textarea value={draft.description} onChange={(event) => setField("description", event.target.value)} disabled={!canEditProfile} maxLength={BRAND_DESCRIPTION_MAX_LENGTH} rows={4} placeholder="Tell creators about your business and the partnerships you are looking for." className="w-full resize-y rounded-2xl border border-[#e7e2ef] px-4 py-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf] disabled:bg-[#faf9fc]" /><span className="mt-1.5 flex justify-between gap-3 text-[10px] text-[#89839a]"><span>Maximum {BRAND_DESCRIPTION_MAX_LENGTH} characters · about two short paragraphs.</span><span className="shrink-0">{draft.description.length}/{BRAND_DESCRIPTION_MAX_LENGTH}</span></span></label>
           <FormInput label="Tags (comma separated, up to 5)" value={draft.tags.join(", ")} onChange={(value) => setField("tags", [...new Set(value.split(",").map((tag) => tag.trim()).filter(Boolean))].slice(0, 5))} disabled={!canEditProfile} placeholder="Skincare, Clean beauty" />
           <div className="grid grid-cols-2 gap-3"><FormInput label="City" icon={<MapPin size={14} />} value={draft.city} onChange={(value) => setField("city", value)} disabled={!canEditProfile} /><FormInput label="Country" value={draft.country} onChange={(value) => setField("country", value)} disabled={!canEditProfile} /></div>
         </div>
@@ -265,20 +198,6 @@ export default function BusinessProfile() {
 
       {canEditProfile && <div className="flex justify-end"><button type="submit" disabled={saving} className="inline-flex h-11 items-center gap-2 rounded-full gradient-brand px-6 text-sm font-bold text-white shadow-md disabled:opacity-55">{saving ? "Saving…" : <><Save size={15} /> Save business profile</>}</button></div>}
     </form>
-    {previewOpen && <BusinessBrandPreviewModal brand={previewBrand} onClose={() => setPreviewOpen(false)} />}
-    {bannerManagerOpen && <BusinessBannerManagerModal
-      businessName={draft.name}
-      cardBannerUrl={draft.cardBannerUrl}
-      cardFallbackUrl={draft.profileBannerUrl || draft.bannerUrl}
-      profileBannerUrl={draft.profileBannerUrl || draft.bannerUrl}
-      cardUploading={cardBannerUploading}
-      profileUploading={profileBannerUploading}
-      notice={notice}
-      error={error}
-      onUploadCard={(file) => void uploadCardBanner(file)}
-      onUploadProfile={(file) => void uploadProfileBanner(file)}
-      onClose={() => setBannerManagerOpen(false)}
-    />}
   </section>
 }
 

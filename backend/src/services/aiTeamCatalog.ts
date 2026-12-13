@@ -3,6 +3,8 @@
  * reasoning effort beside each other so one agent can be tuned without
  * changing the cost or behavior of the others.
  */
+import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
+
 export const AI_AGENT_MODEL_CONFIG = {
   "general-manager": { model: "gpt-6.2-sol", reasoningEffort: "low" },
   "creator-account-manager": { model: "gpt-6.2-sol", reasoningEffort: "low" },
@@ -221,7 +223,7 @@ export const AI_AGENT_INPUT_CONTRACTS = {
       { name: "availableTagOptions", requirement: "conditional", condition: "Admin AI fetch only", type: "string[]", format: "Existing brand-directory tags only; up to 300 canonical choices", source: "Brand directory, normalized server-side", stage: "runtime", description: "The specialist may recommend up to two exact choices from this list. An empty list produces no suggestions; it cannot invent or create a tag." },
       { name: "eventDateWindow", requirement: "required", type: "object", format: "today and cutoff as YYYY-MM-DD", source: "Server clock + BRAND_RESEARCH_RECENCY_MONTHS", stage: "model", description: "An event counts as recent only when its exact event date is within this range and a returned source supports it." },
     ],
-    outputFormat: "Strict JSON { stableSummary, recentItems[], suggestedTags? }; each recent item must include title, summary, exact eventDate, sourceUrl and sourceTitle. For admin AI fetch, suggestedTags has zero to two exact values from availableTagOptions only. Server validates tag membership and source/date before returning or persisting anything.",
+    outputFormat: `Strict JSON { stableSummary, recentItems[], suggestedTags? }; stableSummary is at most ${BRAND_DESCRIPTION_MAX_LENGTH} characters including spaces and ideally one or two short paragraphs. Each recent item must include title, summary, exact eventDate, sourceUrl and sourceTitle. For admin AI fetch, suggestedTags has zero to two exact values from availableTagOptions only. Server validates description length, tag membership and source/date before returning or persisting anything.`,
   },
   "creator-template-tools": {
     summary: "Deterministic, account-scoped tools to list, inspect, create, update, and delete the signed-in creator's saved email templates and reusable signatures, with shared plan quota and feature entitlements checked on the server.",

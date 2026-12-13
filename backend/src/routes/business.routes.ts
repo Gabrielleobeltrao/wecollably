@@ -30,6 +30,7 @@ import {
   removeBusinessMember,
   listBusinessCreators,
   listBusinessConversations,
+  getBusinessInboxUnreadSummary,
   getBusinessConversation,
   downloadBusinessAttachment,
   sendBusinessEmail,
@@ -108,6 +109,7 @@ router.delete("/business/me/roles/:roleId", requireBusinessRoleManager, deleteBu
 // colleague's personal creator conversations.
 router.get("/business/me/inbox/categories", requireBusinessPermission("canReadInbox"), listBusinessInboxCategories)
 router.get("/business/me/inbox/notifications", requireBusinessPermission("canReadInbox"), listBusinessInAppInboxNotifications)
+router.get("/business/me/inbox/unread-summary", requireBusinessPermission("canReadInbox"), getBusinessInboxUnreadSummary)
 router.post("/business/me/inbox/categories", requireBusinessPermission("canManageInbox"), createBusinessInboxCategory)
 router.patch("/business/me/inbox/categories/:categoryId", requireBusinessPermission("canManageInbox"), updateBusinessInboxCategory)
 router.delete("/business/me/inbox/categories/:categoryId", requireBusinessPermission("canManageInbox"), deleteBusinessInboxCategory)

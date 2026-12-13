@@ -2655,7 +2655,7 @@ function EmailStatsCard({ stats }: { stats: NonNullable<AdminUserDetail["emailSt
         <UsageRow label="Outbound (total)"           value={stats.outbound} />
         <UsageRow label={`Delivered (${deliveryRate}%)`} value={stats.delivered} />
         <UsageRow label={`Bounced (${bounceRate}%)`}     value={stats.bounced} />
-        <UsageRow label={`Opened (${openRate}%)`}        value={stats.opened} />
+        <UsageRow label={`Open signals (${openRate}%)`} value={stats.opened} />
         <UsageRow label={`Replied (${replyRate}%)`}      value={stats.replied} />
       </div>
       {/* Bounce rate alert se >5% — sinal de lista ruim ou conteúdo spammy */}

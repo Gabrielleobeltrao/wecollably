@@ -2,6 +2,7 @@ import { Request, Response } from "express"
 import { Types } from "mongoose"
 import { User, PLAN_LIMITS, normalizePlan, hasProContacts } from "../models/user.js"
 import { Brand } from "../models/brand.js"
+import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
 import {
   generateTemplate,
@@ -386,7 +387,7 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     let sourcedBrandContextAvailable = false
     let brandRecencyWindowMonths = 6
     if (rawBrandId && Types.ObjectId.isValid(rawBrandId)) {
-      const visibleBrand: any = await Brand.findOne({ _id: rawBrandId, sourceWorkspaceVisible: { $ne: false } })
+      const visibleBrand: any = await Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: rawBrandId }] })
         .select({ name: 1, description: 1, tags: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.descriptionNeedsReview": 1 })
         .lean()
       if (!visibleBrand) return res.status(404).json({ error: "brand_not_found" })

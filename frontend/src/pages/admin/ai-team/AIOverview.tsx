@@ -28,6 +28,12 @@ export default function AIOverview() {
   }, [])
 
   const summary = usage?.summary
+  const providerRows = usage?.providerUsage?.byProvider || []
+  const voyageUsage = summarizeProvider(providerRows.filter((row) => row.provider === "voyage"))
+  const transcriptionUsage = summarizeProvider(providerRows.filter((row) => row.provider === "openai"))
+  const externalCost = [voyageUsage.cost, transcriptionUsage.cost].some((value) => value != null)
+    ? (voyageUsage.cost || 0) + (transcriptionUsage.cost || 0)
+    : null
   const successRate = summary?.calls ? ((summary.succeeded / summary.calls) * 100).toFixed(1) : "—"
   const fullError = catalogError || error
   if (catalogLoading || loading) return <><AIPageHeader eyebrow="System monitoring" title="Overview" description="Live status and recorded usage for the enabled AI Team workflows." /><AILoadingState /></>
@@ -42,8 +48,19 @@ export default function AIOverview() {
       <AIMetricCard label="Succeeded" value={formatCompact(summary.succeeded)} detail={`${successRate}% of recorded runs`} icon={CheckCircle2} tone="teal" />
       <AIMetricCard label="Failed" value={formatCompact(summary.failed)} detail="Failed or partial runs" icon={CircleX} tone="orange" />
       <AIMetricCard label="Tokens" value={formatCompact(summary.totalTokens)} detail={`${formatCompact(summary.inputTokens)} in · ${formatCompact(summary.outputTokens)} out`} icon={Sparkles} tone="violet" />
-      <AIMetricCard label="Estimated provider cost" value={summary.estimatedCostUsd == null ? "Not configured" : formatUsd(summary.estimatedCostUsd)} detail={summary.estimatedCostUsd == null ? "Set model rates on the server to estimate" : "Estimate from configured token rates"} icon={Coins} tone="pink" />
+      <AIMetricCard label="Model estimated cost" value={summary.estimatedCostUsd == null ? "Not configured" : formatUsd(summary.estimatedCostUsd)} detail={summary.estimatedCostUsd == null ? "Set model rates on the server to estimate" : "Estimate from configured model token rates"} icon={Coins} tone="pink" />
       <AIMetricCard label="Average duration" value={summary.calls ? formatLatency(summary.averageDurationMs) : "—"} detail="Across recorded executions" icon={Timer} tone="teal" />
+    </div>
+
+    <div className="mt-3">
+      <AIPanel title="External provider usage" description="Voyage embeddings and voice transcription are tracked separately from AI model tokens.">
+        <div className="grid gap-2 sm:grid-cols-3">
+          <ProviderUsageTile title="Voyage embeddings" calls={voyageUsage.calls} detail={`${formatCompact(voyageUsage.quantity)} tokens processed`} cost={voyageUsage.cost} />
+          <ProviderUsageTile title="Voice transcription" calls={transcriptionUsage.calls} detail={`${transcriptionUsage.quantity.toFixed(2)} audio minutes · gpt-transcribe`} cost={transcriptionUsage.cost} />
+          <div className="min-w-0 rounded-xl border border-[#e9e4f0] bg-gradient-to-br from-[#faf8ff] to-[#fff8fc] px-3 py-3"><p className="text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]">External services · total</p><p className="mt-1 text-base font-extrabold tabular-nums text-[#514786]">{externalCost == null ? "—" : formatUsd(externalCost)}</p><p className="mt-0.5 text-[8px] leading-relaxed text-[#89839a]">Estimate for the selected 30-day overview period</p></div>
+        </div>
+        <p className="mt-2 text-[8px] leading-relaxed text-[#9690a4]">Estimates use provider list rates. Voyage's free account allowance is not deducted, so its displayed amount may exceed the actual invoice. Detailed provider tracking starts with this release; earlier requests cannot be reconstructed.</p>
+      </AIPanel>
     </div>
 
     <div className="mt-4 grid min-w-0 gap-3 xl:grid-cols-[1.1fr_.9fr]">
@@ -116,7 +133,7 @@ function AiUsageReportModal({ onClose }: { onClose: () => void }) {
               { label: "Requests", value: summary ? formatCompact(summary.calls) : "—" },
               { label: "Total tokens", value: summary ? formatCompact(summary.totalTokens) : "—" },
               { label: "AI credits", value: summary ? formatCompact(summary.credits) : "—" },
-              { label: "Estimated cost", value: summary?.estimatedCostUsd == null ? "Not configured" : formatUsd(summary.estimatedCostUsd) },
+              { label: "Model estimated cost", value: summary?.estimatedCostUsd == null ? "Not configured" : formatUsd(summary.estimatedCostUsd) },
             ].map((item) => <div key={item.label} className="min-w-0 rounded-xl border border-[#eeeaf4] bg-[#fbfaff] px-3 py-3"><p className="text-[8px] font-bold uppercase tracking-wide text-[#9690a4]">{item.label}</p><p className="mt-1 truncate text-base font-extrabold tabular-nums text-[#342d5d]" title={item.value}>{loading ? "…" : item.value}</p></div>)}
           </div>
 
@@ -144,4 +161,16 @@ function AiUsageReportModal({ onClose }: { onClose: () => void }) {
 
 function CatalogCount({ label, value }: { label: string; value: number | string }) {
   return <div className="rounded-xl bg-[#faf9fc] px-3 py-3"><p className="text-[8px] font-bold uppercase tracking-wide text-[#9690a4]">{label}</p><p className="mt-1 text-lg font-extrabold text-[#514786]">{value}</p></div>
+}
+
+function summarizeProvider(rows: NonNullable<AiTeamUsage["providerUsage"]>["byProvider"]) {
+  return rows.reduce((summary, row) => ({
+    calls: summary.calls + row.calls,
+    quantity: summary.quantity + row.quantity,
+    cost: summary.cost == null && row.estimatedCostUsd == null ? null : (summary.cost || 0) + (row.estimatedCostUsd || 0),
+  }), { calls: 0, quantity: 0, cost: null as number | null })
+}
+
+function ProviderUsageTile({ title, calls, detail, cost }: { title: string; calls: number; detail: string; cost: number | null }) {
+  return <div className="min-w-0 rounded-xl border border-[#eeeaf4] bg-[#fcfbfe] px-3 py-3"><div className="flex items-center justify-between gap-2"><p className="truncate text-[9px] font-bold text-[#514786]">{title}</p><span className="shrink-0 rounded-full bg-[#f1edf8] px-2 py-0.5 text-[8px] font-bold text-[#746b91]">{formatCompact(calls)} calls</span></div><p className="mt-1 text-[8px] text-[#89839a]">{detail}</p><p className="mt-1 text-sm font-extrabold tabular-nums text-[#514786]">{cost == null ? "Cost unavailable" : formatUsd(cost)}</p></div>
 }

@@ -239,11 +239,13 @@ export async function resendEventsWebhook(req: Request, res: Response) {
   }
   const newStatus = STATUS_FROM_TYPE[type]
   if (msg && newStatus) {
+    const deliveredAt = type === "email.delivered" ? (evt.created_at ? new Date(evt.created_at) : new Date()) : null
     await Message.updateOne(
       { _id: msg._id },
       {
         $set: {
           status: newStatus,
+          ...(deliveredAt ? { sentAt: deliveredAt } : {}),
           ...(newStatus === "bounced" ? { error: evt.data?.bounce?.message || type } : {}),
         },
       },

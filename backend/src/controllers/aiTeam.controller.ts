@@ -14,6 +14,8 @@ import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS
 import { AiTeamError, analyzeCreatorInboundReplyMetadata, appendAutomationMessage, createAutomationExecution, createScheduledDigest, decideCreatorUsernameChange, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, loadNewInboundForDigest, loadUncategorizedInboxSince, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml } from "../services/aiTeamManager.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
 import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
+import { AiProviderUsage } from "../models/aiProviderUsage.js"
+import { recordAiProviderUsage } from "../services/aiProviderUsage.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { archiveConversationHandler, deleteConversationHandler, replyToConversationHandler, restoreConversationHandler, setConversationCategoryHandler, trashConversationHandler } from "./inbox.controller.js"
 import { sendCustomEmailHandler } from "./outreach.controller.js"
@@ -305,6 +307,7 @@ export async function transcribeCreatorManagerAudio(req: Request, res: Response)
 
   const apiKey = process.env.OPENAI_API_KEY?.trim()
   if (!apiKey) return res.status(503).json({ error: "ai_not_configured" })
+  const providerStartedAt = Date.now()
 
   const form = new FormData()
   const bytes = new Uint8Array(file.buffer.byteLength)
@@ -333,6 +336,15 @@ export async function transcribeCreatorManagerAudio(req: Request, res: Response)
   }
 
   const payload: any = await providerResponse.json().catch(() => null)
+  await recordAiProviderUsage({
+    userId: uid(req),
+    provider: "openai",
+    operation: "manager_voice_transcription",
+    model: "gpt-transcribe",
+    unit: "minute",
+    quantity: Math.min(MAX_MANAGER_AUDIO_DURATION_MS, Math.round(durationMs)) / 60_000,
+    durationMs: Math.max(0, Date.now() - providerStartedAt),
+  })
   const text = String(payload?.text || "").trim()
   if (!text) return res.status(502).json({ error: "manager_audio_transcription_empty" })
   const languages = Array.isArray(payload?.languages)
@@ -1042,7 +1054,8 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
     ...(window === "all" ? {} : { createdAt: { $gte: new Date(Date.now() - days * 24 * 60 * MINUTE) } }),
     $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION],
   }
-  const [totals, byAgent, byModel, daily, byUserRows] = await Promise.all([
+  const providerMatch = window === "all" ? {} : { createdAt: { $gte: new Date(Date.now() - days * 24 * 60 * MINUTE) } }
+  const [totals, byAgent, byModel, daily, byUserRows, providerRows, providerUserRows] = await Promise.all([
     AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: null, calls: { $sum: 1 }, succeeded: { $sum: { $cond: [{ $eq: ["$status", "succeeded"] }, 1, 0] } }, failed: { $sum: { $cond: [{ $in: ["$status", ["failed", "partial"]] }, 1, 0] } }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" }, credits: { $sum: "$creditsCharged" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" }, knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } }, averageDurationMs: { $avg: "$durationMs" } } }]),
     AiTeamExecution.aggregate([
       { $match: match }, { $unwind: "$steps" },
@@ -1066,6 +1079,27 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
         knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } },
       } },
       { $sort: { totalTokens: -1, calls: -1 } },
+    ]),
+    AiProviderUsage.aggregate([
+      { $match: providerMatch },
+      { $group: {
+        _id: { provider: "$provider", operation: "$operation", model: "$model", unit: "$unit" },
+        calls: { $sum: 1 }, quantity: { $sum: "$quantity" },
+        estimatedCostUsd: { $sum: "$estimatedCostUsd" },
+        knownCostCalls: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } },
+      } },
+      { $sort: { "_id.provider": 1, calls: -1 } },
+    ]),
+    AiProviderUsage.aggregate([
+      { $match: providerMatch },
+      { $group: {
+        _id: { userId: "$userId", provider: "$provider" }, calls: { $sum: 1 },
+        voyageTokens: { $sum: { $cond: [{ $eq: ["$unit", "token"] }, "$quantity", 0] } },
+        audioMinutes: { $sum: { $cond: [{ $eq: ["$unit", "minute"] }, "$quantity", 0] } },
+        estimatedCostUsd: { $sum: "$estimatedCostUsd" },
+        knownCostCalls: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } },
+      } },
+      { $sort: { estimatedCostUsd: -1, calls: -1 } },
     ]),
   ])
   const row: any = totals[0] || {}
@@ -1117,11 +1151,47 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
       estimatedCostUsd: Number(item.knownCostExecutions || 0) ? Number(item.estimatedCostUsd || 0) : null,
     }
   })
+  const externalProviderUsage = providerRows.map((item: any) => ({
+    provider: String(item._id?.provider || "unknown"),
+    operation: String(item._id?.operation || "unknown"),
+    model: String(item._id?.model || "unknown"),
+    unit: String(item._id?.unit || "unknown"),
+    calls: Number(item.calls || 0),
+    quantity: Number(item.quantity || 0),
+    estimatedCostUsd: Number(item.knownCostCalls || 0) ? Number(item.estimatedCostUsd || 0) : null,
+    unpricedCalls: Math.max(0, Number(item.calls || 0) - Number(item.knownCostCalls || 0)),
+  }))
+  const providerCostRows = providerRows.filter((item: any) => Number(item.knownCostCalls || 0) > 0)
+  const providerCostKnown = providerCostRows.length > 0
+  const providerEstimatedCostUsd = providerCostRows.reduce((sum: number, item: any) => sum + Number(item.estimatedCostUsd || 0), 0)
+  const providerUserIds = [...new Set(providerUserRows.map((item: any) => String(item._id?.userId || "")).filter((id: string) => mongoose.isValidObjectId(id)))]
+  const providerUsers: any[] = providerUserIds.length
+    ? await User.find({ _id: { $in: providerUserIds } }).select({ firstName: 1, lastName: 1, name: 1, email: 1, plan: 1 }).lean()
+    : []
+  const providerUserById = new Map(providerUsers.map((user: any) => [String(user._id), user]))
+  const providerUsageByUser = providerUserRows.map((item: any) => {
+    const id = String(item._id?.userId || "")
+    const user: any = providerUserById.get(id)
+    const fallbackName = [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim()
+    return {
+      userId: id || "unattributed",
+      name: id ? String(user?.name || fallbackName || user?.email || "Unavailable account") : "System or admin usage",
+      email: String(user?.email || ""), plan: String(user?.plan || "unknown"), provider: String(item._id?.provider || "unknown"),
+      calls: Number(item.calls || 0), voyageTokens: Number(item.voyageTokens || 0), audioMinutes: Number(item.audioMinutes || 0),
+      estimatedCostUsd: Number(item.knownCostCalls || 0) ? Number(item.estimatedCostUsd || 0) : null,
+    }
+  })
   return res.json({
     days,
     window,
     summary: { calls: Number(row.calls || 0), succeeded: Number(row.succeeded || 0), failed: Number(row.failed || 0), inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0), totalTokens: Number(row.inputTokens || 0) + Number(row.outputTokens || 0), credits: Number(row.credits || 0), estimatedCostUsd: Number(row.knownCostExecutions || 0) ? Number(row.estimatedCostUsd || 0) : null, averageDurationMs: Math.round(Number(row.averageDurationMs || 0)) },
     byAgent: canonicalAgentUsage, byModel, daily, byUser: userUsage,
+    providerUsage: {
+      calls: externalProviderUsage.reduce((sum: number, item: any) => sum + item.calls, 0),
+      estimatedCostUsd: providerCostKnown ? providerEstimatedCostUsd : null,
+      byProvider: externalProviderUsage,
+      byUser: providerUsageByUser,
+    },
   })
 }
 

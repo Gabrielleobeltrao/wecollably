@@ -222,6 +222,9 @@ const userSchema = new Schema({
   lastName:  { type: String, minlength: 2 },
   email:     { type: String, required: true, unique: true, lowercase: true, trim: true },
   recoveryEmail: { type: String, default: null, lowercase: true, trim: true, select: false },
+  // Business inbox sidebar badge: total across mailboxes the member can read,
+  // or only the member's own primary mailbox.
+  businessInboxUnreadBadgeScope: { type: String, enum: ["all", "primary"], default: "all" },
   emailVerified: { type: Boolean, default: false },
   mustChangePassword: { type: Boolean, default: false },
   initialAccessCodeDigest: { type: String, default: null, select: false },

@@ -45,7 +45,7 @@ import ModalShell from "../components/ModalShell"
 import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
 import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
 import CreatorTierBannerEffects from "../components/CreatorTierBannerEffects"
-import { CreatorProfileOwnerView } from "./CreatorPublicProfile"
+import { CreatorDirectoryPreviewDialog, CreatorProfileOwnerView } from "./CreatorPublicProfile"
 import { CREATOR_PROFILE_BANNERS, creatorProfileBannerPlanLabel, hasCreatorProfileBannerAccess, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 import { normalizeCreatorProfilePhoto } from "../lib/creatorProfilePhoto"
 
@@ -246,6 +246,7 @@ export default function InfluencerProfile() {
   const [nameSaving, setNameSaving] = useState(false)
   const [tutorialRestarting, setTutorialRestarting] = useState(false)
   const [showUpgrade, setShowUpgrade] = useState(false)
+  const [creatorPreviewOpen, setCreatorPreviewOpen] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
   const [affiliateLinkCopied, setAffiliateLinkCopied] = useState(false)
   const [affiliateLink, setAffiliateLink] = useState("")
@@ -1056,23 +1057,28 @@ export default function InfluencerProfile() {
             </div>
 
           <div className="min-w-0 flex-1 pb-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="max-w-full truncate text-lg font-black tracking-tight text-[#2f2b54] sm:text-2xl">{fullName}</h1>
-                {user?.role === "Creator" && <button type="button" onClick={() => { setNameDraft({ firstName: form.firstName || "", lastName: form.lastName || "" }); setNameEditorOpen(true) }} title="Edit your name" aria-label="Edit your name" className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#e8e4f5] bg-white text-[#5e51a8] transition hover:bg-[#f8f5ff]"><Pencil size={12} /></button>}
-                {user?.role === "Creator" && <span className="inline-flex items-center gap-1 rounded-full border border-[#e8e4f5] bg-[#faf8ff] px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#655393]"><Globe2 size={11} /> Public profile</span>}
-              </div>
-              <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] font-semibold text-[#5e5874] sm:text-xs"><Mail size={12} className="shrink-0 text-[#8a7db5]" />{platformEmail}</span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {user?.role && (user.role === "Adm" ? (
-                    <button type="button" onClick={() => navigate("/adm")} title="Open Admin Overview" aria-label="Open Admin Overview" className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#2f2b54] transition-colors hover:bg-[#e7e8ef]">{user.role}</button>
-                  ) : <span className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#2f2b54]">{user.role}</span>)}
-                  {isFree ? <span className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Free plan</span> : <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-white"><Crown size={10} /> {planLabel(user?.plan)}</span>}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="max-w-full truncate text-lg font-black tracking-tight text-[#2f2b54] sm:text-2xl">{fullName}</h1>
+                  {user?.role === "Creator" && <button type="button" onClick={() => { setNameDraft({ firstName: form.firstName || "", lastName: form.lastName || "" }); setNameEditorOpen(true) }} title="Edit your name" aria-label="Edit your name" className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#e8e4f5] bg-white text-[#5e51a8] transition hover:bg-[#f8f5ff]"><Pencil size={12} /></button>}
+                  {user?.role === "Creator" && <span className="inline-flex items-center gap-1 rounded-full border border-[#e8e4f5] bg-[#faf8ff] px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#655393]"><Globe2 size={11} /> Public profile</span>}
+                </div>
+                <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] font-semibold text-[#5e5874] sm:text-xs"><Mail size={12} className="shrink-0 text-[#8a7db5]" />{platformEmail}</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {user?.role && (user.role === "Adm" ? (
+                      <button type="button" onClick={() => navigate("/adm")} title="Open Admin Overview" aria-label="Open Admin Overview" className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#2f2b54] transition-colors hover:bg-[#e7e8ef]">{user.role}</button>
+                    ) : <span className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#2f2b54]">{user.role}</span>)}
+                    {isFree ? <span className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Free plan</span> : <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-white"><Crown size={10} /> {planLabel(user?.plan)}</span>}
+                  </div>
                 </div>
               </div>
             </div>
+          </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-2 pb-1">
+              <button type="button" onClick={() => setCreatorPreviewOpen(true)} title="Preview your card and full profile as a brand sees them" aria-label="Preview your profile as a brand" className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full border border-[#e5e0ef] bg-white px-3.5 text-[#5e51a8] transition hover:border-[#cfc6e5] hover:bg-[#faf8fe] sm:h-10 sm:px-4"><Eye size={15} /><span className="whitespace-nowrap text-[10px] font-bold">Preview as brand</span></button>
               {user?.role === "Creator" && <>
                 <button type="button" onClick={() => void copyPublicProfileLink()} disabled={!profilePublicSlug} title="Copy public profile link" aria-label="Copy public profile link" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#e5e0ef] bg-white text-[#5e51a8] transition hover:bg-[#f8f5ff] disabled:cursor-not-allowed disabled:opacity-40"><Copy size={14} /></button>
                 {publicProfileUrl && <a href={publicProfileUrl} target="_blank" rel="noreferrer" title="Open public profile" aria-label="Open public profile" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#e5e0ef] bg-white text-[#5e51a8] transition hover:bg-[#f8f5ff]"><ExternalLink size={14} /></a>}
@@ -2128,6 +2134,12 @@ export default function InfluencerProfile() {
           {bannerSaving && <div className="flex items-center justify-center gap-2 border-t border-[#edf0f3] px-4 py-3 text-[10px] font-semibold text-[#716a88]"><LoaderCircle size={13} className="animate-spin" />Saving banner…</div>}
         </ModalShell>
       )}
+
+      {creatorPreviewOpen && <CreatorDirectoryPreviewDialog
+        platformEmail={form.username ? `${form.username}@${MAIL_DOMAIN}` : ""}
+        ownerPreview
+        onClose={() => setCreatorPreviewOpen(false)}
+      />}
 
       <Toast
         open={!!toast}

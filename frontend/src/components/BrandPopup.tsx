@@ -854,7 +854,9 @@ function BrandPopupContent({
 
   const popup = <section
       className={`${containedPreview && previewOnly
-        ? "absolute inset-0 z-[20] flex items-center justify-center bg-black/45 p-2 backdrop-blur-sm sm:p-4"
+        ? view === "details"
+          ? "absolute inset-0 z-[20] flex overflow-hidden bg-black/45 backdrop-blur-sm"
+          : "absolute inset-0 z-[20] flex items-center justify-center bg-black/45 p-2 backdrop-blur-sm sm:p-4"
         : `fixed inset-0 flex items-center justify-center ${previewOnly
           ? "z-[1300] bg-black/40 p-3 backdrop-blur-sm sm:p-6"
           : "z-[1000] bg-black/50 p-0 sm:p-4 lg:p-8 sm:backdrop-blur-sm"}`}`}
@@ -864,7 +866,9 @@ function BrandPopupContent({
         onClick={e => e.stopPropagation()}
         className={`relative flex flex-col overflow-hidden bg-white shadow-2xl ${previewOnly
           ? containedPreview
-            ? "h-full w-full max-w-[64rem] rounded-[20px] sm:rounded-[24px]"
+            ? view === "details"
+              ? "h-full w-full max-w-none rounded-none"
+              : "h-full w-full max-w-[64rem] rounded-[20px] sm:rounded-[24px]"
             : "h-[min(84dvh,50rem)] w-[min(92vw,64rem)] rounded-[24px]"
           : view === "contact"
             ? "h-full w-full rounded-none sm:h-[min(92vh,56rem)] sm:max-h-[92vh] sm:rounded-[24px] lg:max-w-[min(96vw,1440px)]"
@@ -919,7 +923,7 @@ function BrandPopupContent({
             </div>
 
             {/* DESCRIPTION scrollable — stats row no topo + texto da brand */}
-            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 flex flex-col gap-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5 flex flex-col gap-4">
               <BrandDetailsStats brand={brand} popularThreshold={popularThreshold} />
               <p className="text-sm text-[#475569] leading-relaxed whitespace-pre-wrap">
                 {brand.description}

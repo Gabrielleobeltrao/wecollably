@@ -264,7 +264,7 @@ export async function listConversationsHandler(req: Request, res: Response) {
   // Fetch (em paralelo): última mensagem da conv + última outbound aberta em
   // qualquer ponto da thread. Assim um reply inbound não apaga o selo de open
   // da lista e o resultado corresponde aos badges mostrados dentro da conversa.
-  const [previews, lastOutbounds] = await Promise.all([
+  const [previews, lastActionableOutbounds, lastOpenSignals] = await Promise.all([
     Promise.all(
       convs.map(c =>
         Message.findOne({ conversationId: c._id })
@@ -273,28 +273,25 @@ export async function listConversationsHandler(req: Request, res: Response) {
           .lean(),
       ),
     ),
-    Promise.all(
-      convs.map(c =>
-        Message.findOne({
-          conversationId: c._id,
-          direction: "outbound",
-          $or: [
-            { firstOpenAt: { $ne: null } },
-            { "openEvents.0": { $exists: true } },
-          ],
-        })
-          .sort({ firstOpenAt: -1, createdAt: -1 })
-          .select({ firstOpenAt: 1, openEvents: 1 })
-          .lean(),
-      ),
-    ),
+    Promise.all(convs.map(c => Message.findOne({
+      conversationId: c._id,
+      direction: "outbound",
+      firstActionableOpenAt: { $ne: null },
+    }).sort({ firstActionableOpenAt: -1 }).select({ firstActionableOpenAt: 1 }).lean())),
+    Promise.all(convs.map(c => Message.findOne({
+      conversationId: c._id,
+      direction: "outbound",
+      $or: [{ firstOpenAt: { $ne: null } }, { "openEvents.0": { $exists: true } }],
+    }).sort({ firstOpenAt: -1, createdAt: -1 }).select({ firstOpenAt: 1, openSignalCount: 1, openEvents: 1 }).lean())),
   ])
 
   const items = convs.map((c, i) => {
     const brand = brandMap.get(String(c.brandId)) as any
     const businessSender = businessSenderMap.get(String(c.brandEmail || "").toLowerCase())
     const last = previews[i] as any
-    const lastOut = lastOutbounds[i] as any
+    const lastActionable = lastActionableOutbounds[i] as any
+    const lastSignal = lastOpenSignals[i] as any
+    const latestOpenEvent = Array.isArray(lastSignal?.openEvents) ? lastSignal.openEvents[lastSignal.openEvents.length - 1] : null
     return {
       id:             String(c._id),
       brandId:        c.brandId ? String(c.brandId) : null,
@@ -311,10 +308,12 @@ export async function listConversationsHandler(req: Request, res: Response) {
       followupMax:    c.followupMax   || 0,
       nextFollowupAt: c.nextFollowupAt || null,
       deletedAt:      c.deletedAt || null,
-      // Abertura outbound mais recente da thread, mesmo que a última mensagem
-      // seja um reply inbound. Fallback para openEvents cobre registros legados.
-      lastOutboundOpenedAt:  lastOut?.firstOpenAt || lastOut?.openEvents?.[0]?.at || null,
-      lastOutboundOpenCount: Array.isArray(lastOut?.openEvents) ? lastOut.openEvents.length : 0,
+      // Pixels are signals, not proof of reading. Keep unfiltered fetches
+      // separate from signals that passed the automation heuristics.
+      lastOutboundOpenedAt: lastActionable?.firstActionableOpenAt || null,
+      lastOutboundOpenSignalAt: lastSignal?.firstOpenAt || latestOpenEvent?.at || null,
+      lastOutboundOpenClassification: latestOpenEvent?.classification || (lastSignal?.firstOpenAt ? "unverified" : "none"),
+      lastOutboundOpenCount: Number(lastSignal?.openSignalCount ?? lastSignal?.openEvents?.length ?? 0),
       hasAttachments:        !!c.hasAttachments,
       categoryId:            c.categoryId ? String(c.categoryId) : null,
     }
@@ -460,7 +459,11 @@ export async function getConversationHandler(req: Request, res: Response) {
       isFollowup,
       followupIndex,
       firstOpenAt:  m.firstOpenAt || null,
-      openCount:    Array.isArray(m.openEvents) ? m.openEvents.length : 0,
+      firstActionableOpenAt: m.firstActionableOpenAt || null,
+      openCount:    Number(m.openSignalCount ?? (Array.isArray(m.openEvents) ? m.openEvents.length : 0)),
+      openSignalClassification: Array.isArray(m.openEvents) && m.openEvents.length
+        ? m.openEvents[m.openEvents.length - 1].classification || "unverified"
+        : m.firstOpenAt ? "unverified" : "none",
       error:        m.error || null,
       attachments:  Array.isArray(m.attachments) ? m.attachments.map((a: any, idx: number) => ({
         idx,
@@ -1054,7 +1057,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
         await Message.updateOne({ _id: msg._id }, { $set: { status: "failed", error: code } })
         return res.status(delivered.error === "internal_recipient_not_found" ? 404 : 400).json({ error: code })
       }
-      await Message.updateOne({ _id: msg._id }, { $set: { status: "sent", provider: "internal", trackingId: null } })
+      await Message.updateOne({ _id: msg._id }, { $set: { status: "sent", sentAt: new Date(), provider: "internal", trackingId: null } })
       await Conversation.updateOne({ _id: conv._id }, {
         $set: {
           lastMessageAt: new Date(),
@@ -1093,6 +1096,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
       {
         $set: {
           status:        "sent",
+          sentAt:        new Date(),
           providerMsgId: result.providerMsgId,
           messageId:     result.messageId,
         },

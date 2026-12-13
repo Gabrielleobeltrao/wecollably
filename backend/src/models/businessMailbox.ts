@@ -5,6 +5,7 @@ const BusinessMailboxSchema = new Schema({
   localPart: { type: String, required: true, lowercase: true, trim: true },
   address: { type: String, required: true, lowercase: true, trim: true, unique: true },
   displayName: { type: String, default: "", trim: true, maxlength: 120 },
+  mailboxType: { type: String, enum: ["workspace", "member", "custom"], default: "custom", index: true },
   isPrimary: { type: Boolean, default: false },
   isActive: { type: Boolean, default: true, index: true },
   createdByUserId: { type: String, required: true },
@@ -18,6 +19,7 @@ export type BusinessMailboxDoc = {
   localPart: string
   address: string
   displayName: string
+  mailboxType: "workspace" | "member" | "custom"
   isPrimary: boolean
   isActive: boolean
   createdByUserId: string

@@ -60,6 +60,7 @@ export default function BusinessBrandPreviewModal({ brand, onClose }: Props) {
     // from the latest saved directory record.
     stats: directoryBrand?.stats ?? brand.stats,
   }
+  const expandedDetailsOpen = detailsOpen && !contactOpen
 
   return <Portal>
       <div
@@ -82,7 +83,7 @@ export default function BusinessBrandPreviewModal({ brand, onClose }: Props) {
             <button type="button" onClick={onClose} aria-label="Close preview" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#77718b] transition hover:bg-[#f3f1f7]"><X size={18} /></button>
           </header>
 
-          <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-white px-4 py-5 sm:px-6 sm:py-6">
+          <div className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-white ${expandedDetailsOpen ? "p-0" : "px-4 py-5 sm:px-6 sm:py-6"}`}>
             <div className="w-full max-w-[360px] shrink-0">
               <p className="mb-3 text-center text-[10px] font-bold uppercase tracking-[.14em] text-[#89839a]">Directory card · select it to preview the full profile</p>
               {loadingDirectoryData ? (

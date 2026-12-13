@@ -1,6 +1,7 @@
 import crypto from "crypto"
 import mongoose from "mongoose"
 import { Brand, computeBrandScore } from "../models/brand.js"
+import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { BusinessMembership } from "../models/businessMembership.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
@@ -304,7 +305,7 @@ export async function startCustomEmail(input: {
           code: delivered.error || "internal_delivery_failed",
         })
       }
-      await Message.updateOne({ _id: msg._id }, { $set: { status: "sent", provider: "internal", trackingId: null } })
+      await Message.updateOne({ _id: msg._id }, { $set: { status: "sent", sentAt: new Date(), provider: "internal", trackingId: null } })
       await Conversation.updateOne({ _id: conv._id }, { $set: { lastMessageAt: new Date(), status: "open" } })
       void invalidateInboxSummary(String(input.userId))
       return { conversationId: conv._id.toString(), messageId: msg._id.toString(), internal: true }
@@ -329,6 +330,7 @@ export async function startCustomEmail(input: {
       { _id: msg._id },
       { $set: {
         status:        "sent",
+        sentAt:        new Date(),
         providerMsgId: result.providerMsgId,
         messageId:     result.messageId,
       } },
@@ -446,7 +448,7 @@ export async function startOutreach(input: StartOutreachInput) {
 
   const [user, brand] = await Promise.all([
     User.findById(input.userId).lean(),
-    Brand.findById(input.brandId).lean(),
+    Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: input.brandId }] }).lean(),
   ])
   if (!user)  throw new Error("user_not_found")
   if (!brand) throw new Error("brand_not_found")
@@ -630,7 +632,7 @@ export async function startOutreach(input: StartOutreachInput) {
           code: delivered.error || "internal_delivery_failed",
         })
       }
-      await Message.updateOne({ _id: msg._id }, { $set: { status: "sent", provider: "internal", trackingId: null } })
+      await Message.updateOne({ _id: msg._id }, { $set: { status: "sent", sentAt: new Date(), provider: "internal", trackingId: null } })
       await Conversation.updateOne({ _id: conv._id }, {
         $set: { lastMessageAt: new Date(), status: "open", nextFollowupAt: null, nextOnrFollowupAt: null },
       })
@@ -673,6 +675,7 @@ export async function startOutreach(input: StartOutreachInput) {
       {
         $set: {
           status:        "sent",
+          sentAt:        new Date(),
           providerMsgId: result.providerMsgId,
           messageId:     result.messageId,
         },

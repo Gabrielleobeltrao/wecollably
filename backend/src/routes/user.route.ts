@@ -8,6 +8,7 @@ import { getPublicPlanCatalog } from "../controllers/plan.controller.js"
 import {
   deleteOwnCreatorProfilePhoto,
   getOwnCreatorProfilePhoto,
+  getOwnCreatorProfilePreview,
   getPublicCreatorProfile,
   getPublicCreatorProfilePhoto,
   uploadCreatorProfilePhotoMiddleware,
@@ -22,6 +23,7 @@ router.get("/plans", getPublicPlanCatalog)
 router.get("/public-profile/:slug/photo", publicProfileLimiter, getPublicCreatorProfilePhoto)
 router.get("/public-profile/:slug", publicProfileLimiter, getPublicCreatorProfile)
 router.get("/me/profile-photo", requireAuth, getOwnCreatorProfilePhoto)
+router.get("/me/creator-preview", requireAuth, getOwnCreatorProfilePreview)
 router.put("/me/profile-photo", requireAuth, uploadCreatorProfilePhotoMiddleware, uploadOwnCreatorProfilePhoto)
 router.delete("/me/profile-photo", requireAuth, deleteOwnCreatorProfilePhoto)
 router.get("/me", requireAuth, getMe)

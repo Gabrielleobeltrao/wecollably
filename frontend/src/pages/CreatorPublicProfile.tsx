@@ -11,6 +11,14 @@ import Toast from "../components/Toast"
 import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
 import CreatorTierBannerEffects from "../components/CreatorTierBannerEffects"
 import WeCollabVerifiedBadge from "../components/WeCollabVerifiedBadge"
+import {
+  CreatorDirectoryCard,
+  CreatorHighlightsDialog,
+  CREATOR_HIGHLIGHT_LIMIT,
+  DEFAULT_CREATOR_HIGHLIGHTS,
+  readCreatorCardHighlights,
+  type CreatorHighlightKey,
+} from "../components/CreatorDirectoryCard"
 import { CREATOR_PROFILE_BANNERS, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 import { normalizeCreatorProfilePhoto } from "../lib/creatorProfilePhoto"
 import { parseFeaturedVideoLink, parseTikTokShareLink, type FeaturedVideoPlatform } from "../lib/creatorFeaturedWork"
@@ -19,6 +27,7 @@ import {
   deleteMyCreatorProfilePhoto,
   fetchCurrentUser,
   getPublicCreatorProfile,
+  getMyCreatorProfilePreview,
   saveProfile,
   getSocialConnectUrl,
   syncSocialAccount,
@@ -722,6 +731,93 @@ function CreatorProfileCanvas({
 /** Shared read-only creator profile used by both the profile route and Business directory preview. */
 export function CreatorProfilePreview({ profile, showBrandFooter = true, showPublishedBadge = true, onContact }: { profile: PublicCreatorProfile; showBrandFooter?: boolean; showPublishedBadge?: boolean; onContact?: () => void }) {
   return <CreatorProfileCanvas profile={fromPublic(profile)} owner={false} onEdit={() => {}} showBrandFooter={showBrandFooter} showPublishedBadge={showPublishedBadge} identityInset onContact={onContact} contactEmail={profile.platformEmail} />
+}
+
+const CREATOR_PREVIEW_HIGHLIGHTS_KEY = "creator-directory-preview-highlights-v1"
+
+/** Preview the directory card and expanded public profile the same way Business sees them. */
+export function CreatorDirectoryPreviewDialog({ slug, platformEmail, onClose, ownerPreview = false }: { slug?: string; platformEmail?: string; onClose: () => void; ownerPreview?: boolean }) {
+  const [creator, setCreator] = useState<PublicCreatorProfile | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+  const [retryCount, setRetryCount] = useState(0)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [highlightsOpen, setHighlightsOpen] = useState(false)
+  const [highlights, setHighlights] = useState<CreatorHighlightKey[]>(() => readCreatorCardHighlights(CREATOR_PREVIEW_HIGHLIGHTS_KEY))
+  const [contactNotice, setContactNotice] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError("")
+    const request = ownerPreview
+      ? getMyCreatorProfilePreview()
+      : slug
+        ? getPublicCreatorProfile(slug)
+        : Promise.reject(new Error("Creator profile not found"))
+    request
+      .then((profile) => { if (active) setCreator({ ...profile, platformEmail: platformEmail || profile.platformEmail || "" }) })
+      .catch((cause: any) => { if (active) setError(cause?.message || "Could not load the public creator preview.") })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [slug, platformEmail, retryCount, ownerPreview])
+
+  useEffect(() => {
+    try { localStorage.setItem(CREATOR_PREVIEW_HIGHLIGHTS_KEY, JSON.stringify(highlights)) } catch { /* Keep the preview preference for this session. */ }
+  }, [highlights])
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      if (highlightsOpen) setHighlightsOpen(false)
+      else if (detailsOpen) setDetailsOpen(false)
+      else onClose()
+    }
+    document.addEventListener("keydown", closeOnEscape)
+    return () => document.removeEventListener("keydown", closeOnEscape)
+  }, [detailsOpen, highlightsOpen, onClose])
+
+  const previewCreator = creator ? { ...creator, platformEmail: platformEmail || creator.platformEmail || "" } : null
+
+  return <>
+    <ModalShell
+      icon={<Eye size={16} className="text-[#6f62a2]" />}
+      title="Brand directory preview"
+      subtitle="See how a brand finds your card. Select it to open the full profile brands can view."
+      size="lg"
+      onClose={onClose}
+    >
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
+        <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-[#e9e3f2] bg-[#faf8fe] p-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+          <p className="max-w-2xl text-[11px] leading-5 text-[#746d84]">Brands can discover you through creator search and open this card to review your public profile. The highlight controls here only change your preview; each brand can choose its own card metrics.</p>
+          <button type="button" onClick={() => setHighlightsOpen(true)} className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full border border-[#e4dcef] bg-white px-3.5 text-[10px] font-bold text-[#5e51a8] transition hover:bg-[#f6f2fc]"><Sparkles size={13} /> Card highlights <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#f3effb] px-1 text-[8px] font-black text-[#66558f]">{highlights.length}/{CREATOR_HIGHLIGHT_LIMIT}</span></button>
+        </div>
+
+        {loading ? <div role="status" className="grid min-h-[320px] place-items-center text-sm text-[#716a88]"><span><LoaderCircle size={20} className="mx-auto mb-3 animate-spin text-[#6f62a2]" />Loading your brand preview…</span></div>
+          : error || !previewCreator ? <div role="alert" className="grid min-h-[260px] place-items-center rounded-2xl border border-dashed border-[#e8e1ef] px-5 text-center"><div><p className="text-sm font-semibold text-[#514a68]">{error || "Your profile preview is unavailable."}</p><button type="button" onClick={() => setRetryCount((count) => count + 1)} className="mt-3 rounded-full border border-[#e6e2ec] px-4 py-2 text-xs font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Try again</button></div></div>
+            : <div className="mx-auto w-full max-w-[430px]">
+              <CreatorDirectoryCard
+                creator={previewCreator}
+                highlights={highlights}
+                previewOnly
+                onSelect={() => setDetailsOpen(true)}
+                onContact={() => setContactNotice(true)}
+              />
+              {contactNotice && <p role="status" className="mt-3 rounded-xl border border-[#e5deef] bg-[#faf8fe] px-3 py-2 text-center text-[10px] font-semibold text-[#6f62a2]">The Contact creator button is shown for brands; no email is sent from this preview.</p>}
+              <p className="mt-3 text-center text-[9px] text-[#9891aa]">Preview only · Click the card to see the full profile</p>
+            </div>}
+      </div>
+    </ModalShell>
+
+    {detailsOpen && previewCreator && <ModalShell icon={<UserRound size={16} className="text-[#6f62a2]" />} title="Creator profile" subtitle={previewCreator.name} size="lg" onClose={() => { setDetailsOpen(false); setContactNotice(false) }}>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 sm:pt-4">
+        {contactNotice && <div role="status" className="mx-4 mb-3 rounded-xl border border-[#e5deef] bg-[#faf8fe] px-3 py-2 text-center text-[10px] font-semibold text-[#6f62a2]">This is a preview. No email will be sent.</div>}
+        <CreatorProfilePreview profile={previewCreator} showBrandFooter={false} showPublishedBadge={false} onContact={() => setContactNotice(true)} />
+      </div>
+    </ModalShell>}
+
+    <CreatorHighlightsDialog open={highlightsOpen} value={highlights} onChange={setHighlights} onClose={() => setHighlightsOpen(false)} onReset={() => setHighlights(DEFAULT_CREATOR_HIGHLIGHTS)} />
+  </>
 }
 
 function FeaturedWorkHelpModal({ onClose }: { onClose: () => void }) {

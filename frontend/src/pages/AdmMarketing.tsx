@@ -40,6 +40,7 @@ import {
   type MarketingTemplate, type MarketingCampaignDetail, type EmailTriggerDetail, type MarketingSendRow,
   type MarketingSendLogRow, type MarketingSendsLogFilter,
   type MarketingDetailSendsResponse,
+  type MarketingPreviewRecipient,
   type MarketingStatsResponse,
   type PlanName,
   type AdminEmailMailbox, type AdminEmailMessage, type AdminEmailMessageFilters,
@@ -60,7 +61,7 @@ function campaignDispatchFeedback(result: MarketingCampaignDispatchResult) {
     return { type: "error" as const, message: `${result.sent} sent, ${result.failed} failed.${detail}` }
   }
   if (result.sent > 0) {
-    return { type: "success" as const, message: `${result.sent} email${result.sent === 1 ? "" : "s"} accepted by the email provider${skippedOptOut || skippedAlreadySent ? ` · ${skippedOptOut} opted out · ${skippedAlreadySent} already sent` : ""}.` }
+    return { type: "success" as const, message: `${result.sent} email${result.sent === 1 ? "" : "s"} sent${skippedOptOut || skippedAlreadySent ? ` · ${skippedOptOut} opted out · ${skippedAlreadySent} already sent` : ""}.` }
   }
   if (skippedOptOut > 0) {
     return { type: "error" as const, message: `No email sent: ${skippedOptOut} selected account${skippedOptOut === 1 ? " has" : "s have"} opted out of marketing emails.` }
@@ -681,7 +682,7 @@ function OverviewTab({ campaigns, triggers, templates, loading, onGoTo, onViewCa
 
   // KPI values vêm de `stats.totals` (já agregado e filtrado pelo backend).
   // Quando stats ainda não chegou na primeira render, mostra 0 (não pisca).
-  const kpiTotals = stats?.totals || { sent: 0, opened: 0, clicked: 0, bounced: 0, unsub: 0, openRate: 0, clickRate: 0 }
+  const kpiTotals = stats?.totals || { sent: 0, resendSent: 0, internalSent: 0, opened: 0, clicked: 0, bounced: 0, unsub: 0, openRate: 0, clickRate: 0 }
 
   // Próximas 3 scheduled (asc por scheduledAt; user_local: usa scheduledLocalDate como proxy)
   const upcoming = campaigns
@@ -810,11 +811,13 @@ function OverviewTab({ campaigns, triggers, templates, loading, onGoTo, onViewCa
         <h2 className="text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] mb-2">
           Performance — {formatRangeLabel(since, until)} {source !== "all" && `· ${source === "campaign" ? "broadcasts" : "triggers"} only`}
         </h2>
-        <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 transition-opacity duration-200 ${statsRefreshing ? "opacity-60" : "opacity-100"}`}>
-          <KpiCard label="Emails sent"   value={kpiTotals.sent}    icon={<Send size={14} />}              tone="emerald" />
-          <KpiCard label="Opened"        value={kpiTotals.opened}  sub={kpiTotals.sent ? `${kpiTotals.openRate}% rate` : undefined} icon={<Eye size={14} />}      tone="purple" />
-          <KpiCard label="Clicked"       value={kpiTotals.clicked} sub={kpiTotals.sent ? `${kpiTotals.clickRate}% rate` : undefined} icon={<MousePointerClick size={14} />} tone="pink" />
-          <KpiCard label="Bounced"       value={kpiTotals.bounced} icon={<AlertCircle size={14} />} tone="red" />
+        <div className={`grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 transition-opacity duration-200 ${statsRefreshing ? "opacity-60" : "opacity-100"}`}>
+          <KpiCard label="Email deliveries" value={kpiTotals.sent} icon={<Send size={14} />} tone="emerald" />
+          <KpiCard label="Sent via Resend" value={kpiTotals.resendSent} icon={<Send size={14} />} tone="purple" />
+          <KpiCard label="Internal inbox" value={kpiTotals.internalSent} sub="No Resend usage" icon={<InboxIcon size={14} />} tone="emerald" />
+          <KpiCard label="Opened" value={kpiTotals.opened} sub={kpiTotals.resendSent ? `${kpiTotals.openRate}% of Resend sends` : undefined} icon={<Eye size={14} />} tone="purple" />
+          <KpiCard label="Clicked" value={kpiTotals.clicked} sub={kpiTotals.sent ? `${kpiTotals.clickRate}% rate` : undefined} icon={<MousePointerClick size={14} />} tone="pink" />
+          <KpiCard label="Bounced" value={kpiTotals.bounced} icon={<AlertCircle size={14} />} tone="red" />
         </div>
       </section>
 
@@ -1045,13 +1048,13 @@ function StatsBlock({ rangeLabel, stats, initialLoading, refreshing, err }: {
         // Grid mantém o mesmo conteúdo durante refetch — só fica levemente dimmed
         // pra dar feedback visual sem unmount/remount dos charts (anti-piscada).
         <div className={`grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4 transition-opacity duration-200 ${refreshing ? "opacity-60" : "opacity-100"}`}>
-          {/* Time series — bar chart de sent/opened/clicked por dia */}
+          {/* Time series — volume includes both channels; opens exist only for Resend sends. */}
           <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 lg:col-span-2 xl:col-span-3">
-            <ChartHeader title={`Emails per day — ${rangeLabel}`} hint={`${data.totals.sent} sent · ${data.totals.opened} opened · ${data.totals.clicked} clicked`} />
+            <ChartHeader title={`Emails per day — ${rangeLabel}`} hint={`${data.totals.resendSent} via Resend · ${data.totals.internalSent} internal · ${data.totals.opened} opened · ${data.totals.clicked} clicked`} />
             <TimeseriesChart data={data.timeseries} />
             <ChartLegend items={[
-              { color: "#cbd5e1", label: "Sent" },
-              { color: "#5e51a8", label: "Opened" },
+              { color: "#cbd5e1", label: "Deliveries" },
+              { color: "#5e51a8", label: "Opened (Resend)" },
               { color: "#bf2d99", label: "Clicked" },
             ]} />
           </div>
@@ -1085,7 +1088,7 @@ function StatsBlock({ rangeLabel, stats, initialLoading, refreshing, err }: {
           {/* Engagement by plan — 2 barras por plano (open rate / click rate)
               dá perspectiva de QUALIDADE complementar ao volume da esquerda. */}
           <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4">
-            <ChartHeader title="Engagement by plan" hint="Open rate vs click rate per audience" />
+            <ChartHeader title="Engagement by plan" hint="Opens use Resend sends; clicks include both channels" />
             {data.byPlan.length === 0 ? (
               <p className="text-xs text-[#98a2b3] italic py-4 text-center">No data.</p>
             ) : (
@@ -1325,13 +1328,14 @@ function PlanEngagementChart({ data }: { data: MarketingStatsResponse["byPlan"] 
   return (
     <ul className="flex flex-col gap-3">
       {rows.map((p) => {
-        const openRate  = Math.round((p.opened  / p.sent) * 100)
+        const resendSent = p.resendSent ?? p.sent
+        const openRate  = resendSent ? Math.round((p.opened / resendSent) * 100) : 0
         const clickRate = Math.round((p.clicked / p.sent) * 100)
         return (
           <li key={p.plan} className="text-xs">
             <div className="flex items-center justify-between mb-1">
               <span className="text-[#2f2b54] font-semibold uppercase tracking-wider text-[10px]">{p.plan || "unknown"}</span>
-              <span className="text-[10px] text-[#98a2b3]">{p.sent} sent</span>
+              <span className="text-[10px] text-[#98a2b3]">{p.sent} deliveries · {resendSent} via Resend</span>
             </div>
             <div className="flex flex-col gap-1">
               {/* Open rate */}
@@ -1440,6 +1444,7 @@ function SendLogRow({ row, onViewSource }: { row: MarketingSendLogRow; onViewSou
           <div className="font-semibold text-[#2f2b54] truncate">
             {row.userName ? <>{row.userName} <span className="text-[#98a2b3] font-normal">· {row.email}</span></> : row.email}
           </div>
+          {row.recipientType === "wecollab_inbox" && <div className="mt-0.5 text-[9px] font-bold uppercase tracking-wide text-[#5e51a8]">WeCollab inbox · internal delivery</div>}
         </div>
 
         {/* Badges visíveis na linha 1 só em desktop (≥ sm) */}
@@ -1508,9 +1513,10 @@ function TopPerformersBlock({ campaigns, triggers, onViewCampaign, onViewTrigger
     .filter(c => (c.stats?.sent || 0) > 0)
     .map(c => {
       const sent   = c.stats?.sent || 0
+      const resendSent = c.stats?.resendSent ?? sent
       const opened = c.stats?.opened || 0
       const clicked = c.stats?.clicked || 0
-      return { c, sent, opened, clicked, openRate: sent ? (opened / sent) * 100 : 0 }
+      return { c, sent, resendSent, opened, clicked, openRate: resendSent ? (opened / resendSent) * 100 : 0 }
     })
     .sort((a, b) => b.openRate - a.openRate)
     .slice(0, 5)
@@ -1540,7 +1546,7 @@ function TopPerformersBlock({ campaigns, triggers, onViewCampaign, onViewTrigger
             <p className="text-xs text-[#98a2b3] italic px-4 py-4 text-center">No data yet.</p>
           ) : (
             <ul className="divide-y divide-[#f0f2f6]">
-              {topCampaigns.map(({ c, sent, opened, clicked, openRate }) => (
+              {topCampaigns.map(({ c, sent, resendSent, opened, clicked, openRate }) => (
                 <li key={c.id}>
                   <button
                     type="button"
@@ -1550,7 +1556,7 @@ function TopPerformersBlock({ campaigns, triggers, onViewCampaign, onViewTrigger
                     <div className="flex-1 min-w-0">
                       <div className="text-xs font-bold text-[#2f2b54] truncate">{c.name}</div>
                       <div className="text-[10px] text-[#98a2b3]">
-                        {sent} sent · {opened} opened · {clicked} clicked
+                        {sent} deliveries · {resendSent} via Resend · {opened} opened · {clicked} clicked
                       </div>
                     </div>
                     <span className="shrink-0 text-sm font-bold text-[#5e51a8] tabular-nums">
@@ -2209,6 +2215,8 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
   const [html, setHtml] = useState(campaign?.html || "")
   const [senderAddress, setSenderAddress] = useState(campaign?.senderAddress || mailboxes.find(m => m.protected)?.address || "")
   const [filter, setFilter] = useState<MarketingRecipientFilter>(campaign?.filter || {})
+  const [includeWeCollabInbox, setIncludeWeCollabInbox] = useState(campaign?.includeWeCollabInbox || false)
+  const [excludedUserIds, setExcludedUserIds] = useState<string[]>(campaign?.excludedUserIds || [])
   // Delivery mode: "absolute" (scheduledAt UTC) ou "user_local" (date+hour
   // interpretados no TZ de cada user). Default herda da campanha existente,
   // ou "absolute" pra nova.
@@ -2236,10 +2244,21 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
   const [preview, setPreview] = useState<{
     total: number
     optOut: number
+    excluded: number
     effective: number
-    sample: Array<{ email: string; name: string; plan: string; createdAt: string | null }>
+    accountEmailRecipients: number
+    wecollabInboxRecipients: number
+    deliveryTotal: number
+    page: number
+    pageSize: number
+    listedTotal: number
+    totalPages: number
+    recipients: MarketingPreviewRecipient[]
   } | null>(null)
   const [previewing, setPreviewing] = useState(false)
+  const [previewPage, setPreviewPage] = useState(1)
+  const [previewSearch, setPreviewSearch] = useState("")
+  const previewRequestId = useRef(0)
   const [manualEmailsInvalid, setManualEmailsInvalid] = useState(false)
   const [saving, setSaving] = useState(false)
   const hasManualRecipients = (filter.emails?.length || 0) > 0
@@ -2279,17 +2298,81 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
     }
   }, [mailboxes, senderAddress])
 
-  async function runPreview() {
+  async function runPreview(options: { page?: number; search?: string; excludedUserIds?: string[]; quiet?: boolean } = {}) {
     if (manualEmailsInvalid) return
+    const requestId = ++previewRequestId.current
+    const page = Math.max(1, options.page ?? previewPage)
+    const search = options.search ?? previewSearch
+    const excluded = options.excludedUserIds ?? excludedUserIds
+    const quiet = options.quiet === true
+    setPreviewPage(page)
     setPreviewing(true)
     try {
-      const r = await previewMarketingRecipients(filter)
-      setPreview({ ...r, sample: Array.isArray(r.sample) ? r.sample : [] })
+      const r = await previewMarketingRecipients(filter, {
+        includeWeCollabInbox,
+        excludedUserIds: excluded,
+        page,
+        search,
+      })
+      if (requestId === previewRequestId.current) {
+        const selectedIds = new Set(excluded)
+        setPreview({
+          ...r,
+          recipients: (Array.isArray(r.recipients) ? r.recipients : []).map((recipient) => ({
+            ...recipient,
+            // Keep the editor's current selection authoritative. This also
+            // prevents a stale preview response from visually re-including a row.
+            excluded: selectedIds.has(recipient.userId),
+          })),
+        })
+      }
     } catch (e: any) {
-      onError(e?.message || "Preview failed")
+      if (requestId === previewRequestId.current) {
+        if (quiet) onFeedback("info", "The recipient selection remains in the editor. Preview totals could not refresh; save the broadcast to keep this change.")
+        else onError(e?.message || "Preview failed")
+      }
     } finally {
-      setPreviewing(false)
+      if (requestId === previewRequestId.current) setPreviewing(false)
     }
+  }
+
+  function invalidatePreview() {
+    previewRequestId.current++
+    setPreview(null)
+    setPreviewPage(1)
+    setPreviewing(false)
+  }
+
+  function toggleRecipientExcluded(recipient: MarketingPreviewRecipient) {
+    if (readOnly || recipient.optedOut) return
+    const wasExcluded = excludedUserIds.includes(recipient.userId)
+    const nowExcluded = !wasExcluded
+    const next = wasExcluded
+      ? excludedUserIds.filter((id) => id !== recipient.userId)
+      : [...excludedUserIds, recipient.userId]
+    setExcludedUserIds(next)
+    // Update the row immediately so an unavailable preview endpoint does not
+    // make the exclusion appear to have failed. The selected IDs are also sent
+    // with the campaign when it is saved.
+    setPreview((current) => {
+      if (!current) return current
+      const recipientDelta = nowExcluded ? -1 : 1
+      const inboxDelta = recipient.platformEmail ? recipientDelta : 0
+      const effective = Math.max(0, current.effective + recipientDelta)
+      const wecollabInboxRecipients = Math.max(0, current.wecollabInboxRecipients + inboxDelta)
+      return {
+        ...current,
+        excluded: Math.max(0, current.excluded + (nowExcluded ? 1 : -1)),
+        effective,
+        accountEmailRecipients: Math.max(0, current.accountEmailRecipients + recipientDelta),
+        wecollabInboxRecipients,
+        deliveryTotal: effective + wecollabInboxRecipients,
+        recipients: current.recipients.map((row) => row.userId === recipient.userId
+          ? { ...row, excluded: nowExcluded }
+          : row),
+      }
+    })
+    void runPreview({ page: preview?.page ?? previewPage, excludedUserIds: next, quiet: true })
   }
 
   async function save(opts: { sendNow?: boolean } = {}) {
@@ -2302,8 +2385,8 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
       return
     }
     if (opts.sendNow && hasManualRecipients && preview?.effective === 0) {
-      onError(preview.optOut > 0
-        ? `No email sent: ${preview.optOut} selected account${preview.optOut === 1 ? " has" : "s have"} opted out of marketing emails.`
+      onError(preview.optOut > 0 || preview.excluded > 0
+        ? "No email sent: every matching account is opted out or manually excluded."
         : "No email sent: the selected address does not match an existing account or the other active filters.")
       return
     }
@@ -2326,6 +2409,8 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
         html,
         senderAddress,
         filter,
+        includeWeCollabInbox,
+        excludedUserIds,
         deliveryMode,
         sendNow: opts.sendNow,
       }
@@ -2410,39 +2495,117 @@ function CampaignModal({ campaign, templates, mailboxes, onClose, onSaved, onErr
 
             <FilterEditor
               filter={filter}
-              onChange={(next) => { setFilter(next); setPreview(null) }}
+              onChange={(next) => { setFilter(next); setPreviewSearch(""); invalidatePreview() }}
               disabled={readOnly}
               showSpecificRecipients
               onManualEmailsValidityChange={setManualEmailsInvalid}
             />
 
+            <label className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition ${includeWeCollabInbox ? "border-[#8b7aca] bg-[#f8f5ff]" : "border-[#e6e8ec] bg-white hover:border-[#cfc6e5]"} ${readOnly ? "cursor-default opacity-80" : ""}`}>
+              <input
+                type="checkbox"
+                checked={includeWeCollabInbox}
+                disabled={readOnly}
+                onChange={(event) => { setIncludeWeCollabInbox(event.target.checked); invalidatePreview() }}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[#5e51a8]"
+              />
+              <span className="min-w-0">
+                <span className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#2f2b54]">
+                  <InboxIcon size={14} className="text-[#5e51a8]" /> Also send a copy to the Creator's WeCollab inbox
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-700">Internal · no Resend</span>
+                </span>
+                <span className="mt-1 block text-[11px] leading-relaxed text-[#64748b]">
+                  The account email still receives its regular copy. This adds a separate message in the Creator's WeCollab Inbox, is logged as a second delivery, and applies the same marketing opt-out. Only Creators with a WeCollab address receive it.
+                </span>
+              </span>
+            </label>
+
             <div className="rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-4 flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide flex items-center gap-1.5"><Users size={12} /> Preview recipients</span>
-                <button type="button" onClick={runPreview} disabled={previewing || manualEmailsInvalid} className="text-[11px] font-bold text-[#5e51a8] hover:text-[#bf2d99] disabled:opacity-40">
-                  {previewing ? "Counting…" : "Count now"}
+                <button type="button" onClick={() => runPreview()} disabled={previewing || manualEmailsInvalid} className="text-[11px] font-bold text-[#5e51a8] hover:text-[#bf2d99] disabled:opacity-40">
+                  {previewing ? "Loading recipients…" : "Preview recipients"}
                 </button>
               </div>
               {preview ? (
                 <>
                   <p className="text-xs text-[#64748b]">
-                    <strong className="text-[#2f2b54]">{preview.effective}</strong> eligible recipients
+                    <strong className="text-[#2f2b54]">{includeWeCollabInbox ? preview.deliveryTotal : preview.effective}</strong> {includeWeCollabInbox ? "email deliveries" : "eligible recipients"}
                     <span className="text-[#cbd5e1]"> · </span>{hasManualRecipients ? `${preview.total} of ${filter.emails?.length || 0} target addresses match` : `${preview.total} accounts match`}
                     <span className="text-[#cbd5e1]"> · </span>{preview.optOut} opted out
+                    {preview.excluded > 0 && <><span className="text-[#cbd5e1]"> · </span>{preview.excluded} manually excluded</>}
                   </p>
-                  {preview.sample.length > 0 && <div className="mt-2 rounded-xl border border-[#e6e8ec] bg-white p-3">
-                    <div className="mb-2 text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Recipient preview {preview.effective > preview.sample.length ? `(first ${preview.sample.length})` : ""}</div>
-                    <ul className="space-y-2">{preview.sample.map(recipient => <li key={recipient.email} className="flex min-w-0 items-center gap-2 text-[10px]">
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-semibold text-[#2f2b54]">{recipient.name} <span className="font-normal text-[#64748b]">· {recipient.email}</span></div>
-                        {recipient.createdAt && <div className="mt-0.5 text-[9px] text-[#98a2b3]">Joined {new Date(recipient.createdAt).toLocaleDateString()}</div>}
+                  {includeWeCollabInbox && <p className="text-[10px] font-semibold text-[#746d84]">{preview.accountEmailRecipients} account emails + {preview.wecollabInboxRecipients} WeCollab inbox copies</p>}
+                  <div className="mt-2 rounded-xl border border-[#e6e8ec] bg-white p-3">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Recipient preview</div>
+                        <div className="mt-0.5 text-[10px] text-[#64748b]">Turn a recipient off here; their address will be crossed out and excluded from this broadcast.</div>
                       </div>
-                      <span className="shrink-0 rounded-full bg-[#f7f3ff] px-2 py-0.5 font-bold uppercase text-[#5e51a8]">{recipient.plan}</span>
-                    </li>)}</ul>
-                  </div>}
+                    </div>
+                    <div className="mb-2 flex gap-2">
+                      <div className="relative min-w-0 flex-1">
+                        <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#98a2b3]" />
+                        <input
+                          value={previewSearch}
+                          onChange={(event) => setPreviewSearch(event.target.value)}
+                          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); runPreview({ page: 1 }) } }}
+                          placeholder="Find by name or email"
+                          className="h-9 w-full rounded-xl border border-[#e6e8ec] bg-white pl-9 pr-3 text-xs text-[#2f2b54] outline-none focus:border-[#8b7aca]"
+                        />
+                      </div>
+                      <button type="button" onClick={() => runPreview({ page: 1 })} disabled={previewing || manualEmailsInvalid} className="h-9 shrink-0 rounded-xl border border-[#e6e8ec] px-3 text-[10px] font-bold text-[#5e51a8] hover:border-[#8b7aca] disabled:opacity-40">
+                        Search
+                      </button>
+                    </div>
+                    <div className="mb-2 flex items-center justify-between text-[9px] text-[#98a2b3]">
+                      <span>{preview.listedTotal ? `Showing ${(preview.page - 1) * preview.pageSize + 1}–${Math.min(preview.page * preview.pageSize, preview.listedTotal)} of ${preview.listedTotal}` : "No matching recipients"}{previewSearch.trim() ? " · search results" : ""}</span>
+                      {preview.totalPages > 1 && <span>Page {preview.page} of {preview.totalPages}</span>}
+                    </div>
+                    {preview.recipients.length > 0 ? (
+                      <ul className="max-h-72 overflow-y-auto rounded-lg border border-[#f0f2f6] divide-y divide-[#f0f2f6]">
+                        {preview.recipients.map((recipient) => {
+                          const isExcluded = excludedUserIds.includes(recipient.userId)
+                          const unavailable = isExcluded || recipient.optedOut
+                          return (
+                            <li key={recipient.userId} className={`flex min-w-0 items-center gap-2.5 px-2.5 py-2 text-[10px] transition ${unavailable ? "bg-[#fafbfc]" : "bg-white"}`}>
+                              <div className="min-w-0 flex-1">
+                                <div className={`break-words font-semibold ${unavailable ? "text-[#98a2b3] line-through" : "text-[#2f2b54]"}`}>
+                                  {recipient.name} <span className="font-normal">· {recipient.email}</span>
+                                </div>
+                                {recipient.platformEmail && <div className={`mt-0.5 break-all text-[9px] font-medium ${unavailable ? "text-[#b5b8c3] line-through" : "text-[#5e51a8]"}`}>+ WeCollab inbox · {recipient.platformEmail}</div>}
+                              </div>
+                              <span className="shrink-0 rounded-full bg-[#f7f3ff] px-2 py-0.5 font-bold uppercase text-[#5e51a8]">{recipient.plan}</span>
+                              {recipient.optedOut ? (
+                                <span className="shrink-0 rounded-full bg-amber-50 px-2 py-1 text-[9px] font-bold text-amber-700">Opted out</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleRecipientExcluded(recipient)}
+                                  disabled={readOnly}
+                                  aria-pressed={!isExcluded}
+                                  aria-label={isExcluded ? `Include ${recipient.name}` : `Exclude ${recipient.name}`}
+                                  title={isExcluded ? "Include this recipient in the broadcast" : "Remove this recipient from the broadcast"}
+                                  className={`shrink-0 rounded-full border px-3 py-1.5 text-[9px] font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${isExcluded ? "border-[#e6e8ec] bg-white text-[#64748b] hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700" : "border-red-200 bg-red-50 text-red-700 hover:border-red-300 hover:bg-red-100"}`}
+                                >
+                                  {isExcluded ? "Include" : "Exclude"}
+                                </button>
+                              )}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="rounded-lg border border-dashed border-[#e6e8ec] px-3 py-5 text-center text-xs text-[#98a2b3]">No accounts match this search and audience filter.</p>
+                    )}
+                    {preview.totalPages > 1 && <div className="mt-2 flex items-center justify-between">
+                      <button type="button" onClick={() => runPreview({ page: preview.page - 1 })} disabled={previewing || preview.page <= 1} className="h-8 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-semibold text-[#64748b] hover:border-[#8b7aca] disabled:opacity-40">Previous</button>
+                      <button type="button" onClick={() => runPreview({ page: preview.page + 1 })} disabled={previewing || preview.page >= preview.totalPages} className="h-8 rounded-full border border-[#e6e8ec] px-3 text-[10px] font-semibold text-[#64748b] hover:border-[#8b7aca] disabled:opacity-40">Next</button>
+                    </div>}
+                  </div>
                 </>
               ) : (
-                <p className="text-xs text-[#98a2b3]">{manualEmailsInvalid ? "Fix the invalid address list before previewing recipients." : "Count recipients to see the audience size and a sample of eligible accounts."}</p>
+                <p className="text-xs text-[#98a2b3]">{manualEmailsInvalid ? "Fix the invalid address list before previewing recipients." : "Preview the matching accounts, then include or exclude individual recipients before sending."}</p>
               )}
               {needsManualPreview && !manualEmailsInvalid && <p className="text-[10px] font-semibold text-amber-700">A fresh recipient preview is required before sending to specific accounts.</p>}
             </div>
@@ -5090,6 +5253,7 @@ function CampaignDetailModal({ campaignId, onClose, onError }: {
   }, [campaignId])
 
   const sent = data?.stats?.sent || 0
+  const resendSent = data?.stats?.resendSent ?? sent
   return (
     <Portal>
       <div className="fixed inset-0 z-[1000] bg-black/40 sm:backdrop-blur-sm flex items-center justify-center p-0 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
@@ -5117,9 +5281,15 @@ function CampaignDetailModal({ campaignId, onClose, onError }: {
             ) : data ? (
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <Metric label="Recipients"      value={data.stats?.recipients || 0} />
+                  <Metric label="Target deliveries" value={data.stats?.recipients || 0} />
+                  <Metric label="Account emails"   value={data.stats?.accountEmailRecipients ?? data.stats?.recipients ?? 0} />
+                  <Metric label="WeCollab inbox targets" value={data.stats?.wecollabInboxRecipients ?? 0} accent="purple" />
+                  <Metric label="Manually excluded" value={data.excludedUserIds?.length || 0} />
                   <Metric label="Sent"            value={sent} accent="emerald" />
-                  <Metric label="Opened"          value={data.stats?.opened || 0} accent="purple" sub={pct(data.stats?.opened, sent)} />
+                  <Metric label="Resend sent"     value={resendSent} accent="purple" />
+                  <Metric label="Internal sent"   value={data.stats?.internalSent || 0} accent="emerald" />
+                  <Metric label="WeCollab inbox sent" value={data.stats?.wecollabInboxSent ?? 0} accent="purple" />
+                  <Metric label="Opened"          value={data.stats?.opened || 0} accent="purple" sub={pct(data.stats?.opened, resendSent)} />
                   <Metric label="Clicked"         value={data.stats?.clicked || 0} accent="pink" sub={pct(data.stats?.clicked, sent)} />
                   <Metric label="Bounced"         value={data.stats?.bounced || 0} accent="red" />
                   <Metric label="Failed"          value={data.stats?.failed || 0} />
@@ -5137,6 +5307,7 @@ function CampaignDetailModal({ campaignId, onClose, onError }: {
                       ? { label: "Scheduled at", value: `${data.scheduledLocalDate} · ${String(data.scheduledLocalHour ?? 0).padStart(2, "0")}:00 user-local` }
                       : { label: "Scheduled at", value: "—" },
                   { label: "Sent at",     value: data.sentAt ? new Date(data.sentAt).toLocaleString() : "—" },
+                  { label: "WeCollab inbox copy", value: data.includeWeCollabInbox ? "included when available" : "not included" },
                   { label: "Created at",  value: new Date(data.createdAt).toLocaleString() },
                   { label: "Plans",       value: (data.filter?.plans?.length ? data.filter.plans.join(", ") : "all") },
                   { label: "Verified only", value: data.filter?.verifiedOnly ? "yes" : "no" },
@@ -5540,6 +5711,7 @@ function SendsList({ load }: {
                         {s.userName ? <>{s.userName} <span className="text-[#98a2b3] font-normal">· {s.email}</span></> : s.email}
                       </div>
                       <div className="text-[10px] text-[#98a2b3] flex items-center gap-1.5 flex-wrap mt-0.5">
+                        {s.recipientType === "wecollab_inbox" && <span className="font-bold text-[#5e51a8]">WeCollab inbox</span>}
                         {s.userPlan && <span className="uppercase font-bold text-[#5e51a8]">{s.userPlan}</span>}
                         {s.userTimezone && <span className="inline-flex items-center gap-0.5"><Globe size={9} /> {s.userTimezone}</span>}
                         {s.userEmailVerified === false && <span className="text-amber-700">unverified</span>}

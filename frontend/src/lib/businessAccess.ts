@@ -4,9 +4,9 @@ export function canOpenBusinessInbox(overview: BusinessWorkspaceOverview) {
   return overview.membership.permissions.canReadInbox && overview.mailboxes.length > 0
 }
 
-export function getBusinessLandingPath(overview: BusinessWorkspaceOverview) {
-  if (canOpenBusinessInbox(overview)) return "/business/inbox"
-  if (overview.membership.permissions.canSearchCreators) return "/business/creators"
+export function getBusinessLandingPath(_overview: BusinessWorkspaceOverview) {
+  // Home is the default destination after sign-in for every Business member.
+  // Keep permission fallbacks predictable too: a blocked deep link returns to Home.
   return "/business/home"
 }
 
@@ -23,7 +23,9 @@ export function canOpenBusinessPath(pathname: string, overview: BusinessWorkspac
       || overview.membership.permissions.canManageRoles
   }
   if (pathname === "/business/profile" || pathname.startsWith("/business/profile/")) {
-    return overview.membership.permissions.canEditBusinessProfile
+    // Every workspace member can view the shared Business card. The profile
+    // page itself hides editing controls and fields unless edit permission is granted.
+    return true
   }
   return true
 }

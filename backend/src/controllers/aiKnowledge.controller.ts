@@ -126,7 +126,7 @@ export async function publishAdminAiKnowledge(req: Request, res: Response) {
   if (!document) return res.status(404).json({ error: "ai_knowledge_not_found" })
   if (!document.draft?.title || !document.draft?.body) return res.status(400).json({ error: "ai_knowledge_draft_incomplete" })
   const snapshot = safeContent(document.draft)
-  const embedded = await embedAiKnowledgeContent(snapshot)
+  const embedded = await embedAiKnowledgeContent(snapshot, adminUserId(req))
   document.published = snapshot
   document.publishedVersion = Number(document.publishedVersion || 0) + 1
   document.publishedAt = new Date()

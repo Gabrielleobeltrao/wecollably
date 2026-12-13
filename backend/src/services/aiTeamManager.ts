@@ -6,6 +6,7 @@ import { Message } from "../models/message.js"
 import { InboxCategory } from "../models/inboxCategory.js"
 import { getMailDomain } from "./adminEmail.js"
 import { Brand } from "../models/brand.js"
+import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { EmailDraft } from "../models/emailDraft.js"
 import { isUsernameAvailable, normalizeUsername, validateUsername } from "../lib/username.js"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
@@ -1500,8 +1501,10 @@ async function sendManagerBrandMultiBrandBatch({ userId, user, items, language, 
 }) {
   const normalizedItems = items.map((item) => ({ ...item, brandId: String(item.brandId) }))
   const brandRecords: any[] = await Brand.find({
-    _id: { $in: normalizedItems.map((item) => item.brandId) },
-    sourceWorkspaceVisible: { $ne: false },
+    $and: [
+      creatorVisibleBrandFilter(),
+      { _id: { $in: normalizedItems.map((item) => item.brandId) } },
+    ],
   }).select({ name: 1, emailList: 1 }).lean()
   const brandById = new Map(brandRecords.map((brand: any) => [String(brand._id), brand]))
   for (const item of normalizedItems) {
@@ -1842,7 +1845,7 @@ async function executePendingBrandSendChoice({ userId, user, conversation, promp
   }
 
   try {
-    const brand: any = await Brand.findOne({ _id: claimedAction.brandId, sourceWorkspaceVisible: { $ne: false } })
+    const brand: any = await Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: claimedAction.brandId }] })
       .select({ name: 1, emailList: 1 }).lean()
     const allowedNow = brand ? eligibleBrandContacts(brand, user) : []
     if (!brand || selectedEmails.some((email) => !allowedNow.includes(email))) throw new AiTeamError("manager_brand_contact_unavailable", 409)
@@ -2294,11 +2297,11 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
 
 async function findSelectedBrand(prompt: string, selectedBrandId?: string | null, brandHint?: string | null) {
   if (selectedBrandId && mongoose.isValidObjectId(selectedBrandId)) {
-    return Brand.findOne({ _id: selectedBrandId, sourceWorkspaceVisible: { $ne: false } })
+    return Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: selectedBrandId }] })
       .select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
   }
   if (!brandHint && !/\b(pitch|draft|email|proposta|contatar|escrev|write|compose)\b/i.test(prompt)) return null
-  const brands: any[] = await Brand.find({ sourceWorkspaceVisible: { $ne: false } })
+  const brands: any[] = await Brand.find(creatorVisibleBrandFilter())
     .select({ name: 1, nameLower: 1 }).lean()
   const normalizedPrompt = tokenize(brandHint || prompt).join(" ")
   const match = brands
@@ -2308,7 +2311,7 @@ async function findSelectedBrand(prompt: string, selectedBrandId?: string | null
     })
     .sort((a, b) => tokenize(b.name).length - tokenize(a.name).length)[0] || null
   return match
-    ? Brand.findOne({ _id: match._id, sourceWorkspaceVisible: { $ne: false } }).select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
+    ? Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: match._id }] }).select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
     : null
 }
 
@@ -2322,7 +2325,7 @@ async function findSelectedBrands({ prompt, requestedNames = [], selectedIds = [
   }
   for (const value of requestedNames) addName(value)
   const normalizedPrompt = ` ${tokenize(prompt).join(" ")} `
-  const directory: any[] = await Brand.find({ sourceWorkspaceVisible: { $ne: false } })
+  const directory: any[] = await Brand.find(creatorVisibleBrandFilter())
     .select({ _id: 1, name: 1 }).lean()
   for (const brand of directory) {
     const normalizedName = tokenize(brand.name).join(" ")
@@ -2336,7 +2339,7 @@ async function findSelectedBrands({ prompt, requestedNames = [], selectedIds = [
   })
   const ids = [...new Set([...wantedIds, ...idsFromNames])]
   if (!ids.length) return []
-  return Brand.find({ _id: { $in: ids }, sourceWorkspaceVisible: { $ne: false } })
+  return Brand.find({ $and: [creatorVisibleBrandFilter(), { _id: { $in: ids } }] })
     .select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, stats: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 })
     .lean()
 }
@@ -2778,7 +2781,7 @@ async function loadOrAnalyzeEmailMetadata({
         `Product entities: ${(row.entities?.products || []).join(", ")}`,
         `Dates: ${(row.entities?.dates || []).join(", ")}`,
       ].join("\n").slice(0, 3000))
-      const embeddings = await createVoyageEmbeddings(texts, "document")
+      const embeddings = await createVoyageEmbeddings(texts, "document", { userId: String(ownerId), operation: "inbox_metadata_embedding" })
       for (let index = 0; index < rows.length; index += 1) {
         const embedding = embeddings[index]
         if (!embedding) continue
@@ -2910,7 +2913,7 @@ async function embedPendingEmailAnalyses(userId: string, limit = 40) {
     `Product entities: ${(row.entities?.products || []).join(", ")}`,
     `Dates: ${(row.entities?.dates || []).join(", ")}`,
   ].join("\n").slice(0, 3000))
-  const embeddings = await createVoyageEmbeddings(inputs, "document")
+  const embeddings = await createVoyageEmbeddings(inputs, "document", { userId, operation: "inbox_metadata_embedding" })
   let saved = 0
   for (let index = 0; index < rows.length; index += 1) {
     const embedding = embeddings[index]
@@ -3048,7 +3051,7 @@ async function searchCreatorInbox({ userId, searchTerms, settings, execution }: 
 
   if (settings?.inboxEmbeddingEnabled === true && isVoyageVectorSearchConfigured()) {
     if (settings?.inboxAutoIndexEnabled !== true) await embedPendingEmailAnalyses(userId, 40)
-    const queryEmbedding = await createVoyageEmbedding(terms.join(" "), "query")
+    const queryEmbedding = await createVoyageEmbedding(terms.join(" "), "query", { userId, operation: "inbox_semantic_search" })
     if (queryEmbedding) {
       try {
         analysisRows = await AiEmailAnalysis.aggregate([
@@ -4417,11 +4420,13 @@ async function findBrandsForCreator({ user, searchTerms, excludePreviouslyContac
   const requestedLimit = Math.floor(Number(limit) || 0)
   const safeLimit = requestedLimit > 0 ? requestedLimit : Number.POSITIVE_INFINITY
   const brands: any[] = await Brand.find({
-      sourceWorkspaceVisible: { $ne: false },
-      emailList: { $elemMatch: { email: /@/, bouncedAt: null, ...(canUsePro ? {} : { pro: { $ne: true } }) } },
+      $and: [
+        creatorVisibleBrandFilter(),
+        { emailList: { $elemMatch: { email: /@/, bouncedAt: null, ...(canUsePro ? {} : { pro: { $ne: true } }) } } },
+      ],
     }).select({ name: 1, description: 1, tags: 1, stats: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
   const semanticQuery = effectiveSearchTerms.join(" ").slice(0, 1200)
-  const semanticSearch = effectiveSearchTerms.length ? await searchBrandKnowledge(semanticQuery, Math.max(1, brands.length)) : { semantic: false, scores: {} as Record<string, number> }
+  const semanticSearch = effectiveSearchTerms.length ? await searchBrandKnowledge(semanticQuery, Math.max(1, brands.length), String(user._id)) : { semantic: false, scores: {} as Record<string, number> }
   const matches = effectiveSearchTerms.length
     ? searchBrandCandidates(brands, effectiveSearchTerms, semanticSearch.scores)
     : excludePreviouslyContacted
@@ -4434,7 +4439,7 @@ async function findBrandsForCreator({ user, searchTerms, excludePreviouslyContac
     : matches
   const candidatePool = untouchedMatches
   const contactRecords: any[] = candidatePool.length ? await Brand.find({
-    _id: { $in: candidatePool.map(({ brand }) => brand._id) }, sourceWorkspaceVisible: { $ne: false },
+    $and: [creatorVisibleBrandFilter(), { _id: { $in: candidatePool.map(({ brand }) => brand._id) } }],
   }).select({ _id: 1, emailList: 1 }).lean() : []
   const contactById = new Map(contactRecords.map((brand: any) => [String(brand._id), brand]))
   const contactRows = candidatePool.map(({ brand, ...match }) => {
@@ -5585,7 +5590,7 @@ export async function executeCreatorManagerRequest({
   const knowledgeStartedAt = Date.now()
   let knowledgeSearch: Awaited<ReturnType<typeof searchAiPlatformKnowledge>> = { hits: [], searched: false, semantic: false }
   try {
-    knowledgeSearch = await searchAiPlatformKnowledge(prompt, "creator", 3)
+    knowledgeSearch = await searchAiPlatformKnowledge(prompt, "creator", 3, String(user._id))
     if (knowledgeSearch.hits.length) {
       context.platformKnowledge = knowledgeSearch.hits
       context.platformKnowledgeSources = knowledgeSearch.hits.map(({ id, title, kind, topic, summary, steps, version, updatedAt }) => ({ id, title, kind, topic, summary, steps, version, updatedAt }))

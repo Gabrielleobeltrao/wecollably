@@ -19,6 +19,7 @@ const router = Router()
 
 // listas / consulta
 router.get("/tags", listBrandTagsCounts)
+router.get("/admin", requireAuth, requireAdm, listBrands)
 router.get("/", listBrands)
 router.get("/:id", getBrand)
 

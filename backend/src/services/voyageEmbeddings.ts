@@ -1,8 +1,11 @@
+import { recordAiProviderUsage } from "./aiProviderUsage.js"
+
 const VOYAGE_EMBEDDINGS_URL = "https://api.voyageai.com/v1/embeddings"
 const DEFAULT_MODEL = "voyage-4-lite"
 
 export type VoyageInputType = "document" | "query"
 export type VoyageEmbedding = { vector: number[]; model: string; dimensions: number }
+export type VoyageUsageContext = { userId?: string | null; operation?: string }
 
 export function getVoyageEmbeddingModel() {
   return process.env.VOYAGE_EMBEDDING_MODEL?.trim() || DEFAULT_MODEL
@@ -33,7 +36,7 @@ export function getVoyageBrandVectorIndexName() {
  * provider response bodies; callers must also have explicit inbox/embedding
  * consent before sending message content here.
  */
-export async function createVoyageEmbeddings(inputs: string[], inputType: VoyageInputType): Promise<Array<VoyageEmbedding | null>> {
+export async function createVoyageEmbeddings(inputs: string[], inputType: VoyageInputType, context: VoyageUsageContext = {}): Promise<Array<VoyageEmbedding | null>> {
   const apiKey = process.env.VOYAGE_API_KEY?.trim()
   const texts = inputs.map((input) => String(input || "").trim().slice(0, 12_000))
   if (!apiKey || !texts.length) return texts.map(() => null)
@@ -56,6 +59,17 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
     return texts.map(() => null)
   }
   const data: any = await response.json().catch(() => null)
+  const totalTokens = Number(data?.usage?.total_tokens)
+  if (Number.isFinite(totalTokens) && totalTokens >= 0) {
+    await recordAiProviderUsage({
+      userId: context.userId,
+      provider: "voyage",
+      operation: context.operation || `embedding_${inputType}`,
+      model: String(data?.model || model),
+      unit: "token",
+      quantity: totalTokens,
+    })
+  }
   return texts.map((_text, index) => {
     const vector = data?.data?.[index]?.embedding
     if (!Array.isArray(vector) || !vector.length || vector.some((value: unknown) => !Number.isFinite(Number(value)))) return null
@@ -63,6 +77,6 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
   })
 }
 
-export async function createVoyageEmbedding(input: string, inputType: VoyageInputType): Promise<VoyageEmbedding | null> {
-  return (await createVoyageEmbeddings([input], inputType))[0] || null
+export async function createVoyageEmbedding(input: string, inputType: VoyageInputType, context: VoyageUsageContext = {}): Promise<VoyageEmbedding | null> {
+  return (await createVoyageEmbeddings([input], inputType, context))[0] || null
 }

@@ -25,6 +25,7 @@ import { processImageUpload } from "../services/imageUpload.js"
 import { PUBLIC_CREATOR_ROLES, serializePublicCreatorProfile } from "./creatorProfile.controller.js"
 import { businessCanAccessMailbox, businessCanManageMailbox, businessCanSendFromMailbox, businessHasPermission } from "../middleware/requireBusiness.js"
 import { syncWorkspaceBrand } from "../services/businessBrandSync.js"
+import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const ASSIGNABLE_ROLES = ["admin", "sender", "viewer", "custom"] as const
@@ -292,7 +293,7 @@ function serializeWorkspace(workspace: any) {
 function serializeMailbox(mailbox: any) {
   return {
     id: String(mailbox._id), localPart: mailbox.localPart, address: mailbox.address,
-    displayName: mailbox.displayName || "", isPrimary: mailbox.isPrimary === true,
+    displayName: mailbox.displayName || "", mailboxType: mailbox.mailboxType || "custom", isPrimary: mailbox.isPrimary === true,
     isActive: mailbox.isActive !== false, createdAt: mailbox.createdAt,
   }
 }
@@ -381,9 +382,10 @@ function serializeBusinessTeamMember(item: any, workspace: any, domain: string, 
   const email = String(user.email || "")
   const normalizedEmail = normalizeEmail(email)
   const username = String(user.username || "")
-  const platformEmail = user.role === "Business" && domain && normalizedEmail.endsWith(`@${domain.toLowerCase()}`)
+  const ownMailboxAddress = normalizeEmail(item.ownMailbox?.address)
+  const platformEmail = ownMailboxAddress || (user.role === "Business" && domain && normalizedEmail.endsWith(`@${domain.toLowerCase()}`)
     ? normalizedEmail
-    : username && domain ? `${username}@${domain}` : ""
+    : username && domain ? `${username}@${domain}` : "")
 
   return {
     userId: String(item.userId), role, customRoleId: item.customRoleId ? String(item.customRoleId) : null,
@@ -424,6 +426,8 @@ async function getBusinessTeamPage(workspace: any, options: BusinessTeamPageOpti
     { $addFields: { memberObjectId: { $convert: { input: "$userId", to: "objectId", onError: null, onNull: null } } } },
     { $lookup: { from: User.collection.name, localField: "memberObjectId", foreignField: "_id", as: "memberUser" } },
     { $unwind: { path: "$memberUser", preserveNullAndEmptyArrays: true } },
+    { $lookup: { from: BusinessMailbox.collection.name, localField: "ownMailboxId", foreignField: "_id", as: "ownMailbox" } },
+    { $unwind: { path: "$ownMailbox", preserveNullAndEmptyArrays: true } },
     { $addFields: {
       effectiveRole: { $cond: [{ $eq: ["$userId", String(workspace.ownerUserId)] }, "owner", "$role"] },
       memberName: {
@@ -475,10 +479,20 @@ async function businessOverview(req: Request) {
   const mayManage = ["owner", "admin"].includes(String(membership.role))
   const mayManageTeam = mayManage || rolePermissions.canManageTeam
   const mayManageRoles = mayManage || rolePermissions.canManageRoles
-  // Every Business team account owns an internal inbox, even when its address
-  // is hidden from the public Creator directory. Backfill older memberships
-  // while preserving mailboxes intentionally archived.
+  // Every workspace has a shared brand inbox and the owner has a personal
+  // inbox. Backfill old workspaces as they are opened, then add each teammate's
+  // inbox without reactivating addresses they intentionally archived.
+  let addedBrandMailbox = false
   if (domain) {
+    try {
+      const sharedMailbox = await ensureBusinessWorkspaceMailbox(workspace, String(workspace.ownerUserId))
+      addedBrandMailbox = sharedMailbox.created
+      const ownerMailbox = await ensureBusinessOwnerMailbox(workspace, String(workspace.ownerUserId))
+      membership.ownMailboxId = ownerMailbox.mailbox?._id ? String(ownerMailbox.mailbox._id) : null
+      if (addedBrandMailbox) await syncWorkspaceBrand(workspace)
+    } catch (error) {
+      console.error("[businessOverview] could not ensure workspace inboxes:", error)
+    }
     await Promise.all(memberships.map(async (item: any) => {
       if (String(item.userId) === String(workspace.ownerUserId)) return
       try {
@@ -496,6 +510,7 @@ async function businessOverview(req: Request) {
     : fromUser?.username && domain ? `${String(fromUser.username).trim().toLowerCase()}@${domain.toLowerCase()}` : "")
   const ownMailboxId = String(membership.ownMailboxId || mailboxes.find((mailbox: any) => normalizeEmail(mailbox.address) === currentPlatformEmail)?._id || "") || null
   membership.ownMailboxId = ownMailboxId
+  const ownMailboxAddress = String(mailboxes.find((mailbox: any) => String(mailbox._id) === ownMailboxId)?.address || currentPlatformEmail)
   const permissions = permissionsForBusinessOverview(rolePermissions, mailboxes, ownMailboxId)
   const visibleMailboxes = mayManageTeam || mayManageRoles || (permissions.canReadInbox && permissions.mailboxIds === null)
     ? mailboxes
@@ -508,6 +523,7 @@ async function businessOverview(req: Request) {
 
   return {
     workspace: serializeWorkspace(workspace),
+    sharedMailboxEmail: normalizeEmail(mailboxes.find((mailbox: any) => mailbox.mailboxType === "workspace")?.address || ""),
     membership: {
       userId: currentUserId(req), role: membership.role, customRoleId: membership.customRoleId ? String(membership.customRoleId) : null,
       customRoleName: membership.customRoleName || null,
@@ -525,9 +541,7 @@ async function businessOverview(req: Request) {
     })) : [],
     roles: mayManageTeam || mayManageRoles ? customRoles.map(serializeBusinessCustomRole) : [],
     mailboxes: visibleMailboxes.map(serializeMailbox),
-    platformEmail: fromUser?.role === "Business" && domain && normalizeEmail(fromUser?.email).endsWith(`@${domain}`)
-      ? normalizeEmail(fromUser.email)
-      : fromUser?.username && domain ? `${fromUser.username}@${domain}` : "",
+    platformEmail: ownMailboxAddress,
     mailDomain: domain,
   }
 }
@@ -717,39 +731,218 @@ async function ensureBusinessTeamMailbox(
   const existing: any = await BusinessMailbox.findOne({ address }).lean()
   if (existing) {
     if (String(existing.workspaceId) !== String(workspace._id)) throw new Error("business_member_mailbox_conflict")
-    if (existing.isActive || !reactivate) return existing
+    if (existing.mailboxType === "workspace") throw new Error("business_member_mailbox_conflict")
+    if (existing.isActive || !reactivate) {
+      if (existing.mailboxType !== "member") {
+        await BusinessMailbox.updateOne({ _id: existing._id, workspaceId: workspace._id }, { $set: { mailboxType: "member" } })
+        existing.mailboxType = "member"
+      }
+      await BusinessMembership.updateOne({ workspaceId: workspace._id, userId: memberUserId, status: "active" }, { $set: { ownMailboxId: existing._id } })
+      return existing
+    }
     const reactivated = await BusinessMailbox.findOneAndUpdate(
       { _id: existing._id, workspaceId: workspace._id },
-      { $set: { isActive: true } },
+      { $set: { isActive: true, mailboxType: "member" } },
       { new: true },
     )
-    if (reactivated) return reactivated
+    if (reactivated) {
+      await BusinessMembership.updateOne({ workspaceId: workspace._id, userId: memberUserId, status: "active" }, { $set: { ownMailboxId: reactivated._id } })
+      return reactivated
+    }
   }
 
   try {
-    return await BusinessMailbox.create({
+    const mailbox = await BusinessMailbox.create({
       workspaceId: workspace._id,
       localPart,
       address,
       displayName: [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || workspace.name,
+      mailboxType: "member",
       isPrimary: false,
       isActive: true,
       createdByUserId,
     })
+    await BusinessMembership.updateOne({ workspaceId: workspace._id, userId: memberUserId, status: "active" }, { $set: { ownMailboxId: mailbox._id } })
+    return mailbox
   } catch (error: any) {
     if (error?.code !== 11000) throw error
     const raced: any = await BusinessMailbox.findOne({ address }).lean()
     if (raced && String(raced.workspaceId) === String(workspace._id)) {
-      if (raced.isActive) return raced
+      if (raced.mailboxType === "workspace") throw new Error("business_member_mailbox_conflict")
+      if (raced.isActive) {
+        await BusinessMailbox.updateOne({ _id: raced._id }, { $set: { mailboxType: "member" } })
+        await BusinessMembership.updateOne({ workspaceId: workspace._id, userId: memberUserId, status: "active" }, { $set: { ownMailboxId: raced._id } })
+        return raced
+      }
       const reactivated = await BusinessMailbox.findOneAndUpdate(
         { _id: raced._id, workspaceId: workspace._id },
-        { $set: { isActive: true } },
+        { $set: { isActive: true, mailboxType: "member" } },
         { new: true },
       )
-      if (reactivated) return reactivated
+      if (reactivated) {
+        await BusinessMembership.updateOne({ workspaceId: workspace._id, userId: memberUserId, status: "active" }, { $set: { ownMailboxId: reactivated._id } })
+        return reactivated
+      }
     }
     throw new Error("business_member_mailbox_conflict")
   }
+}
+
+async function ensureBusinessWorkspaceMailbox(workspace: any, ownerUserId: string) {
+  const domain = getMailDomain() || "wecollably.com"
+  const base = emailNamePart(workspace.name, 50) || emailNamePart(workspace.slug, 50) || "business"
+  const candidates = [base, ...Array.from({ length: 100 }, (_, index) => `${base}${index + 2}`)]
+  const addresses = candidates.map((localPart) => `${localPart}@${domain}`)
+  const existingRows: any[] = await BusinessMailbox.find({ address: { $in: addresses } }).lean()
+  const currentWorkspaceMailbox = existingRows.find((mailbox) => String(mailbox.workspaceId) === String(workspace._id))
+  let mailbox: any = currentWorkspaceMailbox || null
+  if (!mailbox) {
+    const available = await businessLoginCandidateAvailability(candidates, domain)
+    const localPart = candidates.find((candidate) => available.get(candidate) === true)
+    if (!localPart) throw new Error("business_workspace_email_unavailable")
+    const address = `${localPart}@${domain}`
+    try {
+      mailbox = await BusinessMailbox.create({
+        workspaceId: workspace._id,
+        localPart,
+        address,
+        displayName: workspace.name,
+        mailboxType: "workspace",
+        isPrimary: true,
+        isActive: true,
+        createdByUserId: ownerUserId,
+      })
+    } catch (error: any) {
+      if (error?.code !== 11000) throw error
+      mailbox = await BusinessMailbox.findOne({ address, workspaceId: workspace._id }).lean()
+      if (!mailbox) throw new Error("business_workspace_email_unavailable")
+    }
+  }
+  const wasReady = mailbox.mailboxType === "workspace" && mailbox.isPrimary === true && mailbox.isActive !== false
+  await BusinessMailbox.updateMany(
+    { workspaceId: workspace._id, isPrimary: true, _id: { $ne: mailbox._id } },
+    { $set: { isPrimary: false } },
+  )
+  const updated = await BusinessMailbox.findOneAndUpdate(
+    { _id: mailbox._id, workspaceId: workspace._id },
+    { $set: { mailboxType: "workspace", displayName: workspace.name, isPrimary: true, isActive: true } },
+    { new: true },
+  )
+  return { mailbox: updated || mailbox, created: !wasReady }
+}
+
+async function ensureBusinessOwnerMailbox(workspace: any, ownerUserId: string) {
+  const [owner, membership] = await Promise.all([
+    User.findById(ownerUserId).select("email username firstName lastName +reservedPlatformEmailHandles").lean() as any,
+    BusinessMembership.findOne({ workspaceId: workspace._id, userId: ownerUserId, status: "active" }).select("ownMailboxId").lean() as any,
+  ])
+  if (!owner) throw new Error("business_owner_user_not_found")
+  const domain = getMailDomain() || "wecollably.com"
+  let mailbox: any = membership?.ownMailboxId
+    ? await BusinessMailbox.findOne({ _id: membership.ownMailboxId, workspaceId: workspace._id, mailboxType: "member" }).lean()
+    : null
+
+  if (!mailbox) {
+    const first = String(owner.firstName || owner.name || "").trim().split(/\s+/)[0] || String(owner.username || "user")
+    const last = String(owner.lastName || "").trim()
+    const candidates = businessLoginCandidates(first, last || first, String(workspace.name || "business"))
+    const addresses = candidates.map((localPart) => `${localPart}@${domain}`)
+    const [existingRows, users, pendingInvites, adminMailboxes] = await Promise.all([
+      BusinessMailbox.find({ address: { $in: addresses } }).lean() as any,
+      User.find({ $or: [{ username: { $in: candidates } }, { reservedPlatformEmailHandles: { $in: candidates } }, { email: { $in: addresses } }] })
+        .select("_id username email +reservedPlatformEmailHandles").lean() as any,
+      BusinessInvitation.distinct("email", { email: { $in: addresses }, status: "pending", expiresAt: { $gt: new Date() } }),
+      AdminEmailMailbox.distinct("localPart", { localPart: { $in: candidates } }),
+    ])
+    const existingByAddress = new Map(existingRows.map((item: any) => [normalizeEmail(item.address), item]))
+    const ownerHandle = String(owner.username || "").toLowerCase()
+    const ownerReserved = new Set((Array.isArray(owner.reservedPlatformEmailHandles) ? owner.reservedPlatformEmailHandles : []).map((value: unknown) => String(value || "").toLowerCase()))
+    const pendingSet = new Set(pendingInvites.map((email: unknown) => normalizeEmail(email)))
+    const adminSet = new Set(adminMailboxes.map((localPart: unknown) => String(localPart || "").toLowerCase()))
+    const foreignUserHandles = new Set<string>()
+    for (const account of users) {
+      if (String(account._id) === ownerUserId) continue
+      if (account.username) foreignUserHandles.add(String(account.username).toLowerCase())
+      for (const handle of account.reservedPlatformEmailHandles || []) foreignUserHandles.add(String(handle).toLowerCase())
+      if (account.email) foreignUserHandles.add(normalizeEmail(account.email).split("@")[0])
+    }
+    for (const localPart of candidates) {
+      const address = `${localPart}@${domain}`
+      const existing = existingByAddress.get(address) as any
+      if (existing && String(existing.workspaceId) === String(workspace._id)
+        && existing.mailboxType !== "workspace"
+        && !foreignUserHandles.has(localPart)
+        && (normalizeEmail(owner.email) === address || ownerHandle === localPart || ownerReserved.has(localPart) || String(existing.createdByUserId) === ownerUserId)) {
+        mailbox = existing
+        break
+      }
+      if (existing || pendingSet.has(address) || adminSet.has(localPart) || foreignUserHandles.has(localPart)) continue
+      try {
+        mailbox = await BusinessMailbox.create({
+          workspaceId: workspace._id,
+          localPart,
+          address,
+          displayName: [owner.firstName, owner.lastName].filter(Boolean).join(" ").trim() || first,
+          mailboxType: "member",
+          isPrimary: false,
+          isActive: true,
+          createdByUserId: ownerUserId,
+        })
+        break
+      } catch (error: any) {
+        if (error?.code !== 11000) throw error
+        const raced: any = await BusinessMailbox.findOne({ address }).lean()
+        if (raced && String(raced.workspaceId) === String(workspace._id)
+          && raced.mailboxType !== "workspace"
+          && !foreignUserHandles.has(localPart)
+          && (normalizeEmail(owner.email) === address || ownerHandle === localPart || ownerReserved.has(localPart) || String(raced.createdByUserId) === ownerUserId)) {
+          mailbox = raced
+          break
+        }
+      }
+    }
+    if (!mailbox) {
+      const legacyAddress = normalizeEmail(owner.email).endsWith(`@${domain}`)
+        ? normalizeEmail(owner.email)
+        : ownerHandle ? `${ownerHandle}@${domain}` : ""
+      mailbox = legacyAddress
+        ? await BusinessMailbox.findOne({ workspaceId: workspace._id, address: legacyAddress, mailboxType: { $ne: "workspace" } }).lean()
+        : null
+    }
+    if (!mailbox) throw new Error("business_owner_mailbox_unavailable")
+  }
+
+  const address = normalizeEmail(mailbox.address)
+  const localPart = address.endsWith(`@${domain}`) ? address.slice(0, -(domain.length + 1)) : ""
+  if (localPart && owner.username !== localPart && !ownerReservedHandle(owner, localPart)) {
+    await User.updateOne({ _id: ownerUserId }, { $addToSet: { reservedPlatformEmailHandles: localPart } })
+  }
+  await BusinessMailbox.updateOne({ _id: mailbox._id, workspaceId: workspace._id }, {
+    $set: {
+      mailboxType: "member",
+      displayName: [owner.firstName, owner.lastName].filter(Boolean).join(" ").trim() || mailbox.displayName || workspace.name,
+      isPrimary: false,
+    },
+  })
+  await BusinessMembership.updateOne({ workspaceId: workspace._id, userId: ownerUserId, status: "active" }, { $set: { ownMailboxId: mailbox._id } })
+
+  // Keep an older username-based address attached to the owner and its history,
+  // but stop treating it as the new shared brand inbox.
+  const legacyLocalPart = normalizeEmail(owner.email).endsWith(`@${domain}`)
+    ? normalizeEmail(owner.email).slice(0, -(domain.length + 1))
+    : String(owner.username || "").toLowerCase()
+  if (legacyLocalPart && legacyLocalPart !== localPart) {
+    await BusinessMailbox.updateOne(
+      { workspaceId: workspace._id, localPart: legacyLocalPart, mailboxType: { $ne: "workspace" } },
+      { $set: { mailboxType: "member", isPrimary: false, displayName: [owner.firstName, owner.lastName].filter(Boolean).join(" ").trim() || workspace.name } },
+    )
+  }
+  return { mailbox }
+}
+
+function ownerReservedHandle(owner: any, localPart: string) {
+  return Array.isArray(owner?.reservedPlatformEmailHandles)
+    && owner.reservedPlatformEmailHandles.some((value: unknown) => String(value || "").toLowerCase() === localPart)
 }
 
 function digestInitialAccessCode(value: string) {
@@ -1097,14 +1290,8 @@ export async function createBusinessWorkspace(req: Request, res: Response) {
 
     if (!platformUsername) throw new Error("platform_email_username_missing")
     user.username = platformUsername
-    await BusinessMailbox.create({
-      workspaceId: workspace._id,
-      localPart: platformUsername,
-      address: `${platformUsername}@${domain}`,
-      displayName: name,
-      isPrimary: true,
-      createdByUserId: userId,
-    })
+    await ensureBusinessWorkspaceMailbox(workspace, userId)
+    await ensureBusinessOwnerMailbox(workspace, userId)
 
     // Business signup is a separate account type. Ordinary Creator signups
     // and invited Creator teammates keep their existing role and features.
@@ -1353,12 +1540,14 @@ export async function listBusinessCreators(req: Request, res: Response) {
     if (search) {
       const terms = search.split(/\s+/).filter(Boolean).slice(0, 6)
       for (const term of terms) {
-        const matcher = new RegExp(escapeRegex(term), "i")
+        // Match from the beginning of a name/handle token. Substring matching
+        // made short queries such as "Fe" return unrelated creators whose
+        // hidden social handle happened to contain those letters in the middle.
+        const matcher = new RegExp(`^${escapeRegex(term)}`, "i")
         clauses.push({ $or: [
           { firstName: matcher },
           { lastName: matcher },
           { username: matcher },
-          { "creatorProfile.niche": matcher },
           ...CREATOR_DIRECTORY_PLATFORMS.map(({ id, visibilityKey }) => ({
             $and: [
               { [`socialAccounts.${id}.handle`]: matcher },
@@ -1456,10 +1645,16 @@ export async function updateBusinessWorkspace(req: Request, res: Response) {
     if (value.length < 2) return res.status(400).json({ error: "business_name_required" })
     patch.name = value
   }
-  if (body.description !== undefined) patch.description = String(body.description || "").trim().slice(0, 3000)
+  if (body.description !== undefined) {
+    const description = String(body.description || "").trim()
+    if (description.length > BRAND_DESCRIPTION_MAX_LENGTH) {
+      return res.status(400).json({ error: "business_description_too_long", maxLength: BRAND_DESCRIPTION_MAX_LENGTH })
+    }
+    patch.description = description
+  }
   if (body.categories !== undefined) {
-    if (!Array.isArray(body.categories) || body.categories.length !== 2 || body.categories.some((value: unknown) => typeof value !== "string" || !(BUSINESS_CATEGORIES as readonly string[]).includes(value)) || new Set(body.categories).size !== 2) {
-      return res.status(400).json({ error: "business_categories_must_select_two_distinct_categories" })
+    if (!Array.isArray(body.categories) || body.categories.length < 1 || body.categories.length > 2 || body.categories.some((value: unknown) => typeof value !== "string" || !(BUSINESS_CATEGORIES as readonly string[]).includes(value)) || new Set(body.categories).size !== body.categories.length) {
+      return res.status(400).json({ error: "business_categories_must_select_one_or_two_distinct_categories" })
     }
     patch.categories = body.categories
     patch.category = body.categories[0]
@@ -2098,6 +2293,40 @@ export async function listBusinessConversations(req: Request, res: Response) {
     pages: Math.max(1, Math.ceil(total / limit)),
     counts: { inbox: inboxCount, archive: archivedCount, trash: trashCount, categories: categoryCounts },
   })
+}
+
+export async function getBusinessInboxUnreadSummary(req: Request, res: Response) {
+  const workspaceId = req.businessWorkspace?._id
+  if (!workspaceId) return res.status(404).json({ error: "business_workspace_not_found" })
+
+  try {
+    const mailboxRows: any[] = await BusinessMailbox.find({ workspaceId }).select({ _id: 1 }).lean()
+    const readableMailboxIds = mailboxRows
+      .map((mailbox) => String(mailbox._id))
+      .filter((mailboxId) => businessCanAccessMailbox(req, mailboxId))
+    if (!readableMailboxIds.length) return res.json({ unreadByMailbox: {}, totalUnread: 0 })
+
+    const groups: any[] = await BusinessConversation.aggregate([
+      {
+        $match: {
+          workspaceId,
+          mailboxId: { $in: readableMailboxIds.map((id) => new mongoose.Types.ObjectId(id)) },
+          status: "open",
+        },
+      },
+      { $group: { _id: "$mailboxId", unreadCount: { $sum: { $ifNull: ["$unreadCount", 0] } } } },
+    ])
+
+    const unreadByMailbox: Record<string, number> = Object.fromEntries(readableMailboxIds.map((id) => [id, 0]))
+    for (const group of groups) unreadByMailbox[String(group._id)] = Number(group.unreadCount || 0)
+    return res.json({
+      unreadByMailbox,
+      totalUnread: Object.values(unreadByMailbox).reduce((total, count) => total + count, 0),
+    })
+  } catch (error) {
+    console.error("[businessInbox] unread summary lookup failed:", error)
+    return res.status(500).json({ error: "could_not_load_business_inbox_unread_summary" })
+  }
 }
 
 export async function listBusinessInboxCategories(req: Request, res: Response) {

@@ -5,6 +5,11 @@ import { Conversation } from "../models/conversation.js"
 import { Brand, computeBrandScore } from "../models/brand.js"
 import { MarketingSend, MarketingCampaign, EmailTrigger } from "../models/marketing.js"
 import { AdminEmailMessage } from "../models/adminEmail.js"
+import {
+  classifyOpenSignal,
+  OPEN_SIGNAL_BURST_WINDOW_MS,
+  OPEN_SIGNAL_BURST_MESSAGE_COUNT,
+} from "../services/openSignalClassifier.js"
 
 const ONE_BY_ONE_GIF = Buffer.from(
   "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
@@ -16,25 +21,62 @@ export async function trackOpen(req: Request, res: Response) {
     const tid = String(req.query.tid || "")
     if (tid) {
       const now = new Date()
-      const ip  = req.ip
+      const ip  = String(req.ip || "")
       const ua  = req.get("user-agent") || ""
 
-      // Atualiza Message (mostrado na thread do /inbox) — em paralelo
-      // procura também o EmailLog histórico (mantido pro admin analytics) e
-      // o MarketingSend (pra opens de campaigns/triggers de marketing).
+      // Atualiza a Message da inbox e também procura o EmailLog histórico
+      // (analytics legado), MarketingSend (campanhas) e a caixa administrativa.
       const [msg, log, mktSend, adminMessage] = await Promise.all([
-        Message.findOne({ trackingId: tid }).select("_id firstOpenAt conversationId").lean(),
+        Message.findOne({ trackingId: tid }).select("_id firstOpenAt firstActionableOpenAt conversationId createdAt sentAt").lean(),
         EmailLog.findOne({ trackingId: tid }).select("_id firstOpenAt").lean(),
         MarketingSend.findOne({ trackingId: tid }).select("_id firstOpenAt campaignId triggerId").lean(),
         AdminEmailMessage.findOne({ trackingId: tid }).select("_id firstOpenAt").lean(),
       ])
 
-      const isFirstOpen = !!(msg && !(msg as any).firstOpenAt)
+      let actionableOpenRecorded = false
+      if (msg) {
+        let priorMessagesInBurst = 0
+        if (ip && ua) {
+          const burstCutoff = new Date(now.getTime() - OPEN_SIGNAL_BURST_WINDOW_MS)
+          const previous = await Message.find({
+            _id: { $ne: msg._id },
+            direction: "outbound",
+            openEvents: { $elemMatch: { ip, ua, at: { $gte: burstCutoff } } },
+          }).select({ _id: 1 }).limit(OPEN_SIGNAL_BURST_MESSAGE_COUNT - 1).lean()
+          priorMessagesInBurst = previous.length
+        }
 
-      const msgUpdate: Record<string, any> = {
-        $push: { openEvents: { at: now, ip, ua } },
+        const classified = classifyOpenSignal({
+          sentAt: (msg as any).sentAt || (msg as any).createdAt,
+          openedAt: now,
+          userAgent: ua,
+          priorMessagesInBurst,
+        })
+        const openEvent = {
+          at: now,
+          ip,
+          ua,
+          classification: classified.classification,
+          reason: classified.reason,
+          reasons: classified.reasons,
+          secondsAfterSend: classified.secondsAfterSend,
+          proxyHint: classified.proxyHint,
+        }
+        const msgUpdate: Record<string, any> = {
+          $inc: { openSignalCount: 1 },
+          $push: { openEvents: openEvent },
+        }
+        if (!(msg as any).firstOpenAt) msgUpdate.$set = { firstOpenAt: now }
+        await Message.updateOne({ _id: msg._id }, msgUpdate)
+
+        if (classified.followupEligible) {
+          const marked = await Message.updateOne(
+            { _id: msg._id, firstActionableOpenAt: null },
+            { $set: { firstActionableOpenAt: now } },
+          )
+          actionableOpenRecorded = marked.modifiedCount === 1
+        }
       }
-      if (msg && !(msg as any).firstOpenAt) msgUpdate.$set = { firstOpenAt: now }
 
       const logUpdate: Record<string, any> = {
         $push: { openEvents: { at: now, ip, ua } },
@@ -42,7 +84,6 @@ export async function trackOpen(req: Request, res: Response) {
       if (log && !log.firstOpenAt) logUpdate.$set = { firstOpenAt: now }
 
       await Promise.all([
-        msg ? Message.updateOne({ _id: msg._id }, msgUpdate) : Promise.resolve(),
         log ? EmailLog.updateOne({ _id: log._id }, logUpdate) : Promise.resolve(),
         adminMessage ? AdminEmailMessage.updateOne(
           { _id: adminMessage._id, firstOpenAt: null },
@@ -76,12 +117,12 @@ export async function trackOpen(req: Request, res: Response) {
       }
 
       // ===== Brand stats and opened-no-reply follow-up =====
-      if (msg && (msg as any).conversationId && isFirstOpen) {
+      if (msg && (msg as any).conversationId && actionableOpenRecorded) {
         const conv = await Conversation.findById((msg as any).conversationId)
           .select("_id brandId nextOnrFollowupAt onrSent openedNoreplyEnabled openedNoreplyDelayDays openedNoreplyMode openedNoreplyTemplateId openedNoreplyBody").lean() as any
 
-        // Stats: incrementa openCount da brand na PRIMEIRA abertura de cada msg.
-        // Conta uma vez por message (não por re-open) → mais fiel a "engajamento".
+        // Stats count actionable pixel signals once per message, not proof of a
+        // human read. Signals flagged as automated are kept for audit only.
         if (conv?.brandId) {
           Brand.findByIdAndUpdate(conv.brandId, {
             $inc: { "stats.openCount": 1 },
@@ -106,7 +147,7 @@ export async function trackOpen(req: Request, res: Response) {
             const fireAt = new Date(now.getTime() + delayDays * 86_400_000)
             await Conversation.updateOne(
               { _id: conv._id, onrSent: { $ne: true }, nextOnrFollowupAt: null },
-              { $set: { nextOnrFollowupAt: fireAt } },
+              { $set: { nextOnrFollowupAt: fireAt, onrTriggerMessageId: msg._id } },
             )
           }
         }
