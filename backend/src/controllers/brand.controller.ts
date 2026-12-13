@@ -39,6 +39,15 @@ function normalizeEmailList(input?: IncomingEmail[]) {
   return norm
 }
 
+function brandDescriptionHiddenFromCreators(brand: any) {
+  const context = brand?.aiContext || {}
+  // Backward compatibility: newly generated descriptions from the old
+  // create flow were marked for review before the dedicated visibility flag
+  // existed. Legacy researched descriptions keep their existing directory copy.
+  return context.descriptionHiddenFromCreators === true
+    || (context.descriptionNeedsReview === true && !context.source)
+}
+
 // helper pra montar o objeto de resposta de uma Brand
 // incluindo imageUrl calculado.
 // IMPORTANTE: o binário (imageData / imageMime) NUNCA vai na resposta JSON —
@@ -72,9 +81,10 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
     : 0
   return {
     ...rest,
-    // Older web refreshes wrote unreviewed research into this public field.
-    // Hide that copy until an admin replaces it with reviewed directory text.
-    description: brandDescriptionNeedsReview(doc) ? "" : rest.description,
+    // Keep older descriptions visible for continuity, while the AI trust check
+    // still excludes them from recommendations until an admin reviews them.
+    // New AI-generated drafts are explicitly hidden until reviewed.
+    description: brandDescriptionHiddenFromCreators(doc) ? "" : rest.description,
     emailList,
     isWeCollabBusinessBrand: Boolean(doc.sourceWorkspaceId),
     // The image endpoint is mutable for a given brand. Include a version so
@@ -291,7 +301,7 @@ export async function createBrand(req: Request, res: Response) {
       description: description.trim(),
       tags: tags.map(t => t.trim()),
       emailList: emails,
-      ...(descriptionGeneratedByAi === true ? { aiContext: { descriptionNeedsReview: true } } : {}),
+      ...(descriptionGeneratedByAi === true ? { aiContext: { descriptionNeedsReview: true, descriptionHiddenFromCreators: true } } : {}),
     })
 
     const created = createdDoc.toObject()
@@ -333,6 +343,7 @@ export async function updateBrand(req: Request, res: Response) {
       if (description.trim() !== String(existingBrand?.description || "") && brandDescriptionNeedsReview(existingBrand)) {
         // A deliberate admin edit promotes the copy to human-reviewed text.
         update["aiContext.descriptionNeedsReview"] = false
+        update["aiContext.descriptionHiddenFromCreators"] = false
       }
     }
 
@@ -554,6 +565,7 @@ export async function getBrandAiResearch(req: Request, res: Response) {
       "aiContext.model": 1,
       "aiContext.researchVersion": 1,
       "aiContext.descriptionNeedsReview": 1,
+      "aiContext.descriptionHiddenFromCreators": 1,
       "aiContext.recencyWindowMonths": 1,
       "aiContext.recentItems": 1,
       "aiContext.sources": 1,
@@ -563,6 +575,7 @@ export async function getBrandAiResearch(req: Request, res: Response) {
       aiContext: brand.aiContext ? {
         ...brand.aiContext,
         descriptionNeedsReview: brandDescriptionNeedsReview(brand),
+        descriptionHiddenFromCreators: brand.aiContext.descriptionHiddenFromCreators === true,
         recentItems: getCurrentBrandRecentItems(brand.aiContext.recentItems),
       } : null,
     })
@@ -591,6 +604,7 @@ export async function refreshBrandAiContext(req: Request, res: Response) {
         "aiContext.model": 1,
         "aiContext.researchVersion": 1,
         "aiContext.descriptionNeedsReview": 1,
+        "aiContext.descriptionHiddenFromCreators": 1,
         "aiContext.recencyWindowMonths": 1,
         "aiContext.recentItems": 1,
         "aiContext.sources": 1,
@@ -600,10 +614,11 @@ export async function refreshBrandAiContext(req: Request, res: Response) {
         message: `Couldn't refresh brand research (${reason || "unknown"}). The stored description and previous research were preserved.`,
         reason,
         suggestedTags,
-        description: fresh ? (brandDescriptionNeedsReview(fresh) ? "" : fresh.description ?? null) : null,
+        description: fresh ? (brandDescriptionHiddenFromCreators(fresh) ? "" : fresh.description ?? null) : null,
         aiContext: fresh?.aiContext ? {
           ...fresh.aiContext,
           descriptionNeedsReview: brandDescriptionNeedsReview(fresh),
+          descriptionHiddenFromCreators: fresh.aiContext.descriptionHiddenFromCreators === true,
           recentItems: getCurrentBrandRecentItems(fresh.aiContext.recentItems),
         } : null,
       })
@@ -617,16 +632,18 @@ export async function refreshBrandAiContext(req: Request, res: Response) {
       "aiContext.model": 1,
       "aiContext.researchVersion": 1,
       "aiContext.descriptionNeedsReview": 1,
+      "aiContext.descriptionHiddenFromCreators": 1,
       "aiContext.recencyWindowMonths": 1,
       "aiContext.recentItems": 1,
       "aiContext.sources": 1,
     }).lean()
     return res.json({
-      description: fresh ? (brandDescriptionNeedsReview(fresh) ? "" : fresh.description ?? summary) : summary,
+      description: fresh ? (brandDescriptionHiddenFromCreators(fresh) ? "" : fresh.description ?? summary) : summary,
       suggestedTags,
       aiContext: fresh?.aiContext ? {
         ...fresh.aiContext,
         descriptionNeedsReview: brandDescriptionNeedsReview(fresh),
+        descriptionHiddenFromCreators: fresh.aiContext.descriptionHiddenFromCreators === true,
         recentItems: getCurrentBrandRecentItems(fresh.aiContext.recentItems),
       } : null,
     })

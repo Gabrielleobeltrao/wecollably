@@ -50,6 +50,8 @@ export interface BrandAiContext {
   source?: "openai_web_search" | "manual" | null
   /** AI-generated directory copy remains hidden until an admin reviews it. */
   descriptionNeedsReview?: boolean
+  /** Directory visibility is separate from whether the AI may trust this copy. */
+  descriptionHiddenFromCreators?: boolean
   model?: string | null
   researchVersion?: string | null
   recencyWindowMonths?: number
@@ -171,6 +173,7 @@ const brandSchema = new Schema<BrandDocument>(
       fetchedAt: { type: Date,   default: null },
       source:    { type: String, default: null },
       descriptionNeedsReview: { type: Boolean, default: false },
+      descriptionHiddenFromCreators: { type: Boolean, default: false },
       summary: { type: String, default: "", maxlength: 3000 },
       model: { type: String, default: null, maxlength: 100 },
       researchVersion: { type: String, default: null, maxlength: 80 },

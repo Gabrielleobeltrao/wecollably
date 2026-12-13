@@ -2655,6 +2655,7 @@ export type BrandAiContext = {
   fetchedAt?: string | null
   source?: "openai_web_search" | "manual" | null
   descriptionNeedsReview?: boolean
+  descriptionHiddenFromCreators?: boolean
   model?: string | null
   researchVersion?: string | null
   recencyWindowMonths?: number
