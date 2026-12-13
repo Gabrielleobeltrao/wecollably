@@ -1,46 +1,40 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
-  ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
   Filter,
-  Instagram,
   LoaderCircle,
-  Mail,
   MapPin,
-  Music2,
   Search,
   Sparkles,
   UsersRound,
   X,
-  Youtube,
-  type LucideIcon,
 } from "lucide-react"
-import WeCollabVerifiedBadge from "../../components/WeCollabVerifiedBadge"
 import {
   getPublicCreatorProfile,
   listBusinessCreators,
-  toPublicUrl,
   type BusinessCreatorDirectoryFilters,
   type BusinessCreatorDirectoryMetric,
   type BusinessCreatorDirectoryResponse,
   type PublicCreatorProfile,
 } from "../../lib/api"
-import CreatorProfileBannerArtwork from "../../components/CreatorProfileBannerArtwork"
-import CreatorTierBannerEffects from "../../components/CreatorTierBannerEffects"
 import ModalShell from "../../components/ModalShell"
 import { CreatorProfilePreview } from "../CreatorPublicProfile"
-import { CREATOR_PROFILE_BANNERS } from "../../lib/creatorProfileThemes"
+import {
+  CreatorDirectoryCard,
+  CreatorHighlightsDialog,
+  CREATOR_DIRECTORY_PLATFORMS as PLATFORMS,
+  CREATOR_HIGHLIGHT_STORAGE_KEY as HIGHLIGHT_STORAGE_KEY,
+  DEFAULT_CREATOR_HIGHLIGHTS as DEFAULT_HIGHLIGHTS,
+  readCreatorCardHighlights as readCardHighlights,
+  type CreatorDirectoryPlatform as Platform,
+  type CreatorHighlightKey,
+} from "../../components/CreatorDirectoryCard"
 import BusinessCreatorContactModal from "../../components/business/BusinessCreatorContactModal"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
 
 const PAGE_SIZE = 16
-// Keep creator cards at a readable minimum while automatically fitting columns.
-const CREATOR_CARD_GRID_STYLE = {
-  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))",
-} as const
-type Platform = "instagram" | "tiktok" | "youtube"
 type FilterState = {
   niches: string[]
   region: string
@@ -51,12 +45,6 @@ type FilterState = {
 }
 
 const EMPTY_FILTERS: FilterState = { niches: [], region: "", platform: "all", metric: "audience", minMetric: "", maxMetric: "" }
-const PLATFORMS: Record<Platform, { label: string; icon: LucideIcon }> = {
-  instagram: { label: "Instagram", icon: Instagram },
-  tiktok: { label: "TikTok", icon: Music2 },
-  youtube: { label: "YouTube", icon: Youtube },
-}
-const PLATFORM_ORDER: Platform[] = ["instagram", "tiktok", "youtube"]
 const DIRECTORY_FILTER_METRICS: Array<{ key: BusinessCreatorDirectoryMetric; label: string }> = [
   { key: "audience", label: "Followers / subscribers" },
   { key: "mediaCount", label: "Posts / videos" },
@@ -65,52 +53,6 @@ const DIRECTORY_FILTER_METRICS: Array<{ key: BusinessCreatorDirectoryMetric; lab
   { key: "avgLikes", label: "Average likes" },
   { key: "avgComments", label: "Average comments" },
 ]
-const HIGHLIGHT_LIMIT = 6
-type CreatorMetricKey = "audience" | "avgViews" | "engagementRate" | "mediaCount" | "avgLikes" | "avgComments"
-type CreatorHighlightKey = `${Platform}:${CreatorMetricKey}`
-const HIGHLIGHT_STORAGE_KEY = "business-creator-card-highlights-v2"
-const DEFAULT_HIGHLIGHTS: CreatorHighlightKey[] = ["instagram:audience", "tiktok:avgViews", "instagram:engagementRate"]
-const HIGHLIGHT_METRICS: Array<{ key: CreatorMetricKey; label: string; description: string }> = [
-  { key: "audience", label: "Audience size", description: "Followers or subscribers" },
-  { key: "avgViews", label: "Average views", description: "Average views per post or video" },
-  { key: "engagementRate", label: "Engagement rate", description: "Engagement on this platform" },
-  { key: "mediaCount", label: "Posts / videos", description: "Published content count" },
-  { key: "avgLikes", label: "Average likes", description: "Average likes per post or video" },
-  { key: "avgComments", label: "Average comments", description: "Average comments per post or video" },
-]
-const PLATFORM_METRIC_COPY: Record<Platform, Partial<Record<CreatorMetricKey, { label: string; description: string }>>> = {
-  instagram: {
-    audience: { label: "Followers", description: "Instagram followers" },
-    avgViews: { label: "Average views", description: "Average views per Reel" },
-    mediaCount: { label: "Posts", description: "Published Instagram posts" },
-  },
-  tiktok: {
-    audience: { label: "Followers", description: "TikTok followers" },
-    avgViews: { label: "Average views", description: "Average views per video" },
-    mediaCount: { label: "Videos", description: "Published TikTok videos" },
-  },
-  youtube: {
-    audience: { label: "Subscribers", description: "YouTube subscribers" },
-    avgViews: { label: "Average views", description: "Average views per video" },
-    mediaCount: { label: "Videos", description: "Published YouTube videos" },
-  },
-}
-
-function getHighlightMetric(platform: Platform, key: CreatorMetricKey) {
-  const metric = HIGHLIGHT_METRICS.find((item) => item.key === key)!
-  return { ...metric, ...PLATFORM_METRIC_COPY[platform][key] }
-}
-
-function getHighlightGridSpan(count: number, index: number) {
-  if (count === 1) return "col-span-6"
-  if (count === 2 || count === 4) return "col-span-3"
-  if (count === 5 && index < 2) return "col-span-3"
-  return "col-span-2"
-}
-
-function compactNumber(value: number) {
-  return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value || 0)
-}
 
 function creatorContactAddress(creator: PublicCreatorProfile) {
   if (creator.platformEmail) return creator.platformEmail
@@ -131,119 +73,6 @@ function directoryMetricLabel(metric: BusinessCreatorDirectoryMetric, platform: 
   if (metric === "engagementRate") return "engagement rate (%)"
   if (metric === "avgLikes") return "average likes per post / video"
   return "average comments per post / video"
-}
-
-type CreatorSocialCard = {
-  platform: Platform
-  account: NonNullable<PublicCreatorProfile["socialAccounts"][Platform]>
-}
-
-function readCardHighlights(): CreatorHighlightKey[] {
-  try {
-    const saved = JSON.parse(localStorage.getItem(HIGHLIGHT_STORAGE_KEY) || "null")
-    if (!Array.isArray(saved)) return DEFAULT_HIGHLIGHTS
-    const allowed = new Set(PLATFORM_ORDER.flatMap((platform) => HIGHLIGHT_METRICS.map((metric) => `${platform}:${metric.key}`)))
-    return saved.filter((value): value is CreatorHighlightKey => allowed.has(value)).slice(0, HIGHLIGHT_LIMIT)
-  } catch {
-    return DEFAULT_HIGHLIGHTS
-  }
-}
-
-function getHighlightValue(socials: CreatorSocialCard[], key: CreatorHighlightKey) {
-  const [platform, metricKey] = key.split(":") as [Platform, CreatorMetricKey]
-  const item = socials.find((social) => social.platform === platform)
-  if (!item) return { value: "—", platform: "No public data" }
-  const field = metricKey === "audience" ? "followers" : metricKey
-  const raw = Number(item.account[field]) || 0
-  if (raw <= 0) return { value: "—", platform: "No public data" }
-  return {
-    value: metricKey === "engagementRate" ? raw.toFixed(1) + "%" : compactNumber(raw),
-    platform: PLATFORMS[platform].label,
-  }
-}
-
-function CreatorCard({ creator, highlights, onSelect, onContact, canContact }: { creator: PublicCreatorProfile; highlights: CreatorHighlightKey[]; onSelect: (creator: PublicCreatorProfile) => void; onContact: (creator: PublicCreatorProfile) => void; canContact: boolean }) {
-  const socials = PLATFORM_ORDER
-    .map((platform) => ({ platform, account: creator.socialAccounts[platform] }))
-    .filter((item): item is CreatorSocialCard => Boolean(item.account?.handle))
-  const verified = socials.some(({ account }) => account.verified)
-  const location = creator.location || creator.addresses
-    .map((address) => [address.city, address.country].filter(Boolean).join(", "))
-    .filter(Boolean)
-    .join(" · ")
-  const allNiches = creator.niche.split(/[,;]/).map((value) => value.trim()).filter(Boolean)
-  const niches = allNiches.slice(0, 2)
-  const bio = creator.bio.trim() || creator.contentStyle.trim()
-  const banner = CREATOR_PROFILE_BANNERS.find((option) => option.id === creator.bannerTheme) || CREATOR_PROFILE_BANNERS[0]
-  const initials = creator.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "C"
-
-  return (
-    <article className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e6e2ec] bg-white shadow-[0_2px_12px_rgba(47,43,84,0.035)] transition duration-200 hover:-translate-y-0.5 hover:border-[#cfc6e2] hover:shadow-[0_10px_26px_rgba(47,43,84,0.1)]">
-      <button
-        type="button"
-        onClick={() => onSelect(creator)}
-        aria-label={"View " + creator.name + "'s creator profile"}
-        aria-haspopup="dialog"
-        className="group flex min-w-0 flex-1 flex-col text-left"
-      >
-      <div className={["relative h-[92px] overflow-hidden", banner.gradient].join(" ")}>
-        <CreatorProfileBannerArtwork theme={banner.id} />
-        <CreatorTierBannerEffects theme={banner.id} />
-      </div>
-
-      <div className="flex min-w-0 flex-1 flex-col px-4 pb-4">
-        <div className="relative -mt-[26px] flex min-w-0 items-end gap-3">
-          <div className="relative z-10 flex h-[78px] w-[78px] shrink-0 items-center justify-center overflow-hidden rounded-[22px] border-4 border-white bg-gradient-to-br from-[#f3bf3f] via-[#bf2d99] to-[#5e51a8] text-lg font-black text-white shadow-md">
-            {creator.photoUrl
-              ? <img src={toPublicUrl(creator.photoUrl)} alt="" loading="lazy" className="h-full w-full object-cover" />
-              : initials}
-          </div>
-          <div className="min-w-0 flex-1 pb-0.5">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <h2 className="truncate text-[16px] font-extrabold leading-5 text-[#2f2b54]">{creator.name}</h2>
-              {verified && <WeCollabVerifiedBadge iconOnly size={14} title="Creator social account verified by WeCollab" />}
-            </div>
-            {allNiches.length > 0 && <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
-              {niches.map((niche) => <span key={niche} className="max-w-full truncate rounded-full bg-[#f3effb] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{niche}</span>)}
-              {allNiches.length > niches.length && <span className="text-[9px] font-semibold text-[#9690a4]">+{allNiches.length - niches.length}</span>}
-            </div>}
-            {location && <p className="mt-1 flex min-w-0 items-center gap-1 truncate text-[10px] font-medium text-[#89839a]"><MapPin size={10} className="shrink-0" /><span className="truncate">{location}</span></p>}
-          </div>
-        </div>
-
-        {bio && <p className="mt-3 min-h-[60px] text-[12px] leading-5 text-[#77718f]" style={{ display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{bio}</p>}
-
-        {highlights.length > 0 && <>
-          <div className="mt-4 flex items-center justify-between gap-2"><span className="text-[10px] font-extrabold uppercase tracking-[.12em] text-[#9690a4]">Highlights</span>{import.meta.env.DEV && <span className="text-[9px] font-semibold text-[#aaa4b8]">Development sample</span>}</div>
-          <div className="mt-2 grid grid-cols-6 gap-2">
-          {highlights.map((key, index) => {
-            const [platform, metricKey] = key.split(":") as [Platform, CreatorMetricKey]
-            const option = getHighlightMetric(platform, metricKey)
-            const metric = getHighlightValue(socials, key)
-            return <div key={key} className={`min-w-0 rounded-xl border border-[#efecf3] bg-[#fcfbfd] px-2.5 py-2.5 ${getHighlightGridSpan(highlights.length, index)}`} title={PLATFORMS[platform].label + " · " + option.label + ": " + metric.value}>
-              <div className="truncate text-[10px] font-bold leading-4 text-[#9690a4]">{option.label}</div>
-              <div className="mt-1 truncate text-[17px] font-black leading-5 tabular-nums text-[#383254]">{metric.value}</div>
-              <div className="mt-0.5 truncate text-[10px] font-semibold text-[#8a7db5]">{metric.platform}</div>
-            </div>
-          })}
-          </div>
-        </>}
-
-        {socials.length === 0 && <p className="mt-4 rounded-xl bg-[#fcfbfd] px-3 py-2.5 text-[11px] text-[#9690a4]">No public social metrics yet.</p>}
-
-        <div className="mt-auto flex items-center justify-between border-t border-[#f0edf5] pt-3 text-[11px] font-bold text-[#5e51a8]" style={{ marginTop: highlights.length || bio || niches.length ? "14px" : "auto" }}>
-          <span>View profile</span>
-          <ArrowUpRight size={15} className="transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-        </div>
-      </div>
-      </button>
-      <div className="border-t border-[#f0edf5] px-4 py-3">
-        <button type="button" onClick={() => onContact(creator)} disabled={!canContact || (!creator.platformEmail && !import.meta.env.DEV)} title={!creator.platformEmail && !import.meta.env.DEV ? "Creator contact address unavailable" : !canContact ? "No mailbox has Send permission" : `Contact ${creator.name}`} className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-full gradient-brand px-4 text-[11px] font-bold text-white transition hover:brightness-105 disabled:cursor-not-allowed disabled:bg-[#efedf3] disabled:bg-none disabled:text-[#9b95a7]">
-          <Mail size={13} /> Contact creator
-        </button>
-      </div>
-    </article>
-  )
 }
 
 function CreatorProfileDialog({ creator, canContact, onContact, onClose }: { creator: PublicCreatorProfile; canContact: boolean; onContact: (creator: PublicCreatorProfile) => void; onClose: () => void }) {
@@ -360,99 +189,6 @@ function filterCount(filters: FilterState) {
   return filters.niches.length + Number(Boolean(filters.region.trim())) + Number(filters.platform !== "all") + Number(Boolean(filters.minMetric)) + Number(Boolean(filters.maxMetric))
 }
 
-function CreatorHighlightsDialog({
-  open,
-  value,
-  onChange,
-  onClose,
-  onReset,
-}: {
-  open: boolean
-  value: CreatorHighlightKey[]
-  onChange: (value: CreatorHighlightKey[]) => void
-  onClose: () => void
-  onReset: () => void
-}) {
-  const [activePlatform, setActivePlatform] = useState<Platform>("instagram")
-  if (!open) return null
-  const toggle = (key: CreatorHighlightKey) => {
-    if (value.includes(key)) onChange(value.filter((item) => item !== key))
-    else if (value.length < HIGHLIGHT_LIMIT) onChange([...value, key])
-  }
-
-  return <ModalShell
-    icon={<Sparkles size={16} className="text-[#5e51a8]" />}
-    title="Card highlights"
-    titleId="creator-highlights-title"
-    subtitle="Choose up to six metrics across Instagram, TikTok, and YouTube."
-    size="lg"
-    className="max-h-[92dvh]"
-    onClose={onClose}
-    footer={<div className="flex items-center justify-between gap-3">
-      <button type="button" onClick={onReset} className="h-9 rounded-lg px-3 text-[11px] font-semibold text-[#64748b] hover:bg-[#f0f2f6] hover:text-[#2f2b54]">Reset defaults</button>
-      <button type="button" onClick={onClose} className="h-9 rounded-lg gradient-brand px-5 text-[11px] font-bold text-white shadow-sm">Done</button>
-    </div>}
-  >
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        <div className="mb-4 grid grid-cols-3 gap-2 md:hidden" role="tablist" aria-label="Select social platform">
-          {PLATFORM_ORDER.map((platform) => {
-            const Icon = PLATFORMS[platform].icon
-            const active = activePlatform === platform
-            const selectedCount = value.filter((key) => key.startsWith(platform + ":")).length
-            return <button key={platform} type="button" role="tab" aria-selected={active} onClick={() => setActivePlatform(platform)} className={`relative inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border px-2 text-[10px] font-bold transition ${active ? "border-[#c7afe5] bg-[#f3effb] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#f8f7fb]"}`}><Icon size={13} />{PLATFORMS[platform].label}{selectedCount > 0 && <span className="ml-0.5 flex h-4 min-w-4 items-center justify-center rounded-full gradient-brand px-1 text-[8px] font-black text-white">{selectedCount}</span>}</button>
-          })}
-        </div>
-
-        {value.length > 0 && <div className="mb-4 flex flex-wrap gap-1.5" aria-label="Currently selected highlights">
-          {value.map((key) => {
-            const [platform, metricKey] = key.split(":") as [Platform, CreatorMetricKey]
-            const metric = getHighlightMetric(platform, metricKey)
-            return <button key={key} type="button" onClick={() => toggle(key)} title="Remove highlight" className="inline-flex items-center gap-1 rounded-full border border-[#e6e2ec] bg-[#f8f7fb] px-2.5 py-1 text-[9px] font-semibold text-[#514a68]"><span>{PLATFORMS[platform].label}</span><span>·</span><span>{metric.label}</span><X size={10} /></button>
-          })}
-        </div>}
-
-        <div className="space-y-2 md:hidden" role="tabpanel" aria-label={PLATFORMS[activePlatform].label + " metrics"}>
-          {HIGHLIGHT_METRICS.map((baseMetric) => {
-            const metric = getHighlightMetric(activePlatform, baseMetric.key)
-            const key = (activePlatform + ":" + baseMetric.key) as CreatorHighlightKey
-            const selected = value.includes(key)
-            const disabled = !selected && value.length >= HIGHLIGHT_LIMIT
-            return <label key={key} className={`flex min-h-[62px] items-center gap-3 rounded-xl border px-3 py-2.5 transition ${selected ? "border-[#c7afe5] bg-[#f6f2fc]" : "border-[#e6e8ec] bg-white hover:bg-[#fafbfc]"} ${disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer"}`}>
-              <input type="checkbox" checked={selected} disabled={disabled} onChange={() => toggle(key)} className="h-5 w-5 shrink-0 cursor-pointer accent-[#5e51a8] disabled:cursor-not-allowed" />
-              <span className="min-w-0 flex-1"><span className="block text-[11px] font-bold text-[#2f2b54]">{metric.label}</span><span className="mt-0.5 block text-[9px] leading-4 text-[#64748b]">{metric.description}</span></span>
-            </label>
-          })}
-        </div>
-
-        <div className="hidden gap-3 md:grid md:grid-cols-3" aria-label="Highlights by platform">
-          {PLATFORM_ORDER.map((platform) => {
-            const Icon = PLATFORMS[platform].icon
-            const selectedCount = value.filter((key) => key.startsWith(platform + ":")).length
-            return <section key={platform} className="min-w-0 rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-3" aria-label={PLATFORMS[platform].label + " highlight options"}>
-              <header className="mb-2 flex items-center justify-between border-b border-[#e6e8ec] pb-2">
-                <div className="flex items-center gap-2 text-[12px] font-extrabold text-[#2f2b54]"><Icon size={15} className="text-[#5e51a8]" />{PLATFORMS[platform].label}</div>
-                <span className="rounded-full bg-[#f0f2f6] px-2 py-0.5 text-[9px] font-bold text-[#64748b]">{selectedCount} selected</span>
-              </header>
-              <div className="space-y-1.5">
-                {HIGHLIGHT_METRICS.map((baseMetric) => {
-                  const metric = getHighlightMetric(platform, baseMetric.key)
-                  const key = (platform + ":" + baseMetric.key) as CreatorHighlightKey
-                  const selected = value.includes(key)
-                  const disabled = !selected && value.length >= HIGHLIGHT_LIMIT
-                  return <label key={key} className={`flex min-h-[49px] items-center gap-2 rounded-xl border px-2.5 py-2 transition ${selected ? "border-[#c7afe5] bg-[#f6f2fc]" : "border-[#e6e8ec] bg-white hover:bg-[#f8f7fb]"} ${disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer"}`}>
-                    <input type="checkbox" checked={selected} disabled={disabled} onChange={() => toggle(key)} className="h-4 w-4 shrink-0 cursor-pointer accent-[#5e51a8] disabled:cursor-not-allowed" />
-                    <span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-bold text-[#2f2b54]">{metric.label}</span><span className="mt-0.5 block truncate text-[8px] leading-3 text-[#64748b]">{metric.description}</span></span>
-                  </label>
-                })}
-              </div>
-            </section>
-          })}
-        </div>
-        <p className="mt-3 text-[9px] leading-4 text-[#64748b]">The card will show the selected value from that exact platform. Selected: {value.length} of {HIGHLIGHT_LIMIT}.</p>
-      </div>
-  </ModalShell>
-}
-
 function toApiFilters(filters: FilterState): Pick<BusinessCreatorDirectoryFilters, "niches" | "region" | "platform" | "metric" | "minMetric" | "maxMetric"> {
   return {
     niches: filters.niches,
@@ -532,7 +268,7 @@ export default function BusinessCreators() {
     const timeout = window.setTimeout(() => {
       setDebouncedSearch(search.trim())
       setPage(1)
-    }, 250)
+    }, 350)
     return () => window.clearTimeout(timeout)
   }, [search])
 
@@ -579,6 +315,9 @@ export default function BusinessCreators() {
   }
 
   const creators = directory?.creators || []
+  // Keep the last successful result visible while the debounce/request is in
+  // flight. In particular, don't flash the empty state for partial search text.
+  const isDirectoryUpdating = loading || search.trim() !== debouncedSearch
   const activeFilters = filterCount(filters)
   const chips = [
     ...filters.niches,
@@ -602,7 +341,7 @@ export default function BusinessCreators() {
       </div>
     </header>
 
-    <div className="mt-4 flex min-h-6 flex-wrap items-center justify-between gap-2">
+    <div className="mt-4 flex min-h-6 flex-wrap items-center justify-between gap-2" aria-live="polite">
       <p className="text-[11px] font-semibold text-[#77718f]">{directory ? `${directory.total.toLocaleString()} ${directory.total === 1 ? "creator" : "creators"}` : "Loading creator directory"}</p>
       {debouncedSearch && <p className="text-[10px] text-[#9a94a7]">Search: “{debouncedSearch}”</p>}
     </div>
@@ -611,9 +350,11 @@ export default function BusinessCreators() {
 
     {error && <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-100 bg-white px-4 py-3 text-xs text-red-700"><span>{error}</span><button type="button" onClick={() => setRetryCount((current) => current + 1)} className="rounded-full border border-red-200 px-3 py-1.5 font-bold hover:bg-red-50">Try again</button></div>}
 
-    {loading ? <div ref={creatorGridRef} className="mt-4 grid items-stretch gap-3" style={CREATOR_CARD_GRID_STYLE}>{Array.from({ length: 6 }, (_, index) => <CreatorCardSkeleton key={index} />)}</div>
-      : !error && creators.length === 0 ? <div role="status" className="mt-5 rounded-3xl border border-dashed border-[#e1dbea] bg-white px-5 py-12 text-center"><span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f3effb] text-[#6b5da2]"><UsersRound size={21} /></span><h2 className="mt-4 text-sm font-extrabold text-[#383254]">{debouncedSearch || activeFilters ? "No creators match these filters" : "No creator profiles yet"}</h2><p className="mx-auto mt-2 max-w-sm text-xs leading-5 text-[#888198]">{debouncedSearch || activeFilters ? "Change or clear your search and filters to see more creators." : "Creator accounts will appear here as they join WeCollably™."}</p>{activeFilters > 0 && <button type="button" onClick={() => { setFilters(EMPTY_FILTERS); setPage(1) }} className="mt-4 rounded-full border border-[#e6e2ec] px-4 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Clear filters</button>}</div>
-      : !error && <div ref={creatorGridRef} className="mt-4 grid items-stretch gap-3" style={CREATOR_CARD_GRID_STYLE}>{creators.map((creator) => <CreatorCard key={creator.slug || creator.name} creator={creator} highlights={cardHighlights} canContact={canContactCreators} onSelect={setSelectedCreator} onContact={openCreatorContact} />)}</div>}
+    {directory && isDirectoryUpdating && creators.length > 0 && <div role="status" aria-label="Searching creators" className="mt-3 flex h-5 items-center justify-end text-[#8a7db5]"><LoaderCircle size={15} className="animate-spin" /></div>}
+    {loading && !directory ? <div ref={creatorGridRef} className="mt-4 grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3">{Array.from({ length: 6 }, (_, index) => <CreatorCardSkeleton key={index} />)}</div>
+      : directory && isDirectoryUpdating && creators.length === 0 ? <div role="status" aria-label="Searching creators" aria-busy="true" className="mt-5 flex min-h-40 items-center justify-center rounded-3xl border border-[#e1dbea] bg-white text-[#8a7db5]"><LoaderCircle size={19} className="animate-spin" /></div>
+      : !isDirectoryUpdating && !error && directory && creators.length === 0 ? <div role="status" className="mt-5 rounded-3xl border border-dashed border-[#e1dbea] bg-white px-5 py-12 text-center"><span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f3effb] text-[#6b5da2]"><UsersRound size={21} /></span><h2 className="mt-4 text-sm font-extrabold text-[#383254]">{debouncedSearch || activeFilters ? "No creators match these filters" : "No creator profiles yet"}</h2><p className="mx-auto mt-2 max-w-sm text-xs leading-5 text-[#888198]">{debouncedSearch || activeFilters ? "Change or clear your search and filters to see more creators." : "Creator accounts will appear here as they join WeCollably™."}</p>{activeFilters > 0 && <button type="button" onClick={() => { setFilters(EMPTY_FILTERS); setPage(1) }} className="mt-4 rounded-full border border-[#e6e2ec] px-4 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Clear filters</button>}</div>
+      : directory && (isDirectoryUpdating || error || creators.length > 0) && <div ref={creatorGridRef} aria-busy={isDirectoryUpdating} className="mt-4 grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3">{creators.map((creator) => <CreatorDirectoryCard key={creator.slug || creator.name} creator={creator} highlights={cardHighlights} canContact={canContactCreators} onSelect={setSelectedCreator} onContact={openCreatorContact} />)}</div>}
 
     {!loading && !error && directory && directory.pages > 1 && <nav aria-label="Creator directory pages" className="mb-8 mt-6 flex items-center justify-center gap-3">
       <button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1} className="inline-flex h-9 items-center gap-1 rounded-full border border-[#e6e2ec] bg-white px-4 text-xs font-bold text-[#5e51a8] transition hover:bg-[#f8f6fb] disabled:cursor-not-allowed disabled:opacity-40"><ChevronLeft size={14} /> Previous</button>

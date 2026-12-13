@@ -1,8 +1,10 @@
 import { Brand, type BrandEmail } from "../models/brand.js"
+import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessMembership } from "../models/businessMembership.js"
 import { BUSINESS_CATEGORIES, BusinessWorkspace } from "../models/businessWorkspace.js"
 import { Message } from "../models/message.js"
 import { User } from "../models/user.js"
+import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -42,11 +44,20 @@ function externalEmailRows(input: string, variable: string, domains: string[]) {
   }
 }
 
-function businessBrandEmailList(workspace: any, teamContacts: Array<{ email: string; firstname?: string }> = []): BrandEmail[] {
+function businessBrandEmailList(
+  workspace: any,
+  teamContacts: Array<{ email: string; firstname?: string }> = [],
+  sharedMailboxEmail = "",
+): BrandEmail[] {
   const primaryEmail = normalizeEmail(workspace.contactEmail)
   const rows: Array<{ email: string; firstname?: string; pro: boolean }> = []
   if (workspace.contactEmailVisible !== false && EMAIL_PATTERN.test(primaryEmail)) rows.push({ email: primaryEmail, pro: false })
   const seen = new Set(rows.map((row) => row.email))
+  const sharedEmail = normalizeEmail(sharedMailboxEmail)
+  if (EMAIL_PATTERN.test(sharedEmail) && !seen.has(sharedEmail)) {
+    rows.push({ email: sharedEmail, firstname: String(workspace.name || "").trim().split(/\s+/)[0] || "", pro: false })
+    seen.add(sharedEmail)
+  }
   for (const contact of workspace.contacts || []) {
     if (contact.visible === false) continue
     const email = normalizeEmail(contact.email)
@@ -186,17 +197,27 @@ async function getVisibleTeamContacts(workspace: any) {
     workspaceId: workspace._id,
     status: "active",
     showEmailToCreators: true,
-  }).select("userId updatedAt createdAt").lean() as any[]
+  }).select("userId ownMailboxId updatedAt createdAt").lean() as any[]
   if (!memberships.length) return { contacts: [], latestMembershipUpdate: 0 }
 
   const users = await User.find({ _id: { $in: memberships.map((member) => member.userId) }, role: "Business" })
-    .select("email firstName")
+    .select("email firstName username")
     .lean() as any[]
   const domain = normalizeEmail(process.env.MAIL_FROM_DOMAIN || "wecollably.com").replace(/^@/, "")
+  const mailboxes = await BusinessMailbox.find({ _id: { $in: memberships.map((member) => member.ownMailboxId).filter(Boolean) } })
+    .select("_id address")
+    .lean() as any[]
+  const mailboxById = new Map(mailboxes.map((mailbox) => [String(mailbox._id), mailbox]))
   const userById = new Map(users.map((user) => [String(user._id), user]))
   const contacts = memberships.flatMap((member) => {
     const user = userById.get(String(member.userId))
-    const email = normalizeEmail(user?.email)
+    const accountEmail = normalizeEmail(user?.email)
+    const ownMailbox = member.ownMailboxId ? mailboxById.get(String(member.ownMailboxId)) : null
+    const email = ownMailbox?.address
+      ? normalizeEmail(ownMailbox.address)
+      : accountEmail.endsWith(`@${domain}`)
+        ? accountEmail
+        : user?.username ? `${String(user.username).trim().toLowerCase()}@${domain}` : ""
     if (!user || !EMAIL_PATTERN.test(email) || !email.endsWith(`@${domain}`)) return []
     const firstname = String(user.firstName || "").trim().split(/\s+/)[0]
     return [{ email, ...(firstname ? { firstname } : {}) }]
@@ -207,7 +228,10 @@ async function getVisibleTeamContacts(workspace: any) {
 
 export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; mime: string } | null) {
   const internalDomains = internalEmailDomains()
-  const { contacts: teamContacts, latestMembershipUpdate } = await getVisibleTeamContacts(workspace)
+  const [{ contacts: teamContacts, latestMembershipUpdate }, sharedMailbox] = await Promise.all([
+    getVisibleTeamContacts(workspace),
+    BusinessMailbox.findOne({ workspaceId: workspace._id, mailboxType: "workspace", isActive: true }).select("address").lean() as any,
+  ])
   const listingUpdatedAt = new Date(Math.max(new Date(workspace.updatedAt || 0).getTime(), latestMembershipUpdate))
   const category = BUSINESS_CATEGORIES.includes(workspace.category) ? workspace.category : "Other"
   const categories = Array.isArray(workspace.categories)
@@ -227,7 +251,7 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
       }
     }
   }
-  const emailRows = businessBrandEmailList(workspace, teamContacts)
+  const emailRows = businessBrandEmailList(workspace, teamContacts, String(sharedMailbox?.address || ""))
   const priorBrand = await Brand.findById(workspace._id)
     .select({ emailList: 1, emailVerificationHistory: 1 })
     .lean() as any
@@ -278,7 +302,7 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
     sourceWorkspaceHasCardBanner: workspace.hasCardBanner === true,
     name: workspace.name,
     nameLower: String(workspace.name || "").toLowerCase(),
-    description: String(workspace.description || `${workspace.name} business profile.`).slice(0, 3000),
+    description: String(workspace.description || `${workspace.name} business profile.`).slice(0, BRAND_DESCRIPTION_MAX_LENGTH),
     tags: tags.length ? tags : [category],
   }
   const unset: Record<string, 1> = {}
@@ -341,8 +365,18 @@ export async function syncBusinessBrandListings() {
     } catch (error: any) {
       // Two first-time directory requests can race on the workspace-derived
       // Brand _id. Once one upsert wins, retry as a regular update.
-      if (error?.code !== 11000) throw error
-      await syncWorkspaceBrand(workspace)
+      if (error?.code === 11000) {
+        try {
+          await syncWorkspaceBrand(workspace)
+          continue
+        } catch (retryError: any) {
+          console.error(`[businessBrandSync] failed to sync workspace ${String(workspace._id)} after duplicate-key retry:`, retryError?.message || retryError)
+          continue
+        }
+      }
+      // One legacy or malformed workspace must not make the entire Creator
+      // brand directory return 500; keep its current listing and sync others.
+      console.error(`[businessBrandSync] failed to sync workspace ${String(workspace._id)}:`, error?.message || error)
     }
   }
 }

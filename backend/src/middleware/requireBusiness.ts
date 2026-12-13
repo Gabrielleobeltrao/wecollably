@@ -62,9 +62,15 @@ export async function requireBusinessMember(req: Request, res: Response, next: N
     const platformEmail = accountEmail.endsWith(`@${domain.toLowerCase()}`)
       ? accountEmail
       : account?.username ? `${String(account.username).trim().toLowerCase()}@${domain.toLowerCase()}` : ""
-    const ownMailbox = platformEmail
-      ? await BusinessMailbox.findOne({ workspaceId: workspace._id, address: platformEmail }).select("_id").lean()
+    const persistedOwnMailbox = membership.ownMailboxId
+      ? await BusinessMailbox.findOne({ _id: membership.ownMailboxId, workspaceId: workspace._id }).select("_id").lean()
       : null
+    const ownMailbox = persistedOwnMailbox || (platformEmail
+      ? await BusinessMailbox.findOne({ workspaceId: workspace._id, address: platformEmail }).select("_id").lean()
+      : null)
+    // Older memberships do not yet have an explicit own mailbox. Keep the
+    // legacy account-address fallback for this request; businessOverview
+    // provisions and persists the dedicated member address on first load.
     membership.ownMailboxId = ownMailbox?._id ? String(ownMailbox._id) : null
 
     req.businessMembership = membership

@@ -229,14 +229,14 @@ function AutoHeightBusinessEmail({ html, title }: { html: string; title: string 
 }
 
 export default function BusinessInbox() {
-  const { overview } = useBusinessWorkspace()
+  const { overview, inboxUnreadByMailbox, selectedInboxMailboxId, setSelectedInboxMailboxId, refreshInboxUnreadCounts } = useBusinessWorkspace()
   const mailboxes = useMemo(() => overview.mailboxes.filter((mailbox) => {
     const permissions = overview.membership.permissions
     const mailboxPermission = permissions.mailboxPermissions?.find((item) => item.mailboxId === mailbox.id)
     if (Array.isArray(permissions.mailboxPermissions)) return mailboxPermission?.canReadInbox === true
     return permissions.canReadInbox && (permissions.mailboxIds === null || permissions.mailboxIds.includes(mailbox.id))
   }), [overview.mailboxes, overview.membership.permissions])
-  const [mailboxId, setMailboxId] = useState(overview.mailboxes[0]?.id || "")
+  const [mailboxId, setMailboxId] = useState(selectedInboxMailboxId || overview.membership.ownMailboxId || overview.mailboxes[0]?.id || "")
   const [folder, setFolder] = useState<FolderKey>("inbox")
   const [filter, setFilter] = useState<InboxFilter>("all")
   const [categoryFilterId, setCategoryFilterId] = useState("")
@@ -283,6 +283,10 @@ export default function BusinessInbox() {
   }, [mailboxes, mailboxId])
 
   useEffect(() => {
+    if (mailboxId && mailboxId !== selectedInboxMailboxId) setSelectedInboxMailboxId(mailboxId)
+  }, [mailboxId, selectedInboxMailboxId, setSelectedInboxMailboxId])
+
+  useEffect(() => {
     let active = true
     listBusinessInboxCategories().then(({ categories: result }) => { if (active) setCategories(result) }).catch((cause: any) => { if (active) setError(cause?.message || "Could not load categories.") })
     return () => { active = false }
@@ -322,7 +326,7 @@ export default function BusinessInbox() {
     let active = true
     setLoadingDetail(true)
     getBusinessConversation(selectedId)
-      .then((response) => { if (!active) return; setDetail(response); setConversations((items) => items.map((item) => item.id === selectedId ? { ...item, unreadCount: 0 } : item)); setError("") })
+      .then((response) => { if (!active) return; setDetail(response); setConversations((items) => items.map((item) => item.id === selectedId ? { ...item, unreadCount: 0 } : item)); setError(""); void refreshInboxUnreadCounts() })
       .catch((cause: any) => { if (active) { setError(cause?.message || "Could not open this conversation."); setSelectedId(""); setPane("list") } })
       .finally(() => { if (active) setLoadingDetail(false) })
     return () => { active = false }
@@ -532,11 +536,11 @@ export default function BusinessInbox() {
           <ChevronDown size={14} className={`shrink-0 text-[#83789c] transition-transform ${mailboxSelectorOpen ? "rotate-180" : ""}`} />
         </button>
         {mailboxSelectorOpen && <div className={`${mobile ? "relative mt-1 max-h-[38dvh]" : "absolute left-0 top-full z-50 mt-1 max-h-[min(60vh,28rem)] w-[360px]"} space-y-0.5 overflow-y-auto overscroll-contain rounded-xl border border-[#eeeaf5] bg-white p-1 shadow-xl`}>
-          {mailboxes.map((mailbox) => <button type="button" key={mailbox.id} title={mailbox.address} onClick={() => { setMailboxId(mailbox.id); setPage(1); setSelectedId(""); setSelectedIds(new Set()); setPane("list"); setMailboxSelectorOpen(false); if (mobile) setMobileNavOpen(false) }} className={`flex ${mobile ? "min-h-14 items-start" : "min-h-12 items-start"} w-full gap-2 rounded-lg px-2 py-2 text-left transition ${mailbox.id === mailboxId ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
+          {mailboxes.map((mailbox) => { const unreadCount = inboxUnreadByMailbox[mailbox.id] || 0; return <button type="button" key={mailbox.id} title={mailbox.address} onClick={() => { setMailboxId(mailbox.id); setPage(1); setSelectedId(""); setSelectedIds(new Set()); setPane("list"); setMailboxSelectorOpen(false); if (mobile) setMobileNavOpen(false) }} className={`flex ${mobile ? "min-h-14 items-start" : "min-h-12 items-start"} w-full gap-2 rounded-lg px-2 py-2 text-left transition ${mailbox.id === mailboxId ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
             <Mail size={13} className="shrink-0" />
             <span className="min-w-0 flex-1"><span className="block whitespace-normal break-words text-[10px] font-semibold">{mailbox.displayName || mailbox.localPart}{mailbox.isActive ? "" : " · inactive"}</span><span className="[overflow-wrap:anywhere] block text-[9px] font-normal leading-4 opacity-70">{mailbox.address}</span></span>
-            {mailbox.id === mailboxId && <Check size={13} className="shrink-0 text-[#5e51a8]" />}
-          </button>)}
+            <span className="ml-auto flex shrink-0 items-center gap-1.5">{unreadCount > 0 && <span aria-label={`${unreadCount} unread messages`} className="inline-flex h-5 min-w-5 items-center justify-center rounded-full gradient-brand px-1.5 text-[9px] font-bold tabular-nums text-white">{unreadCount > 99 ? "99+" : unreadCount}</span>}{mailbox.id === mailboxId && <Check size={13} className="text-[#5e51a8]" />}</span>
+          </button>})}
           {!mailboxes.length && <p className="px-2 py-2 text-[10px] text-[#98a2b3]">No mailboxes available.</p>}
         </div>}
       </div>
@@ -565,7 +569,7 @@ export default function BusinessInbox() {
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <button type="button" onClick={() => setMobileNavOpen(true)} aria-label="Open business mailboxes and folders" className="-ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#64748b] hover:bg-[#f0f2f6] lg:hidden"><Menu size={17} /></button>
         <Inbox size={18} className="shrink-0 text-[#5e51a8]" />
-        <div className="min-w-0"><div className="flex items-center gap-2"><span className="text-sm font-bold text-[#2f2b54]">Business Inbox</span>{counts.inbox > 0 && <span className="rounded-full gradient-brand px-1.5 py-0.5 text-[9px] font-bold tabular-nums text-white">{counts.inbox}</span>}</div><p className="mt-0.5 hidden text-[10px] text-[#64748b] lg:block">{currentMailbox?.address || "No business address"}{currentMailbox?.isActive === false ? " · History only" : ""}</p></div>
+        <div className="min-w-0"><div className="flex items-center gap-2"><span className="text-sm font-bold text-[#2f2b54]">Business Inbox</span></div><p className="mt-0.5 hidden text-[10px] text-[#64748b] lg:block">{currentMailbox?.address || "No business address"}{currentMailbox?.isActive === false ? " · History only" : ""}</p></div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <span className="hidden text-[10px] text-[#64748b] sm:inline">{total.toLocaleString()} conversations</span>
@@ -580,11 +584,11 @@ export default function BusinessInbox() {
           <ChevronDown size={15} className={`shrink-0 text-[#83789c] transition-transform ${mailboxSelectorOpen ? "rotate-180" : ""}`} />
         </button>
         {mailboxSelectorOpen && <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-[42dvh] space-y-0.5 overflow-y-auto overscroll-contain rounded-xl border border-[#eeeaf5] bg-white p-1 shadow-xl">
-          {mailboxes.map((mailbox) => <button type="button" key={mailbox.id} onClick={() => { setMailboxId(mailbox.id); setPage(1); setSelectedId(""); setSelectedIds(new Set()); setPane("list"); setMailboxSelectorOpen(false) }} className={`flex min-h-14 w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition ${mailbox.id === mailboxId ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
+          {mailboxes.map((mailbox) => { const unreadCount = inboxUnreadByMailbox[mailbox.id] || 0; return <button type="button" key={mailbox.id} onClick={() => { setMailboxId(mailbox.id); setPage(1); setSelectedId(""); setSelectedIds(new Set()); setPane("list"); setMailboxSelectorOpen(false) }} className={`flex min-h-14 w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition ${mailbox.id === mailboxId ? "bg-[#f0edff] text-[#4b3d91]" : "text-[#64748b] hover:bg-[#f8f9fb] hover:text-[#2f2b54]"}`}>
             <Mail size={13} className="mt-0.5 shrink-0" />
             <span className="min-w-0 flex-1"><span className="block whitespace-normal break-words text-[10px] font-semibold">{mailbox.displayName || mailbox.localPart}{mailbox.isActive ? "" : " · inactive"}</span><span className="[overflow-wrap:anywhere] block text-[10px] leading-4 opacity-70">{mailbox.address}</span></span>
-            {mailbox.id === mailboxId && <Check size={13} className="mt-0.5 shrink-0 text-[#5e51a8]" />}
-          </button>)}
+            <span className="ml-auto flex shrink-0 items-center gap-1.5">{unreadCount > 0 && <span aria-label={`${unreadCount} unread messages`} className="mt-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full gradient-brand px-1.5 text-[9px] font-bold tabular-nums text-white">{unreadCount > 99 ? "99+" : unreadCount}</span>}{mailbox.id === mailboxId && <Check size={13} className="mt-0.5 text-[#5e51a8]" />}</span>
+          </button>})}
           {!mailboxes.length && <p className="px-2 py-2 text-[10px] text-[#98a2b3]">No mailboxes available.</p>}
         </div>}
       </div>

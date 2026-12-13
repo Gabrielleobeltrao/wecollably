@@ -16,6 +16,7 @@ type AccountData = {
   emailVerified?: boolean
   verificationEmail?: string
   profilePhotoUrl?: string | null
+  businessInboxUnreadBadgeScope?: "all" | "primary"
 }
 
 type AccountTab = "profile" | "settings"
@@ -30,7 +31,7 @@ function workspaceRoleLabel(role: string, roleName?: string) {
 
 export default function BusinessAccount() {
   const navigate = useNavigate()
-  const { overview, setAccountPhotoUrl } = useBusinessWorkspace()
+  const { overview, setAccountPhotoUrl, businessInboxUnreadBadgeScope, setBusinessInboxUnreadBadgeScope } = useBusinessWorkspace()
   const photoInput = useRef<HTMLInputElement>(null)
   const [tab, setTab] = useState<AccountTab>("profile")
   const [account, setAccount] = useState<AccountData | null>(null)
@@ -38,6 +39,7 @@ export default function BusinessAccount() {
   const [lastName, setLastName] = useState("")
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [savingInboxPreference, setSavingInboxPreference] = useState(false)
   const [photoBusy, setPhotoBusy] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [notice, setNotice] = useState("")
@@ -73,6 +75,7 @@ export default function BusinessAccount() {
     { key: "canManageRoles", label: "Manage custom roles" },
     { key: "canManageCreatorVisibility", label: "Manage creator-facing email visibility" },
   ] as const
+  const enabledPermissionCount = permissionItems.filter((item) => permissions[item.key]).length
   const assignedMailboxes = overview.mailboxes.flatMap((mailbox) => {
     const mailboxPermission = permissions.mailboxPermissions?.find((item) => item.mailboxId === mailbox.id)
     const hasExplicitMailboxRules = Array.isArray(permissions.mailboxPermissions)
@@ -111,6 +114,19 @@ export default function BusinessAccount() {
       setNotice("Your account profile has been updated.")
     } catch (cause: any) { setError(String(cause?.message || "Could not update your account profile.")) }
     finally { setSaving(false) }
+  }
+
+  async function saveInboxBadgeScope(scope: "all" | "primary") {
+    if (savingInboxPreference || scope === businessInboxUnreadBadgeScope) return
+    setSavingInboxPreference(true); setError(""); setNotice("")
+    try {
+      const updated = await saveProfile({ businessInboxUnreadBadgeScope: scope })
+      syncAccount({ ...(account || {}), ...updated, businessInboxUnreadBadgeScope: scope })
+      setBusinessInboxUnreadBadgeScope(scope)
+      setNotice("Inbox notification preference saved.")
+    } catch (cause: any) {
+      setError(String(cause?.message || "Could not save your inbox notification preference."))
+    } finally { setSavingInboxPreference(false) }
   }
 
   async function uploadPhoto(file?: File) {
@@ -156,13 +172,46 @@ export default function BusinessAccount() {
     }
   }
 
-  return <main className="mx-auto max-w-5xl px-4 py-6 sm:px-7 sm:py-9 lg:px-10">
-    <header className="mb-6 flex items-start gap-3">
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#f3effb] text-[#6d5da2]"><UserRound size={21} /></span>
-      <div className="min-w-0 flex-1"><p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-[#8a7db5]">{overview.workspace.name}</p><h1 className="mt-1 text-2xl font-black tracking-tight text-[#2f2b54]">Business account</h1><p className="mt-1 max-w-2xl text-sm leading-6 text-[#89839a]">Manage your personal profile and account settings for this Business workspace.</p></div>
-    </header>
+  return <main className="mx-auto min-h-full max-w-7xl px-4 py-5 sm:px-7 sm:py-8 lg:px-10">
+    <section className="relative isolate min-h-[148px] overflow-hidden rounded-3xl border border-[#6f6aa1]/25 bg-gradient-to-r from-[#f7f4ff] via-white to-[#fff4fb] px-4 py-4 shadow-[0_12px_34px_rgba(47,43,84,0.07)] sm:min-h-[164px] sm:px-6 sm:py-5" aria-label="Business account profile">
+      <div aria-hidden="true" className="pointer-events-none absolute -right-14 -top-24 h-64 w-64 rounded-full border border-[#8d7bc3]/15" />
+      <div aria-hidden="true" className="pointer-events-none absolute -right-4 -top-20 h-52 w-52 rounded-full border border-[#bf2d99]/12" />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-1.5 gradient-brand" />
+      <div className="relative flex min-w-0 flex-wrap items-center justify-between gap-4 sm:gap-6">
+        <div className="flex min-w-0 flex-1 items-center gap-3.5 sm:gap-5">
+        <div className="relative h-[68px] w-[68px] shrink-0 rounded-[22px] border-[3px] border-white bg-gradient-to-br from-[#fff1cd] via-[#f5d8ee] to-[#c8bcf4] shadow-md sm:h-20 sm:w-20">
+          <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-[18px] text-xl font-black text-[#5e51a8] sm:text-2xl">{photoUrl ? <ProfilePhotoZoom src={photoUrl} alt={fullName} className="h-full w-full object-cover" /> : initials}</div>
+          <input ref={photoInput} type="file" accept="image/*" className="hidden" onChange={(event) => void uploadPhoto(event.target.files?.[0])} />
+          <button type="button" onClick={() => photoInput.current?.click()} disabled={photoBusy || loading} title="Change profile photo" aria-label="Change profile photo" className="absolute -bottom-2 -right-2 inline-flex h-8 w-8 items-center justify-center rounded-full border-[3px] border-white bg-gradient-to-br from-[#2f2b54] to-[#bf2d99] text-white shadow-md disabled:opacity-50">{photoBusy ? <LoaderCircle size={13} className="animate-spin" /> : <Camera size={13} />}</button>
+        </div>
+        <div className="min-w-0 flex-1 py-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[9px] font-extrabold uppercase tracking-[.16em] text-[#8a7db5]">Business account</p>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e8e2f2] bg-white/85 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#655393]"><ShieldCheck size={11} />{roleLabel}</span>
+          </div>
+          <h1 className="mt-1 truncate text-lg font-black tracking-tight text-[#2f2b54] sm:text-2xl">{fullName}</h1>
+          <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[10px] font-medium text-[#89839a] sm:text-xs">Member of <strong className="font-semibold text-[#655393]">{overview.workspace.name}</strong>{accountEmail && <><span aria-hidden="true" className="text-[#c5bdd3]">·</span><span className="inline-flex min-w-0 items-center gap-1 truncate"><Mail size={11} className="shrink-0 text-[#8a7db5]" />{accountEmail}</span></>}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-white/90 bg-white/75 px-2.5 text-[9px] font-semibold text-[#746d84]">{overview.membership.role === "owner" ? "Workspace owner" : "Team account"}</span>
+            {photoUrl && <button type="button" onClick={() => void removePhoto()} disabled={photoBusy} className="h-7 rounded-full border border-[#e7e2ef] bg-white/70 px-3 text-[9px] font-bold text-[#746d84] hover:bg-white disabled:opacity-50">Remove photo</button>}
+          </div>
+        </div>
+        </div>
+        <div className="relative ml-[82px] flex shrink-0 items-center gap-2 rounded-2xl border border-white/90 bg-white/75 px-3 py-2 shadow-sm backdrop-blur sm:ml-0 sm:gap-4 sm:px-4 sm:py-3">
+          <div className="min-w-[76px] sm:min-w-[96px]">
+            <p className="text-[8px] font-extrabold uppercase tracking-[.13em] text-[#9188a4]">Inbox access</p>
+            <p className="mt-1 text-sm font-black tabular-nums text-[#3d365b] sm:text-base">{assignedMailboxes.length} <span className="text-[9px] font-bold text-[#82799a] sm:text-[10px]">{assignedMailboxes.length === 1 ? "mailbox" : "mailboxes"}</span></p>
+          </div>
+          <span aria-hidden="true" className="h-8 w-px bg-[#e9e4f1]" />
+          <div className="min-w-[76px] sm:min-w-[96px]">
+            <p className="text-[8px] font-extrabold uppercase tracking-[.13em] text-[#9188a4]">Permissions</p>
+            <p className="mt-1 text-sm font-black tabular-nums text-[#3d365b] sm:text-base">{enabledPermissionCount} <span className="text-[9px] font-bold text-[#82799a] sm:text-[10px]">enabled</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
 
-    <nav aria-label="Business account sections" className="mb-5 flex items-center overflow-x-auto rounded-2xl border border-[#e6e8ec] bg-white p-1">
+    <nav aria-label="Business account sections" className="mt-4 mb-5 flex items-center overflow-x-auto rounded-2xl border border-[#e6e8ec] bg-white p-1">
       <AccountTabButton active={tab === "profile"} onClick={() => setTab("profile")} icon={<UserRound size={14} />}>Profile</AccountTabButton>
       <AccountTabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Settings2 size={14} />}>Settings</AccountTabButton>
     </nav>
@@ -172,15 +221,6 @@ export default function BusinessAccount() {
 
     {tab === "profile" ? <section className="mb-5 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:p-6">
       {loading ? <div role="status" className="flex min-h-40 items-center justify-center text-xs font-semibold text-[#8d849f]"><LoaderCircle size={16} className="mr-2 animate-spin" /> Loading your profile…</div> : <>
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-          <div className="relative h-24 w-24 shrink-0 rounded-[28px] border-4 border-white bg-gradient-to-br from-[#fff1cd] via-[#f5d8ee] to-[#c8bcf4] shadow-md">
-            <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-[23px] text-2xl font-black text-[#5e51a8]">{photoUrl ? <ProfilePhotoZoom src={photoUrl} alt={fullName} className="h-full w-full object-cover" /> : initials}</div>
-            <input ref={photoInput} type="file" accept="image/*" className="hidden" onChange={(event) => void uploadPhoto(event.target.files?.[0])} />
-            <button type="button" onClick={() => photoInput.current?.click()} disabled={photoBusy} title="Change profile photo" aria-label="Change profile photo" className="absolute -bottom-2 -right-2 inline-flex h-9 w-9 items-center justify-center rounded-full border-[3px] border-white bg-gradient-to-br from-[#2f2b54] to-[#bf2d99] text-white shadow-md disabled:opacity-50">{photoBusy ? <LoaderCircle size={14} className="animate-spin" /> : <Camera size={14} />}</button>
-          </div>
-          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-xl font-black text-[#302b4e]">{fullName}</h2><span className="inline-flex items-center gap-1 rounded-full border border-[#e8e2f2] bg-[#f7f4fc] px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#655393]"><ShieldCheck size={11} /> {roleLabel}</span></div><p className="mt-1 text-xs text-[#89839a]">Member of <strong className="font-semibold text-[#655393]">{overview.workspace.name}</strong></p><div className="mt-3 flex flex-wrap gap-2">{photoUrl && <button type="button" onClick={() => void removePhoto()} disabled={photoBusy} className="h-8 rounded-full border border-[#e7e2ef] px-3 text-[10px] font-bold text-[#746d84] hover:bg-[#faf8fd] disabled:opacity-50">Remove photo</button>}<span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#f7f5fa] px-3 text-[10px] font-semibold text-[#746d84]">{overview.membership.role === "owner" ? "Workspace owner" : "Personal team account"}</span></div></div>
-        </div>
-
         <form onSubmit={(event) => void saveName(event)} className="mt-6 border-t border-[#f0edf5] pt-5">
           <div className="mb-3"><h3 className="text-xs font-extrabold text-[#3b3655]">Personal information</h3><p className="mt-1 text-[10px] leading-4 text-[#9690a4]">This name and photo identify you in the Business workspace.</p></div>
           <div className="grid gap-3 sm:grid-cols-2"><label><span className="mb-1.5 block text-[9px] font-extrabold uppercase tracking-wide text-[#746d84]">First name</span><input required minLength={2} maxLength={80} autoComplete="given-name" value={firstName} onChange={(event) => setFirstName(event.target.value)} className="h-10 w-full rounded-xl border border-[#e7e2ef] px-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf]" /></label><label><span className="mb-1.5 block text-[9px] font-extrabold uppercase tracking-wide text-[#746d84]">Last name</span><input required minLength={2} maxLength={80} autoComplete="family-name" value={lastName} onChange={(event) => setLastName(event.target.value)} className="h-10 w-full rounded-xl border border-[#e7e2ef] px-3 text-sm text-[#302b4e] outline-none focus:border-[#8e80bf]" /></label></div>
@@ -216,6 +256,27 @@ export default function BusinessAccount() {
         <div className="rounded-2xl border border-[#eeeaf5] bg-[#fcfbfe] p-4"><span className="text-[9px] font-extrabold uppercase tracking-wide text-[#82799a]">Recovery email</span><div className="mt-2 break-all text-xs font-bold text-[#3b3655]">{account?.recoveryEmail || "Not set"}</div><p className="mt-1 text-[9px] leading-4 text-[#9690a4]">Used for account recovery and security messages. It is separate from the WeCollably™ sign-in address.</p></div>
       </div>
       <div className="mt-3 rounded-2xl bg-[#f7f5fa] px-4 py-3 text-[10px] leading-5 text-[#746d84]">Workspace role: <strong className="font-bold text-[#514a68]">{roleLabel}</strong>. This role controls access inside <strong className="font-bold text-[#514a68]">{overview.workspace.name}</strong> and is separate from your personal profile.</div>
+    </section>}
+
+    {!loading && <section className="mb-5 rounded-3xl border border-[#ece7f2] bg-white p-4 shadow-sm sm:p-6">
+      <div className="flex items-start gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f3effb] text-[#7666a6]"><Mail size={16} /></span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-extrabold text-[#302b4e]">Inbox unread badge</h2>
+          <p className="mt-1 text-[11px] leading-5 text-[#89839a]">Choose which unread count appears on the Inbox icon. You can still see each accessible mailbox’s count in the mailbox selector.</p>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            <button type="button" disabled={savingInboxPreference} onClick={() => void saveInboxBadgeScope("all")} aria-pressed={businessInboxUnreadBadgeScope === "all"} className={`rounded-2xl border p-3 text-left transition disabled:opacity-60 ${businessInboxUnreadBadgeScope === "all" ? "border-[#8d7bc3] bg-[#f7f4fc] ring-1 ring-[#8d7bc3]/20" : "border-[#eeeaf5] bg-white hover:bg-[#fcfbfe]"}`}>
+              <span className="flex items-center gap-2 text-xs font-bold text-[#3b3655]"><span className={`h-3.5 w-3.5 rounded-full border-2 ${businessInboxUnreadBadgeScope === "all" ? "border-[#6d5da2] bg-[#6d5da2] shadow-[inset_0_0_0_2px_white]" : "border-[#c9c3d5]"}`} />All accessible inboxes</span>
+              <span className="mt-1.5 block pl-[22px] text-[10px] leading-4 text-[#89839a]">Add unread messages from every mailbox you can access.</span>
+            </button>
+            <button type="button" disabled={savingInboxPreference} onClick={() => void saveInboxBadgeScope("primary")} aria-pressed={businessInboxUnreadBadgeScope === "primary"} className={`rounded-2xl border p-3 text-left transition disabled:opacity-60 ${businessInboxUnreadBadgeScope === "primary" ? "border-[#8d7bc3] bg-[#f7f4fc] ring-1 ring-[#8d7bc3]/20" : "border-[#eeeaf5] bg-white hover:bg-[#fcfbfe]"}`}>
+              <span className="flex items-center gap-2 text-xs font-bold text-[#3b3655]"><span className={`h-3.5 w-3.5 rounded-full border-2 ${businessInboxUnreadBadgeScope === "primary" ? "border-[#6d5da2] bg-[#6d5da2] shadow-[inset_0_0_0_2px_white]" : "border-[#c9c3d5]"}`} />Primary inbox only</span>
+              <span className="mt-1.5 block pl-[22px] text-[10px] leading-4 text-[#89839a]">Show unread messages only from your own primary mailbox.</span>
+            </button>
+          </div>
+          {savingInboxPreference && <p role="status" className="mt-2 text-[10px] font-semibold text-[#7666a6]">Saving preference…</p>}
+        </div>
+      </div>
     </section>}
 
     <div className="mb-5"><AppExperienceSettings /></div>

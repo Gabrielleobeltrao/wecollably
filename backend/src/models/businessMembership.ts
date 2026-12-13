@@ -189,6 +189,8 @@ const BusinessMembershipSchema = new Schema({
   permissionOverrides: { type: Schema.Types.Mixed, default: undefined },
   // Public opt-in: expose this teammate's platform mailbox in the Creator brand directory.
   showEmailToCreators: { type: Boolean, default: false },
+  // The member's own inbox can differ from the shared workspace address.
+  ownMailboxId: { type: Schema.Types.ObjectId, ref: "BusinessMailbox", default: null },
   status: { type: String, enum: ["active", "suspended", "removed"], default: "active", index: true },
   invitedByUserId: { type: String, default: null },
   joinedAt: { type: Date, default: Date.now },
@@ -207,6 +209,7 @@ export type BusinessMembershipDoc = {
   roleBasePermissions?: BusinessAccessPermissions
   permissionOverrides?: Record<string, unknown>
   showEmailToCreators?: boolean
+  ownMailboxId?: Types.ObjectId | null
   status: "active" | "suspended" | "removed"
   invitedByUserId: string | null
   joinedAt: Date

@@ -166,6 +166,13 @@ export async function updateMe(req: Request, res: Response) {
   }
 
   const $set: Record<string, any> = {}
+  if (req.body?.businessInboxUnreadBadgeScope !== undefined) {
+    const scope = req.body.businessInboxUnreadBadgeScope
+    if (scope !== "all" && scope !== "primary") {
+      return res.status(400).json({ error: "invalid_business_inbox_unread_badge_scope" })
+    }
+    $set.businessInboxUnreadBadgeScope = scope
+  }
   for (const [k, v] of Object.entries(basic)) {
     if (v !== undefined) $set[k] = v
   }
