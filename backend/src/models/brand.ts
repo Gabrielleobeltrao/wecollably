@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document } from "mongoose"
+import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
 
 export interface BrandEmail {
   email: string
@@ -82,6 +83,8 @@ export interface BrandDocument extends Document {
   sourceWorkspaceId?: mongoose.Types.ObjectId | null
   /** Whether the source Business currently allows this listing in Creator Brands. */
   sourceWorkspaceVisible?: boolean
+  /** Admin override for whether this listing appears in the Creator directory. */
+  creatorDirectoryVisibilityOverride?: boolean | null
   /** Workspace version last copied into this directory record. */
   sourceWorkspaceUpdatedAt?: Date | null
   /** A business workspace cover image is distinct from its inbox/avatar logo. */
@@ -139,10 +142,11 @@ const brandSchema = new Schema<BrandDocument>(
     nameLower: { type: String, index: true },
     sourceWorkspaceId: { type: Schema.Types.ObjectId, ref: "BusinessWorkspace", default: null, index: true },
     sourceWorkspaceVisible: { type: Boolean, default: true, index: true },
+    creatorDirectoryVisibilityOverride: { type: Boolean, default: null, index: true },
     sourceWorkspaceUpdatedAt: { type: Date, default: null },
     sourceWorkspaceHasBanner: { type: Boolean, default: false },
     sourceWorkspaceHasCardBanner: { type: Boolean, default: false },
-    description: { type: String, required: true },
+    description: { type: String, required: true, maxlength: BRAND_DESCRIPTION_MAX_LENGTH },
     tags: { type: [String], validate: (v: string[]) => v.length >= 1 && v.length <= 6 },
     emailList: { type: [emailSchema], default: [] },
     // Separate from the visible contacts so sync/hide actions don't erase the

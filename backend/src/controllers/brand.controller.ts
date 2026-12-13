@@ -3,6 +3,8 @@ import { Brand } from "../models/brand.js"
 import { getBrandAiContext, getCurrentBrandRecentItems, fetchBrandSummary, brandDescriptionNeedsReview, recordBrandResearchExecution } from "../services/brandAiContext.js"
 import { imageUploadMiddleware, processImageUpload } from "../services/imageUpload.js"
 import { syncBusinessBrandListings } from "../services/businessBrandSync.js"
+import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
+import { creatorHiddenBrandFilter, creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 
 // Shared memory-based image upload handling for both brand and business profile images.
 export const uploadBrandImageMiddleware = imageUploadMiddleware
@@ -63,6 +65,7 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
     imageMime: _imageMime,
     emailVerificationHistory: _emailVerificationHistory,
     aiContext: _aiContext,
+    creatorDirectoryVisibilityOverride: _creatorDirectoryVisibilityOverride,
     ...rest
   } = doc
   // Filtra emails marcados como inválidos (bounced) — escondidos automaticamente
@@ -86,6 +89,9 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
     // New AI-generated drafts are explicitly hidden until reviewed.
     description: brandDescriptionHiddenFromCreators(doc) ? "" : rest.description,
     emailList,
+    visibleToCreators: typeof doc.creatorDirectoryVisibilityOverride === "boolean"
+      ? doc.creatorDirectoryVisibilityOverride
+      : doc.sourceWorkspaceVisible !== false,
     isWeCollabBusinessBrand: Boolean(doc.sourceWorkspaceId),
     // The image endpoint is mutable for a given brand. Include a version so
     // browsers/CDNs don't keep showing the previous upload after replacement.
@@ -113,25 +119,34 @@ export async function listBrands(req: Request, res: Response) {
       limit = "10",
       sortBy: sortByParam,
       tagsMode,
+      visibility: visibilityParam,
     } = req.query as Record<string, string>
 
     const pageNum  = Math.max(parseInt(page || "1", 10), 1)
     const limitNum = Math.min(Math.max(parseInt(limit || "10", 10), 1), 100)
 
     const filter: any = {}
-    // Workspace-synced brands can be hidden from the Creator directory by
-    // their Business owner. Ordinary admin-managed brands remain listed.
-    filter.sourceWorkspaceVisible = { $ne: false }
+    const visibilityClauses: any[] = []
+    const isAdminView = req.user?.role === "Adm"
+    const visibility = isAdminView && ["all", "visible", "hidden"].includes(visibilityParam)
+      ? visibilityParam
+      : isAdminView ? "all" : "visible"
+
+    if (visibility === "visible") {
+      visibilityClauses.push(creatorVisibleBrandFilter())
+    } else if (visibility === "hidden") {
+      visibilityClauses.push(creatorHiddenBrandFilter())
+    }
 
     // busca textual
     if (q && q.trim()) {
       const term = q.trim().toLowerCase()
       const rxPrefix   = new RegExp("^" + escapeRegExp(term))
       const rxContains = new RegExp(escapeRegExp(term), "i")
-      filter.$or = [
+      visibilityClauses.push({ $or: [
         { nameLower: rxPrefix },
         { description: { $regex: rxContains } },
-      ]
+      ] })
     }
 
     // filtro de tags
@@ -157,6 +172,7 @@ export async function listBrands(req: Request, res: Response) {
         $options: "i",
       }
     }
+    if (visibilityClauses.length) filter.$and = visibilityClauses
 
     const allowedSorts = ["popular", "replyRate", "contacts", "newest", "name"]
     const sortBy = allowedSorts.includes(sortByParam) ? sortByParam : "popular"
@@ -258,7 +274,10 @@ export async function listBrands(req: Request, res: Response) {
 export async function getBrand(req: Request, res: Response) {
   try {
     const brand = await Brand.findById(req.params.id).lean()
-    if (!brand) {
+    // An admin-hidden brand must stay unavailable even when someone opens a
+    // stale direct URL. Workspace owners can still preview their own listing
+    // while it is hidden from the directory, as they could before this flag.
+    if (!brand || brand.creatorDirectoryVisibilityOverride === false) {
       return res.status(404).json({ error: "Brand not found" })
     }
     const includeBounced = String(req.query.includeBounced || "") === "true"
@@ -273,12 +292,13 @@ export async function getBrand(req: Request, res: Response) {
 // ============================
 export async function createBrand(req: Request, res: Response) {
   try {
-    const { name, description, tags, emailList, descriptionGeneratedByAi } = req.body as {
+    const { name, description, tags, emailList, descriptionGeneratedByAi, visibleToCreators } = req.body as {
       name?: string
       description?: string
       tags?: string[]
       emailList?: IncomingEmail[]
       descriptionGeneratedByAi?: boolean
+      visibleToCreators?: boolean
     }
 
     const normalizedTags = Array.isArray(tags)
@@ -287,6 +307,12 @@ export async function createBrand(req: Request, res: Response) {
     if (!name || !description || !Array.isArray(tags) || tags.length > 2 || normalizedTags.length < 1 || normalizedTags.length > 2 || new Set(normalizedTags.map(tag => tag.toLowerCase())).size !== normalizedTags.length) {
       return res.status(400).json({
         error: "Invalid payload: name, description and at least 1 (up to 2) distinct tags are required",
+      })
+    }
+    if (description.trim().length > BRAND_DESCRIPTION_MAX_LENGTH) {
+      return res.status(400).json({
+        error: "brand_description_too_long",
+        maxLength: BRAND_DESCRIPTION_MAX_LENGTH,
       })
     }
 
@@ -303,6 +329,7 @@ export async function createBrand(req: Request, res: Response) {
       description: description.trim(),
       tags: normalizedTags,
       emailList: emails,
+      creatorDirectoryVisibilityOverride: typeof visibleToCreators === "boolean" ? visibleToCreators : null,
       ...(descriptionGeneratedByAi === true ? { aiContext: { descriptionNeedsReview: true, descriptionHiddenFromCreators: true } } : {}),
     })
 
@@ -327,26 +354,51 @@ export async function updateBrand(req: Request, res: Response) {
       "aiContext.summary": 1,
       "aiContext.descriptionNeedsReview": 1,
     }).lean()
-    if (existingBrand?.sourceWorkspaceId) {
+    const requestedKeys = Object.keys(req.body || {})
+    const visibilityOnlyUpdate = requestedKeys.length === 1
+      && requestedKeys[0] === "visibleToCreators"
+      && typeof req.body?.visibleToCreators === "boolean"
+    if (existingBrand?.sourceWorkspaceId && !visibilityOnlyUpdate) {
       return res.status(409).json({ error: "business_brand_managed_in_workspace" })
     }
-    const { name, description, tags, emailList } = req.body as {
+    const { name, description, tags, emailList, descriptionReviewed, visibleToCreators } = req.body as {
       name?: string
       description?: string
       tags?: string[]
       emailList?: IncomingEmail[]
+      descriptionReviewed?: boolean
+      visibleToCreators?: boolean
     }
 
     const update: any = {}
 
+    if (visibleToCreators !== undefined) {
+      if (typeof visibleToCreators !== "boolean") {
+        return res.status(400).json({ error: "visibleToCreators must be a boolean" })
+      }
+      update.creatorDirectoryVisibilityOverride = visibleToCreators
+    }
+
     if (name) update.name = name.trim()
     if (description !== undefined) {
+      if (description.trim().length > BRAND_DESCRIPTION_MAX_LENGTH) {
+        return res.status(400).json({
+          error: "brand_description_too_long",
+          maxLength: BRAND_DESCRIPTION_MAX_LENGTH,
+        })
+      }
       update.description = description.trim()
       if (description.trim() !== String(existingBrand?.description || "") && brandDescriptionNeedsReview(existingBrand)) {
         // A deliberate admin edit promotes the copy to human-reviewed text.
         update["aiContext.descriptionNeedsReview"] = false
         update["aiContext.descriptionHiddenFromCreators"] = false
       }
+    }
+    if (descriptionReviewed === true) {
+      // The admin form's Save action explicitly approves the displayed copy,
+      // including the case where the reviewed draft matches the stored text.
+      update["aiContext.descriptionNeedsReview"] = false
+      update["aiContext.descriptionHiddenFromCreators"] = false
     }
 
     if (tags !== undefined) {

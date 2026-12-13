@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, AlertTriangle, HelpCircle, Loader2, RotateCcw, Send, Reply, Clock3, Check, ChevronDown, Search as SearchIcon } from "lucide-react"
+import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, AlertTriangle, HelpCircle, Loader2, RotateCcw, Send, Reply, Clock3, Check, ChevronDown, Eye, EyeOff, Search as SearchIcon } from "lucide-react"
 import EmailVerifiedBadge from "../components/EmailVerifiedBadge"
 import WeCollabVerifiedBadge from "../components/WeCollabVerifiedBadge"
 import InputText from "../components/InputText"
@@ -8,6 +8,7 @@ import BrandsSearch from "../components/Search"
 import BrandsFilter from "../components/BrandsFilter"
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
+import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription"
 import {
   isAdmin,
   listBrands,
@@ -35,7 +36,6 @@ type ViewMode = "grid" | "list"
 const PER_PAGE_OPTIONS = [12, 24, 48]
 const LS_VIEW = "admBrandsView"
 const LS_PER_PAGE = "admBrandsPerPage"
-
 function isPlatformMailboxAddress(email: unknown) {
   return String(email || "").trim().toLowerCase().endsWith("@wecollably.com")
 }
@@ -213,6 +213,7 @@ type BrandForm = {
   _id?: string
   name: string
   description: string
+  visibleToCreators: boolean
   tags: [string, string] | string[]
   emailList: BrandEmail[]
   imageUrl?: string
@@ -237,6 +238,7 @@ export default function AdmBrands() {
   const [newTagInput, setNewTagInput] = useState("")
   const [selectedBrand, setSelectedBrand] = useState<BrandForm | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [visibilityBusyId, setVisibilityBusyId] = useState<string | null>(null)
   const [emailActivityByBrand, setEmailActivityByBrand] = useState<Record<string, AdminBrandEmailActivitySummary>>({})
   const [emailActivityLoading, setEmailActivityLoading] = useState(false)
   const [emailActivityError, setEmailActivityError] = useState<string | null>(null)
@@ -270,6 +272,7 @@ export default function AdmBrands() {
   const [q, setQ] = useState("")
   const debouncedQ = useDebounced(q, 300)
   const [selectedTags, setSelectedTags] = useState<string[]>([])
+  const [visibilityFilter, setVisibilityFilter] = useState<"all" | "visible" | "hidden">("all")
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem(LS_VIEW)
@@ -281,7 +284,7 @@ export default function AdmBrands() {
   })
   useEffect(() => { localStorage.setItem(LS_VIEW, viewMode) }, [viewMode])
   useEffect(() => { localStorage.setItem(LS_PER_PAGE, String(perPage)) }, [perPage])
-  useEffect(() => { setPage(1) }, [perPage, selectedTags])
+  useEffect(() => { setPage(1) }, [perPage, selectedTags, visibilityFilter])
 
   // The tag list is derived from saved brands. New tags are added to the
   // current form immediately and become globally available after that brand is saved.
@@ -332,7 +335,7 @@ export default function AdmBrands() {
         setListLoading(true)
         // includeBounced=true → admin vê emails marcados como inválidos
         // (bouncedAt) pra poder corrigir/remover
-        const resp = await listBrands({ page, q: debouncedQ, tags: selectedTags, limit: perPage, includeBounced: true })
+        const resp = await listBrands({ page, q: debouncedQ, tags: selectedTags, limit: perPage, includeBounced: true, adminVisibility: visibilityFilter })
         if (!alive) return
         setPageBrands(resp.data)
         setTotalPages(resp.totalPages)
@@ -344,7 +347,7 @@ export default function AdmBrands() {
       }
     })()
     return () => { alive = false }
-  }, [page, debouncedQ, selectedTags, perPage, refreshKey])
+  }, [page, debouncedQ, selectedTags, visibilityFilter, perPage, refreshKey])
 
   // Totais reais (mensagens enviadas e respostas) para as brands da página atual.
   useEffect(() => {
@@ -405,6 +408,7 @@ export default function AdmBrands() {
       _id: b._id,
       name: b.name,
       description: b.description,
+      visibleToCreators: b.visibleToCreators !== false,
       tags: [b.tags?.[0] || "", b.tags?.[1] || ""],
       emailList: rows.length ? rows : [{ email: "", firstname: "", pro: false }],
       imageUrl: b.imageUrl,
@@ -426,6 +430,7 @@ export default function AdmBrands() {
     return {
       name: "",
       description: "",
+      visibleToCreators: true,
       tags: ["", ""],
       emailList: [{ email: "", firstname: "", pro: false }],
       imageUrl: undefined,
@@ -444,6 +449,34 @@ export default function AdmBrands() {
   // Setters
   function setField<K extends keyof BrandForm>(key: K, value: BrandForm[K]) {
     setSelectedBrand(prev => (prev ? { ...prev, [key]: value } : prev))
+  }
+  async function toggleSelectedBrandVisibility() {
+    if (!selectedBrand) return
+    const nextVisible = !selectedBrand.visibleToCreators
+    if (!selectedBrand._id) {
+      setField("visibleToCreators", nextVisible)
+      return
+    }
+    if (visibilityBusyId) return
+    const id = selectedBrand._id
+    setVisibilityBusyId(id)
+    try {
+      const updated = await updateBrand(id, { visibleToCreators: nextVisible })
+      setSelectedBrand((current) => current?._id === id
+        ? { ...current, visibleToCreators: updated.visibleToCreators !== false }
+        : current)
+      setPageBrands((current) => current.map((item) => item._id === id ? { ...item, ...updated } : item))
+      setToast({
+        type: "success",
+        message: nextVisible ? `${selectedBrand.name} is visible to creators.` : `${selectedBrand.name} is hidden from creators.`,
+      })
+      if (visibilityFilter !== "all") setPage(1)
+      setRefreshKey((key) => key + 1)
+    } catch (error: any) {
+      setToast({ type: "error", message: error?.message || "Could not update brand visibility." })
+    } finally {
+      setVisibilityBusyId(null)
+    }
   }
   function setTag(idx: 0 | 1, value: string) {
     setSelectedBrand(prev => {
@@ -503,6 +536,9 @@ export default function AdmBrands() {
     if ((!stats && emailActivityLoading) || emailActivityError) return true
     return activityFilter === "sent" ? (stats?.sentCount || 0) > 0 : (stats?.replyCount || 0) > 0
   })
+  const activeFilterCount = selectedTags.length
+    + (activityFilter !== "all" ? 1 : 0)
+    + (visibilityFilter !== "all" ? 1 : 0)
 
   // Map de índice da row → "unbouncing" pra mostrar loader só naquela linha
   const [unbouncing, setUnbouncing] = useState<number | null>(null)
@@ -570,6 +606,9 @@ export default function AdmBrands() {
   function validate(b: BrandForm): string | null {
     if (!b.name.trim()) return "Name is required."
     if (!b.description.trim()) return "Description is required."
+    if (b.description.trim().length > BRAND_DESCRIPTION_MAX_LENGTH) {
+      return `Description must be ${BRAND_DESCRIPTION_MAX_LENGTH} characters or fewer.`
+    }
     const tagValues = [0, 1].map((index) => String(b.tags?.[index] || "").trim()).filter(Boolean)
     if (tagValues.length === 0) return "Please choose at least 1 tag."
     if (tagValues.length === 2 && normalizeBrandTagKey(tagValues[0]) === normalizeBrandTagKey(tagValues[1])) return "Choose two different tags."
@@ -606,19 +645,21 @@ export default function AdmBrands() {
       const payload = {
         name: selectedBrand.name,
         description: selectedBrand.description,
+        visibleToCreators: selectedBrand.visibleToCreators,
         tags: [canonicalTagValue(selectedBrand.tags[0]), canonicalTagValue(selectedBrand.tags[1])].filter(Boolean),
         emailList: selectedBrand.emailList.map(r => ({
           email: r.email.trim(),
           firstname: r.firstname?.trim() || undefined,
           pro: !!r.pro,
         })),
-        descriptionGeneratedByAi: selectedBrand.aiContext?.descriptionNeedsReview === true,
+        // Saving the reviewed form is the admin's explicit approval of its
+        // description, even when the suggested copy matches the old text.
+        descriptionReviewed: true,
       }
-      const { descriptionGeneratedByAi, ...brandContent } = payload
 
       let saved: ApiBrand
       if (selectedBrand._id) {
-        saved = await updateBrand(selectedBrand._id, brandContent)
+        saved = await updateBrand(selectedBrand._id, payload)
       } else {
         saved = await createBrand(payload)
       }
@@ -638,8 +679,6 @@ export default function AdmBrands() {
         type: "success",
         message: selectedImage
           ? "Brand and image saved successfully."
-          : descriptionGeneratedByAi
-          ? "Brand saved. Add and save reviewed copy before its description appears to creators."
           : "Brand saved successfully.",
       })
     } catch (e: any) {
@@ -666,8 +705,8 @@ export default function AdmBrands() {
     }
   }
 
-  // Saved-brand research is separate from the curated description. New-brand
-  // previews can fill an evergreen summary for review before the brand is saved.
+  // AI research fills the editable description and tag fields as a draft. The
+  // admin reviews those fields and explicitly saves them with the normal form.
   const [refreshingAi, setRefreshingAi] = useState(false)
   async function handleFetchAiDescription() {
     if (!selectedBrand) return
@@ -687,22 +726,37 @@ export default function AdmBrands() {
       } else {
         const tags = (selectedBrand.tags || []).filter((t): t is string => !!t && t.trim() !== "")
         const research = await previewBrandAiContext({ name, tags })
-        aiContext = { ...research, descriptionNeedsReview: true }
+        aiContext = { ...research, descriptionNeedsReview: true, descriptionHiddenFromCreators: true }
         suggestedTags = research.suggestedTags || []
       }
       const tagSlots = [...new Set(suggestedTags.map((tag) => canonicalTagValue(tag)).filter(Boolean))].slice(0, 2)
-      setSelectedBrand(prev => prev ? {
-        ...prev,
-        ...(!prev._id ? { description: aiContext?.summary || prev.description } : {}),
-        tags: [tagSlots[0] || "", tagSlots[1] || ""],
-        aiContext: aiContext || prev.aiContext,
-      } : prev)
+      setSelectedBrand(prev => {
+        if (!prev) return prev
+        const currentTags = [
+          canonicalTagValue(prev.tags?.[0] || ""),
+          canonicalTagValue(prev.tags?.[1] || ""),
+        ]
+        const nextTags = [...currentTags]
+        if (tagSlots.length > 0) nextTags[0] = tagSlots[0]
+        if (tagSlots.length > 1) nextTags[1] = tagSlots[1]
+        if (tagSlots.length === 1 && normalizeBrandTagKey(nextTags[0]) === normalizeBrandTagKey(nextTags[1])) nextTags[1] = ""
+
+        const generatedDescription = String(aiContext?.summary || "").trim()
+        return {
+          ...prev,
+          ...(generatedDescription ? { description: generatedDescription } : {}),
+          tags: nextTags,
+          aiContext: generatedDescription && aiContext
+            ? { ...aiContext, descriptionNeedsReview: true, descriptionHiddenFromCreators: true }
+            : aiContext || prev.aiContext,
+        }
+      })
       const tagSummary = tagSlots.length ? ` Filled ${tagSlots.length} existing tag suggestion${tagSlots.length === 1 ? "" : "s"};` : " No existing tag fit was found;"
       setToast({
         type: "success",
         message: selectedBrand._id
-          ? `Brand research refreshed.${tagSummary} review and save the brand to apply tag changes. The curated description was left unchanged.`
-          : `AI research filled the description draft.${tagSummary} review the fields and save the brand.`,
+          ? `Brand research refreshed.${tagSummary} the description and suggested tags are in the form; review and save to apply them.`
+          : `AI research filled the description and tag fields.${tagSummary} review the fields and save the brand.`,
       })
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Failed to fetch AI description" })
@@ -791,9 +845,9 @@ export default function AdmBrands() {
           >
             <SlidersHorizontal size={16} />
             <span className="hidden sm:inline">Filters</span>
-            {(selectedTags.length > 0 || activityFilter !== "all") && (
+            {activeFilterCount > 0 && (
               <span className="absolute -top-1 -right-1 sm:static text-[10px] sm:text-xs min-w-[18px] h-[18px] sm:h-auto px-1 sm:px-2 sm:py-0.5 rounded-full bg-[#2f2b54] text-white font-bold flex items-center justify-center">
-                {selectedTags.length + (activityFilter !== "all" ? 1 : 0)}
+                {activeFilterCount}
               </span>
             )}
           </button>
@@ -815,9 +869,9 @@ export default function AdmBrands() {
                 <div className="flex items-center gap-2">
                   <SlidersHorizontal size={18} className="text-[#2f2b54]" />
                   <h2 className="text-base font-bold text-[#2f2b54]">Filters</h2>
-                  {(selectedTags.length > 0 || activityFilter !== "all") && (
+                  {activeFilterCount > 0 && (
                     <span className="text-xs px-2 py-0.5 rounded-full bg-[#2f2b54] text-white font-bold">
-                      {selectedTags.length + (activityFilter !== "all" ? 1 : 0)}
+                      {activeFilterCount}
                     </span>
                   )}
                 </div>
@@ -840,6 +894,28 @@ export default function AdmBrands() {
                   }
                   onClear={() => setSelectedTags([])}
                 />
+                <div className="mt-6 border-t border-[#e6e8ec] pt-5">
+                  <h3 className="text-sm font-bold text-[#2f2b54]">Creator visibility</h3>
+                  <p className="mb-3 mt-1 text-xs text-[#64748b]">Show brands that are visible or hidden from the Creator directory.</p>
+                  <div className="flex flex-col gap-2">
+                    {([
+                      ["all", "All brands"],
+                      ["visible", "Visible to creators"],
+                      ["hidden", "Hidden from creators"],
+                    ] as const).map(([value, label]) => (
+                      <label key={value} className="flex cursor-pointer items-center gap-2.5 text-sm text-[#2f2b54]">
+                        <input
+                          type="radio"
+                          name="brand-visibility-filter"
+                          checked={visibilityFilter === value}
+                          onChange={() => setVisibilityFilter(value)}
+                          className="h-4 w-4 accent-[#2f2b54]"
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
                 <div className="mt-6 pt-5 border-t border-[#e6e8ec]">
                   <div className="flex items-center justify-between gap-3 mb-1">
                     <h3 className="text-sm font-bold text-[#2f2b54]">Email activity</h3>
@@ -868,9 +944,9 @@ export default function AdmBrands() {
                 </div>
               </div>
               <div className="border-t border-[#e6e8ec] px-5 py-3 flex justify-end gap-2">
-                {(selectedTags.length > 0 || activityFilter !== "all") && (
+                {activeFilterCount > 0 && (
                   <button
-                    onClick={() => { setSelectedTags([]); setActivityFilter("all") }}
+                    onClick={() => { setSelectedTags([]); setActivityFilter("all"); setVisibilityFilter("all") }}
                     className="px-4 py-2 text-sm font-semibold text-[#64748b] hover:text-[#2f2b54] transition"
                   >
                     Clear all
@@ -907,7 +983,7 @@ export default function AdmBrands() {
             </div>
             <h2 className="text-base font-bold text-[#2f2b54]">No brands found</h2>
             <p className="text-sm text-[#64748b]">
-              {q || selectedTags.length > 0
+              {q || selectedTags.length > 0 || visibilityFilter !== "all"
                 ? "Nothing matches the current search/filters."
                 : "Create your first brand to get started."}
             </p>
@@ -930,12 +1006,13 @@ export default function AdmBrands() {
               const verifiedCount = allEmails.filter((e: any) => e?.lastDeliveredAt && !e?.bouncedAt).length
               const bouncedCount  = allEmails.filter((e: any) => e?.bouncedAt).length
               const unknownCount  = allEmails.length - verifiedCount - bouncedCount
+              const brandVisible = brand.visibleToCreators !== false
               return (
-                <button
+                <div
                   key={brand._id}
-                  onClick={() => pickBrand(brand)}
-                  className="text-left flex items-start gap-3 p-4 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:shadow-md transition"
+                  className="relative rounded-2xl border border-[#e6e8ec] bg-white transition hover:border-[#2f2b54]/40 hover:shadow-md"
                 >
+                  <button type="button" onClick={() => pickBrand(brand)} className="flex w-full items-start gap-3 p-4 pr-14 text-left">
                   <div className="w-14 h-14 rounded-xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] shrink-0 overflow-hidden flex items-center justify-center">
                     {brand.imageUrl ? (
                       <img src={toPublicUrl(brand.imageUrl)} alt={brand.name} loading="lazy" className="w-full h-full object-cover" />
@@ -981,7 +1058,16 @@ export default function AdmBrands() {
                       </span>
                     </div>
                   </div>
-                </button>
+                  </button>
+                  <span
+                    role="img"
+                    aria-label={brandVisible ? `${brand.name} is visible to creators` : `${brand.name} is hidden from creators`}
+                    title={brandVisible ? "Visible to creators" : "Hidden from creators"}
+                    className={`absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full border shadow-sm ${brandVisible ? "border-[#e5def2] bg-white text-[#6f5aa5]" : "border-[#e8e4ee] bg-[#f5f3f8] text-[#9a93a8]"}`}
+                  >
+                    {brandVisible ? <Eye size={15} /> : <EyeOff size={15} />}
+                  </span>
+                </div>
               )
             })}
           </div>
@@ -996,12 +1082,13 @@ export default function AdmBrands() {
               const verifiedCount = allEmails.filter((e: any) => e?.lastDeliveredAt && !e?.bouncedAt).length
               const bouncedCount  = allEmails.filter((e: any) => e?.bouncedAt).length
               const unknownCount  = allEmails.length - verifiedCount - bouncedCount
+              const brandVisible = brand.visibleToCreators !== false
               return (
-                <button
+                <div
                   key={brand._id}
-                  onClick={() => pickBrand(brand)}
-                  className="group flex items-center gap-4 px-4 py-3 rounded-2xl border border-[#e6e8ec] bg-white hover:border-[#2f2b54]/40 hover:bg-[#f8f9fb] transition text-left"
+                  className="group relative rounded-2xl border border-[#e6e8ec] bg-white transition hover:border-[#2f2b54]/40 hover:bg-[#f8f9fb]"
                 >
+                  <button type="button" onClick={() => pickBrand(brand)} className="flex w-full items-center gap-4 px-4 py-3 pr-14 text-left">
                   <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center shrink-0 overflow-hidden">
                     {brand.imageUrl ? (
                       <img src={toPublicUrl(brand.imageUrl)} alt={brand.name} loading="lazy" className="w-full h-full object-cover" />
@@ -1043,7 +1130,16 @@ export default function AdmBrands() {
                       </span>
                     )}
                   </div>
-                </button>
+                  </button>
+                  <span
+                    role="img"
+                    aria-label={brandVisible ? `${brand.name} is visible to creators` : `${brand.name} is hidden from creators`}
+                    title={brandVisible ? "Visible to creators" : "Hidden from creators"}
+                    className={`absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full border shadow-sm ${brandVisible ? "border-[#e5def2] bg-white text-[#6f5aa5]" : "border-[#e8e4ee] bg-[#f5f3f8] text-[#9a93a8]"}`}
+                  >
+                    {brandVisible ? <Eye size={15} /> : <EyeOff size={15} />}
+                  </span>
+                </div>
               )
             })}
           </div>
@@ -1137,13 +1233,36 @@ export default function AdmBrands() {
                   <>
                 {/* Name */}
                 <div>
-                  <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">Brand name *</label>
-                  <InputText
-                    placeholder="e.g. Glow Recipe"
-                    className="w-full"
-                    value={selectedBrand.name}
-                    onChange={(e) => setField("name", e.target.value)}
-                  />
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <label className="text-xs font-bold text-[#2f2b54] block uppercase tracking-wide">Brand name *</label>
+                    <span className={`text-[10px] font-semibold ${selectedBrand.visibleToCreators ? "text-emerald-700" : "text-amber-700"}`}>
+                      {selectedBrand.visibleToCreators ? "Visible to creators" : "Hidden from creators"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <InputText
+                        placeholder="e.g. Glow Recipe"
+                        className="w-full"
+                        value={selectedBrand.name}
+                        onChange={(e) => setField("name", e.target.value)}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!!selectedBrand._id && visibilityBusyId === selectedBrand._id}
+                      aria-label={selectedBrand.visibleToCreators ? "Hide brand from creators" : "Show brand to creators"}
+                      aria-pressed={selectedBrand.visibleToCreators}
+                      title={selectedBrand.visibleToCreators ? "Visible to creators · click to hide" : "Hidden from creators · click to show"}
+                      onClick={() => void toggleSelectedBrandVisibility()}
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-50 ${selectedBrand.visibleToCreators ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"}`}
+                    >
+                      {selectedBrand._id && visibilityBusyId === selectedBrand._id
+                        ? <Loader2 size={16} className="animate-spin" />
+                        : selectedBrand.visibleToCreators ? <Eye size={17} /> : <EyeOff size={17} />}
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-[10px] leading-4 text-[#89839a]">Hidden brands stay saved in admin and can be made visible again at any time.</p>
                 </div>
 
                 {/* Image — drop-zone style */}
@@ -1224,13 +1343,14 @@ export default function AdmBrands() {
                   {selectedBrand.aiContext?.descriptionNeedsReview && (
                     <div className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
                       {selectedBrand.aiContext.descriptionHiddenFromCreators
-                        ? "This AI-generated description is hidden from creators until you edit and save reviewed copy. Manager recommendations also ignore it until review."
-                        : "This legacy description remains visible to creators, but Manager treats it as unreviewed and excludes it from recommendations until you edit and save reviewed copy."}
+                        ? "Review this AI draft, then save the form to publish it to creators and use it in Manager recommendations."
+                        : "This legacy description remains visible to creators, but Manager excludes it from recommendations until you review and save the form."}
                     </div>
                   )}
                   <textarea
                     className="w-full min-h-[120px] rounded-2xl border border-[#e6e8ec] bg-white p-4 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20 resize-y"
-                    placeholder="What does this brand do? Tone of voice, ideal collab style… Use AI fetch to draft an evergreen summary for review."
+                    maxLength={BRAND_DESCRIPTION_MAX_LENGTH}
+                    placeholder="Keep it concise: about two short paragraphs on the brand, its tone, and ideal collaborations."
                     value={selectedBrand.description}
                     onChange={(e) => setSelectedBrand(prev => prev ? {
                       ...prev,
@@ -1240,6 +1360,12 @@ export default function AdmBrands() {
                         : prev.aiContext,
                     } : prev)}
                   />
+                  <div className="mt-1.5 flex items-center justify-between gap-3 text-[11px] text-[#89839a]">
+                    <span>Maximum {BRAND_DESCRIPTION_MAX_LENGTH} characters · about two short paragraphs.</span>
+                    <span className={`shrink-0 font-semibold ${selectedBrand.description.length >= BRAND_DESCRIPTION_MAX_LENGTH ? "text-amber-700" : ""}`}>
+                      {selectedBrand.description.length}/{BRAND_DESCRIPTION_MAX_LENGTH}
+                    </span>
+                  </div>
                   {selectedBrand.aiContext?.summary && (
                     <section className="mt-3 rounded-2xl border border-[#e7e2f0] bg-[#faf9fd] p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
