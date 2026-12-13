@@ -811,6 +811,17 @@ export async function getPublicCreatorProfile(slug: string): Promise<PublicCreat
   return data as PublicCreatorProfile
 }
 
+export async function getMyCreatorProfilePreview(): Promise<PublicCreatorProfile> {
+  const res = await apiFetch(`${BASE_URL}/user/me/creator-preview`, {
+    method: "GET",
+    globalLoading: false,
+    cache: "no-store",
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load your creator profile preview")
+  return data as PublicCreatorProfile
+}
+
 export type BusinessRole = "owner" | "admin" | "sender" | "viewer" | "custom"
 export const BUSINESS_CATEGORIES = [
   "Beauty & Personal Care",
@@ -876,12 +887,13 @@ export type BusinessCustomRole = {
 }
 export type BusinessWorkspaceOverview = {
   workspace: BusinessWorkspaceProfile
+  sharedMailboxEmail?: string
   membership: { userId: string; role: BusinessRole; customRoleId?: string | null; customRoleName?: string | null; ownMailboxId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators?: boolean; firstName?: string }
   team: Array<{ userId: string; role: BusinessRole; customRoleId?: string | null; customRoleName?: string; roleBasePermissions: BusinessAccessPermissions; permissionsCustomized: boolean; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; status: string; accountStatus: "pending_setup" | "active"; name: string; email: string; platformEmail: string; joinedAt?: string }>
   teamPagination: { page: number; pageSize: number; total: number; totalPages: number }
   invitations: Array<{ id: string; firstName: string; lastName: string; email: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; expiresAt: string; createdAt: string }>
   roles: BusinessCustomRole[]
-  mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; isPrimary: boolean; isActive: boolean; createdAt?: string }>
+  mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; mailboxType?: "workspace" | "member" | "custom"; isPrimary: boolean; isActive: boolean; createdAt?: string }>
   platformEmail: string
   mailDomain: string
 }
@@ -1142,6 +1154,10 @@ export async function listBusinessConversations(options: {
     if (value !== undefined && value !== "") params.set(key, String(value))
   }
   return businessRequest<{ data: BusinessConversation[]; total: number; page: number; limit: number; pages: number; counts: { inbox: number; archive: number; trash: number; categories: Record<string, number> } }>(`/business/me/inbox/conversations?${params.toString()}`)
+}
+
+export function getBusinessInboxUnreadSummary() {
+  return businessRequest<{ unreadByMailbox: Record<string, number>; totalUnread: number }>("/business/me/inbox/unread-summary")
 }
 
 export function getBusinessInAppInboxNotifications(after: string) {
@@ -1613,6 +1629,12 @@ export type AiTeamUsage = {
   byModel: Array<{ _id: string | null; calls: number; inputTokens: number; outputTokens: number; credits: number; estimatedCostUsd: number | null }>
   daily: Array<{ _id: string; calls: number; tokens: number; credits: number }>
   byUser: Array<{ userId: string; name: string; email: string; plan: string; calls: number; inputTokens: number; outputTokens: number; totalTokens: number; credits: number; failed: number; estimatedCostUsd: number | null }>
+  providerUsage?: {
+    calls: number
+    estimatedCostUsd: number | null
+    byProvider: Array<{ provider: string; operation: string; model: string; unit: string; calls: number; quantity: number; estimatedCostUsd: number | null; unpricedCalls: number }>
+    byUser: Array<{ userId: string; name: string; email: string; plan: string; provider: string; calls: number; voyageTokens: number; audioMinutes: number; estimatedCostUsd: number | null }>
+  }
 }
 export type AdminAiTeamPlatformControl = { managerChatEnabled: boolean; updatedAt: string | null }
 
@@ -1859,23 +1881,6 @@ export type AdminOverview = {
     signups:  Array<{ date: string; count: number }>
     outbound: Array<{ date: string; count: number }>
     inbound:  Array<{ date: string; count: number }>
-  }
-  ai: {
-    lifetime: {
-      calls: number
-      promptTokens: number
-      completionTokens: number
-      totalTokens: number
-      credits: number
-      estCostUSD: number
-    }
-    thisMonth: { calls: number; totalTokens: number; credits: number }
-    last24h:   { calls: number; promptTokens?: number; completionTokens?: number; totalTokens: number; credits: number; estCostUSD?: number }
-    last7d?:   { calls: number; promptTokens: number; completionTokens: number; totalTokens: number; credits: number; estCostUSD: number }
-    last30d?:  { calls: number; promptTokens: number; completionTokens: number; totalTokens: number; credits: number; estCostUSD: number }
-    activeUsersInRange: number
-    trend: Array<{ date: string; count: number; credits: number }>
-    topConsumers: Array<{ userId: string; name: string; email: string; plan: string; calls: number; credits: number }>
   }
   // Access log — derivado de `sessions` do Better Auth (sem instrumentação extra).
   // Logout exato não existe; totalTimeMs é estimativa (sum updatedAt - createdAt).
@@ -2443,6 +2448,8 @@ export type AdminEmailRow = {
   toAddress: string
   createdAt: string
   firstOpenAt: string | null
+  firstActionableOpenAt: string | null
+  openSignalClassification: "open_signal" | "suspected_automated" | "unverified" | "none"
   openCount: number
   error: string | null
   isFollowup: boolean
@@ -2468,7 +2475,16 @@ export type AdminEmailDetail = AdminEmailRow & {
   messageId: string | null
   inReplyTo: string | null
   references: string | null
-  openEvents: Array<{ at: string; ip: string; ua: string }>
+  openEvents: Array<{
+    at: string
+    ip: string
+    ua: string
+    classification?: "open_signal" | "suspected_automated"
+    reason?: string
+    reasons?: string[]
+    secondsAfterSend?: number | null
+    proxyHint?: boolean
+  }>
 }
 
 export async function listAdminEmails(params: {
@@ -2682,6 +2698,8 @@ export type Brand = {
   /** Wide Business profile cover; falls back to bannerUrl for older brands. */
   profileBannerUrl?: string
   isWeCollabBusinessBrand?: boolean
+  /** Effective visibility in the Creator brand directory. */
+  visibleToCreators?: boolean
   createdAt?: string
   updatedAt?: string
   // Stats pré-computadas pra ranking + badges no card/popup.
@@ -2708,6 +2726,8 @@ export type ListBrandsParams = {
   // Admin-only: inclui emails com bouncedAt no payload pra UI poder mostrar
   // ícone de "email inválido" em vez de filtrar (comportamento normal).
   includeBounced?: boolean
+  /** Admin-only visibility filter; selecting it uses the protected admin listing. */
+  adminVisibility?: "all" | "visible" | "hidden"
   /** Evita bloquear a navegação quando a listagem é um dado secundário da página. */
   globalLoading?: boolean
 }
@@ -2791,9 +2811,11 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
     sortBy: params.sortBy,
     tagsMode: params.tagsMode,
     includeBounced: params.includeBounced ? "true" : undefined,
+    visibility: params.adminVisibility,
   })
 
-  const res = await apiFetch(`${BASE_URL}/brands?${query}`, { globalLoading: params.globalLoading ?? true })
+  const path = params.adminVisibility ? "/brands/admin" : "/brands"
+  const res = await apiFetch(`${BASE_URL}${path}?${query}`, { globalLoading: params.globalLoading ?? true })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to list brands")
   return data as ListBrandsResponse
@@ -2839,6 +2861,7 @@ export async function createBrand(payload: {
   tags: string[]
   emailList?: BrandEmail[]
   descriptionGeneratedByAi?: boolean
+  visibleToCreators?: boolean
 }): Promise<Brand> {
   const res = await apiFetch(`${BASE_URL}/brands`, {
     method: "POST",
@@ -2860,7 +2883,7 @@ export async function createBrand(payload: {
 // PUT /brands/:id (Admin)
 export async function updateBrand(
   id: string,
-  payload: Partial<{ name: string; description: string; tags: string[]; emailList: BrandEmail[] }>
+  payload: Partial<{ name: string; description: string; tags: string[]; emailList: BrandEmail[]; descriptionReviewed: boolean; visibleToCreators: boolean }>
 ): Promise<Brand> {
   const res = await apiFetch(`${BASE_URL}/brands/${id}`, {
     method: "PUT",
@@ -3588,8 +3611,10 @@ export type ConversationListItem = {
   followupMax: number
   nextFollowupAt: string | null
   deletedAt: string | null
-  // Último outbound aberto dentro da conversa (pixel transparente no email)
+  // Email pixel signals; these do not confirm that a person read the message.
   lastOutboundOpenedAt: string | null
+  lastOutboundOpenSignalAt: string | null
+  lastOutboundOpenClassification: "open_signal" | "suspected_automated" | "unverified" | "none"
   lastOutboundOpenCount: number
   // True se alguma message da thread tem anexo (metadata-only)
   hasAttachments: boolean
@@ -3630,7 +3655,9 @@ export type ThreadMessage = {
   isFollowup: boolean
   followupIndex: number | null
   firstOpenAt: string | null
+  firstActionableOpenAt: string | null
   openCount: number
+  openSignalClassification: "open_signal" | "suspected_automated" | "unverified" | "none"
   error: string | null
   attachments: Array<{ idx: number; filename: string; size: number; contentType: string; downloadable: boolean }>
 }
@@ -3998,7 +4025,12 @@ export type MarketingRecipientFilter = {
 
 export type MarketingStats = {
   recipients?: number
+  accountEmailRecipients?: number
+  wecollabInboxRecipients?: number
   sent?: number
+  resendSent?: number
+  internalSent?: number
+  wecollabInboxSent?: number
   failed?: number
   skippedOptOut?: number
   opened?: number
@@ -4032,6 +4064,8 @@ export type MarketingCampaign = {
   html: string
   senderAddress: string
   filter: MarketingRecipientFilter
+  includeWeCollabInbox: boolean
+  excludedUserIds: string[]
   status: "draft" | "scheduled" | "sending" | "sent" | "canceled"
   deliveryMode: MarketingDeliveryMode
   scheduledAt: string | null              // absolute mode
@@ -4222,6 +4256,8 @@ export async function createMarketingCampaign(payload: {
   name: string; subject: string; html: string
   senderAddress?: string
   filter?: MarketingRecipientFilter
+  includeWeCollabInbox?: boolean
+  excludedUserIds?: string[]
   deliveryMode?: MarketingDeliveryMode
   scheduledAt?: string | null
   scheduledLocalDate?: string | null
@@ -4249,6 +4285,8 @@ export async function updateMarketingCampaign(id: string, patch: Partial<{
   name: string; subject: string; html: string
   senderAddress: string
   filter: MarketingRecipientFilter
+  includeWeCollabInbox: boolean
+  excludedUserIds: string[]
   deliveryMode: MarketingDeliveryMode
   scheduledAt: string | null
   scheduledLocalDate: string | null
@@ -4298,16 +4336,40 @@ export async function restoreMarketingCampaign(id: string): Promise<MarketingCam
   return d.data
 }
 
-export async function previewMarketingRecipients(filter: MarketingRecipientFilter): Promise<{
+export type MarketingPreviewRecipient = {
+  userId: string
+  email: string
+  platformEmail: string | null
+  name: string
+  plan: PlanName | string
+  createdAt: string | null
+  optedOut: boolean
+  excluded: boolean
+}
+
+export async function previewMarketingRecipients(filter: MarketingRecipientFilter, options: {
+  includeWeCollabInbox?: boolean
+  excludedUserIds?: string[]
+  page?: number
+  search?: string
+} = {}): Promise<{
   total: number
   optOut: number
+  excluded: number
   effective: number
-  sample: Array<{ email: string; name: string; plan: PlanName | string; createdAt: string | null }>
+  accountEmailRecipients: number
+  wecollabInboxRecipients: number
+  deliveryTotal: number
+  page: number
+  pageSize: number
+  listedTotal: number
+  totalPages: number
+  recipients: MarketingPreviewRecipient[]
 }> {
   const res = await apiFetch(`${BASE_URL}/admin/marketing/campaigns/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ filter }),
+    body: JSON.stringify({ filter, ...options }),
   })
   const d = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(d?.error || "Failed to preview")
@@ -4452,6 +4514,8 @@ export type MarketingClickEvent = {
 export type MarketingSendRow = {
   id: string
   email: string
+  recipientType: "account_email" | "wecollab_inbox"
+  deliveryMethod: "resend" | "internal"
   userId: string | null
   userName: string | null
   userPlan: PlanName | null
@@ -4521,6 +4585,7 @@ export async function listTriggerSends(id: string, opts: MarketingDetailSendsFil
 export type MarketingSendLogRow = {
   id: string
   email: string
+  recipientType: "account_email" | "wecollab_inbox"
   userId: string | null
   userName: string | null
   userPlan: PlanName | null
@@ -4550,18 +4615,18 @@ export type MarketingSendsLogFilter = {
 // ===== Marketing stats (dashboard charts) =====
 export type MarketingStatsRange = { since: string; until: string; days: number }
 export type MarketingStatsTotals = {
-  sent: number; opened: number; clicked: number; bounced: number; unsub: number
+  sent: number; resendSent: number; internalSent: number; opened: number; clicked: number; bounced: number; unsub: number
   openRate: number; clickRate: number
 }
 export type MarketingStatsTimeseries = Array<{
-  date: string; sent: number; opened: number; clicked: number; bounced: number
+  date: string; sent: number; resendSent: number; internalSent: number; opened: number; clicked: number; bounced: number
 }>
 export type MarketingStatsBySource = {
-  campaign: { sent: number; opened: number; clicked: number }
-  trigger:  { sent: number; opened: number; clicked: number }
+  campaign: { sent: number; resendSent: number; internalSent: number; opened: number; clicked: number }
+  trigger:  { sent: number; resendSent: number; internalSent: number; opened: number; clicked: number }
 }
-export type MarketingStatsByHour = Array<{ hour: number; sent: number; opened: number }>
-export type MarketingStatsByPlan = Array<{ plan: string; sent: number; opened: number; clicked: number }>
+export type MarketingStatsByHour = Array<{ hour: number; sent: number; resendSent: number; internalSent: number; opened: number }>
+export type MarketingStatsByPlan = Array<{ plan: string; sent: number; resendSent: number; internalSent: number; opened: number; clicked: number }>
 export type MarketingStatsTopUrls = Array<{ url: string; clicks: number }>
 
 export type MarketingStatsResponse = {
