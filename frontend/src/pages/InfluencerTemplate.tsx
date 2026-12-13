@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2, Lock } from "lucide-react"
+import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2, Lock, Copy, Check, Mail, Repeat, Eye, AtSign } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
-import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, hasFollowups, hasOpenedNoReply, hasAiWriting, type PlanName, type PlanFeatures } from "../lib/api"
+import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, hasFollowups, hasOpenedNoReply, hasAiWriting, hasProContacts, type PlanName, type PlanFeatures } from "../lib/api"
 import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji, AiCreditsStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
@@ -14,7 +14,7 @@ import {
 
 type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
 
-type TemplateType = "initial" | "followup" | "opened_noreply"
+type TemplateType = "initial" | "followup" | "opened_noreply" | "signature"
 
 type Template = {
   id: string
@@ -22,6 +22,7 @@ type Template = {
   title: string
   body: string
   type?: TemplateType
+  signatureKey?: string
   attachments?: TemplateAttachment[]
   updatedAt?: string
   createdAt?: string
@@ -43,6 +44,10 @@ function htmlPreview(html: string, maxLen = 140): string {
   return text.length > maxLen ? text.slice(0, maxLen) + "…" : text
 }
 
+function hasTemplateBody(html: string): boolean {
+  return Boolean(htmlPreview(html, 1) || /<img\b[^>]*\bsrc\s*=\s*["'][^"']+["']/i.test(html || ""))
+}
+
 function formatRelative(iso?: string): string {
   if (!iso) return ""
   const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000)
@@ -62,9 +67,12 @@ export default function InfluencerTemplate() {
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [copiedSignatureVariable, setCopiedSignatureVariable] = useState(false)
+  const [activeTemplateType, setActiveTemplateType] = useState<TemplateType>("initial")
 
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [upgradeDefaultPlan, setUpgradeDefaultPlan] = useState<"pro" | "plus" | "max">("pro")
+  const [upgradeReason, setUpgradeReason] = useState("You've reached your plan's template limit. Pick a higher tier to get more.")
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
   // Fluxo de criação: card "+" tem 2 metades (Blank / AI). AI abre prompt modal → editor
@@ -138,13 +146,39 @@ export default function InfluencerTemplate() {
   const initialTemplates  = useMemo(() => allTemplates.filter((t) => (t.type || "initial") === "initial"), [allTemplates])
   const followupTemplates = useMemo(() => allTemplates.filter((t) => t.type === "followup"), [allTemplates])
   const openedNoreplyTemplates = useMemo(() => allTemplates.filter((t) => t.type === "opened_noreply"), [allTemplates])
+  const signatureTemplates = useMemo(() => allTemplates.filter((t) => t.type === "signature"), [allTemplates])
+
+  const templateCategories: Array<{
+    type: TemplateType
+    title: string
+    description: string
+    templates: Template[]
+    icon: React.ReactNode
+    color: string
+    accent: "default" | "pink"
+    locked?: boolean
+    plan?: string
+  }> = [
+    { type: "initial", title: "Initial outreach", description: "First email to a brand", templates: initialTemplates, icon: <Mail size={15} />, color: "bg-[#f0eaff] text-[#5e51a8]", accent: "default" },
+    { type: "followup", title: "Follow-ups", description: "Continue the same conversation", templates: followupTemplates, icon: <Repeat size={15} />, color: "bg-pink-50 text-[#bf2d99]", accent: "pink", locked: !hasFollowups(user?.planFeatures), plan: "Plus" },
+    { type: "opened_noreply", title: "Opened · no reply", description: "Follow up after an open", templates: openedNoreplyTemplates, icon: <Eye size={15} />, color: "bg-cyan-50 text-cyan-700", accent: "pink", locked: !hasOpenedNoReply(user?.planFeatures), plan: "Plus" },
+    { type: "signature", title: "Signatures", description: "Reusable email footers", templates: signatureTemplates, icon: <AtSign size={15} />, color: "bg-emerald-50 text-emerald-700", accent: "default", locked: !hasProContacts(user?.planFeatures), plan: "Pro" },
+  ]
+  const activeTemplateCategory = templateCategories.find((category) => category.type === activeTemplateType) || templateCategories[0]
 
   const used = allTemplates.length
   const remaining = useMemo(() => Math.max(templateLimit - used, 0), [templateLimit, used])
   const canCreate = remaining > 0
 
   function openNew(type: TemplateType = "initial") {
+    if (type === "signature" && !hasProContacts(user?.planFeatures)) {
+      setUpgradeDefaultPlan("pro")
+      setUpgradeReason("Custom email signatures are available on Pro and above.")
+      setShowUpgrade(true)
+      return
+    }
     if (!canCreate) {
+      setUpgradeReason("You've reached your plan's template limit. Pick a higher tier to get more.")
       setShowUpgrade(true)
       return
     }
@@ -153,9 +187,11 @@ export default function InfluencerTemplate() {
   }
 
   function openAiPrompt(type: TemplateType) {
-    if (!canCreate) { setShowUpgrade(true); return }
+    if (type === "signature") return
+    if (!canCreate) { setUpgradeReason("You've reached your plan's template limit. Pick a higher tier to get more."); setShowUpgrade(true); return }
     if (!hasAiWriting(user?.planFeatures)) {
       setUpgradeDefaultPlan("plus")
+      setUpgradeReason("AI template writing is available on Plus and Max.")
       setShowUpgrade(true)
       return
     }
@@ -207,7 +243,7 @@ export default function InfluencerTemplate() {
   }, [initialTemplates, canCreate, user?.planFeatures])
 
   async function runAiGenerate() {
-    if (!aiType) return
+    if (!aiType || aiType === "signature") return
     const prompt = aiPrompt.trim()
     if (prompt.length < 5) {
       setToast({ type: "error", message: "Tell me a bit more about what you want." })
@@ -354,6 +390,10 @@ export default function InfluencerTemplate() {
       setToast({ type: "info", message: "Give your template a name." })
       return
     }
+    if (!hasTemplateBody(editing.body)) {
+      setToast({ type: "info", message: editing.type === "signature" ? "Add signature content before saving." : "Add email body content before saving." })
+      return
+    }
     try {
       setSaving(true)
       await saveTemplate({
@@ -362,15 +402,28 @@ export default function InfluencerTemplate() {
         title: editing.title,
         body: editing.body,
         type: editing.type || "initial",
-        attachments: editing.attachments || [],
+        signatureKey: editing.signatureKey,
+        attachments: editing.type === "signature" ? [] : editing.attachments || [],
       })
       setEditing(null)
       setRefreshKey(k => k + 1)
-      setToast({ type: "success", message: "Template saved." })
+      setToast({ type: "success", message: editing.type === "signature" ? "Signature saved." : "Template saved." })
     } catch (e: any) {
       setToast({ type: "error", message: e?.message || "Error saving template." })
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function copySignatureVariable() {
+    if (!editing?.signatureKey) return
+    const token = `{{signature_${editing.signatureKey}}}`
+    try {
+      await navigator.clipboard.writeText(token)
+      setCopiedSignatureVariable(true)
+      window.setTimeout(() => setCopiedSignatureVariable(false), 1800)
+    } catch {
+      setToast({ type: "error", message: "Could not copy the signature variable." })
     }
   }
 
@@ -396,17 +449,26 @@ export default function InfluencerTemplate() {
   return (
     <main className="flex flex-col w-full h-full overflow-y-auto px-4 lg:px-10 pb-10">
       {/* Header */}
-      <div className="mt-10 flex items-start justify-between flex-wrap gap-3">
-        <div className="flex min-w-0 items-start gap-3">
-          <div>
-            <h1 className="text-2xl font-black tracking-tight text-[#2f2b54]">Templates</h1>
-            <p className="mt-1 text-sm text-[#77718f]">Create and manage reusable email templates for pitches and follow-ups.</p>
+      <div className="mt-10 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-black tracking-tight text-[#2f2b54]">Templates</h1>
+          <p className="mt-1 text-sm text-[#77718f]">Create reusable email templates, follow-ups, and signatures.</p>
+        </div>
+        <div className={`w-full shrink-0 rounded-2xl border p-3 sm:w-[245px] ${canCreate ? "border-[#e6e8ec] bg-white" : "border-amber-200 bg-amber-50/70"}`} aria-label={`${used} of ${templateLimit} templates used`}>
+          <div className="flex items-center gap-2.5">
+            <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${canCreate ? "bg-[#f0eaff] text-[#5e51a8]" : "bg-amber-100 text-amber-700"}`}>
+              <FileText size={16} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-[#2f2b54]">{used} of {templateLimit} templates used</p>
+              <p className={`mt-0.5 text-[10px] ${canCreate ? "text-[#77718f]" : "font-semibold text-amber-800"}`}>
+                {canCreate ? `${remaining} ${remaining === 1 ? "slot" : "slots"} remaining` : "Template limit reached"}
+              </p>
+            </div>
           </div>
-          <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
-            canCreate ? "bg-[#f0f2f6] text-[#2f2b54]" : "bg-amber-100 text-amber-700"
-          }`}>
-            {used}/{templateLimit}
-          </span>
+          <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-[#f0f2f6]" aria-hidden="true">
+            <div className={`h-full rounded-full transition-all ${canCreate ? "bg-gradient-to-r from-[#5e51a8] to-[#bf2d99]" : "bg-amber-500"}`} style={{ width: `${templateLimit > 0 ? Math.min(100, (used / templateLimit) * 100) : 0}%` }} />
+          </div>
         </div>
       </div>
 
@@ -446,58 +508,75 @@ export default function InfluencerTemplate() {
         )
       })()}
 
-      {/* ===== Initial outreach templates ===== */}
+      <section className="mt-6" aria-labelledby="template-categories-title">
+        <div className="mb-3">
+          <h2 id="template-categories-title" className="text-sm font-bold text-[#2f2b54]">Template types</h2>
+          <p className="mt-0.5 text-xs text-[#64748b]">Choose a category to see its templates.</p>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          {templateCategories.map((category) => {
+            const active = activeTemplateType === category.type
+            return (
+              <button
+                key={category.type}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setActiveTemplateType(category.type)}
+                className={`min-w-0 rounded-2xl border p-3.5 text-left transition sm:p-4 ${active ? "border-[#8b7bd0] bg-[#faf8ff] ring-1 ring-[#8b7bd0]/20" : "border-[#e6e8ec] bg-white hover:border-[#cfc5f4] hover:bg-[#fcfbff]"}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl ${category.color}`}>{category.icon}</span>
+                  <span className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums ${active ? "bg-[#2f2b54] text-white" : "bg-[#f0f2f6] text-[#64748b]"}`}>{category.templates.length}</span>
+                </div>
+                <div className="mt-3 flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-xs font-bold text-[#2f2b54]">{category.title}</span>
+                  {category.locked && <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[8px] font-bold uppercase text-amber-700">{category.plan}</span>}
+                </div>
+                <p className="mt-1 line-clamp-1 text-[10px] text-[#77718f]">{category.description}</p>
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
       <TemplateSection
-        title="Initial outreach"
-        subtitle="Sent as the first email to brand contacts. Subject required."
-        templates={initialTemplates}
-        canCreate={canCreate}
-        onCreateBlank={() => openNew("initial")}
-        onCreateAi={() => openAiPrompt("initial")}
+        title={activeTemplateCategory.title}
+        subtitle={activeTemplateType === "initial"
+          ? "Sent as the first email to brand contacts. Subject required."
+          : activeTemplateType === "followup"
+            ? "Sent on the same thread as the initial email — no subject."
+            : activeTemplateType === "opened_noreply"
+              ? <>For contacts who opened your email but did not reply. <span className="font-semibold text-[#bf2d99]">Other follow-ups stop when an open is detected.</span></>
+              : "Reusable email footers with a named variable."}
+        templates={activeTemplateCategory.templates}
+        canCreate={canCreate && (activeTemplateType !== "signature" || hasProContacts(user?.planFeatures))}
+        createLocked={activeTemplateType === "signature" && !hasProContacts(user?.planFeatures)}
+        hideAi={activeTemplateType === "signature"}
+        lockedPlan={activeTemplateType === "signature" ? "Pro" : "Plus"}
+        onCreateBlank={() => openNew(activeTemplateType)}
+        onCreateAi={() => openAiPrompt(activeTemplateType)}
         aiLocked={!hasAiWriting(user?.planFeatures)}
-        onUpgrade={() => { setUpgradeDefaultPlan("plus"); setShowUpgrade(true) }}
+        onUpgrade={() => {
+          const isSignature = activeTemplateType === "signature"
+          setUpgradeDefaultPlan(isSignature ? "pro" : "plus")
+          setUpgradeReason(isSignature ? "Custom email signatures are available on Pro and above." : "Automated follow-ups are available on Plus and Max.")
+          setShowUpgrade(true)
+        }}
         onEdit={openEdit}
-        emptyHint="Create your first outreach template to speed up sending."
+        emptyHint={activeTemplateType === "initial"
+          ? "Create your first outreach template to speed up sending."
+          : activeTemplateType === "followup"
+            ? "Follow-up templates keep the brand conversation going in the same thread."
+            : activeTemplateType === "opened_noreply"
+              ? "Create a separate follow-up for contacts who opened but did not reply."
+              : "Create a named signature with your contact details, social links, or a profile image."}
+        accent={activeTemplateCategory.accent}
+        lockedReason={activeTemplateType === "followup" && !hasFollowups(user?.planFeatures)
+          ? "Follow-up templates and automated follow-ups are available on Plus and Max."
+          : activeTemplateType === "opened_noreply" && !hasOpenedNoReply(user?.planFeatures)
+            ? "Opened-no-reply follow-ups are available on Plus and Max."
+            : undefined}
         gridDataTour="templates-section"
-      />
-
-      {/* ===== Follow-up templates ===== */}
-      <TemplateSection
-        title="Follow-ups"
-        subtitle="Sent on the same thread as the initial email — no subject."
-        templates={followupTemplates}
-        canCreate={canCreate}
-        onCreateBlank={() => openNew("followup")}
-        onCreateAi={() => openAiPrompt("followup")}
-        onEdit={openEdit}
-        emptyHint="Follow-up templates ping the brand again on the same thread. Plus and Max auto-send them based on a cadence you choose per send."
-        accent="pink"
-        lockedReason={!hasFollowups(user?.planFeatures) ? "Follow-up templates ping the brand again on the same thread. Plus and Max auto-send them based on a cadence you choose per send." : undefined}
-        onUpgrade={() => setShowUpgrade(true)}
-      />
-
-      {/* ===== Opened but no reply (condicional, requer open tracking) ===== */}
-      <TemplateSection
-        title="Opened but no reply"
-        subtitle={
-          <>
-            Targeted follow-up for contacts who OPENED your email but didn't reply — different
-            angle since they showed interest.
-            <br />
-            <span className="text-[#bf2d99] font-semibold">
-              ⓘ Other follow-ups cancelled once an open is detected
-            </span>
-          </>
-        }
-        templates={openedNoreplyTemplates}
-        canCreate={canCreate}
-        onCreateBlank={() => openNew("opened_noreply")}
-        onCreateAi={() => openAiPrompt("opened_noreply")}
-        onEdit={openEdit}
-        emptyHint="Sent only if the recipient opened a previous email but never replied. Acknowledges the open and tries a different hook."
-        accent="pink"
-        lockedReason={!hasOpenedNoReply(user?.planFeatures) ? "Sent only if the recipient opened a previous email but never replied. Acknowledges the open and tries a different hook." : undefined}
-        onUpgrade={() => setShowUpgrade(true)}
       />
 
       {/* ===================== EDIT MODAL ===================== */}
@@ -518,20 +597,27 @@ export default function InfluencerTemplate() {
                     <h2 className="text-base font-bold text-[#2f2b54] truncate">
                       {editing.id
                         ? `Edit "${editing.name || "untitled"}"`
-                        : `New ${editing.type === "opened_noreply" ? "opened-no-reply" : editing.type === "followup" ? "follow-up" : "initial"} template`}
+                        : editing.type === "signature"
+                          ? "New email signature"
+                          : `New ${editing.type === "opened_noreply" ? "opened-no-reply" : editing.type === "followup" ? "follow-up" : "initial"} template`}
                     </h2>
                     <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 uppercase tracking-wider shrink-0 ${
-                      editing.type === "initial"
+                      editing.type === "signature"
+                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        : editing.type === "initial"
                         ? "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"
                         : "bg-pink-100 text-pink-700 border border-pink-200"
                     }`}>
-                      {editing.type === "opened_noreply" ? "Opened but no reply"
+                      {editing.type === "signature" ? "Email signature"
+                        : editing.type === "opened_noreply" ? "Opened but no reply"
                         : editing.type === "followup" ? "Follow-up"
                         : "Initial"}
                     </span>
                   </div>
                   <p className="text-xs text-[#64748b] mt-0.5">
-                    {editing.type === "followup"
+                    {editing.type === "signature"
+                      ? "Build a reusable footer with your name, contact details, social links, or an image."
+                      : editing.type === "followup"
                       ? "Sent on the same thread as your initial email — no new subject."
                       : editing.type === "opened_noreply"
                       ? "Fires only if the recipient opened a previous email but hasn't replied. Same thread, no subject."
@@ -567,6 +653,28 @@ export default function InfluencerTemplate() {
                   />
                 </div>
 
+                {editing.type === "signature" && (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-emerald-900">Reusable signature variable</p>
+                        {editing.signatureKey ? (
+                          <code className="mt-1 inline-block break-all text-xs text-emerald-800">{`{{signature_${editing.signatureKey}}}`}</code>
+                        ) : (
+                          <p className="mt-1 text-xs text-emerald-800">Save this signature to generate its unique variable.</p>
+                        )}
+                      </div>
+                      {editing.signatureKey && (
+                        <button type="button" onClick={copySignatureVariable} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100">
+                          {copiedSignatureVariable ? <Check size={12} /> : <Copy size={12} />}
+                          {copiedSignatureVariable ? "Copied" : "Copy variable"}
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-emerald-800/80">This stores the signature and its reference. Automatic insertion into sent emails will be connected separately.</p>
+                  </div>
+                )}
+
                 {/* Subject só faz sentido pra initial; follow-up e opened_noreply vão na mesma thread */}
                 {editing.type === "initial" && (
                   <div data-tour="template-subject">
@@ -585,7 +693,7 @@ export default function InfluencerTemplate() {
 
                 <div data-tour="template-editor-body">
                   <label className="text-xs font-bold text-[#2f2b54] mb-2 block uppercase tracking-wide">
-                    Body
+                    {editing.type === "signature" ? "Signature body" : "Body"}
                   </label>
                   <SimpleEmailEditor
                     value={editing.body}
@@ -595,7 +703,7 @@ export default function InfluencerTemplate() {
                 </div>
 
                 {/* Attachments */}
-                <div data-tour="template-attachments">
+                {editing.type !== "signature" && <div data-tour="template-attachments">
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide">
                       Attachments
@@ -642,7 +750,7 @@ export default function InfluencerTemplate() {
                       ))}
                     </div>
                   )}
-                </div>
+                </div>}
               </div>
 
               {/* Footer */}
@@ -693,7 +801,7 @@ export default function InfluencerTemplate() {
                     data-tour="template-save"
                     className="flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition disabled:opacity-50"
                   >
-                    {saving ? "Saving…" : editing.id ? "Save changes" : "Create template"}
+                    {saving ? "Saving…" : editing.id ? "Save changes" : editing.type === "signature" ? "Create signature" : "Create template"}
                   </button>
                 </div>
               </div>
@@ -811,7 +919,7 @@ export default function InfluencerTemplate() {
           monthEmailsSent: user?.monthEmailsSent,
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
-        reason={`You've reached your ${plan} plan template limit. Pick a higher tier to get more.`}
+        reason={upgradeReason}
         defaultPlan={upgradeDefaultPlan}
       />
       <Toast
@@ -863,11 +971,14 @@ type TemplateSectionProps = {
   // follow-ups ou opened-no-reply. Texto descreve o que a feature faz.
   lockedReason?: string
   onUpgrade?: () => void
+  createLocked?: boolean
+  lockedPlan?: string
+  hideAi?: boolean
 }
 
 function TemplateSection({
   title, subtitle, templates, canCreate, onCreateBlank, onCreateAi, onEdit, emptyHint, accent = "default",
-  lockedReason, onUpgrade, gridDataTour, aiLocked = false,
+  lockedReason, onUpgrade, gridDataTour, aiLocked = false, createLocked = false, lockedPlan = "Plus", hideAi = false,
 }: TemplateSectionProps) {
   const pillCls = accent === "pink"
     ? "bg-pink-100 text-pink-700 border border-pink-200"
@@ -886,7 +997,7 @@ function TemplateSection({
           )}
           {lockedReason && (
             <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-400 to-pink-500 text-white inline-flex items-center gap-1">
-              <Lock size={9} /> Plus
+              <Lock size={9} /> {lockedPlan}
             </span>
           )}
         </div>
@@ -909,7 +1020,7 @@ function TemplateSection({
             </button>
           )}
         </div>
-      ) : templates.length === 0 && !canCreate ? (
+      ) : templates.length === 0 && !canCreate && !createLocked ? (
         <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] px-5 py-8 text-center">
           <p className="text-xs text-[#64748b] max-w-md mx-auto">{emptyHint}</p>
         </div>
@@ -917,6 +1028,7 @@ function TemplateSection({
         <div data-tour={gridDataTour} className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
           {templates.map((t) => {
             const bodyPreview = htmlPreview(t.body, 160)
+            const imageOnlySignature = t.type === "signature" && !bodyPreview && /<img\b/i.test(t.body || "")
             return (
               <button
                 key={t.id}
@@ -926,6 +1038,11 @@ function TemplateSection({
                 <h3 className="text-sm font-bold text-[#2f2b54] truncate w-full">
                   {t.name || "(no name)"}
                 </h3>
+                {t.signatureKey && (
+                  <code className="break-all rounded-md bg-emerald-50 px-2 py-1 text-[10px] text-emerald-700">
+                    {`{{signature_${t.signatureKey}}}`}
+                  </code>
+                )}
                 {t.title && (
                   <p className="text-xs text-[#64748b] truncate w-full">
                     <span className="font-semibold">Subject:</span> {t.title}
@@ -935,7 +1052,7 @@ function TemplateSection({
                   className="text-xs text-[#64748b] leading-relaxed break-words w-full"
                   style={{ display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}
                 >
-                  {bodyPreview || "(empty)"}
+                  {bodyPreview || (imageOnlySignature ? "Image-based signature" : "(empty)")}
                 </p>
                 <div className="mt-auto pt-3 w-full flex items-center justify-between gap-3 min-w-0">
                   <span className="text-[11px] text-[#98a2b3] truncate min-w-0">
@@ -948,8 +1065,22 @@ function TemplateSection({
               </button>
             )
           })}
-          {/* Card "New" — dividido em 2: blank (esquerda) + AI (direita) */}
-          {canCreate && (
+          {createLocked ? (
+            <div className="min-h-[200px] rounded-2xl border-2 border-dashed border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50 p-5 flex flex-col items-center justify-center text-center gap-3">
+              <div className="grid h-10 w-10 place-items-center rounded-full bg-amber-100 text-amber-700"><Lock size={18} /></div>
+              <div>
+                <p className="text-sm font-bold text-[#2f2b54]">Signatures are available on Pro</p>
+                <p className="mt-1 text-xs leading-relaxed text-[#64748b]">Upgrade to create reusable email footers. They count toward your template limit.</p>
+              </div>
+              {onUpgrade && <button type="button" onClick={onUpgrade} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-4 text-xs font-bold text-white hover:opacity-90"><Crown size={12} /> Upgrade to Pro</button>}
+            </div>
+          ) : canCreate && hideAi ? (
+            <div data-tour="template-new" className="min-h-[200px] rounded-2xl border-2 border-dashed border-[#cbd5e1] transition hover:border-[#2f2b54]">
+              <button type="button" onClick={onCreateBlank} data-tour="template-blank" className="flex h-full min-h-[200px] w-full flex-col items-center justify-center gap-1 rounded-2xl text-[#98a2b3] font-bold transition hover:bg-[#f8f9fb] hover:text-[#2f2b54]">
+                <span className="text-3xl leading-none">+</span><span className="text-xs">Create signature</span>
+              </button>
+            </div>
+          ) : canCreate && (
             <div data-tour="template-new" className="rounded-2xl border-2 border-dashed border-[#cbd5e1] min-h-[200px] grid grid-cols-2 overflow-hidden hover:border-[#2f2b54] transition">
               <button
                 type="button"

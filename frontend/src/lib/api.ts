@@ -1239,7 +1239,7 @@ export async function deleteMyCreatorProfilePhoto(): Promise<void> {
 }
 
 // ===== Templates =====
-export type TemplateType = "initial" | "followup" | "opened_noreply"
+export type TemplateType = "initial" | "followup" | "opened_noreply" | "signature"
 
 type TemplatePayload = {
   id?: string
@@ -1247,6 +1247,7 @@ type TemplatePayload = {
   title: string
   body: string
   type?: TemplateType
+  signatureKey?: string
   attachments?: Array<{ filename: string; contentType?: string; content: string; size?: number }>
 }
 
@@ -1265,6 +1266,9 @@ export async function saveTemplate(payload: TemplatePayload) {
     if (data?.error === "template_limit_reached") {
       throw new Error("You've reached your plan's template limit.")
     }
+    if (data?.error === "signature_feature_plan_required") {
+      throw new Error("Email signatures are available on Pro and above.")
+    }
     throw new Error(data?.error || text || "Failed to save template")
   }
 
@@ -1276,7 +1280,7 @@ export type AiGeneratedTemplate = {
   name: string
   subject: string
   body: string
-  type: TemplateType
+  type: Exclude<TemplateType, "signature">
 }
 
 export type AiCreditsStatus = {
@@ -1313,7 +1317,7 @@ export type AiGenerateOptions = {
 
 export async function aiGenerateTemplate(
   prompt: string,
-  type: TemplateType,
+  type: Exclude<TemplateType, "signature">,
   opts: AiGenerateOptions = {},
 ): Promise<{ template: AiGeneratedTemplate; credits: AiCreditsStatus | null; user: any | null }> {
   const res = await apiFetch(`${BASE_URL}/templates/ai-generate`, {
@@ -1670,7 +1674,8 @@ export type AdminTemplate = {
   name: string
   title: string
   body: string
-  type?: "initial" | "followup" | "opened_noreply"
+  type?: "initial" | "followup" | "opened_noreply" | "signature"
+  signatureKey?: string
   updatedAt?: string
   createdAt?: string
 }

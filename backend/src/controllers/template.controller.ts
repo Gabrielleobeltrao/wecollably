@@ -1,6 +1,6 @@
 import { Request, Response } from "express"
 import { Types } from "mongoose"
-import { User, PLAN_LIMITS, normalizePlan } from "../models/user.js"
+import { User, PLAN_LIMITS, normalizePlan, hasProContacts } from "../models/user.js"
 import {
   generateTemplate,
   TONE_VALUES, LENGTH_VALUES, GOAL_VALUES,
@@ -33,12 +33,37 @@ type TemplatePayload = {
   name: string
   title: string
   body: string
-  type?: "initial" | "followup" | "opened_noreply"
+  type?: "initial" | "followup" | "opened_noreply" | "signature"
+  signatureKey?: string
   attachments?: TemplateAttachmentPayload[]
 }
 
 const MAX_TPL_ATTACHMENTS  = 5
 const MAX_TPL_ATTACH_BYTES = 10 * 1024 * 1024
+
+function signatureKeyBase(name: string): string {
+  const key = String(name || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40)
+  return key || "signature"
+}
+
+function uniqueSignatureKey(name: string, templates: any[], ignoreId?: string): string {
+  const base = signatureKeyBase(name)
+  const existing = new Set(templates
+    .filter((template) => template.type === "signature" && String(template._id) !== String(ignoreId || ""))
+    .map((template) => String(template.signatureKey || "")))
+  if (!existing.has(base)) return base
+  for (let suffix = 2; suffix < 10000; suffix++) {
+    const candidate = `${base.slice(0, 35)}_${suffix}`
+    if (!existing.has(candidate)) return candidate
+  }
+  return `${base.slice(0, 32)}_${Date.now().toString(36)}`
+}
 
 function sanitizeTplAttachments(raw: unknown): TemplateAttachmentPayload[] {
   if (!Array.isArray(raw)) return []
@@ -63,24 +88,29 @@ export async function upsertTemplate(req: Request, res: Response) {
     const userId = getUserId(req)
     const { id, name, title, body, type, attachments } = (req.body || {}) as Partial<TemplatePayload>
 
+    const validTypes = ["initial", "followup", "opened_noreply", "signature"] as const
+    if (type != null && !validTypes.includes(type as typeof validTypes[number])) {
+      return res.status(400).json({ error: "invalid_template_type" })
+    }
+    const requestedType = type as typeof validTypes[number] | undefined
+
     // Subject (title) é obrigatório só pra initial. Follow-ups e opened_noreply
     // vão na mesma thread do envio inicial — sem subject novo.
-    const tplType: "initial" | "followup" | "opened_noreply" =
-      type === "followup" ? "followup"
-      : type === "opened_noreply" ? "opened_noreply"
-      : "initial"
+    const tplType = requestedType || "initial"
     if (!name || !body) {
       return res.status(400).json({ error: "name e body são obrigatórios" })
     }
-    const cleanAttachments = sanitizeTplAttachments(attachments)
-
     const user = await User.findById(userId)
     if (!user) return res.status(404).json({ error: "User not found" })
 
     if (!id) {
+      if (tplType === "signature" && !hasProContacts(user.plan)) {
+        return res.status(403).json({ error: "signature_feature_plan_required", requiredPlan: "pro", message: "Email signatures are available on Pro and above." })
+      }
       if (tplType === "initial" && !title) {
         return res.status(400).json({ error: "subject (title) é obrigatório pra templates initial" })
       }
+      const cleanAttachments = tplType === "signature" ? [] : sanitizeTplAttachments(attachments)
       const limit =
         typeof (user as any).getTemplateLimit === "function"
           ? (user as any).getTemplateLimit()
@@ -92,7 +122,8 @@ export async function upsertTemplate(req: Request, res: Response) {
           .json({ error: "template_limit_reached", message: "Você atingiu o limite de templates do seu plano." })
       }
 
-      const created = user.templates.create({ name, title: title || "", body, type: tplType, attachments: cleanAttachments })
+      const signatureKey = tplType === "signature" ? uniqueSignatureKey(name, user.templates as any[]) : ""
+      const created = user.templates.create({ name, title: tplType === "initial" ? title || "" : "", body, type: tplType, signatureKey, attachments: cleanAttachments })
       user.templates.push(created)
       await user.save()
       return res.status(200).json({ user: (user as any).toJSON() })
@@ -110,13 +141,20 @@ export async function upsertTemplate(req: Request, res: Response) {
     // An edit may update content, but the saved category is authoritative.
     // Older clients can submit their default `initial` value while editing a
     // follow-up, which previously moved that template out of its category.
-    const existingType = (["initial", "followup", "opened_noreply"] as const).includes(existing.type)
+    const existingType = (["initial", "followup", "opened_noreply", "signature"] as const).includes(existing.type)
       ? existing.type
       : tplType
     if (existingType === "initial" && !title) {
       return res.status(400).json({ error: "subject (title) é obrigatório pra templates initial" })
     }
-    existing.set({ name, title: existingType === "initial" ? title || "" : "", body, type: existingType, attachments: cleanAttachments })
+    if (existingType === "signature" && existing.type !== "signature" && !hasProContacts(user.plan)) {
+      return res.status(403).json({ error: "signature_feature_plan_required", requiredPlan: "pro", message: "Email signatures are available on Pro and above." })
+    }
+    const cleanAttachments = existingType === "signature" ? [] : sanitizeTplAttachments(attachments)
+    const signatureKey = existingType === "signature"
+      ? String(existing.signatureKey || uniqueSignatureKey(name, user.templates as any[], id))
+      : ""
+    existing.set({ name, title: existingType === "initial" ? title || "" : "", body, type: existingType, signatureKey, attachments: cleanAttachments })
     await user.save()
 
     return res.status(200).json({ user: (user as any).toJSON() })
