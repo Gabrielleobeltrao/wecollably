@@ -358,12 +358,12 @@ const userSchema = new Schema({
     updatedAt:   { type: Date,      default: null },
   },
 
-  // Créditos de AI consumidos no mês corrente. Reseta quando monthKey muda
-  // (não acumula). Cobrado em cima de total_tokens / AI_CREDITS_TOKENS_PER_UNIT,
-  // ceil up. Limite por plano em PLAN_LIMITS[plan].aiCredits.
+  // Uso equivalente em créditos de IA no período, separado do que foi cobrado.
+  // Max acompanha o uso sem deduzir créditos; Plus também soma em `charged`.
   aiCreditsUsage: {
     monthKey: { type: String, default: null }, // "YYYY-MM"
     used:     { type: Number, default: 0 },
+    charged:  { type: Number, default: null },
   },
 
   // Última config usada no AI Template Generator (popup de Templates).
@@ -499,12 +499,20 @@ userSchema.set("toJSON", {
     const resetAt   = getNextResetDate(ret)
 
     // AI credits — reseta quando o periodKey muda
-    const aiLimit = PLAN_LIMITS[plan]?.aiCredits ?? PLAN_LIMITS.free.aiCredits
-    const aiUsed = ret.aiCreditsUsage?.monthKey === periodKey ? (ret.aiCreditsUsage?.used ?? 0) : 0
+    const configuredAiLimit = PLAN_LIMITS[plan]?.aiCredits
+    const aiLimit = configuredAiLimit === undefined ? PLAN_LIMITS.free.aiCredits : configuredAiLimit
+    const aiUnlimited = aiLimit === null
+    const rawAiUsage = ret.aiCreditsUsage?.monthKey === periodKey ? (ret.aiCreditsUsage?.used ?? 0) : 0
+    const aiUsed = aiUnlimited
+      ? rawAiUsage
+      : ret.aiCreditsUsage?.monthKey === periodKey
+        ? (ret.aiCreditsUsage?.charged ?? rawAiUsage)
+        : 0
     ret.aiCredits = {
       limit:     aiLimit,
       used:      aiUsed,
-      remaining: Math.max(0, aiLimit - aiUsed),
+      remaining: aiLimit === null ? null : Math.max(0, aiLimit - aiUsed),
+      unlimited: aiUnlimited,
       monthKey:  periodKey,
       resetAt:   resetAt.toISOString(),
     }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
-import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal, Lock } from "lucide-react"
+import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal, Lock, Infinity } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
 import { BrandWordmark } from "../components/BrandIdentity"
 import { authClient } from "../lib/authClient"
@@ -82,7 +82,7 @@ type UserInfo = {
   totalFollowupEmailsSent: number
   monthFollowupsSent: number
   followupSettings?: { monthlyLimit: number | null }
-  aiCredits?: { limit: number; used: number; remaining: number; monthKey: string; resetAt?: string }
+  aiCredits?: { limit: number | null; used: number; remaining: number | null; unlimited: boolean; monthKey: string; resetAt?: string }
   quotaResetAt?: string
 }
 
@@ -106,9 +106,10 @@ function mapHomeUser(u: any): UserInfo {
         : null,
     },
     aiCredits: u?.aiCredits ? {
-      limit: Number(u.aiCredits.limit ?? 0),
+      limit: u.aiCredits.limit == null ? null : Number(u.aiCredits.limit),
       used: Number(u.aiCredits.used ?? 0),
-      remaining: Number(u.aiCredits.remaining ?? 0),
+      remaining: u.aiCredits.remaining == null ? null : Number(u.aiCredits.remaining),
+      unlimited: u.aiCredits.unlimited === true || u.aiCredits.limit === null,
       monthKey: String(u.aiCredits.monthKey ?? ""),
       resetAt: u.aiCredits.resetAt ? String(u.aiCredits.resetAt) : undefined,
     } : undefined,
@@ -422,6 +423,8 @@ export default function Home() {
     aiCreditsLimit,
     aiCreditsRemaining,
     aiCreditsPct,
+    aiCreditsUsed,
+    aiCreditsUnlimited,
     resetLabel,
   } = useMemo(() => {
     const emailUsed = user?.monthEmailsSent ?? 0
@@ -438,8 +441,9 @@ export default function Home() {
     const fuPct = fuLimit ? (fuUsed / fuLimit) * 100 : 0
 
     const aiCreditsUsed      = user?.aiCredits?.used      ?? 0
-    const aiCreditsLimit     = user?.aiCredits?.limit     ?? 0
-    const aiCreditsRemaining = user?.aiCredits?.remaining ?? Math.max(0, aiCreditsLimit - aiCreditsUsed)
+    const aiCreditsUnlimited = user?.aiCredits?.unlimited === true || user?.aiCredits?.limit === null
+    const aiCreditsLimit     = typeof user?.aiCredits?.limit === "number" ? user.aiCredits.limit : 0
+    const aiCreditsRemaining = typeof user?.aiCredits?.remaining === "number" ? user.aiCredits.remaining : Math.max(0, aiCreditsLimit - aiCreditsUsed)
     const aiCreditsPct       = aiCreditsLimit ? (aiCreditsUsed / aiCreditsLimit) * 100 : 0
 
     // Reset hint: Pro = "Apr 15" (dia do billing); Free = "the 1st"
@@ -453,7 +457,7 @@ export default function Home() {
     return {
       emailUsed, emailLimit, emailRemaining, emailPct,
       fuUsed, fuLimit, fuRemaining, fuPct,
-      aiCreditsUsed, aiCreditsLimit, aiCreditsRemaining, aiCreditsPct,
+      aiCreditsUsed, aiCreditsLimit, aiCreditsRemaining, aiCreditsPct, aiCreditsUnlimited,
       resetLabel,
     }
   }, [user])
@@ -559,11 +563,13 @@ export default function Home() {
           {hasAiWriting(user.planFeatures) ? (
             <StatTile
               icon={<Sparkles size={14} />}
-              label="AI credits left"
-              value={`${aiCreditsRemaining} / ${aiCreditsLimit}`}
+              label={aiCreditsUnlimited ? "AI usage this month" : "AI credits left"}
+              value={aiCreditsUnlimited ? `${aiCreditsUsed} / ∞` : `${aiCreditsRemaining} / ${aiCreditsLimit}`}
               /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
-              pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
+              pct={aiCreditsUnlimited ? null : aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
               warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
+              unlimited={aiCreditsUnlimited}
+              hint={aiCreditsUnlimited ? "Unlimited on Max · usage tracked, not deducted" : undefined}
             />
           ) : (
             <button type="button" onClick={() => openUpgrade("plus")} className="group relative min-h-[132px] rounded-2xl border border-[#e6e2ef] bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#c9bde0] hover:shadow-md">
@@ -764,7 +770,7 @@ export default function Home() {
 
 // ===== StatTile (inline) =====
 function StatTile({
-  icon, label, value, pct, hint, warn,
+  icon, label, value, pct, hint, warn, unlimited,
 }: {
   icon: React.ReactNode
   label: string
@@ -772,6 +778,7 @@ function StatTile({
   pct?: number | null
   hint?: string
   warn?: "warn" | "danger" | null
+  unlimited?: boolean
 }) {
   return (
     <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 flex flex-col gap-2">
@@ -788,6 +795,12 @@ function StatTile({
             }`}
             style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
           />
+        </div>
+      )}
+      {unlimited && (
+        <div className="flex items-center gap-2" aria-label="Unlimited usage">
+          <div className="h-1.5 flex-1 rounded-full bg-gradient-to-r from-[#2f2b54]/15 via-[#8b6fc2]/45 to-[#e87428]/35" />
+          <Infinity size={17} strokeWidth={2.5} className="shrink-0 text-[#5e51a8]" />
         </div>
       )}
       {hint && <div className="text-[11px] text-[#98a2b3]">{hint}</div>}

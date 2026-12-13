@@ -1239,16 +1239,10 @@ function BrandPopupContent({
                       </div>
                       {aiCredits && (
                         <span
-                          title={`${aiCredits.remaining}/${aiCredits.limit} AI credits left this month`}
-                          className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 ${
-                            aiCredits.remaining === 0
-                              ? "bg-red-50 text-red-700 border border-red-200"
-                              : aiCredits.remaining < 10
-                                ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                : "bg-white text-[#5e51a8] border border-[#e9e3ff]"
-                          }`}
+                          title={aiCredits.unlimited ? `${aiCredits.used} AI usage credits tracked this month. Unlimited on Max; none are deducted.` : `${aiCredits.remaining}/${aiCredits.limit} AI credits left this month`}
+                          className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 ${aiCredits.unlimited ? "bg-white text-[#5e51a8] border border-[#e9e3ff]" : aiCredits.remaining === 0 ? "bg-red-50 text-red-700 border border-red-200" : (aiCredits.remaining ?? 0) < 10 ? "bg-amber-50 text-amber-700 border border-amber-200" : "bg-white text-[#5e51a8] border border-[#e9e3ff]"}`}
                         >
-                          {aiCredits.remaining}/{aiCredits.limit}
+                          {aiCredits.unlimited ? `${aiCredits.used} · ∞` : `${aiCredits.remaining}/${aiCredits.limit}`}
                         </span>
                       )}
                     </div>

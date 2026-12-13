@@ -15,7 +15,12 @@ export function getPlanHighlights(planKey: PlanName, plan: PublicPlanDefinition)
   ]
 
   if (features.aiWriting) {
-    highlights.push({ label: `${plan.limits.aiCredits} AI writing credits / month`, highlight: true })
+    highlights.push({
+      label: plan.limits.aiCredits === null
+        ? "Unlimited AI writing and Manager usage"
+        : `${plan.limits.aiCredits} AI writing credits / month`,
+      highlight: true,
+    })
   }
   if (features.followups) {
     highlights.push({ label: "Automated follow-ups and opened-but-no-reply steps", highlight: true })

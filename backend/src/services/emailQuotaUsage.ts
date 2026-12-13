@@ -85,6 +85,9 @@ export async function buildQuotaUsageCarryoverSet(
   const aiUsed = aiMonthKey === previousKey || aiLegacyKeyMatches
     ? Math.max(0, Number(previousUser.aiCreditsUsage.used) || 0)
     : 0
+  const aiCharged = aiMonthKey === previousKey || aiLegacyKeyMatches
+    ? Math.max(0, Number(previousUser.aiCreditsUsage.charged ?? previousUser.aiCreditsUsage.used) || 0)
+    : 0
   const followupMonthKey = previousUser?.followupUsage?.monthKey
   const followupLegacyKeyMatches = isLegacyMonthKeyForPeriod(followupMonthKey)
   const followupUsed = followupMonthKey === previousKey || followupLegacyKeyMatches
@@ -100,12 +103,14 @@ export async function buildQuotaUsageCarryoverSet(
     set["emailUsage.carryoverStartAt"] = getQuotaPeriodStart(previousUser)
     set["aiCreditsUsage.monthKey"] = nextKey
     set["aiCreditsUsage.used"] = aiUsed
+    set["aiCreditsUsage.charged"] = aiCharged
     set["followupUsage.monthKey"] = nextKey
     set["followupUsage.sent"] = followupUsed
   } else {
     if (aiMonthKey !== nextKey && aiLegacyKeyMatches) {
       set["aiCreditsUsage.monthKey"] = nextKey
       set["aiCreditsUsage.used"] = aiUsed
+      set["aiCreditsUsage.charged"] = aiCharged
     }
     if (followupMonthKey !== nextKey && followupLegacyKeyMatches) {
       set["followupUsage.monthKey"] = nextKey

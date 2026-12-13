@@ -337,7 +337,7 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       return res.status(402).json({
         error:   "ai_credits_exhausted",
         message: user.plan === "plus"
-          ? "You've used all your AI credits this month. Upgrade to Max for a higher monthly allowance."
+          ? "You've used all your AI credits this month. Upgrade to Max for unlimited AI usage."
           : "You've used all your AI credits this month. They renew on your billing date.",
         credits: credits.status,
       })
@@ -440,8 +440,9 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     })
 
     // Cobra créditos pelo total de tokens (input + output).
-    const cost = tokensToCredits(usage.totalTokens)
-    const creditsAfter = await chargeAiCredits(userId, cost)
+    const usageCredits = tokensToCredits(usage.totalTokens)
+    const creditsAfter = await chargeAiCredits(userId, usageCredits)
+    const cost = creditsAfter.unlimited ? 0 : usageCredits
 
     // Log de auditoria — fire-and-forget (não bloqueia o response)
     AiUsageLog.create({

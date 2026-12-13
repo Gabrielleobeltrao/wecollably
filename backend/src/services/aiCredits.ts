@@ -1,35 +1,41 @@
-// Sistema de créditos pra ações que usam LLM. Renova mensalmente,
-// NÃO acumula entre meses (use-or-lose). Cobrado depois da chamada,
-// porque o custo só é conhecido pelo total_tokens da resposta do provider.
+// Tracks token-equivalent AI usage by account. Plus increments its billable
+// allowance; Max records usage for visibility but never deducts or blocks it.
+// The period resets with the account quota cycle.
 
 import { User, PLAN_LIMITS, AI_CREDITS_TOKENS_PER_UNIT, hasPlanFeature, normalizePlan } from "../models/user.js"
 import { getQuotaPeriodKey, getNextResetDate } from "../lib/quotaPeriod.js"
 import { notifyUsageThresholdAlerts } from "./webPush.js"
 
 export type AiCreditsStatus = {
-  limit:     number
+  limit:     number | null
   used:      number
-  remaining: number
+  remaining: number | null
+  unlimited: boolean
   monthKey:  string
   resetAt:   string // ISO date — quando o próximo reset acontece
 }
 
-function planLimit(plan: string | null | undefined): number {
+function planLimit(plan: string | null | undefined): number | null {
   return PLAN_LIMITS[normalizePlan(plan)].aiCredits
 }
 
 /**
- * Lê o status atual de créditos do user (com reset por período aplicado).
- * NÃO mutates DB — só calcula. Use chargeAiCredits pra debitar.
+ * Reads current plan AI usage/allowance (with the billing period applied).
+ * Does not mutate the DB; successful model calls are recorded by chargeAiCredits.
  */
 export function getAiCreditsStatus(user: any): AiCreditsStatus {
   const limit = planLimit(user?.plan || "free")
   const mk = getQuotaPeriodKey(user)
-  const used = user?.aiCreditsUsage?.monthKey === mk ? (user.aiCreditsUsage.used || 0) : 0
+  const unlimited = limit === null
+  const usage = user?.aiCreditsUsage
+  const usageInPeriod = usage?.monthKey === mk
+  const rawUsed = usageInPeriod ? (usage.used || 0) : 0
+  const used = unlimited ? rawUsed : usageInPeriod ? (usage.charged ?? rawUsed) : 0
   return {
     limit,
     used,
-    remaining: Math.max(0, limit - used),
+    remaining: limit === null ? null : Math.max(0, limit - used),
+    unlimited,
     monthKey:  mk,
     resetAt:   getNextResetDate(user).toISOString(),
   }
@@ -51,14 +57,13 @@ export function tokensToCredits(totalTokens: number): number {
 export function precheckAiCredits(user: any): { allowed: boolean; planRequired: boolean; status: AiCreditsStatus } {
   const status = getAiCreditsStatus(user)
   const planRequired = !hasPlanFeature(user?.plan, "aiWriting")
-  return { allowed: !planRequired && status.remaining > 0, planRequired, status }
+  return { allowed: !planRequired && (status.unlimited || (status.remaining ?? 0) > 0), planRequired, status }
 }
 
 /**
- * Debita `cost` créditos do user com uma atualização atômica no Mongo.
- * O pipeline evita que duas chamadas concorrentes leiam o mesmo `used` e uma
- * sobrescreva o débito da outra. Se o ciclo persistido mudou, inicia em `cost`.
- * Retorna o status atualizado.
+ * Atomically records the token-equivalent usage. Finite plans also add it to
+ * `charged`; Max only records usage. Concurrent requests cannot overwrite one
+ * another. Returns the updated plan-specific status.
  */
 export async function chargeAiCredits(
   userId: string,
@@ -77,6 +82,7 @@ export async function chargeAiCredits(
   if (!hasPlanFeature(u.plan, "aiWriting")) throw new Error("ai_plan_required")
   const mk = getQuotaPeriodKey(u)
 
+  const billable = planLimit(u.plan || "free") !== null
   const updated: any = await User.findOneAndUpdate(
     { _id: userId },
     [{ $set: {
@@ -89,19 +95,34 @@ export async function chargeAiCredits(
             cost,
           ],
         },
+        charged: {
+          $cond: [
+            { $eq: ["$aiCreditsUsage.monthKey", { $literal: mk }] },
+            { $add: [
+              { $ifNull: ["$aiCreditsUsage.charged", { $ifNull: ["$aiCreditsUsage.used", 0] }] },
+              billable ? cost : 0,
+            ] },
+            billable ? cost : 0,
+          ],
+        },
       },
     } }],
     { new: true },
   ).select({ aiCreditsUsage: 1 }).lean()
   if (!updated) throw new Error("user_not_found")
-  const newUsed = Math.max(0, Number(updated.aiCreditsUsage?.used) || 0)
+  const rawUsed = Math.max(0, Number(updated.aiCreditsUsage?.used) || 0)
   void notifyUsageThresholdAlerts(userId)
 
   const limit = planLimit(u.plan || "free")
+  const unlimited = limit === null
+  const newUsed = unlimited
+    ? rawUsed
+    : Math.max(0, Number(updated.aiCreditsUsage?.charged ?? rawUsed) || 0)
   return {
     limit,
     used:      newUsed,
-    remaining: Math.max(0, limit - newUsed),
+    remaining: limit === null ? null : Math.max(0, limit - newUsed),
+    unlimited,
     monthKey:  mk,
     resetAt:   getNextResetDate(u).toISOString(),
   }

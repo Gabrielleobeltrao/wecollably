@@ -4116,7 +4116,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
         setMessages(current => unreadOnly
           ? current.filter(row => row.threadId !== message.threadId)
           : current.map(row => row.threadId === message.threadId ? { ...row, unreadCount: 0 } : row))
-        if (unreadOnly && message.unreadCount > 0) setTotal(current => Math.max(0, current - 1))
+        if (unreadOnly && (message.unreadCount ?? 0) > 0) setTotal(current => Math.max(0, current - 1))
         onMailboxRefresh()
       }
     } catch (e: any) {
