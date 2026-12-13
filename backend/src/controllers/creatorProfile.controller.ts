@@ -3,6 +3,7 @@ import multer from "multer"
 import sharp from "sharp"
 import { User } from "../models/user.js"
 import { parseCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
+import { ensureCreatorPublicProfileSlug } from "../lib/creatorProfile.js"
 import {
   PROFILE_BANNER_THEMES,
   getMinimumPlanForProfileBanner,
@@ -204,6 +205,59 @@ export async function getPublicCreatorProfile(req: Request, res: Response) {
   } catch (error) {
     console.error("getPublicCreatorProfile error:", error)
     return res.status(500).json({ error: "could_not_load_creator_profile" })
+  }
+}
+
+/** Authenticated owner preview: render the same public-safe payload without
+ * requiring the creator's public directory URL to resolve first. */
+export async function getOwnCreatorProfilePreview(req: Request, res: Response) {
+  res.setHeader("Cache-Control", "private, no-store, max-age=0, must-revalidate")
+  try {
+    const authUser = (req as any).user
+    if (!authUser?._id) return res.status(401).json({ error: "unauthorized" })
+
+    const user = await User.findById(authUser._id)
+      .select([
+        "role", "updatedAt", "firstName", "lastName", "username", "birthday", "creatorProfile.niche", "creatorProfile.bio",
+        "creatorProfile.featuredWork", "creatorProfile.featuredWorkPlatformOrder", "creatorProfile.featuredWorkPlatformVisibility",
+        "creatorProfile.contentStyle", "creatorProfile.languages", "publicProfile", "plan",
+        "socialAccounts.instagram.handle", "socialAccounts.instagram.followers",
+        "socialAccounts.instagram.avgViews", "socialAccounts.instagram.engagementRate",
+        "socialAccounts.instagram.mediaCount", "socialAccounts.instagram.avgLikes", "socialAccounts.instagram.avgComments",
+        "socialAccounts.instagram.topCountry", "socialAccounts.instagram.ageRange", "socialAccounts.instagram.genderSplit",
+        "socialAccounts.instagram.accountType", "socialAccounts.instagram.bio", "socialAccounts.instagram.connected",
+        "socialAccounts.instagram.platformVerified", "socialAccounts.instagram.source", "socialAccounts.tiktok.handle",
+        "socialAccounts.tiktok.followers", "socialAccounts.tiktok.avgViews",
+        "socialAccounts.tiktok.engagementRate", "socialAccounts.tiktok.platformVerified", "socialAccounts.tiktok.source",
+        "socialAccounts.tiktok.mediaCount", "socialAccounts.tiktok.avgLikes", "socialAccounts.tiktok.avgComments",
+        "socialAccounts.tiktok.topCountry", "socialAccounts.tiktok.ageRange", "socialAccounts.tiktok.genderSplit",
+        "socialAccounts.tiktok.accountType", "socialAccounts.tiktok.bio", "socialAccounts.tiktok.connected",
+        "socialAccounts.youtube.handle", "socialAccounts.youtube.followers",
+        "socialAccounts.youtube.avgViews", "socialAccounts.youtube.engagementRate",
+        "socialAccounts.youtube.platformVerified", "socialAccounts.youtube.source",
+        "socialAccounts.youtube.mediaCount", "socialAccounts.youtube.avgLikes", "socialAccounts.youtube.avgComments",
+        "socialAccounts.youtube.topCountry", "socialAccounts.youtube.ageRange", "socialAccounts.youtube.genderSplit",
+        "socialAccounts.youtube.accountType", "socialAccounts.youtube.bio", "socialAccounts.youtube.connected",
+        "city", "country", "addresses.label", "addresses.city", "addresses.country", "addresses.isPrimary", "addresses.showOnProfile", "profilePhotoMime",
+      ].join(" "))
+      .lean() as any
+
+    if (!user) return res.status(404).json({ error: "user_not_found" })
+
+    if (user.role === "Creator" && !user.publicProfile?.slug) {
+      const slug = await ensureCreatorPublicProfileSlug(user)
+      user.publicProfile = { ...(user.publicProfile || {}), slug }
+    }
+
+    const preview = serializePublicCreatorProfile(user)
+    if (user.profilePhotoMime) {
+      const version = user.updatedAt ? new Date(user.updatedAt).getTime() : Date.now()
+      preview.photoUrl = `/user/me/profile-photo?v=${encodeURIComponent(String(version))}`
+    }
+    return res.json(preview)
+  } catch (error) {
+    console.error("getOwnCreatorProfilePreview error:", error)
+    return res.status(500).json({ error: "could_not_load_creator_profile_preview" })
   }
 }
 
