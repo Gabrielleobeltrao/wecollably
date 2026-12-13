@@ -35,6 +35,11 @@ const ConversationSchema = new Schema(
       default: "open",
     },
     categoryId: { type: Schema.Types.ObjectId, ref: "InboxCategory", default: null, index: true },
+    // Tracks only categories assigned by Manager so a new inbound reply can
+    // refresh an AI-owned label without overwriting a creator's manual choice.
+    managerAutoCategorizedMessageId: { type: Schema.Types.ObjectId, ref: "Message", default: null },
+    managerAutoCategorizedCategoryId: { type: Schema.Types.ObjectId, ref: "InboxCategory", default: null },
+    managerAutoCategoryNeedsReview: { type: Boolean, default: false, index: true },
 
     // Quantos inbound messages ainda não foram vistos pelo creator.
     unreadCount: { type: Number, default: 0 },

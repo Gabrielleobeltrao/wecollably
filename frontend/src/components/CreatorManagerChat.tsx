@@ -1322,7 +1322,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-base font-extrabold text-[#514a66]">Scheduled inbox automations</h3><p className="mt-1 text-xs leading-5 text-[#89839a]">Runs only for active Creator Max accounts. Admin and demo workspaces are never scanned automatically.</p></div><span className={`shrink-0 rounded-full px-2.5 py-1.5 text-[10px] font-bold ${canAutoIndexInbox ? "bg-emerald-50 text-emerald-700" : "bg-[#f2eef7] text-[#776f88]"}`}>{canAutoIndexInbox ? "Available with Creator Max" : canUseAI ? "Admin/demo excluded" : "Creator Max required"}</span></div>
               <div className="mt-3 grid grid-cols-1 gap-2.5 xl:grid-cols-2">
-                <SettingToggle title="Auto-categorize new inbox messages" description="Find uncategorized inbound messages and apply labels. Requires inbox access, category permissions, and active Creator Max." checked={draft.autoCategorizeEnabled} disabled={!canAutoIndexInbox || !draft.inboxReadEnabled || !draft.inboxCategoryWriteEnabled} onChange={(value) => toggle("autoCategorizeEnabled", value)} />
+                <SettingToggle title="Automatically organize inbox categories" description="Processes old uncategorized conversations and new messages in batches of up to 8. Full batches continue every 5 minutes until the backlog clears, then follow the interval below. AI-labeled conversations are reconsidered after a new reply; your manual category choices stay intact." checked={draft.autoCategorizeEnabled} disabled={!canAutoIndexInbox || !draft.inboxReadEnabled || !draft.inboxCategoryWriteEnabled} onChange={(value) => toggle("autoCategorizeEnabled", value)} />
                 <label className="flex items-center justify-between gap-3 rounded-xl border border-[#eeeaf4] bg-white px-3.5 py-3"><span className="min-w-0"><span className="block text-[13px] font-bold text-[#514a66]">Check interval</span><span className="mt-1 block text-xs text-[#9690a4]">Allowed range: 1 to 24 hours</span></span><select value={draft.autoCategorizeIntervalHours} onChange={(event) => setDraft((current) => ({ ...current, autoCategorizeIntervalHours: Number(event.target.value) as AiTeamSettings["autoCategorizeIntervalHours"] }))} disabled={!canAutoIndexInbox} className="h-9 shrink-0 rounded-lg border border-[#e9e5ef] bg-white px-2.5 text-xs font-semibold text-[#514a66] disabled:opacity-50"><option value={1}>Every hour</option><option value={6}>Every 6 hours</option><option value={12}>Every 12 hours</option><option value={24}>Daily</option></select></label>
                 <SettingToggle title="Inbox digest" description="Add a private summary of new inbound messages to your Manager chat. Read-only; no email thread is changed." checked={draft.inboxDigestEnabled} disabled={!canAutoIndexInbox || !draft.inboxReadEnabled} onChange={(value) => toggle("inboxDigestEnabled", value)} />
                 <label className="flex items-center justify-between gap-3 rounded-xl border border-[#eeeaf4] bg-white px-3.5 py-3"><span className="min-w-0"><span className="block text-[13px] font-bold text-[#514a66]">Digest schedule</span><span className="mt-1 block text-xs text-[#9690a4]">Choose daily or weekly delivery to this chat</span></span><select value={draft.inboxDigestIntervalHours} onChange={(event) => setDraft((current) => ({ ...current, inboxDigestIntervalHours: Number(event.target.value) as AiTeamSettings["inboxDigestIntervalHours"] }))} disabled={!canAutoIndexInbox} className="h-9 shrink-0 rounded-lg border border-[#e9e5ef] bg-white px-2.5 text-xs font-semibold text-[#514a66] disabled:opacity-50"><option value={24}>Daily</option><option value={168}>Weekly</option></select></label>
@@ -1951,86 +1951,111 @@ function BrandSendContactPicker({ metadata, disabled, onSelect }: { metadata: No
   const language = metadata.language === "pt" ? "pt" : "en"
 
   if (groups.length) {
-    const selectedCount = Object.values(selectedByBrand).reduce((total, emails) => total + emails.length, 0)
+    const allContactsSelected = metadata.allContactsSelected === true
+    const selectedCount = allContactsSelected
+      ? groups.reduce((total, group) => total + group.choices.length, 0)
+      : Object.values(selectedByBrand).reduce((total, emails) => total + emails.length, 0)
     const automaticCount = (metadata.automaticBrands || []).length
     const sendCount = selectedCount + automaticCount
     const sendSelection = () => {
       const selection = groups.map((group) => ({
         brandId: group.brandId,
-        emails: [...new Set(selectedByBrand[group.brandId] || [])],
+        emails: [...new Set(allContactsSelected ? group.choices.map((choice) => choice.value) : selectedByBrand[group.brandId] || [])],
       })).filter((group) => group.emails.length > 0)
       onSelect?.(selection, language, true)
     }
+    const allSelectedInPicker = groups.length > 0 && groups.every((group) => {
+      const selectedForBrand = selectedByBrand[group.brandId] || []
+      return group.choices.length > 0 && group.choices.every((choice) => selectedForBrand.includes(choice.value))
+    })
+    const toggleAllInPicker = () => setSelectedByBrand(allSelectedInPicker ? {} : Object.fromEntries(groups.map((group) => [group.brandId, group.choices.map((choice) => choice.value)])))
     return <section className="mt-3 rounded-xl border border-[#e8e2ef] bg-[#fcfbfe] p-3">
       <div className="mb-3 flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="text-[12px] font-extrabold text-[#514786]">{metadata.title || (language === "pt" ? "Escolha os contatos por marca" : "Choose contacts by brand")}</p>
           {metadata.hint && <p className="mt-1 text-[12px] leading-4 text-[#77718f]">{metadata.hint}</p>}
+          {!allContactsSelected && <button type="button" disabled={disabled} onClick={toggleAllInPicker} className="mt-2 rounded-full border border-[#e5dfec] bg-white px-2.5 py-1 text-[11px] font-bold text-[#66558f] transition hover:bg-[#f7f3fc] disabled:opacity-50">{allSelectedInPicker ? (language === "pt" ? "Limpar seleção" : "Clear selection") : (language === "pt" ? "Selecionar todos os contatos elegíveis" : "Select all eligible contacts")}</button>}
         </div>
         <span className="shrink-0 rounded-full bg-[#f0ebf8] px-2 py-1 text-[11px] font-bold text-[#66558f]">
           {metadata.brandCount || groups.length} {language === "pt" ? "marcas" : "brands"}
         </span>
       </div>
       {!!metadata.unavailableBrandNames?.length && <p className="mb-2 rounded-lg border border-amber-100 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">{language === "pt" ? "Sem contato elegível e serão ignoradas: " : "No eligible contact and will be skipped: "}{metadata.unavailableBrandNames.join(", ")}</p>}
-      <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-        {groups.map((group) => {
-          const groupSelected = selectedByBrand[group.brandId] || []
-          return <section key={group.brandId} className="overflow-hidden rounded-lg border border-[#eeeaf4] bg-white">
-            <div className="flex items-center justify-between gap-2 border-b border-[#f1eef5] bg-[#fbfaff] px-3 py-2">
-              <p className="min-w-0 truncate text-[12px] font-bold text-[#514786]">{group.brandName}</p>
-              <span className="shrink-0 text-[11px] text-[#89839a]">{groupSelected.length} {language === "pt" ? "selecionado(s)" : "selected"}</span>
-            </div>
-            <div className="divide-y divide-[#f1eef5]">
-              {group.choices.map((choice, index) => {
-                const checked = groupSelected.includes(choice.value)
-                return <button key={`${group.brandId}-${choice.value}-${index}`} type="button" disabled={disabled} aria-pressed={checked} onClick={() => setSelectedByBrand((current) => {
-                  const values = current[group.brandId] || []
-                  const next = checked ? values.filter((email) => email !== choice.value) : [...values, choice.value]
-                  return { ...current, [group.brandId]: next }
-                })} className={`flex min-w-0 w-full items-start gap-2.5 px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${checked ? "bg-[#f7f3fc]" : "hover:bg-[#faf8fd]"}`}>
-                  <span className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border ${checked ? "border-[#6b5895] bg-[#6b5895] text-white" : "border-[#d9d0e5] bg-white text-transparent"}`}><Check size={11} strokeWidth={3} /></span>
-                  <span className="min-w-0 flex-1"><span className="block break-all text-[12px] font-semibold leading-4 text-[#514a66]">{choice.label}</span>{choice.description && <span className="mt-0.5 block text-[11px] leading-4 text-[#77718f]">{choice.description}</span>}</span>
-                </button>
-              })}
-            </div>
-          </section>
-        })}
-      </div>
+      {allContactsSelected
+        ? <div className="max-h-72 space-y-1.5 overflow-y-auto rounded-lg border border-[#eeeaf4] bg-white p-2.5">
+          {groups.map((group) => <div key={group.brandId} className="flex items-center justify-between gap-3 rounded-lg bg-[#fbfaff] px-3 py-2"><span className="min-w-0 truncate text-[12px] font-bold text-[#514786]">{group.brandName}</span><span className="shrink-0 text-[11px] font-semibold text-[#77718f]">{group.choices.length} {language === "pt" ? "contatos" : "contacts"}</span></div>)}
+          {(metadata.automaticBrands || []).map((brandName) => <div key={brandName} className="flex items-center justify-between gap-3 rounded-lg bg-[#fbfaff] px-3 py-2"><span className="min-w-0 truncate text-[12px] font-bold text-[#514786]">{brandName}</span><span className="shrink-0 text-[11px] font-semibold text-[#77718f]">1 {language === "pt" ? "contato" : "contact"}</span></div>)}
+        </div>
+        : <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+          {groups.map((group) => {
+            const groupSelected = selectedByBrand[group.brandId] || []
+            const groupAllSelected = group.choices.length > 0 && group.choices.every((choice) => groupSelected.includes(choice.value))
+            const toggleBrandContacts = () => setSelectedByBrand((current) => ({ ...current, [group.brandId]: groupAllSelected ? [] : group.choices.map((choice) => choice.value) }))
+            return <section key={group.brandId} className="overflow-hidden rounded-lg border border-[#eeeaf4] bg-white">
+              <div className="flex items-center justify-between gap-2 border-b border-[#f1eef5] bg-[#fbfaff] px-3 py-2">
+                <p className="min-w-0 truncate text-[12px] font-bold text-[#514786]">{group.brandName}</p>
+                <div className="flex shrink-0 items-center gap-2"><span className="text-[11px] text-[#89839a]">{groupSelected.length} {language === "pt" ? "selecionado(s)" : "selected"}</span><button type="button" disabled={disabled} onClick={toggleBrandContacts} className="text-[11px] font-bold text-[#66558f] hover:underline disabled:opacity-50">{groupAllSelected ? (language === "pt" ? "Limpar" : "Clear") : (language === "pt" ? "Todos" : "All")}</button></div>
+              </div>
+              <div className="divide-y divide-[#f1eef5]">
+                {group.choices.map((choice, index) => {
+                  const checked = groupSelected.includes(choice.value)
+                  return <button key={`${group.brandId}-${choice.value}-${index}`} type="button" disabled={disabled} aria-pressed={checked} onClick={() => setSelectedByBrand((current) => {
+                    const values = current[group.brandId] || []
+                    const next = checked ? values.filter((email) => email !== choice.value) : [...values, choice.value]
+                    return { ...current, [group.brandId]: next }
+                  })} className={`flex min-w-0 w-full items-start gap-2.5 px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${checked ? "bg-[#f7f3fc]" : "hover:bg-[#faf8fd]"}`}>
+                    <span className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border ${checked ? "border-[#6b5895] bg-[#6b5895] text-white" : "border-[#d9d0e5] bg-white text-transparent"}`}><Check size={11} strokeWidth={3} /></span>
+                    <span className="min-w-0 flex-1"><span className="block break-all text-[12px] font-semibold leading-4 text-[#514a66]">{choice.label}</span>{choice.description && <span className="mt-0.5 block text-[11px] leading-4 text-[#77718f]">{choice.description}</span>}</span>
+                  </button>
+                })}
+              </div>
+            </section>
+          })}
+        </div>}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <span className="text-[11px] leading-4 text-[#77718f]">
           {sendCount
             ? (language === "pt" ? `${sendCount} contato(s) em até ${metadata.brandCount || groups.length} marca(s)` : `${sendCount} contact(s) across up to ${metadata.brandCount || groups.length} brand(s)`)
             : (language === "pt" ? "Selecione pelo menos um contato" : "Select at least one contact")}
         </span>
-        <button type="button" disabled={disabled || !sendCount || !onSelect || groups.some((group) => !(selectedByBrand[group.brandId] || []).length)} onClick={sendSelection} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full gradient-brand px-3.5 text-[11px] font-bold text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45">
-          <Mail size={12} /> {language === "pt" ? "Confirmar e enviar" : "Confirm and send"}
+        <button type="button" disabled={disabled || !sendCount || !onSelect || (!allContactsSelected && groups.some((group) => !(selectedByBrand[group.brandId] || []).length))} onClick={sendSelection} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full gradient-brand px-3.5 text-[11px] font-bold text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45">
+          <Mail size={12} /> {allContactsSelected ? (language === "pt" ? `Confirmar e enviar para todos (${sendCount})` : `Confirm and send to all (${sendCount})`) : (language === "pt" ? "Confirmar e enviar" : "Confirm and send")}
         </button>
       </div>
     </section>
   }
 
   if (!choices.length) return null
-  const selectedEmails = choices.filter((choice) => selected.includes(choice.value)).map((choice) => choice.value)
+  const allContactsSelected = metadata.allContactsSelected === true
+  const selectedEmails = allContactsSelected ? choices.map((choice) => choice.value) : choices.filter((choice) => selected.includes(choice.value)).map((choice) => choice.value)
+  const allSelectedInPicker = choices.length > 0 && choices.every((choice) => selected.includes(choice.value))
+  const toggleAllInPicker = () => setSelected(allSelectedInPicker ? [] : choices.map((choice) => choice.value))
   const submitSelection = () => { if (selectedEmails.length) onSelect?.(selectedEmails, language) }
   return <section className="mt-3 rounded-xl border border-[#e8e2ef] bg-[#fcfbfe] p-2.5">
     <div className="mb-2 flex items-start gap-2">
       <div className="min-w-0 flex-1"><p className="text-[11px] font-extrabold text-[#514786]">{metadata.title || (language === "pt" ? "Quem deve receber?" : "Who should receive it?")}</p>
-        {metadata.hint && <p className="mt-1 text-[12px] leading-4 text-[#77718f]">{metadata.hint}</p>}</div>
+        {metadata.hint && <p className="mt-1 text-[12px] leading-4 text-[#77718f]">{metadata.hint}</p>}
+        {!allContactsSelected && <button type="button" disabled={disabled} onClick={toggleAllInPicker} className="mt-2 rounded-full border border-[#e5dfec] bg-white px-2.5 py-1 text-[11px] font-bold text-[#66558f] transition hover:bg-[#f7f3fc] disabled:opacity-50">{allSelectedInPicker ? (language === "pt" ? "Limpar seleção" : "Clear selection") : (language === "pt" ? "Selecionar todos os contatos elegíveis" : "Select all eligible contacts")}</button>}
+      </div>
       <span className="shrink-0 rounded-full bg-[#f0ebf8] px-2 py-1 text-[12px] font-bold text-[#66558f]">{metadata.totalEligibleContactCount && metadata.totalEligibleContactCount > choices.length ? `${choices.length}/${metadata.totalEligibleContactCount}` : choices.length} {language === "pt" ? "elegíveis" : "eligible"}</span>
     </div>
-    <div className="max-h-56 overflow-y-auto rounded-lg border border-[#eeeaf4] bg-white">
-      {choices.map((choice, index) => {
-        const checked = selected.includes(choice.value)
-        return <button key={`${choice.value}-${index}`} type="button" disabled={disabled} aria-pressed={checked} onClick={() => setSelected((current) => checked ? current.filter((value) => value !== choice.value) : [...current, choice.value])} className={`flex min-w-0 w-full items-start gap-2.5 border-b border-[#f1eef5] px-2.5 py-2.5 text-left transition last:border-b-0 disabled:cursor-not-allowed disabled:opacity-50 ${checked ? "bg-[#f7f3fc]" : "hover:bg-[#faf8fd]"}`}>
-          <span className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border ${checked ? "border-[#6b5895] bg-[#6b5895] text-white" : "border-[#d9d0e5] bg-white text-transparent"}`}><Check size={11} strokeWidth={3} /></span>
-          <span className="min-w-0 flex-1"><span className="block break-all text-[11px] font-semibold leading-4 text-[#514a66]">{choice.label}</span>{choice.description && <span className="mt-0.5 block text-[12px] leading-4 text-[#77718f]">{choice.description}</span>}</span>
-        </button>
-      })}
-    </div>
+    {allContactsSelected
+      ? <div className="flex items-center justify-between gap-3 rounded-lg border border-[#eeeaf4] bg-white px-3 py-2.5"><span className="min-w-0 text-[12px] font-semibold leading-4 text-[#514a66]">{language === "pt" ? "Resumo do envio" : "Send summary"}</span><span className="shrink-0 text-[12px] font-bold text-[#66558f]">{selectedEmails.length} {language === "pt" ? "contatos elegíveis" : "eligible contacts"}</span></div>
+      : <div className="max-h-56 overflow-y-auto rounded-lg border border-[#eeeaf4] bg-white">
+        {choices.map((choice, index) => {
+          const checked = selected.includes(choice.value)
+          return <button key={`${choice.value}-${index}`} type="button" disabled={disabled} aria-pressed={checked} onClick={() => setSelected((current) => checked ? current.filter((value) => value !== choice.value) : [...current, choice.value])} className={`flex min-w-0 w-full items-start gap-2.5 border-b border-[#f1eef5] px-2.5 py-2.5 text-left transition last:border-b-0 disabled:cursor-not-allowed disabled:opacity-50 ${checked ? "bg-[#f7f3fc]" : "hover:bg-[#faf8fd]"}`}>
+            <span className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border ${checked ? "border-[#6b5895] bg-[#6b5895] text-white" : "border-[#d9d0e5] bg-white text-transparent"}`}><Check size={11} strokeWidth={3} /></span>
+            <span className="min-w-0 flex-1"><span className="block break-all text-[11px] font-semibold leading-4 text-[#514a66]">{choice.label}</span>{choice.description && <span className="mt-0.5 block text-[12px] leading-4 text-[#77718f]">{choice.description}</span>}</span>
+          </button>
+        })}
+      </div>}
     <div className="mt-2.5 flex items-center justify-between gap-2">
-      <span className="text-[12px] text-[#77718f]">{selected.length ? (language === "pt" ? `${selected.length} selecionado(s)` : `${selected.length} selected`) : (language === "pt" ? "Nenhum selecionado" : "None selected")}</span>
-      <button type="button" disabled={disabled || !selected.length || !onSelect} onClick={submitSelection} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full gradient-brand px-3 text-[11px] font-bold text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45">
-        <Mail size={11} /> {selected.length ? (language === "pt" ? `Enviar para ${selected.length} contato(s)` : `Send to ${selected.length} contact(s)`) : (language === "pt" ? "Selecione contatos" : "Select contacts")}
+      <span className="text-[12px] text-[#77718f]">{selectedEmails.length ? (language === "pt" ? `${selectedEmails.length} contato(s) para envio` : `${selectedEmails.length} contact(s) to send`) : (language === "pt" ? "Nenhum selecionado" : "None selected")}</span>
+      <button type="button" disabled={disabled || !selectedEmails.length || !onSelect} onClick={submitSelection} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full gradient-brand px-3 text-[11px] font-bold text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45">
+        <Mail size={11} /> {allContactsSelected
+          ? (language === "pt" ? `Confirmar envio para todos (${selectedEmails.length})` : `Confirm and send to all (${selectedEmails.length})`)
+          : selected.length ? (language === "pt" ? `Enviar para ${selected.length} contato(s)` : `Send to ${selected.length} contact(s)`) : (language === "pt" ? "Selecione contatos" : "Select contacts")}
       </button>
     </div>
   </section>

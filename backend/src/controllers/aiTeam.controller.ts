@@ -25,6 +25,20 @@ const MAX_AUTO_INDEX_BATCHES_PER_TICK = Math.max(1, Math.min(100, Math.floor(Num
 const MAX_AUTO_INDEX_BATCHES_PER_ACCOUNT_TICK = Math.max(1, Math.min(20, Math.floor(Number(process.env.MAX_INBOX_AUTO_INDEX_BATCHES_PER_ACCOUNT_TICK) || 5)))
 const AUTO_INDEX_LEASE_MS = 10 * MINUTE
 const AUTO_INDEX_INTERVAL_MS = 5 * MINUTE
+const EMPTY_AUTO_CATEGORIZATION_EXECUTION = {
+  automationId: "inbox-auto-categorize",
+  intent: "inbox_auto_categorization",
+  status: "succeeded",
+  resultSummary: { $in: [
+    "No new uncategorized inbound conversations were found.",
+    "No uncategorized inbound conversations were found.",
+  ] },
+  model: { $in: [null, ""] },
+  inputTokens: 0,
+  outputTokens: 0,
+  creditsCharged: 0,
+}
+const REAL_AI_EXECUTIONS_FILTER = { $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION] }
 
 function uid(req: Request) { return String((req.user as any)?._id || "") }
 
@@ -445,7 +459,13 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   if (!inboxReadEnabled) { autoCategorizeEnabled = false; inboxDigestEnabled = false }
 
   const now = Date.now()
-  const nextAutoCategorizeAt = autoCategorizeEnabled ? new Date(now + autoInterval * 60 * MINUTE) : null
+  const wasAutoCategorizeEnabled = existing?.autoCategorizeEnabled === true
+  const autoCategorizeIntervalChanged = Number(existing?.autoCategorizeIntervalHours || 24) !== autoInterval
+  const nextAutoCategorizeAt = autoCategorizeEnabled
+    ? wasAutoCategorizeEnabled && !autoCategorizeIntervalChanged && existing?.nextAutoCategorizeAt
+      ? new Date(existing.nextAutoCategorizeAt)
+      : new Date(now)
+    : null
   const nextInboxDigestAt = inboxDigestEnabled ? new Date(now + digestInterval * 60 * MINUTE) : null
   const settings = await AiTeamSettings.findOneAndUpdate(
     { userId: new mongoose.Types.ObjectId(userId) },
@@ -902,11 +922,12 @@ function serializeExecution(row: any, user?: any) {
 
 export async function getAdminAiTeamCatalog(_req: Request, res: Response) {
   const [executionCount, latestExecution] = await Promise.all([
-    AiTeamExecution.countDocuments(),
-    AiTeamExecution.findOne().sort({ createdAt: -1 }).select({ createdAt: 1 }).lean(),
+    AiTeamExecution.countDocuments(REAL_AI_EXECUTIONS_FILTER),
+    AiTeamExecution.findOne(REAL_AI_EXECUTIONS_FILTER).sort({ createdAt: -1 }).select({ createdAt: 1 }).lean(),
   ])
   const [agentUsage, toolUsage, automationUsage] = await Promise.all([
     AiTeamExecution.aggregate([
+      { $match: REAL_AI_EXECUTIONS_FILTER },
       { $unwind: "$steps" },
       { $match: { "steps.agentId": { $ne: "creator-fit-analyst" }, $or: [
         { "steps.kind": { $in: ["manager", "department_manager", "specialist"] }, "steps.model": { $type: "string", $ne: "" } },
@@ -916,10 +937,12 @@ export async function getAdminAiTeamCatalog(_req: Request, res: Response) {
       { $group: { _id: "$steps.agentId", calls: { $sum: 1 }, inputTokens: { $sum: "$steps.inputTokens" }, outputTokens: { $sum: "$steps.outputTokens" }, creditsCharged: { $sum: "$steps.creditsCharged" }, failures: { $sum: { $cond: [{ $eq: ["$steps.status", "failed"] }, 1, 0] } }, averageDurationMs: { $avg: "$steps.durationMs" }, estimatedCostUsd: { $sum: "$steps.estimatedCostUsd" }, knownCostSteps: { $sum: { $cond: [{ $isNumber: "$steps.estimatedCostUsd" }, 1, 0] } } } },
     ]),
     AiTeamExecution.aggregate([
+      { $match: REAL_AI_EXECUTIONS_FILTER },
       { $unwind: "$steps" }, { $match: { "steps.kind": "tool", "steps.toolName": { $type: "string" } } },
       { $group: { _id: "$steps.toolName", calls: { $sum: 1 }, latestAt: { $max: "$createdAt" } } },
     ]),
     AiTeamExecution.aggregate([
+      { $match: REAL_AI_EXECUTIONS_FILTER },
       { $match: { automationId: { $type: "string" } } },
       { $group: { _id: "$automationId", calls: { $sum: 1 }, latestAt: { $max: "$createdAt" } } },
     ]),
@@ -989,6 +1012,9 @@ export async function listAdminAiTeamExecutions(req: Request, res: Response) {
     const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
     filter.$or = [{ requestSummary: regex }, { resultSummary: regex }, { intent: regex }, { automationId: regex }]
   }
+  // Hide historical successful polls that only confirmed there was no work.
+  // New empty polls are not persisted by the scheduler anymore.
+  filter.$nor = [EMPTY_AUTO_CATEGORIZATION_EXECUTION]
   const [rows, total] = await Promise.all([
     AiTeamExecution.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     AiTeamExecution.countDocuments(filter),
@@ -1012,7 +1038,10 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
   const window = ["24h", "7d", "30d", "all"].includes(requestedWindow) ? requestedWindow : null
   const legacyDays = [7, 30, 90, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 30
   const days = window === "24h" ? 1 : window === "7d" ? 7 : window === "30d" ? 30 : window === "all" ? 0 : legacyDays
-  const match: any = window === "all" ? {} : { createdAt: { $gte: new Date(Date.now() - days * 24 * 60 * MINUTE) } }
+  const match: any = {
+    ...(window === "all" ? {} : { createdAt: { $gte: new Date(Date.now() - days * 24 * 60 * MINUTE) } }),
+    $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION],
+  }
   const [totals, byAgent, byModel, daily, byUserRows] = await Promise.all([
     AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: null, calls: { $sum: 1 }, succeeded: { $sum: { $cond: [{ $eq: ["$status", "succeeded"] }, 1, 0] } }, failed: { $sum: { $cond: [{ $in: ["$status", ["failed", "partial"]] }, 1, 0] } }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" }, credits: { $sum: "$creditsCharged" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" }, knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } }, averageDurationMs: { $avg: "$durationMs" } } }]),
     AiTeamExecution.aggregate([
@@ -1533,16 +1562,47 @@ export async function runAiTeamAutomationsTick() {
       }
       continue
     }
-    const execution: any = await createAutomationExecution(user, "inbox-auto-categorize")
-    execution.requestSummary = "Scheduled check for new uncategorized inbound inbox conversations."
-    execution.intent = "inbox_auto_categorization"
+    let execution: any = null
     try {
-      const result = await classifyAndOrganizeInbox({ user, execution, settings, requestedBy: "automation", since: settings.lastAutoCategorizeAt || null })
+      const inboxReadStartedAt = Date.now()
+      // The worker drains uncategorized history oldest-first. A timestamp cursor
+      // here would strand older threads after the first eight-message batch.
+      const pendingMessages = await loadUncategorizedInboxSince(String(settings.userId), null)
+      const inboxReadDurationMs = Math.max(0, Date.now() - inboxReadStartedAt)
+      if (!pendingMessages.length) {
+        // A scheduled poll with nothing to categorize is not an execution.
+        await AiTeamSettings.updateOne({ _id: settings._id }, { $set: { lastAutoCategorizeAt: now } })
+        continue
+      }
+
+      execution = await createAutomationExecution(user, "inbox-auto-categorize")
+      execution.requestSummary = "Scheduled inbox categorization batch (up to eight uncategorized threads, including existing history and AI-labeled threads with newer replies)."
+      execution.intent = "inbox_auto_categorization"
+      const result = await classifyAndOrganizeInbox({
+        user, execution, settings, requestedBy: "automation",
+        messages: pendingMessages,
+        inboxReadDurationMs,
+      })
       if (result.credits) {
         await appendAutomationMessage({ userId: String(settings.userId), systemKey: "inbox-auto-categorize", title: "Inbox auto-categorization", text: result.text, executionId: execution._id })
       }
-      await AiTeamSettings.updateOne({ _id: settings._id }, { $set: { lastAutoCategorizeAt: now } })
+      // While the existing inbox backlog is still filling a whole batch, keep
+      // draining it on each five-minute worker tick. Once fewer than eight
+      // remain, return to the creator's normal 1/6/12/24-hour interval.
+      const nextCategorizeAt = pendingMessages.length >= 8
+        ? new Date(Date.now() + 5 * MINUTE)
+        : new Date(Date.now() + Number(settings.autoCategorizeIntervalHours || 24) * 60 * MINUTE)
+      await AiTeamSettings.updateOne({ _id: settings._id, autoCategorizeEnabled: true, autoCategorizeIntervalHours: settings.autoCategorizeIntervalHours }, {
+        $set: { lastAutoCategorizeAt: now, nextAutoCategorizeAt: nextCategorizeAt },
+      })
     } catch (error: any) {
+      // Preserve an execution trace for real scan/classification failures, but
+      // do not persist a successful no-op poll when there was nothing to do.
+      if (!execution) {
+        execution = await createAutomationExecution(user, "inbox-auto-categorize")
+        execution.requestSummary = "Scheduled inbox categorization batch (up to eight uncategorized threads, including existing history and AI-labeled threads with newer replies)."
+        execution.intent = "inbox_auto_categorization"
+      }
       const usage = error?.details && typeof error.details === "object" ? error.details : null
       if (usage) {
         execution.model = usage.model || null
@@ -1563,6 +1623,7 @@ export async function runAiTeamAutomationsTick() {
       execution.status = "failed"; execution.errorCode = String(error?.code || "automation_failed").slice(0, 100)
       execution.resultSummary = "The scheduled inbox classification did not complete; no outbound email was sent."
       execution.completedAt = new Date(); execution.durationMs = Math.max(0, execution.completedAt.getTime() - new Date(execution.startedAt || now).getTime()); await execution.save()
+      await AiTeamSettings.updateOne({ _id: settings._id, autoCategorizeEnabled: true, autoCategorizeIntervalHours: settings.autoCategorizeIntervalHours }, { $set: { nextAutoCategorizeAt: new Date(Date.now() + 15 * MINUTE) } })
       console.error("[ai-team] scheduled inbox categorization failed:", error?.code || error)
     }
   }

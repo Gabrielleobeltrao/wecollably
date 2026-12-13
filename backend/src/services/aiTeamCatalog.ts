@@ -657,9 +657,9 @@ export const AI_TEAM_AUTOMATIONS = [
     requiredSettings: ["Max plan", "inboxReadEnabled", "inboxAutoIndexEnabled"], availability: "Active",
   },
   {
-    id: "inbox-auto-categorize", name: "Auto-categorize new inbox messages", trigger: "Scheduled inbox check",
-    description: "Active Creator Max only. One Inbox Classifier specialist handles each scheduled check directly, reusing saved message analysis and applying labels only when inbox reading and category changes are authorized. No General Manager or department handoff is called for this fixed workflow.",
-    sequence: ["Verify active Creator Max, schedule, and inbox permissions", "Inbox Classifier reads up to the bounded set of new uncategorized threads", "Reuse saved analysis; classify only messages without current metadata", "Create or apply categories only when category writes are enabled", "Record the result and advance the next check time"],
+    id: "inbox-auto-categorize", name: "Automatically organize inbox categories", trigger: "Creator enables the scheduled inbox categorization setting",
+    description: "Active Creator Max only. The worker drains uncategorized non-trash inbox history in batches of up to eight, then keeps processing new inbound threads. Full batches are drained every five minutes until the backlog clears; after that, checks follow the creator's selected 1/6/12/24-hour interval. When a reply arrives in a thread whose category was assigned by Manager, that AI-owned label is queued for reclassification with recent thread context; manually chosen labels are preserved. If no existing category fits, Inbox Classifier can propose a new category within the account's category limit. Each check runs one Inbox Classifier specialist directly; there is no General Manager handoff.",
+    sequence: ["Verify active Creator Max, schedule, inbox read permission, and category write permission", "Select up to eight oldest uncategorized non-trash conversations, including archived history", "Also select AI-labeled conversations marked stale by a newer inbound reply; preserve manually chosen categories", "Reuse saved analysis only when its bounded thread context is current; otherwise refresh the classification", "Apply a confident existing category or create a fitting category within the account limits", "If the batch is full, queue the next batch in five minutes; otherwise resume the selected periodic interval"],
     requiredSettings: ["Max plan", "inboxReadEnabled", "inboxCategoryWriteEnabled"], availability: "Active",
   },
   {

@@ -1428,6 +1428,7 @@ export type AiTeamChatMessage = {
     contactCount?: number
     multipleRecipients?: boolean
     totalEligibleContactCount?: number
+    allContactsSelected?: boolean
     sentCount?: number
     skippedCount?: number
     failedCount?: number
