@@ -46,6 +46,11 @@ const MarketingCampaignSchema = new Schema(
     html:    { type: String, required: true },                 // Tiptap output
     senderAddress: { type: String, default: null, lowercase: true, trim: true }, // alias @MAIL_FROM_DOMAIN (default noreply)
     filter:  { type: RecipientFilterSchema, default: () => ({}) },
+    // Optional second destination for Creator accounts. The external account
+    // email remains the primary target; this adds a separate internal inbox send.
+    includeWeCollabInbox: { type: Boolean, default: false },
+    // Per-campaign exclusions selected from the recipient preview.
+    excludedUserIds: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: [] },
     status:  {
       type: String,
       enum: ["draft", "scheduled", "sending", "sent", "canceled"],
@@ -67,7 +72,12 @@ const MarketingCampaignSchema = new Schema(
     // Estatísticas acumuladas — atualizadas durante/após o envio.
     stats: {
       recipients:    { type: Number, default: 0 },
+      accountEmailRecipients: { type: Number, default: 0 },
+      wecollabInboxRecipients: { type: Number, default: 0 },
       sent:          { type: Number, default: 0 },
+      resendSent:     { type: Number, default: 0 },
+      internalSent:  { type: Number, default: 0 },
+      wecollabInboxSent: { type: Number, default: 0 },
       failed:        { type: Number, default: 0 },
       skippedOptOut: { type: Number, default: 0 },
       opened:        { type: Number, default: 0 },
@@ -109,6 +119,8 @@ const MarketingSendSchema = new Schema(
     triggerId:  { type: Schema.Types.ObjectId, ref: "EmailTrigger",      index: true },
     userId:     { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
     email:      { type: String, required: true },
+    recipientType: { type: String, enum: ["account_email", "wecollab_inbox"], default: "account_email" },
+    deliveryMethod: { type: String, enum: ["resend", "internal"], default: "resend" },
     senderAddress: { type: String, default: null, lowercase: true, trim: true },
     sentAt:     { type: Date, default: () => new Date() },
     firstOpenAt:     { type: Date, default: null },
@@ -129,12 +141,12 @@ const MarketingSendSchema = new Schema(
   { timestamps: true, collection: "marketingSends", autoIndex: false },
 )
 
-// Dedup: exatamente 1 send por (campaign|trigger, user). Sparse compound não
+// Dedup: exatamente 1 send por destino (campaign, user, channel). Sparse compound não
 // funciona aqui: como userId existe em todos os documentos, campanhas
 // diferentes acabavam colidindo na chave (triggerId=null, userId), e vice-versa.
 // Índices parciais isolam cada origem e só incluem documentos daquele tipo.
 MarketingSendSchema.index(
-  { campaignId: 1, userId: 1 },
+  { campaignId: 1, userId: 1, recipientType: 1 },
   {
     unique: true,
     partialFilterExpression: { campaignId: { $type: "objectId" } },
@@ -175,13 +187,34 @@ export async function ensureMarketingSendIndexes(): Promise<void> {
     ["triggerId", "userId"],
   ]
   for (const index of indexes) {
-    if (!index.unique || !index.sparse || index.partialFilterExpression || !index.name) continue
+    if (!index.unique || !index.name) continue
     const keys = Object.keys(index.key || {})
     const isLegacyPair = legacyPairs.some(([source, recipient]) =>
       keys.length === 2 && index.key[source] === 1 && index.key[recipient] === 1,
     )
-    if (isLegacyPair) await collection.dropIndex(index.name)
+    const isOldCampaignDedup = index.name === "marketing_campaign_user_once"
+      && index.key?.campaignId === 1
+      && index.key?.userId === 1
+      && index.key?.recipientType !== 1
+    if (isOldCampaignDedup || (isLegacyPair && index.sparse && !index.partialFilterExpression)) {
+      await collection.dropIndex(index.name)
+    }
   }
+
+  // Existing campaign/trigger logs predate channel-aware sends. Preserve them
+  // as the account-email destination before installing the expanded campaign key.
+  await collection.updateMany(
+    { recipientType: { $exists: false } },
+    { $set: { recipientType: "account_email" } },
+  )
+  await collection.updateMany(
+    { deliveryMethod: { $exists: false }, providerMsgId: /^internal:/ },
+    { $set: { deliveryMethod: "internal" } },
+  )
+  await collection.updateMany(
+    { deliveryMethod: { $exists: false } },
+    { $set: { deliveryMethod: "resend" } },
+  )
 
   // Builds the two partial unique indexes above plus the ordinary query
   // indexes declared on MarketingSendSchema.

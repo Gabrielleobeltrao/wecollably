@@ -28,6 +28,12 @@ function senderErrorResponse(res: Response, error: any) {
 
 const MAX_INLINE_TARGETED_CAMPAIGN_SEND = 10
 
+function parseExcludedUserIds(value: unknown): string[] | null {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value) || value.some((id) => typeof id !== "string" || !mongoose.isValidObjectId(id))) return null
+  return [...new Set(value as string[])]
+}
+
 function hasSmallExplicitAudience(filter: any): boolean {
   return Array.isArray(filter?.emails)
     && filter.emails.length > 0
@@ -42,6 +48,8 @@ function serializeCampaign(c: any) {
     html:         c.html,
     senderAddress: c.senderAddress || getNoReplyAddress(),
     filter:       c.filter,
+    includeWeCollabInbox: c.includeWeCollabInbox === true,
+    excludedUserIds: Array.isArray(c.excludedUserIds) ? c.excludedUserIds.map(String) : [],
     status:       c.status,
     deliveryMode:       c.deliveryMode || "absolute",
     scheduledAt:        c.scheduledAt,
@@ -93,12 +101,14 @@ export async function createCampaign(req: Request, res: Response) {
     const userId = getUserId(req)
     if (!userId) return res.status(401).json({ error: "unauthorized" })
 
-    const { name, subject, html, filter, scheduledAt, sendNow, deliveryMode, scheduledLocalDate, scheduledLocalHour, senderAddress } = req.body || {}
+    const { name, subject, html, filter, scheduledAt, sendNow, deliveryMode, scheduledLocalDate, scheduledLocalHour, senderAddress, includeWeCollabInbox, excludedUserIds: rawExcludedUserIds } = req.body || {}
     if (!name || !subject || !html) {
       return res.status(400).json({ error: "missing_fields", required: ["name", "subject", "html"] })
     }
     const filterError = validateRecipientFilter(filter || {})
     if (filterError) return res.status(400).json({ error: filterError })
+    const excludedUserIds = parseExcludedUserIds(rawExcludedUserIds)
+    if (!excludedUserIds) return res.status(400).json({ error: "invalid_excluded_user_ids" })
     const resolvedSender = await resolveAdminSenderAddress(senderAddress)
     const mode = deliveryMode === "user_local" ? "user_local" : "absolute"
     // Decide se está agendado dependendo do modo
@@ -112,6 +122,8 @@ export async function createCampaign(req: Request, res: Response) {
       html: String(html),
       senderAddress: resolvedSender,
       filter: filter || {},
+      includeWeCollabInbox: includeWeCollabInbox === true,
+      excludedUserIds: excludedUserIds.map((id) => new mongoose.Types.ObjectId(id)),
       status,
       deliveryMode: mode,
       scheduledAt:        mode === "absolute"   && scheduledAt ? new Date(scheduledAt) : null,
@@ -159,16 +171,22 @@ export async function updateCampaign(req: Request, res: Response) {
     if (!["draft", "scheduled"].includes(doc.status)) {
       return res.status(400).json({ error: `cannot_edit_${doc.status}` })
     }
-    const { name, subject, html, filter, scheduledAt, deliveryMode, scheduledLocalDate, scheduledLocalHour, senderAddress } = req.body || {}
+    const { name, subject, html, filter, scheduledAt, deliveryMode, scheduledLocalDate, scheduledLocalHour, senderAddress, includeWeCollabInbox, excludedUserIds: rawExcludedUserIds } = req.body || {}
     if (filter !== undefined) {
       const filterError = validateRecipientFilter(filter)
       if (filterError) return res.status(400).json({ error: filterError })
+    }
+    if (rawExcludedUserIds !== undefined) {
+      const excludedUserIds = parseExcludedUserIds(rawExcludedUserIds)
+      if (!excludedUserIds) return res.status(400).json({ error: "invalid_excluded_user_ids" })
+      doc.excludedUserIds = excludedUserIds.map((id) => new mongoose.Types.ObjectId(id))
     }
     if (typeof name === "string")    doc.name = name.trim()
     if (typeof subject === "string") doc.subject = subject.trim()
     if (typeof html === "string")    doc.html = html
     if (senderAddress !== undefined) doc.senderAddress = await resolveAdminSenderAddress(senderAddress)
     if (filter && typeof filter === "object") doc.filter = filter
+    if (typeof includeWeCollabInbox === "boolean") doc.includeWeCollabInbox = includeWeCollabInbox
     if (deliveryMode === "absolute" || deliveryMode === "user_local") doc.deliveryMode = deliveryMode
     if (scheduledAt !== undefined) {
       doc.scheduledAt = scheduledAt ? new Date(scheduledAt) : null
@@ -311,7 +329,14 @@ export async function previewRecipients(req: Request, res: Response) {
     const filter = req.body?.filter || {}
     const filterError = validateRecipientFilter(filter)
     if (filterError) return res.status(400).json({ error: filterError })
-    const counts = await countRecipients(filter)
+    const excludedUserIds = parseExcludedUserIds(req.body?.excludedUserIds)
+    if (!excludedUserIds) return res.status(400).json({ error: "invalid_excluded_user_ids" })
+    const counts = await countRecipients(filter, {
+      includeWeCollabInbox: req.body?.includeWeCollabInbox === true,
+      excludedUserIds,
+      page: Number(req.body?.page) || 1,
+      search: typeof req.body?.search === "string" ? req.body.search : "",
+    })
     return res.json({ data: counts })
   } catch {
     return res.status(500).json({ error: "failed_to_preview" })
@@ -545,6 +570,8 @@ function serializeSend(s: any) {
   return {
     id:             String(s._id),
     email:          s.email,
+    recipientType:  s.recipientType || "account_email",
+    deliveryMethod: s.deliveryMethod || (String(s.providerMsgId || "").startsWith("internal:") ? "internal" : "resend"),
     userId:         u ? String(u._id) : (s.userId ? String(s.userId) : null),
     userName:       u ? `${u.firstName || ""} ${u.lastName || ""}`.trim() || null : null,
     userPlan:       u ? u.plan || null : null,
@@ -575,11 +602,15 @@ export async function getCampaignDetail(req: Request, res: Response) {
     if (!c) return res.status(404).json({ error: "not_found" })
 
     // Recompute ao vivo dos counts (em caso de webhooks chegarem depois do envio)
-    const [opens, bounces, unsubs, clicks] = await Promise.all([
+    const sentFilter = { campaignId: c._id, providerMsgId: { $exists: true, $nin: [null, ""] } }
+    const [opens, bounces, unsubs, clicks, resendSent, internalSent, wecollabInboxSent] = await Promise.all([
       MarketingSend.countDocuments({ campaignId: c._id, firstOpenAt: { $ne: null } }),
       MarketingSend.countDocuments({ campaignId: c._id, bouncedAt: { $ne: null } }),
       MarketingSend.countDocuments({ campaignId: c._id, unsubscribedAt: { $ne: null } }),
       MarketingSend.countDocuments({ campaignId: c._id, firstClickAt: { $ne: null } }),
+      MarketingSend.countDocuments({ ...sentFilter, deliveryMethod: "resend" }),
+      MarketingSend.countDocuments({ ...sentFilter, deliveryMethod: "internal" }),
+      MarketingSend.countDocuments({ ...sentFilter, recipientType: "wecollab_inbox" }),
     ])
 
     return res.json({
@@ -588,10 +619,14 @@ export async function getCampaignDetail(req: Request, res: Response) {
         // Sobrescreve stats com counts vivos (mais fresh que o snapshot ao final do send)
         stats: {
           ...c.stats,
+          sent: resendSent + internalSent,
           opened: opens,
           bounced: bounces,
           unsubscribed: unsubs,
           clicked: clicks,
+          resendSent,
+          internalSent,
+          wecollabInboxSent,
         },
       },
     })
@@ -701,6 +736,8 @@ export async function getMarketingStats(req: Request, res: Response) {
         $group: {
           _id: { $dateToString: { format: "%Y-%m-%d", date: "$sentAt" } },
           sent:    { $sum: 1 },
+          resendSent: { $sum: { $cond: [{ $and: [{ $eq: ["$deliveryMethod", "resend"] }, { $ne: ["$providerMsgId", null] }, { $ne: ["$providerMsgId", ""] }] }, 1, 0] } },
+          internalSent: { $sum: { $cond: [{ $and: [{ $eq: ["$deliveryMethod", "internal"] }, { $ne: ["$providerMsgId", null] }, { $ne: ["$providerMsgId", ""] }] }, 1, 0] } },
           opened:  { $sum: { $cond: [{ $ne: ["$firstOpenAt", null] }, 1, 0] } },
           clicked: { $sum: { $cond: [{ $ne: ["$firstClickAt", null] }, 1, 0] } },
           bounced: { $sum: { $cond: [{ $ne: ["$bouncedAt", null] }, 1, 0] } },
@@ -717,19 +754,19 @@ export async function getMarketingStats(req: Request, res: Response) {
     for (let t = since.getTime(); t <= until.getTime(); t += dayMs) {
       const d = new Date(t).toISOString().slice(0, 10)
       const r = seriesMap.get(d)
-      timeseries.push({ date: d, sent: r?.sent || 0, opened: r?.opened || 0, clicked: r?.clicked || 0, bounced: r?.bounced || 0 })
+      timeseries.push({ date: d, sent: r?.sent || 0, resendSent: r?.resendSent || 0, internalSent: r?.internalSent || 0, opened: r?.opened || 0, clicked: r?.clicked || 0, bounced: r?.bounced || 0 })
     }
 
     // ===== Totals (derivados do series pra evitar 2ª query) =====
     const totals = timeseries.reduce(
-      (a, r) => ({ sent: a.sent + r.sent, opened: a.opened + r.opened, clicked: a.clicked + r.clicked, bounced: a.bounced + r.bounced }),
-      { sent: 0, opened: 0, clicked: 0, bounced: 0 },
+      (a, r) => ({ sent: a.sent + r.sent, resendSent: a.resendSent + r.resendSent, internalSent: a.internalSent + r.internalSent, opened: a.opened + r.opened, clicked: a.clicked + r.clicked, bounced: a.bounced + r.bounced }),
+      { sent: 0, resendSent: 0, internalSent: 0, opened: 0, clicked: 0, bounced: 0 },
     )
     const unsubCount = await MarketingSend.countDocuments({ ...baseFilter, unsubscribedAt: { $ne: null } })
     const totalsFull = {
       ...totals,
       unsub: unsubCount,
-      openRate:  totals.sent ? Math.round((totals.opened  / totals.sent) * 100) : 0,
+      openRate:  totals.resendSent ? Math.round((totals.opened  / totals.resendSent) * 100) : 0,
       clickRate: totals.sent ? Math.round((totals.clicked / totals.sent) * 100) : 0,
     }
 
@@ -740,16 +777,18 @@ export async function getMarketingStats(req: Request, res: Response) {
         $group: {
           _id: { $cond: [{ $ne: ["$campaignId", null] }, "campaign", "trigger"] },
           sent:    { $sum: 1 },
+          resendSent: { $sum: { $cond: [{ $and: [{ $eq: ["$deliveryMethod", "resend"] }, { $ne: ["$providerMsgId", null] }, { $ne: ["$providerMsgId", ""] }] }, 1, 0] } },
+          internalSent: { $sum: { $cond: [{ $and: [{ $eq: ["$deliveryMethod", "internal"] }, { $ne: ["$providerMsgId", null] }, { $ne: ["$providerMsgId", ""] }] }, 1, 0] } },
           opened:  { $sum: { $cond: [{ $ne: ["$firstOpenAt", null] }, 1, 0] } },
           clicked: { $sum: { $cond: [{ $ne: ["$firstClickAt", null] }, 1, 0] } },
         },
       },
     ])
     const bySource = {
-      campaign: { sent: 0, opened: 0, clicked: 0 },
-      trigger:  { sent: 0, opened: 0, clicked: 0 },
+      campaign: { sent: 0, resendSent: 0, internalSent: 0, opened: 0, clicked: 0 },
+      trigger:  { sent: 0, resendSent: 0, internalSent: 0, opened: 0, clicked: 0 },
     } as any
-    for (const r of bySourceAgg) bySource[r._id] = { sent: r.sent, opened: r.opened, clicked: r.clicked }
+    for (const r of bySourceAgg) bySource[r._id] = { sent: r.sent, resendSent: r.resendSent, internalSent: r.internalSent, opened: r.opened, clicked: r.clicked }
 
     // ===== byHour: distribuição de envio por hora do dia (UTC pra simplicidade) =====
     const byHourAgg = await MarketingSend.aggregate([
@@ -758,13 +797,15 @@ export async function getMarketingStats(req: Request, res: Response) {
         $group: {
           _id: { $hour: "$sentAt" },
           sent:   { $sum: 1 },
+          resendSent: { $sum: { $cond: [{ $and: [{ $eq: ["$deliveryMethod", "resend"] }, { $ne: ["$providerMsgId", null] }, { $ne: ["$providerMsgId", ""] }] }, 1, 0] } },
+          internalSent: { $sum: { $cond: [{ $and: [{ $eq: ["$deliveryMethod", "internal"] }, { $ne: ["$providerMsgId", null] }, { $ne: ["$providerMsgId", ""] }] }, 1, 0] } },
           opened: { $sum: { $cond: [{ $ne: ["$firstOpenAt", null] }, 1, 0] } },
         },
       },
     ])
     const byHour = Array.from({ length: 24 }, (_, h) => {
       const r = byHourAgg.find((x: any) => x._id === h)
-      return { hour: h, sent: r?.sent || 0, opened: r?.opened || 0 }
+      return { hour: h, sent: r?.sent || 0, resendSent: r?.resendSent || 0, internalSent: r?.internalSent || 0, opened: r?.opened || 0 }
     })
 
     // ===== byPlan: precisa de join com User =====
@@ -783,13 +824,15 @@ export async function getMarketingStats(req: Request, res: Response) {
         $group: {
           _id: { $ifNull: ["$user.plan", "unknown"] },
           sent:    { $sum: 1 },
+          resendSent: { $sum: { $cond: [{ $and: [{ $eq: ["$deliveryMethod", "resend"] }, { $ne: ["$providerMsgId", null] }, { $ne: ["$providerMsgId", ""] }] }, 1, 0] } },
+          internalSent: { $sum: { $cond: [{ $and: [{ $eq: ["$deliveryMethod", "internal"] }, { $ne: ["$providerMsgId", null] }, { $ne: ["$providerMsgId", ""] }] }, 1, 0] } },
           opened:  { $sum: { $cond: [{ $ne: ["$firstOpenAt", null] }, 1, 0] } },
           clicked: { $sum: { $cond: [{ $ne: ["$firstClickAt", null] }, 1, 0] } },
         },
       },
       { $sort: { sent: -1 } },
     ])
-    const byPlan = byPlanAgg.map((r: any) => ({ plan: r._id, sent: r.sent, opened: r.opened, clicked: r.clicked }))
+    const byPlan = byPlanAgg.map((r: any) => ({ plan: r._id, sent: r.sent, resendSent: r.resendSent, internalSent: r.internalSent, opened: r.opened, clicked: r.clicked }))
 
     // ===== Top URLs clicadas (unwind do array clicks[]) =====
     const topUrlsAgg = await MarketingSend.aggregate([
@@ -869,6 +912,7 @@ export async function listAllMarketingSends(req: Request, res: Response) {
         return {
           id:    String(s._id),
           email: s.email,
+          recipientType: s.recipientType || "account_email",
           userId:   u ? String(u._id) : null,
           userName: u ? `${u.firstName || ""} ${u.lastName || ""}`.trim() || null : null,
           userPlan: u ? u.plan || null : null,

@@ -140,7 +140,12 @@ function rewriteLinksForTracking(html: string, trackingId: string): string {
  *  tracking. HTML do admin é preservado above-the-fold; footer entra antes do </body>.
  *  Importante: rewrite ANTES de adicionar o footer pra não trackear o link
  *  do unsubscribe (não queremos contar "unsubscribed" como clique).            */
-function injectMarketingFooter(html: string, unsubToken: string, trackingId: string): string {
+function injectMarketingFooter(
+  html: string,
+  unsubToken: string,
+  trackingId: string,
+  options: { includeOpenPixel?: boolean } = {},
+): string {
   const rewritten = rewriteLinksForTracking(html, trackingId)
   const unsubUrl = `${apiBase()}/unsub?token=${unsubToken}`
   const footer = `
@@ -151,7 +156,9 @@ function injectMarketingFooter(html: string, unsubToken: string, trackingId: str
   const withFooter = rewritten.includes("</body>")
     ? rewritten.replace(/<\/body>/i, `${footer}</body>`)
     : rewritten + footer
-  return injectOpenPixel(withFooter, apiBase(), trackingId)
+  return options.includeOpenPixel === false
+    ? withFooter
+    : injectOpenPixel(withFooter, apiBase(), trackingId)
 }
 
 /**
@@ -204,7 +211,17 @@ export function buildRecipientQuery(filter: {
   emails?: string[]
 }): Record<string, any> {
   const q: Record<string, any> = {}
-  if (Array.isArray(filter.plans) && filter.plans.length > 0) q.plan = { $in: filter.plans }
+  if (Array.isArray(filter.plans) && filter.plans.length > 0) {
+    const selectedPlans = [...new Set(filter.plans)]
+    const paidPlans = selectedPlans.filter(plan => plan !== "free")
+    const planMatches: Record<string, any>[] = []
+    if (paidPlans.length) planMatches.push({ plan: { $in: paidPlans } })
+    // normalizePlan() treats missing, null, and unknown stored plan values as
+    // Free. Match that same behavior here so legacy accounts aren't silently
+    // omitted from a Free broadcast audience.
+    if (selectedPlans.includes("free")) planMatches.push({ plan: { $nin: ["pro", "plus", "max"] } })
+    q.$and = [...(Array.isArray(q.$and) ? q.$and : []), { $or: planMatches }]
+  }
   if (filter.verifiedOnly) q.emailVerified = true
   if (Array.isArray(filter.emails) && filter.emails.length > 0) {
     const emails = [...new Set(filter.emails.map(email => String(email).trim().toLowerCase()).filter(email => RECIPIENT_EMAIL_RE.test(email)))].slice(0, 100)
@@ -240,30 +257,152 @@ export function buildRecipientQuery(filter: {
   return q
 }
 
-/** Count matching users (excluindo opt-out) — usado no preview. */
-export async function countRecipients(filter: Parameters<typeof buildRecipientQuery>[0]): Promise<{
+type CampaignRecipientType = "account_email" | "wecollab_inbox"
+
+function platformInboxAddress(user: { role?: string; username?: string | null }): string | null {
+  const domain = String(process.env.MAIL_FROM_DOMAIN || "").trim().toLowerCase().replace(/^@/, "")
+  const username = String(user.username || "").trim().toLowerCase()
+  if (!domain || user.role !== "Creator" || !username || /[^a-z0-9._-]/.test(username)) return null
+  const address = `${username}@${domain}`
+  return isPlatformEmailAddress(address) ? address : null
+}
+
+function campaignDeliveryTargets(user: { email?: string; role?: string; username?: string | null }, includeWeCollabInbox: boolean) {
+  const accountEmail = String(user.email || "").trim().toLowerCase()
+  const targets: Array<{ recipientType: CampaignRecipientType; email: string }> = accountEmail
+    ? [{ recipientType: "account_email", email: accountEmail }]
+    : []
+  if (includeWeCollabInbox) {
+    const platformEmail = platformInboxAddress(user)
+    // A legacy account may already use its WeCollab address as User.email.
+    // Do not create a duplicate delivery to the same mailbox.
+    if (platformEmail && platformEmail !== accountEmail) {
+      targets.push({ recipientType: "wecollab_inbox", email: platformEmail })
+    }
+  }
+  return targets
+}
+
+export type CampaignPreviewRecipient = {
+  userId: string
+  email: string
+  platformEmail: string | null
+  name: string
+  plan: string
+  createdAt: string | null
+  optedOut: boolean
+  excluded: boolean
+}
+
+/** Count and page matching users, honoring per-campaign recipient exclusions. */
+export async function countRecipients(
+  filter: Parameters<typeof buildRecipientQuery>[0],
+  options: {
+    includeWeCollabInbox?: boolean
+    excludedUserIds?: string[]
+    page?: number
+    search?: string
+  } = {},
+): Promise<{
   total: number
   optOut: number
+  excluded: number
   effective: number
-  sample: Array<{ email: string; name: string; plan: string; createdAt: string | null }>
+  accountEmailRecipients: number
+  wecollabInboxRecipients: number
+  deliveryTotal: number
+  page: number
+  pageSize: number
+  listedTotal: number
+  totalPages: number
+  recipients: CampaignPreviewRecipient[]
 }> {
   const q = buildRecipientQuery(filter)
-  const [total, optOut, sampleRows] = await Promise.all([
+  const domain = String(process.env.MAIL_FROM_DOMAIN || "").trim().toLowerCase().replace(/^@/, "")
+  const includeWeCollabInbox = options.includeWeCollabInbox === true
+  const excludedIds = [...new Set((options.excludedUserIds || []).filter((id) => Types.ObjectId.isValid(id)))]
+    .map((id) => new Types.ObjectId(id))
+  const pageSize = 20
+  const page = Math.max(1, Math.floor(Number(options.page) || 1))
+  const search = String(options.search || "").trim().slice(0, 100)
+  const listQuery: Record<string, any> = { ...q }
+  if (search) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    listQuery.$and = [
+      ...(Array.isArray(q.$and) ? q.$and : []),
+      { $or: [
+        { email: { $regex: escaped, $options: "i" } },
+        { username: { $regex: escaped, $options: "i" } },
+        { firstName: { $regex: escaped, $options: "i" } },
+        { lastName: { $regex: escaped, $options: "i" } },
+      ] },
+    ]
+    delete listQuery.$or
+  }
+  const [total, optOut, excluded, listedTotal, recipientRows, platformCountRows] = await Promise.all([
     User.countDocuments(q),
     User.countDocuments({ ...q, marketingEmailsOptOut: true }),
-    User.find({ ...q, marketingEmailsOptOut: { $ne: true } })
-      .select("email firstName lastName plan createdAt")
-      .sort({ createdAt: -1 })
-      .limit(10)
+    excludedIds.length
+      ? User.countDocuments({ ...q, _id: { $in: excludedIds }, marketingEmailsOptOut: { $ne: true } })
+      : Promise.resolve(0),
+    User.countDocuments(listQuery),
+    User.find(listQuery)
+      .select("_id email username role firstName lastName plan createdAt marketingEmailsOptOut")
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * pageSize)
+      .limit(pageSize)
       .lean(),
+    includeWeCollabInbox && domain
+      ? User.aggregate([
+          { $match: {
+            ...q,
+            marketingEmailsOptOut: { $ne: true },
+            role: "Creator",
+            username: { $type: "string", $regex: /^[a-z0-9._-]+$/i },
+            ...(excludedIds.length ? { _id: { $nin: excludedIds } } : {}),
+          } },
+          { $project: {
+            platformAddress: { $concat: [{ $toLower: "$username" }, `@${domain}`] },
+            accountAddress: { $toLower: { $ifNull: ["$email", ""] } },
+          } },
+          { $match: { $expr: { $ne: ["$platformAddress", "$accountAddress"] } } },
+          { $count: "count" },
+        ])
+      : Promise.resolve([]),
   ])
-  const sample = (sampleRows as any[]).map(user => ({
+  const effective = Math.max(0, total - optOut - excluded)
+  const wecollabInboxRecipients = Number((platformCountRows as any[])[0]?.count) || 0
+  const recipients = (recipientRows as any[]).map(user => ({
+    userId: String(user._id),
     email: user.email,
+    // Show the candidate internal address even when this account is excluded
+    // or opted out. The UI crosses it out along with the account address, and
+    // this lets the recipient toggle update delivery totals optimistically.
+    platformEmail: includeWeCollabInbox
+      ? platformInboxAddress(user) && platformInboxAddress(user) !== String(user.email || "").trim().toLowerCase()
+        ? platformInboxAddress(user)
+        : null
+      : null,
     name: [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email,
     plan: user.plan || "free",
     createdAt: user.createdAt ? new Date(user.createdAt).toISOString() : null,
+    optedOut: user.marketingEmailsOptOut === true,
+    excluded: excludedIds.some((id) => String(id) === String(user._id)),
   }))
-  return { total, optOut, effective: total - optOut, sample }
+  return {
+    total,
+    optOut,
+    excluded,
+    effective,
+    accountEmailRecipients: effective,
+    wecollabInboxRecipients,
+    deliveryTotal: effective + wecollabInboxRecipients,
+    page,
+    pageSize,
+    listedTotal,
+    totalPages: Math.ceil(listedTotal / pageSize),
+    recipients,
+  }
 }
 
 /**
@@ -288,10 +427,16 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
     throw new Error(`campaign_status_${campaign.status}_cannot_send`)
   }
 
-  const q = buildRecipientQuery(campaign.filter || {})
+  const recipientQuery = buildRecipientQuery(campaign.filter || {})
+  const excludedUserIds = Array.isArray(campaign.excludedUserIds)
+    ? [...new Set<string>(campaign.excludedUserIds.map((id: unknown) => String(id)).filter((id: string) => Types.ObjectId.isValid(id)))].map((id: string) => new Types.ObjectId(id))
+    : []
+  const q = excludedUserIds.length
+    ? { $and: [recipientQuery, { _id: { $nin: excludedUserIds } }] }
+    : recipientQuery
   // user_local mode precisa do timezone do user pra avaliar quando enviar.
   // absolute mode ignora — todos os users qualificados recebem nessa rodada.
-  const users = await User.find(q).select("_id email firstName lastName plan timezone marketingEmailsOptOut").lean()
+  const users = await User.find(q).select("_id email username role firstName lastName plan timezone marketingEmailsOptOut").lean()
 
   const result = { sent: 0, failed: 0, skippedOptOut: 0, skippedAlreadySent: 0, skippedNotYet: 0, errors: [] as string[] }
   const mailer = getMailer()
@@ -300,6 +445,10 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
   await MarketingCampaign.updateOne({ _id: campaign._id }, { $set: { status: "sending" } })
   const now = new Date()
   const isUserLocal = campaign.deliveryMode === "user_local"
+  const includeWeCollabInbox = campaign.includeWeCollabInbox === true
+  const audienceTargets = users.flatMap((user: any) => campaignDeliveryTargets(user, includeWeCollabInbox))
+  const accountEmailRecipients = users.length
+  const wecollabInboxRecipients = audienceTargets.filter((target) => target.recipientType === "wecollab_inbox").length
 
   for (const u of users) {
     const userId = (u as any)._id as Types.ObjectId
@@ -313,89 +462,103 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
       if (!due) { result.skippedNotYet++; continue }
     }
 
-    // Dedup via index único — se já existe MarketingSend pra (campaign, user)
-    // o create falha e a gente skipa.
-    let trackingId = newTrackingId()
-    let sendDoc: any
-    try {
-      sendDoc = await MarketingSend.create({
-        campaignId: campaign._id,
-        userId,
-        email: (u as any).email,
-        senderAddress: from,
-        sentAt: new Date(),
-        trackingId,
-      })
-    } catch (e: any) {
-      if (e?.code === 11000) {
-        const previous: any = await MarketingSend.findOne({ campaignId: campaign._id, userId })
-        if (!previous || previous.providerMsgId || !previous.error) {
-          result.skippedAlreadySent++
+    const targets = campaignDeliveryTargets(u as any, includeWeCollabInbox)
+    const filledHtml = fillUserPlaceholders(campaign.html, u as any)
+    const filledSubject = fillUserPlaceholders(campaign.subject, u as any)
+    const unsubToken = await ensureUnsubToken(userId)
+
+    for (const target of targets) {
+      // Dedup is per account and delivery address so a retry can resume one
+      // failed channel without resending the other channel that already worked.
+      let trackingId = newTrackingId()
+      let sendDoc: any
+      try {
+        sendDoc = await MarketingSend.create({
+          campaignId: campaign._id,
+          userId,
+          email: target.email,
+          recipientType: target.recipientType,
+          deliveryMethod: isPlatformEmailAddress(target.email) ? "internal" : "resend",
+          senderAddress: from,
+          sentAt: new Date(),
+          trackingId,
+        })
+      } catch (e: any) {
+        if (e?.code === 11000) {
+          const previous: any = await MarketingSend.findOne({ campaignId: campaign._id, userId, recipientType: target.recipientType })
+          if (!previous || previous.providerMsgId || !previous.error) {
+            result.skippedAlreadySent++
+            continue
+          }
+          sendDoc = previous
+          trackingId = previous.trackingId || trackingId
+          await MarketingSend.updateOne(
+            { _id: previous._id, providerMsgId: null, error: { $ne: null } },
+            { $set: {
+              error: null,
+              sentAt: new Date(),
+              deliveryMethod: isPlatformEmailAddress(target.email) ? "internal" : "resend",
+            } },
+          )
+        } else {
+          result.failed++
+          console.error("[marketing] log create failed:", e?.message)
+          if (result.errors.length < 5) result.errors.push(String(e?.message || "send_log_failed"))
           continue
         }
-        // Keep the same tracking id and log row; retries are idempotent at Resend.
-        sendDoc = previous
-        trackingId = previous.trackingId || trackingId
-        await MarketingSend.updateOne(
-          { _id: previous._id, providerMsgId: null, error: { $ne: null } },
-          { $set: { error: null, sentAt: new Date() } },
-        )
-      } else {
-        result.failed++
-        console.error("[marketing] log create failed:", e?.message)
-        if (result.errors.length < 5) result.errors.push(String(e?.message || "send_log_failed"))
-        continue
       }
-    }
 
-    try {
-      const filledHtml = fillUserPlaceholders(campaign.html, u as any)
-      const filledSubject = fillUserPlaceholders(campaign.subject, u as any)
-      if (isPlatformEmailAddress((u as any).email)) {
-        const delivery = await deliverInternalEmail({
-          deliveryId: `marketing:${String(sendDoc._id)}`,
-          fromAddress: from,
-          fromName,
-          toAddress: (u as any).email,
-          subject: filledSubject,
-          html: filledHtml,
-          text: htmlFragmentToText(filledHtml),
-        })
-        if (!delivery.handled || !delivery.delivered) {
-          throw new Error(delivery.error || "internal_recipient_not_found")
+      try {
+        if (isPlatformEmailAddress(target.email)) {
+          // Internal inbox deliveries can track clicks, but must not use the
+          // external email open pixel (there is no Resend delivery here).
+          const finalHtml = injectMarketingFooter(filledHtml, unsubToken, trackingId, { includeOpenPixel: false })
+          const delivery = await deliverInternalEmail({
+            deliveryId: `marketing:${String(sendDoc._id)}`,
+            fromAddress: from,
+            fromName,
+            toAddress: target.email,
+            subject: filledSubject,
+            html: finalHtml,
+            text: buildMarketingText(filledHtml, unsubToken),
+          })
+          if (!delivery.handled || !delivery.delivered) {
+            throw new Error(delivery.error || "internal_recipient_not_found")
+          }
+          await MarketingSend.updateOne({ _id: sendDoc._id }, {
+            $set: { providerMsgId: `internal:${String(sendDoc._id)}`, error: null },
+          })
+          result.sent++
+          continue
         }
-        await MarketingSend.updateOne({ _id: sendDoc._id }, {
-          $set: { providerMsgId: `internal:${String(sendDoc._id)}`, trackingId: null, error: null },
+        const finalHtml = injectMarketingFooter(filledHtml, unsubToken, trackingId)
+        const r = await mailer.send({
+          from: { address: from, name: fromName },
+          to: target.email,
+          subject: filledSubject,
+          html: finalHtml,
+          text: buildMarketingText(filledHtml, unsubToken),
+          idempotencyKey: target.recipientType === "account_email"
+            ? `mkt-campaign/${campaign._id}/${userId}`
+            : `mkt-campaign/${campaign._id}/${userId}/${target.recipientType}`,
+          tags: {
+            marketingCampaignId: String(campaign._id),
+            marketingSendId:     String(sendDoc._id),
+          },
         })
+        await MarketingSend.updateOne(
+          { _id: sendDoc._id },
+          { $set: { providerMsgId: r.providerMsgId } },
+        )
         result.sent++
-        continue
+      } catch (e: any) {
+        result.failed++
+        if (result.errors.length < 5) result.errors.push(String(e?.message || "send_failed"))
+        await MarketingSend.updateOne(
+          { _id: sendDoc._id },
+          { $set: { error: e?.message || String(e) } },
+        ).catch(() => {})
       }
-      const unsubToken = await ensureUnsubToken(userId)
-      const finalHtml = injectMarketingFooter(filledHtml, unsubToken, trackingId)
-      const r = await mailer.send({
-        from: { address: from, name: fromName },
-        to: (u as any).email,
-        subject: filledSubject,
-        html: finalHtml,
-        text: buildMarketingText(filledHtml, unsubToken),
-        idempotencyKey: `mkt-campaign/${campaign._id}/${userId}`,
-        tags: {
-          marketingCampaignId: String(campaign._id),
-          marketingSendId:     String(sendDoc._id),
-        },
-      })
-      await MarketingSend.updateOne(
-        { _id: sendDoc._id },
-        { $set: { providerMsgId: r.providerMsgId } },
-      )
-      result.sent++
-    } catch (e: any) {
-      result.failed++
-      if (result.errors.length < 5) result.errors.push(String(e?.message || "send_failed"))
-      await MarketingSend.updateOne(
-        { _id: sendDoc._id },
-        { $set: { error: e?.message || String(e) } },
-      ).catch(() => {})
     }
   }
 
@@ -407,9 +570,13 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
   //     skippedOptOut) usam $set pra não inflar. Sent/failed são $inc (delta).
   const allDelivered = !isUserLocal || result.skippedNotYet === 0
   const skippedOptOutCount = users.filter((u: any) => u.marketingEmailsOptOut).length
-  const [acceptedCount, failedCount] = await Promise.all([
-    MarketingSend.countDocuments({ campaignId: campaign._id, providerMsgId: { $exists: true, $nin: [null, ""] } }),
+  const acceptedQuery = { campaignId: campaign._id, providerMsgId: { $exists: true, $nin: [null, ""] } }
+  const [acceptedCount, failedCount, resendCount, internalCount, wecollabInboxSent] = await Promise.all([
+    MarketingSend.countDocuments(acceptedQuery),
     MarketingSend.countDocuments({ campaignId: campaign._id, error: { $ne: null } }),
+    MarketingSend.countDocuments({ ...acceptedQuery, deliveryMethod: "resend" }),
+    MarketingSend.countDocuments({ ...acceptedQuery, deliveryMethod: "internal" }),
+    MarketingSend.countDocuments({ ...acceptedQuery, recipientType: "wecollab_inbox" }),
   ])
   await MarketingCampaign.updateOne(
     { _id: campaign._id },
@@ -417,9 +584,14 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
       $set: {
         status: allDelivered ? "sent" : "sending",
         ...(allDelivered ? { sentAt: new Date() } : {}),
-        "stats.recipients":    users.length,
+        "stats.recipients":    accountEmailRecipients + wecollabInboxRecipients,
+        "stats.accountEmailRecipients": accountEmailRecipients,
+        "stats.wecollabInboxRecipients": wecollabInboxRecipients,
         "stats.skippedOptOut": skippedOptOutCount,
         "stats.sent": acceptedCount,
+        "stats.resendSent": resendCount,
+        "stats.internalSent": internalCount,
+        "stats.wecollabInboxSent": wecollabInboxSent,
         "stats.failed": failedCount,
       },
     },
@@ -590,6 +762,8 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
         triggerId: trigger._id,
         userId,
         email: (u as any).email,
+        recipientType: "account_email",
+        deliveryMethod: isPlatformEmailAddress((u as any).email) ? "internal" : "resend",
         senderAddress: from,
         trackingId,
       })
@@ -606,7 +780,11 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
         trackingId = previous.trackingId || trackingId
         await MarketingSend.updateOne(
           { _id: previous._id, providerMsgId: null, error: { $ne: null } },
-          { $set: { error: null, sentAt: new Date() } },
+          { $set: {
+            error: null,
+            sentAt: new Date(),
+            deliveryMethod: isPlatformEmailAddress((u as any).email) ? "internal" : "resend",
+          } },
         )
       } else {
         result.failed++
