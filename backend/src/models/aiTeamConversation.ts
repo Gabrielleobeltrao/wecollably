@@ -15,9 +15,18 @@ const AiTeamMessageSchema = new Schema({
   createdAt: { type: Date, default: Date.now },
 }, { timestamps: false })
 
+const AiTeamBrandSendBatchItemSchema = new Schema({
+  brandId: { type: Schema.Types.ObjectId, ref: "Brand", required: true },
+  brandName: { type: String, required: true, maxlength: 160 },
+  subject: { type: String, default: "", maxlength: 180 },
+  html: { type: String, default: "", maxlength: 12000 },
+  text: { type: String, default: "", maxlength: 6000 },
+  eligibleContactEmails: { type: [String], default: [] },
+}, { _id: false })
+
 const AiTeamPendingActionSchema = new Schema({
   actionId: { type: String, required: true, maxlength: 48 },
-  type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "inbox_action"], required: true },
+  type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "brand_email_batch_send", "inbox_action"], required: true },
   status: { type: String, enum: ["pending", "processing", "confirmed", "cancelled", "expired", "conflict", "failed"], default: "pending" },
   currentUsername: { type: String, default: null, maxlength: 30 },
   requestedUsername: { type: String, default: null, maxlength: 30 },
@@ -35,9 +44,24 @@ const AiTeamPendingActionSchema = new Schema({
   brandId: { type: Schema.Types.ObjectId, ref: "Brand", default: null },
   brandSendGoal: { type: String, default: null, maxlength: 800 },
   brandSendLanguage: { type: String, enum: ["pt", "en", null], default: null },
+  brandSendManualSubject: { type: String, default: null, maxlength: 180 },
+  brandSendManualBody: { type: String, default: null, maxlength: 2400 },
   brandSendSubject: { type: String, default: null, maxlength: 180 },
   brandSendText: { type: String, default: null, maxlength: 6000 },
   brandSendContactEmails: { type: [String], default: [] },
+  // Stable task context for multi-turn, multi-brand outreach. Recipient
+  // addresses remain server-side and are never included in planner context.
+  brandSendOriginalPrompt: { type: String, default: null, maxlength: 1200 },
+  brandSendBrandNames: { type: [String], default: [] },
+  brandSendSearchTerms: { type: [String], default: [] },
+  brandSendExcludeContacted: { type: Boolean, default: false },
+  // Zero represents all matching directory brands; no fixed batch cap.
+  brandSendResultLimit: { type: Number, default: 0, min: 0 },
+  brandSendTemplateId: { type: Schema.Types.ObjectId, default: null },
+  brandSendTemplateUpdatedAt: { type: Date, default: null },
+  brandSendTemplateName: { type: String, default: null, maxlength: 120 },
+  brandSendBatchItems: { type: [AiTeamBrandSendBatchItemSchema], default: [] },
+  brandSendUnavailableNames: { type: [String], default: [] },
   inboxOperation: { type: String, enum: ["reply", "compose", "archive", "unarchive", "trash", "restore", "delete_permanently", "categorize"], default: null },
   inboxConversationId: { type: Schema.Types.ObjectId, ref: "Conversation", default: null },
   inboxRecipients: { type: [String], default: [] },

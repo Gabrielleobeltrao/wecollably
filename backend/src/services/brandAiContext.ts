@@ -527,6 +527,7 @@ export async function searchBrandKnowledge(query: string, limit = 80): Promise<{
   if (!isVoyageBrandVectorSearchConfigured()) return { scores: {}, semantic: false }
   const cleanQuery = cleanText(query, 1200)
   if (cleanQuery.length < 3) return { scores: {}, semantic: false }
+  const resultLimit = Math.max(1, Math.floor(Number(limit) || 80))
   const embedding = await createVoyageEmbedding(cleanQuery, "query")
   if (!embedding) return { scores: {}, semantic: false }
   try {
@@ -535,8 +536,8 @@ export async function searchBrandKnowledge(query: string, limit = 80): Promise<{
         index: getVoyageBrandVectorIndexName(),
         path: "aiContext.embedding",
         queryVector: embedding.vector,
-        numCandidates: Math.max(120, Math.min(1200, limit * 12)),
-        limit: Math.max(1, Math.min(200, limit)),
+        numCandidates: Math.max(120, Math.min(10_000, resultLimit * 12)),
+        limit: resultLimit,
       } },
       { $match: { sourceWorkspaceVisible: { $ne: false } } },
       { $project: { _id: 1, score: { $meta: "vectorSearchScore" } } },
