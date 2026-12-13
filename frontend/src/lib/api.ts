@@ -4127,6 +4127,7 @@ export type AdminEmailMessage = {
 
 export type AdminEmailMessageFilters = {
   search?: string
+  unreadOnly?: boolean
   engagement?: "opened" | "clicked" | "not-opened" | "not-clicked" | ""
   dateFrom?: string
   dateTo?: string
@@ -4170,6 +4171,7 @@ export async function deleteAdminEmailMailbox(id: string): Promise<void> {
 export async function listAdminEmailMessages(localPart: string, folder: "inbox" | "sent" | "all", skip = 0, limit = 30, filters: AdminEmailMessageFilters = {}): Promise<{ data: AdminEmailMessage[]; total: number }> {
   const query = new URLSearchParams({ folder, skip: String(skip), limit: String(limit) })
   if (filters.search?.trim()) query.set("search", filters.search.trim())
+  if (filters.unreadOnly) query.set("unreadOnly", "true")
   if (filters.engagement) query.set("engagement", filters.engagement)
   if (filters.dateFrom) query.set("dateFrom", filters.dateFrom)
   if (filters.dateTo) query.set("dateTo", filters.dateTo)

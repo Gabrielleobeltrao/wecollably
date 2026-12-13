@@ -306,6 +306,7 @@ export async function listAdminMailboxMessages(req: Request, res: Response) {
     const search = String(req.query.search || "").trim().slice(0, 120)
     const engagement = String(req.query.engagement || "")
     const sortOrder = req.query.sort === "oldest" ? 1 : -1
+    const unreadOnly = req.query.unreadOnly === "true"
     const dateFrom = req.query.dateFrom ? new Date(String(req.query.dateFrom)) : null
     const dateTo = req.query.dateTo ? new Date(String(req.query.dateTo)) : null
     if (dateFrom && !Number.isFinite(+dateFrom)) return res.status(400).json({ error: "invalid_date_from" })
@@ -324,10 +325,21 @@ export async function listAdminMailboxMessages(req: Request, res: Response) {
       : engagement === "not-clicked" ? { trackingId: { $exists: true, $ne: null }, clickCount: { $in: [0, null] } }
       : null
 
+    // Unread belongs to the admin reader and is tracked on inbound messages.
+    // Apply it before pagination so unread-only pages never skip matches.
+    const unreadThreadIds: any[] = unreadOnly && !isNoReply
+      ? await AdminEmailMessage.distinct("threadId", {
+          mailboxId: mailbox._id,
+          direction: "inbound",
+          "readBy.userId": { $ne: readerId },
+        })
+      : []
+
     const messageQuery: any = {}
     if (!isNoReply) messageQuery.mailboxId = mailbox._id
     if (folder === "inbox") messageQuery.direction = "inbound"
     if (folder === "sent") messageQuery.direction = "outbound"
+    if (unreadOnly) messageQuery.threadId = { $in: unreadThreadIds }
     if (dateFrom || dateTo) messageQuery.createdAt = dateRange
     const directAnd: any[] = []
     if (searchRegex) directAnd.push({ $or: [
@@ -384,12 +396,12 @@ export async function listAdminMailboxMessages(req: Request, res: Response) {
         { $sort: { "latest.createdAt": sortOrder, _id: sortOrder } },
         { $limit: skip + limit },
       ]),
-      MarketingSend.find(marketingQuery)
+      unreadOnly ? Promise.resolve([]) : MarketingSend.find(marketingQuery)
         .sort({ sentAt: sortOrder }).limit(skip + limit)
         .populate({ path: "campaignId", select: "name subject html" })
         .populate({ path: "triggerId", select: "name subject html" })
         .lean(),
-      MarketingSend.distinct("email", marketingQuery),
+      unreadOnly ? Promise.resolve([]) : MarketingSend.distinct("email", marketingQuery),
       !isNoReply && directThreadIds.length ? AdminEmailMessage.aggregate([
         {
           $match: {
