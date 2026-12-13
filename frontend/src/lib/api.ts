@@ -2836,7 +2836,7 @@ export async function getBrand(id: string, options: { globalLoading?: boolean } 
 export async function createBrand(payload: {
   name: string
   description: string
-  tags: [string, string]
+  tags: string[]
   emailList?: BrandEmail[]
   descriptionGeneratedByAi?: boolean
 }): Promise<Brand> {
@@ -2860,7 +2860,7 @@ export async function createBrand(payload: {
 // PUT /brands/:id (Admin)
 export async function updateBrand(
   id: string,
-  payload: Partial<{ name: string; description: string; tags: [string, string]; emailList: BrandEmail[] }>
+  payload: Partial<{ name: string; description: string; tags: string[]; emailList: BrandEmail[] }>
 ): Promise<Brand> {
   const res = await apiFetch(`${BASE_URL}/brands/${id}`, {
     method: "PUT",
@@ -3706,11 +3706,12 @@ export type InboxSummary = {
   thisWeek: number
 }
 
-export async function getInboxSummary(scope: "active" | "archived" | "trash", refresh = false) {
+export async function getInboxSummary(scope: "active" | "archived" | "trash", refresh = false, options: { globalLoading?: boolean } = {}) {
   const qs = new URLSearchParams({ scope })
   if (refresh) qs.set("refresh", "true")
   const res = await apiFetch(`${API_ORIGIN}/inbox/summary?${qs.toString()}`, {
     headers: { ...authHeaders() },
+    globalLoading: options.globalLoading ?? true,
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to load inbox summary")

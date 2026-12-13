@@ -88,7 +88,7 @@ export default function InAppInboxToasts({ mode }: { mode: InboxMode }) {
     dismissNotification(notification.id)
     const safeUrl = notification.url.startsWith("/")
       ? notification.url
-      : mode === "business" ? "/business/inbox" : mode === "admin" ? "/adm/marketing" : "/inbox"
+      : mode === "business" ? "/business/inbox" : mode === "admin" ? "/adm/inbox" : "/inbox"
     navigate(safeUrl)
   }, [dismissNotification, mode, navigate])
 

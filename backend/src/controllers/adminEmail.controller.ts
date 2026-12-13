@@ -181,10 +181,10 @@ export async function listAdminInAppInboxNotifications(req: Request, res: Respon
       return {
         id: String(message._id),
         title: safeTitle.slice(0, 70),
-        body: "A new message is waiting in your Email Center inbox.",
+        body: "A new message is waiting in your Admin Inbox.",
         url: mailbox?.localPart
-          ? `/adm/marketing?mailbox=${encodeURIComponent(String(mailbox.localPart))}`
-          : "/adm/marketing",
+          ? `/adm/inbox?mailbox=${encodeURIComponent(String(mailbox.localPart))}`
+          : "/adm/inbox",
         createdAt: message.createdAt,
       }
     })

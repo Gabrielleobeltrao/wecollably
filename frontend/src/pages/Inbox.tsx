@@ -1224,6 +1224,7 @@ export default function Inbox() {
           markConversationRead(activeId).catch(() => {})
           // otimisticamente zera no list
           setItems(prev => prev.map(it => it.id === activeId ? { ...it, unreadCount: 0 } : it))
+          setSummary(prev => prev ? { ...prev, unread: Math.max(0, prev.unread - data.conversation.unreadCount) } : prev)
         }
         // Cooldown anti-spam (envio manual) — só faz sentido se a última mensagem foi outbound.
         // Se a brand respondeu por último, a conversa está engajada → não bloqueia.
@@ -1309,6 +1310,10 @@ export default function Inbox() {
     + (filter !== "all" && sortBy !== "newest" ? 1 : 0)
   const totalUnread = summary?.unread ?? 0
   const weekCount = summary?.thisWeek ?? 0
+
+  useEffect(() => {
+    if (summary) window.dispatchEvent(new CustomEvent("creator-inbox-unread-count", { detail: summary.unread }))
+  }, [summary])
   const pageCount = Math.max(1, Math.ceil(totalConversations / INBOX_PAGE_SIZE))
   const pageNumbers = pageCount <= 7
     ? Array.from({ length: pageCount }, (_, index) => index + 1)
@@ -1820,11 +1825,6 @@ export default function Inbox() {
               </button>
               <InboxIcon size={18} className="text-[#5e51a8]" />
               <span className="text-sm font-bold text-[#2f2b54]">{draftsView ? "Drafts" : "Inbox"}</span>
-              {!draftsView && summary && totalUnread > 0 && (
-                <span className="text-[10px] font-bold gradient-brand text-white rounded-full px-1.5 py-0.5 tabular-nums">
-                  {totalUnread}
-                </span>
-              )}
             </div>
             {!draftsView && <p className="hidden sm:block text-[10px] text-[#64748b] mt-0.5">
               <span className={!draftsView && summary && totalUnread > 0 ? "font-bold text-[#bf2d99]" : ""}>

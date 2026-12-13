@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
 import { Mail, Lock, Eye, EyeOff, AlertCircle, ArrowRight } from "lucide-react"
 import { authClient } from "../lib/authClient"
@@ -37,13 +37,27 @@ export default function Login() {
   const [showPwd, setShowPwd] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const submitting = useRef(false)
 
-  async function onSubmit(e: React.FormEvent) {
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+
+    // Safari and password managers can fill controlled inputs without firing
+    // React's onChange event. Read the submitted DOM values before re-rendering
+    // for the loading state, so the first Enter submit doesn't replace them
+    // with stale empty state.
+    const formData = new FormData(e.currentTarget)
+    const submittedEmail = String(formData.get("email") ?? email).trim()
+    const submittedPassword = String(formData.get("password") ?? password)
+    if (!submittedEmail || !submittedPassword || submitting.current) return
+
+    submitting.current = true
+    setEmail(submittedEmail)
+    setPassword(submittedPassword)
     setError(null)
     setLoading(true)
     try {
-      const signIn = await authClient.signIn.email({ email, password, rememberMe: true })
+      const signIn = await authClient.signIn.email({ email: submittedEmail, password: submittedPassword, rememberMe: true })
       if (signIn.error) {
         const code = String(signIn.error.code || "")
         setError(ERR_MAP[code] || signIn.error.message || "Sign in failed")
@@ -54,13 +68,13 @@ export default function Login() {
       // hook before navigating so ProtectedRoute doesn't see the previous
       // signed-out session and immediately send the user back to this page.
       const sessionConfirmed = await withTimeout((async () => {
-        for (let attempt = 0; attempt < 3; attempt += 1) {
+        for (let attempt = 0; attempt < 6; attempt += 1) {
           const sessionResult = await authClient.getSession({ query: { disableCookieCache: true } })
           if (!sessionResult.error && sessionResult.data?.session && sessionResult.data?.user) return true
-          if (attempt < 2) await new Promise(resolve => window.setTimeout(resolve, 250 * (attempt + 1)))
+          if (attempt < 5) await new Promise(resolve => window.setTimeout(resolve, [250, 500, 750, 1_000, 1_500][attempt]))
         }
         return false
-      })(), 12_000, "We couldn't confirm your sign-in. Please try again.")
+      })(), 15_000, "We couldn't confirm your sign-in. Please try again.")
 
       if (!sessionConfirmed) {
         setError("We couldn't confirm your sign-in. Please try again.")
@@ -100,6 +114,7 @@ export default function Login() {
     } catch (e: any) {
       setError(e?.message || "Sign in failed")
     } finally {
+      submitting.current = false
       setLoading(false)
     }
   }
@@ -130,6 +145,7 @@ export default function Login() {
           <div className="relative">
             <Mail size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
             <input
+              name="email"
               type="email"
               autoComplete="email"
               required
@@ -155,6 +171,7 @@ export default function Login() {
           <div className="relative">
             <Lock size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#98a2b3] pointer-events-none" />
             <input
+              name="password"
               type={showPwd ? "text" : "password"}
               autoComplete="current-password"
               required

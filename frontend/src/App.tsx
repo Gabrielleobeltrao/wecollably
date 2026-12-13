@@ -252,6 +252,7 @@ function App() {
             <Route path="/adm/users" element={<Layout><AdmUsers /></Layout>} />
             <Route path="/adm/emails" element={<Layout><AdmEmails /></Layout>} />
             <Route path="/adm/ai-logs" element={<Layout><AdmAiLogs /></Layout>} />
+            <Route path="/adm/inbox" element={<Layout><AdmMarketing inboxOnly /></Layout>} />
             <Route path="/adm/marketing" element={<Layout><AdmMarketing /></Layout>} />
             <Route path="/adm/notifications" element={<Layout><AdmNotifications /></Layout>} />
             <Route path="/adm/ai-team" element={<Layout><AITeamLayout /></Layout>}>
