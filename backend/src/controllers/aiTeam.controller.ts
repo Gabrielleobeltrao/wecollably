@@ -775,12 +775,17 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   if (suppliedRequestId && !/^[A-Za-z0-9_-]{16,80}$/.test(suppliedRequestId)) return res.status(400).json({ error: "manager_request_id_invalid" })
   const requestedBrandId = String(req.body?.context?.selectedBrandId || "").trim()
   if (requestedBrandId && !mongoose.isValidObjectId(requestedBrandId)) return res.status(400).json({ error: "manager_brand_id_invalid" })
+  const rawSelectedBrandIds = req.body?.context?.selectedBrandIds
+  if (rawSelectedBrandIds !== undefined && (!Array.isArray(rawSelectedBrandIds) || rawSelectedBrandIds.some((id: unknown) => !mongoose.isValidObjectId(String(id || ""))))) {
+    return res.status(400).json({ error: "manager_brand_ids_invalid" })
+  }
+  const selectedBrandIds = Array.isArray(rawSelectedBrandIds) ? [...new Set(rawSelectedBrandIds.map((id: unknown) => String(id)))] : undefined
   const requestedTemplateId = String(req.body?.context?.selectedTemplateId || "").trim()
   if (requestedTemplateId && !mongoose.isValidObjectId(requestedTemplateId)) return res.status(400).json({ error: "manager_template_id_invalid" })
   const requestedInboxConversationId = String(req.body?.context?.selectedInboxConversationId || "").trim()
   if (requestedInboxConversationId && !mongoose.isValidObjectId(requestedInboxConversationId)) return res.status(400).json({ error: "manager_inbox_conversation_id_invalid" })
   const rawSelectedContacts = req.body?.context?.selectedBrandContactEmails
-  if (rawSelectedContacts !== undefined && (!Array.isArray(rawSelectedContacts) || rawSelectedContacts.length > 100)) {
+  if (rawSelectedContacts !== undefined && !Array.isArray(rawSelectedContacts)) {
     return res.status(400).json({ error: "manager_brand_contact_selection_invalid" })
   }
   const selectedBrandContactEmails = Array.isArray(rawSelectedContacts)
@@ -788,6 +793,28 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     : undefined
   if (selectedBrandContactEmails?.some((email: string) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
     return res.status(400).json({ error: "manager_brand_contact_selection_invalid" })
+  }
+  const rawBrandBatchRecipients = req.body?.context?.selectedBrandBatchRecipients
+  if (rawBrandBatchRecipients !== undefined && !Array.isArray(rawBrandBatchRecipients)) {
+    return res.status(400).json({ error: "manager_brand_batch_selection_invalid" })
+  }
+  let selectedBrandBatchRecipients: Array<{ brandId: string; emails: string[] }> | undefined
+  if (Array.isArray(rawBrandBatchRecipients)) {
+    const seenBrandIds = new Set<string>()
+    selectedBrandBatchRecipients = []
+    for (const group of rawBrandBatchRecipients) {
+      const brandId = String(group?.brandId || "").trim()
+      const rawEmails = group?.emails
+      if (!mongoose.isValidObjectId(brandId) || seenBrandIds.has(brandId) || !Array.isArray(rawEmails) || !rawEmails.length) {
+        return res.status(400).json({ error: "manager_brand_batch_selection_invalid" })
+      }
+      seenBrandIds.add(brandId)
+      const emails = [...new Set(rawEmails.map((email: unknown) => String(email || "").trim().toLowerCase()))]
+      if (emails.some((email: string) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+        return res.status(400).json({ error: "manager_brand_batch_selection_invalid" })
+      }
+      selectedBrandBatchRecipients.push({ brandId, emails })
+    }
   }
   const requestId = suppliedRequestId || new mongoose.Types.ObjectId().toString()
   const user = await User.findById(userId).select({ plan: 1, aiCreditsUsage: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, timezone: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
@@ -824,7 +851,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   await conversation.save()
 
   let result: any
-  const managerContext: any = { selectedBrandId: requestedBrandId || null, selectedTemplateId: requestedTemplateId || null, selectedBrandContactEmails, selectedInboxConversationId: selectedInboxConversationId || null }
+  const managerContext: any = { selectedBrandId: requestedBrandId || null, selectedBrandIds, selectedTemplateId: requestedTemplateId || null, selectedBrandContactEmails, selectedBrandBatchRecipients, selectedInboxConversationId: selectedInboxConversationId || null }
   try {
     result = await executeCreatorManagerRequest({ user, conversation, prompt: content, settings, execution, context: managerContext })
   } catch (error: any) {

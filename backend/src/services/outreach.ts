@@ -435,7 +435,7 @@ function slugifyName(first?: string, last?: string): string {
  *
  * - O email real da marca é resolvido aqui, server-side; o caller pode passar
  *   só o `brandEmail` que escolheu dentre a `emailList` da brand (validamos).
- * - Cria/recupera a Conversation correspondente (1 por par creator+brandEmail).
+ * - Cria/recupera a Conversation correspondente (1 por creator+brand+brandEmail).
  * - Cria Message outbound, dispara o provider e atualiza status.
  */
 export async function startOutreach(input: StartOutreachInput) {
@@ -514,7 +514,14 @@ export async function startOutreach(input: StartOutreachInput) {
     brandEmail,
     deletedAt: null,
   }
+  if (!internal) conversationScope.brandId = input.brandId
   let conv: any = await Conversation.findOne(conversationScope).sort({ lastMessageAt: -1 })
+  // Reuse a legacy unassociated thread once, then attach it to the brand. This
+  // keeps old conversations intact while preventing two directory brands that
+  // share an agency mailbox from overwriting each other's brand association.
+  if (!conv && !internal) {
+    conv = await Conversation.findOne({ userId: input.userId, brandEmail, brandId: null, deletedAt: null }).sort({ lastMessageAt: -1 })
+  }
   let createdConversation = false
   if (!conv) {
     conv = await Conversation.create({
