@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, AlertTriangle, HelpCircle, Loader2, RotateCcw, Send, Reply, Clock3, Check } from "lucide-react"
+import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, AlertTriangle, HelpCircle, Loader2, RotateCcw, Send, Reply, Clock3, Check, ChevronDown, Search as SearchIcon } from "lucide-react"
 import EmailVerifiedBadge from "../components/EmailVerifiedBadge"
 import WeCollabVerifiedBadge from "../components/WeCollabVerifiedBadge"
 import InputText from "../components/InputText"
@@ -56,6 +56,135 @@ function canonicalBrandTagOptions(rows: BrandTagCount[]) {
     }
   }
   return [...byKey.values()].sort((a, b) => a.id.localeCompare(b.id, undefined, { sensitivity: "base" }))
+}
+
+function BrandTagSelect({
+  value, options, disabled, onChange, onCreateTag,
+}: {
+  value: string
+  options: BrandTagCount[]
+  disabled?: boolean
+  onChange: (value: string) => void
+  onCreateTag: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState("")
+  const [position, setPosition] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popupRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function updatePosition() {
+      const anchor = triggerRef.current
+      if (!anchor) return
+      const rect = anchor.getBoundingClientRect()
+      const viewportWidth = window.innerWidth
+      const viewportHeight = window.innerHeight
+      const width = Math.min(viewportWidth - 24, Math.max(Math.min(280, viewportWidth - 24), Math.min(360, rect.width)))
+      const left = Math.max(12, Math.min(rect.left, viewportWidth - width - 12))
+      const belowRoom = viewportHeight - rect.bottom - 20
+      const aboveRoom = rect.top - 20
+      const openAbove = belowRoom < 250 && aboveRoom > belowRoom
+      const room = openAbove ? aboveRoom : belowRoom
+      const maxHeight = Math.max(140, Math.min(360, room))
+      const top = openAbove
+        ? Math.max(10, rect.top - maxHeight - 8)
+        : Math.max(10, Math.min(rect.bottom + 8, viewportHeight - maxHeight - 10))
+      setPosition({ top, left, width, maxHeight })
+    }
+    updatePosition()
+    window.addEventListener("resize", updatePosition)
+    window.addEventListener("scroll", updatePosition, true)
+    const frame = requestAnimationFrame(() => searchRef.current?.focus())
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener("resize", updatePosition)
+      window.removeEventListener("scroll", updatePosition, true)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    function closeOnOutside(event: MouseEvent) {
+      const target = event.target as Node
+      if (popupRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false)
+    }
+    document.addEventListener("mousedown", closeOnOutside)
+    document.addEventListener("keydown", closeOnEscape)
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutside)
+      document.removeEventListener("keydown", closeOnEscape)
+    }
+  }, [open])
+
+  const query = search.trim().toLocaleLowerCase()
+  const filteredOptions = options.filter((option) => !query || option.id.toLocaleLowerCase().includes(query))
+
+  return <>
+    <button
+      ref={triggerRef}
+      type="button"
+      disabled={disabled}
+      aria-haspopup="listbox"
+      aria-expanded={open}
+      onClick={() => { setSearch(""); setOpen((current) => !current) }}
+      className={`flex h-10 w-full items-center justify-between gap-2 rounded-xl border bg-white px-3 text-left text-xs font-semibold outline-none transition disabled:cursor-not-allowed disabled:opacity-50 ${open ? "border-[#5e51a8] ring-2 ring-[#5e51a8]/10" : "border-[#e6e8ec] hover:border-[#5e51a8]/45"}`}
+    >
+      <span className={`min-w-0 flex-1 truncate ${value ? "text-[#2f2b54]" : "text-[#9690a4]"}`}>{value || "Choose a tag…"}</span>
+      <ChevronDown size={14} className={`shrink-0 text-[#77718f] transition-transform ${open ? "rotate-180" : ""}`} />
+    </button>
+    {open && position && <Portal>
+      <div
+        ref={popupRef}
+        style={{ top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight }}
+        className="fixed z-[1101] flex flex-col overflow-hidden rounded-2xl border border-[#e6e1ed] bg-white shadow-[0_18px_55px_rgba(47,43,84,.24)]"
+        onKeyDown={(event) => { if (event.key === "Escape") setOpen(false) }}
+      >
+        <div className="shrink-0 border-b border-[#f0edf5] p-3">
+          <p className="mb-2 text-[10px] font-extrabold uppercase tracking-[.12em] text-[#77718f]">Choose a brand tag</p>
+          <div className="relative">
+            <SearchIcon size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9690a4]" />
+            <input
+              ref={searchRef}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search tags…"
+              className="h-10 w-full rounded-xl border border-[#e8e3ef] bg-[#fbfaff] pl-9 pr-3 text-sm text-[#2f2b54] outline-none placeholder:text-[#a7a1b4] focus:border-[#7668bb] focus:bg-white"
+            />
+          </div>
+        </div>
+        <ul role="listbox" aria-label="Brand tags" className="min-h-0 flex-1 overflow-y-auto p-1.5">
+          {filteredOptions.length ? filteredOptions.map((option) => {
+            const selected = normalizeBrandTagKey(option.id) === normalizeBrandTagKey(value)
+            return <li key={option.id}>
+              <button
+                type="button"
+                role="option"
+                aria-selected={selected}
+                onClick={() => { onChange(option.id); setOpen(false) }}
+                className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${selected ? "bg-[#f2effa]" : "hover:bg-[#f8f6fb]"}`}
+              >
+                <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border ${selected ? "border-[#5e51a8] bg-[#5e51a8] text-white" : "border-[#d8d2e3] bg-white text-transparent"}`}><Check size={12} strokeWidth={3} /></span>
+                <span className={`min-w-0 flex-1 truncate text-sm ${selected ? "font-bold text-[#514786]" : "font-medium text-[#403a52]"}`}>{option.id}</span>
+                <span className="shrink-0 text-[11px] tabular-nums text-[#9690a4]">{option.amount} {option.amount === 1 ? "brand" : "brands"}</span>
+              </button>
+            </li>
+          }) : <li className="px-3 py-5 text-center text-xs text-[#89839a]">No tags match “{search}”.</li>}
+        </ul>
+        <div className="shrink-0 border-t border-[#f0edf5] p-2">
+          <button type="button" onClick={() => { setOpen(false); onCreateTag() }} className="flex h-10 w-full items-center gap-2 rounded-xl px-3 text-left text-sm font-bold text-[#5e51a8] transition hover:bg-[#f5f2fa]">
+            <Plus size={15} /> Create a new tag
+          </button>
+        </div>
+      </div>
+    </Portal>}
+  </>
 }
 
 // debounce simples para o search
@@ -276,7 +405,7 @@ export default function AdmBrands() {
       _id: b._id,
       name: b.name,
       description: b.description,
-      tags: b.tags?.length === 2 ? [b.tags[0], b.tags[1]] : ["", ""],
+      tags: [b.tags?.[0] || "", b.tags?.[1] || ""],
       emailList: rows.length ? rows : [{ email: "", firstname: "", pro: false }],
       imageUrl: b.imageUrl,
       aiContext: b.aiContext,
@@ -441,9 +570,9 @@ export default function AdmBrands() {
   function validate(b: BrandForm): string | null {
     if (!b.name.trim()) return "Name is required."
     if (!b.description.trim()) return "Description is required."
-    const tagValues = [0, 1].map((index) => String(b.tags?.[index] || "").trim())
-    if (tagValues.some((tag) => !tag)) return "Please choose exactly 2 tags."
-    if (normalizeBrandTagKey(tagValues[0]) === normalizeBrandTagKey(tagValues[1])) return "Choose two different tags."
+    const tagValues = [0, 1].map((index) => String(b.tags?.[index] || "").trim()).filter(Boolean)
+    if (tagValues.length === 0) return "Please choose at least 1 tag."
+    if (tagValues.length === 2 && normalizeBrandTagKey(tagValues[0]) === normalizeBrandTagKey(tagValues[1])) return "Choose two different tags."
     for (const { email } of b.emailList) {
       if (!email.trim()) return "There are empty emails in the list."
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) return `Invalid email: ${email}`
@@ -477,7 +606,7 @@ export default function AdmBrands() {
       const payload = {
         name: selectedBrand.name,
         description: selectedBrand.description,
-        tags: [canonicalTagValue(selectedBrand.tags[0]), canonicalTagValue(selectedBrand.tags[1])] as [string, string],
+        tags: [canonicalTagValue(selectedBrand.tags[0]), canonicalTagValue(selectedBrand.tags[1])].filter(Boolean),
         emailList: selectedBrand.emailList.map(r => ({
           email: r.email.trim(),
           firstname: r.firstname?.trim() || undefined,
@@ -1165,8 +1294,8 @@ export default function AdmBrands() {
 
                 {/* Tags */}
                 <div>
-                  <label className="text-xs font-bold text-[#2f2b54] mb-1 block uppercase tracking-wide">Brand tags (choose 2) *</label>
-                  <p className="mb-2 text-[10px] leading-4 text-[#7b7890]">Choose two different tags from the shared list or create a new one.</p>
+                  <label className="text-xs font-bold text-[#2f2b54] mb-1 block uppercase tracking-wide">Brand tags (choose 1 or 2) *</label>
+                  <p className="mb-2 text-[10px] leading-4 text-[#7b7890]">Choose at least one tag. A second tag is optional.</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {([0, 1] as const).map((idx) => {
                       const currentValue = canonicalTagValue(selectedBrand.tags?.[idx] ?? "")
@@ -1179,24 +1308,20 @@ export default function AdmBrands() {
                       })
                       return (
                         <label key={idx} className="flex min-w-0 flex-col gap-1">
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-[#7b7890]">Tag {idx + 1} · required</span>
-                          <select
+                          <span className="text-[10px] font-bold uppercase tracking-wide text-[#7b7890]">Tag {idx + 1} · {idx === 0 ? "required" : "optional"}</span>
+                          <BrandTagSelect
                             value={currentValue}
-                            onChange={(event) => {
-                              if (event.target.value === "__create_new_brand_tag__") {
-                                setNewTagTarget(idx)
-                                setNewTagInput("")
-                                return
-                              }
+                            options={options}
+                            disabled={saving}
+                            onChange={(value) => {
                               setNewTagTarget((target) => target === idx ? null : target)
-                              setTag(idx, event.target.value)
+                              setTag(idx, value)
                             }}
-                            className="h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs font-semibold text-[#2f2b54] outline-none transition focus:border-[#5e51a8]/50 focus:ring-2 focus:ring-[#5e51a8]/10"
-                          >
-                            <option value="">Choose a tag…</option>
-                            {options.map((option) => <option key={option.id} value={option.id}>{option.id}</option>)}
-                            <option value="__create_new_brand_tag__">＋ New tag…</option>
-                          </select>
+                            onCreateTag={() => {
+                              setNewTagTarget(idx)
+                              setNewTagInput("")
+                            }}
+                          />
                         </label>
                       )
                     })}

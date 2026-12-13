@@ -281,10 +281,12 @@ export async function createBrand(req: Request, res: Response) {
       descriptionGeneratedByAi?: boolean
     }
 
-    if (!name || !description || !Array.isArray(tags) || tags.length !== 2) {
+    const normalizedTags = Array.isArray(tags)
+      ? tags.filter((tag): tag is string => typeof tag === "string").map(tag => tag.trim()).filter(Boolean)
+      : []
+    if (!name || !description || !Array.isArray(tags) || tags.length > 2 || normalizedTags.length < 1 || normalizedTags.length > 2 || new Set(normalizedTags.map(tag => tag.toLowerCase())).size !== normalizedTags.length) {
       return res.status(400).json({
-        error:
-          "Invalid payload: name, description and exactly 2 tags are required",
+        error: "Invalid payload: name, description and at least 1 (up to 2) distinct tags are required",
       })
     }
 
@@ -299,7 +301,7 @@ export async function createBrand(req: Request, res: Response) {
     const createdDoc = await Brand.create({
       name: name.trim(),
       description: description.trim(),
-      tags: tags.map(t => t.trim()),
+      tags: normalizedTags,
       emailList: emails,
       ...(descriptionGeneratedByAi === true ? { aiContext: { descriptionNeedsReview: true, descriptionHiddenFromCreators: true } } : {}),
     })
@@ -347,13 +349,16 @@ export async function updateBrand(req: Request, res: Response) {
       }
     }
 
-    if (tags) {
-      if (!Array.isArray(tags) || tags.length !== 2) {
+    if (tags !== undefined) {
+      const normalizedTags = Array.isArray(tags)
+        ? tags.filter((tag): tag is string => typeof tag === "string").map(tag => tag.trim()).filter(Boolean)
+        : []
+      if (!Array.isArray(tags) || tags.length > 2 || normalizedTags.length < 1 || normalizedTags.length > 2 || new Set(normalizedTags.map(tag => tag.toLowerCase())).size !== normalizedTags.length) {
         return res
           .status(400)
-          .json({ error: "tags must contain exactly 2 items" })
+          .json({ error: "tags must contain at least 1 and at most 2 distinct items" })
       }
-      update.tags = tags.map(t => t.trim())
+      update.tags = normalizedTags
     }
 
     if (emailList) {

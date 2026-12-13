@@ -74,7 +74,7 @@ function campaignDispatchFeedback(result: MarketingCampaignDispatchResult) {
   return { type: "error" as const, message: "No email was sent. The audience preview matched no eligible accounts." }
 }
 
-type Tab = "inbox" | "campaigns" | "triggers" | "templates" | "analytics" | "senders"
+type Tab = "campaigns" | "triggers" | "templates" | "analytics" | "senders"
 
 function emailHtmlToPlainText(html: string) {
   if (!html.trim()) return ""
@@ -99,7 +99,6 @@ function plainTextToEmailBody(text: string) {
 }
 
 const EMAIL_CENTER_TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
-  { id: "inbox", label: "Inbox", icon: <InboxIcon size={14} /> },
   { id: "analytics", label: "Analytics", icon: <BarChart3 size={14} /> },
   { id: "campaigns", label: "Broadcasts", icon: <Megaphone size={14} /> },
   { id: "triggers", label: "Automations", icon: <AlertCircle size={14} /> },
@@ -107,13 +106,18 @@ const EMAIL_CENTER_TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }
   { id: "senders", label: "Senders", icon: <Settings2 size={14} /> },
 ]
 
-export default function AdmMarketing() {
+function isEmailCenterTab(value: string | null): value is Tab {
+  return value === "analytics" || value === "campaigns" || value === "triggers" || value === "templates" || value === "senders"
+}
+
+export default function AdmMarketing({ inboxOnly = false }: { inboxOnly?: boolean }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const notificationMailbox = searchParams.get("mailbox") || ""
   const notificationThreadId = searchParams.get("thread") || ""
   const notificationContactEmail = searchParams.get("contact") || ""
-  const [tab, setTab] = useState<Tab>("inbox")
+  const requestedTab = searchParams.get("tab")
+  const [tab, setTab] = useState<Tab>(() => isEmailCenterTab(requestedTab) ? requestedTab : "analytics")
   const [campaigns, setCampaigns] = useState<MarketingCampaign[]>([])
   const [triggers, setTriggers] = useState<EmailTrigger[]>([])
   const [templates, setTemplates] = useState<MarketingTemplate[]>([])
@@ -133,18 +137,6 @@ export default function AdmMarketing() {
   // Confirm dialog — centralizado pra Toast estilo, em vez de window.confirm().
   // null = fechado; objeto = aberto com config. onConfirm é async.
   const [confirmDlg, setConfirmDlg] = useState<ConfirmDialogProps | null>(null)
-
-  useEffect(() => {
-    if (notificationMailbox) setTab("inbox")
-  }, [notificationMailbox])
-
-  useEffect(() => {
-    if (!isAdmin()) {
-      navigate("/HomeCreator")
-      return
-    }
-    refresh()
-  }, [])
 
   async function refresh() {
     setLoading(true)
@@ -176,10 +168,36 @@ export default function AdmMarketing() {
       const inboxData = await listAdminEmailMailboxes()
       setMailboxes(inboxData.mailboxes)
       setMailDomain(inboxData.domain)
+      const unreadCount = inboxData.mailboxes.reduce((total, mailbox) => total + (mailbox.unreadCount || 0), 0)
+      window.dispatchEvent(new CustomEvent("admin-inbox-unread-count", { detail: unreadCount }))
     } catch {
       // Keep the current unread counters through temporary network errors.
     }
   }, [])
+
+  useEffect(() => {
+    if (!isAdmin()) {
+      navigate("/HomeCreator", { replace: true })
+      return
+    }
+    if (inboxOnly) {
+      void refreshInboxMailboxes()
+      return
+    }
+    void refresh()
+  }, [inboxOnly, navigate, refreshInboxMailboxes])
+
+  useEffect(() => {
+    if (isEmailCenterTab(requestedTab)) setTab(requestedTab)
+  }, [requestedTab])
+
+  // Inbox notifications created before it became a dedicated page can still
+  // point at the old Email Center URL. Preserve their mailbox/thread query.
+  useEffect(() => {
+    if (inboxOnly || !notificationMailbox) return
+    const query = searchParams.toString()
+    navigate(`/adm/inbox${query ? `?${query}` : ""}`, { replace: true })
+  }, [inboxOnly, navigate, notificationMailbox, searchParams])
 
   function openNewCampaign() {
     setEditingCampaign(null)
@@ -401,11 +419,29 @@ export default function AdmMarketing() {
     }
   }
 
+  if (inboxOnly) {
+    return (
+      <main className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+        <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
+        <CompanyInboxTab
+          mailboxes={mailboxes}
+          onMailboxRefresh={refreshInboxMailboxes}
+          initialMailboxLocalPart={notificationMailbox}
+          initialThreadId={notificationThreadId}
+          initialThreadContactEmail={notificationContactEmail}
+          onManageSenders={() => navigate("/adm/marketing?tab=senders")}
+          onError={(msg) => setToast({ type: "error", message: msg })}
+          onSuccess={(msg) => setToast({ type: "success", message: msg })}
+        />
+      </main>
+    )
+  }
+
   return (
-    <main className={`flex w-full flex-col px-4 pb-10 lg:px-10 ${tab === "inbox" ? "lg:pb-0" : ""}`}>
+    <main className="flex w-full flex-col px-4 pb-10 lg:px-10">
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
 
-      <div className={`w-full py-8 ${tab === "inbox" ? "lg:pb-0" : ""}`}>
+      <div className="w-full py-8">
         <header className="flex min-h-[64px] shrink-0 items-start justify-between gap-3 mb-6">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl sm:text-2xl font-bold text-[#2f2b54] flex items-center gap-2.5">
@@ -414,8 +450,7 @@ export default function AdmMarketing() {
               Email Center
             </h1>
             <p className="mt-1 min-h-8 line-clamp-2 text-xs text-[#64748b]">
-              {tab === "inbox" ? "Read and reply from your WeCollably™ addresses."
-                : tab === "senders" ? "Manage the addresses used by the inbox, broadcasts, and automations."
+              {tab === "senders" ? "Manage the addresses used by the inbox, broadcasts, and automations."
                 : tab === "analytics" ? "Delivery and engagement across broadcasts and automations."
                 : "Manage broadcasts, automations, and reusable email content."}
             </p>
@@ -499,19 +534,6 @@ export default function AdmMarketing() {
             onNew={openNewTemplate}
             onEdit={openEditTemplate}
             onDelete={handleDeleteTemplate}
-          />
-        )}
-
-        {tab === "inbox" && (
-          <CompanyInboxTab
-            mailboxes={mailboxes}
-            onMailboxRefresh={refreshInboxMailboxes}
-            initialMailboxLocalPart={notificationMailbox}
-            initialThreadId={notificationThreadId}
-            initialThreadContactEmail={notificationContactEmail}
-            onManageSenders={() => setTab("senders")}
-            onError={(msg) => setToast({ type: "error", message: msg })}
-            onSuccess={(msg) => setToast({ type: "success", message: msg })}
           />
         )}
 
@@ -3929,7 +3951,6 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
   const replyFormRef = useRef<HTMLFormElement | null>(null)
   const pageSize = 30
   const current = mailboxes.find(m => m.localPart === selected)
-  const totalUnreadAcrossMailboxes = mailboxes.reduce((total, mailbox) => total + (mailbox.unreadCount || 0), 0)
   const isNoReply = current?.protected === true
   const latestReplyMessage = activeThreadMessages[activeThreadMessages.length - 1] || null
   const latestReplyRecipient = latestReplyMessage ? (latestReplyMessage.direction === "inbound" ? latestReplyMessage.fromAddress : latestReplyMessage.toAddress) : ""
@@ -4290,10 +4311,10 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
   }
 
   return (
-    <section className="w-full lg:flex lg:h-dvh lg:min-h-0 lg:shrink-0 lg:flex-col lg:overflow-hidden">
-      <div className="hidden shrink-0 px-4 sm:px-5 py-3 border-b border-[#e6e8ec] md:flex md:flex-wrap md:items-center md:gap-3">
+    <section className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+      <div className="hidden shrink-0 px-4 sm:px-5 py-3 lg:pt-11 border-b border-[#e6e8ec] md:flex md:flex-wrap md:items-center md:gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2"><InboxIcon size={17} className="text-[#5e51a8]" /> Inbox{totalUnreadAcrossMailboxes > 0 && <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] px-1.5 text-[10px] font-extrabold tabular-nums text-white" aria-label={`${totalUnreadAcrossMailboxes} unread messages`}>{totalUnreadAcrossMailboxes}</span>}</h2>
+          <h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2"><InboxIcon size={17} className="text-[#5e51a8]" /> Inbox</h2>
           <p className="mt-1 text-[11px] text-[#64748b]">Choose an address to read, reply, or review sent messages.</p>
         </div>
         <button type="button" onClick={onManageSenders} className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full border border-[#e6e8ec] bg-white text-xs font-bold text-[#5e51a8] hover:bg-[#f7f3ff]">
@@ -4301,11 +4322,11 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
         </button>
       </div>
 
-      {mobileStage === "addresses" && <div className="flex flex-col md:hidden">
+      {mobileStage === "addresses" && <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:hidden">
         <div className="shrink-0 border-b border-[#e6e8ec] bg-gradient-to-r from-[#faf8ff] to-white px-4 py-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[#5e51a8]"><InboxIcon size={17} /><span className="text-[10px] font-bold uppercase tracking-widest">Company inbox</span>{totalUnreadAcrossMailboxes > 0 && <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] px-1.5 text-[10px] font-extrabold tabular-nums text-white">{totalUnreadAcrossMailboxes}</span>}</div>
+              <div className="flex items-center gap-2 text-[#5e51a8]"><InboxIcon size={17} /><span className="text-[10px] font-bold uppercase tracking-widest">Company inbox</span></div>
               <h2 className="mt-1 text-lg font-bold text-[#2f2b54]">Choose an address</h2>
               <p className="mt-1 text-xs leading-relaxed text-[#64748b]">Open a mailbox to see its sent and received messages.</p>
             </div>
@@ -4313,9 +4334,9 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
               <Settings2 size={14} /> Manage
             </button>
           </div>
-          <div className="mt-3 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]"><span>{mailboxes.length} {mailboxes.length === 1 ? "address" : "addresses"}</span>{totalUnreadAcrossMailboxes > 0 && <span className="rounded-full bg-[#f7f3ff] px-2.5 py-1 normal-case tracking-normal text-[#5e51a8]">{totalUnreadAcrossMailboxes} unread</span>}</div>
+          <div className="mt-3 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]">{mailboxes.length} {mailboxes.length === 1 ? "address" : "addresses"}</div>
         </div>
-        <div className="p-0">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
           <div className="flex flex-col gap-2.5">
             {mailboxes.map(mailbox => (
               <button key={mailbox.id} type="button" onClick={() => selectMailbox(mailbox.localPart)} className="flex min-h-[88px] w-full items-center gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4 text-left shadow-sm transition active:scale-[0.99] hover:border-[#cfc5f4] hover:bg-[#fcfbff]">
@@ -4337,9 +4358,9 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
         </div>
       </div>}
 
-      <div className={`w-full ${mobileStage === "addresses" ? "hidden md:grid" : "grid"} ${activeMessage ? "md:grid-cols-1" : "md:grid-cols-[220px_minmax(0,1fr)]"} lg:min-h-0 lg:flex-1 lg:overflow-hidden`}>
-        <aside className={`${activeMessage ? "hidden" : "hidden md:block"} border-r border-[#e6e8ec] p-3 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain`}>
-          <div className="hidden items-center justify-between gap-1 px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] md:flex"><span>Addresses ({mailboxes.length})</span>{totalUnreadAcrossMailboxes > 0 && <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] px-1.5 text-[9px] font-extrabold tabular-nums text-white" title={`${totalUnreadAcrossMailboxes} unread messages`}>{totalUnreadAcrossMailboxes}</span>}</div>
+      <div className={`min-h-0 min-w-0 w-full flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden ${mobileStage === "addresses" ? "hidden md:grid" : "grid"} ${activeMessage ? "md:grid-cols-1" : "md:grid-cols-[220px_minmax(0,1fr)]"}`}>
+        <aside className={`${activeMessage ? "hidden" : "hidden md:block"} min-h-0 overflow-y-auto overscroll-contain border-r border-[#e6e8ec] p-3`}>
+          <div className="hidden items-center px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3] md:flex"><span>Addresses ({mailboxes.length})</span></div>
           {mailboxes.map(mailbox => (
             <div key={mailbox.id} className={`group flex shrink-0 items-center gap-1 rounded-xl md:w-full ${selected === mailbox.localPart ? "bg-[#f7f3ff]" : "hover:bg-[#fafbfc]"}`}>
               <button type="button" onClick={() => selectMailbox(mailbox.localPart)} className="min-w-0 w-[190px] text-left px-2.5 py-2 md:w-full md:py-2.5">
@@ -4356,7 +4377,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
           {mailboxes.length === 0 && <p className="shrink-0 px-2 py-2 text-xs text-[#98a2b3] md:py-4">No addresses available.</p>}
         </aside>
 
-        <div className="min-w-0 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
           <div className={`border-b border-[#e6e8ec] bg-[#fcfbff] px-3 py-2.5 md:hidden ${mobileStage === "message" ? "hidden" : ""}`}>
             <button type="button" onClick={() => { setMobileStage("addresses"); setComposeOpen(false) }} className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#5e51a8]">
               <ArrowLeft size={14} /> All addresses
@@ -4388,8 +4409,8 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
             )}
           </div>
 
-          <div className={`grid min-w-0 ${activeMessage ? "grid-cols-1" : "md:grid-cols-1"} lg:min-h-0 lg:flex-1 lg:overflow-hidden`}>
-            <div className={`${activeMessage ? "hidden" : mobileStage === "message" ? "hidden md:flex" : "flex"} min-w-0 flex-col border-r border-[#e6e8ec] lg:min-h-0 lg:overflow-hidden`}>
+          <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div className={`${activeMessage ? "hidden" : mobileStage === "message" ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-r border-[#e6e8ec]`}>
               <div className={`shrink-0 border-b border-[#e6e8ec] px-3 py-2.5 ${mobileStage === "message" ? "hidden md:block" : ""}`}>
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="relative min-w-[180px] flex-1">
@@ -4423,7 +4444,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
                   <p className="text-[10px] text-[#98a2b3] sm:col-span-2">Open and click indicators are shown for messages sent by this address. Open tracking depends on the recipient's email client loading images.</p>
                 </div>}
               </div>
-              <div className="divide-y divide-[#f0f2f6] lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
+              <div className="min-h-0 flex-1 divide-y divide-[#f0f2f6] overflow-y-auto overscroll-contain">
                 {busy ? <p className="p-6 text-center text-xs text-[#64748b]">Loading messages…</p>
                   : messages.length === 0 ? <div className="p-8 text-center"><Mail size={22} className="mx-auto mb-2 text-[#cbd5e1]" /><p className="text-xs text-[#98a2b3]">No messages in this view.</p></div>
                   : messages.map(message => {
@@ -4454,7 +4475,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
               </div>
             </div>
 
-            {activeMessage && <section className="flex min-w-0 flex-col lg:min-h-0 lg:overflow-hidden">
+            {activeMessage && <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               <div className="shrink-0 border-b border-[#e6e8ec] bg-white px-3 py-3 md:px-4">
                 <div className="flex min-w-0 flex-col items-start gap-2.5">
                   <button type="button" onClick={() => { setActiveMessage(null); setActiveThreadMessages([]); setThreadLoading(false); setReplyBody(""); setReplyAttachments([]); setMobileStage("messages") }} aria-label="Back to conversations" title="Back to conversations" className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full pr-2 text-[11px] font-bold text-[#5e51a8] transition hover:bg-[#f7f3ff]">
@@ -4470,7 +4491,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
                   </div>
                 </div>
               </div>
-              <div ref={companyThreadScrollRef} className="space-y-4 bg-[#f8f9fb] p-3 sm:p-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
+              <div ref={companyThreadScrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[#f8f9fb] p-3 sm:p-4">
                 {threadLoading ? <div className="grid min-h-[220px] place-items-center text-xs text-[#64748b]">Loading conversation…</div>
                   : activeThreadMessages.map((message, index) => <article key={message.id} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white shadow-sm">
                     <div ref={index === activeThreadMessages.length - 1 ? latestCompanyMessageRef : undefined} className="border-b border-[#f0f2f6] px-4 py-3">

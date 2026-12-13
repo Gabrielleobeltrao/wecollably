@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit } from "lucide-react"
 import { useSession } from "../../lib/authClient"
-import { fetchCurrentUser } from "../../lib/api"
+import { fetchCurrentUser, getInboxSummary, listAdminEmailMailboxes } from "../../lib/api"
 import { BrandLogoMark } from "../BrandIdentity"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
@@ -14,6 +14,8 @@ export default function Menu() {
   // Fallback pro localStorage cobre o tick antes da session resolver.
   const { data: session } = useSession()
   const [role, setRole] = useState<string | null>(null)
+  const [adminUnreadInboxCount, setAdminUnreadInboxCount] = useState(0)
+  const [creatorUnreadInboxCount, setCreatorUnreadInboxCount] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -27,6 +29,81 @@ export default function Menu() {
       .catch(() => { if (active && !sessionRole) setRole(null) })
     return () => { active = false }
   }, [session?.user?.id, (session?.user as { role?: string } | undefined)?.role])
+
+  useEffect(() => {
+    const canLoadAdminInbox = role === "Adm" && isAdminRoute
+    if (!canLoadAdminInbox) {
+      setAdminUnreadInboxCount(0)
+      return
+    }
+
+    let active = true
+    const refreshUnreadCount = () => {
+      void listAdminEmailMailboxes()
+        .then(({ mailboxes }) => {
+          if (active) setAdminUnreadInboxCount(mailboxes.reduce((total, mailbox) => total + (mailbox.unreadCount || 0), 0))
+        })
+        .catch(() => {/* Keep the last known count when the inbox is briefly unavailable. */})
+    }
+
+    refreshUnreadCount()
+    const syncUnreadCount = (event: Event) => {
+      const count = (event as CustomEvent<number>).detail
+      if (Number.isFinite(count)) setAdminUnreadInboxCount(Math.max(0, count))
+    }
+    const timer = window.setInterval(refreshUnreadCount, 30_000)
+    window.addEventListener("focus", refreshUnreadCount)
+    window.addEventListener("admin-inbox-unread-count", syncUnreadCount)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener("focus", refreshUnreadCount)
+      window.removeEventListener("admin-inbox-unread-count", syncUnreadCount)
+    }
+  }, [isAdminRoute, role])
+
+  useEffect(() => {
+    const canLoadCreatorInbox = !isAdminRoute && (role === "Creator" || role === "Adm")
+    if (!canLoadCreatorInbox) {
+      setCreatorUnreadInboxCount(0)
+      return
+    }
+
+    let active = true
+    let polling = false
+    const refreshUnreadCount = async () => {
+      if (polling) return
+      polling = true
+      try {
+        let result = await getInboxSummary("active", false, { globalLoading: false })
+        if (active && result.summary) setCreatorUnreadInboxCount(result.summary.unread)
+        for (let attempt = 0; result.stale && attempt < 12 && active; attempt += 1) {
+          await new Promise(resolve => window.setTimeout(resolve, 500))
+          result = await getInboxSummary("active", false, { globalLoading: false })
+          if (active && result.summary) setCreatorUnreadInboxCount(result.summary.unread)
+        }
+      } catch {
+        // Keep the last known unread count through temporary network errors.
+      } finally {
+        polling = false
+      }
+    }
+
+    refreshUnreadCount()
+    const syncUnreadCount = (event: Event) => {
+      const count = (event as CustomEvent<number>).detail
+      if (Number.isFinite(count)) setCreatorUnreadInboxCount(Math.max(0, count))
+    }
+    const timer = window.setInterval(refreshUnreadCount, 30_000)
+    window.addEventListener("focus", refreshUnreadCount)
+    window.addEventListener("creator-inbox-unread-count", syncUnreadCount)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener("focus", refreshUnreadCount)
+      window.removeEventListener("creator-inbox-unread-count", syncUnreadCount)
+    }
+  }, [isAdminRoute, role])
 
   // ====== DEFINIÇÃO DAS PÁGINAS ======
   const pageHome = {
@@ -78,6 +155,13 @@ export default function Menu() {
     icon: <TagsIcon {...ICON_PROPS} />,
   }
 
+  const pageAdmInbox = {
+    key: "admInbox",
+    label: "Inbox",
+    path: "/adm/inbox",
+    icon: <Inbox {...ICON_PROPS} />,
+  }
+
   const pageAdmMarketing = {
     key: "admMarketing",
     label: "Marketing",
@@ -123,7 +207,7 @@ export default function Menu() {
   // =========================================================
   function SidebarDesktop() {
     const pages = isAdminRoute
-      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
+      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
       : [pageHome, pageInbox, pageBrands, pageTemplate]
 
     return (
@@ -144,7 +228,11 @@ export default function Menu() {
                     title={page.label}
                     className="relative flex h-[48px] w-full shrink-0 flex-col items-center justify-center gap-[2px] px-[5px] text-white"
                   >
-                    <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{page.icon}</span>
+                    <span className="relative flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">
+                      {page.icon}
+                      {page.key === "admInbox" && adminUnreadInboxCount > 0 && <span aria-label={`${adminUnreadInboxCount} unread emails`} title={`${adminUnreadInboxCount} unread emails`} className="absolute -left-1 -top-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-white bg-white px-0.5 text-[8px] font-extrabold leading-none tabular-nums text-[#5e51a8] shadow-sm">{adminUnreadInboxCount > 99 ? "99+" : adminUnreadInboxCount}</span>}
+                      {page.key === "inbox" && creatorUnreadInboxCount > 0 && <span aria-label={`${creatorUnreadInboxCount} unread messages`} title={`${creatorUnreadInboxCount} unread messages`} className="absolute -left-1 -top-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-white bg-white px-0.5 text-[8px] font-extrabold leading-none tabular-nums text-[#5e51a8] shadow-sm">{creatorUnreadInboxCount > 99 ? "99+" : creatorUnreadInboxCount}</span>}
+                    </span>
                     <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{page.label}</span>
                     <span
                       className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
@@ -182,7 +270,7 @@ export default function Menu() {
     const isAdm = role === "Adm"
     const adminMode = isAdm && isAdminRoute
     const navPages = adminMode
-      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
+      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
       : [pageInbox, pageBrands, pageTemplate]
     const navItemSize = adminMode ? "h-[34px] w-[34px]" : "h-[40px] w-[40px]"
     const navIconClass = adminMode ? "[&_svg]:h-5 [&_svg]:w-5" : "[&_svg]:h-6 [&_svg]:w-6"
@@ -209,7 +297,11 @@ export default function Menu() {
           title={page.label}
           className={`flex ${navItemSize} items-center justify-center text-white ${location.pathname === page.path || (page.key === "aiTeam" && location.pathname.startsWith(`${page.path}/`)) ? "rounded-full bg-white/15" : ""}`}
         >
-          <div className={navIconClass}>{page.icon}</div>
+          <div className={`relative ${navIconClass}`}>
+            {page.icon}
+            {page.key === "admInbox" && adminUnreadInboxCount > 0 && <span aria-label={`${adminUnreadInboxCount} unread emails`} title={`${adminUnreadInboxCount} unread emails`} className="absolute -left-1 -top-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-white bg-white px-0.5 text-[8px] font-extrabold leading-none tabular-nums text-[#5e51a8] shadow-sm">{adminUnreadInboxCount > 99 ? "99+" : adminUnreadInboxCount}</span>}
+            {page.key === "inbox" && creatorUnreadInboxCount > 0 && <span aria-label={`${creatorUnreadInboxCount} unread messages`} title={`${creatorUnreadInboxCount} unread messages`} className="absolute -left-1 -top-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-white bg-white px-0.5 text-[8px] font-extrabold leading-none tabular-nums text-[#5e51a8] shadow-sm">{creatorUnreadInboxCount > 99 ? "99+" : creatorUnreadInboxCount}</span>}
+          </div>
         </Link>
       ),
     }))
