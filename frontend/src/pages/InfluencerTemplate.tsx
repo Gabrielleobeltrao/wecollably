@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2, Lock, Copy, Check, Mail, Repeat, Eye, AtSign } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
-import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, hasFollowups, hasOpenedNoReply, hasAiWriting, type PlanName, type PlanFeatures } from "../lib/api"
+import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, hasFollowups, hasOpenedNoReply, hasAiWriting, hasProContacts, type PlanName, type PlanFeatures } from "../lib/api"
 import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji, AiCreditsStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
@@ -33,7 +33,7 @@ function planHasSignatureAccess(planName: string | null | undefined): boolean {
 }
 
 function planHasAiWriting(planName: string | null | undefined): boolean {
-  return ["plus", "max"].includes(String(planName || "").trim().toLowerCase())
+  return ["pro", "plus", "max"].includes(String(planName || "").trim().toLowerCase())
 }
 
 const LS_AI_KEY = "wecollably.aiGeneratorDefaults"
@@ -262,7 +262,7 @@ export default function InfluencerTemplate() {
   }, [initialTemplates, canCreate, user?.planFeatures])
 
   async function runAiGenerate() {
-    if (!aiType) return
+    if (!aiType || aiType === "signature") return
     const prompt = aiPrompt.trim()
     if (prompt.length < 5) {
       setToast({ type: "error", message: "Tell me a bit more about what you want." })
@@ -423,7 +423,8 @@ export default function InfluencerTemplate() {
         title: editing.title,
         body: editing.body,
         type: editing.type || "initial",
-        attachments: editing.attachments || [],
+        signatureKey: editing.signatureKey,
+        attachments: editing.type === "signature" ? [] : editing.attachments || [],
       })
       setEditing(null)
       setRefreshKey(k => k + 1)
@@ -672,6 +673,28 @@ export default function InfluencerTemplate() {
                     className="w-full h-11 px-4 rounded-2xl border border-[#e6e8ec] bg-white text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition"
                   />
                 </div>
+
+                {editing.type === "signature" && (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-emerald-900">Reusable signature variable</p>
+                        {editing.signatureKey ? (
+                          <code className="mt-1 inline-block break-all text-xs text-emerald-800">{`{{signature_${editing.signatureKey}}}`}</code>
+                        ) : (
+                          <p className="mt-1 text-xs text-emerald-800">Save this signature to generate its unique variable.</p>
+                        )}
+                      </div>
+                      {editing.signatureKey && (
+                        <button type="button" onClick={copySignatureVariable} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100">
+                          {copiedSignatureVariable ? <Check size={12} /> : <Copy size={12} />}
+                          {copiedSignatureVariable ? "Copied" : "Copy variable"}
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-emerald-800/80">This stores the signature and its reference. Automatic insertion into sent emails will be connected separately.</p>
+                  </div>
+                )}
 
                 {/* Subject só faz sentido pra initial; follow-up e opened_noreply vão na mesma thread */}
                 {editing.type === "initial" && (

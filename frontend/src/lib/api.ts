@@ -1294,7 +1294,7 @@ export type AiGeneratedTemplate = {
   name: string
   subject: string
   body: string
-  type: TemplateType
+  type: Exclude<TemplateType, "signature">
 }
 
 export type AiCreditsStatus = {
@@ -1331,7 +1331,7 @@ export type AiGenerateOptions = {
 
 export async function aiGenerateTemplate(
   prompt: string,
-  type: TemplateType,
+  type: Exclude<TemplateType, "signature">,
   opts: AiGenerateOptions = {},
 ): Promise<{ template: AiGeneratedTemplate; credits: AiCreditsStatus | null; user: any | null }> {
   const res = await apiFetch(`${BASE_URL}/templates/ai-generate`, {
