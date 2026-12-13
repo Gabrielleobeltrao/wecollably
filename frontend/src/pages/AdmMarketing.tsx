@@ -3885,7 +3885,8 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
   onSuccess: (msg: string) => void
 }) {
   const [selected, setSelected] = useState(initialMailboxLocalPart)
-  const [folder, setFolder] = useState<"inbox" | "sent" | "all">("inbox")
+  const [folder, setFolder] = useState<"inbox" | "sent" | "all">("all")
+  const [unreadOnly, setUnreadOnly] = useState(false)
   const [messages, setMessages] = useState<AdminEmailMessage[]>([])
   const [reloadKey, setReloadKey] = useState(0)
   const [activeMessage, setActiveMessage] = useState<AdminEmailMessage | null>(null)
@@ -4003,7 +4004,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
     setActiveMessage(null)
     setActiveThreadMessages([])
     setMobileStage(current => current === "addresses" ? "addresses" : "messages")
-  }, [search, engagement, dateFrom, dateTo, sort])
+  }, [search, unreadOnly, engagement, dateFrom, dateTo, sort])
 
   useEffect(() => {
     if (initialMailboxLocalPart && mailboxes.some(mailbox => mailbox.localPart === initialMailboxLocalPart) && selected !== initialMailboxLocalPart) {
@@ -4014,7 +4015,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
       const firstInbox = mailboxes.find(m => !m.protected && m.isActive)
       const noReply = mailboxes.find(m => m.protected)
       setSelected(firstInbox?.localPart || noReply?.localPart || "")
-      setFolder(firstInbox ? "inbox" : "sent")
+      setFolder(firstInbox ? "all" : "sent")
     }
   }, [initialMailboxLocalPart, mailboxes, selected])
 
@@ -4057,6 +4058,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
     setBusy(true)
     listAdminEmailMessages(selected, folder, skip, pageSize, {
       search,
+      unreadOnly,
       engagement,
       dateFrom: companyInboxDateBound(dateFrom),
       dateTo: companyInboxDateBound(dateTo, true),
@@ -4071,13 +4073,14 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
       .catch((e: any) => { if (!canceled) onError(e?.message || "Failed to load messages") })
       .finally(() => { if (!canceled) setBusy(false) })
     return () => { canceled = true }
-  }, [selected, folder, skip, isNoReply, reloadKey, search, engagement, dateFrom, dateTo, sort])
+  }, [selected, folder, skip, isNoReply, reloadKey, search, unreadOnly, engagement, dateFrom, dateTo, sort])
 
   function selectMailbox(local: string) {
     threadRequestRef.current += 1
     const mailbox = mailboxes.find(m => m.localPart === local)
     setSelected(local)
-    setFolder(mailbox?.protected ? "sent" : "inbox")
+    setFolder(mailbox?.protected ? "sent" : "all")
+    if (mailbox?.protected) setUnreadOnly(false)
     setSkip(0)
     setActiveMessage(null)
     setActiveThreadMessages([])
@@ -4110,7 +4113,10 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
       const thread = await getAdminEmailThread(mailboxLocalPart, message.threadId, message.contactEmail)
       if (threadRequestRef.current === requestId) {
         setActiveThreadMessages(thread.data.length ? thread.data : [message])
-        setMessages(current => current.map(row => row.threadId === message.threadId ? { ...row, unreadCount: 0 } : row))
+        setMessages(current => unreadOnly
+          ? current.filter(row => row.threadId !== message.threadId)
+          : current.map(row => row.threadId === message.threadId ? { ...row, unreadCount: 0 } : row))
+        if (unreadOnly && message.unreadCount > 0) setTotal(current => Math.max(0, current - 1))
         onMailboxRefresh()
       }
     } catch (e: any) {
@@ -4367,9 +4373,14 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
             <div className="flex p-1 rounded-full bg-[#f0f2f6]">
               {(["inbox", "sent", "all"] as const).map(value => {
                 const disabled = isNoReply && value !== "sent"
-                return <button key={value} type="button" disabled={disabled} onClick={() => { setFolder(value); setSkip(0); setActiveMessage(null); setActiveThreadMessages([]); setMobileStage("messages"); if (value === "inbox") setEngagement("") }} className={`px-3 py-1.5 rounded-full text-[11px] font-bold capitalize transition ${folder === value ? "bg-white text-[#2f2b54] shadow-sm" : "text-[#64748b]"} disabled:opacity-30`}>{value === "all" ? "All" : value === "inbox" ? "Inbox" : "Sent"}</button>
+                const label = value === "all" ? "All mail" : value === "inbox" ? "Received" : "Sent"
+                return <button key={value} type="button" disabled={disabled} onClick={() => { setFolder(value); setSkip(0); setActiveMessage(null); setActiveThreadMessages([]); setMobileStage("messages"); if (value === "inbox") setEngagement("") }} className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition ${folder === value ? "bg-white text-[#2f2b54] shadow-sm" : "text-[#64748b]"} disabled:opacity-30`}>{label}</button>
               })}
             </div>
+            <button type="button" disabled={!current || isNoReply} aria-pressed={unreadOnly} onClick={() => { setUnreadOnly(value => !value); setSkip(0); setActiveMessage(null); setActiveThreadMessages([]); setMobileStage("messages") }} className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${unreadOnly ? "border-[#5e51a8] bg-[#f0eaff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#fafbfc]"}`}>
+              <Mail size={12} /> Unread
+              {(current?.unreadCount || 0) > 0 && <span className="inline-flex min-w-4 h-4 items-center justify-center rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] px-1 text-[9px] font-extrabold tabular-nums text-white">{current?.unreadCount}</span>}
+            </button>
             <div className="flex-1" />
             <span className="hidden sm:block text-[10px] text-[#98a2b3] truncate">{current?.address || "Select an address"}</span>
             {!isNoReply && current?.isActive && (
@@ -4386,9 +4397,9 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
                     <input value={searchDraft} onChange={event => setSearchDraft(event.target.value)} placeholder="Search sender, recipient, subject, or message" className="h-9 w-full rounded-xl border border-[#e6e8ec] bg-white pl-9 pr-9 text-xs text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" />
                     {!!searchDraft && <button type="button" onClick={() => setSearchDraft("")} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#98a2b3] hover:bg-[#f0f2f6] hover:text-[#475569]"><X size={13} /></button>}
                   </label>
-                  <button type="button" onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen} className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${filtersOpen || engagement || dateFrom || dateTo || sort !== "newest" ? "border-[#5e51a8]/30 bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#fafbfc]"}`}>
+                  <button type="button" onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen} className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${filtersOpen || unreadOnly || engagement || dateFrom || dateTo || sort !== "newest" ? "border-[#5e51a8]/30 bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#fafbfc]"}`}>
                     <FilterIcon size={13} /> Filters
-                    {(engagement || dateFrom || dateTo || sort !== "newest") && <span className="h-1.5 w-1.5 rounded-full bg-[#bf2d99]" />}
+                    {(unreadOnly || engagement || dateFrom || dateTo || sort !== "newest") && <span className="h-1.5 w-1.5 rounded-full bg-[#bf2d99]" />}
                   </button>
                 </div>
                 {filtersOpen && <div className="mt-2 grid grid-cols-1 gap-2 rounded-xl bg-[#f8f9fb] p-3 sm:grid-cols-2">
@@ -4408,7 +4419,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
                       <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
                     </select>
                   </label>
-                  <button type="button" onClick={() => { setEngagement(""); setDateFrom(""); setDateTo(""); setSort("newest") }} className="text-left text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] sm:col-span-2">Clear filters</button>
+                  <button type="button" onClick={() => { setUnreadOnly(false); setEngagement(""); setDateFrom(""); setDateTo(""); setSort("newest") }} className="text-left text-[10px] font-bold text-[#5e51a8] hover:text-[#bf2d99] sm:col-span-2">Clear filters</button>
                   <p className="text-[10px] text-[#98a2b3] sm:col-span-2">Open and click indicators are shown for messages sent by this address. Open tracking depends on the recipient's email client loading images.</p>
                 </div>}
               </div>

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { createPortal } from "react-dom"
 import { useNavigate } from "react-router-dom"
 import {
-  ArrowLeft, ArrowUp, ArrowUpRight, BookOpen, Bot, Building2, Camera, Check, ChevronDown, CircleHelp, Database, Eye, EyeOff, FileText, House, Inbox, LoaderCircle, LockKeyhole,
+  ArrowLeft, ArrowUp, ArrowUpRight, BookOpen, Bot, Building2, Camera, Check, ChevronDown, CircleHelp, Copy, Database, Eye, EyeOff, FileText, House, Inbox, LoaderCircle, LockKeyhole,
   Maximize2, MessageCircle, MessageSquarePlus, Mic, Monitor, MoreHorizontal, Pencil, Play, Search, Settings2, Smartphone, Square,
   Mail, MailPlus, Megaphone, Paperclip, Send, Sparkles, Trash2, Upload, UserRound, X,
 } from "lucide-react"
@@ -1284,7 +1284,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
               <div className="mb-3"><h3 className="text-base font-extrabold text-[#514a66]">Inbox actions &amp; replies</h3><p className="mt-1 text-xs leading-5 text-[#89839a]">Choose which changes Manager may make, and when it should ask you first.</p></div>
               <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
-                <SettingToggle title="Send replies from Manager chat" description="Allow a reply after an explicit send request or after you confirm the prepared draft. The inbox handler enforces threading, attachments, cooldowns, and delivery rules." checked={draft.inboxReplyEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxReplyEnabled", value)} />
+                <SettingToggle title="Send replies from Manager chat" description="Allow replies after an explicit send request or your confirmation. Without this permission, you can still copy the prepared reply. Sending uses the inbox threading, limits, and delivery checks." checked={draft.inboxReplyEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxReplyEnabled", value)} />
                 <SettingToggle title="Send new emails from Manager chat" description="Allow a new email after an explicit request or your confirmation. Recipient, subject, body, attachment, and monthly quota checks still apply." checked={draft.inboxComposeEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxComposeEnabled", value)} />
                 <SettingToggle title="Archive conversations from Manager chat" description="Allow archive and restore actions from chat. Each change is shown for confirmation before it is applied." checked={draft.inboxArchiveEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxArchiveEnabled", value)} />
                 <SettingToggle title="Move conversations to Trash" description="Allow moving selected conversations to Trash. The recovery window is preserved; each action asks for confirmation." checked={draft.inboxTrashEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxTrashEnabled", value)} />
@@ -1773,6 +1773,7 @@ function InboxActionCard({ metadata, disabled, onDecide }: {
   const [attachments, setAttachments] = useState<ReplyAttachment[]>([])
   const [attachmentBytes, setAttachmentBytes] = useState(0)
   const [notice, setNotice] = useState("")
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle")
   const fileInput = useRef<HTMLInputElement>(null)
   const terminal = ["confirmed", "cancelled", "expired", "failed", "conflict"].includes(String(pending?.status || ""))
 
@@ -1783,7 +1784,19 @@ function InboxActionCard({ metadata, disabled, onDecide }: {
     setAttachments([])
     setAttachmentBytes(0)
     setNotice("")
+    setCopyStatus("idle")
   }, [pending?.actionId, draft?.subject, draft?.html, draft?.text, (draft?.recipients || []).join(",")])
+
+  async function copyReply() {
+    const text = htmlToClipboardText(html)
+    if (!text) return
+    try {
+      await writeClipboardText(text)
+      setCopyStatus("copied")
+    } catch {
+      setCopyStatus("failed")
+    }
+  }
 
   function addRecipientTokens(raw: string) {
     const tokens = raw.split(/[\s,;]+/).map((value) => value.trim().toLowerCase()).filter(Boolean)
@@ -1841,10 +1854,11 @@ function InboxActionCard({ metadata, disabled, onDecide }: {
     <div className="flex items-start gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#efeaf6] text-[#66558f]"><Mail size={13} /></span><div className="min-w-0 flex-1"><p className="text-[12px] font-extrabold text-[#514786]">{operation === "reply" ? "Reply draft" : operation === "compose" ? "New email draft" : actionLabel}</p><p className="mt-0.5 text-[11px] leading-4 text-[#827b92]">{operation === "delete_permanently" ? "This permanently deletes the conversation and its messages. It must already be in Trash." : isMessage ? "Edit the message below. Sending uses your existing inbox limits and delivery checks." : "Review the selected conversation and confirm the inbox change."}</p></div></div>
     {isMessage && <div className="mt-2 space-y-2">
       {operation === "compose" && <div><label className="mb-1 block text-[11px] font-bold text-[#756d86]">To</label><div className="flex min-h-9 flex-wrap items-center gap-1 rounded-lg border border-[#e5dfec] bg-white p-1.5">{recipients.map((email) => <span key={email} className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#f0ebf8] px-2 py-1 text-[11px] font-semibold text-[#5e51a8]">{email}<button type="button" disabled={disabled || terminal} onClick={() => setRecipients((items) => items.filter((item) => item !== email))} aria-label={"Remove " + email} className="text-[#89839a] hover:text-rose-600"><X size={9} /></button></span>)}<input value={recipientInput} onChange={(event) => setRecipientInput(event.target.value)} onKeyDown={(event) => { if (["Enter", ",", ";"].includes(event.key)) { event.preventDefault(); addRecipientTokens(recipientInput) } }} onBlur={() => recipientInput.trim() && addRecipientTokens(recipientInput)} disabled={disabled || terminal || recipients.length >= 20} placeholder={recipients.length ? "Add recipient and press Enter" : "Enter one or more email addresses"} className="min-w-[150px] flex-1 border-0 bg-transparent px-1 py-1 text-[12px] text-[#514a66] outline-none placeholder:text-[#aaa3b4]" /></div><p className="mt-1 text-[11px] text-[#9690a4]">Only the addresses you enter are used; multiple recipients are supported.</p></div>}
-      <div><label className="mb-1 block text-[11px] font-bold text-[#756d86]">Subject</label><input value={subject} onChange={(event) => setSubject(event.target.value)} maxLength={180} disabled={disabled || terminal} placeholder="Email subject" className="h-9 w-full rounded-lg border border-[#e5dfec] bg-white px-2.5 text-[12px] text-[#514a66] outline-none focus:border-[#b5a6ce] disabled:opacity-60" /></div>
-      <div className={terminal ? "pointer-events-none opacity-70" : ""}><label className="mb-1 block text-[11px] font-bold text-[#756d86]">Message</label><SimpleEmailEditor value={html} onChange={setHtml} subject={subject} /></div>
+      <div><label className="mb-1 block text-[11px] font-bold text-[#756d86]">Subject</label><input value={subject} onChange={(event) => { setSubject(event.target.value); setCopyStatus("idle") }} maxLength={180} disabled={disabled || terminal} placeholder="Email subject" className="h-9 w-full rounded-lg border border-[#e5dfec] bg-white px-2.5 text-[12px] text-[#514a66] outline-none focus:border-[#b5a6ce] disabled:opacity-60" /></div>
+      <div className={terminal ? "pointer-events-none opacity-70" : ""}><label className="mb-1 block text-[11px] font-bold text-[#756d86]">Message</label><SimpleEmailEditor value={html} onChange={(value) => { setHtml(value); setCopyStatus("idle") }} subject={subject} /></div>
       <input ref={fileInput} type="file" multiple className="hidden" onChange={(event) => { void addFiles(event.target.files); event.currentTarget.value = "" }} />
-      <div className="flex flex-wrap items-center gap-1.5"><button type="button" disabled={disabled || terminal || attachments.length >= 5} onClick={() => fileInput.current?.click()} className="inline-flex h-7 items-center gap-1 rounded-full border border-[#e5dfec] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50"><Paperclip size={9} />Attach files</button><span className="text-[11px] text-[#9690a4]">Up to 5 files · 10 MB total</span></div>
+      <div className="flex flex-wrap items-center gap-1.5"><button type="button" disabled={disabled || terminal || attachments.length >= 5} onClick={() => fileInput.current?.click()} className="inline-flex h-7 items-center gap-1 rounded-full border border-[#e5dfec] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50"><Paperclip size={9} />Attach files</button><span className="text-[11px] text-[#9690a4]">Up to 5 files · 10 MB total</span>{operation === "reply" && <button type="button" disabled={disabled || terminal || !plainText.trim()} onClick={() => void copyReply()} className="ml-auto inline-flex h-7 items-center gap-1 rounded-full border border-[#e5dfec] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] transition hover:border-[#c9bddb] hover:bg-[#f6f2fb] disabled:opacity-50" aria-label="Copy reply text"><Copy size={10} />{copyStatus === "copied" ? "Copied" : "Copy reply"}</button>}</div>
+      {operation === "reply" && copyStatus === "failed" && <p role="status" className="text-[11px] text-rose-700">Could not copy the reply. Select and copy the text manually.</p>}
       {attachments.length > 0 && <div className="flex flex-wrap gap-1.5">{attachments.map((attachment, index) => <span key={attachment.filename + index} className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#e5dfec] bg-white px-2 py-1 text-[11px] text-[#716a83]"><Paperclip size={8} /><span className="max-w-[150px] truncate">{attachment.filename}</span><button type="button" disabled={disabled || terminal} onClick={() => removeAttachment(index)} aria-label={"Remove " + attachment.filename}><X size={8} /></button></span>)}</div>}
     </div>}
     {notice && <p role="status" className="mt-2 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">{notice}</p>}
@@ -1866,6 +1880,39 @@ function escapeHtmlForEmail(value: string) {
 function htmlToPlainText(value: string) {
   if (typeof DOMParser !== "undefined") return new DOMParser().parseFromString(value || "", "text/html").body.textContent?.replace(/\s+/g, " ").trim() || ""
   return String(value || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim()
+}
+
+function htmlToClipboardText(value: string) {
+  if (typeof DOMParser === "undefined") return String(value || "").replace(/<br\s*\/?\s*>/gi, "\n").replace(/<\/(?:p|div|li|h[1-6])\s*>/gi, "\n").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
+  const body = new DOMParser().parseFromString(value || "", "text/html").body
+  body.querySelectorAll("br").forEach((element) => element.replaceWith(document.createTextNode("\n")))
+  body.querySelectorAll("p, div, li, h1, h2, h3, h4, h5, h6, blockquote").forEach((element) => element.append(document.createTextNode("\n")))
+  return (body.textContent || "").replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
+}
+
+async function writeClipboardText(value: string) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value)
+      return
+    } catch {
+      // Try the selection-based fallback for browsers where clipboard permission is unavailable.
+    }
+  }
+  const textarea = document.createElement("textarea")
+  textarea.value = value
+  textarea.setAttribute("readonly", "")
+  textarea.style.position = "fixed"
+  textarea.style.left = "-9999px"
+  textarea.style.top = "0"
+  textarea.style.opacity = "0"
+  document.body.appendChild(textarea)
+  textarea.focus()
+  textarea.select()
+  textarea.setSelectionRange(0, textarea.value.length)
+  const copied = document.execCommand("copy")
+  textarea.remove()
+  if (!copied) throw new Error("clipboard_copy_failed")
 }
 
 function readFileAsBase64(file: File) {
