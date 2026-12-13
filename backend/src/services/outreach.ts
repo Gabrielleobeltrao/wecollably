@@ -45,6 +45,45 @@ export function fillPlaceholders(
   )
 }
 
+/** Expand account-owned email signature variables at the final send boundary.
+ * The lookup is scoped to the authenticated User already loaded by the send
+ * flow, so a signature token can never resolve against another account. */
+export function fillCreatorSignatureVariables(
+  content: string,
+  user: any,
+  format: "html" | "text" = "html",
+): string {
+  const signatures = new Map<string, string>()
+  for (const template of Array.isArray(user?.templates) ? user.templates : []) {
+    if (template?.type !== "signature") continue
+    const key = String(template.signatureKey || "").trim().toLowerCase()
+    if (!/^[a-z0-9_]{1,60}$/.test(key)) continue
+    const body = String(template.body || "").trim()
+    if (!body) continue
+    signatures.set(key, format === "text" ? signatureHtmlToText(body) : body)
+  }
+
+  return String(content || "").replace(/\{\{\s*signature_([a-z0-9_]{1,60})\s*\}\}/gi, (_match, rawKey) =>
+    signatures.get(String(rawKey).toLowerCase()) || "",
+  )
+}
+
+function signatureHtmlToText(html: string): string {
+  return String(html || "")
+    .replace(/<\/(?:p|div|li|tr|h[1-6])\s*>/gi, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
 export function inferFirstNameFromEmail(email: string) {
   const local = (email || "").split("@")[0] || ""
   const token = local.split(/[.\-_]/)[0] || local
@@ -159,6 +198,8 @@ export async function startCustomEmail(input: {
 
   const user = await User.findById(input.userId).lean()
   if (!user) throw new Error("user_not_found")
+  const outgoingHtml = fillCreatorSignatureVariables(input.html, user)
+  const outgoingText = fillCreatorSignatureVariables(input.text || "", user, "text")
 
   const toEmail = input.toEmail.toLowerCase().trim()
   if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
@@ -204,8 +245,8 @@ export async function startCustomEmail(input: {
     fromName,
     toAddress:      toEmail,
     subject:        input.subject,
-    html:           internal ? stripInternalOpenPixel(input.html) : input.html,
-    text:           input.text || "",
+    html:           internal ? stripInternalOpenPixel(outgoingHtml) : outgoingHtml,
+    text:           outgoingText,
     provider:       internal ? "internal" : "resend",
     status:         "queued",
     trackingId:     internal ? null : (input.trackingId || null),
@@ -254,8 +295,8 @@ export async function startCustomEmail(input: {
         fromName,
         toAddress: toEmail,
         subject: input.subject,
-        html: stripInternalOpenPixel(input.html),
-        text: input.text || "",
+        html: stripInternalOpenPixel(outgoingHtml),
+        text: outgoingText,
         attachments,
       })
       if (!delivered.handled || !delivered.delivered) {
@@ -276,8 +317,8 @@ export async function startCustomEmail(input: {
       to:      toEmail,
       replyTo: conv.replyAddress || replyAddress,
       subject: input.subject,
-      html:    input.html,
-      text:    input.text,
+      html:    outgoingHtml,
+      text:    outgoingText,
       tags: {
         conversationId: conv._id.toString(),
         messageId:      msg._id.toString(),
@@ -409,6 +450,8 @@ export async function startOutreach(input: StartOutreachInput) {
   ])
   if (!user)  throw new Error("user_not_found")
   if (!brand) throw new Error("brand_not_found")
+  const outgoingHtml = fillCreatorSignatureVariables(input.html, user)
+  const outgoingText = fillCreatorSignatureVariables(input.text || "", user, "text")
 
   // Valida que o brandEmail informado realmente pertence à brand.
   const brandEmail = input.brandEmail.toLowerCase().trim()
@@ -508,8 +551,8 @@ export async function startOutreach(input: StartOutreachInput) {
     fromName,
     toAddress:      brandEmail,
     subject:        input.subject,
-    html:           internal ? stripInternalOpenPixel(input.html) : input.html,
-    text:           input.text || "",
+    html:           internal ? stripInternalOpenPixel(outgoingHtml) : outgoingHtml,
+    text:           outgoingText,
     provider:       internal ? "internal" : "resend",
     status:         "queued",
     trackingId:     internal ? null : (input.trackingId || null),
@@ -571,8 +614,8 @@ export async function startOutreach(input: StartOutreachInput) {
         fromName,
         toAddress: brandEmail,
         subject: input.subject,
-        html: stripInternalOpenPixel(input.html),
-        text: input.text || "",
+        html: stripInternalOpenPixel(outgoingHtml),
+        text: outgoingText,
         attachments,
       })
       if (!delivered.handled || !delivered.delivered) {
@@ -609,8 +652,8 @@ export async function startOutreach(input: StartOutreachInput) {
       to:      brandEmail,
       replyTo: conv.replyAddress || replyAddress,
       subject: input.subject,
-      html:    input.html,
-      text:    input.text,
+      html:    outgoingHtml,
+      text:    outgoingText,
       tags: {
         conversationId: conv._id.toString(),
         messageId:      msg._id.toString(),

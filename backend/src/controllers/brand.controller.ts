@@ -66,6 +66,10 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
         ? { ...email, lastDeliveredAt: null, bouncedAt: null, bounceCount: 0, bounceReason: null }
         : email)
     : rest.emailList
+  const imageUpdatedAt = doc.imageUpdatedAt || doc.updatedAt || doc.createdAt
+  const imageVersion = imageUpdatedAt
+    ? new Date(imageUpdatedAt).getTime()
+    : 0
   return {
     ...rest,
     // Older web refreshes wrote unreviewed research into this public field.
@@ -73,7 +77,9 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
     description: brandDescriptionNeedsReview(doc) ? "" : rest.description,
     emailList,
     isWeCollabBusinessBrand: Boolean(doc.sourceWorkspaceId),
-    imageUrl: hasImage ? `/brands/${doc._id.toString()}/image/file` : undefined,
+    // The image endpoint is mutable for a given brand. Include a version so
+    // browsers/CDNs don't keep showing the previous upload after replacement.
+    imageUrl: hasImage ? `/brands/${doc._id.toString()}/image/file?v=${imageVersion}` : undefined,
     bannerUrl: doc.sourceWorkspaceId && (doc.sourceWorkspaceHasCardBanner || doc.sourceWorkspaceHasBanner)
       ? `/business/public/workspaces/${doc.sourceWorkspaceId.toString()}/${doc.sourceWorkspaceHasCardBanner ? "card-banner" : "banner"}?v=${encodeURIComponent(String(doc.sourceWorkspaceUpdatedAt?.getTime?.() || Date.now()))}`
       : undefined,
@@ -524,7 +530,10 @@ export async function getBrandImageFile(req: Request, res: Response) {
 
     res.setHeader("Content-Type", brand.imageMime || "application/octet-stream")
     res.setHeader("X-Content-Type-Options", "nosniff")
-    res.setHeader("Cache-Control", "public, max-age=86400") // 1 dia cache
+    // Brand images can be replaced by an admin while retaining the same route.
+    // Require revalidation so any API response that still uses the stable URL
+    // also picks up the latest image immediately.
+    res.setHeader("Cache-Control", "public, no-cache, max-age=0, must-revalidate")
 
     return res.status(200).end(imgBuffer)
   } catch (e) {

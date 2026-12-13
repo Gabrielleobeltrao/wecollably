@@ -10,7 +10,7 @@ import { getMailer } from "../services/mailer/index.js"
 import { User, PLAN_LIMITS, hasFollowups, type PlanName } from "../models/user.js"
 import { getCachedInboxSummary, invalidateInboxSummary, type InboxSummaryScope } from "../services/inboxSummary.js"
 import { checkCooldown } from "../services/manualCooldown.js"
-import { injectOpenPixel, newTrackingId, startCustomEmail } from "../services/outreach.js"
+import { fillCreatorSignatureVariables, injectOpenPixel, newTrackingId, startCustomEmail } from "../services/outreach.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 import { uploadAttachment, openDownloadStream, getAttachmentInfo } from "../services/attachmentStorage.js"
@@ -959,7 +959,9 @@ export async function replyToConversationHandler(req: Request, res: Response) {
   // Pixel de tracking pra abrir a métrica de "Opened" no reply também
   const trackingId = internal ? null : newTrackingId()
   const BASE = getPublicApiBaseUrl()
-  const trackedHtml = internal ? String(html) : injectOpenPixel(html, BASE, trackingId!)
+  const resolvedHtml = fillCreatorSignatureVariables(String(html), user)
+  const resolvedText = fillCreatorSignatureVariables(String(text || ""), user, "text")
+  const trackedHtml = internal ? resolvedHtml : injectOpenPixel(resolvedHtml, BASE, trackingId!)
 
   let msg: any
   try {
@@ -972,7 +974,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     toAddress:  conv.brandEmail,
     subject:    finalSubject,
     html:       trackedHtml,
-    text:       text || "",
+    text:       resolvedText,
     provider:   internal ? "internal" : "resend",
     inReplyTo,
     references: refs,

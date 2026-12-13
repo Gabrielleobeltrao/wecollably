@@ -18,6 +18,7 @@ import {
 } from "../services/emailQuotaUsage.js"
 import {
   fillPlaceholders,
+  fillCreatorSignatureVariables,
   inferFirstNameFromEmail,
   injectOpenPixel,
   newTrackingId,
@@ -205,7 +206,7 @@ async function processOneConversation(conv: any) {
 <p>Best,<br/>${[user.firstName, user.lastName].filter(Boolean).join(" ")}</p>`
 
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
-  const renderedHtml = fillPlaceholders(rawHtml, vars)
+  const renderedHtml = fillPlaceholders(fillCreatorSignatureVariables(rawHtml, user), vars)
 
   const BASE = getPublicApiBaseUrl()
   const trackingId = newTrackingId()
@@ -399,7 +400,7 @@ async function processOneOnr(conv: any) {
 
   const vars = { firstName, companyName, ...buildSocialVars(user as any) }
   const rawOnrBody = directConfig.mode === "manual" ? directConfig.body : tpl?.body || ""
-  const renderedHtml = fillPlaceholders(rawOnrBody, vars)
+  const renderedHtml = fillPlaceholders(fillCreatorSignatureVariables(rawOnrBody, user), vars)
   const BASE = getPublicApiBaseUrl()
   const trackingId = newTrackingId()
   const trackedHtml = injectOpenPixel(renderedHtml, BASE, trackingId)

@@ -1600,11 +1600,14 @@ export type AiKnowledgeLibrary = { documents: AiKnowledgeDocument[]; guardrails:
 
 export type AiTeamUsage = {
   days: number
+  window?: AdminNotificationWindow | null
   summary: { calls: number; succeeded: number; failed: number; inputTokens: number; outputTokens: number; totalTokens: number; credits: number; estimatedCostUsd: number | null; averageDurationMs: number }
   byAgent: Array<{ _id: string; label: string; calls: number; inputTokens: number; outputTokens: number; creditsCharged: number; failures: number; averageDurationMs: number; estimatedCostUsd: number | null }>
   byModel: Array<{ _id: string | null; calls: number; inputTokens: number; outputTokens: number; credits: number; estimatedCostUsd: number | null }>
   daily: Array<{ _id: string; calls: number; tokens: number; credits: number }>
+  byUser: Array<{ userId: string; name: string; email: string; plan: string; calls: number; inputTokens: number; outputTokens: number; totalTokens: number; credits: number; failed: number; estimatedCostUsd: number | null }>
 }
+export type AdminAiTeamPlatformControl = { managerChatEnabled: boolean; updatedAt: string | null }
 
 async function aiTeamRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await apiFetch(`${BASE_URL}/ai-team/${path.replace(/^\//, "")}`, {
@@ -1722,8 +1725,21 @@ export function getAdminAiTeamExecution(id: string) {
   return aiTeamRequest<{ execution: AiTeamExecution }>(`admin/executions/${encodeURIComponent(id)}`)
 }
 
-export function getAdminAiTeamUsage(days = 30) {
-  return aiTeamRequest<AiTeamUsage>(`admin/usage?days=${days}`)
+export function getAdminAiTeamUsage(period: number | AdminNotificationWindow = 30) {
+  const query = typeof period === "number" ? `days=${period}` : `window=${encodeURIComponent(period)}`
+  return aiTeamRequest<AiTeamUsage>(`admin/usage?${query}`)
+}
+
+export function getAdminAiTeamPlatformControl() {
+  return aiTeamRequest<AdminAiTeamPlatformControl>("admin/platform-control")
+}
+
+export function updateAdminAiTeamPlatformControl(managerChatEnabled: boolean) {
+  return aiTeamRequest<{ ok: true } & AdminAiTeamPlatformControl>("admin/platform-control", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ managerChatEnabled }),
+  })
 }
 
 export async function deleteTemplate(id: string) {
@@ -2091,6 +2107,7 @@ export type AdminAddressEntry = {
 
 export type AdminUserDetail = {
   user: AdminUserRow & {
+    managerChatEnabledByAdmin: boolean
     platformEmailAliases?: string[]
     platformEmailChangeCount?: number
     phone: string
@@ -2582,6 +2599,7 @@ export async function updateAdminUser(
     plan: PlanName
     planExpiresAt: string | null
     emailVerified: boolean
+    managerChatEnabledByAdmin: boolean
     phone: string
     country: string
     city: string

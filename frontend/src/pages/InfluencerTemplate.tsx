@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Trash2, X, FileText, Paperclip, AlertTriangle, Crown, Sparkles, Loader2, Lock, Copy, Check, Mail, Repeat, Eye, AtSign } from "lucide-react"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
-import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, hasFollowups, hasOpenedNoReply, hasAiWriting, hasProContacts, type PlanName, type PlanFeatures } from "../lib/api"
+import { deleteTemplate, saveTemplate, aiGenerateTemplate, planLabel, hasFollowups, hasOpenedNoReply, hasAiWriting, type PlanName, type PlanFeatures } from "../lib/api"
 import type { AiTone, AiLength, AiGoal, AiLanguage, AiFormat, AiEmoji, AiCreditsStatus } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Toast from "../components/Toast"
@@ -26,6 +26,14 @@ type Template = {
   attachments?: TemplateAttachment[]
   updatedAt?: string
   createdAt?: string
+}
+
+function planHasSignatureAccess(planName: string | null | undefined): boolean {
+  return ["pro", "plus", "max"].includes(String(planName || "").trim().toLowerCase())
+}
+
+function planHasAiWriting(planName: string | null | undefined): boolean {
+  return ["plus", "max"].includes(String(planName || "").trim().toLowerCase())
 }
 
 const LS_AI_KEY = "wecollably.aiGeneratorDefaults"
@@ -168,7 +176,7 @@ export default function InfluencerTemplate() {
     { type: "initial" as const, title: "Initial outreach", description: "First email to a brand", templates: initialTemplates, icon: <Mail size={15} />, color: "bg-[#f0eaff] text-[#5e51a8]", accent: "default" as const },
     { type: "followup" as const, title: "Follow-ups", description: "Continue the same conversation", templates: followupTemplates, icon: <Repeat size={15} />, color: "bg-pink-50 text-[#bf2d99]", accent: "pink" as const, locked: !hasFollowups(user?.planFeatures), plan: "Plus" },
     { type: "opened_noreply" as const, title: "Opened · no reply", description: "A follow-up after an open", templates: openedNoreplyTemplates, icon: <Eye size={15} />, color: "bg-cyan-50 text-cyan-700", accent: "pink" as const, locked: !hasOpenedNoReply(user?.planFeatures), plan: "Plus" },
-    { type: "signature" as const, title: "Signatures", description: "Reusable email footers", templates: signatureTemplates, icon: <AtSign size={15} />, color: "bg-emerald-50 text-emerald-700", accent: "default" as const, locked: !hasProContacts(user?.planFeatures), plan: "Pro" },
+    { type: "signature" as const, title: "Signatures", description: "Reusable email footers", templates: signatureTemplates, icon: <AtSign size={15} />, color: "bg-emerald-50 text-emerald-700", accent: "default" as const, locked: !planHasSignatureAccess(plan), plan: "Pro" },
   ]
   const activeTemplateCategory = templateCategories.find((category) => category.type === activeTemplateType) || templateCategories[0]
 
@@ -177,7 +185,7 @@ export default function InfluencerTemplate() {
   const canCreate = remaining > 0
 
   function openNew(type: TemplateType = "initial") {
-    if (type === "signature" && !hasProContacts(user?.planFeatures)) {
+    if (type === "signature" && !planHasSignatureAccess(plan)) {
       setUpgradeDefaultPlan("pro")
       setUpgradeReason("Custom email signatures are available on Pro and above.")
       setShowUpgrade(true)
@@ -193,8 +201,14 @@ export default function InfluencerTemplate() {
   }
 
   function openAiPrompt(type: TemplateType) {
+    if (type === "signature" && !planHasSignatureAccess(plan)) {
+      setUpgradeDefaultPlan("pro")
+      setUpgradeReason("Custom email signatures are available on Pro and above.")
+      setShowUpgrade(true)
+      return
+    }
     if (!canCreate) { setUpgradeReason("You've reached your plan's template limit. Pick a higher tier to get more."); setShowUpgrade(true); return }
-    if (!hasAiWriting(user?.planFeatures)) {
+    if (!(type === "signature" ? planHasAiWriting(plan) : hasAiWriting(user?.planFeatures))) {
       setUpgradeDefaultPlan("plus")
       setUpgradeReason("AI template writing is available on Plus and Max.")
       setShowUpgrade(true)
@@ -555,11 +569,12 @@ export default function InfluencerTemplate() {
               ? <>For contacts who opened your email but did not reply. <span className="font-semibold text-[#bf2d99]">Other follow-ups stop when an open is detected.</span></>
               : "Create reusable email footers with a named variable for use in a message."}
         templates={activeTemplateCategory.templates}
-        canCreate={activeTemplateType === "signature" ? canCreate && hasProContacts(user?.planFeatures) : canCreate}
-        createLocked={activeTemplateType === "signature" && !hasProContacts(user?.planFeatures)}
+        canCreate={activeTemplateType === "signature" ? canCreate && planHasSignatureAccess(plan) : canCreate}
+        createLocked={activeTemplateType === "signature" && !planHasSignatureAccess(plan)}
+        alwaysShowActions={activeTemplateType === "signature"}
         onCreateBlank={() => openNew(activeTemplateType)}
         onCreateAi={() => openAiPrompt(activeTemplateType)}
-        aiLocked={!hasAiWriting(user?.planFeatures)}
+        aiLocked={activeTemplateType === "signature" ? !planHasAiWriting(plan) : !hasAiWriting(user?.planFeatures)}
         onUpgrade={() => {
           const isSignature = activeTemplateType === "signature"
           setUpgradeDefaultPlan(isSignature ? "pro" : "plus")
@@ -692,7 +707,9 @@ export default function InfluencerTemplate() {
                         </button>
                       )}
                     </div>
-                    <p className="mt-2 text-[11px] leading-relaxed text-emerald-800/80">This section stores the footer and its reference. Adding it to sent emails will be connected separately.</p>
+                    <p className="mt-2 text-[11px] leading-relaxed text-emerald-800/90">
+                      In any email editor, choose <strong>Insert variable → Email signatures</strong> to add this footer. The signature is expanded automatically when the email is sent.
+                    </p>
                   </div>
                 )}
 
@@ -888,7 +905,9 @@ export default function InfluencerTemplate() {
                     className="w-full rounded-2xl border border-[#e6e8ec] bg-white px-4 py-3 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition disabled:opacity-60"
                   />
                   <div className="mt-1 flex items-center justify-between text-[10px] text-[#98a2b3]">
-                    <span>{aiType === "signature" ? "AI uses your current creator details and public profile photo when available." : "The result is saved and opened in the editor for refinement."}</span>
+                    <span>{aiType === "signature"
+                      ? "Uses this account’s AI credits. Manager chat is a separate Max-only workflow and also uses this account’s AI credits when its models run. Creator details and your public profile photo may be used."
+                      : "Uses this account’s AI credits. The result is saved and opened in the editor for refinement."}</span>
                     <span>{aiPrompt.length}/800</span>
                   </div>
                 </div>
@@ -980,11 +999,12 @@ type TemplateSectionProps = {
   onUpgrade?: () => void
   createLocked?: boolean
   onUpgradeAi?: () => void
+  alwaysShowActions?: boolean
 }
 
 function TemplateSection({
   title, subtitle, templates, canCreate, onCreateBlank, onCreateAi, onEdit, emptyHint, accent = "default",
-  lockedReason, onUpgrade, gridDataTour, aiLocked = false, createLocked = false, onUpgradeAi,
+  lockedReason, onUpgrade, gridDataTour, aiLocked = false, createLocked = false, onUpgradeAi, alwaysShowActions = false,
 }: TemplateSectionProps) {
   const pillCls = accent === "pink"
     ? "bg-pink-100 text-pink-700 border border-pink-200"
@@ -1026,7 +1046,7 @@ function TemplateSection({
             </button>
           )}
         </div>
-      ) : templates.length === 0 && !canCreate && !createLocked ? (
+      ) : templates.length === 0 && !canCreate && !createLocked && !alwaysShowActions ? (
         <div className="rounded-2xl border-2 border-dashed border-[#e6e8ec] bg-[#fafbfc] px-5 py-8 text-center">
           <p className="text-xs text-[#64748b] max-w-md mx-auto">{emptyHint}</p>
         </div>
@@ -1080,7 +1100,7 @@ function TemplateSection({
               </div>
               {onUpgrade && <button type="button" onClick={onUpgrade} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-4 text-xs font-bold text-white hover:opacity-90"><Crown size={12} /> Upgrade to Pro</button>}
             </div>
-          ) : canCreate && (
+          ) : (canCreate || alwaysShowActions) && (
             <div data-tour="template-new" className="rounded-2xl border-2 border-dashed border-[#cbd5e1] min-h-[200px] grid grid-cols-2 overflow-hidden hover:border-[#2f2b54] transition">
               <button
                 type="button"
@@ -1095,12 +1115,12 @@ function TemplateSection({
                 type="button"
                 onClick={aiLocked ? (onUpgradeAi || onUpgrade) : onCreateAi}
                 data-tour="template-ai"
-                aria-label={aiLocked ? "AI writing locked. Upgrade to Plus" : "Create a template with AI"}
-                title={aiLocked ? "AI writing is available on Plus and Max" : "Create a template with AI"}
+                aria-label={aiLocked ? "Generate with AI is locked. Upgrade to Plus" : title === "Signatures" ? "Generate an email signature with AI" : "Create a template with AI"}
+                title={aiLocked ? "AI writing is available on Plus and Max" : title === "Signatures" ? "Generate an email signature with AI" : "Create a template with AI"}
                 className={`flex flex-col items-center justify-center gap-1 font-bold transition relative ${aiLocked ? "text-[#8b83a8] hover:bg-[#f8f6fc]" : "text-[#5e51a8] hover:text-[#bf2d99] hover:bg-gradient-to-br hover:from-[#f7f3ff] hover:to-[#fff1f8]"}`}
               >
                 {aiLocked ? <Lock size={20} /> : <Sparkles size={22} strokeWidth={2.5} />}
-                <span className="text-xs">{aiLocked ? "Plus" : "AI"}</span>
+                <span className="px-1 text-center text-[11px] leading-tight">Generate with AI</span>
               </button>
             </div>
           )}

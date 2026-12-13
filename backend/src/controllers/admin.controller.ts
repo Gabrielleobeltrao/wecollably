@@ -1447,6 +1447,7 @@ export async function getUserDetail(req: Request, res: Response) {
         lastName:      user.lastName || "",
         role:          user.role || "Creator",
         plan:          user.plan || "free",
+        managerChatEnabledByAdmin: user.managerChatEnabledByAdmin !== false,
         planExpiresAt: user.planExpiresAt || null,
         planGrantedAt: user.planGrantedAt || null,
         emailVerified: !!user.emailVerified,
@@ -2034,6 +2035,12 @@ export async function updateUserByAdmin(req: Request, res: Response) {
     }
     if (typeof $set.emailVerified !== "undefined") {
       $set.emailVerified = !!$set.emailVerified
+    }
+    if ("managerChatEnabledByAdmin" in req.body) {
+      if (typeof req.body.managerChatEnabledByAdmin !== "boolean") {
+        return res.status(400).json({ error: "manager_chat_enabled_by_admin_must_be_boolean" })
+      }
+      $set.managerChatEnabledByAdmin = req.body.managerChatEnabledByAdmin
     }
 
     // followupSettings — sanitização rígida (anti-spam)

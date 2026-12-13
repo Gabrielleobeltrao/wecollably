@@ -412,6 +412,9 @@ function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
   const anySocial   = igConnected || ttConnected || ytConnected
   const cpHasAny    = !!(user?.creatorProfile?.niche || user?.creatorProfile?.contentStyle || user?.creatorProfile?.bio || (user?.creatorProfile?.languages?.length))
   const hasAddress  = !!(user?.addresses?.length || user?.address?.street || user?.address?.zipCode || user?.city || user?.country)
+  const savedSignatures: any[] = Array.isArray(user?.templates)
+    ? user.templates.filter((template: any) => template?.type === "signature" && /^[a-z0-9_]{1,60}$/i.test(String(template.signatureKey || "")))
+    : []
 
   // Gera os 7 vars padrão por plataforma. YouTube usa aliases mais idiomáticos
   // pros 2 primeiros (Channel/Subscribers em vez de Handle/Followers).
@@ -429,6 +432,15 @@ function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
 
   type Group = { title: string; enabled: boolean; lockedReason?: string; items: VarItem[] }
   const groups: Group[] = [
+    ...(savedSignatures.length ? [{
+      title: "Email signatures",
+      enabled: true,
+      items: savedSignatures.map((signature: any) => ({
+        key: `signature_${String(signature.signatureKey).toLowerCase()}`,
+        label: String(signature.name || "Email signature"),
+        hint: "Reusable footer",
+      })),
+    }] : []),
     {
       title: "Brand contact",
       enabled: true,

@@ -134,6 +134,7 @@ export default function AdmBrands() {
   const fileRef = useRef<HTMLInputElement>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
 
   // search + filtros + view/perPage
@@ -416,6 +417,10 @@ export default function AdmBrands() {
       setToast({ type: "error", message: "Invalid image. Use PNG/JPG/WEBP/GIF." })
       return
     }
+    if (file.size > 5 * 1024 * 1024) {
+      setToast({ type: "error", message: "Image must be 5 MB or smaller." })
+      return
+    }
     try {
       setUploading(true)
       const updated = await uploadBrandImage(selectedBrand._id, file)
@@ -449,12 +454,25 @@ export default function AdmBrands() {
   // Salvar (criar/atualizar)
   async function handleSave() {
     if (!selectedBrand) return
+    if (saving || uploading) return
     const errMsg = validate(selectedBrand)
     if (errMsg) {
       setToast({ type: "error", message: errMsg })
       return
     }
 
+    const selectedImage = fileRef.current?.files?.[0]
+    if (selectedImage && !/^image\/(png|jpe?g|webp|gif)$/.test(selectedImage.type)) {
+      setToast({ type: "error", message: "Invalid image. Use PNG/JPG/WEBP/GIF." })
+      return
+    }
+    if (selectedImage && selectedImage.size > 5 * 1024 * 1024) {
+      setToast({ type: "error", message: "Image must be 5 MB or smaller." })
+      return
+    }
+
+    setSaving(true)
+    let detailsSaved = false
     try {
       const payload = {
         name: selectedBrand.name,
@@ -469,23 +487,39 @@ export default function AdmBrands() {
       }
       const { descriptionGeneratedByAi, ...brandContent } = payload
 
+      let saved: ApiBrand
       if (selectedBrand._id) {
-        const saved = await updateBrand(selectedBrand._id, brandContent)
-        pickBrand(saved)
+        saved = await updateBrand(selectedBrand._id, brandContent)
       } else {
-        const created = await createBrand(payload)
-        pickBrand(created)
+        saved = await createBrand(payload)
       }
+      detailsSaved = true
+
+      if (selectedImage) {
+        // Keep the saved brand ID in the editor if image upload fails, so the
+        // user can retry without recreating the brand or losing the selection.
+        setSelectedBrand((current) => current ? { ...current, _id: saved._id, imageUrl: saved.imageUrl } : current)
+        saved = await uploadBrandImage(saved._id, selectedImage)
+      }
+
+      pickBrand(saved)
 
       setRefreshKey(k => k + 1)
       setToast({
         type: "success",
-        message: descriptionGeneratedByAi
+        message: selectedImage
+          ? "Brand and image saved successfully."
+          : descriptionGeneratedByAi
           ? "Brand saved. Add and save reviewed copy before its description appears to creators."
           : "Brand saved successfully.",
       })
     } catch (e: any) {
-      setToast({ type: "error", message: "Failed to save brand: " + (e?.message || e) })
+      setToast({
+        type: "error",
+        message: `${detailsSaved ? "Brand details saved, but the image could not be uploaded" : "Failed to save brand"}: ${e?.message || e}`,
+      })
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -1008,6 +1042,7 @@ export default function AdmBrands() {
                           ref={fileRef}
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/gif"
+                          disabled={uploading || saving}
                           className="hidden"
                           onChange={(e) => {
                             if (previewUrl) URL.revokeObjectURL(previewUrl)
@@ -1018,13 +1053,13 @@ export default function AdmBrands() {
                       </label>
                       <button
                         onClick={handleUpload}
-                        disabled={!previewUrl || uploading || !selectedBrand?._id}
+                        disabled={!previewUrl || uploading || saving || !selectedBrand?._id}
                         className="h-[40px] px-4 rounded-full bg-[#2f2b54] text-white text-sm font-bold hover:opacity-90 transition disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         {uploading ? "Uploading…" : "Upload"}
                       </button>
                       {!selectedBrand._id && (
-                        <p className="text-[11px] text-[#98a2b3]">Save the brand first to upload an image.</p>
+                        <p className="text-[11px] text-[#98a2b3]">Save the brand to upload its selected image.</p>
                       )}
                       <p className="text-[11px] text-[#98a2b3]">PNG / JPG / WebP / GIF · auto-converted to WebP</p>
                     </div>
@@ -1297,9 +1332,10 @@ export default function AdmBrands() {
                   </button>
                   <button
                     onClick={handleSave}
-                    className="flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
+                    disabled={saving || uploading}
+                    className="flex items-center gap-2 h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {selectedBrand._id ? "Save changes" : "Create brand"}
+                    {saving ? "Saving…" : selectedBrand._id ? "Save changes" : "Create brand"}
                   </button>
                 </div>
               </div>

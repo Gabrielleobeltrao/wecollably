@@ -5,7 +5,7 @@ import {
   Mail, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
   User as UserIcon, Plus, Trash2, Clock, Gift, Copy, Link2, Ban, RotateCcw,
   AlertTriangle, Instagram, Youtube, DollarSign, Wallet, UsersRound,
-  Repeat, Sparkles, Loader2, Smartphone,
+  Repeat, Sparkles, Loader2, Smartphone, Bot,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
@@ -98,6 +98,7 @@ export default function AdmUsers() {
   const [planModalOpen, setPlanModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [savingPushPreference, setSavingPushPreference] = useState<keyof UserPushPreferences | null>(null)
+  const [savingManagerChatAccess, setSavingManagerChatAccess] = useState(false)
   const [tab, setTab] = useState<Tab>("account")
   const [activityWindow, setActivityWindow] = useState<AdminUserActivityWindow>("all")
   const [activityStats, setActivityStats] = useState<AdminUserActivity | null>(null)
@@ -183,6 +184,7 @@ export default function AdmUsers() {
           lastName:  d.user.lastName,
           username:  d.user.username || "",
           plan:      d.user.plan,
+          managerChatEnabledByAdmin: d.user.managerChatEnabledByAdmin !== false,
           planExpiresAt: d.user.planExpiresAt || null,
           emailVerified: d.user.emailVerified,
           phone:     d.user.phone,
@@ -249,6 +251,25 @@ export default function AdmUsers() {
       setToast({ type: "error", message: e?.message || "Could not update notification preference." })
     } finally {
       setSavingPushPreference(null)
+    }
+  }
+
+  async function handleManagerChatAccessChange() {
+    if (!detail || !openId || savingManagerChatAccess) return
+    const enabled = detail.user.managerChatEnabledByAdmin === false
+    setSavingManagerChatAccess(true)
+    try {
+      await updateAdminUser(openId, { managerChatEnabledByAdmin: enabled })
+      setDetail(current => current?.user.id === openId
+        ? { ...current, user: { ...current.user, managerChatEnabledByAdmin: enabled } }
+        : current)
+      setEditing(current => ({ ...current, managerChatEnabledByAdmin: enabled }))
+      setRows(current => current.map(row => row.id === openId ? { ...row, managerChatEnabledByAdmin: enabled } : row))
+      setToast({ type: "success", message: `Manager chat ${enabled ? "enabled" : "hidden"} for this account.` })
+    } catch (error: any) {
+      setToast({ type: "error", message: error?.message || "Could not update Manager chat access." })
+    } finally {
+      setSavingManagerChatAccess(false)
     }
   }
 
@@ -673,6 +694,27 @@ export default function AdmUsers() {
                             </div>
                           </div>
                         </section>
+
+                        {detail.user.plan === "max" && ["Creator", "Adm"].includes(detail.user.role) && (
+                          <section>
+                            <Label>AI Team access</Label>
+                            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e7e1f0] bg-gradient-to-r from-[#fbf9ff] to-white p-4">
+                              <div className="flex min-w-0 items-start gap-3">
+                                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#f0eaff] text-[#6654a6]"><Bot size={16} /></span>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-[#342d5d]">Manager chat visibility</div>
+                                  <p className="mt-1 max-w-2xl text-[10px] leading-4 text-[#817a95]">Show or hide the floating Manager chat for this Max account. Active Max access and the global AI Team switch are still required.</p>
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2">
+                                <span className={`text-[10px] font-bold ${detail.user.managerChatEnabledByAdmin !== false ? "text-emerald-700" : "text-[#8d8799]"}`}>{savingManagerChatAccess ? "Saving…" : detail.user.managerChatEnabledByAdmin !== false ? "Visible" : "Hidden"}</span>
+                                <button type="button" role="switch" aria-checked={detail.user.managerChatEnabledByAdmin !== false} aria-label="Show Manager chat for this account" disabled={savingManagerChatAccess} onClick={() => void handleManagerChatAccessChange()} className={`relative h-6 w-11 rounded-full transition disabled:cursor-wait disabled:opacity-60 ${detail.user.managerChatEnabledByAdmin !== false ? "bg-[#6f5bc4]" : "bg-[#cbd0d8]"}`}>
+                                  <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${detail.user.managerChatEnabledByAdmin !== false ? "left-5" : "left-0.5"}`} />
+                                </button>
+                              </div>
+                            </div>
+                          </section>
+                        )}
 
                         {/* ===== Location & timezone — info geográfica geral do user ===== */}
                         <section>

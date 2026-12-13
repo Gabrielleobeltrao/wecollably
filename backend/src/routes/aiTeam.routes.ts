@@ -7,6 +7,7 @@ import {
   decideCreatorManagerAction,
   deleteCreatorManagerConversation,
   getAdminAiTeamCatalog,
+  getAdminAiTeamPlatformControl,
   getAdminAiTeamExecution,
   getAdminAiTeamUsage,
   getCreatorManagerConversation,
@@ -16,6 +17,7 @@ import {
   renameCreatorManagerConversation,
   sendCreatorManagerMessage,
   transcribeCreatorManagerAudio,
+  updateAdminAiTeamPlatformControl,
   updateCreatorManagerSettings,
 } from "../controllers/aiTeam.controller.js"
 import {
@@ -83,5 +85,7 @@ router.delete("/admin/knowledge/:id", requireAuth, requireAdm, managerWriteLimit
 router.get("/admin/executions", requireAuth, requireAdm, listAdminAiTeamExecutions)
 router.get("/admin/executions/:id", requireAuth, requireAdm, getAdminAiTeamExecution)
 router.get("/admin/usage", requireAuth, requireAdm, getAdminAiTeamUsage)
+router.get("/admin/platform-control", requireAuth, requireAdm, getAdminAiTeamPlatformControl)
+router.patch("/admin/platform-control", requireAuth, requireAdm, managerWriteLimiter, updateAdminAiTeamPlatformControl)
 
 export default router

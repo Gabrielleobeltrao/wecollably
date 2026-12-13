@@ -4,6 +4,7 @@ import { User } from "../models/user.js"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
 import { AiTeamSettings } from "../models/aiTeamSettings.js"
+import { AiTeamPlatformControl } from "../models/aiTeamPlatformControl.js"
 import { AiEmailAnalysis } from "../models/aiEmailAnalysis.js"
 import { Conversation } from "../models/conversation.js"
 import { InboxCategory } from "../models/inboxCategory.js"
@@ -16,6 +17,7 @@ import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { archiveConversationHandler, deleteConversationHandler, replyToConversationHandler, restoreConversationHandler, setConversationCategoryHandler, trashConversationHandler } from "./inbox.controller.js"
 import { sendCustomEmailHandler } from "./outreach.controller.js"
+import { getAiTeamPlatformControl } from "../services/aiTeamPlatformControl.js"
 
 const MINUTE = 60_000
 const MAX_USER_RUNS_PER_DAY = 80
@@ -29,13 +31,22 @@ function uid(req: Request) { return String((req.user as any)?._id || "") }
 
 // The conversational Manager and its settings are a Max entitlement. Admin
 // users in the Creator workspace still use their own account's plan and data.
-function guardCreatorManager(req: Request, res: Response) {
+async function guardCreatorManager(req: Request, res: Response) {
   if (!["Creator", "Adm"].includes(String((req.user as any)?.role || ""))) {
     res.status(403).json({ error: "creator_manager_only" })
     return false
   }
   if (!isActiveMaxInboxPlan(req.user)) {
     res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
+    return false
+  }
+  if ((req.user as any)?.managerChatEnabledByAdmin === false) {
+    res.status(403).json({ error: "manager_chat_disabled_for_account" })
+    return false
+  }
+  const platformControl = await getAiTeamPlatformControl()
+  if (platformControl?.managerChatEnabled === false) {
+    res.status(503).json({ error: "manager_chat_temporarily_unavailable" })
     return false
   }
   return true
@@ -192,7 +203,7 @@ async function replayManagerRequest({ res, userId, conversationId, requestId, us
 }
 
 export async function getCreatorManagerSettings(req: Request, res: Response) {
-  if (!guardCreatorManager(req, res)) return
+  if (!(await guardCreatorManager(req, res))) return
   const userId = uid(req)
   const [initialSettingsResult, user] = await Promise.all([getAiTeamSettings(userId), getAiTeamUser(userId)])
   let initialSettings: any = initialSettingsResult
@@ -265,7 +276,7 @@ const MANAGER_AUDIO_EXTENSIONS: Record<string, string> = {
 
 /** Transcribe a short creator recording into editable chat text; audio is never persisted. */
 export async function transcribeCreatorManagerAudio(req: Request, res: Response) {
-  if (!guardCreatorManager(req, res)) return
+  if (!(await guardCreatorManager(req, res))) return
 
   const file = (req as Request & { file?: Express.Multer.File }).file
   if (!file?.buffer?.length) return res.status(400).json({ error: "manager_audio_required" })
@@ -319,7 +330,7 @@ export async function transcribeCreatorManagerAudio(req: Request, res: Response)
 }
 
 export async function updateCreatorManagerSettings(req: Request, res: Response) {
-  if (!guardCreatorManager(req, res)) return
+  if (!(await guardCreatorManager(req, res))) return
   const userId = uid(req)
   const user = await User.findById(userId).select({ role: 1, plan: 1, timezone: 1, aiCreditsUsage: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1 }).lean() as any
   if (!user) return res.status(404).json({ error: "user_not_found" })
@@ -492,7 +503,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
 }
 
 export async function listCreatorManagerConversations(req: Request, res: Response) {
-  if (!guardCreatorManager(req, res)) return
+  if (!(await guardCreatorManager(req, res))) return
   const limit = Math.min(80, Math.max(1, Math.floor(Number(req.query.limit) || 50)))
   const rows: any[] = await AiTeamConversation.find({ userId: new mongoose.Types.ObjectId(uid(req)) })
     .sort({ updatedAt: -1, _id: -1 }).limit(limit).lean()
@@ -500,7 +511,7 @@ export async function listCreatorManagerConversations(req: Request, res: Respons
 }
 
 export async function createCreatorManagerConversation(req: Request, res: Response) {
-  if (!guardCreatorManager(req, res)) return
+  if (!(await guardCreatorManager(req, res))) return
   const userId = uid(req)
   const count = await AiTeamConversation.countDocuments({ userId })
   if (count >= 200) return res.status(409).json({ error: "manager_conversation_limit_reached" })
@@ -509,7 +520,7 @@ export async function createCreatorManagerConversation(req: Request, res: Respon
 }
 
 export async function getCreatorManagerConversation(req: Request, res: Response) {
-  if (!guardCreatorManager(req, res)) return
+  if (!(await guardCreatorManager(req, res))) return
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
   const conversation: any = await AiTeamConversation.findOneAndUpdate(
     { _id: req.params.id, userId: new mongoose.Types.ObjectId(uid(req)) },
@@ -526,7 +537,7 @@ export async function getCreatorManagerConversation(req: Request, res: Response)
 }
 
 export async function renameCreatorManagerConversation(req: Request, res: Response) {
-  if (!guardCreatorManager(req, res)) return
+  if (!(await guardCreatorManager(req, res))) return
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
   const title = String(req.body?.title || "").trim().replace(/\s+/g, " ")
   if (!title || title.length > 80) return res.status(400).json({ error: "manager_conversation_title_invalid" })
@@ -539,7 +550,7 @@ export async function renameCreatorManagerConversation(req: Request, res: Respon
 }
 
 export async function deleteCreatorManagerConversation(req: Request, res: Response) {
-  if (!guardCreatorManager(req, res)) return
+  if (!(await guardCreatorManager(req, res))) return
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
   const removed = await AiTeamConversation.findOneAndDelete({ _id: req.params.id, userId: new mongoose.Types.ObjectId(uid(req)) })
   if (!removed) return res.status(404).json({ error: "manager_conversation_not_found" })
@@ -730,7 +741,7 @@ async function decideCreatorInboxAction({ userId, conversationId, actionId, deci
 }
 
 export async function decideCreatorManagerAction(req: Request, res: Response) {
-  if (!guardCreatorManager(req, res)) return
+  if (!(await guardCreatorManager(req, res))) return
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
   const actionId = String(req.params.actionId || "")
   if (!/^[a-f\d]{24}$/i.test(actionId)) return res.status(400).json({ error: "manager_action_id_invalid" })
@@ -755,7 +766,7 @@ export async function decideCreatorManagerAction(req: Request, res: Response) {
 }
 
 export async function sendCreatorManagerMessage(req: Request, res: Response) {
-  if (!guardCreatorManager(req, res)) return
+  if (!(await guardCreatorManager(req, res))) return
   const userId = uid(req)
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
   const content = String(req.body?.content || "").trim()
@@ -973,10 +984,12 @@ export async function getAdminAiTeamExecution(req: Request, res: Response) {
 }
 
 export async function getAdminAiTeamUsage(req: Request, res: Response) {
-  const days = [7, 30, 90, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 30
-  const since = new Date(Date.now() - days * 24 * 60 * MINUTE)
-  const match: any = { createdAt: { $gte: since } }
-  const [totals, byAgent, byModel, daily] = await Promise.all([
+  const requestedWindow = String(req.query.window || "")
+  const window = ["24h", "7d", "30d", "all"].includes(requestedWindow) ? requestedWindow : null
+  const legacyDays = [7, 30, 90, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 30
+  const days = window === "24h" ? 1 : window === "7d" ? 7 : window === "30d" ? 30 : window === "all" ? 0 : legacyDays
+  const match: any = window === "all" ? {} : { createdAt: { $gte: new Date(Date.now() - days * 24 * 60 * MINUTE) } }
+  const [totals, byAgent, byModel, daily, byUserRows] = await Promise.all([
     AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: null, calls: { $sum: 1 }, succeeded: { $sum: { $cond: [{ $eq: ["$status", "succeeded"] }, 1, 0] } }, failed: { $sum: { $cond: [{ $in: ["$status", ["failed", "partial"]] }, 1, 0] } }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" }, credits: { $sum: "$creditsCharged" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" }, knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } }, averageDurationMs: { $avg: "$durationMs" } } }]),
     AiTeamExecution.aggregate([
       { $match: match }, { $unwind: "$steps" },
@@ -986,6 +999,21 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
     ]),
     AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, calls: { $sum: 1 }, tokens: { $sum: { $add: ["$inputTokens", "$outputTokens"] } }, credits: { $sum: "$creditsCharged" } } }, { $sort: { _id: 1 } }]),
     AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: "$model", calls: { $sum: 1 }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" }, credits: { $sum: "$creditsCharged" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" }, knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } } } }, { $sort: { calls: -1 } }]),
+    AiTeamExecution.aggregate([
+      { $match: match },
+      { $group: {
+        _id: "$userId",
+        calls: { $sum: 1 },
+        inputTokens: { $sum: "$inputTokens" },
+        outputTokens: { $sum: "$outputTokens" },
+        totalTokens: { $sum: { $add: ["$inputTokens", "$outputTokens"] } },
+        credits: { $sum: "$creditsCharged" },
+        failed: { $sum: { $cond: [{ $in: ["$status", ["failed", "partial"]] }, 1, 0] } },
+        estimatedCostUsd: { $sum: "$estimatedCostUsd" },
+        knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } },
+      } },
+      { $sort: { totalTokens: -1, calls: -1 } },
+    ]),
   ])
   const row: any = totals[0] || {}
   const canonicalByAgent = new Map<string, any>()
@@ -1014,11 +1042,68 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
     averageDurationMs: item.calls ? Math.round(item.durationWeighted / item.calls) : 0,
     estimatedCostUsd: item.knownCostSteps ? item.estimatedCostUsd : null,
   })).sort((a, b) => b.calls - a.calls)
+  const reportUsers: any[] = byUserRows.length
+    ? await User.find({ _id: { $in: byUserRows.map((item: any) => item._id).filter(Boolean) } })
+      .select({ firstName: 1, lastName: 1, name: 1, email: 1, plan: 1 }).lean()
+    : []
+  const reportUserById = new Map(reportUsers.map((user: any) => [String(user._id), user]))
+  const userUsage = byUserRows.map((item: any) => {
+    const user = reportUserById.get(String(item._id))
+    const fallbackName = [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim()
+    return {
+      userId: String(item._id || ""),
+      name: String(user?.name || fallbackName || user?.email || "Unavailable account"),
+      email: String(user?.email || ""),
+      plan: String(user?.plan || "unknown"),
+      calls: Number(item.calls || 0),
+      inputTokens: Number(item.inputTokens || 0),
+      outputTokens: Number(item.outputTokens || 0),
+      totalTokens: Number(item.totalTokens || 0),
+      credits: Number(item.credits || 0),
+      failed: Number(item.failed || 0),
+      estimatedCostUsd: Number(item.knownCostExecutions || 0) ? Number(item.estimatedCostUsd || 0) : null,
+    }
+  })
   return res.json({
     days,
+    window,
     summary: { calls: Number(row.calls || 0), succeeded: Number(row.succeeded || 0), failed: Number(row.failed || 0), inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0), totalTokens: Number(row.inputTokens || 0) + Number(row.outputTokens || 0), credits: Number(row.credits || 0), estimatedCostUsd: Number(row.knownCostExecutions || 0) ? Number(row.estimatedCostUsd || 0) : null, averageDurationMs: Math.round(Number(row.averageDurationMs || 0)) },
-    byAgent: canonicalAgentUsage, byModel, daily,
+    byAgent: canonicalAgentUsage, byModel, daily, byUser: userUsage,
   })
+}
+
+export async function getAdminAiTeamPlatformControl(_req: Request, res: Response) {
+  try {
+    const control: any = await getAiTeamPlatformControl()
+    return res.json({ managerChatEnabled: control?.managerChatEnabled !== false, updatedAt: control?.updatedAt || null })
+  } catch (error) {
+    console.error("[ai-team/admin/control] load failed:", error)
+    return res.status(500).json({ error: "ai_team_control_load_failed" })
+  }
+}
+
+export async function updateAdminAiTeamPlatformControl(req: Request, res: Response) {
+  if (typeof req.body?.managerChatEnabled !== "boolean") {
+    return res.status(400).json({ error: "manager_chat_enabled_must_be_boolean" })
+  }
+  try {
+    const adminId = (req.user as any)?._id
+    const control: any = await AiTeamPlatformControl.findOneAndUpdate(
+      { key: "global" },
+      {
+        $set: {
+          managerChatEnabled: req.body.managerChatEnabled,
+          lastUpdatedByUserId: mongoose.isValidObjectId(adminId) ? new mongoose.Types.ObjectId(adminId) : null,
+        },
+        $setOnInsert: { key: "global" },
+      },
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+    ).lean()
+    return res.json({ ok: true, managerChatEnabled: control?.managerChatEnabled !== false, updatedAt: control?.updatedAt || null })
+  } catch (error) {
+    console.error("[ai-team/admin/control] update failed:", error)
+    return res.status(500).json({ error: "ai_team_control_update_failed" })
+  }
 }
 
 function safePrimaryShippingAddress(user: any) {

@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react"
-import { Activity, Bot, CheckCircle2, CircleX, Coins, Sparkles, Timer } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { createPortal } from "react-dom"
+import { Activity, Bot, CheckCircle2, CircleX, Coins, FileText, Search, Sparkles, Timer, X } from "lucide-react"
 import { Link } from "react-router-dom"
 import { AIEmptyState, AIPageHeader, AIMetricCard, AIPanel, AIRequestError, AIStatusBadge, AILoadingState, formatCompact, formatDateTime, formatLatency, formatUsd } from "../../../components/admin/ai-team/AITeamUI"
-import { getAdminAiTeamUsage, listAdminAiTeamExecutions, type AiTeamExecution, type AiTeamUsage } from "../../../lib/api"
+import { getAdminAiTeamUsage, listAdminAiTeamExecutions, type AdminNotificationWindow, type AiTeamExecution, type AiTeamUsage } from "../../../lib/api"
 import { useAiTeamAdminCatalog } from "./useAiTeamAdmin"
 
 export default function AIOverview() {
@@ -11,6 +12,7 @@ export default function AIOverview() {
   const [recent, setRecent] = useState<AiTeamExecution[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const [reportOpen, setReportOpen] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -32,7 +34,7 @@ export default function AIOverview() {
   if (fullError || !catalog || !usage || !summary) return <><AIPageHeader eyebrow="System monitoring" title="Overview" description="Live status and recorded usage for the enabled AI Team workflows." /><AIRequestError message={fullError || "AI Team data is unavailable."} onRetry={() => { void reload(); setLoading(true); setError(""); Promise.all([getAdminAiTeamUsage(30), listAdminAiTeamExecutions({ page: 1, limit: 6 })]).then(([u, e]) => { setUsage(u); setRecent(e.data) }).catch((cause: any) => setError(cause?.message || "Could not load execution data.")).finally(() => setLoading(false)) }} /></>
 
   return <>
-    <AIPageHeader eyebrow="System monitoring" title="Overview" description="Live status and recorded usage for the enabled AI Team workflows." action={<Link to="/adm/ai-team/executions" className="inline-flex h-9 items-center justify-center rounded-full border border-[#ddd6eb] bg-white px-3 text-[10px] font-bold text-[#5e51a8] transition hover:bg-[#f8f5fc] sm:text-xs">Open execution logs <Activity size={13} className="ml-1.5" /></Link>} />
+    <AIPageHeader eyebrow="System monitoring" title="Overview" description="Live status and recorded usage for the enabled AI Team workflows." action={<button type="button" onClick={() => setReportOpen(true)} className="inline-flex h-9 items-center justify-center rounded-full border border-[#ddd6eb] bg-white px-3 text-[10px] font-bold text-[#5e51a8] transition hover:bg-[#f8f5fc] sm:text-xs">Usage report <FileText size={13} className="ml-1.5" /></button>} />
 
     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
       <AIMetricCard label="Agents in roster" value={String(catalog.agents.length)} detail={`${catalog.agents.filter((agent) => agent.availability === "Active").length} live · ${catalog.agents.filter((agent) => agent.availability === "Planned").length} planned`} icon={Bot} tone="violet" />
@@ -62,7 +64,82 @@ export default function AIOverview() {
         <p className="mt-3 text-[9px] text-[#9690a4]">Last execution: {catalog.lastExecutionAt ? formatDateTime(catalog.lastExecutionAt) : "None yet"}</p>
       </AIPanel>
     </div>
+    {reportOpen && <AiUsageReportModal onClose={() => setReportOpen(false)} />}
   </>
+}
+
+function AiUsageReportModal({ onClose }: { onClose: () => void }) {
+  const [period, setPeriod] = useState<AdminNotificationWindow>("30d")
+  const [usage, setUsage] = useState<AiTeamUsage | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+  const [search, setSearch] = useState("")
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError("")
+    setUsage(null)
+    getAdminAiTeamUsage(period)
+      .then((result) => { if (active) setUsage(result) })
+      .catch((cause: any) => { if (active) setError(cause?.message || "Could not load the usage report.") })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [period])
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose() }
+    window.addEventListener("keydown", closeOnEscape)
+    return () => window.removeEventListener("keydown", closeOnEscape)
+  }, [onClose])
+
+  const rows = useMemo(() => (usage?.byUser || []).filter((user) =>
+    `${user.name} ${user.email} ${user.plan}`.toLowerCase().includes(search.trim().toLowerCase()),
+  ), [usage, search])
+  const summary = usage?.summary
+  const periodLabel = period === "24h" ? "last 24 hours" : period === "7d" ? "last 7 days" : period === "30d" ? "last 30 days" : "all time"
+  const content = (
+    <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-[#201c30]/55 p-2 backdrop-blur-[2px] sm:p-5" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="ai-usage-report-title" className="flex max-h-[calc(100dvh-16px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#e8e2f0] bg-white shadow-[0_24px_80px_rgba(30,23,57,.3)] sm:max-h-[calc(100dvh-40px)] sm:rounded-[24px]">
+        <header className="flex items-start justify-between gap-4 border-b border-[#eeeaf4] bg-gradient-to-r from-[#f8f5ff] via-white to-[#fff7fc] px-4 py-4 sm:px-6">
+          <div className="flex min-w-0 items-start gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#eee9ff] text-[#5e51a8]"><FileText size={17} /></span><div className="min-w-0"><h2 id="ai-usage-report-title" className="text-sm font-extrabold text-[#2f2b54] sm:text-base">AI Team usage report</h2><p className="mt-1 text-[10px] text-[#89839a]">Tokens, credits, estimated cost, and account usage · {periodLabel}</p></div></div>
+          <button type="button" onClick={onClose} aria-label="Close usage report" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#89839a] transition hover:bg-[#f1edf8] hover:text-[#514786]"><X size={16} /></button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <label className="block w-full sm:max-w-xs"><span className="mb-1 block text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]">Report period</span><select value={period} onChange={(event) => setPeriod(event.target.value as AdminNotificationWindow)} className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-white px-3 text-[10px] font-bold text-[#514786] outline-none focus:border-[#a99aca]"><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option></select></label>
+            <label className="relative block w-full sm:max-w-sm"><span className="sr-only">Search users</span><Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9690a4]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find an account by name or email…" className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-white pl-9 pr-3 text-[10px] outline-none placeholder:text-[#aaa4b5] focus:border-[#a99aca]" /></label>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {[
+              { label: "Requests", value: summary ? formatCompact(summary.calls) : "—" },
+              { label: "Total tokens", value: summary ? formatCompact(summary.totalTokens) : "—" },
+              { label: "AI credits", value: summary ? formatCompact(summary.credits) : "—" },
+              { label: "Estimated cost", value: summary?.estimatedCostUsd == null ? "Not configured" : formatUsd(summary.estimatedCostUsd) },
+            ].map((item) => <div key={item.label} className="min-w-0 rounded-xl border border-[#eeeaf4] bg-[#fbfaff] px-3 py-3"><p className="text-[8px] font-bold uppercase tracking-wide text-[#9690a4]">{item.label}</p><p className="mt-1 truncate text-base font-extrabold tabular-nums text-[#342d5d]" title={item.value}>{loading ? "…" : item.value}</p></div>)}
+          </div>
+
+          {error ? <div role="alert" className="mt-4 rounded-xl border border-rose-100 bg-rose-50 px-3 py-3 text-[10px] text-rose-700">{error}</div> : <div className="mt-4 overflow-hidden rounded-xl border border-[#e9e5ef] bg-white">
+            <div className="flex items-center justify-between gap-2 border-b border-[#eeeaf4] bg-[#fbfaff] px-3 py-2.5"><p className="text-[9px] font-extrabold uppercase tracking-wide text-[#514786]">Usage by account</p><span className="text-[8px] text-[#9690a4]">Sorted by tokens · {rows.length} shown</span></div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] text-left">
+                <thead><tr>{["Account", "Plan", "Requests", "Input tokens", "Output tokens", "Credits", "Est. cost"].map((heading) => <th key={heading} className="border-b border-[#f0edf5] px-3 py-2 text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]">{heading}</th>)}</tr></thead>
+                <tbody className="divide-y divide-[#f0edf5]">
+                  {rows.map((user) => <tr key={user.userId} className="hover:bg-[#fcfbfe]"><td className="max-w-[220px] px-3 py-2.5"><p className="truncate text-[9px] font-bold text-[#514786]">{user.name}</p><p className="mt-0.5 truncate text-[8px] text-[#9690a4]">{user.email || "Account no longer available"}</p></td><td className="px-3 py-2.5"><span className="rounded-full bg-[#f3f0f8] px-2 py-1 text-[8px] font-bold uppercase text-[#6e638b]">{user.plan}</span></td><td className="px-3 py-2.5 text-[9px] tabular-nums text-[#5d5670]">{user.calls.toLocaleString()}</td><td className="px-3 py-2.5 text-[9px] tabular-nums text-[#5d5670]">{formatCompact(user.inputTokens)}</td><td className="px-3 py-2.5 text-[9px] tabular-nums text-[#5d5670]">{formatCompact(user.outputTokens)}</td><td className="px-3 py-2.5 text-[9px] tabular-nums text-[#5d5670]">{formatCompact(user.credits)}</td><td className="px-3 py-2.5 text-[9px] font-bold tabular-nums text-[#514786]">{user.estimatedCostUsd == null ? "—" : formatUsd(user.estimatedCostUsd)}</td></tr>)}
+                  {!loading && !rows.length && <tr><td colSpan={7} className="px-4 py-12 text-center text-[10px] text-[#89839a]">No AI usage matched this period and search.</td></tr>}
+                  {loading && <tr><td colSpan={7} className="px-4 py-12 text-center text-[10px] text-[#89839a]">Loading account usage…</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>}
+          <p className="mt-3 text-[8px] leading-relaxed text-[#9690a4]">Token and credit totals come from recorded AI Team executions. Cost is an estimate only when provider token rates were configured for those calls.</p>
+        </div>
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#eeeaf4] bg-[#fbfaff] px-4 py-3 sm:px-6"><span className="text-[9px] text-[#89839a]">Need the individual execution trail?</span><Link to="/adm/ai-team/executions" onClick={onClose} className="inline-flex h-8 items-center justify-center rounded-full border border-[#ddd6eb] bg-white px-3 text-[9px] font-bold text-[#5e51a8] hover:bg-[#f8f5fc]">Open execution logs <Activity size={12} className="ml-1.5" /></Link></footer>
+      </section>
+    </div>
+  )
+  return createPortal(content, document.body)
 }
 
 function CatalogCount({ label, value }: { label: string; value: number | string }) {

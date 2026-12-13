@@ -77,6 +77,7 @@ function creatorProfilePhotoSrc(value: unknown) {
 
 function hasManagerPlanAccess(user: any) {
   if (!["Creator", "Adm"].includes(String(user?.role || "")) || String(user?.plan || "").toLowerCase() !== "max") return false
+  if (user?.managerChatEnabledByAdmin === false) return false
   if (user?.planExpiresAt) {
     const expiresAt = new Date(user.planExpiresAt).getTime()
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return false
@@ -171,8 +172,8 @@ export default function CreatorManagerChat() {
         setProfilePhotoExists(Boolean(user?.profilePhotoMime || user?.profilePhotoUrl))
         setProfilePhotoUrl(creatorProfilePhotoSrc(user?.profilePhotoUrl || (user?.profilePhotoMime ? "/user/me/profile-photo" : null)))
         const showDemoLoadingPreview = import.meta.env.DEV && String(user?.email || "").toLowerCase() === "demo@wecollably.com"
-        // The conversational Manager is only available with an active Max plan.
-        setCanOpenManager(true)
+        // Only reveal the widget after the protected Manager endpoints confirm
+        // both account-level and platform-wide availability.
         try {
           const [conversationResult, settingResult] = await Promise.all([listCreatorManagerConversations(), getCreatorManagerSettings()])
           if (!active) return
@@ -195,10 +196,12 @@ export default function CreatorManagerChat() {
           setCanAutoIndexInbox(settingResult.canAutoIndexInbox)
           setVoyageConfigured(settingResult.voyageConfigured)
           setVoyageVectorSearchConfigured(settingResult.voyageVectorSearchConfigured)
+          setCanOpenManager(true)
         } catch (cause: any) {
           if (!active) return
-          if (cause?.code === "ai_max_plan_required") {
+          if (["ai_max_plan_required", "manager_chat_disabled_for_account", "manager_chat_temporarily_unavailable"].includes(String(cause?.code || ""))) {
             setCanOpenManager(false)
+            setOpen(false)
             return
           }
           setManagerLoadError(friendlyError(cause))
@@ -256,7 +259,7 @@ export default function CreatorManagerChat() {
         }
         setConversations(mapped)
       }).catch((cause: any) => {
-        if (cause?.code !== "ai_max_plan_required" && cause?.code !== "unauthorized") return
+        if (!["ai_max_plan_required", "unauthorized", "manager_chat_disabled_for_account", "manager_chat_temporarily_unavailable"].includes(String(cause?.code || ""))) return
         setCanOpenManager(false)
         setOpen(false)
         setSettingsOpen(false)

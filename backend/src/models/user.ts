@@ -297,6 +297,10 @@ const userSchema = new Schema({
 
   // Controle de acesso principal do app
   plan: { type: String, enum: ["free", "pro", "plus", "max"], default: "free", required: true },
+  // Admin may hide the conversational Manager for an individual account.
+  // Missing legacy values are interpreted as enabled; the Max entitlement is
+  // still checked separately by the AI Team API.
+  managerChatEnabledByAdmin: { type: Boolean, default: true },
   // Grant temporário do admin — quando setado, o `plan` acima fica válido só
   // até essa data. Um job horário (adminGrantExpiry scheduler) varre os
   // expirados e reverte plan→free + zera essa data. Null = grant permanente
@@ -455,6 +459,7 @@ userSchema.set("toJSON", {
     delete ret.passwordHash
     delete ret.__v
     delete ret.google
+    delete ret.managerChatEnabledByAdmin
 
     if (Array.isArray(ret.templates)) {
       ret.templates = ret.templates.map((t: any) => ({

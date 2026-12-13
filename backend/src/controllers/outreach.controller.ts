@@ -7,6 +7,7 @@ import {
   startOutreachBatch,
   startCustomEmail,
   fillPlaceholders,
+  fillCreatorSignatureVariables,
   inferFirstNameFromEmail,
   injectOpenPixel,
   newTrackingId,
@@ -317,7 +318,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
     // Vars de template: básicas (firstName/companyName) + sociais (handle, followers, badge Verified)
     const vars = { firstName, companyName: brand.name, ...buildSocialVars(user as any) }
     const renderedSubject = fillPlaceholders(String(subject), vars)
-    const renderedHtml    = fillPlaceholders(String(html),    vars)
+    const renderedHtml    = fillPlaceholders(fillCreatorSignatureVariables(String(html), user), vars)
     const internal = isPlatformEmailAddress(to)
     const trackingId = internal ? undefined : newTrackingId()
     const trackedHtml = internal ? renderedHtml : injectOpenPixel(renderedHtml, BASE, trackingId!)
@@ -329,7 +330,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
         brandEmail: to,
         subject:    renderedSubject,
         html:       trackedHtml,
-        text:       text ? fillPlaceholders(String(text), vars) : undefined,
+        text:       text ? fillPlaceholders(fillCreatorSignatureVariables(String(text), user, "text"), vars) : undefined,
         trackingId,
         followup,
         openedNoreply: hasOpenedNoReply(plan) ? openedNoreply || undefined : undefined,

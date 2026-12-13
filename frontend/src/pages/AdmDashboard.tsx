@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import {
-  Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck,
+  Users, Building2, MessageCircle, Send, TrendingUp, CheckCircle2, ArrowRight, Crown, ShieldCheck, Bot,
   Mail, AlertCircle, Repeat, Tag as TagIcon, Inbox as InboxIcon, UserPlus, Calendar,
   DollarSign, TrendingDown, Clock, Sparkles, MailCheck, AlertTriangle, Eye, Wallet,
   LogIn, Activity, Timer, Gift, RefreshCw, Smartphone, Bell, Copy, ChevronDown,
@@ -10,9 +10,11 @@ import {
   fetchAdminOverview, getAdminPushOverview, getAdminSystemPopups,
   getMarketingStats, isAdmin, toPublicUrl,
   getAdminAffiliateWithdrawals, updateAffiliateWithdrawalSettings, adminDecideAffiliateWithdrawal, adminRetryAffiliateWithdrawalNotification,
+  getAdminAiTeamUsage, getAdminAiTeamPlatformControl, updateAdminAiTeamPlatformControl,
   type AdminNotificationWindow, type AdminOverview, type AdminPushOverview, type AdminSystemPopupsOverview,
   type MarketingStatsResponse,
   type AffiliateWithdrawalSettings, type AdminAffiliateWithdrawal,
+  type AiTeamUsage, type AdminAiTeamPlatformControl,
 } from "../lib/api"
 
 function fmtDate(iso?: string): string {
@@ -64,6 +66,7 @@ export default function AdmDashboard() {
   const [appPush, setAppPush] = useState<AdminPushOverview | null>(null)
   const [notificationWindow, setNotificationWindow] = useState<AdminNotificationWindow>("24h")
   const [usageWindow, setUsageWindow] = useState<AdminNotificationWindow>("24h")
+  const [aiTeamUsageWindow, setAiTeamUsageWindow] = useState<AdminNotificationWindow>("30d")
   const [notificationMetricsLoading, setNotificationMetricsLoading] = useState(true)
   const [notificationMetricsError, setNotificationMetricsError] = useState(false)
   const [affiliateRefreshToken, setAffiliateRefreshToken] = useState(0)
@@ -296,6 +299,9 @@ export default function AdmDashboard() {
 
       {/* ===== Revenue ===== */}
       <RevenueSection data={data} onRefresh={() => setAffiliateRefreshToken(value => value + 1)} />
+
+      {/* ===== AI Team operations + emergency visibility control ===== */}
+      <AiTeamAdminSection window={aiTeamUsageWindow} onWindowChange={setAiTeamUsageWindow} />
 
       {/* ===== Rolling usage snapshot — depois do bloco financeiro/afiliados ===== */}
       <UsageSnapshotSection
@@ -2064,6 +2070,93 @@ function AccessKpiTile({
       <div className="text-xl font-bold tabular-nums text-[#2f2b54]">{value}</div>
       {hint && <div className="text-[10px] text-[#98a2b3]">{hint}</div>}
     </div>
+  )
+}
+
+function AiTeamAdminSection({ window, onWindowChange }: { window: AdminNotificationWindow; onWindowChange: (window: AdminNotificationWindow) => void }) {
+  const [usage, setUsage] = useState<AiTeamUsage | null>(null)
+  const [control, setControl] = useState<AdminAiTeamPlatformControl | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+
+  useEffect(() => {
+    let alive = true
+    setLoading(true)
+    Promise.all([getAdminAiTeamUsage(window), getAdminAiTeamPlatformControl()])
+      .then(([nextUsage, nextControl]) => {
+        if (!alive) return
+        setUsage(nextUsage)
+        setControl(nextControl)
+        setError("")
+      })
+      .catch((cause: any) => { if (alive) setError(cause?.message || "Could not load AI Team metrics.") })
+      .finally(() => { if (alive) setLoading(false) })
+    return () => { alive = false }
+  }, [window])
+
+  async function toggleManagerChat() {
+    if (!control || saving) return
+    setSaving(true)
+    setError("")
+    try {
+      setControl(await updateAdminAiTeamPlatformControl(!control.managerChatEnabled))
+    } catch (cause: any) {
+      setError(cause?.message || "Could not update Manager chat availability.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const summary = usage?.summary
+  const periodLabel = window === "24h" ? "last 24 hours" : window === "7d" ? "last 7 days" : window === "30d" ? "last 30 days" : "all time"
+  const periodShortLabel = window === "24h" ? "24 hours" : window === "7d" ? "7 days" : window === "30d" ? "30 days" : "all time"
+  const formattedCost = summary?.estimatedCostUsd == null
+    ? "—"
+    : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(summary.estimatedCostUsd)
+  const kpis = [
+    { label: `AI requests · ${periodShortLabel}`, value: summary ? summary.calls.toLocaleString() : "—" },
+    { label: "Credits charged", value: summary ? summary.credits.toLocaleString() : "—" },
+    { label: "Tokens processed", value: summary ? summary.totalTokens.toLocaleString() : "—" },
+    { label: "Estimated cost", value: formattedCost },
+  ]
+
+  return (
+    <section className="mt-4 overflow-hidden rounded-2xl border border-[#e7e1f0] bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eeeaf4] bg-gradient-to-r from-[#faf8ff] via-white to-[#fff8fc] px-5 py-4 lg:px-6">
+        <div className="flex items-center gap-3">
+          <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-[#6a55a4] to-[#bf2d99] text-white shadow-sm"><Bot size={17} /></div>
+          <div>
+            <h2 className="text-sm font-bold text-[#2f2b54]">AI Team</h2>
+            <p className="text-[10px] text-[#817a95]">Manager usage and account visibility · {periodLabel}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2.5">
+          <div className="flex h-8 rounded-full border border-[#e6e1ed] bg-white/80 p-0.5" aria-label="AI Team usage date range">
+            {(["24h", "7d", "30d", "all"] as AdminNotificationWindow[]).map((option) => (
+              <button key={option} type="button" aria-pressed={window === option} onClick={() => onWindowChange(option)} className={`rounded-full px-2.5 text-[9px] font-bold transition sm:px-3 ${window === option ? "bg-[#f1edf8] text-[#514786] shadow-sm" : "text-[#817a95] hover:text-[#2f2b54]"}`}>
+                {option === "all" ? "All time" : option}
+              </button>
+            ))}
+          </div>
+          <span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${control?.managerChatEnabled ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>
+            {control ? control.managerChatEnabled ? "Chat available" : "Chat paused globally" : loading ? "Loading status" : "Status unavailable"}
+          </span>
+          <button type="button" role="switch" aria-label="Enable Manager chat for eligible accounts" aria-checked={control?.managerChatEnabled === true} disabled={!control || saving} onClick={() => void toggleManagerChat()} className={`relative h-7 w-12 rounded-full transition disabled:cursor-not-allowed disabled:opacity-50 ${control?.managerChatEnabled ? "bg-emerald-500" : "bg-[#cbd0d8]"}`}>
+            <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${control?.managerChatEnabled ? "left-6" : "left-1"}`} />
+          </button>
+          <Link to="/adm/ai-team/overview" className="hidden text-[10px] font-bold text-[#6554ad] hover:underline sm:inline-flex sm:items-center sm:gap-1">AI Team overview <ArrowRight size={11} /></Link>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2.5 p-4 sm:grid-cols-4 lg:gap-3 lg:p-5">
+        {kpis.map((item) => <div key={item.label} className="min-w-0 rounded-xl border border-[#eeeaf4] bg-[#fcfbfe] px-3 py-3">
+          <div className="text-[9px] font-bold uppercase tracking-wide text-[#9891a8]">{item.label}</div>
+          <div className="mt-1 truncate text-lg font-extrabold tabular-nums text-[#342d5d]" title={item.value}>{loading ? "…" : item.value}</div>
+        </div>)}
+      </div>
+      {error && <div role="alert" className="mx-4 mb-4 rounded-xl border border-rose-100 bg-rose-50 px-3 py-2 text-[10px] text-rose-700 lg:mx-5">{error}</div>}
+      <p className="px-5 pb-4 text-[9px] leading-4 text-[#9891a8]">The global switch blocks Manager chat requests and hides the chat for eligible accounts. It does not pause separate scheduled AI workflows. Cost is an estimate from recorded model usage.</p>
+    </section>
   )
 }
 
