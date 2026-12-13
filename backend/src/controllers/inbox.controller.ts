@@ -605,7 +605,10 @@ export async function deleteInboxCategoryHandler(req: Request, res: Response) {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
   const category = await InboxCategory.findOneAndDelete({ _id: req.params.id, userId })
   if (!category) return res.status(404).json({ error: "not_found" })
-  await Conversation.updateMany({ userId, categoryId: category._id }, { $set: { categoryId: null } })
+  await Conversation.updateMany({ userId, categoryId: category._id }, {
+    $set: { categoryId: null },
+    $unset: { managerAutoCategorizedMessageId: 1, managerAutoCategorizedCategoryId: 1, managerAutoCategoryNeedsReview: 1 },
+  })
   return res.json({ ok: true })
 }
 
@@ -623,7 +626,10 @@ export async function setConversationCategoryHandler(req: Request, res: Response
   }
   const result = await Conversation.updateOne(
     { _id: req.params.id, userId, deletedAt: null },
-    { $set: { categoryId: rawCategoryId ? new mongoose.Types.ObjectId(rawCategoryId) : null } },
+    {
+      $set: { categoryId: rawCategoryId ? new mongoose.Types.ObjectId(rawCategoryId) : null },
+      $unset: { managerAutoCategorizedMessageId: 1, managerAutoCategorizedCategoryId: 1, managerAutoCategoryNeedsReview: 1 },
+    },
   )
   if (result.matchedCount === 0) return res.status(404).json({ error: "not_found" })
   return res.json({ ok: true, categoryId: rawCategoryId || null })
@@ -651,7 +657,10 @@ export async function bulkConversationsHandler(req: Request, res: Response) {
       const categoryExists = await InboxCategory.exists({ _id: rawCategoryId, userId })
       if (!categoryExists) return res.status(404).json({ error: "category_not_found" })
     }
-    update = { $set: { categoryId: rawCategoryId ? new mongoose.Types.ObjectId(rawCategoryId) : null } }
+    update = {
+      $set: { categoryId: rawCategoryId ? new mongoose.Types.ObjectId(rawCategoryId) : null },
+      $unset: { managerAutoCategorizedMessageId: 1, managerAutoCategorizedCategoryId: 1, managerAutoCategoryNeedsReview: 1 },
+    }
   } else {
     return res.status(400).json({ error: "invalid_action" })
   }

@@ -793,6 +793,11 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
     // E-mails recebidos que abriram um chat novo (Tier 4) não são respostas
     // a outreach e não entram no reply rate da marca.
     const isReplyToOutreach = Boolean(lastOutbound)
+    const managerCategoryStillOwned = Boolean(
+      conv.managerAutoCategorizedMessageId
+      && (conv.categoryId == null
+        || (conv.managerAutoCategorizedCategoryId && String(conv.managerAutoCategorizedCategoryId) === String(conv.categoryId))),
+    )
 
     await Conversation.updateOne(
       { _id: conv._id },
@@ -804,6 +809,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
           nextFollowupAt:    null,
           nextOnrFollowupAt: null,
           stopReason:        "replied_by_brand",
+          ...(managerCategoryStillOwned ? { managerAutoCategoryNeedsReview: true } : {}),
           ...(inboundAttachments.length > 0 ? { hasAttachments: true } : {}),
         },
         $inc: { unreadCount: 1 },
