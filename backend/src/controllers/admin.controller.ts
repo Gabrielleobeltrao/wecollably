@@ -1225,8 +1225,15 @@ export async function getUserDetail(req: Request, res: Response) {
     const periodKey = getQuotaPeriodKey(user)
     const resetAt   = getNextResetDate(user)
     const plan      = (user.plan || "free") as keyof typeof PLAN_LIMITS
-    const aiLimit   = PLAN_LIMITS[plan]?.aiCredits ?? PLAN_LIMITS.free.aiCredits
-    const aiUsed    = user?.aiCreditsUsage?.monthKey === periodKey ? (user.aiCreditsUsage.used || 0) : 0
+    const configuredAiLimit = PLAN_LIMITS[plan]?.aiCredits
+    const aiLimit   = configuredAiLimit === undefined ? PLAN_LIMITS.free.aiCredits : configuredAiLimit
+    const aiUnlimited = aiLimit === null
+    const aiRawUsage = user?.aiCreditsUsage?.monthKey === periodKey ? (user.aiCreditsUsage.used || 0) : 0
+    const aiUsed = aiUnlimited
+      ? aiRawUsage
+      : user?.aiCreditsUsage?.monthKey === periodKey
+        ? (user.aiCreditsUsage.charged ?? aiRawUsage)
+        : 0
     const emailLimit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
     const emailUsed = await getBillableEmailUsage(oid, user)
 
@@ -1508,7 +1515,8 @@ export async function getUserDetail(req: Request, res: Response) {
         aiCredits: {
           limit:     aiLimit,
           used:      aiUsed,
-          remaining: Math.max(0, aiLimit - aiUsed),
+          remaining: aiLimit === null ? null : Math.max(0, aiLimit - aiUsed),
+          unlimited: aiUnlimited,
           monthKey:  periodKey,
           resetAt:   resetAt.toISOString(),
         },

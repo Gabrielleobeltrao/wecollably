@@ -2223,7 +2223,7 @@ function ProfileBannerPicker({ metadata, busyId, notice, onChoose }: { metadata:
 function friendlyError(error: any) {
   const code = String(error?.code || error?.message || "")
   if (code === "unauthorized") return "Your session expired. Sign in again to use Manager."
-  if (code === "manager_daily_run_limit_reached" || code === "manager_rate_limit_reached") return "You’ve reached the Manager request limit. Please wait a little and try again."
+  if (code === "manager_rate_limit_reached") return "Manager is receiving requests too quickly. Wait a moment and try again."
   if (code === "manager_conversation_limit_reached") return "You’ve reached the conversation limit. Delete an older Manager chat to continue."
   if (code === "ai_max_plan_required") return "The WeCollably Manager chat is available with an active Max plan."
   if (code === "ai_plan_required") return "The WeCollably Manager chat is available with an active Max plan."

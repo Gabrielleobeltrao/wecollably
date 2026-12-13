@@ -220,10 +220,10 @@ export async function notifyUsageThresholdAlerts(userId: string) {
     const emailUsed = await getBillableEmailUsage(user._id, user)
     const metrics = [
       { key: `email:${periodKey}`, label: "monthly email allowance", used: emailUsed, limit: limits.emailsPerMonth },
-      { key: `ai:${periodKey}`, label: "AI credit allowance", used: periodKey === user.aiCreditsUsage?.monthKey ? Number(user.aiCreditsUsage?.used || 0) : 0, limit: limits.aiCredits },
+      { key: `ai:${periodKey}`, label: "AI credit allowance", used: periodKey === user.aiCreditsUsage?.monthKey ? Number(user.aiCreditsUsage?.charged ?? user.aiCreditsUsage?.used ?? 0) : 0, limit: limits.aiCredits },
     ]
     for (const metric of metrics) {
-      if (!metric.limit || metric.limit <= 0) continue
+      if (metric.limit == null || metric.limit <= 0) continue
       const percent = metric.used / metric.limit * 100
       const threshold = percent >= 100 ? 100 : percent >= 90 ? 90 : percent >= 70 ? 70 : 0
       if (!threshold) continue

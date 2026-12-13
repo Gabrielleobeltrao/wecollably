@@ -81,9 +81,11 @@ export const PLAN_CATALOG = {
   max: {
     name: "Max",
     positioning: "AI Managed",
-    tagline: "Everything available, with the highest monthly capacity.",
+    tagline: "Unlimited AI Manager and writing, with the highest monthly capacity.",
     monthlyPriceUsd: 59.99,
-    limits: { templates: 25, emailsPerMonth: 700, aiCredits: 300 },
+    // Max AI usage is unlimited to the subscriber. The platform still records
+    // token usage and estimated provider cost for internal reporting.
+    limits: { templates: 25, emailsPerMonth: 700, aiCredits: null },
     profileBannerThemes: ["signature", "sunset", "ocean", "blush", "pro-ember", "plus-prism", "max-gold"],
     features: {
       brandDiscovery: true,

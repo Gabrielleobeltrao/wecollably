@@ -28,7 +28,7 @@ export type PublicPlanDefinition = {
   positioning: string
   tagline: string
   monthlyPriceUsd: number
-  limits: { templates: number; emailsPerMonth: number; aiCredits: number }
+  limits: { templates: number; emailsPerMonth: number; aiCredits: number | null }
   features: Omit<PlanFeatures, "profileBannerThemes">
   profileBannerThemes: string[]
 }
@@ -1294,13 +1294,14 @@ export type AiGeneratedTemplate = {
   name: string
   subject: string
   body: string
-  type: Exclude<TemplateType, "signature">
+  type: TemplateType
 }
 
 export type AiCreditsStatus = {
-  limit:     number
+  limit:     number | null
   used:      number
-  remaining: number
+  remaining: number | null
+  unlimited: boolean
   monthKey:  string
   // Cost da última chamada (só presente na resposta do generate, não no user payload)
   cost?:     number
@@ -1331,7 +1332,7 @@ export type AiGenerateOptions = {
 
 export async function aiGenerateTemplate(
   prompt: string,
-  type: Exclude<TemplateType, "signature">,
+  type: TemplateType,
   opts: AiGenerateOptions = {},
 ): Promise<{ template: AiGeneratedTemplate; credits: AiCreditsStatus | null; user: any | null }> {
   const res = await apiFetch(`${BASE_URL}/templates/ai-generate`, {
@@ -2124,7 +2125,7 @@ export type AdminUserDetail = {
     followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
     followupTemplates: AdminFollowupTemplate[]
     templates: AdminTemplate[]
-    aiCredits?: { limit: number; used: number; remaining: number; monthKey: string; resetAt: string }
+    aiCredits?: { limit: number | null; used: number; remaining: number | null; unlimited: boolean; monthKey: string; resetAt: string }
     stripe?: {
       status: string | null
       currentPeriodStart: string | null

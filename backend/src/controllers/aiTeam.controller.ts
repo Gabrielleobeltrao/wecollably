@@ -20,7 +20,6 @@ import { sendCustomEmailHandler } from "./outreach.controller.js"
 import { getAiTeamPlatformControl } from "../services/aiTeamPlatformControl.js"
 
 const MINUTE = 60_000
-const MAX_USER_RUNS_PER_DAY = 80
 const CATEGORIES_LIMIT = 40
 const MAX_AUTO_INDEX_BATCHES_PER_TICK = Math.max(1, Math.min(100, Math.floor(Number(process.env.MAX_INBOX_AUTO_INDEX_BATCHES_PER_TICK) || 25)))
 const MAX_AUTO_INDEX_BATCHES_PER_ACCOUNT_TICK = Math.max(1, Math.min(20, Math.floor(Number(process.env.MAX_INBOX_AUTO_INDEX_BATCHES_PER_ACCOUNT_TICK) || 5)))
@@ -797,8 +796,6 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   if (!conversation) return res.status(404).json({ error: "manager_conversation_not_found" })
   if (await replayManagerRequest({ res, userId, conversationId: String(conversation._id), requestId, user })) return
   const now = new Date()
-  const runsToday = await AiTeamExecution.countDocuments({ userId: new mongoose.Types.ObjectId(userId), trigger: "chat", createdAt: { $gte: new Date(now.getTime() - 24 * 60 * 60_000) } })
-  if (runsToday >= MAX_USER_RUNS_PER_DAY) return res.status(429).json({ error: "manager_daily_run_limit_reached" })
   const settings: any = await getAiTeamSettings(userId)
   const previousMessages: any[] = conversation.messages || []
   const previousMessage: any = previousMessages[previousMessages.length - 1]

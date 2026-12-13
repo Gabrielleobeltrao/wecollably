@@ -532,7 +532,7 @@ export default function AdmUsers() {
                       icon={<Sparkles size={13} />}
                       label="AI credits"
                       used={detail.user.aiCredits?.used ?? 0}
-                      limit={detail.user.aiCredits?.limit ?? 0}
+                      limit={detail.user.aiCredits?.unlimited ? null : detail.user.aiCredits?.limit ?? 0}
                       resetAt={detail.user.aiCredits?.resetAt}
                       plan={detail.user.plan}
                     />
@@ -586,7 +586,7 @@ export default function AdmUsers() {
                               icon={<Sparkles size={13} />}
                               label="AI credits"
                               used={detail.user.aiCredits?.used ?? 0}
-                              limit={detail.user.aiCredits?.limit ?? 0}
+                              limit={detail.user.aiCredits?.unlimited ? null : detail.user.aiCredits?.limit ?? 0}
                               resetAt={detail.user.aiCredits?.resetAt}
                               plan={detail.user.plan}
                             />
@@ -757,14 +757,14 @@ export default function AdmUsers() {
                             <UsageRow label="Email quota used (current plan period)" value={`${detail.user.emailQuota?.used ?? 0} / ${detail.user.emailQuota?.limit ?? 0}`} />
                             {detail.user.aiCredits && (
                               <UsageRow
-                                label="AI credits used / limit"
-                                value={`${detail.user.aiCredits.used} / ${detail.user.aiCredits.limit}`}
+                                label="AI usage credits / limit"
+                                value={`${detail.user.aiCredits.used} / ${detail.user.aiCredits.unlimited ? "∞" : detail.user.aiCredits.limit}`}
                               />
                             )}
                             {detail.user.aiCredits && (
                               <UsageRow
                                 label="AI credits remaining"
-                                value={detail.user.aiCredits.remaining}
+                                value={detail.user.aiCredits.unlimited ? "Unlimited" : (detail.user.aiCredits.remaining ?? 0)}
                               />
                             )}
                             {detail.user.aiCredits?.resetAt && (
@@ -2569,12 +2569,13 @@ function QuotaCard({
   icon: React.ReactNode
   label: string
   used: number
-  limit: number
+  limit: number | null
   resetAt?: string
   plan: string
 }) {
-  const remaining = Math.max(0, limit - used)
-  const percent = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0
+  const unlimited = limit === null
+  const remaining = limit === null ? null : Math.max(0, limit - used)
+  const percent = limit && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0
   return (
     <div className="rounded-xl bg-[#faf9ff] border border-[#e8e4f5] px-3 py-2.5 min-w-0">
       <div className="flex items-center justify-between gap-2">
@@ -2585,13 +2586,13 @@ function QuotaCard({
       </div>
       <div className="flex items-baseline gap-1 mt-1">
         <span className="text-sm font-bold text-[#2f2b54] tabular-nums">{used.toLocaleString()}</span>
-        <span className="text-[11px] text-[#8790a0]">/ {limit.toLocaleString()}</span>
-        <span className="ml-auto text-[10px] text-[#64748b]">{remaining.toLocaleString()} left</span>
+        <span className="text-[11px] text-[#8790a0]">/ {limit === null ? "∞" : limit.toLocaleString()}</span>
+        <span className="ml-auto text-[10px] text-[#64748b]">{unlimited ? "Unlimited" : `${remaining!.toLocaleString()} left`}</span>
       </div>
-      <div className="h-1.5 rounded-full bg-[#e9e6f2] overflow-hidden mt-1.5">
-        <div className="h-full rounded-full bg-gradient-to-r from-[#f2bb56] via-[#ed8c84] to-[#7663cf] transition-[width]" style={{ width: `${percent}%` }} />
-      </div>
-      <div className="text-[9px] text-[#98a2b3] mt-1">Current plan period{resetAt ? ` · resets ${fmt(resetAt)}` : ""}</div>
+      {unlimited
+        ? <div className="mt-1.5 flex items-center gap-2"><div className="h-1.5 flex-1 rounded-full bg-gradient-to-r from-[#2f2b54]/15 via-[#8b6fc2]/45 to-[#e87428]/35" /><span className="text-sm font-bold text-[#5e51a8]">∞</span></div>
+        : <div className="h-1.5 rounded-full bg-[#e9e6f2] overflow-hidden mt-1.5"><div className="h-full rounded-full bg-gradient-to-r from-[#f2bb56] via-[#ed8c84] to-[#7663cf] transition-[width]" style={{ width: `${percent}%` }} /></div>}
+      <div className="text-[9px] text-[#98a2b3] mt-1">{unlimited ? "Usage tracked for reporting; no user credits deducted" : `Current plan period${resetAt ? ` · resets ${fmt(resetAt)}` : ""}`}</div>
     </div>
   )
 }

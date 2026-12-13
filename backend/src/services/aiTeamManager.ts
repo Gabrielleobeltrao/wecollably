@@ -527,7 +527,9 @@ async function callJsonModel<T>(user: any, prompt: string, schemaName: string, s
   const usage = data?.usage || {}
   const inputTokens = Math.max(0, Math.floor(Number(usage.prompt_tokens) || 0))
   const outputTokens = Math.max(0, Math.floor(Number(usage.completion_tokens) || 0))
-  const charged = chargeUserCredits ? tokensToCredits(inputTokens + outputTokens) : 0
+  const usageCredits = tokensToCredits(inputTokens + outputTokens)
+  const isUnlimitedPlan = normalizePlan(user?.plan) === "max"
+  const charged = chargeUserCredits && !isUnlimitedPlan ? usageCredits : 0
   const usageDetails = {
     model: String(data?.model || modelConfig.model),
     inputTokens,
@@ -538,13 +540,23 @@ async function callJsonModel<T>(user: any, prompt: string, schemaName: string, s
   }
   let creditStatus: any = null
   try {
-    if (chargeUserCredits) creditStatus = await chargeAiCredits(userId, charged)
+    // Track equivalent usage for Max without deducting it from the subscriber.
+    // This includes background Max inbox indexing runs.
+    if (chargeUserCredits || isUnlimitedPlan) creditStatus = await chargeAiCredits(userId, usageCredits)
   } catch (error: any) {
     if (error?.message === "ai_plan_required") throw new AiTeamError("ai_plan_required", 403)
     throw new AiTeamError("ai_credits_exhausted", 402)
   }
-  if (chargeUserCredits && user && typeof user === "object" && creditStatus) {
-    user.aiCreditsUsage = { monthKey: creditStatus.monthKey, used: creditStatus.used }
+  if (user && typeof user === "object" && creditStatus) {
+    const previousUsage = user.aiCreditsUsage || {}
+    const samePeriod = previousUsage.monthKey === creditStatus.monthKey
+    user.aiCreditsUsage = {
+      monthKey: creditStatus.monthKey,
+      used: creditStatus.used,
+      charged: isUnlimitedPlan
+        ? (samePeriod ? Number(previousUsage.charged ?? previousUsage.used ?? 0) : 0)
+        : creditStatus.used,
+    }
   }
   const message = data?.choices?.[0]?.message || {}
   if (message.refusal) throw new AiTeamError("ai_model_refusal", 502, usageDetails)
@@ -2077,7 +2089,7 @@ async function indexCreatorInboxMetadata({ user, settings, execution }: { user: 
     execution.durationMs = Date.now() - startedAt
     await execution.save()
     return {
-      text: "I can prepare your inbox for better search after you enable “Allow Manager to read my inbox” in Manager settings. Indexing only runs when you ask, and new analyses use your AI credits.",
+      text: "I can prepare your inbox for better search after you enable “Allow Manager to read my inbox” in Manager settings. Max AI usage is unlimited for you; indexing still records usage for platform cost reporting.",
       execution, credits: null, metadata: null,
     }
   }
@@ -2148,7 +2160,7 @@ async function indexCreatorInboxMetadata({ user, settings, execution }: { user: 
   const moreAvailable = batch.hasMore || embeddingBackfillCount >= 40
   const semanticEnabled = settings?.inboxEmbeddingEnabled === true
   const text = analyzedCount
-    ? `I saved stable search metadata for ${analyzedCount} new inbound message${analyzedCount === 1 ? "" : "s"}.${vectorReady ? ` I also saved ${embeddedCount} Voyage embedding${embeddedCount === 1 ? "" : "s"} from the derived summaries.` : semanticEnabled ? " Semantic embeddings will start after Voyage AI and the Atlas vector index are configured." : " Semantic embeddings are off; text search remains available."}${moreAvailable ? " Ask me to index the next batch when you’re ready." : " The recent inbox is indexed."} New AI analyses use your AI credits; indexing did not change categories or send email.`
+    ? `I saved stable search metadata for ${analyzedCount} new inbound message${analyzedCount === 1 ? "" : "s"}.${vectorReady ? ` I also saved ${embeddedCount} Voyage embedding${embeddedCount === 1 ? "" : "s"} from the derived summaries.` : semanticEnabled ? " Semantic embeddings will start after Voyage AI and the Atlas vector index are configured." : " Semantic embeddings are off; text search remains available."}${moreAvailable ? " Ask me to index the next batch when you’re ready." : " The recent inbox is indexed."} Max AI usage is unlimited for you; token usage remains visible to the platform. Indexing did not change categories or send email.`
     : embeddedCount
       ? `The recent messages already had saved metadata. I added ${embeddedCount} Voyage embedding${embeddedCount === 1 ? "" : "s"} to prepare semantic search.${moreAvailable ? " Ask me to index the next batch to continue." : ""} No new AI email analysis was needed.`
       : batch.scannedCount === 0

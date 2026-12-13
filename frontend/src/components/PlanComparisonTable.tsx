@@ -37,8 +37,8 @@ const GROUPS: Array<{ title: string; rows: Row[] }> = [
     title: "AI and automation",
     rows: [
       { label: "AI-assisted email writing", kind: "feature", key: "aiWriting" },
-      { label: "AI credits per month", kind: "aiCredits" },
-      { label: "Approximate AI tokens per month", kind: "aiTokens" },
+      { label: "AI usage allowance", kind: "aiCredits" },
+      { label: "Approximate AI tokens", kind: "aiTokens" },
       { label: "Automated follow-ups", kind: "feature", key: "followups" },
       { label: "Follow-up steps per contact", kind: "followupSteps" },
       { label: "Opened-but-no-reply follow-up (ONR)", kind: "feature", key: "openedNoReply" },
@@ -79,8 +79,8 @@ function valueForRow(row: Row, plan: PublicPlanDefinition, catalog: PublicPlanCa
     case "premiumContacts": return featureValue(plan.features.proContacts)
     case "emailLimit": return <span className="font-semibold tabular-nums">{count(plan.limits.emailsPerMonth)}</span>
     case "templateLimit": return <span className="font-semibold tabular-nums">{count(plan.limits.templates)}</span>
-    case "aiCredits": return <span className="font-semibold tabular-nums">{count(plan.limits.aiCredits)}</span>
-    case "aiTokens": return <span className="font-semibold tabular-nums">{count(plan.limits.aiCredits * catalog.aiTokensPerCredit)}</span>
+    case "aiCredits": return <span className="font-semibold tabular-nums">{plan.limits.aiCredits === null ? "Unlimited" : count(plan.limits.aiCredits)}</span>
+    case "aiTokens": return <span className="font-semibold tabular-nums">{plan.limits.aiCredits === null ? "Unlimited" : count(plan.limits.aiCredits * catalog.aiTokensPerCredit)}</span>
     case "followupSteps": return plan.features.followups
       ? <span className="font-semibold tabular-nums">Up to {catalog.maxFollowupStepsPerContact}</span>
       : <span className="text-[#a6a1b2]">—</span>
@@ -106,8 +106,8 @@ function mobileValueForRow(row: Row, plan: PublicPlanDefinition, catalog: Public
     case "premiumContacts": return <MobileValue available={plan.features.proContacts} />
     case "emailLimit": return <span className="text-xs font-extrabold tabular-nums">{count(plan.limits.emailsPerMonth)} / month</span>
     case "templateLimit": return <span className="text-xs font-extrabold tabular-nums">{count(plan.limits.templates)}</span>
-    case "aiCredits": return <span className="text-xs font-extrabold tabular-nums">{count(plan.limits.aiCredits)}</span>
-    case "aiTokens": return <span className="text-xs font-extrabold tabular-nums">{count(plan.limits.aiCredits * catalog.aiTokensPerCredit)}</span>
+    case "aiCredits": return <span className="text-xs font-extrabold tabular-nums">{plan.limits.aiCredits === null ? "Unlimited" : count(plan.limits.aiCredits)}</span>
+    case "aiTokens": return <span className="text-xs font-extrabold tabular-nums">{plan.limits.aiCredits === null ? "Unlimited" : count(plan.limits.aiCredits * catalog.aiTokensPerCredit)}</span>
     case "followupSteps": return plan.features.followups
       ? <span className="text-xs font-extrabold">Up to {catalog.maxFollowupStepsPerContact}</span>
       : <span className="text-[10px] font-semibold text-[#89839a]">Not included</span>
@@ -278,7 +278,7 @@ export default function PlanComparisonTable({ catalog, signedIn, sessionPending,
         <div className="mt-3 space-y-2 rounded-2xl bg-[#f7f4fc] p-3 text-[10px] leading-relaxed text-[#77718f]">
           <p>Standard and PRO contact counts are available listings, not monthly email limits. Free includes standard contacts; Pro and above also include PRO contacts.</p>
           <p>Monthly email limits apply to outgoing pitches and scheduled follow-ups. Replies and official WeCollab inbox messages do not use that allowance.</p>
-          <p>One AI credit is approximately {count(catalog.aiTokensPerCredit)} combined input and output tokens.</p>
+          <p>Plus usage is measured in credits (about {count(catalog.aiTokensPerCredit)} combined input and output tokens each). Max includes unlimited AI usage.</p>
         </div>
       </div>
 
@@ -328,7 +328,7 @@ export default function PlanComparisonTable({ catalog, signedIn, sessionPending,
 
       <div className="mt-3 hidden gap-1 text-[10px] leading-relaxed text-[#89839a] sm:grid-cols-2 md:grid">
         <p>Directory contact counts reflect currently listed brand email addresses, not a monthly cap. Free can access standard contacts; Pro and above also access PRO contacts.</p>
-        <p>One AI credit is approximately {count(catalog.aiTokensPerCredit)} combined input and output tokens. Monthly email limits cover outgoing outreach and scheduled follow-ups; replies and official WeCollab inbox messages do not use that allowance.</p>
+        <p>Plus AI usage is measured in credits (about {count(catalog.aiTokensPerCredit)} combined input and output tokens each); Max includes unlimited AI usage. Monthly email limits cover outgoing outreach and scheduled follow-ups; replies and official WeCollab inbox messages do not use that allowance.</p>
       </div>
     </section>
   )

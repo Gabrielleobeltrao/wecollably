@@ -42,7 +42,7 @@ export default function PrivacyPolicy() {
             Some emails may include an open-tracking pixel or tracked links. When the recipient's email client loads the pixel or follows a tracked link, we may record the related event, time and message. Image blocking, link scanning, proxies and privacy features can make these signals incomplete or inaccurate. An open or click event is not proof that a person read or intentionally clicked a message.
           </p>
           <p>
-            When you request an AI draft, we send the instruction you entered and the relevant profile, brand or template context needed for that generation to our AI service provider. The request may include profile values selected for the pitch. We do not send social access tokens as part of an AI prompt. We retain generation records, including prompt/output and token usage, to provide the feature, account for credits and investigate misuse.
+            When you request an AI draft, we send the instruction you entered and the relevant profile, brand or template context needed for that generation to our AI service provider. The request may include profile values selected for the pitch. We do not send social access tokens as part of an AI prompt. We retain generation records, including prompt/output and token usage, to provide the feature, meter Plus credits, measure platform costs for Max, and investigate misuse.
           </p>
 
           <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">3. Google and YouTube API data</h2>
@@ -66,7 +66,7 @@ export default function PrivacyPolicy() {
           <ul className="list-disc space-y-2 pl-6">
             <li>Operate accounts, sign-in, profile, brand directory, inbox, templates, drafts and scheduling.</li>
             <li>Send messages you compose or schedule, route supported replies and display message status.</li>
-            <li>Generate AI drafts when you request them and meter usage against plan credits.</li>
+            <li>Generate AI drafts when you request them, meter Plus usage against plan credits, and track Max usage for platform cost reporting without deducting user credits.</li>
             <li>Process subscriptions, gifts, affiliate attribution, commissions and support requests.</li>
             <li>Deliver optional push notifications according to your permission and preferences.</li>
             <li>Secure the service, prevent abuse, troubleshoot issues, improve product reliability and meet legal obligations.</li>
