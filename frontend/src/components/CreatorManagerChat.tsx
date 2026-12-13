@@ -1520,7 +1520,8 @@ function createDemoTemplateActionReply(templateId: string, templateName: string,
     metadata: { kind: "creator_template_detail", template: { ...template } },
   }
   if (action === "delete") return createDemoTemplateProposalMessage("delete", { ...template }, createdAt)
-  const updatedTemplate = { ...template, body: demoTemplateHtml(template.type, "updated"), bodyPreview: "A refreshed, more polished version of the existing email copy." }
+  const demoKind = template.type === "signature" ? "initial" : template.type
+  const updatedTemplate = { ...template, body: demoTemplateHtml(demoKind, "updated"), bodyPreview: "A refreshed, more polished version of the existing email copy." }
   return createDemoTemplateProposalMessage("update", updatedTemplate, createdAt)
 }
 

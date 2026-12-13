@@ -1,5 +1,5 @@
 import { useEditor, useEditorState, EditorContent } from "@tiptap/react"
-import { Node, mergeAttributes } from "@tiptap/core"
+import { Node as TiptapNode, mergeAttributes } from "@tiptap/core"
 import StarterKit from "@tiptap/starter-kit"
 import Underline from "@tiptap/extension-underline"
 import Link from "@tiptap/extension-link"
@@ -27,7 +27,7 @@ const LINK_INLINE_STYLE = "color:#5e51a8;font-weight:600;text-decoration:underli
 
 // Preserve externally hosted creator photos in AI-generated signature HTML.
 // The email editor otherwise drops <img> nodes when opening saved HTML visually.
-const EmailImage = Node.create({
+const EmailImage = TiptapNode.create({
   name: "image",
   inline: true,
   group: "inline",
