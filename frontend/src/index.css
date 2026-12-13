@@ -153,16 +153,20 @@ body,
    Tailwind's dev scanner refreshes after a component change. */
 .manager-chat-panel {
   position: fixed;
-  inset: 8px;
+  inset: 0;
   z-index: 400;
   display: flex;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
   min-width: 0;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid #e7e2ef;
-  border-radius: 24px;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  border: 0;
+  border-radius: 0;
   background: #fff;
-  box-shadow: 0 22px 80px rgba(35, 28, 64, 0.24);
 }
 
 .manager-chat-toast-stack {
@@ -220,6 +224,10 @@ body,
     width: min(900px, calc(100vw - 48px));
     height: min(700px, calc(100vh - 48px));
     height: min(700px, calc(100dvh - 48px));
+    padding: 0;
+    border: 1px solid #e7e2ef;
+    border-radius: 24px;
+    box-shadow: 0 22px 80px rgba(35, 28, 64, 0.24);
   }
 }
 
