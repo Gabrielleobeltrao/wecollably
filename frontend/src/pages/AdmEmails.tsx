@@ -249,8 +249,11 @@ export default function AdmEmails() {
                       <StatusBadge status={m.status} />
                       <KindBadge isFollowup={m.isFollowup} followupIndex={m.followupIndex} direction={m.direction} />
                       {m.openCount > 0 && (
-                        <span className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-blue-50 text-blue-600 inline-flex items-center gap-1">
-                          <Eye size={10} /> {m.openCount}
+                        <span
+                          title={m.openSignalClassification === "suspected_automated" && !m.firstActionableOpenAt ? "Possible automated pixel signal; excluded from opened-no-reply follow-ups." : "Email client fetched the tracking pixel. This does not confirm a human read."}
+                          className={`text-[10px] font-bold rounded px-1.5 py-0.5 inline-flex items-center gap-1 ${m.openSignalClassification === "suspected_automated" && !m.firstActionableOpenAt ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-600"}`}
+                        >
+                          <Eye size={10} /> {m.openCount} signals
                         </span>
                       )}
                       {m.error && <span className="text-[10px] font-bold rounded px-1.5 py-0.5 bg-red-50 text-red-600 inline-flex items-center gap-1"><AlertCircle size={10} /> err</span>}
@@ -522,7 +525,7 @@ export default function AdmEmails() {
                       <MetaRow label="Owner" value={`${detail.user.name} (${detail.user.email})`} />
                     )}
                     {detail.openCount > 0 && (
-                      <MetaRow label="Opens" value={`${detail.openCount} (first ${fmtDateTime(detail.firstOpenAt)})`} />
+                      <MetaRow label="Open signals" value={`${detail.openCount} (first signal ${fmtDateTime(detail.firstOpenAt)}; follow-up-eligible ${fmtDateTime(detail.firstActionableOpenAt)})`} />
                     )}
                     {detail.providerMsgId && (
                       <MetaRow label="Provider ID" value={<code className="font-mono text-[11px]">{detail.providerMsgId}</code>} />
@@ -593,12 +596,14 @@ export default function AdmEmails() {
                     {/* Open events */}
                     {detail.openEvents.length > 0 && (
                       <section className="mt-5">
-                        <h3 className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide mb-2">Open events</h3>
+                        <h3 className="text-xs font-bold text-[#2f2b54] uppercase tracking-wide mb-2">Open signals · not confirmed reads</h3>
                         <ul className="rounded-2xl border border-[#e6e8ec] divide-y divide-[#e6e8ec]">
                           {detail.openEvents.map((e, i) => (
                             <li key={i} className="flex items-center gap-3 px-4 py-2 text-xs">
-                              <Eye size={12} className="text-blue-500" />
-                              <span className="text-[#64748b] flex-1 truncate">{e.ua || "—"}</span>
+                              <Eye size={12} className={e.classification === "suspected_automated" ? "text-amber-500" : "text-blue-500"} />
+                              <span className="text-[#64748b] flex-1 truncate" title={e.ua || undefined}>
+                                {e.classification === "suspected_automated" ? `Possible automated · ${e.reasons?.join(" + ") || e.reason || "heuristic match"}${e.secondsAfterSend != null ? ` · ${e.secondsAfterSend}s after send` : ""}` : e.classification === "open_signal" ? `Signal${e.proxyHint ? " · image proxy" : ""}${e.secondsAfterSend != null ? ` · ${e.secondsAfterSend}s after send` : ""}` : "Legacy signal · unverified"}
+                              </span>
                               <span className="text-[#98a2b3]">{fmtDateTime(e.at)}</span>
                             </li>
                           ))}

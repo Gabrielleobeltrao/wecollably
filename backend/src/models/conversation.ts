@@ -73,6 +73,9 @@ const ConversationSchema = new Schema(
     // ONR, cancela qualquer nextFollowupAt regular (regra: open detectado → cancela
     // outros follow-ups).
     nextOnrFollowupAt:  { type: Date, default: null, index: true },
+    // The exact outbound message whose actionable pixel signal scheduled ONR.
+    // Legacy scheduled jobs without this reference are canceled safely.
+    onrTriggerMessageId: { type: Schema.Types.ObjectId, ref: "Message", default: null },
     // Garante que ONR só dispara 1x por conv (evita re-fire em opens posteriores).
     onrSent:            { type: Boolean, default: false },
 

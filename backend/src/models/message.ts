@@ -37,6 +37,7 @@ const MessageSchema = new Schema(
       enum: ["queued", "sent", "delivered", "bounced", "failed", "received"],
       default: "queued",
     },
+    sentAt: { type: Date, default: null, index: true },
     error: { type: String, default: null },
 
     // ===== Tipo do outbound — distingue follow-up automático de reply manual =====
@@ -49,11 +50,21 @@ const MessageSchema = new Schema(
 
     // ===== Tracking opens (para outbound) =====
     trackingId:  { type: String, default: null, index: true },
+    // firstOpenAt is the first raw pixel fetch. firstActionableOpenAt is a
+    // signal that passed conservative automation heuristics; neither proves
+    // that a human read the email.
     firstOpenAt: { type: Date,   default: null },
+    firstActionableOpenAt: { type: Date, default: null, index: true },
+    openSignalCount: { type: Number, default: 0 },
     openEvents:  [{
       at: { type: Date, default: null },
       ip: { type: String, default: "" },
       ua: { type: String, default: "" },
+      classification: { type: String, enum: ["open_signal", "suspected_automated"], default: "open_signal" },
+      reason: { type: String, default: "no_automation_rule_matched" },
+      reasons: { type: [String], default: [] },
+      secondsAfterSend: { type: Number, default: null },
+      proxyHint: { type: Boolean, default: false },
     }],
 
     // ===== Anexos =====
@@ -85,6 +96,7 @@ MessageSchema.index({ messageId: 1 })
 MessageSchema.index({ managerAutoReplySourceMessageId: 1 }, { unique: true, partialFilterExpression: { managerAutoReplySourceMessageId: { $type: "objectId" } } })
 MessageSchema.index({ direction: 1, managerReplyTriageStatus: 1, managerReplyTriageClaimedAt: 1, _id: 1 })
 MessageSchema.index({ toAddress: 1, provider: 1, direction: 1, status: 1, updatedAt: -1 })
+MessageSchema.index({ "openEvents.ip": 1, "openEvents.at": -1 })
 MessageSchema.index(
   { internalDeliveryId: 1 },
   { unique: true, partialFilterExpression: { internalDeliveryId: { $type: "string" } } },
