@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
-import { SlidersHorizontal, X, LayoutGrid, List, Mail } from "lucide-react"
+import { SlidersHorizontal, X, LayoutGrid, List, Mail, Megaphone } from "lucide-react"
 import BrandsFilter from "../components/BrandsFilter"
 import Search from "../components/Search"
 import BrandPreview from "../components/BrandPreview"
@@ -32,6 +32,7 @@ export default function Brands() {
   const [q, setQ] = useState("")                         // search text
   const debouncedQ = useDebounced(q, 300)                // debounce to reduce API calls
   const [selectedTags, setSelectedTags] = useState<string[]>([]) // selected tags
+  const [openCampaignsOnly, setOpenCampaignsOnly] = useState(false)
   const [sortBy, setSortBy] = useState<BrandSortBy>("popular")
   const [page, setPage] = useState(1)
   const [pageInput, setPageInput] = useState("1")
@@ -106,7 +107,7 @@ export default function Brands() {
   }
 
   // When filters (except page/limit) change, reset to page 1
-  useEffect(() => { setPage(1) }, [debouncedQ, selectedTags, sortBy])
+  useEffect(() => { setPage(1) }, [debouncedQ, selectedTags, sortBy, openCampaignsOnly])
   useEffect(() => { setPageInput(String(page)) }, [page])
 
   // Se a pessoa recarregar a página durante o tutorial, reabre a brand que
@@ -170,6 +171,7 @@ export default function Brands() {
           page,
           limit: perPage,
           sortBy,
+          openCampaignsOnly,
         })
         if (!alive) return
         setRows(resp.data)
@@ -182,7 +184,7 @@ export default function Brands() {
       }
     })()
     return () => { alive = false }
-  }, [debouncedQ, selectedTags, page, perPage, sortBy, retryCount])
+  }, [debouncedQ, selectedTags, page, perPage, sortBy, openCampaignsOnly, retryCount])
 
   // scroll reference
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -251,7 +253,7 @@ export default function Brands() {
     setPage(num)
   }
 
-  const activeFilterCount = selectedTags.length + (sortBy !== "popular" ? 1 : 0)
+  const activeFilterCount = selectedTags.length + (sortBy !== "popular" ? 1 : 0) + (openCampaignsOnly ? 1 : 0)
 
   if (err && rows.length === 0) return (
     <div role="alert" className="m-4 rounded-2xl border border-red-100 bg-white p-5 text-sm text-red-600 sm:m-6">
@@ -330,18 +332,20 @@ export default function Brands() {
                   selectedTags={selectedTags}
                   sortBy={sortBy}
                   onSortByChange={setSortBy}
+                  openCampaignsOnly={openCampaignsOnly}
+                  onOpenCampaignsOnlyChange={setOpenCampaignsOnly}
                   onToggleTag={(tag) =>
                     setSelectedTags(prev =>
                       prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]
                     )
                   }
-                  onClear={() => setSelectedTags([])}
+                  onClear={() => { setSelectedTags([]); setOpenCampaignsOnly(false) }}
                 />
               </div>
               <div className="shrink-0 border-t border-[#e6e8ec] px-5 py-3 flex justify-end gap-2">
                 {activeFilterCount > 0 && (
                   <button
-                    onClick={() => { setSelectedTags([]); setSortBy("popular") }}
+                    onClick={() => { setSelectedTags([]); setSortBy("popular"); setOpenCampaignsOnly(false) }}
                     className="px-4 py-2 text-sm font-semibold text-[#64748b] hover:text-[#2f2b54] transition"
                   >
                     Clear all
@@ -420,6 +424,18 @@ export default function Brands() {
                   <List size={16} />
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setOpenCampaignsOnly((value) => !value)}
+                aria-label="Toggle open campaign filter"
+                aria-pressed={openCampaignsOnly}
+                title="Show brands with open campaigns"
+                className={`shrink-0 inline-flex h-[40px] items-center justify-center gap-2 rounded-2xl border-2 px-3 text-sm font-bold transition ${openCampaignsOnly ? "border-[#8273b7] bg-[#f4f0fb] text-[#51418d]" : "border-[#e6e8ec] bg-white text-[#6f6880] hover:border-[#c9c1dd]"}`}
+              >
+                <Megaphone size={15} />
+                <span className="hidden md:inline">Open campaigns</span>
+              </button>
 
               {/* Filters: mobile = só ícone, desktop = ícone + texto */}
               <button

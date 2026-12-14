@@ -1,10 +1,12 @@
 import { Request, Response } from "express"
 import { Brand } from "../models/brand.js"
+import { BusinessCampaign } from "../models/businessCampaign.js"
 import { getBrandAiContext, getCurrentBrandRecentItems, fetchBrandSummary, brandDescriptionNeedsReview, recordBrandResearchExecution } from "../services/brandAiContext.js"
 import { imageUploadMiddleware, processImageUpload } from "../services/imageUpload.js"
 import { syncBusinessBrandListings } from "../services/businessBrandSync.js"
 import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
 import { creatorHiddenBrandFilter, creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
+import { openBusinessCampaignFilter } from "../lib/businessCampaigns.js"
 
 // Shared memory-based image upload handling for both brand and business profile images.
 export const uploadBrandImageMiddleware = imageUploadMiddleware
@@ -120,6 +122,7 @@ export async function listBrands(req: Request, res: Response) {
       sortBy: sortByParam,
       tagsMode,
       visibility: visibilityParam,
+      openCampaignsOnly: openCampaignsParam,
     } = req.query as Record<string, string>
 
     const pageNum  = Math.max(parseInt(page || "1", 10), 1)
@@ -172,6 +175,12 @@ export async function listBrands(req: Request, res: Response) {
         $options: "i",
       }
     }
+
+    const onlyOpenCampaigns = String(openCampaignsParam || "") === "true"
+    const openCampaignBrandIds: any[] = onlyOpenCampaigns
+      ? await BusinessCampaign.distinct("brandId", openBusinessCampaignFilter())
+      : []
+    if (onlyOpenCampaigns) filter._id = { $in: openCampaignBrandIds }
     if (visibilityClauses.length) filter.$and = visibilityClauses
 
     const allowedSorts = ["popular", "replyRate", "contacts", "newest", "name"]
@@ -235,7 +244,14 @@ export async function listBrands(req: Request, res: Response) {
     // injeta imageUrl calculada (admin pode passar includeBounced=true pra
     // ver emails marcados como inválidos)
     const includeBounced = String(req.query.includeBounced || "") === "true"
-    const data = rawData.map((d) => serializeBrand(d, { includeBounced }))
+    const countsByBrand = rawData.length
+      ? await BusinessCampaign.aggregate([
+          { $match: { brandId: { $in: rawData.map((brand: any) => brand._id) }, ...openBusinessCampaignFilter() } },
+          { $group: { _id: "$brandId", count: { $sum: 1 } } },
+        ])
+      : []
+    const openCampaignCountByBrand = new Map(countsByBrand.map((row: any) => [String(row._id), Number(row.count || 0)]))
+    const data = rawData.map((d: any) => ({ ...serializeBrand(d, { includeBounced }), openCampaignCount: openCampaignCountByBrand.get(String(d._id)) || 0 }))
 
     // popularThreshold: score do brand no 90º percentil entre os ativos
     // (stats.score > 0). Brand com score >= esse threshold ganha badge "Popular".

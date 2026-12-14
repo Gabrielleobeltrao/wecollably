@@ -19,6 +19,7 @@ export type BusinessAccessPermissions = {
   canManageCreatorVisibility: boolean
   canManageTeam: boolean
   canManageRoles: boolean
+  canManageCampaigns: boolean
   /** null means every present and future mailbox; [] means no mailbox. */
   mailboxIds: string[] | null
   /** Undefined keeps legacy global permissions; an array is an explicit per-mailbox policy. */
@@ -41,6 +42,7 @@ export const BUSINESS_ACCESS_PERMISSIONS_SCHEMA = new Schema({
   canManageCreatorVisibility: { type: Boolean, default: false },
   canManageTeam: { type: Boolean, default: false },
   canManageRoles: { type: Boolean, default: false },
+  canManageCampaigns: { type: Boolean, default: false },
   mailboxIds: { type: [String], default: null },
   mailboxPermissions: { type: [BUSINESS_MAILBOX_PERMISSION_SCHEMA], default: undefined },
 }, { _id: false })
@@ -54,6 +56,7 @@ export const EMPTY_BUSINESS_PERMISSIONS: BusinessAccessPermissions = {
   canManageCreatorVisibility: false,
   canManageTeam: false,
   canManageRoles: false,
+  canManageCampaigns: false,
   mailboxIds: [],
   mailboxPermissions: [],
 }
@@ -68,6 +71,7 @@ function fullBusinessPermissions(): BusinessAccessPermissions {
     canManageCreatorVisibility: true,
     canManageTeam: true,
     canManageRoles: true,
+    canManageCampaigns: true,
     mailboxIds: null,
   }
 }
@@ -129,6 +133,7 @@ export function resolveBusinessAccessPermissions(member: any): BusinessAccessPer
   const scalarKeys = [
     "canReadInbox", "canManageInbox", "canSendEmail", "canSearchCreators",
     "canEditBusinessProfile", "canManageCreatorVisibility", "canManageTeam", "canManageRoles",
+    "canManageCampaigns",
   ] as const
   const mergedScalars: Record<string, boolean> = {}
   for (const key of scalarKeys) {
@@ -154,6 +159,7 @@ export function resolveBusinessAccessPermissions(member: any): BusinessAccessPer
       canManageCreatorVisibility: mergedScalars.canManageCreatorVisibility,
       canManageTeam: mergedScalars.canManageTeam,
       canManageRoles: mergedScalars.canManageRoles,
+      canManageCampaigns: mergedScalars.canManageCampaigns,
       mailboxIds,
       mailboxPermissions,
     } as BusinessAccessPermissions
@@ -171,6 +177,7 @@ export function resolveBusinessAccessPermissions(member: any): BusinessAccessPer
     canManageCreatorVisibility: mergedScalars.canManageCreatorVisibility,
     canManageTeam: mergedScalars.canManageTeam,
     canManageRoles: mergedScalars.canManageRoles,
+    canManageCampaigns: mergedScalars.canManageCampaigns,
     mailboxIds: mergedScalars.canReadInbox ? mailboxIds : [],
   }
 }

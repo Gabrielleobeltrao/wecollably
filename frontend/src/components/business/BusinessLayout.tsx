@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react"
 import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
-import { Building2, Home, Inbox, UserRound, UsersRound } from "lucide-react"
+import { Building2, Home, Inbox, Megaphone, UserRound, UsersRound } from "lucide-react"
 import BrandLoadingLogo from "../BrandLoadingLogo"
 import { BrandLogoMark } from "../BrandIdentity"
 import GlobalLoadingOverlay from "../GlobalLoadingOverlay"
@@ -35,6 +35,7 @@ const NAV_ITEMS = [
   { path: "/business/home", label: "Home", icon: Home },
   { path: "/business/inbox", label: "Inbox", icon: Inbox },
   { path: "/business/creators", label: "Creators", icon: UsersRound },
+  { path: "/business/campaigns", label: "Campaigns", icon: Megaphone },
   { path: "/business/profile", label: "Brand", icon: Building2 },
   { path: "/business/account", label: "Account", icon: UserRound },
 ] as const
@@ -50,6 +51,7 @@ function BusinessNav({ overview, accountPhotoUrl, inboxUnreadByMailbox, business
     if (item.path === "/business/account" || item.path === "/business/profile") return false
     if (item.path === "/business/inbox") return canOpenBusinessInbox(overview)
     if (item.path === "/business/creators") return overview.membership.permissions.canSearchCreators
+    if (item.path === "/business/campaigns") return overview.membership.permissions.canManageCampaigns
     return true
   })
   const accountItem = NAV_ITEMS.find((item) => item.path === "/business/account")!

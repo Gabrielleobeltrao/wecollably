@@ -4,8 +4,7 @@ export default {
   theme: {
     extend: {},
   },
-  plugins: [
-    require('@tailwindcss/line-clamp'),
-  ],
+  // Tailwind CSS 3.3+ includes the line-clamp utilities by default.
+  plugins: [],
 }
 

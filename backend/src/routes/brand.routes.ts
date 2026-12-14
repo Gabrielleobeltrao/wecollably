@@ -14,6 +14,7 @@ import {
   previewBrandAiContext,
 } from "../controllers/brand.controller.js"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
+import { applyToBrandCampaign, listCreatorBrandCampaigns, withdrawCreatorCampaignApplication } from "../controllers/campaign.controller.js"
 
 const router = Router()
 
@@ -21,6 +22,9 @@ const router = Router()
 router.get("/tags", listBrandTagsCounts)
 router.get("/admin", requireAuth, requireAdm, listBrands)
 router.get("/", listBrands)
+router.get("/:brandId/campaigns", requireAuth, listCreatorBrandCampaigns)
+router.post("/:brandId/campaigns/:campaignId/apply", requireAuth, applyToBrandCampaign)
+router.delete("/campaign-applications/:applicationId", requireAuth, withdrawCreatorCampaignApplication)
 router.get("/:id", getBrand)
 
 // rota pública da imagem

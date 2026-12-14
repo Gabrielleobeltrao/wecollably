@@ -45,6 +45,7 @@ import BusinessAuth from './pages/business/BusinessAuth'
 import BusinessLayout from './components/business/BusinessLayout'
 import BusinessHome from './pages/business/BusinessHome'
 import BusinessInbox from './pages/business/BusinessInbox'
+import BusinessCampaigns from './pages/business/BusinessCampaigns'
 import BusinessCreators from './pages/business/BusinessCreators'
 import BusinessProfile from './pages/business/BusinessProfile'
 import BusinessAccount from './pages/business/BusinessAccount'
@@ -225,6 +226,7 @@ function App() {
               <Route path="home" element={<BusinessHome />} />
               <Route path="inbox" element={<BusinessInbox />} />
               <Route path="creators" element={<BusinessCreators />} />
+              <Route path="campaigns" element={<BusinessCampaigns />} />
               <Route element={<BusinessBrandWorkspaceLayout />}>
                 <Route path="manage" element={<BusinessManage />} />
                 <Route path="profile" element={<BusinessProfile />} />

@@ -850,6 +850,7 @@ export type BusinessAccessPermissions = {
   canManageCreatorVisibility: boolean
   canManageTeam: boolean
   canManageRoles: boolean
+  canManageCampaigns: boolean
   /** null grants access to all current and future addresses. */
   mailboxIds: string[] | null
   /** Explicit per-address access. Missing keeps compatibility with older team settings. */
@@ -958,6 +959,8 @@ export type BusinessConversation = {
   status: "open" | "archived" | "trash"
   categoryId: string | null
   contactPhotoUrl: string | null
+  campaignApplicationIds?: string[]
+  campaignApplications?: Array<{ id: string; campaignId: string; campaignTitle: string; status: "pending" | "accepted" | "declined" | "withdrawn"; creatorName: string }>
 }
 export type BusinessInboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" | "users"; isSystem?: boolean }
 export type BusinessMessage = {
@@ -989,6 +992,111 @@ async function businessRequest<T>(path: string, method = "GET", body?: unknown):
     throw error
   }
   return data as T
+}
+
+export type CampaignDeliverable = "video" | "stories" | "reels" | "post" | "in_person" | "event" | "other"
+export type CampaignCompensation = { type: "paid" | "gift" | "unpaid"; minUsd: number | null; maxUsd: number | null; details: string }
+export type BusinessCampaign = {
+  id: string
+  brandId: string
+  title: string
+  description: string
+  compensation: CampaignCompensation
+  deliverables: CampaignDeliverable[]
+  deliverableNotes: string
+  creatorSlots: number | null
+  acceptedCount: number
+  remainingSlots: number | null
+  applicationDeadline: string | null
+  status: "draft" | "open" | "closed" | "archived"
+  applicationCount: number
+  pendingApplicationCount: number
+  /** Unique creators who opened the brand's campaign tab. */
+  viewCount: number
+  createdAt: string
+  updatedAt: string
+}
+export type BusinessCampaignApplication = {
+  id: string
+  campaignId: string
+  status: "pending" | "accepted" | "declined" | "withdrawn"
+  message: string
+  proposedRateUsd: number | null
+  createdAt: string
+  decidedAt: string | null
+  decisionNote: string
+  businessContactConversationId: string | null
+  businessContactMailboxId: string | null
+  conversationUnreadCount: number
+  applicationConversationId: string | null
+  applicationMailboxId: string | null
+  creator: { id: string; name: string; username: string; profileSlug: string | null; profilePhotoUrl: string | null }
+}
+export type BusinessCampaignPayload = {
+  title: string
+  description: string
+  compensation: CampaignCompensation
+  deliverables: CampaignDeliverable[]
+  deliverableNotes: string
+  creatorSlots: number | null
+  applicationDeadline: string | null
+  status: BusinessCampaign["status"]
+}
+export type CreatorBrandCampaign = BusinessCampaign & {
+  brandName: string
+  myApplication: null | {
+    id: string
+    status: "pending" | "accepted" | "declined" | "withdrawn"
+    message: string
+    proposedRateUsd: number | null
+    createdAt: string
+  }
+}
+export type CreatorBrandCampaignsResponse = { canApply: boolean; campaigns: CreatorBrandCampaign[] }
+
+export function listBusinessCampaigns(status: "all" | BusinessCampaign["status"] = "all") {
+  return businessRequest<{ campaigns: BusinessCampaign[] }>(`/business/me/campaigns?status=${encodeURIComponent(status)}`)
+}
+export function createBusinessCampaign(payload: BusinessCampaignPayload) {
+  return businessRequest<{ campaign: BusinessCampaign }>("/business/me/campaigns", "POST", payload)
+}
+export function getBusinessCampaign(campaignId: string) {
+  return businessRequest<{ campaign: BusinessCampaign; applications: BusinessCampaignApplication[] }>(`/business/me/campaigns/${encodeURIComponent(campaignId)}`)
+}
+export function updateBusinessCampaign(campaignId: string, payload: BusinessCampaignPayload) {
+  return businessRequest<{ campaign: BusinessCampaign }>(`/business/me/campaigns/${encodeURIComponent(campaignId)}`, "PATCH", payload)
+}
+export function updateBusinessCampaignStatus(campaignId: string, status: BusinessCampaign["status"]) {
+  return businessRequest<{ campaign: BusinessCampaign }>(`/business/me/campaigns/${encodeURIComponent(campaignId)}/status`, "PATCH", { status })
+}
+export function decideBusinessCampaignApplication(applicationId: string, status: "accepted" | "declined", decisionNote = "") {
+  return businessRequest<{ ok: true; status: "accepted" | "declined"; notificationSent: boolean }>(`/business/me/campaign-applications/${encodeURIComponent(applicationId)}`, "PATCH", { status, decisionNote })
+}
+export function listCreatorBrandCampaigns(brandId: string) {
+  return apiFetch(`${BASE_URL}/brands/${encodeURIComponent(brandId)}/campaigns`, { globalLoading: false })
+    .then(async (res) => {
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || "Could not load this brand’s campaigns")
+      return data as CreatorBrandCampaignsResponse
+    })
+}
+export function applyToBrandCampaign(brandId: string, campaignId: string, payload: { message?: string; proposedRateUsd?: number | null }) {
+  return apiFetch(`${BASE_URL}/brands/${encodeURIComponent(brandId)}/campaigns/${encodeURIComponent(campaignId)}/apply`, {
+    method: "POST", globalLoading: false,
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  }).then(async (res) => {
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data?.error || "Could not apply to this campaign")
+    return data as { ok: true; application: NonNullable<CreatorBrandCampaign["myApplication"]> }
+  })
+}
+export function withdrawCreatorCampaignApplication(applicationId: string) {
+  return apiFetch(`${BASE_URL}/brands/campaign-applications/${encodeURIComponent(applicationId)}`, { method: "DELETE", globalLoading: false })
+    .then(async (res) => {
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || "Could not withdraw this application")
+      return data as { ok: true; status: "withdrawn" }
+    })
 }
 
 export function getMyBusinessWorkspace(): Promise<BusinessWorkspaceOverview> {
@@ -1201,6 +1309,7 @@ export function sendBusinessEmail(payload: {
   text: string
   html?: string
   idempotencyKey: string
+  campaignApplicationId?: string
 }) {
   return businessRequest<{ ok: true; conversationId: string; message: BusinessMessage }>("/business/me/inbox/conversations", "POST", payload)
 }
@@ -2700,6 +2809,8 @@ export type Brand = {
   isWeCollabBusinessBrand?: boolean
   /** Effective visibility in the Creator brand directory. */
   visibleToCreators?: boolean
+  /** Number of currently open Business campaigns linked to this brand. */
+  openCampaignCount?: number
   createdAt?: string
   updatedAt?: string
   // Stats pré-computadas pra ranking + badges no card/popup.
@@ -2728,6 +2839,8 @@ export type ListBrandsParams = {
   includeBounced?: boolean
   /** Admin-only visibility filter; selecting it uses the protected admin listing. */
   adminVisibility?: "all" | "visible" | "hidden"
+  /** Creator directory filter for brands with open campaigns. */
+  openCampaignsOnly?: boolean
   /** Evita bloquear a navegação quando a listagem é um dado secundário da página. */
   globalLoading?: boolean
 }
@@ -2812,6 +2925,7 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
     tagsMode: params.tagsMode,
     includeBounced: params.includeBounced ? "true" : undefined,
     visibility: params.adminVisibility,
+    openCampaignsOnly: params.openCampaignsOnly ? "true" : undefined,
   })
 
   const path = params.adminVisibility ? "/brands/admin" : "/brands"
