@@ -7,6 +7,7 @@ import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/system
 import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
 import { adminAffiliateWithdrawalDecision, adminRetryAffiliateWithdrawalNotificationById, adminSetAffiliateWithdrawalAccess, adminUpdateAffiliatePayoutSettings, getAdminAffiliateWithdrawals } from "../controllers/affiliateWithdrawal.controller.js"
 import { listAdminInAppInboxNotifications } from "../controllers/adminEmail.controller.js"
+import { grantAdminEmailQuotaAddon } from "../controllers/emailQuotaAddon.controller.js"
 
 const router = Router()
 const pushSendLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: "draft-8", legacyHeaders: false })
@@ -31,6 +32,7 @@ router.get("/admin/users/:id/activity", requireAuth, requireAdm, getAdminUserAct
 router.get("/admin/users/:id/notification-history", requireAuth, requireAdm, getAdminUserNotificationAudit)
 router.get("/admin/users/:id",  requireAuth, requireAdm, getUserDetail)
 router.patch("/admin/users/:id", requireAuth, requireAdm, updateUserByAdmin)
+router.post("/admin/users/:id/email-addons/grant", requireAuth, requireAdm, grantAdminEmailQuotaAddon)
 router.patch("/admin/users/:id/notification-preferences", requireAuth, requireAdm, adminUpdateUserPushPreferences)
 router.patch("/admin/affiliate/referrals/:referredUserId", requireAuth, requireAdm, adminUpdateAffiliateReferral)
 router.patch("/admin/users/:id/affiliate", requireAuth, requireAdm, adminUpdateAffiliateAccess)

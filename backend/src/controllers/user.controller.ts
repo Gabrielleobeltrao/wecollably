@@ -4,7 +4,7 @@ import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
 import { ensureCreatorPublicProfileSlug } from "../lib/creatorProfile.js"
 import { parseCreatorFeaturedVideoUrl, resolveCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
-import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
+import { getBillableEmailUsage, getEmailQuotaAddonBalance } from "../services/emailQuotaUsage.js"
 import { getMailDomain } from "../services/adminEmail.js"
 import { PROFILE_BANNER_THEMES, getMinimumPlanForProfileBanner, planMeetsMinimum } from "../config/planCatalog.js"
 
@@ -84,6 +84,7 @@ export async function getMe(req: Request, res: Response) {
     // Reconcile the visible quota from sent messages so legacy calendar-month
     // counters don't make the current billing-cycle usage jump or reset.
     payload.monthEmailsSent = await getBillableEmailUsage(doc._id, doc)
+    payload.emailQuotaAddons = { remaining: await getEmailQuotaAddonBalance(doc._id) }
     payload.platformEmailChangeCount = Math.max(0, Number(doc.platformEmailChangeCount || 0))
     payload.platformEmailChangesRemaining = Math.max(0, 2 - payload.platformEmailChangeCount)
     payload.profilePhotoUrl = doc.profilePhotoMime
@@ -507,6 +508,21 @@ export async function dismissPlanWelcome(req: Request, res: Response) {
         "pendingPlanWelcome.source":      null,
       },
     },
+  )
+  return res.json({ ok: true })
+}
+
+/** POST /user/email-addon-notice/dismiss — closes the extra allowance popup. */
+export async function dismissEmailAddonNotice(req: Request, res: Response) {
+  const authUser = (req as any).user
+  if (!authUser?._id) return res.status(401).json({ error: "unauthorized" })
+  await User.updateOne(
+    { _id: authUser._id },
+    { $set: {
+      "pendingEmailAddonNotice.emailsAdded": null,
+      "pendingEmailAddonNotice.triggeredAt": null,
+      "pendingEmailAddonNotice.source": null,
+    } },
   )
   return res.json({ ok: true })
 }

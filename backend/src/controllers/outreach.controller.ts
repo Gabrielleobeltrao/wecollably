@@ -19,7 +19,7 @@ import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
-import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
+import { getAvailableEmailSends, getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 import { isPlatformEmailAddress } from "../services/internalEmail.js"
 
 const MAX_ATTACHMENTS = 5
@@ -226,7 +226,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   // Período de quota: Free = mês calendário; Pro = ciclo de billing do Stripe
   const monthKey = getQuotaPeriodKey(user)
   const usedThisMonth = await getBillableEmailUsage(userId, user)
-  const remaining = Math.max(0, monthLimit - usedThisMonth)
+  const remaining = await getAvailableEmailSends(userId, user)
 
   if (billableTargets.length > remaining) {
     return res.status(403).json({
@@ -353,7 +353,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
       error: "email_month_quota_exceeded",
       limit: monthLimit,
       used: currentUsed,
-      remaining: Math.max(0, monthLimit - currentUsed),
+      remaining: await getAvailableEmailSends(userId, user),
       requested: billableTargets.length,
     })
   }
@@ -453,7 +453,7 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
   const monthLimit = PLAN_LIMITS[plan].emailsPerMonth
   const monthKey = getQuotaPeriodKey(user)
   const usedThisMonth = await getBillableEmailUsage(userId, user)
-  const remaining = Math.max(0, monthLimit - usedThisMonth)
+  const remaining = await getAvailableEmailSends(userId, user)
   const billableRecipients = dedup.filter((email) => !isPlatformEmailAddress(email))
   if (billableRecipients.length > remaining) {
     return res.status(403).json({
@@ -505,7 +505,7 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
       error: "email_month_quota_exceeded",
       limit: monthLimit,
       used: currentUsed,
-      remaining: Math.max(0, monthLimit - currentUsed),
+      remaining: await getAvailableEmailSends(userId, user),
       requested: billableRecipients.length,
     })
   }
