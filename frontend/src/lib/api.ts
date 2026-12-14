@@ -292,6 +292,43 @@ export type PendingPlanWelcome = {
   source:      "admin" | "stripe"
 }
 
+export type PendingEmailAddonNotice = {
+  emailsAdded: number
+  triggeredAt: string
+  source?: "admin_gift" | "stripe_purchase" | null
+}
+
+export type EmailAddonPack = {
+  key: "20" | "50" | "100" | "200"
+  emails: number
+  label: string
+  savingsPercent: number | null
+  available: boolean
+  price: null | { amount: number; currency: string }
+}
+
+export async function dismissEmailAddonNotice(): Promise<void> {
+  await apiFetch(`${BASE_URL}/user/email-addon-notice/dismiss`, { method: "POST" })
+}
+
+export async function getEmailAddonOptions(): Promise<EmailAddonPack[]> {
+  const res = await apiFetch(`${BASE_URL}/billing/email-addons`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load email add-ons")
+  return Array.isArray(data?.packs) ? data.packs as EmailAddonPack[] : []
+}
+
+export async function createEmailAddonCheckout(packKey: EmailAddonPack["key"]): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/billing/email-addons/checkout`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ packKey }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || !data?.url) throw new Error(data?.error || "Could not start checkout")
+  window.location.href = data.url
+}
+
 /** Fecha o popup de welcome — chamado uma vez quando o user clica "Got it". */
 export async function dismissPlanWelcome(): Promise<void> {
   await apiFetch(`${BASE_URL}/user/plan-welcome/dismiss`, { method: "POST" })
@@ -2246,6 +2283,19 @@ export type AdminUserDetail = {
     totalFollowupEmailsSent: number
     emailUsage: { sent: number; monthKey: string | null }
     emailQuota: { limit: number; used: number; remaining: number; periodKey: string; resetAt: string }
+    emailQuotaAddons: {
+      remaining: number
+      granted: number
+      recentGrants: Array<{
+        id: string
+        emailsGranted: number
+        emailsRemaining: number
+        source: "admin_gift" | "stripe_purchase"
+        packKey: string
+        note: string
+        createdAt: string
+      }>
+    }
     followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
     followupTemplates: AdminFollowupTemplate[]
     templates: AdminTemplate[]
@@ -2396,6 +2446,17 @@ export async function getAdminUser(id: string): Promise<AdminUserDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load user")
   return await res.json() as AdminUserDetail
+}
+
+export async function grantAdminEmailAddon(userId: string, packKey: EmailAddonPack["key"], note = "") {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/email-addons/grant`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ packKey, note }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not grant email add-on")
+  return data as { ok: true; summary: AdminUserDetail["user"]["emailQuotaAddons"] }
 }
 
 export type AdminUserActivityWindow = "7d" | "30d" | "60d" | "90d" | "all"

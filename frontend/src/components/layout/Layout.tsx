@@ -6,10 +6,11 @@ import EmailVerificationGate from "../EmailVerificationGate"
 import ProductTour from "../ProductTour"
 import FirstPitchGuide from "../FirstPitchGuide"
 import PlanWelcomePopup from "../PlanWelcomePopup"
+import EmailAddonWelcomePopup from "../EmailAddonWelcomePopup"
 import GlobalLoadingOverlay from "../GlobalLoadingOverlay"
 import { PwaInstallProvider } from "../PwaInstallProvider"
 import CreatorManagerChat from "../CreatorManagerChat"
-import { fetchCurrentUser, updateUserTimezone, type PendingPlanWelcome } from "../../lib/api"
+import { fetchCurrentUser, updateUserTimezone, type PendingEmailAddonNotice, type PendingPlanWelcome } from "../../lib/api"
 
 type LayoutProps = { children: ReactNode }
 
@@ -21,6 +22,7 @@ export default function Layout({ children }: LayoutProps) {
   // user no mount; se vier com pendingPlanWelcome, mostra popup. Dismiss
   // limpa no backend.
   const [planNotice, setPlanNotice] = useState<PendingPlanWelcome | null>(null)
+  const [emailAddonNotice, setEmailAddonNotice] = useState<PendingEmailAddonNotice | null>(null)
 
   // Auto-detect timezone + load planNotice — 1 request unificada no boot.
   useEffect(() => {
@@ -37,10 +39,24 @@ export default function Layout({ children }: LayoutProps) {
         if (user.pendingPlanWelcome?.toPlan) {
           setPlanNotice(user.pendingPlanWelcome as PendingPlanWelcome)
         }
+        if (user.pendingEmailAddonNotice?.emailsAdded) {
+          setEmailAddonNotice(user.pendingEmailAddonNotice as PendingEmailAddonNotice)
+        } else if (new URLSearchParams(location.search).get("emailAddon") === "1") {
+          // Stripe webhook can arrive just after redirect. Recheck briefly so
+          // the confirmation appears without asking the creator to refresh.
+          for (let attempt = 0; attempt < 8 && !canceled; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 900))
+            const refreshed: any = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 }).catch(() => null)
+            if (refreshed?.pendingEmailAddonNotice?.emailsAdded) {
+              setEmailAddonNotice(refreshed.pendingEmailAddonNotice as PendingEmailAddonNotice)
+              break
+            }
+          }
+        }
       } catch { /* silent — não bloqueia o app */ }
     })()
     return () => { canceled = true }
-  }, [])
+  }, [location.search])
 
   return (
     <main className="app-canvas relative flex h-dvh text-[#0f172a] overflow-hidden">
@@ -58,8 +74,15 @@ export default function Layout({ children }: LayoutProps) {
       {/* Welcome popup pós-upgrade — auto-dispara se backend marcou
           pendingPlanWelcome (admin grant ou Stripe webhook). */}
       {planNotice && (
-        <PlanWelcomePopup notice={planNotice} onClose={() => setPlanNotice(null)} />
+        <PlanWelcomePopup notice={planNotice} onClose={() => {
+          setPlanNotice(null)
+          if (emailAddonNotice) return
+          void fetchCurrentUser({ globalLoading: false }).then((user: any) => {
+            if (user?.pendingEmailAddonNotice?.emailsAdded) setEmailAddonNotice(user.pendingEmailAddonNotice as PendingEmailAddonNotice)
+          })
+        }} />
       )}
+      {!planNotice && emailAddonNotice && <EmailAddonWelcomePopup notice={emailAddonNotice} onClose={() => setEmailAddonNotice(null)} />}
     </main>
   )
 }

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
-import { Mail, Repeat, Lightbulb, Inbox as InboxIcon, ArrowRight, Crown, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal, Lock, Infinity } from "lucide-react"
+import { Mail, Lightbulb, Inbox as InboxIcon, ArrowRight, AlertTriangle, Sparkles, Copy, Check, AtSign, Tag, CalendarDays, Gift, Briefcase, Smartphone, Download, BellRing, X, Share, Plus, MoreHorizontal, Lock, Infinity } from "lucide-react"
 import UpgradePlan from "../components/UpgradePlan"
+import EmailQuotaAddonCard from "../components/EmailQuotaAddonCard"
 import { BrandWordmark } from "../components/BrandIdentity"
 import { authClient } from "../lib/authClient"
 import { apiFetch, fetchCurrentUser, getUserPushSettings, saveUserPushSubscription, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, toPublicUrl, hasFollowups, hasAiWriting, type ConversationListItem, type InboxCategory, type PlanName, type PlanFeatures, type SystemPopupAction, type UserPushSettings } from "../lib/api"
@@ -84,6 +85,7 @@ type UserInfo = {
   followupSettings?: { monthlyLimit: number | null }
   aiCredits?: { limit: number | null; used: number; remaining: number | null; unlimited: boolean; monthKey: string; resetAt?: string }
   quotaResetAt?: string
+  emailQuotaAddons?: { remaining: number }
 }
 
 function mapHomeUser(u: any): UserInfo {
@@ -114,6 +116,7 @@ function mapHomeUser(u: any): UserInfo {
       resetAt: u.aiCredits.resetAt ? String(u.aiCredits.resetAt) : undefined,
     } : undefined,
     quotaResetAt: u?.quotaResetAt ? String(u.quotaResetAt) : undefined,
+    emailQuotaAddons: { remaining: Math.max(0, Number(u?.emailQuotaAddons?.remaining || 0)) },
   }
 }
 
@@ -197,7 +200,8 @@ export default function Home() {
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     const fromCheckout = params.get("fromCheckout") === "1"
-    if (!fromCheckout) return
+    const fromEmailAddon = params.get("emailAddon") === "1"
+    if (!fromCheckout && !fromEmailAddon) return
 
     async function syncAfterCheckout() {
       try {
@@ -418,8 +422,6 @@ export default function Home() {
     emailPct,
     fuUsed,
     fuLimit,
-    fuRemaining,
-    fuPct,
     aiCreditsLimit,
     aiCreditsRemaining,
     aiCreditsPct,
@@ -429,7 +431,6 @@ export default function Home() {
   } = useMemo(() => {
     const emailUsed = user?.monthEmailsSent ?? 0
     const emailLimit = user?.emailsPerMonthLimit ?? 0
-    const emailRemaining = emailLimit ? Math.max(0, emailLimit - emailUsed) : 0
     const emailPct = emailLimit ? (emailUsed / emailLimit) * 100 : 0
 
     const fuUsed = user?.monthFollowupsSent ?? 0
@@ -437,9 +438,6 @@ export default function Home() {
       typeof user?.followupSettings?.monthlyLimit === "number"
         ? user.followupSettings!.monthlyLimit!
         : null
-    const fuRemaining = fuLimit ? Math.max(0, fuLimit - fuUsed) : 0
-    const fuPct = fuLimit ? (fuUsed / fuLimit) * 100 : 0
-
     const aiCreditsUsed      = user?.aiCredits?.used      ?? 0
     const aiCreditsUnlimited = user?.aiCredits?.unlimited === true || user?.aiCredits?.limit === null
     const aiCreditsLimit     = typeof user?.aiCredits?.limit === "number" ? user.aiCredits.limit : 0
@@ -455,8 +453,8 @@ export default function Home() {
     })()
 
     return {
-      emailUsed, emailLimit, emailRemaining, emailPct,
-      fuUsed, fuLimit, fuRemaining, fuPct,
+      emailUsed, emailLimit, emailPct,
+      fuUsed, fuLimit,
       aiCreditsUsed, aiCreditsLimit, aiCreditsRemaining, aiCreditsPct, aiCreditsUnlimited,
       resetLabel,
     }
@@ -548,28 +546,45 @@ export default function Home() {
             filhas diretas do flex gap-6 da página, a nota ganhava 24px de
             cada lado e virava um vão. ===== */}
       {user && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <StatTile
             icon={<Mail size={14} />}
-            label="Emails this month"
-            value={emailLimit ? `${emailUsed} / ${emailLimit}` : String(emailUsed)}
-            pct={emailLimit ? emailPct : null}
-            warn={emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
-            /* A data de renovação mora AQUI, no tile da quota que ela
-               governa. Solta abaixo da grade, era uma linha de 11px num
-               vão de 60px (filha direta do flex gap-6 da página). */
-            hint={`Renews ${user.plan !== "free" ? resetLabel : "the 1st"}`}
+            label="Emails"
+            labelSubtitle={`Monthly plan · renews ${user.plan !== "free" ? resetLabel : "the 1st"}`}
+            value={emailLimit ? `${Math.min(emailUsed, emailLimit)} / ${emailLimit}` : String(emailUsed)}
+            pct={emailLimit ? Math.min(100, emailPct) : null}
+            warn={emailLimit && emailUsed < emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}
+            extraContent={(
+              <EmailQuotaAddonCard
+                balance={user.emailQuotaAddons?.remaining ?? 0}
+                followupUsed={fuUsed}
+                followupLimit={fuLimit}
+                followupsAvailable={hasFollowups(user.planFeatures)}
+              />
+            )}
           />
           {hasAiWriting(user.planFeatures) ? (
             <StatTile
               icon={<Sparkles size={14} />}
-              label={aiCreditsUnlimited ? "AI usage this month" : "AI credits left"}
+              label="AI"
+              labelSubtitle={aiCreditsUnlimited ? "Max · unlimited" : "Monthly credits"}
               value={aiCreditsUnlimited ? `${aiCreditsUsed} / ∞` : `${aiCreditsRemaining} / ${aiCreditsLimit}`}
               /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
               pct={aiCreditsUnlimited ? null : aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
               warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
               unlimited={aiCreditsUnlimited}
-              hint={aiCreditsUnlimited ? "Unlimited on Max · usage tracked, not deducted" : undefined}
+              extraContent={(
+                <div className="mt-1 grid grid-cols-2 gap-3 border-t border-[#eef0f4] pt-2.5">
+                  <div className="min-w-0">
+                    <div className="truncate text-[9px] font-bold text-[#98a2b3]">AI writing</div>
+                    <div className="mt-0.5 truncate text-[10px] font-extrabold text-[#514477]">Included</div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-[9px] font-bold text-[#98a2b3]">Manager chat</div>
+                    <div className="mt-0.5 truncate text-[10px] font-extrabold text-[#514477]">{aiCreditsUnlimited ? "Available" : "Max plan"}</div>
+                  </div>
+                </div>
+              )}
             />
           ) : (
             <button type="button" onClick={() => openUpgrade("plus")} className="group relative min-h-[132px] rounded-2xl border border-[#e6e2ef] bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#c9bde0] hover:shadow-md">
@@ -579,37 +594,27 @@ export default function Home() {
               <div className="mt-3 inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8]">Compare plans <ArrowRight size={11} /></div>
             </button>
           )}
-          {hasFollowups(user.planFeatures) ? (
-            <StatTile
-              icon={<Repeat size={14} />}
-              label="Follow-ups this month"
-              value={fuLimit !== null ? `${fuUsed} / ${fuLimit}` : String(fuUsed)}
-              pct={fuLimit !== null ? fuPct : null}
-              hint={fuLimit === null ? "No separate cap" : `${fuRemaining} remaining`}
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => openUpgrade("plus")}
-              className="group relative isolate min-h-[132px] overflow-hidden rounded-2xl border border-white/15 bg-gradient-to-br from-[#2f2b54] via-[#704ca5] to-[#e97832] p-4 text-left text-white shadow-lg shadow-[#2f2b54]/15 transition-transform hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#ffb84d]/50"
-              aria-label="Upgrade to Plus to unlock automated follow-ups"
-            >
-              <span aria-hidden="true" className="pointer-events-none absolute -right-8 -top-10 h-36 w-36 rounded-full bg-[#ffd166]/20 blur-[1px]" />
-              <div className="relative z-10 flex h-full flex-col justify-between gap-3">
-                <div>
-                  <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-2 py-1 text-white/90 backdrop-blur-sm">
-                    <Crown size={12} />
-                    <span className="text-[9px] font-bold uppercase tracking-wider">Included with Plus</span>
-                  </div>
-                  <div className="text-sm font-bold leading-tight text-white">Automate your follow-ups</div>
-                  <p className="mt-1 text-[11px] leading-snug text-white/75">Stay on brands’ radar with scheduled follow-up emails.</p>
-                </div>
-                <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-3 py-1.5 text-[10px] font-extrabold text-white shadow-sm transition group-hover:gap-2">
-                  Upgrade to Plus <ArrowRight size={12} />
-                </span>
-              </div>
-            </button>
-          )}
+          <Link
+            to="/brands"
+            aria-label="Explore brands on WeCollably"
+            className="group relative isolate flex h-full min-h-[148px] flex-col justify-between overflow-hidden rounded-2xl border border-white/20 bg-[linear-gradient(120deg,#2f2b54_0%,#5e51a8_30%,#bf2d99_70%,#e87428_100%)] bg-[length:180%_180%] p-4 text-white shadow-lg shadow-[#5e51a8]/15 transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-[#5e51a8]/25 animate-[plan-shimmer_8s_ease-in-out_infinite] motion-reduce:animate-none"
+          >
+            <span aria-hidden="true" className="pointer-events-none absolute -right-10 -top-16 -z-10 h-44 w-44 rounded-full border border-white/20 bg-white/10 blur-2xl" />
+            <span aria-hidden="true" className="pointer-events-none absolute bottom-[-56px] left-1/3 -z-10 h-32 w-32 rounded-full border border-white/15 bg-[#f3bf3f]/20 blur-2xl" />
+            <div className="relative flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-2.5 py-1 text-[10px] font-bold text-white backdrop-blur-sm">
+                <Sparkles size={12} /> <BrandWordmark trademarkColor="#f3bf3f" />
+              </span>
+              <span className="text-[9px] font-extrabold uppercase tracking-[0.15em] text-white/75">Creator spotlight</span>
+            </div>
+            <div className="relative mt-3">
+              <h2 className="max-w-xs text-[15px] font-extrabold leading-snug text-white">Your next brand partnership starts here</h2>
+              <p className="mt-1.5 max-w-sm text-[11px] leading-relaxed text-white/80">Discover brands, find the right contact, and manage every conversation in one inbox.</p>
+            </div>
+            <span className="relative mt-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[10px] font-extrabold text-[#514477] shadow-sm transition group-hover:gap-2.5">
+              Explore brands <ArrowRight size={12} />
+            </span>
+          </Link>
         </div>
       )}
 
@@ -770,21 +775,24 @@ export default function Home() {
 
 // ===== StatTile (inline) =====
 function StatTile({
-  icon, label, value, pct, hint, warn, unlimited,
+  icon, label, labelSubtitle, value, pct, hint, warn, unlimited, extraContent,
 }: {
   icon: React.ReactNode
   label: string
+  labelSubtitle?: string
   value: string
   pct?: number | null
   hint?: string
   warn?: "warn" | "danger" | null
   unlimited?: boolean
+  extraContent?: React.ReactNode
 }) {
   return (
     <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 flex flex-col gap-2">
       <div className="flex items-center gap-2 text-[#64748b]">
         {icon}
         <span className="text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">{label}</span>
+        {labelSubtitle && <span className="ml-auto min-w-0 truncate text-right text-[9px] font-medium normal-case tracking-normal text-[#a2a9b6]">{labelSubtitle}</span>}
       </div>
       <div className="text-lg font-bold text-[#2f2b54] tabular-nums">{value}</div>
       {pct !== null && pct !== undefined && (
@@ -798,12 +806,13 @@ function StatTile({
         </div>
       )}
       {unlimited && (
-        <div className="flex items-center gap-2" aria-label="Unlimited usage">
-          <div className="h-1.5 flex-1 rounded-full bg-gradient-to-r from-[#2f2b54]/15 via-[#8b6fc2]/45 to-[#e87428]/35" />
-          <Infinity size={17} strokeWidth={2.5} className="shrink-0 text-[#5e51a8]" />
+        <div className="relative h-1.5 w-full" aria-label="Unlimited usage">
+          <div className="absolute inset-y-0 left-0 right-5 rounded-full bg-gradient-to-r from-[#2f2b54]/15 via-[#8b6fc2]/45 to-[#e87428]/35" />
+          <Infinity size={14} strokeWidth={2.5} className="absolute right-0 top-1/2 -translate-y-1/2 text-[#5e51a8]" />
         </div>
       )}
       {hint && <div className="text-[11px] text-[#98a2b3]">{hint}</div>}
+      {extraContent}
     </div>
   )
 }

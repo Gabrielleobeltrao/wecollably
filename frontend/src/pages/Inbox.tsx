@@ -1675,7 +1675,7 @@ export default function Inbox() {
     } catch (error: any) {
       const code = String(error?.message || "")
       setForwardError(code === "email_month_quota_exceeded"
-        ? "You have no email sends left this month."
+        ? "Your monthly plan allowance and add-on balance are used up. Add more emails or wait for your plan to renew."
         : code === "forward_attachment_unavailable"
           ? "An attachment could not be loaded, so the message was not forwarded."
           : code === "attachments_too_large"
