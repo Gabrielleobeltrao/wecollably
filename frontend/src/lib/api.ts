@@ -1777,6 +1777,7 @@ export type AiTeamUsage = {
   summary: { calls: number; succeeded: number; failed: number; inputTokens: number; outputTokens: number; totalTokens: number; credits: number; estimatedCostUsd: number | null; averageDurationMs: number }
   byAgent: Array<{ _id: string; label: string; calls: number; inputTokens: number; outputTokens: number; creditsCharged: number; failures: number; averageDurationMs: number; estimatedCostUsd: number | null }>
   byModel: Array<{ _id: string | null; calls: number; inputTokens: number; outputTokens: number; credits: number; estimatedCostUsd: number | null }>
+  byWorkflow: Array<{ category: string; trigger: string; intent: string; automationId: string | null; calls: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number | null }>
   daily: Array<{ _id: string; calls: number; tokens: number; credits: number }>
   byUser: Array<{ userId: string; name: string; email: string; plan: string; calls: number; inputTokens: number; outputTokens: number; totalTokens: number; credits: number; failed: number; estimatedCostUsd: number | null }>
   providerUsage?: {

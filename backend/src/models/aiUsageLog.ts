@@ -18,7 +18,7 @@ const AiUsageLogSchema = new Schema(
 
     // Provider + model usados — facilita migrar/comparar custos
     provider: { type: String, default: "openai" },
-    model:    { type: String, default: "gpt-4o-mini" },
+    model:    { type: String, default: "gpt-6-luna" },
     agentId:  { type: String, default: null, maxlength: 80, index: true },
 
     // Input completo: prompt do user + estruturados (tone/length/goal/etc)

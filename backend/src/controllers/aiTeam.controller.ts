@@ -1055,7 +1055,7 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
     $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION],
   }
   const providerMatch = window === "all" ? {} : { createdAt: { $gte: new Date(Date.now() - days * 24 * 60 * MINUTE) } }
-  const [totals, byAgent, byModel, daily, byUserRows, providerRows, providerUserRows] = await Promise.all([
+  const [totals, byAgent, daily, byModel, byWorkflow, byUserRows, providerRows, providerUserRows] = await Promise.all([
     AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: null, calls: { $sum: 1 }, succeeded: { $sum: { $cond: [{ $eq: ["$status", "succeeded"] }, 1, 0] } }, failed: { $sum: { $cond: [{ $in: ["$status", ["failed", "partial"]] }, 1, 0] } }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" }, credits: { $sum: "$creditsCharged" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" }, knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } }, averageDurationMs: { $avg: "$durationMs" } } }]),
     AiTeamExecution.aggregate([
       { $match: match }, { $unwind: "$steps" },
@@ -1064,7 +1064,64 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
       { $sort: { calls: -1 } },
     ]),
     AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, calls: { $sum: 1 }, tokens: { $sum: { $add: ["$inputTokens", "$outputTokens"] } }, credits: { $sum: "$creditsCharged" } } }, { $sort: { _id: 1 } }]),
-    AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: "$model", calls: { $sum: 1 }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" }, credits: { $sum: "$creditsCharged" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" }, knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } } } }, { $sort: { calls: -1 } }]),
+    AiTeamExecution.aggregate([
+      { $match: match },
+      { $addFields: {
+        stepCount: { $size: { $ifNull: ["$steps", []] } },
+        modelStepCount: { $size: { $filter: {
+          input: { $ifNull: ["$steps", []] }, as: "step",
+          cond: { $and: [{ $eq: [{ $type: "$$step.model" }, "string"] }, { $ne: ["$$step.model", ""] }] },
+        } } },
+      } },
+      { $unwind: { path: "$steps", preserveNullAndEmptyArrays: true } },
+      { $project: {
+        model: { $cond: [
+          { $gt: ["$modelStepCount", 0] }, "$steps.model",
+          { $cond: [{ $eq: ["$stepCount", 0] }, "$model", null] },
+        ] },
+        inputTokens: { $cond: [
+          { $gt: ["$modelStepCount", 0] }, "$steps.inputTokens",
+          { $cond: [{ $eq: ["$stepCount", 0] }, "$inputTokens", 0] },
+        ] },
+        outputTokens: { $cond: [
+          { $gt: ["$modelStepCount", 0] }, "$steps.outputTokens",
+          { $cond: [{ $eq: ["$stepCount", 0] }, "$outputTokens", 0] },
+        ] },
+        credits: { $cond: [
+          { $gt: ["$modelStepCount", 0] }, "$steps.creditsCharged",
+          { $cond: [{ $eq: ["$stepCount", 0] }, "$creditsCharged", 0] },
+        ] },
+        estimatedCostUsd: { $cond: [
+          { $gt: ["$modelStepCount", 0] }, "$steps.estimatedCostUsd",
+          { $cond: [{ $eq: ["$stepCount", 0] }, "$estimatedCostUsd", null] },
+        ] },
+      } },
+      { $match: { model: { $type: "string", $ne: "" } } },
+      { $group: {
+        _id: "$model", calls: { $sum: 1 }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" },
+        credits: { $sum: "$credits" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" },
+        knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } },
+      } },
+      { $sort: { calls: -1 } },
+    ]),
+    AiTeamExecution.aggregate([
+      { $match: match },
+      { $addFields: { costCategory: { $switch: {
+        branches: [
+          { case: { $eq: ["$automationId", "brand-context-refresh"] }, then: "brand_research" },
+          { case: { $ne: ["$trigger", "chat"] }, then: "automation" },
+          { case: { $regexMatch: { input: { $ifNull: ["$intent", ""] }, regex: "^(find_brands|brand_search|send_brand_email|draft_brand_pitch)" } }, then: "brand_search_outreach" },
+        ],
+        default: "manager_chat",
+      } } } },
+      { $group: {
+        _id: { category: "$costCategory", trigger: "$trigger", intent: "$intent", automationId: "$automationId" },
+        calls: { $sum: 1 }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" },
+        estimatedCostUsd: { $sum: "$estimatedCostUsd" }, knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } },
+      } },
+      { $sort: { estimatedCostUsd: -1, calls: -1 } },
+      { $limit: 100 },
+    ]),
     AiTeamExecution.aggregate([
       { $match: match },
       { $group: {
@@ -1123,6 +1180,16 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
     current.knownCostSteps += Number(source.knownCostSteps || 0)
     canonicalByAgent.set(id, current)
   }
+  const workflowUsage = byWorkflow.map((item: any) => ({
+    category: String(item._id?.category || "manager_chat"),
+    trigger: String(item._id?.trigger || "chat"),
+    intent: String(item._id?.intent || "unclassified"),
+    automationId: item._id?.automationId ? String(item._id.automationId) : null,
+    calls: Number(item.calls || 0),
+    inputTokens: Number(item.inputTokens || 0),
+    outputTokens: Number(item.outputTokens || 0),
+    estimatedCostUsd: Number(item.knownCostExecutions || 0) ? Number(item.estimatedCostUsd || 0) : null,
+  }))
   const canonicalAgentUsage = [...canonicalByAgent.values()].map((item) => ({
     _id: item._id, label: item.label, calls: item.calls, inputTokens: item.inputTokens, outputTokens: item.outputTokens,
     creditsCharged: item.creditsCharged, failures: item.failures,
@@ -1185,7 +1252,7 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
     days,
     window,
     summary: { calls: Number(row.calls || 0), succeeded: Number(row.succeeded || 0), failed: Number(row.failed || 0), inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0), totalTokens: Number(row.inputTokens || 0) + Number(row.outputTokens || 0), credits: Number(row.credits || 0), estimatedCostUsd: Number(row.knownCostExecutions || 0) ? Number(row.estimatedCostUsd || 0) : null, averageDurationMs: Math.round(Number(row.averageDurationMs || 0)) },
-    byAgent: canonicalAgentUsage, byModel, daily, byUser: userUsage,
+    byAgent: canonicalAgentUsage, byModel, byWorkflow: workflowUsage, daily, byUser: userUsage,
     providerUsage: {
       calls: externalProviderUsage.reduce((sum: number, item: any) => sum + item.calls, 0),
       estimatedCostUsd: providerCostKnown ? providerEstimatedCostUsd : null,
