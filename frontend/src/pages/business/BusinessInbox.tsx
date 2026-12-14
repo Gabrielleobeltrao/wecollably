@@ -415,7 +415,7 @@ export default function BusinessInbox() {
     : null
   const canSend = currentMailboxPermission?.canSendEmail === true && currentMailbox?.isActive === true
   const canOrganize = currentMailboxPermission?.canManageInbox === true
-  const canManageCampaigns = overview.membership.permissions.canManageCampaigns === true
+  const canManageCampaignApplications = overview.membership.permissions.canManageCampaignApplications === true
   const canManageCategories = ["owner", "admin"].includes(overview.membership.role)
   const selectedCategory = categories.find((category) => category.id === categoryFilterId)
   const activeQuickFilter = categoryFilterId ? "all" : filter
@@ -476,7 +476,7 @@ export default function BusinessInbox() {
   }
 
   async function decideCampaign(applicationId: string, status: "accepted" | "declined") {
-    if (!detail || !canManageCampaigns || campaignDecisionId) return
+    if (!detail || !canManageCampaignApplications || campaignDecisionId) return
     setCampaignDecisionId(applicationId); setCampaignNotice(""); setError("")
     try {
       const result = await decideBusinessCampaignApplication(applicationId, status)
@@ -695,7 +695,7 @@ export default function BusinessInbox() {
                   {detail.conversation.campaignApplications.map((application) => <article key={application.id} className="rounded-2xl border border-[#e6e0f0] bg-gradient-to-br from-[#fbf9ff] to-white p-4 shadow-sm sm:p-5">
                     <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="text-[9px] font-bold uppercase tracking-[0.16em] text-[#8c7bb7]">Campaign application</div><h2 className="mt-1 text-sm font-bold text-[#2f2b54]">{application.campaignTitle}</h2><p className="mt-1 text-[11px] text-[#77718f]">From {application.creatorName}</p></div><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${application.status === "pending" ? "bg-amber-50 text-amber-700" : application.status === "accepted" ? "bg-emerald-50 text-emerald-700" : application.status === "declined" ? "bg-slate-100 text-slate-600" : "bg-[#f2eef9] text-[#6c5ca6]"}`}>{application.status[0].toUpperCase() + application.status.slice(1)}</span></div>
                     {campaignNotice && campaignDecisionId === "" && <p role="status" className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-[10px] leading-5 text-emerald-800">{campaignNotice}</p>}
-                    {application.status === "pending" && canManageCampaigns && <div className="mt-3 flex flex-wrap justify-end gap-2"><button type="button" disabled={!!campaignDecisionId} onClick={() => void decideCampaign(application.id, "declined")} className="h-8 rounded-full border border-[#e5dfed] px-3 text-[10px] font-bold text-[#716a80] hover:bg-white disabled:opacity-50">{campaignDecisionId === application.id ? "Saving…" : "Decline"}</button><button type="button" disabled={!!campaignDecisionId} onClick={() => void decideCampaign(application.id, "accepted")} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-emerald-600 px-3 text-[10px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"><Check size={12} /> Accept creator</button></div>}
+                    {application.status === "pending" && canManageCampaignApplications && <div className="mt-3 flex flex-wrap justify-end gap-2"><button type="button" disabled={!!campaignDecisionId} onClick={() => void decideCampaign(application.id, "declined")} className="h-8 rounded-full border border-[#e5dfed] px-3 text-[10px] font-bold text-[#716a80] hover:bg-white disabled:opacity-50">{campaignDecisionId === application.id ? "Saving…" : "Decline"}</button><button type="button" disabled={!!campaignDecisionId} onClick={() => void decideCampaign(application.id, "accepted")} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-emerald-600 px-3 text-[10px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"><Check size={12} /> Accept creator</button></div>}
                   </article>)}
                 </section>}
                 {detail.messages.map((message, index) => <article key={message.id} className="w-full overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white shadow-sm">

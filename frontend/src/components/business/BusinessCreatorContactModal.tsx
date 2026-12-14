@@ -52,11 +52,7 @@ export default function BusinessCreatorContactModal({
   onSent: (result?: { conversationId: string; mailboxId: string }) => void
 }) {
   const senders = useMemo(() => {
-    const allowed = mailboxes.filter((mailbox) => mailbox.isActive && canSendFromMailbox(mailbox, permissions, role))
-    if (import.meta.env.DEV && allowed.length === 0) {
-      return [{ id: "preview-business-sender", address: "demo@preview.wecollably.test", displayName: "Demo Business", isPrimary: true, isActive: true }]
-    }
-    return allowed
+    return mailboxes.filter((mailbox) => mailbox.isActive && canSendFromMailbox(mailbox, permissions, role))
   }, [mailboxes, permissions, role])
   const [mailboxId, setMailboxId] = useState(senders[0]?.id || "")
   const [to, setTo] = useState(creator.platformEmail || "")

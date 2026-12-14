@@ -51,7 +51,7 @@ function BusinessNav({ overview, accountPhotoUrl, inboxUnreadByMailbox, business
     if (item.path === "/business/account" || item.path === "/business/profile") return false
     if (item.path === "/business/inbox") return canOpenBusinessInbox(overview)
     if (item.path === "/business/creators") return overview.membership.permissions.canSearchCreators
-    if (item.path === "/business/campaigns") return overview.membership.permissions.canManageCampaigns
+    if (item.path === "/business/campaigns") return overview.membership.permissions.canViewCampaigns
     return true
   })
   const accountItem = NAV_ITEMS.find((item) => item.path === "/business/account")!

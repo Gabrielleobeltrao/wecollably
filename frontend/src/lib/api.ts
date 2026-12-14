@@ -850,6 +850,10 @@ export type BusinessAccessPermissions = {
   canManageCreatorVisibility: boolean
   canManageTeam: boolean
   canManageRoles: boolean
+  canViewCampaigns: boolean
+  canCreateCampaigns: boolean
+  canManageCampaignApplications: boolean
+  /** @deprecated Legacy aggregate retained for older Business API responses. */
   canManageCampaigns: boolean
   /** null grants access to all current and future addresses. */
   mailboxIds: string[] | null
