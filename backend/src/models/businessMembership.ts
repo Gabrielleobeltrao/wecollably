@@ -19,6 +19,10 @@ export type BusinessAccessPermissions = {
   canManageCreatorVisibility: boolean
   canManageTeam: boolean
   canManageRoles: boolean
+  canViewCampaigns: boolean
+  canCreateCampaigns: boolean
+  canManageCampaignApplications: boolean
+  /** @deprecated Legacy aggregate retained for stored-role compatibility. */
   canManageCampaigns: boolean
   /** null means every present and future mailbox; [] means no mailbox. */
   mailboxIds: string[] | null
@@ -42,6 +46,11 @@ export const BUSINESS_ACCESS_PERMISSIONS_SCHEMA = new Schema({
   canManageCreatorVisibility: { type: Boolean, default: false },
   canManageTeam: { type: Boolean, default: false },
   canManageRoles: { type: Boolean, default: false },
+  // Undefined defaults let the resolver distinguish legacy records that only
+  // stored canManageCampaigns from roles with explicit granular campaign access.
+  canViewCampaigns: { type: Boolean, default: undefined },
+  canCreateCampaigns: { type: Boolean, default: undefined },
+  canManageCampaignApplications: { type: Boolean, default: undefined },
   canManageCampaigns: { type: Boolean, default: false },
   mailboxIds: { type: [String], default: null },
   mailboxPermissions: { type: [BUSINESS_MAILBOX_PERMISSION_SCHEMA], default: undefined },
@@ -56,6 +65,9 @@ export const EMPTY_BUSINESS_PERMISSIONS: BusinessAccessPermissions = {
   canManageCreatorVisibility: false,
   canManageTeam: false,
   canManageRoles: false,
+  canViewCampaigns: false,
+  canCreateCampaigns: false,
+  canManageCampaignApplications: false,
   canManageCampaigns: false,
   mailboxIds: [],
   mailboxPermissions: [],
@@ -71,6 +83,9 @@ function fullBusinessPermissions(): BusinessAccessPermissions {
     canManageCreatorVisibility: true,
     canManageTeam: true,
     canManageRoles: true,
+    canViewCampaigns: true,
+    canCreateCampaigns: true,
+    canManageCampaignApplications: true,
     canManageCampaigns: true,
     mailboxIds: null,
   }
@@ -95,6 +110,10 @@ export function resolveBusinessAccessPermissions(member: any): BusinessAccessPer
     canManageCreatorVisibility: false,
     canManageTeam: false,
     canManageRoles: false,
+    canViewCampaigns: false,
+    canCreateCampaigns: false,
+    canManageCampaignApplications: false,
+    canManageCampaigns: false,
     mailboxIds: null,
   }
   const overrides = member?.permissionOverrides || {}
@@ -133,7 +152,6 @@ export function resolveBusinessAccessPermissions(member: any): BusinessAccessPer
   const scalarKeys = [
     "canReadInbox", "canManageInbox", "canSendEmail", "canSearchCreators",
     "canEditBusinessProfile", "canManageCreatorVisibility", "canManageTeam", "canManageRoles",
-    "canManageCampaigns",
   ] as const
   const mergedScalars: Record<string, boolean> = {}
   for (const key of scalarKeys) {
@@ -144,6 +162,23 @@ export function resolveBusinessAccessPermissions(member: any): BusinessAccessPer
       : typeof directValue === "boolean" ? directValue
         : baseValue === true
   }
+  const legacyCampaignDefault = typeof defaults?.canManageCampaigns === "boolean" ? defaults.canManageCampaigns : false
+  const legacyCampaignDirect = typeof directPermissions?.canManageCampaigns === "boolean" ? directPermissions.canManageCampaigns : undefined
+  const legacyCampaignOverride = typeof overrides?.canManageCampaigns === "boolean" ? overrides.canManageCampaigns : undefined
+  const campaignKeys = ["canViewCampaigns", "canCreateCampaigns", "canManageCampaignApplications"] as const
+  for (const key of campaignKeys) {
+    const baseValue = typeof defaults?.[key] === "boolean" ? defaults[key] : legacyCampaignDefault
+    const directValue = typeof directPermissions?.[key] === "boolean"
+      ? directPermissions[key]
+      : legacyCampaignDirect
+    const overrideValue = typeof overrides?.[key] === "boolean"
+      ? overrides[key]
+      : legacyCampaignOverride
+    mergedScalars[key] = typeof overrideValue === "boolean" ? overrideValue
+      : typeof directValue === "boolean" ? directValue
+        : baseValue === true
+  }
+  mergedScalars.canManageCampaigns = campaignKeys.some((key) => mergedScalars[key] === true)
   if (mailboxPermissions) {
     const canReadInbox = mailboxPermissions.some((permission: BusinessMailboxPermission) => permission.canReadInbox)
     const canManageInbox = mailboxPermissions.some((permission: BusinessMailboxPermission) => permission.canManageInbox)
@@ -159,6 +194,9 @@ export function resolveBusinessAccessPermissions(member: any): BusinessAccessPer
       canManageCreatorVisibility: mergedScalars.canManageCreatorVisibility,
       canManageTeam: mergedScalars.canManageTeam,
       canManageRoles: mergedScalars.canManageRoles,
+      canViewCampaigns: mergedScalars.canViewCampaigns,
+      canCreateCampaigns: mergedScalars.canCreateCampaigns,
+      canManageCampaignApplications: mergedScalars.canManageCampaignApplications,
       canManageCampaigns: mergedScalars.canManageCampaigns,
       mailboxIds,
       mailboxPermissions,
@@ -177,6 +215,9 @@ export function resolveBusinessAccessPermissions(member: any): BusinessAccessPer
     canManageCreatorVisibility: mergedScalars.canManageCreatorVisibility,
     canManageTeam: mergedScalars.canManageTeam,
     canManageRoles: mergedScalars.canManageRoles,
+    canViewCampaigns: mergedScalars.canViewCampaigns,
+    canCreateCampaigns: mergedScalars.canCreateCampaigns,
+    canManageCampaignApplications: mergedScalars.canManageCampaignApplications,
     canManageCampaigns: mergedScalars.canManageCampaigns,
     mailboxIds: mergedScalars.canReadInbox ? mailboxIds : [],
   }

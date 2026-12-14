@@ -18,7 +18,7 @@ export function canOpenBusinessPath(pathname: string, overview: BusinessWorkspac
     return overview.membership.permissions.canSearchCreators
   }
   if (pathname === "/business/campaigns" || pathname.startsWith("/business/campaigns/")) {
-    return overview.membership.permissions.canManageCampaigns
+    return overview.membership.permissions.canViewCampaigns
   }
   if (pathname === "/business/manage" || pathname.startsWith("/business/manage/")) {
     return ["owner", "admin"].includes(overview.membership.role)

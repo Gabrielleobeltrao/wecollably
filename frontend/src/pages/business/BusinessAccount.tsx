@@ -73,7 +73,9 @@ export default function BusinessAccount() {
     { key: "canEditBusinessProfile", label: "Edit the Business profile" },
     { key: "canManageTeam", label: "Manage team accounts" },
     { key: "canManageRoles", label: "Manage custom roles" },
-    { key: "canManageCampaigns", label: "Manage campaigns and applications" },
+    { key: "canViewCampaigns", label: "View campaigns and applicants" },
+    { key: "canCreateCampaigns", label: "Create and manage campaigns" },
+    { key: "canManageCampaignApplications", label: "Review creator applications" },
     { key: "canManageCreatorVisibility", label: "Manage creator-facing email visibility" },
   ] as const
   const enabledPermissionCount = permissionItems.filter((item) => permissions[item.key]).length

@@ -35,11 +35,13 @@ const INVITABLE_ROLES = ASSIGNABLE_ROLES
 const BUSINESS_PERMISSION_KEYS = [
   "canReadInbox", "canManageInbox", "canSendEmail", "canSearchCreators", "canEditBusinessProfile",
   "canManageCreatorVisibility", "canManageTeam", "canManageRoles",
+  "canViewCampaigns", "canCreateCampaigns", "canManageCampaignApplications",
   "canManageCampaigns",
 ] as const
 const FULL_BUSINESS_PERMISSIONS: BusinessAccessPermissions = {
   canReadInbox: true, canManageInbox: true, canSendEmail: true, canSearchCreators: true,
   canEditBusinessProfile: true, canManageCreatorVisibility: true, canManageTeam: true, canManageRoles: true,
+  canViewCampaigns: true, canCreateCampaigns: true, canManageCampaignApplications: true,
   canManageCampaigns: true,
   mailboxIds: null,
 }
@@ -571,6 +573,15 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
   if (!raw || typeof raw !== "object") throw new Error("business_permissions_required")
   if (role === "admin") return { ...FULL_BUSINESS_PERMISSIONS }
 
+  const hasGranularCampaignPermissions = ["canViewCampaigns", "canCreateCampaigns", "canManageCampaignApplications"]
+    .some((key) => typeof raw[key] === "boolean")
+  const campaignPermissions = {
+    canViewCampaigns: hasGranularCampaignPermissions ? raw.canViewCampaigns === true : raw.canManageCampaigns === true,
+    canCreateCampaigns: hasGranularCampaignPermissions ? raw.canCreateCampaigns === true : raw.canManageCampaigns === true,
+    canManageCampaignApplications: hasGranularCampaignPermissions ? raw.canManageCampaignApplications === true : raw.canManageCampaigns === true,
+  }
+  const canManageCampaigns = Object.values(campaignPermissions).some(Boolean)
+
   if (Array.isArray(raw.mailboxPermissions)) {
     if (raw.mailboxPermissions.length > 100) throw new Error("business_mailbox_access_invalid")
     const permissionsByMailbox = new Map<string, BusinessMailboxPermission>()
@@ -595,7 +606,8 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
       canManageCreatorVisibility: raw.canManageCreatorVisibility === true,
       canManageTeam: raw.canManageTeam === true,
       canManageRoles: raw.canManageRoles === true,
-      canManageCampaigns: raw.canManageCampaigns === true,
+      ...campaignPermissions,
+      canManageCampaigns,
       mailboxIds,
       mailboxPermissions,
     }
@@ -609,7 +621,6 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
   const canManageCreatorVisibility = raw.canManageCreatorVisibility === true
   const canManageTeam = raw.canManageTeam === true
   const canManageRoles = raw.canManageRoles === true
-  const canManageCampaigns = raw.canManageCampaigns === true
   if ((canManageInbox || canSendEmail) && !canReadInbox) throw new Error("inbox_read_required_for_manage_or_send")
   let mailboxIds: string[] | null
   if (raw.mailboxIds === null) mailboxIds = null
@@ -618,7 +629,7 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
     if (mailboxIds.some((id) => !mongoose.isValidObjectId(id))) throw new Error("business_mailbox_id_invalid")
   } else throw new Error("business_mailbox_access_invalid")
   if (!canReadInbox) mailboxIds = []
-  return { canReadInbox, canManageInbox, canSendEmail, canSearchCreators, canEditBusinessProfile, canManageCreatorVisibility, canManageTeam, canManageRoles, canManageCampaigns, mailboxIds }
+  return { canReadInbox, canManageInbox, canSendEmail, canSearchCreators, canEditBusinessProfile, canManageCreatorVisibility, canManageTeam, canManageRoles, ...campaignPermissions, canManageCampaigns, mailboxIds }
 }
 
 async function validateWorkspaceMailboxIds(workspaceId: unknown, mailboxIds: string[] | null) {
@@ -666,7 +677,7 @@ function isWorkspaceAdmin(req: Request) {
 async function canGrantBusinessPermissions(req: Request, candidate: BusinessAccessPermissions) {
   if (isWorkspaceAdmin(req)) return true
   const actor = resolveBusinessAccessPermissions(req.businessMembership)
-  for (const key of ["canSearchCreators", "canEditBusinessProfile", "canManageCreatorVisibility", "canManageTeam", "canManageRoles", "canManageCampaigns"] as const) {
+  for (const key of ["canSearchCreators", "canEditBusinessProfile", "canManageCreatorVisibility", "canManageTeam", "canManageRoles", "canViewCampaigns", "canCreateCampaigns", "canManageCampaignApplications"] as const) {
     if (candidate[key] && !actor[key]) return false
   }
   if (candidate.mailboxIds === null && !candidate.mailboxPermissions) {

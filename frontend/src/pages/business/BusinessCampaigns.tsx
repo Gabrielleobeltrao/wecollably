@@ -113,6 +113,16 @@ function ApplicationStatus({ status }: { status: BusinessCampaignApplication["st
 export default function BusinessCampaigns() {
   const { overview } = useBusinessWorkspace()
   const navigate = useNavigate()
+  const permissions = overview.membership.permissions
+  const canCreateCampaigns = permissions.canCreateCampaigns === true
+  const canManageCampaignApplications = permissions.canManageCampaignApplications === true
+  const canSendCampaignContact = ["owner", "admin"].includes(overview.membership.role)
+    || overview.mailboxes.some((mailbox) => {
+      if (!mailbox.isActive) return false
+      if (permissions.mailboxPermissions) return permissions.mailboxPermissions.some((item) => item.mailboxId === mailbox.id && item.canSendEmail)
+      const inScope = permissions.mailboxIds === null || permissions.mailboxIds.includes(mailbox.id)
+      return permissions.canReadInbox && permissions.canSendEmail && inScope
+    })
   const [filter, setFilter] = useState<CampaignFilter>("all")
   const [campaigns, setCampaigns] = useState<BusinessCampaign[]>([])
   const [selectedId, setSelectedId] = useState("")
@@ -188,16 +198,18 @@ export default function BusinessCampaigns() {
   const applicationCount = useMemo(() => campaigns.reduce((sum, campaign) => sum + campaign.applicationCount, 0), [campaigns])
 
   function openCreate() {
+    if (!canCreateCampaigns) return
     setSelectedId(""); setEditing(null); setForm(emptyForm()); setError(""); setNotice(""); setFormOpen(true)
   }
 
   function openEdit(campaign: BusinessCampaign) {
+    if (!canCreateCampaigns) return
     setSelectedId(""); setEditing(campaign); setForm(campaignForm(campaign)); setError(""); setNotice(""); setFormOpen(true)
   }
 
   async function saveCampaign(event: FormEvent) {
     event.preventDefault()
-    if (saving) return
+    if (saving || !canCreateCampaigns) return
     setSaving(true); setError("")
     try {
       const payload = toPayload(form)
@@ -215,7 +227,7 @@ export default function BusinessCampaigns() {
   }
 
   async function changeStatus(status: BusinessCampaign["status"]) {
-    if (!selected) return
+    if (!selected || !canCreateCampaigns) return
     setSaving(true); setError("")
     try {
       await updateBusinessCampaignStatus(selected.id, status)
@@ -227,7 +239,7 @@ export default function BusinessCampaigns() {
   }
 
   async function decide(application: BusinessCampaignApplication, status: "accepted" | "declined") {
-    if (decisionId) return
+    if (decisionId || !canManageCampaignApplications) return
     setDecisionId(application.id); setError("")
     try {
       const result = await decideBusinessCampaignApplication(application.id, status)
@@ -294,7 +306,7 @@ export default function BusinessCampaigns() {
         <h1 className="text-2xl font-extrabold tracking-tight text-[#2f2b54]">Campaigns</h1>
         <p className="mt-1 max-w-2xl text-sm leading-5 text-[#77718f]">Create opportunities and review creator applications.</p>
       </div>
-      <button type="button" onClick={openCreate} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#6f6aa1] px-4 text-xs font-bold text-white transition hover:opacity-90"><Plus size={15} /> Create campaign</button>
+      {canCreateCampaigns && <button type="button" onClick={openCreate} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#6f6aa1] px-4 text-xs font-bold text-white transition hover:opacity-90"><Plus size={15} /> Create campaign</button>}
     </header>
 
     <section className="grid gap-3 sm:grid-cols-3" aria-label="Campaign overview">
@@ -313,7 +325,7 @@ export default function BusinessCampaigns() {
       </div>
 
       {listLoading ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{[1, 2, 3].map((item) => <div key={item} className="h-64 animate-pulse rounded-3xl bg-[#f6f4fa]" />)}</div>
-        : visibleCampaigns.length === 0 ? <div className="rounded-3xl border border-dashed border-[#ddd7ea] bg-white px-5 py-12 text-center"><div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[#f2eef9] text-[#6c5ca6]"><Megaphone size={20} /></div><p className="mt-3 text-sm font-bold text-[#2f2b54]">{filter === "all" ? "No campaigns yet" : `No ${statusLabel(filter).toLowerCase()} campaigns`}</p><p className="mt-1 text-xs leading-5 text-[#8b849c]">Create an opportunity to invite creators to apply.</p>{filter === "all" && <button type="button" onClick={openCreate} className="mt-4 text-xs font-bold text-[#5e51a8] hover:underline">Create a campaign</button>}</div>
+        : visibleCampaigns.length === 0 ? <div className="rounded-3xl border border-dashed border-[#ddd7ea] bg-white px-5 py-12 text-center"><div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[#f2eef9] text-[#6c5ca6]"><Megaphone size={20} /></div><p className="mt-3 text-sm font-bold text-[#2f2b54]">{filter === "all" ? "No campaigns yet" : `No ${statusLabel(filter).toLowerCase()} campaigns`}</p><p className="mt-1 text-xs leading-5 text-[#8b849c]">{canCreateCampaigns ? "Create an opportunity to invite creators to apply." : "Campaigns created by your Business will appear here."}</p>{filter === "all" && canCreateCampaigns && <button type="button" onClick={openCreate} className="mt-4 text-xs font-bold text-[#5e51a8] hover:underline">Create a campaign</button>}</div>
           : <div className="grid items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {visibleCampaigns.map((campaign) => <button key={campaign.id} type="button" onClick={() => setSelectedId(campaign.id)} className="group flex min-h-[270px] flex-col rounded-3xl border border-[#e8e5f0] bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#c9c1dd] hover:shadow-md">
               <div className="flex items-center justify-between gap-2"><div className="flex min-w-0 flex-wrap items-center gap-2"><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${campaign.status === "open" ? "bg-emerald-50 text-emerald-700" : campaign.status === "draft" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>{statusLabel(campaign.status)}</span>{campaign.pendingApplicationCount > 0 && <span aria-label={`${campaign.pendingApplicationCount} pending applications`} title={`${campaign.pendingApplicationCount} pending applications`} className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-extrabold text-amber-800"><Clock3 size={12} />{campaign.pendingApplicationCount} pending</span>}</div><span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-[#9a94a7]"><CalendarDays size={12} />{dateLabel(campaign.applicationDeadline)}</span></div>
@@ -328,7 +340,7 @@ export default function BusinessCampaigns() {
 
     {selectedId && <Portal><div className="fixed inset-0 z-[1300] flex items-center justify-center bg-[#211d36]/55 p-0 backdrop-blur-sm sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setSelectedId("") }}>
       <section role="dialog" aria-modal="true" aria-labelledby="campaign-detail-title" className="flex h-[100dvh] w-full max-w-5xl flex-col overflow-hidden bg-white shadow-2xl sm:max-h-[92vh] sm:rounded-3xl">
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#eeeaf4] px-5 py-4 sm:px-7"><div className="min-w-0"><div className="mb-1 flex flex-wrap items-center gap-2"><span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8f83b4]">Campaign overview</span>{selected && <span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${selected.status === "open" ? "bg-emerald-50 text-emerald-700" : selected.status === "draft" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>{statusLabel(selected.status)}</span>}</div><h2 id="campaign-detail-title" className="truncate text-lg font-extrabold text-[#2f2b54]">{selected?.title || "Campaign details"}</h2></div><div className="flex shrink-0 items-center gap-2">{selected && <><button type="button" onClick={() => openEdit(selected)} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#e6e1ef] px-3.5 text-xs font-bold text-[#5e51a8] hover:bg-[#faf8ff]"><Pencil size={13} /> Edit</button>{selected.status === "open" ? <button type="button" disabled={saving} onClick={() => void changeStatus("closed")} className="h-9 rounded-full border border-[#e6e1ef] px-3.5 text-xs font-bold text-[#64748b] hover:bg-[#f8f9fb] disabled:opacity-50">Close</button> : selected.status !== "archived" && <button type="button" disabled={saving} onClick={() => void changeStatus("open")} className="h-9 rounded-full bg-[#2f2b54] px-3.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50">Open campaign</button>}</>}<button type="button" onClick={() => setSelectedId("")} aria-label="Close campaign details" className="flex h-9 w-9 items-center justify-center rounded-full text-[#817a92] hover:bg-[#f5f3f8]"><X size={18} /></button></div></header>
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#eeeaf4] px-5 py-4 sm:px-7"><div className="min-w-0"><div className="mb-1 flex flex-wrap items-center gap-2"><span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8f83b4]">Campaign overview</span>{selected && <span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${selected.status === "open" ? "bg-emerald-50 text-emerald-700" : selected.status === "draft" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>{statusLabel(selected.status)}</span>}</div><h2 id="campaign-detail-title" className="truncate text-lg font-extrabold text-[#2f2b54]">{selected?.title || "Campaign details"}</h2></div><div className="flex shrink-0 items-center gap-2">{selected && canCreateCampaigns && <><button type="button" onClick={() => openEdit(selected)} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#e6e1ef] px-3.5 text-xs font-bold text-[#5e51a8] hover:bg-[#faf8ff]"><Pencil size={13} /> Edit</button>{selected.status === "open" ? <button type="button" disabled={saving} onClick={() => void changeStatus("closed")} className="h-9 rounded-full border border-[#e6e1ef] px-3.5 text-xs font-bold text-[#64748b] hover:bg-[#f8f9fb] disabled:opacity-50">Close</button> : selected.status !== "archived" && <button type="button" disabled={saving} onClick={() => void changeStatus("open")} className="h-9 rounded-full bg-[#2f2b54] px-3.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50">Open campaign</button>}</>}<button type="button" onClick={() => setSelectedId("")} aria-label="Close campaign details" className="flex h-9 w-9 items-center justify-center rounded-full text-[#817a92] hover:bg-[#f5f3f8]"><X size={18} /></button></div></header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6 lg:flex lg:flex-col lg:overflow-hidden">
           {detailLoading || !selected ? <div className="space-y-4 animate-pulse lg:min-h-0 lg:flex-1"><div className="grid gap-3 sm:grid-cols-2">{[1, 2, 3, 4].map((item) => <div key={item} className="h-20 rounded-2xl bg-[#f4f1f8]" />)}</div><div className="h-32 rounded-2xl bg-[#f8f6fb]" /><div className="h-48 rounded-2xl bg-[#f8f6fb]" /></div>
             : <>
@@ -356,7 +368,7 @@ export default function BusinessCampaigns() {
                     {application.decisionNote && <p className="mt-2 text-xs text-[#77718f]">Your note: {application.decisionNote}</p>}
                     <div className="mt-3 flex flex-wrap justify-end gap-2">{application.businessContactConversationId && application.businessContactMailboxId
                       ? <button type="button" onClick={() => openApplicationConversation(application)} className="relative inline-flex h-9 items-center gap-1.5 rounded-full border border-[#ded6ed] px-3.5 text-xs font-bold text-[#5e51a8] hover:bg-[#f8f5fc]"><MessageCircle size={14} /> Open conversation{application.conversationUnreadCount > 0 && <span aria-label={`${application.conversationUnreadCount} unread replies`} className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-[#bf2d99] px-1.5 py-0.5 text-[9px] font-extrabold leading-none text-white">{application.conversationUnreadCount > 99 ? "99+" : application.conversationUnreadCount}</span>}</button>
-                      : <button type="button" disabled={!application.creator.username || !overview.mailDomain} title={!application.creator.username ? "Creator contact address unavailable" : "Contact this creator"} onClick={() => openCreatorContact(application)} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#ded6ed] px-3.5 text-xs font-bold text-[#5e51a8] hover:bg-[#f8f5fc] disabled:cursor-not-allowed disabled:opacity-50"><Mail size={14} /> Contact creator</button>}{application.status === "pending" && <><button type="button" disabled={!!decisionId} onClick={() => void decide(application, "declined")} className="h-9 rounded-full border border-[#e6e1ef] px-4 text-xs font-bold text-[#6f687d] hover:bg-[#f8f7fa] disabled:opacity-50">{decisionId === application.id ? "Saving…" : "Decline"}</button><button type="button" disabled={!!decisionId} onClick={() => void decide(application, "accepted")} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"><Check size={14} /> Accept</button></>}</div>
+                      : <button type="button" disabled={!application.creator.username || !overview.mailDomain || !canSendCampaignContact} title={!application.creator.username ? "Creator contact address unavailable" : !canSendCampaignContact ? "No active inbox has Send permission for your account" : "Contact this creator"} onClick={() => openCreatorContact(application)} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#ded6ed] px-3.5 text-xs font-bold text-[#5e51a8] hover:bg-[#f8f5fc] disabled:cursor-not-allowed disabled:opacity-50"><Mail size={14} /> Contact creator</button>}{application.status === "pending" && canManageCampaignApplications && <><button type="button" disabled={!!decisionId} onClick={() => void decide(application, "declined")} className="h-9 rounded-full border border-[#e6e1ef] px-4 text-xs font-bold text-[#6f687d] hover:bg-[#f8f7fa] disabled:opacity-50">{decisionId === application.id ? "Saving…" : "Decline"}</button><button type="button" disabled={!!decisionId} onClick={() => void decide(application, "accepted")} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"><Check size={14} /> Accept</button></>}</div>
                   </article>)}</div>}
                 </section>
               </div>

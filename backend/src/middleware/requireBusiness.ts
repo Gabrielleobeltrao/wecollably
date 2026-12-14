@@ -151,7 +151,10 @@ export function requireBusinessPermission(permission: BusinessPermissionKey) {
               : permission === "canEditBusinessProfile" ? "business_profile_edit_permission_required"
                 : permission === "canManageCreatorVisibility" ? "business_creator_visibility_permission_required"
                   : permission === "canManageRoles" ? "business_roles_manage_permission_required"
-                : permission === "canManageCampaigns" ? "business_campaigns_manage_permission_required"
+                  : permission === "canViewCampaigns" ? "business_campaigns_view_permission_required"
+                    : permission === "canCreateCampaigns" ? "business_campaigns_create_permission_required"
+                      : permission === "canManageCampaignApplications" ? "business_campaign_applications_manage_permission_required"
+                        : permission === "canManageCampaigns" ? "business_campaigns_manage_permission_required"
                     : "business_team_manage_permission_required"
       return res.status(403).json({ error })
     }
