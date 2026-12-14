@@ -8,7 +8,9 @@
  * Não cobra créditos do user — é tooling admin. Cost é absorvido pela org.
  */
 
-const MODEL = "gpt-4o-mini"
+import { getAiAgentModelConfig } from "./aiTeamCatalog.js"
+
+const AGENT_ID = "platform-marketing-writer" as const
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 
 export type MktTone =
@@ -98,16 +100,20 @@ export async function generateMarketingTemplate(opts: {
   apiKey: string
 }): Promise<{
   template: GeneratedMarketingTemplate
+  agentId: typeof AGENT_ID
+  model: string
   usage: { promptTokens: number; completionTokens: number; totalTokens: number }
 }> {
+  const modelConfig = getAiAgentModelConfig(AGENT_ID)
   const messages = [
     { role: "system" as const, content: SYSTEM_PROMPT },
     { role: "user"   as const, content: userPrompt(opts) },
   ]
   const reqBody = {
-    model: MODEL,
-    temperature: 0.85,
+    model: modelConfig.model,
+    reasoning_effort: modelConfig.reasoningEffort,
     messages,
+    store: false,
     response_format: { type: "json_object" } as const,
   }
   const resp = await fetch(OPENAI_URL, {
@@ -139,6 +145,8 @@ export async function generateMarketingTemplate(opts: {
 
   return {
     template,
+    agentId: AGENT_ID,
+    model: String(data?.model || modelConfig.model),
     usage: {
       promptTokens:     data?.usage?.prompt_tokens     || 0,
       completionTokens: data?.usage?.completion_tokens || 0,

@@ -4,6 +4,8 @@ import { User } from "../models/user.js"
 import { MarketingCampaign, MarketingSend, EmailTrigger, MarketingTemplate } from "../models/marketing.js"
 import { countRecipients, dispatchCampaign, dispatchTrigger, validateRecipientFilter } from "../services/marketingMailer.js"
 import { getNoReplyAddress, resolveAdminSenderAddress } from "../services/adminEmail.js"
+import { AiTeamExecution } from "../models/aiTeamExecution.js"
+import { estimateAiModelCostUsd } from "../services/aiModelCosts.js"
 import {
   generateMarketingTemplate,
   MKT_TONE_VALUES, MKT_LENGTH_VALUES, MKT_LANGUAGE_VALUES,
@@ -540,7 +542,46 @@ export async function aiGenerateMarketingTemplate(req: Request, res: Response) {
     const tone     = MKT_TONE_VALUES.includes(body.tone)         ? body.tone     as MktTone     : undefined
     const length   = MKT_LENGTH_VALUES.includes(body.length)     ? body.length   as MktLength   : undefined
     const language = MKT_LANGUAGE_VALUES.includes(body.language) ? body.language as MktLanguage : undefined
-    const { template } = await generateMarketingTemplate({ prompt, tone, length, language, apiKey })
+    const generationStartedAt = Date.now()
+    const { template, agentId, model, usage } = await generateMarketingTemplate({ prompt, tone, length, language, apiKey })
+    const adminUserId = getUserId(req)
+    if (adminUserId && mongoose.isValidObjectId(adminUserId)) {
+      const durationMs = Math.max(0, Date.now() - generationStartedAt)
+      const estimatedCostUsd = estimateAiModelCostUsd(model, usage.promptTokens, usage.completionTokens)
+      const now = new Date()
+      AiTeamExecution.create({
+        userId: new mongoose.Types.ObjectId(adminUserId),
+        trigger: "event",
+        status: "succeeded",
+        intent: "platform_marketing_template_draft",
+        requestSummary: "Admin requested a platform-to-creator marketing email draft.",
+        resultSummary: "Returned an editable marketing email draft; no template or campaign was saved or sent.",
+        planSnapshot: "admin",
+        model,
+        inputTokens: usage.promptTokens,
+        outputTokens: usage.completionTokens,
+        creditsCharged: 0,
+        estimatedCostUsd,
+        durationMs,
+        steps: [{
+          agentId,
+          agentName: "Platform Marketing Writer",
+          kind: "specialist",
+          status: "succeeded",
+          model,
+          promptSummary: "Draft a platform-to-creator email from the admin's campaign goal and selected style options.",
+          outputSummary: "Generated a reviewable subject and email-safe HTML draft. The admin remains responsible for saving and sending it.",
+          durationMs,
+          inputTokens: usage.promptTokens,
+          outputTokens: usage.completionTokens,
+          creditsCharged: 0,
+          estimatedCostUsd,
+        }],
+        startedAt: new Date(now.getTime() - durationMs),
+        createdAt: now,
+        completedAt: now,
+      }).catch((error) => console.error("[marketing.ai] execution log failed:", error?.name || "database_error"))
+    }
     return res.json({ data: template })
   } catch (e: any) {
     const code = e?.message || "ai_failed"

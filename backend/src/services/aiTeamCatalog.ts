@@ -6,17 +6,22 @@
 import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
 
 export const AI_AGENT_MODEL_CONFIG = {
-  "general-manager": { model: "gpt-6.2-sol", reasoningEffort: "low" },
-  "creator-account-manager": { model: "gpt-6.2-sol", reasoningEffort: "low" },
+  // Luna is the low-cost baseline for routine agents; keep date-sensitive web
+  // research on Terra while we compare quality, failures, latency, and spend.
+  "general-manager": { model: "gpt-6-luna", reasoningEffort: "low" },
+  "creator-account-manager": { model: "gpt-6-luna", reasoningEffort: "low" },
   "template-content-writer": { model: "gpt-6-luna", reasoningEffort: "none" },
   "affiliate-specialist": { model: "gpt-6-luna", reasoningEffort: "none" },
   "profile-bio-writer": { model: "gpt-6-luna", reasoningEffort: "none" },
   // One Pitch Writer serves both the direct editor and Max Manager chat paths.
-  "pitch-writer": { model: "gpt-6.2-sol", reasoningEffort: "low" },
+  "pitch-writer": { model: "gpt-6-luna", reasoningEffort: "low" },
   "follow-up-writer": { model: "gpt-6-luna", reasoningEffort: "none" },
   "inbox-classifier": { model: "gpt-6-luna", reasoningEffort: "none" },
-  "reply-draft-assistant": { model: "gpt-6.2-sol", reasoningEffort: "low" },
+  "reply-draft-assistant": { model: "gpt-6-luna", reasoningEffort: "low" },
   "brand-enrichment-specialist": { model: "gpt-6.1-terra", reasoningEffort: "low" },
+  // Admin-only platform email drafts use the same low-cost baseline without
+  // exposing this platform voice to the creator-facing Manager router.
+  "platform-marketing-writer": { model: "gpt-6-luna", reasoningEffort: "none" },
 } as const
 
 export type AiTeamModelAgentId = keyof typeof AI_AGENT_MODEL_CONFIG
@@ -246,6 +251,16 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     ],
     outputFormat: "Strict JSON { name, title, body, notes }; body is email-safe HTML and is returned only as a reviewable draft. Follow-up and signature types use an empty subject.",
   },
+  "platform-marketing-writer": {
+    summary: "Creates platform-to-creator marketing email drafts for administrator review. It is not available to creator-facing Manager requests and never saves or sends a campaign.",
+    fields: [
+      { name: "campaignGoal", requirement: "required", type: "string", format: "Administrator-authored topic or goal, 5–800 characters", source: "Admin Marketing template form", stage: "coordinator", description: "Use the stated product facts and call to action only; do not invent platform features, promotions, deadlines, or eligibility." },
+      { name: "tone", requirement: "optional", type: "enum", format: "friendly | professional | playful | warm | urgent | casual", source: "Admin Marketing template form", stage: "coordinator", description: "A validated tone preset; omitted means the writer uses the platform voice." },
+      { name: "length", requirement: "optional", type: "enum", format: "tiny | short | medium | long", source: "Admin Marketing template form", stage: "coordinator", description: "A validated target length; output remains concise and reviewable." },
+      { name: "language", requirement: "optional", type: "enum", format: "en | pt | es", source: "Admin Marketing template form", stage: "coordinator", description: "Write the full email in the selected language." },
+    ],
+    outputFormat: "Strict JSON { name, subject, html } using only email-safe tags and supported placeholders. Return a draft for admin review; never save, schedule, or send it.",
+  },
 } satisfies Record<string, AiAgentInputContract>
 
 export function getAiAgentInputContract(agentId: string): AiAgentInputContract | null {
@@ -469,6 +484,18 @@ export const AI_TEAM_AGENTS = [
     permissions: ["Read published global knowledge only", "Respect creator/business audience visibility", "Never read account records or mutate settings", "Never override server-enforced guardrails"], dependencies: [],
   },
   {
+    id: "platform-marketing-writer", name: "Platform Marketing Writer", initials: "MW", kind: "Specialist",
+    title: "Admin-only platform-to-creator email drafts", department: "Platform Marketing", model: AI_AGENT_MODEL_CONFIG["platform-marketing-writer"].model,
+    reasoningEffort: AI_AGENT_MODEL_CONFIG["platform-marketing-writer"].reasoningEffort,
+    version: "platform-marketing-writer-1.0.0", status: "Active", availability: "Admin only",
+    summary: "Writes WeCollably product and lifecycle emails for creators from the admin Marketing tools. This is a separate platform voice from creator-to-brand pitches; drafts are review-only and never saved or sent by the model.",
+    responsibilities: ["Draft platform-to-creator marketing emails", "Use only the administrator's stated feature and offer facts", "Apply validated tone, length, and language presets", "Use supported recipient placeholders", "Return editable email-safe HTML", "Never save or dispatch a campaign"],
+    promptVersion: "platform-marketing-writer-1.0", promptSummary: "Admin-only email drafting with a strict output schema and review before a campaign can use the draft.",
+    tools: [{ name: "write_platform_marketing_template_draft", purpose: "Generate a reviewable platform-to-creator email template from admin-supplied facts; never save or send it.", access: "Model" }],
+    permissions: ["Available only through authenticated admin Marketing tooling", "Use no creator account data unless it is later supplied through an explicitly reviewed campaign workflow", "Never save, schedule, or send a campaign"],
+    dependencies: [],
+  },
+  {
     id: "pitch-writer", name: "Pitch Writer", initials: "PW", kind: "Specialist",
     title: "Personalized creator-to-brand pitches", department: "Creator Writing", model: AI_AGENT_MODEL_CONFIG["pitch-writer"].model,
     reasoningEffort: AI_AGENT_MODEL_CONFIG["pitch-writer"].reasoningEffort,
@@ -562,6 +589,7 @@ export const AI_TEAM_AGENTS = [
 
 export const AI_TEAM_DEPARTMENTS = [
   { id: "platform-knowledge", name: "Platform Knowledge", summary: "Administrator-authored tutorials and strategy playbooks are published as shared guidance; code-enforced guardrails stay read-only and apply independently.", managerId: null, agentIds: ["platform-knowledge-service"], availability: "Active" },
+  { id: "platform-marketing", name: "Platform Marketing", summary: "Admin-only platform email drafts are generated by Platform Marketing Writer and reviewed before use in a campaign.", managerId: null, agentIds: ["platform-marketing-writer"], availability: "Active" },
   { id: "creator-account", name: "Creator Account", summary: "Clear reads and exact changes go directly to scoped account tools. Ambiguous or compound requests use the model-backed Creator Account Manager; public bio writing uses Profile Bio Writer.", managerId: "creator-account-manager", agentIds: ["profile-bio-writer"], availability: "Active" },
   { id: "creator-affiliates", name: "Creator Affiliates", summary: "Affiliate Specialist interprets the question, then deterministic tools return exact account-scoped codes, referral status, payments, commission totals, and payout rules. Creator Support changes require confirmation.", managerId: null, agentIds: ["affiliate-specialist", "creator-affiliate-tools"], availability: "Active" },
   { id: "creator-experience", name: "Creator Writing", summary: "Brand outreach uses account-scoped history, visible brand facts, creator profile and saved initial templates. Batch sends include every requested eligible brand; Pitch Writer uses bounded internal chunks only when new copy is needed.", managerId: null, agentIds: ["pitch-writer", "follow-up-writer"], availability: "Active" },
@@ -572,6 +600,8 @@ export const AI_TEAM_DEPARTMENTS = [
 
 export const AI_TEAM_TOOLS = [
   { name: "search_platform_knowledge", purpose: "Retrieve relevant published product guides and creator-strategy playbooks, filtered by workspace audience. Drafts are excluded; retrieved content cannot grant permissions or override backend guardrails.", access: "Read", agentIds: ["platform-knowledge-service"], availability: "Active" },
+  { name: "write_platform_marketing_template_draft", purpose: "Generate an admin-only, reviewable email draft from WeCollably to creators using the configured Platform Marketing Writer; never save, schedule, or send a campaign.", access: "Model", agentIds: ["platform-marketing-writer"], availability: "Active" },
+  { name: "transcribe_creator_manager_audio", purpose: "Transcribe a short creator voice message into editable chat text using the speech-to-text provider; it does not answer the request or persist the audio.", access: "External model", agentIds: [], availability: "Active" },
   { name: "dispatch_registered_route", purpose: "Dispatch an approved typed request to a model-backed agent or deterministic backend workflow registered for that capability.", access: "Internal", agentIds: ["general-manager"], availability: "Active" },
   { name: "delegate_agent", purpose: "Assign domain work to a named specialist when a future model-backed router supports it.", access: "Internal", agentIds: [], availability: "Planned" },
   { name: "list_creator_templates", purpose: "List only the signed-in creator's saved template names, types, subjects, attachment names, and current quota.", access: "Read", agentIds: ["creator-template-tools"], availability: "Active" },
@@ -720,13 +750,14 @@ export const AI_TEAM_AUTOMATIONS = [
 export const AI_TEAM_DOMAIN_TAGS = [
   "Profile", "Account Access", "Affiliate", "Inbox", "Email Classification", "Reply Risk", "Reply Decision",
   "Reply Drafting", "Reply Sending", "Email Sending", "Auto Reply", "Brands", "Outreach History", "Batch Outreach",
-  "Writing", "Templates", "Orchestration", "Platform Knowledge", "Help Guides", "Creator Strategy", "Signatures",
+  "Writing", "Templates", "Orchestration", "Platform Knowledge", "Platform Marketing", "Voice Input", "Help Guides", "Creator Strategy", "Signatures",
 ] as const
 export type AiTeamDomainTag = typeof AI_TEAM_DOMAIN_TAGS[number]
 
 export const AI_TEAM_AGENT_TAGS = {
   "general-manager": ["Profile", "Affiliate", "Inbox", "Brands", "Writing", "Templates", "Signatures", "Orchestration"],
   "platform-knowledge-service": ["Platform Knowledge", "Help Guides", "Creator Strategy"],
+  "platform-marketing-writer": ["Platform Marketing", "Writing"],
   "creator-account-manager": ["Profile"],
   "creator-account-service": ["Profile", "Account Access"],
   "creator-template-tools": ["Templates", "Signatures", "Writing"],
@@ -746,6 +777,8 @@ export const AI_TEAM_AGENT_TAGS = {
 
 export const AI_TEAM_TOOL_TAGS = {
   search_platform_knowledge: ["Platform Knowledge", "Help Guides", "Creator Strategy"],
+  write_platform_marketing_template_draft: ["Platform Marketing", "Writing"],
+  transcribe_creator_manager_audio: ["Voice Input", "Orchestration"],
   dispatch_registered_route: ["Orchestration"],
   delegate_agent: ["Orchestration"],
   read_creator_profile: ["Profile"],
