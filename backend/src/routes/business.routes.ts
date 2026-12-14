@@ -4,6 +4,14 @@ import { requireBusinessInboxManager, requireBusinessManager, requireBusinessMem
 import { requireBusinessFeature, requireBusinessSignup } from "../middleware/requireBusinessFeature.js"
 import { imageUploadMiddleware } from "../services/imageUpload.js"
 import {
+  createBusinessCampaign,
+  decideBusinessCampaignApplication,
+  getBusinessCampaign,
+  listBusinessCampaigns,
+  updateBusinessCampaign,
+  updateBusinessCampaignStatus,
+} from "../controllers/campaign.controller.js"
+import {
   acceptBusinessInvitation,
   createBusinessMailbox,
   createBusinessTeamMember,
@@ -84,6 +92,12 @@ router.get("/business/me/team-contacts", requireBusinessTeamManager, listBusines
 router.get("/business/me/dashboard-stats", requireBusinessPermission("canReadInbox"), getBusinessDashboardStats)
 router.get("/business/me/team-activity-stats", requireBusinessPermission("canReadInbox"), getBusinessTeamActivityStats)
 router.get("/business/me/creators", requireBusinessPermission("canSearchCreators"), listBusinessCreators)
+router.get("/business/me/campaigns", requireBusinessPermission("canManageCampaigns"), listBusinessCampaigns)
+router.post("/business/me/campaigns", requireBusinessPermission("canManageCampaigns"), createBusinessCampaign)
+router.get("/business/me/campaigns/:campaignId", requireBusinessPermission("canManageCampaigns"), getBusinessCampaign)
+router.patch("/business/me/campaigns/:campaignId", requireBusinessPermission("canManageCampaigns"), updateBusinessCampaign)
+router.patch("/business/me/campaigns/:campaignId/status", requireBusinessPermission("canManageCampaigns"), updateBusinessCampaignStatus)
+router.patch("/business/me/campaign-applications/:applicationId", requireBusinessPermission("canManageCampaigns"), decideBusinessCampaignApplication)
 router.get("/business/me/logo", getBusinessWorkspaceLogo)
 router.get("/business/me/banner", getBusinessWorkspaceBanner)
 router.put("/business/me", requireBusinessPermission("canEditBusinessProfile"), updateBusinessWorkspace)

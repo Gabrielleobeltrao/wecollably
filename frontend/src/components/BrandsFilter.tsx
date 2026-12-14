@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Search as SearchIcon, X, Tag } from "lucide-react"
+import { Search as SearchIcon, X, Tag, Megaphone } from "lucide-react"
 import { apiFetch, type ListBrandsParams } from "../lib/api"
 
 type BrandSortBy = NonNullable<ListBrandsParams["sortBy"]>
@@ -11,13 +11,15 @@ export type BrandsFilterProps = {
   q?: string
   sortBy?: BrandSortBy
   onSortByChange?: (sortBy: BrandSortBy) => void
+  openCampaignsOnly?: boolean
+  onOpenCampaignsOnlyChange?: (enabled: boolean) => void
 }
 
 type FilterType = { id: string; amount: number }
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8080"
 
-export default function BrandsFilter({ selectedTags, onToggleTag, q, sortBy, onSortByChange }: BrandsFilterProps) {
+export default function BrandsFilter({ selectedTags, onToggleTag, q, sortBy, onSortByChange, openCampaignsOnly = false, onOpenCampaignsOnlyChange }: BrandsFilterProps) {
   const [items, setItems] = useState<FilterType[]>([])
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -57,6 +59,18 @@ export default function BrandsFilter({ selectedTags, onToggleTag, q, sortBy, onS
 
   return (
     <div className="flex flex-col gap-4">
+      {onOpenCampaignsOnlyChange && (
+        <button
+          type="button"
+          aria-pressed={openCampaignsOnly}
+          onClick={() => onOpenCampaignsOnlyChange(!openCampaignsOnly)}
+          className={`flex w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left transition ${openCampaignsOnly ? "border-[#8d80bc] bg-[#f6f2fc] text-[#51418d]" : "border-[#e6e8ec] bg-white text-[#5e5870] hover:border-[#c9c1dd]"}`}
+        >
+          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${openCampaignsOnly ? "bg-white text-[#6b5ca5]" : "bg-[#f7f5fa] text-[#8b849c]"}`}><Megaphone size={16} /></span>
+          <span className="min-w-0 flex-1"><span className="block text-xs font-bold">Open campaigns</span><span className="mt-0.5 block text-[10px] text-[#8b849c]">Show brands currently recruiting creators.</span></span>
+          <span className={`relative h-5 w-9 shrink-0 rounded-full transition ${openCampaignsOnly ? "bg-[#6b5ca5]" : "bg-[#d5d2dc]"}`}><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all ${openCampaignsOnly ? "left-[18px]" : "left-0.5"}`} /></span>
+        </button>
+      )}
       {sortBy && onSortByChange && (
         <label className="flex flex-col gap-2">
           <span className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3]">Sort brands</span>

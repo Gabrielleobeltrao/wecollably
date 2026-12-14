@@ -13,6 +13,7 @@ const BusinessConversationSchema = new Schema({
   unreadCount: { type: Number, default: 0 },
   status: { type: String, enum: ["open", "archived", "trash"], default: "open", index: true },
   categoryId: { type: Schema.Types.ObjectId, ref: "BusinessInboxCategory", default: null, index: true },
+  campaignApplicationIds: { type: [{ type: Schema.Types.ObjectId, ref: "BusinessCampaignApplication" }], default: [] },
 }, { timestamps: true })
 
 BusinessConversationSchema.index({ workspaceId: 1, mailboxId: 1, lastMessageAt: -1 })
@@ -32,6 +33,7 @@ export type BusinessConversationDoc = {
   unreadCount: number
   status: "open" | "archived" | "trash"
   categoryId: Types.ObjectId | null
+  campaignApplicationIds?: Types.ObjectId[]
   createdAt: Date
   updatedAt: Date
 }

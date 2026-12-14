@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { X, ArrowLeft, ArrowRight, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, Users, Crown, Inbox, Loader2, Globe, Save, GripVertical, Lock } from "lucide-react"
+import { X, ArrowLeft, ArrowRight, Mail, Send, ChevronDown, Check, FileText, Sparkles, Paperclip, Repeat, Users, Crown, Inbox, Loader2, Globe, Save, GripVertical, Lock, Megaphone, CalendarDays, DollarSign, Gift, UserPlus } from "lucide-react"
 import PopularBadge from "./PopularBadge"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 import AiSelect from "./AiSelect"
@@ -7,7 +7,7 @@ import {
   AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
   AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
 } from "../lib/aiGeneratorOptions"
-import { sendBrandEmails, saveEmailDraft, deleteEmailDraft, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, hasAiWriting, aiGenerateTemplate, type EmailDraft, type ManualCooldownStatus, type PlanName, type PlanFeatures, type AiCreditsStatus, type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji } from "../lib/api"
+import { sendBrandEmails, saveEmailDraft, deleteEmailDraft, toPublicUrl, fetchManualCooldown, hasFollowups, hasOpenedNoReply, hasProContacts, hasAiWriting, aiGenerateTemplate, listCreatorBrandCampaigns, applyToBrandCampaign, type CreatorBrandCampaign, type EmailDraft, type ManualCooldownStatus, type PlanName, type PlanFeatures, type AiCreditsStatus, type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji } from "../lib/api"
 import UpgradePlan from "../components/UpgradePlan"
 import Portal from "./Portal"
 import Toast from "./Toast"
@@ -43,6 +43,7 @@ export type Brand = {
   bannerUrl?: string
   profileBannerUrl?: string
   isWeCollabBusinessBrand?: boolean
+  openCampaignCount?: number
   // Stats pré-computadas — opcional pq nem todo caller passa (criar/edit forms).
   stats?: {
     conversationCount: number
@@ -78,6 +79,74 @@ function isPlatformMailboxAddress(email: string) {
   return String(email || "").trim().toLowerCase().endsWith("@wecollably.com")
 }
 
+function ExpandableCampaignDescription({ description }: { description: string }) {
+  const measureRef = useRef<HTMLParagraphElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [canExpand, setCanExpand] = useState(false)
+  const [previewText, setPreviewText] = useState(description)
+
+  useEffect(() => {
+    const element = measureRef.current
+    if (!element) return
+    const measure = () => {
+      const textNode = element.firstChild
+      if (!textNode || textNode.nodeType !== Node.TEXT_NODE || !description) {
+        setCanExpand(false)
+        setPreviewText(description)
+        return
+      }
+
+      const range = document.createRange()
+      const chars = Array.from(description)
+      const renderedChars: Array<{ offset: number; length: number; top: number; right: number }> = []
+      let offset = 0
+      for (const char of chars) {
+        range.setStart(textNode, offset)
+        range.setEnd(textNode, offset + char.length)
+        const rect = range.getBoundingClientRect()
+        if (rect.height > 0) renderedChars.push({ offset, length: char.length, top: Math.round(rect.top), right: rect.right })
+        offset += char.length
+      }
+      range.detach()
+
+      const lineTops = [...new Set(renderedChars.map((char) => char.top))]
+      if (lineTops.length <= 5) {
+        setCanExpand(false)
+        setPreviewText(description)
+        return
+      }
+
+      const fifthLineTop = lineTops[4]
+      const fifthLineChars = renderedChars.filter((char) => char.top === fifthLineTop)
+      const fifthLineStart = fifthLineChars[0]?.offset ?? 0
+      const maxTextRight = element.getBoundingClientRect().right - 76
+      const fittingChars = fifthLineChars.filter((char) => char.right <= maxTextRight)
+      const lastFittingChar = fittingChars[fittingChars.length - 1]
+      let cutoff = lastFittingChar ? lastFittingChar.offset + lastFittingChar.length : fifthLineStart
+      const visiblePrefix = description.slice(0, cutoff)
+      const lastWordBoundary = Math.max(visiblePrefix.lastIndexOf(" "), visiblePrefix.lastIndexOf("\n"), visiblePrefix.lastIndexOf("\t"))
+      if (lastWordBoundary >= fifthLineStart) cutoff = lastWordBoundary
+
+      setCanExpand(true)
+      setPreviewText(description.slice(0, cutoff).trimEnd())
+    }
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [description])
+
+  return <div className="relative mt-3">
+    <p className="whitespace-pre-wrap break-words text-xs leading-5 text-[#5f5a70]">
+      {expanded || !canExpand ? description : <>{previewText}…</>}
+      {!expanded && canExpand && <><span> </span><button type="button" onClick={() => setExpanded(true)} aria-expanded="false" className="inline font-semibold text-[#6253a0] hover:text-[#493b82] hover:underline">Read more</button></>}
+    </p>
+    {expanded && canExpand && <div className="mt-0.5 flex justify-end"><button type="button" onClick={() => setExpanded(false)} aria-expanded="true" className="text-xs font-semibold leading-5 text-[#6253a0] hover:text-[#493b82] hover:underline">Show less</button></div>}
+    <p ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 w-full whitespace-pre-wrap break-words text-xs leading-5">{description}</p>
+  </div>
+}
+
 export default function BrandPopup(props: Props) {
   if (!props.brand || (!props.detailsOpen && !props.contactOpen)) return null
   return <BrandPopupContent {...props} brand={props.brand} />
@@ -107,6 +176,16 @@ function BrandPopupContent({
   }, [brand])
 
   const [selectedEmails, setSelectedEmails] = useState<string[]>([])
+  const [detailsTab, setDetailsTab] = useState<"overview" | "campaigns">("overview")
+  const [brandCampaigns, setBrandCampaigns] = useState<CreatorBrandCampaign[]>([])
+  const [canApplyToCampaigns, setCanApplyToCampaigns] = useState(false)
+  const [campaignsLoading, setCampaignsLoading] = useState(false)
+  const [campaignsError, setCampaignsError] = useState("")
+  const [campaignsReloadKey, setCampaignsReloadKey] = useState(0)
+  const [expandedCampaignId, setExpandedCampaignId] = useState("")
+  const [applyingCampaignId, setApplyingCampaignId] = useState("")
+  const [campaignApplicationDrafts, setCampaignApplicationDrafts] = useState<Record<string, { message: string; rate: string }>>({})
+  const [campaignNotice, setCampaignNotice] = useState("")
   const [platformInboxInfoOpen, setPlatformInboxInfoOpen] = useState(true)
   const [allTemplates, setAllTemplates] = useState<Template[]>([])
   const [selectedId, setSelectedId] = useState("")
@@ -117,6 +196,32 @@ function BrandPopupContent({
   const [draftSaved, setDraftSaved] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
   const [savedBrandDraftId, setSavedBrandDraftId] = useState<string | null>(null)
+  const hasOpenCampaigns = Number(brand.openCampaignCount || 0) > 0
+
+  useEffect(() => {
+    setDetailsTab("overview")
+    setBrandCampaigns([])
+    setCanApplyToCampaigns(false)
+    setExpandedCampaignId("")
+    setCampaignsError("")
+    setCampaignNotice("")
+  }, [brand._id])
+
+  useEffect(() => {
+    if (!hasOpenCampaigns && detailsTab === "campaigns") setDetailsTab("overview")
+  }, [detailsTab, hasOpenCampaigns])
+
+  useEffect(() => {
+    if (previewOnly || !detailsOpen || contactOpen || !hasOpenCampaigns || detailsTab !== "campaigns") return
+    let active = true
+    setCampaignsLoading(true)
+    setCampaignsError("")
+    listCreatorBrandCampaigns(brand._id)
+      .then((result) => { if (active) { setBrandCampaigns(result.campaigns); setCanApplyToCampaigns(result.canApply === true) } })
+      .catch((cause: any) => { if (active) setCampaignsError(cause?.message || "Could not load campaigns for this brand.") })
+      .finally(() => { if (active) setCampaignsLoading(false) })
+    return () => { active = false }
+  }, [brand._id, contactOpen, detailsOpen, detailsTab, hasOpenCampaigns, previewOnly, campaignsReloadKey])
 
   // ===== Auto follow-up (config por envio) =====
   // Persiste defaults no localStorage entre envios — user configura uma vez
@@ -842,6 +947,37 @@ function BrandPopupContent({
     }
   }
 
+  async function submitCampaignApplication(campaign: CreatorBrandCampaign) {
+    if (applyingCampaignId) return
+    const draft = campaignApplicationDrafts[campaign.id] || { message: "", rate: "" }
+    const proposedRateUsd = draft.rate.trim() ? Number(draft.rate) : null
+    if (proposedRateUsd != null && (!Number.isFinite(proposedRateUsd) || proposedRateUsd < 0)) {
+      setCampaignsError("Enter a valid proposed rate or leave it blank.")
+      return
+    }
+    setApplyingCampaignId(campaign.id)
+    setCampaignsError("")
+    setCampaignNotice("")
+    try {
+      await applyToBrandCampaign(brand._id, campaign.id, { message: draft.message.trim(), proposedRateUsd })
+      setCampaignNotice("Your application was sent to the brand. You’ll receive the decision in your WeCollab inbox.")
+      setExpandedCampaignId("")
+      setCampaignsReloadKey((value) => value + 1)
+    } catch (cause: any) {
+      const error = String(cause?.message || "Could not send your application.")
+      setCampaignsError(error.replaceAll("_", " "))
+    } finally {
+      setApplyingCampaignId("")
+    }
+  }
+
+  function updateCampaignDraft(campaignId: string, patch: Partial<{ message: string; rate: string }>) {
+    setCampaignApplicationDrafts((current) => ({
+      ...current,
+      [campaignId]: { ...(current[campaignId] || { message: "", rate: "" }), ...patch },
+    }))
+  }
+
   function maskEmail(email: string) {
     const [user, domain] = email.split("@")
     return user.slice(0, 3) + "***@" + domain
@@ -859,7 +995,7 @@ function BrandPopupContent({
           : "absolute inset-0 z-[20] flex items-center justify-center bg-black/45 p-2 backdrop-blur-sm sm:p-4"
         : `fixed inset-0 flex items-center justify-center ${previewOnly
           ? "z-[1300] bg-black/40 p-3 backdrop-blur-sm sm:p-6"
-          : "z-[1000] bg-black/50 p-0 sm:p-4 lg:p-8 sm:backdrop-blur-sm"}`}`}
+          : "z-[1000] bg-black/50 p-0 sm:p-4 lg:px-8 lg:py-2 sm:backdrop-blur-sm"}`}`}
       onClick={onDismissAll}
     >
       <div
@@ -872,7 +1008,7 @@ function BrandPopupContent({
             : "h-[min(84dvh,50rem)] w-[min(92vw,64rem)] rounded-[24px]"
           : view === "contact"
             ? "h-full w-full rounded-none sm:h-[min(92vh,56rem)] sm:max-h-[92vh] sm:rounded-[24px] lg:max-w-[min(96vw,1440px)]"
-            : "h-full w-full max-w-2xl rounded-none sm:h-auto sm:max-h-[90vh] sm:rounded-[24px] lg:max-w-4xl"}`}
+            : "h-full w-full max-w-2xl rounded-none sm:h-[min(94dvh,64rem)] sm:max-h-[94dvh] sm:rounded-[24px] lg:max-w-4xl"}`}
       >
 
         {/* ===================== DETAILS VIEW ===================== */}
@@ -922,16 +1058,58 @@ function BrandPopupContent({
               </div>
             </div>
 
-            {/* DESCRIPTION scrollable — stats row no topo + texto da brand */}
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5 flex flex-col gap-4">
-              <BrandDetailsStats brand={brand} popularThreshold={popularThreshold} />
-              <p className="text-sm text-[#475569] leading-relaxed whitespace-pre-wrap">
-                {brand.description}
-              </p>
-            </div>
+            {!previewOnly && hasOpenCampaigns && <div className="flex shrink-0 items-center gap-2 border-b border-[#eeeaf4] px-6 py-3" role="tablist" aria-label={`${brand.name} information`}>
+              <button type="button" role="tab" aria-selected={detailsTab === "overview"} onClick={() => setDetailsTab("overview")} className={`rounded-full px-4 py-2 text-xs font-bold transition ${detailsTab === "overview" ? "bg-[#2f2b54] text-white" : "text-[#77718f] hover:bg-[#f6f3fa]"}`}>Overview</button>
+              <button type="button" role="tab" aria-selected={detailsTab === "campaigns"} onClick={() => { setDetailsTab("campaigns"); setCampaignNotice("") }} className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold transition ${detailsTab === "campaigns" ? "bg-[#2f2b54] text-white" : "text-[#77718f] hover:bg-[#f6f3fa]"}`}><Megaphone size={14} /> Campaigns<span className={`rounded-full px-1.5 py-0.5 text-[9px] ${detailsTab === "campaigns" ? "bg-white/20" : "bg-[#f0ebf8] text-[#6656a0]"}`}>{brand.openCampaignCount}</span></button>
+            </div>}
 
-            {/* CTA sticky bottom */}
-            <div className="shrink-0 border-t border-[#e6e8ec] px-6 py-4">
+            {detailsTab === "overview" || previewOnly || !hasOpenCampaigns ? <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5 flex flex-col gap-4">
+              <BrandDetailsStats brand={brand} popularThreshold={popularThreshold} />
+              <p className="text-sm text-[#475569] leading-relaxed whitespace-pre-wrap">{brand.description}</p>
+            </div> : <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 sm:py-5">
+              {campaignNotice && <div role="status" className="mb-4 rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-xs leading-5 text-emerald-800">{campaignNotice}</div>}
+              {campaignsError && <div role="alert" className="mb-4 rounded-2xl border border-red-100 bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{campaignsError}</div>}
+              {campaignsLoading ? <div className="space-y-3">{[1, 2].map((item) => <div key={item} className="h-44 animate-pulse rounded-2xl bg-[#f6f4fa]" />)}</div>
+                : brandCampaigns.length === 0 ? <div className="flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-[#e2ddec] px-5 py-10 text-center"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f1edf8] text-[#6656a0]"><Megaphone size={21} /></span><h3 className="mt-4 text-sm font-bold text-[#2f2b54]">No open campaigns right now</h3><p className="mt-1 max-w-sm text-xs leading-5 text-[#827b92]">Check back later for new opportunities from {brand.name}.</p></div>
+                  : <div className="space-y-4">{brandCampaigns.map((campaign) => {
+                    const compensation = campaign.compensation.type === "paid"
+                      ? campaign.compensation.minUsd == null || campaign.compensation.maxUsd == null
+                        ? "Paid collaboration"
+                        : campaign.compensation.minUsd === campaign.compensation.maxUsd
+                          ? `$${campaign.compensation.minUsd.toLocaleString("en-US")}`
+                          : `$${campaign.compensation.minUsd.toLocaleString("en-US")}–$${campaign.compensation.maxUsd.toLocaleString("en-US")}`
+                      : campaign.compensation.type === "gift" ? "Gift / product" : "Unpaid collaboration"
+                    const deadline = campaign.applicationDeadline
+                      ? `Apply by ${new Date(campaign.applicationDeadline).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`
+                      : "No application deadline"
+                    const draft = campaignApplicationDrafts[campaign.id] || { message: "", rate: "" }
+                    return <article key={campaign.id} className="overflow-hidden rounded-2xl border border-[#e8e4ef] bg-white shadow-sm">
+                      <div className="flex min-h-[320px] flex-col p-4 sm:p-5">
+                        <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="mb-1.5 flex flex-wrap items-center gap-2"><span className="rounded-full bg-[#f2eef9] px-2.5 py-1 text-[10px] font-bold text-[#62539a]">{compensation}</span>{campaign.creatorSlots != null && <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#8a839b]"><UserPlus size={12} />{campaign.remainingSlots ?? 0} spot{campaign.remainingSlots === 1 ? "" : "s"} left</span>}</div><h3 className="text-base font-black leading-6 text-[#2f2b54]">{campaign.title}</h3></div><span className="inline-flex shrink-0 items-center gap-1.5 text-[10px] font-semibold text-[#8b849c]"><CalendarDays size={13} />{deadline}</span></div>
+                        {expandedCampaignId === campaign.id && canApplyToCampaigns && !campaign.myApplication ? <form onSubmit={(event) => { event.preventDefault(); void submitCampaignApplication(campaign) }} className="mt-4 flex flex-1 flex-col">
+                          <div className="mb-3 flex items-center gap-2 text-xs font-bold text-[#514786]"><UserPlus size={14} /> Your application</div>
+                          <div className="space-y-3">
+                            <div><label htmlFor={`campaign-note-${campaign.id}`} className="mb-1.5 block text-[11px] font-bold text-[#514b63]">Message to the brand <span className="font-normal text-[#9a94a7]">(optional)</span></label><textarea id={`campaign-note-${campaign.id}`} wrap="soft" maxLength={2000} rows={5} value={draft.message} onChange={(event) => updateCampaignDraft(campaign.id, { message: event.target.value })} placeholder="Share why you’re a good fit for this opportunity." className="min-h-[120px] w-full resize-y overflow-x-hidden rounded-xl border border-[#e6e1ef] bg-white px-3 py-2.5 text-xs leading-5 text-[#2f2b54] [overflow-wrap:anywhere] outline-none focus:border-[#8273b7]" /></div>
+                            {campaign.compensation.type === "paid" && <label className="block text-[11px] font-bold text-[#514b63]">Your proposed rate <span className="font-normal text-[#9a94a7]">(optional)</span><span className="mt-1 flex h-10 items-center rounded-xl border border-[#e6e1ef] bg-white px-3"><DollarSign size={14} className="text-[#9a94a7]" /><input type="number" min="0" max="1000000" step="1" value={draft.rate} onChange={(event) => updateCampaignDraft(campaign.id, { rate: event.target.value })} placeholder="0" className="w-full border-0 bg-transparent px-2 text-xs text-[#2f2b54] outline-none" /></span></label>}
+                          </div>
+                          <div className="mt-auto flex justify-end gap-2 pt-3"><button type="button" onClick={() => setExpandedCampaignId("")} className="h-9 rounded-full px-4 text-[11px] font-bold text-[#77718f] hover:bg-[#f0edf4]">Cancel</button><button type="submit" disabled={applyingCampaignId === campaign.id} className="h-9 rounded-full bg-[#2f2b54] px-4 text-[11px] font-bold text-white disabled:opacity-50">{applyingCampaignId === campaign.id ? "Sending…" : "Send application"}</button></div>
+                        </form> : <>
+                        <div className="flex flex-1 flex-col">
+                        <ExpandableCampaignDescription description={campaign.description} />
+                        <div className="mt-3 flex flex-wrap gap-1.5">{campaign.deliverables.map((deliverable) => <span key={deliverable} className="rounded-full border border-[#ece8f2] bg-[#fcfbfd] px-2.5 py-1 text-[10px] font-semibold capitalize text-[#69627b]">{deliverable.replace("_", " ")}</span>)}</div>
+                        {campaign.deliverableNotes && <p className="mt-2 text-[11px] leading-5 text-[#827b92]">{campaign.deliverableNotes}</p>}
+                        {campaign.compensation.details && campaign.compensation.type !== "paid" && <div className="mt-3 flex items-start gap-2 rounded-xl bg-[#fbf9fd] px-3 py-2.5 text-[11px] leading-5 text-[#6f687e]"><Gift size={14} className="mt-0.5 shrink-0 text-[#8d70ae]" />{campaign.compensation.details}</div>}
+                        {campaign.myApplication ? <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#f8f6fb] px-3 py-2.5"><span className="text-xs font-bold text-[#51476d]">Application {campaign.myApplication.status}</span>{campaign.myApplication.proposedRateUsd != null && <span className="text-[10px] font-semibold text-[#817a92]">Your proposed rate: ${campaign.myApplication.proposedRateUsd.toLocaleString("en-US")}</span>}</div>
+                          : canApplyToCampaigns ? <button type="button" onClick={() => setExpandedCampaignId(campaign.id)} className="mt-auto inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#6f6aa1] text-xs font-bold text-white transition hover:opacity-90"><UserPlus size={14} />Apply now</button>
+                            : <div className="mt-auto rounded-xl border border-[#eeeaf4] bg-[#faf9fc] px-3 py-2.5 text-[10px] leading-5 text-[#817a92]">Sign in with a Creator account to apply to this campaign.</div>}
+                        </div>
+                        </>}
+                      </div>
+                    </article>
+                  })}</div>}
+            </div>}
+
+            {detailsTab === "overview" && <div className="shrink-0 border-t border-[#e6e8ec] px-6 py-4">
               <button
                 onClick={() => {
                   onOpenContact()
@@ -945,7 +1123,7 @@ function BrandPopupContent({
                 <Mail size={16} />
                 Contact this brand
               </button>
-            </div>
+            </div>}
           </>
         )}
 

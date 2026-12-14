@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Mail, ArrowUpRight, Users, Crown, Inbox } from "lucide-react"
+import { Mail, ArrowUpRight, Users, Crown, Inbox, Megaphone } from "lucide-react"
 import { toPublicUrl, type Brand as ApiBrand } from "../lib/api"
 import { getBrandReplyRate } from "../lib/brandStats"
 import PopularBadge from "./PopularBadge"
@@ -135,8 +135,9 @@ function isPopular(brand: ApiBrand, threshold?: number): boolean {
 function BrandStatsRow({ brand }: { brand: ApiBrand }) {
   const replyRate = getBrandReplyRate(brand.stats)
   const { total: contactCount, pro: proCount } = getContactCounts(brand)
+  const campaignCount = Math.max(0, Number(brand.openCampaignCount || 0))
 
-  if (replyRate === null && contactCount === 0) return <div className="min-h-8" aria-hidden="true" />
+  if (replyRate === null && contactCount === 0 && campaignCount === 0) return <div className="min-h-8" aria-hidden="true" />
 
   const rateColor = replyRate === null
     ? "text-[#98a2b3]"
@@ -167,6 +168,14 @@ function BrandStatsRow({ brand }: { brand: ApiBrand }) {
             </>
           )}
         </span>
+      )}
+      {campaignCount > 0 && (
+        <>
+          {(replyRate !== null || contactCount > 0) && <span className="text-[#cbd5e1]">·</span>}
+          <span className="inline-flex whitespace-nowrap items-center gap-1 text-[#5e51a8]">
+            <Megaphone size={11} /> {campaignCount} open campaign{campaignCount === 1 ? "" : "s"}
+          </span>
+        </>
       )}
     </div>
   )

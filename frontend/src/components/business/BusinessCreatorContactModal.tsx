@@ -40,12 +40,16 @@ export default function BusinessCreatorContactModal({
   onClose,
   onSent,
 }: {
-  creator: PublicCreatorProfile
+  creator: Pick<PublicCreatorProfile, "name" | "platformEmail"> & {
+    campaignApplicationId?: string
+    existingConversationId?: string | null
+    existingMailboxId?: string | null
+  }
   mailboxes: Mailbox[]
   permissions: BusinessAccessPermissions
   role: string
   onClose: () => void
-  onSent: () => void
+  onSent: (result?: { conversationId: string; mailboxId: string }) => void
 }) {
   const senders = useMemo(() => {
     const allowed = mailboxes.filter((mailbox) => mailbox.isActive && canSendFromMailbox(mailbox, permissions, role))
@@ -82,11 +86,15 @@ export default function BusinessCreatorContactModal({
       if (import.meta.env.DEV) {
         // Local development preview only: never send real mail from this flow.
         await new Promise((resolve) => window.setTimeout(resolve, 450))
-        onSent()
+        if (creator.existingConversationId && creator.existingMailboxId === mailboxId) {
+          onSent({ conversationId: creator.existingConversationId, mailboxId: creator.existingMailboxId })
+        } else {
+          onSent()
+        }
         onClose()
         return
       }
-      await sendBusinessEmail({
+      const result = await sendBusinessEmail({
         mailboxId,
         to: to.trim(),
         contactName: name.trim(),
@@ -94,8 +102,9 @@ export default function BusinessCreatorContactModal({
         text,
         html,
         idempotencyKey: makeIdempotencyKey(),
+        campaignApplicationId: creator.campaignApplicationId,
       })
-      onSent()
+      onSent({ conversationId: result.conversationId, mailboxId })
       onClose()
     } catch (cause: any) {
       setError(cause?.detail || cause?.message || "Could not send this email.")

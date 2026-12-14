@@ -5,6 +5,8 @@ import { User } from "../models/user.js"
 import { auth } from "../lib/auth.js"
 import { AdminEmailMailbox } from "../models/adminEmail.js"
 import { BusinessConversation } from "../models/businessConversation.js"
+import { BusinessCampaign } from "../models/businessCampaign.js"
+import { BusinessCampaignApplication } from "../models/businessCampaignApplication.js"
 import { BusinessCustomRole } from "../models/businessCustomRole.js"
 import { BusinessInboxCategory } from "../models/businessInboxCategory.js"
 import { BusinessInvitation } from "../models/businessInvitation.js"
@@ -33,10 +35,12 @@ const INVITABLE_ROLES = ASSIGNABLE_ROLES
 const BUSINESS_PERMISSION_KEYS = [
   "canReadInbox", "canManageInbox", "canSendEmail", "canSearchCreators", "canEditBusinessProfile",
   "canManageCreatorVisibility", "canManageTeam", "canManageRoles",
+  "canManageCampaigns",
 ] as const
 const FULL_BUSINESS_PERMISSIONS: BusinessAccessPermissions = {
   canReadInbox: true, canManageInbox: true, canSendEmail: true, canSearchCreators: true,
   canEditBusinessProfile: true, canManageCreatorVisibility: true, canManageTeam: true, canManageRoles: true,
+  canManageCampaigns: true,
   mailboxIds: null,
 }
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -216,6 +220,7 @@ function serializeBusinessConversation(conversation: any, contactPhotoUrl: strin
     unreadCount: Number(conversation.unreadCount || 0), status: conversation.status,
     categoryId: conversation.categoryId ? String(conversation.categoryId) : null,
     contactPhotoUrl,
+    campaignApplicationIds: Array.isArray(conversation.campaignApplicationIds) ? conversation.campaignApplicationIds.map((id: unknown) => String(id)) : [],
   }
 }
 
@@ -590,6 +595,7 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
       canManageCreatorVisibility: raw.canManageCreatorVisibility === true,
       canManageTeam: raw.canManageTeam === true,
       canManageRoles: raw.canManageRoles === true,
+      canManageCampaigns: raw.canManageCampaigns === true,
       mailboxIds,
       mailboxPermissions,
     }
@@ -603,6 +609,7 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
   const canManageCreatorVisibility = raw.canManageCreatorVisibility === true
   const canManageTeam = raw.canManageTeam === true
   const canManageRoles = raw.canManageRoles === true
+  const canManageCampaigns = raw.canManageCampaigns === true
   if ((canManageInbox || canSendEmail) && !canReadInbox) throw new Error("inbox_read_required_for_manage_or_send")
   let mailboxIds: string[] | null
   if (raw.mailboxIds === null) mailboxIds = null
@@ -611,7 +618,7 @@ function normalizeBusinessPermissions(raw: any, role: string, workspaceId: unkno
     if (mailboxIds.some((id) => !mongoose.isValidObjectId(id))) throw new Error("business_mailbox_id_invalid")
   } else throw new Error("business_mailbox_access_invalid")
   if (!canReadInbox) mailboxIds = []
-  return { canReadInbox, canManageInbox, canSendEmail, canSearchCreators, canEditBusinessProfile, canManageCreatorVisibility, canManageTeam, canManageRoles, mailboxIds }
+  return { canReadInbox, canManageInbox, canSendEmail, canSearchCreators, canEditBusinessProfile, canManageCreatorVisibility, canManageTeam, canManageRoles, canManageCampaigns, mailboxIds }
 }
 
 async function validateWorkspaceMailboxIds(workspaceId: unknown, mailboxIds: string[] | null) {
@@ -659,7 +666,7 @@ function isWorkspaceAdmin(req: Request) {
 async function canGrantBusinessPermissions(req: Request, candidate: BusinessAccessPermissions) {
   if (isWorkspaceAdmin(req)) return true
   const actor = resolveBusinessAccessPermissions(req.businessMembership)
-  for (const key of ["canSearchCreators", "canEditBusinessProfile", "canManageCreatorVisibility", "canManageTeam", "canManageRoles"] as const) {
+  for (const key of ["canSearchCreators", "canEditBusinessProfile", "canManageCreatorVisibility", "canManageTeam", "canManageRoles", "canManageCampaigns"] as const) {
     if (candidate[key] && !actor[key]) return false
   }
   if (candidate.mailboxIds === null && !candidate.mailboxPermissions) {
@@ -2434,7 +2441,26 @@ export async function getBusinessConversation(req: Request, res: Response) {
   const contactPhotos = await getBusinessContactPhotoUrls([conversation.contactEmail])
   await BusinessConversation.updateOne({ _id: conversation._id, workspaceId: req.businessWorkspace?._id }, { $set: { unreadCount: 0 } })
   const messages = await BusinessMessage.find({ conversationId: conversation._id, workspaceId: req.businessWorkspace?._id }).sort({ createdAt: 1 }).lean()
-  return res.json({ conversation: serializeBusinessConversation({ ...conversation, unreadCount: 0 }, contactPhotos.get(normalizeEmail(conversation.contactEmail)) || null), messages: messages.map(serializeBusinessMessage) })
+  const campaignApplicationIds = Array.isArray(conversation.campaignApplicationIds) ? conversation.campaignApplicationIds : []
+  const applications: any[] = campaignApplicationIds.length
+    ? await BusinessCampaignApplication.find({ _id: { $in: campaignApplicationIds }, workspaceId: req.businessWorkspace?._id }).select("_id campaignId status creatorUserId").lean()
+    : []
+  const campaignIds = [...new Set(applications.map((application) => String(application.campaignId)))].filter(mongoose.isValidObjectId).map((id) => new mongoose.Types.ObjectId(id))
+  const campaigns: any[] = campaignIds.length
+    ? await BusinessCampaign.find({ _id: { $in: campaignIds }, workspaceId: req.businessWorkspace?._id }).select("_id title").lean()
+    : []
+  const campaignTitles = new Map(campaigns.map((campaign) => [String(campaign._id), campaign.title]))
+  const creatorIds = [...new Set(applications.map((application) => String(application.creatorUserId)))].filter(mongoose.isValidObjectId)
+  const creators: any[] = creatorIds.length
+    ? await User.find({ _id: { $in: creatorIds }, role: "Creator" }).select("_id firstName lastName username").lean() as any[]
+    : []
+  const creatorNames = new Map(creators.map((creator) => [String(creator._id), [creator.firstName, creator.lastName].filter(Boolean).join(" ").trim() || creator.username || "Creator"]))
+  const campaignApplications = applications.map((application) => ({
+    id: String(application._id), campaignId: String(application.campaignId),
+    campaignTitle: campaignTitles.get(String(application.campaignId)) || "Campaign",
+    status: application.status, creatorName: creatorNames.get(String(application.creatorUserId)) || "Creator",
+  }))
+  return res.json({ conversation: { ...serializeBusinessConversation({ ...conversation, unreadCount: 0 }, contactPhotos.get(normalizeEmail(conversation.contactEmail)) || null), campaignApplications }, messages: messages.map(serializeBusinessMessage) })
 }
 
 export async function downloadBusinessAttachment(req: Request, res: Response) {
@@ -2468,6 +2494,18 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
 
   const to = normalizeEmail(replyToConversation?.contactEmail || req.body?.to)
   if (!EMAIL_PATTERN.test(to)) return res.status(400).json({ error: "business_recipient_email_invalid" })
+  const campaignApplicationId = String(req.body?.campaignApplicationId || "").trim()
+  let campaignApplication: any = null
+  if (campaignApplicationId) {
+    if (!mongoose.isValidObjectId(campaignApplicationId)) return res.status(400).json({ error: "campaign_application_id_invalid" })
+    campaignApplication = await BusinessCampaignApplication.findOne({ _id: campaignApplicationId, workspaceId }).select("_id creatorUserId").lean()
+    if (!campaignApplication) return res.status(404).json({ error: "campaign_application_not_found" })
+    const creator: any = await User.findById(campaignApplication.creatorUserId).select("username").lean()
+    const expectedAddress = normalizeEmail(`${String(creator?.username || "").trim()}@${getMailDomain()}`)
+    if (!creator?.username || !isPlatformEmailAddress(to) || to !== expectedAddress) {
+      return res.status(400).json({ error: "campaign_application_recipient_mismatch" })
+    }
+  }
   const subject = String(replyToConversation?.subject || req.body?.subject || "").trim().slice(0, 250)
   const submittedHtml = sanitizeBusinessEmailHtml(req.body?.html)
   const text = String(req.body?.text || businessHtmlToText(submittedHtml)).trim().slice(0, 20_000)
@@ -2482,6 +2520,11 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
     return res.status(409).json({ error: "business_email_idempotency_key_conflict" })
   }
   if (existing?.status === "sent" || existing?.status === "delivered") {
+    if (campaignApplication) {
+      if (normalizeEmail(existing.toAddress) !== to) return res.status(409).json({ error: "business_email_idempotency_key_conflict" })
+      await BusinessCampaignApplication.updateOne({ _id: campaignApplication._id, workspaceId }, { $set: { businessContactConversationId: existing.conversationId } })
+      await BusinessConversation.updateOne({ _id: existing.conversationId, workspaceId }, { $addToSet: { campaignApplicationIds: campaignApplication._id } })
+    }
     return res.json({ ok: true, conversationId: String(existing.conversationId), message: serializeBusinessMessage(existing) })
   }
   if (existing && existing.status !== "failed") return res.status(409).json({ error: "business_email_send_in_progress" })
@@ -2602,6 +2645,10 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
     conversation.subject = subject
     conversation.status = "open"
     await conversation.save()
+    if (campaignApplication) {
+      await BusinessCampaignApplication.updateOne({ _id: campaignApplication._id, workspaceId }, { $set: { businessContactConversationId: conversation._id } })
+      await BusinessConversation.updateOne({ _id: conversation._id, workspaceId }, { $addToSet: { campaignApplicationIds: campaignApplication._id } })
+    }
     return res.json({ ok: true, conversationId: String(conversation._id), message: serializeBusinessMessage(message) })
   } catch (error: any) {
     message.status = "failed"

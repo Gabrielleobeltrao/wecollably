@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react"
+import { useSearchParams } from "react-router-dom"
 import {
   Archive, ArrowLeft, CalendarDays, Check, ChevronDown, Filter, Folder, Gift,
   Download, Inbox, LockKeyhole, Mail, Menu, Paperclip, Pencil, Plus, RefreshCw, Search, Send, Tag, Trash2, X,
@@ -11,6 +12,7 @@ import { bindEmailHtmlLinkClicks, prepareEmailHtmlForExternalLinks } from "../..
 import {
   bulkUpdateBusinessConversations,
   createBusinessInboxCategory,
+  decideBusinessCampaignApplication,
   deleteBusinessInboxCategory,
   downloadBusinessMessageAttachment,
   emptyBusinessInboxTrash,
@@ -229,6 +231,7 @@ function AutoHeightBusinessEmail({ html, title }: { html: string; title: string 
 }
 
 export default function BusinessInbox() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const { overview, inboxUnreadByMailbox, selectedInboxMailboxId, setSelectedInboxMailboxId, refreshInboxUnreadCounts } = useBusinessWorkspace()
   const mailboxes = useMemo(() => overview.mailboxes.filter((mailbox) => {
     const permissions = overview.membership.permissions
@@ -260,6 +263,8 @@ export default function BusinessInbox() {
   const [loadingList, setLoadingList] = useState(true)
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [sending, setSending] = useState(false)
+  const [campaignDecisionId, setCampaignDecisionId] = useState("")
+  const [campaignNotice, setCampaignNotice] = useState("")
   const [bulkBusy, setBulkBusy] = useState(false)
   const [categoryBusy, setCategoryBusy] = useState(false)
   const [categoryError, setCategoryError] = useState("")
@@ -277,10 +282,43 @@ export default function BusinessInbox() {
   const [replyText, setReplyText] = useState("")
   const [replyIdempotencyKey, setReplyIdempotencyKey] = useState("")
   const [error, setError] = useState("")
+  const requestedConversationId = searchParams.get("conversationId") || ""
+  const requestedMailboxId = searchParams.get("mailboxId") || ""
 
   useEffect(() => {
     if (!mailboxes.some((mailbox) => mailbox.id === mailboxId)) setMailboxId(mailboxes[0]?.id || "")
   }, [mailboxes, mailboxId])
+
+  useEffect(() => {
+    if (!requestedConversationId) return
+    if (!requestedMailboxId || !mailboxes.some((mailbox) => mailbox.id === requestedMailboxId)) {
+      setError("You do not have access to this inbox conversation.")
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current)
+        next.delete("conversationId")
+        next.delete("mailboxId")
+        return next
+      }, { replace: true })
+      return
+    }
+    setMailboxId(requestedMailboxId)
+    setFolder("inbox")
+    setFilter("all")
+    setCategoryFilterId("")
+    setSearch("")
+    setPage(1)
+    setSelectedIds(new Set())
+    setSelectedId(requestedConversationId)
+    setDetail(null)
+    setPane("detail")
+    setError("")
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current)
+      next.delete("conversationId")
+      next.delete("mailboxId")
+      return next
+    }, { replace: true })
+  }, [requestedConversationId, requestedMailboxId, mailboxes, setSearchParams])
 
   useEffect(() => {
     if (mailboxId && mailboxId !== selectedInboxMailboxId) setSelectedInboxMailboxId(mailboxId)
@@ -326,7 +364,7 @@ export default function BusinessInbox() {
     let active = true
     setLoadingDetail(true)
     getBusinessConversation(selectedId)
-      .then((response) => { if (!active) return; setDetail(response); setConversations((items) => items.map((item) => item.id === selectedId ? { ...item, unreadCount: 0 } : item)); setError(""); void refreshInboxUnreadCounts() })
+      .then((response) => { if (!active) return; setDetail(response); setMailboxId(response.conversation.mailboxId); setConversations((items) => items.map((item) => item.id === selectedId ? { ...item, unreadCount: 0 } : item)); setError(""); void refreshInboxUnreadCounts() })
       .catch((cause: any) => { if (active) { setError(cause?.message || "Could not open this conversation."); setSelectedId(""); setPane("list") } })
       .finally(() => { if (active) setLoadingDetail(false) })
     return () => { active = false }
@@ -377,6 +415,7 @@ export default function BusinessInbox() {
     : null
   const canSend = currentMailboxPermission?.canSendEmail === true && currentMailbox?.isActive === true
   const canOrganize = currentMailboxPermission?.canManageInbox === true
+  const canManageCampaigns = overview.membership.permissions.canManageCampaigns === true
   const canManageCategories = ["owner", "admin"].includes(overview.membership.role)
   const selectedCategory = categories.find((category) => category.id === categoryFilterId)
   const activeQuickFilter = categoryFilterId ? "all" : filter
@@ -434,6 +473,22 @@ export default function BusinessInbox() {
       setDetail(refreshed); setConversations((items) => items.map((item) => item.id === result.conversationId ? { ...item, ...refreshed.conversation } : item))
     } catch (cause: any) { setError(cause?.detail || cause?.message || "Could not send your reply.") }
     finally { setSending(false) }
+  }
+
+  async function decideCampaign(applicationId: string, status: "accepted" | "declined") {
+    if (!detail || !canManageCampaigns || campaignDecisionId) return
+    setCampaignDecisionId(applicationId); setCampaignNotice(""); setError("")
+    try {
+      const result = await decideBusinessCampaignApplication(applicationId, status)
+      const refreshed = await getBusinessConversation(detail.conversation.id)
+      setDetail(refreshed)
+      setConversations((items) => items.map((item) => item.id === refreshed.conversation.id ? { ...item, ...refreshed.conversation } : item))
+      setCampaignNotice(result.notificationSent
+        ? `Application ${status}. The creator was notified in their WeCollab inbox.`
+        : `Application ${status}. The status was saved, but the creator notification could not be delivered.`)
+    } catch (cause: any) {
+      setError(cause?.detail || cause?.message || "Could not update this campaign application.")
+    } finally { setCampaignDecisionId("") }
   }
 
   async function downloadAttachment(messageId: string, index: number) {
@@ -636,6 +691,13 @@ export default function BusinessInbox() {
             : <><div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#e6e8ec] bg-white px-4 py-2.5 lg:px-6"><div className="flex min-w-0 flex-1 items-center gap-3"><button type="button" onClick={() => { setPane("list"); setSelectedId(""); setDetail(null) }} aria-label="Back to inbox" title="Back to inbox" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#64748b] transition hover:bg-[#f0f2f6]"><ArrowLeft size={17} /></button><span className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-bold text-white ${detail.conversation.contactPhotoUrl ? "bg-white" : detail.conversation.lastDirection === "inbound" ? "bg-gradient-to-br from-[#e6a84a] to-[#bf2d99]" : "bg-gradient-to-br from-[#8478b6] to-[#5e51a8]"}`}>{detail.conversation.contactPhotoUrl ? <img src={toPublicUrl(detail.conversation.contactPhotoUrl)} alt="" className="h-full w-full object-cover" /> : (detail.conversation.contactName || detail.conversation.contactEmail).slice(0, 1).toUpperCase()}</span><div className="min-w-0"><div className="truncate text-[13px] font-bold leading-tight text-[#2f2b54]">{detail.conversation.contactName || detail.conversation.contactEmail}</div><div className="truncate font-mono text-[11px] leading-tight text-[#6f6aa1]">{detail.conversation.contactEmail}</div><div className="mt-0.5 truncate text-[10px] text-[#98a2b3]">to {currentMailbox?.address || "business inbox"}</div></div></div><div className="flex shrink-0 items-center gap-1"><CategoryMenu categories={categories} currentId={detail.conversation.categoryId} disabled={!canOrganize} onSelect={(id) => void updateSelected({ categoryId: id })} onCreate={() => openCategoryEditor()} />{detail.conversation.status === "trash" ? <button type="button" disabled={!canOrganize} onClick={() => void updateSelected({ status: "open" })} aria-label="Restore conversation" title="Restore conversation" className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8c8699] transition hover:bg-[#f6f3f9]"><Archive size={15} /></button> : <button type="button" disabled={!canOrganize} onClick={() => void updateSelected({ status: detail.conversation.status === "archived" ? "open" : "archived" })} aria-label={detail.conversation.status === "archived" ? "Move to inbox" : "Archive conversation"} title={detail.conversation.status === "archived" ? "Move to inbox" : "Archive conversation"} className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8c8699] transition hover:bg-[#f6f3f9]"><Archive size={15} /></button>}{detail.conversation.status !== "trash" && <button type="button" disabled={!canOrganize} onClick={() => void updateSelected({ status: "trash" })} aria-label="Move to trash" title="Move to trash" className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8c8699] transition hover:bg-red-50 hover:text-red-600"><Trash2 size={15} /></button>}</div></div>
               <div ref={conversationScrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 lg:px-6">
                 <header className="px-1"><h1 className="text-lg font-bold leading-tight text-[#2f2b54] sm:text-xl">{detail.conversation.subject || "(no subject)"}</h1></header>
+                {!!detail.conversation.campaignApplications?.length && <section className="space-y-3" aria-label="Campaign application context">
+                  {detail.conversation.campaignApplications.map((application) => <article key={application.id} className="rounded-2xl border border-[#e6e0f0] bg-gradient-to-br from-[#fbf9ff] to-white p-4 shadow-sm sm:p-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="text-[9px] font-bold uppercase tracking-[0.16em] text-[#8c7bb7]">Campaign application</div><h2 className="mt-1 text-sm font-bold text-[#2f2b54]">{application.campaignTitle}</h2><p className="mt-1 text-[11px] text-[#77718f]">From {application.creatorName}</p></div><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${application.status === "pending" ? "bg-amber-50 text-amber-700" : application.status === "accepted" ? "bg-emerald-50 text-emerald-700" : application.status === "declined" ? "bg-slate-100 text-slate-600" : "bg-[#f2eef9] text-[#6c5ca6]"}`}>{application.status[0].toUpperCase() + application.status.slice(1)}</span></div>
+                    {campaignNotice && campaignDecisionId === "" && <p role="status" className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-[10px] leading-5 text-emerald-800">{campaignNotice}</p>}
+                    {application.status === "pending" && canManageCampaigns && <div className="mt-3 flex flex-wrap justify-end gap-2"><button type="button" disabled={!!campaignDecisionId} onClick={() => void decideCampaign(application.id, "declined")} className="h-8 rounded-full border border-[#e5dfed] px-3 text-[10px] font-bold text-[#716a80] hover:bg-white disabled:opacity-50">{campaignDecisionId === application.id ? "Saving…" : "Decline"}</button><button type="button" disabled={!!campaignDecisionId} onClick={() => void decideCampaign(application.id, "accepted")} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-emerald-600 px-3 text-[10px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"><Check size={12} /> Accept creator</button></div>}
+                  </article>)}
+                </section>}
                 {detail.messages.map((message, index) => <article key={message.id} className="w-full overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white shadow-sm">
                   <div ref={index === detail.messages.length - 1 ? latestBusinessMessageRef : undefined} className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f0f2f6] px-4 py-2.5 text-[10px]"><div className="min-w-0"><span className={`font-bold uppercase tracking-wider ${message.direction === "outbound" ? "text-[#5e51a8]" : "text-[#bf2d99]"}`}>{message.direction === "outbound" ? "Sent" : "Received"}</span><span className="mx-2 text-[#98a2b3]">·</span><span className="text-[#64748b]">{formatMessageDate(message.sentAt)}</span></div><span className="text-[10px] capitalize text-[#aaa4b8]">{message.status}</span></div>
                   <div className="px-4 py-4">{message.html ? <div className="overflow-hidden rounded-xl border border-[#f0edf4] bg-white"><AutoHeightBusinessEmail key={message.id} title={`Email from ${message.fromName || message.fromAddress}`} html={message.html} /></div> : <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-[#2f2b54]">{message.text}</div>}</div>
