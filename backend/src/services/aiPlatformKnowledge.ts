@@ -54,7 +54,16 @@ function cosineSimilarity(left: number[], right: number[]) {
 }
 
 export function shouldRetrievePlatformKnowledge(prompt: string) {
-  return /\b(?:how|why|what|where|which|can i|should i|explain|tell me|show me|help|guide|tutorial|steps?|strategy|strategies|pr|public relations|paid|campaign|advertis(?:e|ing)|brand outreach|follow.?up|como|por que|porque|o que|onde|qual|quais|posso|devo|explica|me explique|me ajuda|guia|tutorial|passos?|estrategia|estrategias|propaganda|anuncio|campanha|publicidade|marcas?|follow.?up|abordagem|conseguir pr)\b/i.test(String(prompt || "")) || /[?？]/.test(String(prompt || ""))
+  const text = normalizedText(prompt)
+  if (!text) return false
+
+  // Vector lookup is for guidance, product explanations, and strategy—not a
+  // default tax on direct account, inbox, template, or directory operations.
+  const asksHowOrWhy = /\b(?:how (?:do i|does|do|can i|should i|to|often|it works|this works)|why (?:does|do|is|are|should|would)|explain|tell me how|guide|tutorial|step by step|steps to|can i|should i|como(?: funciona| que funciona| faco| fazer| posso| devo| usar| configurar)|por que|porque|me explica|me explique|me ensina|guia|tutorial|passo a passo|passos para)\b/.test(text)
+  const asksConcept = /\b(?:what is|what are|what does|what do|difference between|o que e|o que sao|o que significa|qual a diferenca|quais as regras|qual a regra)\b/.test(text)
+  const asksStrategy = /\b(?:strategy|strategies|best practice|best way|recommendation|recommendations|estrategia|estrategias|melhor forma|recomendacao|recomendacoes|conseguir pr|public relations)\b/.test(text)
+  const personalLookup = /\b(?:my|mine|meu|minha|meus|minhas|minha conta|meu perfil)\b/.test(text)
+  return asksHowOrWhy || asksStrategy || (asksConcept && !personalLookup)
 }
 
 export async function embedAiKnowledgeContent(content: any, userId?: string) {

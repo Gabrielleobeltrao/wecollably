@@ -49,7 +49,7 @@ export type BrandAiContextResult = {
   updated?: boolean
   descriptionNeedsReview?: boolean
   /** Internal execution usage; controllers must not return this object directly. */
-  usage?: { inputTokens: number; outputTokens: number }
+  usage?: { inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number }
   rejectedRecentItems?: number
   /** Ephemeral admin suggestions; only values from the existing directory tag list. */
   suggestedTags?: string[]
@@ -347,7 +347,7 @@ export async function recordBrandResearchExecution({
   const recentCount = result.recentItems.length
   const inputTokens = Math.max(0, Number(result.usage.inputTokens) || 0)
   const outputTokens = Math.max(0, Number(result.usage.outputTokens) || 0)
-  const estimatedCostUsd = estimateAiModelCostUsd(model, inputTokens, outputTokens)
+  const estimatedCostUsd = estimateAiModelCostUsd(model, inputTokens, outputTokens, result.usage)
   const steps: any[] = [
     {
       agentId: AGENT_ID, agentName: "Brand Enrichment Specialist", kind: "specialist", status,
@@ -511,9 +511,12 @@ Put a launch, collaboration, campaign, or company update in recentItems only whe
     }
 
     const data: any = await response.json()
+    const inputTokenDetails = data?.usage?.input_tokens_details || {}
     const usage = {
       inputTokens: Math.max(0, Math.floor(Number(data?.usage?.input_tokens) || 0)),
       outputTokens: Math.max(0, Math.floor(Number(data?.usage?.output_tokens) || 0)),
+      cachedInputTokens: Math.max(0, Math.floor(Number(inputTokenDetails.cached_tokens) || 0)),
+      cacheWriteTokens: Math.max(0, Math.floor(Number(inputTokenDetails.cache_write_tokens) || 0)),
     }
     const sourceList = extractSources(data)
     const outputText = extractOutputText(data)
