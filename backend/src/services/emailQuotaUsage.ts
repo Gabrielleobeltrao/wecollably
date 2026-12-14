@@ -1,5 +1,6 @@
 import mongoose from "mongoose"
 import { Message } from "../models/message.js"
+import { EmailQuotaAddon } from "../models/emailQuotaAddon.js"
 import { PLAN_LIMITS, type PlanName } from "../models/user.js"
 import { getQuotaPeriodKey, getQuotaPeriodStart } from "../lib/quotaPeriod.js"
 
@@ -24,6 +25,61 @@ export class EmailMonthQuotaExceededError extends Error {
 export function getEmailLimitForUser(user: any): number {
   const plan = (user?.plan || "free") as PlanName
   return PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
+}
+
+export async function getEmailQuotaAddonBalance(userId: string | mongoose.Types.ObjectId): Promise<number> {
+  const id = typeof userId === "string" ? new mongoose.Types.ObjectId(userId) : userId
+  const [summary] = await EmailQuotaAddon.aggregate([
+    { $match: { userId: id } },
+    { $group: { _id: null, remaining: { $sum: "$emailsRemaining" } } },
+  ])
+  return Math.max(0, Number(summary?.remaining || 0))
+}
+
+/** Total external sends currently available: unused plan allowance first,
+ * then the persistent add-on balance. The published monthly plan limit stays
+ * unchanged and add-on lots are never reset at renewal. */
+export async function getAvailableEmailSends(
+  userId: string | mongoose.Types.ObjectId,
+  user: any,
+): Promise<number> {
+  const [used, addonBalance] = await Promise.all([
+    getBillableEmailUsage(userId, user),
+    getEmailQuotaAddonBalance(userId),
+  ])
+  return Math.max(0, getEmailLimitForUser(user) - used) + addonBalance
+}
+
+/**
+ * Admin and billing views use this for a compact audit trail. Lots are never
+ * reset with the monthly plan cycle; only their remaining balance changes.
+ */
+export async function getEmailQuotaAddonSummary(userId: string | mongoose.Types.ObjectId) {
+  const id = typeof userId === "string" ? new mongoose.Types.ObjectId(userId) : userId
+  const [summary, lots] = await Promise.all([
+    EmailQuotaAddon.aggregate([
+      { $match: { userId: id } },
+      { $group: {
+        _id: null,
+        remaining: { $sum: "$emailsRemaining" },
+        granted: { $sum: "$emailsGranted" },
+      } },
+    ]),
+    EmailQuotaAddon.find({ userId: id }).sort({ createdAt: -1 }).limit(10).lean(),
+  ])
+  return {
+    remaining: Math.max(0, Number(summary[0]?.remaining || 0)),
+    granted: Math.max(0, Number(summary[0]?.granted || 0)),
+    recentGrants: lots.map((lot: any) => ({
+      id: String(lot._id),
+      emailsGranted: Number(lot.emailsGranted || 0),
+      emailsRemaining: Number(lot.emailsRemaining || 0),
+      source: lot.source,
+      packKey: lot.packKey,
+      note: lot.note || "",
+      createdAt: lot.createdAt,
+    })),
+  }
 }
 
 /**
@@ -131,7 +187,9 @@ export async function assertEmailQuotaAvailable(
 ): Promise<void> {
   const limit = getEmailLimitForUser(user)
   const used = await getBillableEmailUsage(userId, user)
-  if (used >= limit) throw new EmailMonthQuotaExceededError(limit, used)
+  if (used >= limit && await getEmailQuotaAddonBalance(userId) < 1) {
+    throw new EmailMonthQuotaExceededError(limit, used)
+  }
 }
 
 /**
@@ -149,9 +207,49 @@ export async function assertQueuedEmailWithinQuota(
   const used = await getBillableEmailUsage(userId, user)
   if (used <= limit) return
 
+  const id = typeof userId === "string" ? new mongoose.Types.ObjectId(userId) : userId
+  const messageObjectId = typeof messageId === "string" ? new mongoose.Types.ObjectId(messageId) : messageId
+  const existing = await Message.findOne({ _id: messageObjectId, userId: id })
+    .select({ emailQuotaAddonLotId: 1, status: 1 }).lean() as any
+  if (existing?.emailQuotaAddonLotId) return
+
+  // Decrement one oldest available lot atomically. Concurrent sends therefore
+  // cannot spend the same add-on email twice.
+  const lot = await EmailQuotaAddon.findOneAndUpdate(
+    { userId: id, emailsRemaining: { $gt: 0 } },
+    { $inc: { emailsRemaining: -1 } },
+    { sort: { createdAt: 1 }, new: true },
+  ).select({ _id: 1 }).lean() as any
+
+  if (lot) {
+    const claimed = await Message.updateOne(
+      { _id: messageObjectId, userId: id, status: "queued", countsTowardEmailQuota: true, emailQuotaAddonLotId: null },
+      { $set: { emailQuotaAddonLotId: lot._id } },
+    )
+    if (claimed.modifiedCount > 0) return
+    // The same queued message may have been claimed concurrently, or its send
+    // may already have moved on. Return the unused reservation immediately.
+    await EmailQuotaAddon.updateOne({ _id: lot._id }, { $inc: { emailsRemaining: 1 } })
+    const latest = await Message.findOne({ _id: messageObjectId, userId: id })
+      .select({ emailQuotaAddonLotId: 1 }).lean() as any
+    if (latest?.emailQuotaAddonLotId) return
+  }
+
   await Message.updateOne(
-    { _id: messageId, userId, status: "queued", countsTowardEmailQuota: true },
+    { _id: messageObjectId, userId: id, status: "queued", countsTowardEmailQuota: true },
     { $set: { status: "failed", error: EMAIL_MONTH_QUOTA_EXCEEDED } },
   )
   throw new EmailMonthQuotaExceededError(limit, used)
+}
+
+/** Restore an add-on credit exactly once when the queued message failed. */
+export async function releaseEmailQuotaAddonReservation(messageId: string | mongoose.Types.ObjectId): Promise<void> {
+  const id = typeof messageId === "string" ? new mongoose.Types.ObjectId(messageId) : messageId
+  const message = await Message.findOneAndUpdate(
+    { _id: id, emailQuotaAddonLotId: { $ne: null }, emailQuotaAddonReleasedAt: null },
+    { $set: { emailQuotaAddonReleasedAt: new Date() } },
+    { new: true },
+  ).select({ emailQuotaAddonLotId: 1 }).lean() as any
+  if (!message?.emailQuotaAddonLotId) return
+  await EmailQuotaAddon.updateOne({ _id: message.emailQuotaAddonLotId }, { $inc: { emailsRemaining: 1 } })
 }

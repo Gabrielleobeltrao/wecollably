@@ -1,7 +1,7 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAdm, requireAuth } from "../middleware/requireAuth.js"
-import { getMe, listUsers, updateMe, checkUsernameAvailability, markTourComplete, resetTour, updateTimezone, dismissPlanWelcome, updateFirstPitchTutorial } from "../controllers/user.controller.js"
+import { getMe, listUsers, updateMe, checkUsernameAvailability, markTourComplete, resetTour, updateTimezone, dismissPlanWelcome, dismissEmailAddonNotice, updateFirstPitchTutorial } from "../controllers/user.controller.js"
 import { acknowledgeUserPush, getUserPushSettings, removeUserPushSubscription, saveUserPushSubscription, trackPwaInstallation, updateUserPushPreferences } from "../controllers/webPush.controller.js"
 import { getUserPopupStatus, recordUserPopupEvent } from "../controllers/systemPopup.controller.js"
 import { getPublicPlanCatalog } from "../controllers/plan.controller.js"
@@ -48,5 +48,6 @@ router.patch("/timezone", requireAuth, updateTimezone)
 // Plan welcome popup — fecha o popup mostrado quando user sobe de tier
 // (admin ou Stripe). Frontend chama uma vez quando user dismissa.
 router.post("/plan-welcome/dismiss", requireAuth, dismissPlanWelcome)
+router.post("/email-addon-notice/dismiss", requireAuth, dismissEmailAddonNotice)
 
 export default router

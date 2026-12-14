@@ -1,5 +1,5 @@
 import dayjs from "dayjs"
-import { PLAN_LIMITS, User, hasFollowups } from "../models/user.js"
+import { User, hasFollowups, hasOpenedNoReply } from "../models/user.js"
 import { FOLLOWUP_LIMITS } from "../lib/followupLimits.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
@@ -13,8 +13,9 @@ import { isPlatformEmailAddress } from "../services/internalEmail.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import {
   assertQueuedEmailWithinQuota,
+  releaseEmailQuotaAddonReservation,
   EMAIL_MONTH_QUOTA_EXCEEDED,
-  getBillableEmailUsage,
+  getAvailableEmailSends,
 } from "../services/emailQuotaUsage.js"
 import {
   fillPlaceholders,
@@ -51,10 +52,7 @@ function remainingFollowupsForUser(user: any) {
 }
 
 async function remainingEmailsForUser(user: any) {
-  const plan = (user?.plan || "free") as keyof typeof PLAN_LIMITS
-  const limit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
-  const used = await getBillableEmailUsage(user._id, user)
-  return Math.max(0, limit - used)
+  return getAvailableEmailSends(user._id, user)
 }
 
 function slugifyName(first?: string, last?: string): string {
@@ -304,6 +302,7 @@ async function processOneConversation(conv: any) {
     )
     void notifyUsageThresholdAlerts(String(user._id))
   } catch (e: any) {
+    await releaseEmailQuotaAddonReservation(msg._id).catch(() => {})
     await Message.updateOne(
       { _id: msg._id },
       { $set: { status: "failed", error: e?.message || String(e) } },
@@ -358,6 +357,16 @@ async function processOneOnr(conv: any) {
     body: String(conv.openedNoreplyBody || ""),
   } : null
   const user = await User.findById(conv.userId).lean() as any
+  if (user && !hasOpenedNoReply(user.plan)) {
+    await Conversation.updateOne({ _id: conv._id }, {
+      $set: {
+        nextOnrFollowupAt: null,
+        onrTriggerMessageId: null,
+        stopReason: "plan_feature_unavailable",
+      },
+    })
+    return
+  }
   if (!user || !directConfig?.enabled
       || (directConfig.mode === "template" && !directConfig.templateId)
       || (directConfig.mode === "manual" && !directConfig.body.trim())) {
@@ -480,6 +489,7 @@ async function processOneOnr(conv: any) {
     )
     void notifyUsageThresholdAlerts(String(user._id))
   } catch (e: any) {
+    await releaseEmailQuotaAddonReservation(msg._id).catch(() => {})
     await Message.updateOne(
       { _id: msg._id },
       { $set: { status: "failed", error: e?.message || String(e) } },

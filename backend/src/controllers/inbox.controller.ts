@@ -7,12 +7,12 @@ import { Brand } from "../models/brand.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
 import { getMailer } from "../services/mailer/index.js"
-import { User, PLAN_LIMITS, hasFollowups, type PlanName } from "../models/user.js"
+import { User, hasFollowups } from "../models/user.js"
 import { getCachedInboxSummary, invalidateInboxSummary, type InboxSummaryScope } from "../services/inboxSummary.js"
 import { checkCooldown } from "../services/manualCooldown.js"
 import { fillCreatorSignatureVariables, injectOpenPixel, newTrackingId, startCustomEmail } from "../services/outreach.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
-import { getBillableEmailUsage } from "../services/emailQuotaUsage.js"
+import { assertEmailQuotaAvailable } from "../services/emailQuotaUsage.js"
 import { uploadAttachment, openDownloadStream, getAttachmentInfo } from "../services/attachmentStorage.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
@@ -1145,41 +1145,14 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
   if (!message) return res.status(404).json({ error: "message_not_found" })
   if (!user) return res.status(401).json({ error: "user_not_found" })
 
-  const plan = (user.plan || "free") as PlanName
-  const limit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
-  const monthKey = getQuotaPeriodKey(user)
-  const used = await getBillableEmailUsage(userId, user)
   const internal = isPlatformEmailAddress(to)
 
-  // External forwards reserve one plan email. Internal WeCollab forwards do not.
-  let quotaReserved = false
-  if (!internal) {
-    let reservation = await User.updateOne(
-      { _id: userId, "emailUsage.monthKey": monthKey, "emailUsage.sent": { $lt: limit } },
-      { $inc: { "emailUsage.sent": 1, totalEmailsSent: 1 } },
-    )
-    if (reservation.modifiedCount === 0) {
-      reservation = await User.updateOne(
-        { _id: userId, "emailUsage.monthKey": { $ne: monthKey } },
-        { $set: { "emailUsage.monthKey": monthKey, "emailUsage.sent": 1 }, $inc: { totalEmailsSent: 1 } },
-      )
-    }
-    if (reservation.modifiedCount === 0) {
-      return res.status(403).json({ error: "email_month_quota_exceeded", limit, used, remaining: Math.max(0, limit - used), requested: 1 })
-    }
-    quotaReserved = true
-  }
-
-  const releaseQuota = async () => {
-    if (!quotaReserved) return
-    await User.updateOne({ _id: userId, "emailUsage.monthKey": monthKey }, { $inc: { "emailUsage.sent": -1, totalEmailsSent: -1 } })
-    quotaReserved = false
-  }
-
+  // startCustomEmail creates the queued record and performs the authoritative
+  // plan-then-add-on reservation before calling the provider.
   try {
+    if (!internal) await assertEmailQuotaAvailable(userId, user)
     const sourceAttachments = Array.isArray(message.attachments) ? message.attachments : []
     if (sourceAttachments.length > 5) {
-      await releaseQuota()
       return res.status(400).json({ error: "too_many_attachments", max: 5 })
     }
 
@@ -1191,7 +1164,6 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
       if (!info) throw Object.assign(new Error("forward_attachment_unavailable"), { code: "forward_attachment_unavailable" })
       totalBytes += info.length
       if (totalBytes > 10 * 1024 * 1024) {
-        await releaseQuota()
         return res.status(413).json({ error: "attachments_too_large", maxBytes: 10 * 1024 * 1024 })
       }
 
@@ -1239,10 +1211,16 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
     const trackingId = internal ? undefined : newTrackingId()
     const trackedHtml = internal ? html : injectOpenPixel(html, getPublicApiBaseUrl(), trackingId!)
     const result = await startCustomEmail({ userId, toEmail: to, subject, html: trackedHtml, text, trackingId, attachments })
-    if (!internal) void notifyUsageThresholdAlerts(userId)
+    if (!internal) {
+      const monthKey = getQuotaPeriodKey(user)
+      await User.updateOne(
+        { _id: userId },
+        { $inc: { totalEmailsSent: 1, "emailUsage.sent": 1 }, $set: { "emailUsage.monthKey": monthKey } },
+      )
+      void notifyUsageThresholdAlerts(userId)
+    }
     return res.json({ ok: true, ...result })
   } catch (error: any) {
-    await releaseQuota().catch(() => {})
     if (error?.code === "email_month_quota_exceeded") {
       return res.status(403).json({
         error: "email_month_quota_exceeded",

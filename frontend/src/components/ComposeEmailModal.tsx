@@ -205,7 +205,7 @@ export default function ComposeEmailModal({
       const msg = code === "invalid_recipient_email"
         ? "One or more email addresses look invalid."
         : code === "email_month_quota_exceeded"
-          ? "You don't have enough sends left this month for all recipients. Upgrade your plan or pick fewer."
+          ? "Your monthly plan allowance and add-on balance are used up. Add more emails or wait for your plan to renew."
           : "Failed to send. Try again in a moment."
       setError(msg)
       setSending(false)

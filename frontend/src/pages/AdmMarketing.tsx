@@ -6,7 +6,7 @@ import {
   MousePointerClick, ExternalLink, BarChart3, Globe, RotateCcw,
   Inbox as InboxIcon, Archive, ArrowLeft, Settings2, Paperclip,
   Filter as FilterIcon, Search, Bell,
-  ChevronRight, Smartphone,
+  ChevronRight, Smartphone, Gift, MailPlus,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import ModalShell from "../components/ModalShell"
@@ -3334,7 +3334,7 @@ export function AdminNotificationsTab({ onError, onSuccess }: { onError: (messag
   </section>
 }
 
-type SystemDialogKind = "Modal" | "Plan gate" | "Verification gate" | "Confirmation" | "Toast" | "Onboarding"
+type SystemDialogKind = "Modal" | "Plan gate" | "Verification gate" | "Confirmation" | "Billing" | "Gift" | "Toast" | "Onboarding"
 type SystemDialogSpec = {
   title: string
   kind: SystemDialogKind
@@ -3361,6 +3361,30 @@ function AdminSystemDialogCatalog() {
       behavior: "Shows eligible paid plans and their features. Checkout begins only after the user selects a plan and confirms.",
       source: "Feature access · billing",
       preview: <div className="mx-auto w-full max-w-[250px] rounded-xl border border-[#e8e5f1] bg-white p-3 shadow-sm"><div className="text-center text-xs font-extrabold text-[#2f2b54]">Choose your plan</div><div className="mt-3 grid grid-cols-2 gap-2"><div className="rounded-lg border border-[#e7e3f2] p-2"><div className="text-[9px] font-bold text-[#2f2b54]">PRO</div><div className="mt-2 h-1.5 w-4/5 rounded bg-[#eeeaf7]" /><div className="mt-1.5 h-1.5 w-3/5 rounded bg-[#eeeaf7]" /></div><div className="rounded-lg border-2 border-[#8d63b5] bg-[#faf7ff] p-2"><div className="text-[9px] font-bold text-[#8b338e]">PLUS</div><div className="mt-2 h-1.5 w-4/5 rounded bg-[#eeeaf7]" /><div className="mt-1.5 h-1.5 w-3/5 rounded bg-[#eeeaf7]" /></div></div></div>,
+    },
+    {
+      title: "Choose an extra email pack",
+      kind: "Billing",
+      trigger: "A creator opens Add from the Emails card on Home.",
+      behavior: "Shows one-time email add-ons. The creator chooses a pack, then continues to checkout; add-on balance is used after the monthly plan allowance.",
+      source: "Email quota add-ons · creator Home",
+      preview: <div className="mx-auto w-full max-w-[250px] overflow-hidden rounded-xl border border-[#e8e5f1] bg-white shadow-sm"><div className="bg-[linear-gradient(120deg,#2f2b54_0%,#5e51a8_35%,#bf2d99_72%,#e87428_100%)] px-3 py-2.5 text-white"><div className="flex items-center gap-1.5 text-[8px] font-bold uppercase tracking-widest text-white/75"><MailPlus size={11} /> Email add-ons</div><div className="mt-1 text-xs font-extrabold">Add extra sending capacity</div></div><div className="grid grid-cols-2 gap-1.5 bg-[#fcfbfe] p-2"><div className="rounded-lg border border-[#e8e2f0] bg-white p-2"><div className="text-[8px] font-bold text-[#827995]">Starter Pack</div><div className="mt-1 text-sm font-black text-[#342d5d]">20 <span className="text-[8px] font-semibold">emails</span></div></div><div className="rounded-lg border border-[#8b70c4] bg-[#f8f4ff] p-2"><div className="text-[8px] font-bold text-[#827995]">Boost Pack</div><div className="mt-1 text-sm font-black text-[#5e51a8]">50 <span className="text-[8px] font-semibold">emails</span></div></div><div className="rounded-lg border border-[#e8e2f0] bg-white p-2"><div className="text-[8px] font-bold text-[#827995]">Growth</div><div className="mt-1 text-sm font-black text-[#342d5d]">100 <span className="text-[8px] font-semibold">emails</span></div></div><div className="rounded-lg border border-[#e8e2f0] bg-white p-2"><div className="text-[8px] font-bold text-[#827995]">Power Pack</div><div className="mt-1 text-sm font-black text-[#342d5d]">200 <span className="text-[8px] font-semibold">emails</span></div></div></div></div>,
+    },
+    {
+      title: "Extra email purchase confirmation",
+      kind: "Billing",
+      trigger: "Stripe confirms payment for an email add-on pack and the creator returns to the app.",
+      behavior: "Confirms the purchased quantity. The plan quota is unchanged; the add-on balance is applied after monthly emails and remains until used.",
+      source: "Stripe payment confirmation · creator app",
+      preview: <div className="mx-auto w-full max-w-[230px] overflow-hidden rounded-xl border border-[#e8e5f1] bg-white text-center shadow-sm"><div className="bg-[linear-gradient(125deg,#2f2b54_0%,#6554aa_42%,#bf2d99_72%,#e87428_100%)] px-3 py-4 text-white"><div className="mx-auto grid h-8 w-8 place-items-center rounded-xl bg-white/15 ring-1 ring-white/30"><MailPlus size={16} /></div><div className="mt-2 text-[8px] font-bold uppercase tracking-widest text-white/70">More room for outreach</div><div className="mt-1 text-sm font-extrabold">Extra email allowance added</div><div className="mt-1 text-[9px] text-white/85">Your account now has 20 additional sends.</div></div><div className="p-3"><div className="rounded-lg border border-[#e9e2f2] bg-[#fbf9ff] p-2 text-[8px] leading-relaxed text-[#625b76]">Your plan limit stays unchanged. Extra emails remain until used.</div><div className="mx-auto mt-2 h-5 w-24 rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bf2d99]" /></div></div>,
+    },
+    {
+      title: "Admin-gifted email allowance",
+      kind: "Gift",
+      trigger: "An admin grants an email add-on pack to a creator from Manage Users.",
+      behavior: "Shows a separate gift-style confirmation with the gifted quantity. It appears when the creator loads the app and stays pending until dismissed.",
+      source: "Admin email add-on grant · creator app",
+      preview: <div className="mx-auto w-full max-w-[230px] overflow-hidden rounded-xl border border-[#e8e5f1] bg-white text-center shadow-sm"><div className="bg-[linear-gradient(135deg,#f3bf3f_0%,#e87428_30%,#bf2d99_67%,#5e51a8_100%)] px-3 py-4 text-white"><div className="mx-auto grid h-8 w-8 place-items-center rounded-xl bg-white/20 ring-1 ring-white/40"><Gift size={16} /></div><div className="mt-2 text-[8px] font-bold uppercase tracking-widest text-white/75">A gift from WeCollably</div><div className="mt-1 text-sm font-extrabold">A little extra, just for you</div><div className="mt-1 text-[9px] text-white/85">WeCollably added 20 extra sends as a gift.</div></div><div className="p-3"><div className="rounded-lg border border-[#e9e2f2] bg-[#fbf9ff] p-2 text-[8px] leading-relaxed text-[#625b76]">Your plan limit stays unchanged. Gift balance is used after monthly emails.</div><div className="mx-auto mt-2 h-5 w-24 rounded-full bg-gradient-to-r from-[#e87428] via-[#bf2d99] to-[#5e51a8]" /></div></div>,
     },
     {
       title: "Email verification required",
@@ -3400,7 +3424,7 @@ function AdminSystemDialogCatalog() {
     <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
       <div className="flex items-start gap-3">
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#f7f3ff] text-[#6f5bc4]"><Sparkles size={16} /></span>
-        <div><h2 className="text-sm font-bold text-[#2f2b54]">System pop-ups and dialogs</h2><p className="mt-1 max-w-3xl text-xs leading-relaxed text-[#64748b]">A reference for product-owned dialogs creators may see: plan changes, verification, confirmations, and feedback. These are part of app behavior, not promotional campaigns. The app-install and notification prompt remains in <strong>App install &amp; alerts</strong>.</p></div>
+        <div><h2 className="text-sm font-bold text-[#2f2b54]">System pop-ups and dialogs</h2><p className="mt-1 max-w-3xl text-xs leading-relaxed text-[#64748b]">A reference for product-owned dialogs creators may see: plan changes, email add-ons, verification, confirmations, and feedback. These are part of app behavior, not promotional campaigns. The app-install and notification prompt remains in <strong>App install &amp; alerts</strong>.</p></div>
       </div>
       <div className="mt-4 rounded-xl border border-[#f2dfbd] bg-[#fffaf0] px-3.5 py-3 text-[10px] leading-relaxed text-[#805c2c]">This page documents the current user experience. Dialog triggers and copy are currently controlled by the product code; this catalog does not create or edit live dialogs.</div>
     </div>

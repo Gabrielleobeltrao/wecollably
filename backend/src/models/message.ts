@@ -47,6 +47,11 @@ const MessageSchema = new Schema(
     // Explicit quota marker. Historical records are reconciled from threading
     // headers and follow-up flags in services/emailQuotaUsage.ts.
     countsTowardEmailQuota: { type: Boolean, default: undefined },
+    // If the monthly plan allowance is already exhausted, one persistent
+    // add-on email is reserved for this queued send. The balance is refunded
+    // only when delivery fails before the provider accepts the message.
+    emailQuotaAddonLotId: { type: Schema.Types.ObjectId, ref: "EmailQuotaAddon", default: null },
+    emailQuotaAddonReleasedAt: { type: Date, default: null },
 
     // ===== Tracking opens (para outbound) =====
     trackingId:  { type: String, default: null, index: true },

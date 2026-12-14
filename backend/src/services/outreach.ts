@@ -15,6 +15,7 @@ import { uploadAttachment } from "./attachmentStorage.js"
 import {
   assertEmailQuotaAvailable,
   assertQueuedEmailWithinQuota,
+  releaseEmailQuotaAddonReservation,
   EMAIL_MONTH_QUOTA_EXCEEDED,
 } from "./emailQuotaUsage.js"
 
@@ -164,6 +165,26 @@ async function assertCreatorCanContactBusinessMailbox(user: any, toEmail: string
   }
 }
 
+/** Apply the directory's Pro-contact gate when a Creator types an address
+ * manually. Add-on email balance must not turn a Pro directory contact into a
+ * Free-plan contact. Unlisted external addresses remain governed by the
+ * account's normal send quota. */
+async function assertCreatorCanContactProDirectoryEmail(user: any, toEmail: string) {
+  if (String(user?.role || "Creator") !== "Creator" || hasProContacts(user?.plan)) return
+  const escapedEmail = toEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const proContact = await Brand.exists({
+    emailList: {
+      $elemMatch: {
+        email: new RegExp(`^${escapedEmail}$`, "i"),
+        pro: true,
+      },
+    },
+  })
+  if (proContact) {
+    throw Object.assign(new Error("pro_contact_required"), { code: "pro_contact_required" })
+  }
+}
+
 /**
  * Token de 10 chars base36 (a-z 0-9) — local-part curto e legível pro Reply-To VERP.
  * 36^10 ≈ 3.6e15 combinações: chance de colisão desprezível em qualquer escala realista.
@@ -207,8 +228,12 @@ export async function startCustomEmail(input: {
     throw new Error("invalid_recipient_email")
   }
   const internal = isPlatformEmailAddress(toEmail)
-  if (internal) await assertCreatorCanContactBusinessMailbox(user, toEmail)
-  else await assertEmailQuotaAvailable(input.userId, user)
+  if (internal) {
+    await assertCreatorCanContactBusinessMailbox(user, toEmail)
+  } else {
+    await assertCreatorCanContactProDirectoryEmail(user, toEmail)
+    await assertEmailQuotaAvailable(input.userId, user)
+  }
 
   const replyToken = generateReplyToken()
   const localPart = (user as any).username
@@ -337,6 +362,7 @@ export async function startCustomEmail(input: {
     )
     return { conversationId: conv._id.toString(), messageId: msg._id.toString(), internal: false }
   } catch (e: any) {
+    await releaseEmailQuotaAddonReservation(msg._id).catch(() => {})
     if (e?.code === EMAIL_MONTH_QUOTA_EXCEEDED) {
       await Message.deleteOne({ _id: msg._id })
       if (createdConversation) await Conversation.deleteOne({ _id: conv._id })
@@ -684,6 +710,7 @@ export async function startOutreach(input: StartOutreachInput) {
 
     return { conversationId: conv._id.toString(), messageId: msg._id.toString() }
   } catch (e: any) {
+    await releaseEmailQuotaAddonReservation(msg._id).catch(() => {})
     if (e?.code === EMAIL_MONTH_QUOTA_EXCEEDED) {
       await Message.deleteOne({ _id: msg._id })
       if (createdConversation) await Conversation.deleteOne({ _id: conv._id })

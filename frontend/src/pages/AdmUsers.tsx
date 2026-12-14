@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, AlertCircle,
-  Mail, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
+  Mail, MailPlus, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
   User as UserIcon, Plus, Trash2, Clock, Gift, Copy, Link2, Ban, RotateCcw,
   AlertTriangle, Instagram, Youtube, DollarSign, Wallet, UsersRound,
   Repeat, Sparkles, Loader2, Smartphone, Bot,
@@ -19,7 +19,7 @@ import {
 } from "../lib/aiGeneratorOptions"
 import {
   isAdmin,
-  listAdminUsers, getAdminUser, updateAdminUser, adminUpdateUserPushPreferences, getAdminConversation, adminUpdateAffiliateReferral,
+  listAdminUsers, getAdminUser, updateAdminUser, grantAdminEmailAddon, adminUpdateUserPushPreferences, getAdminConversation, adminUpdateAffiliateReferral,
   getAdminUserNotificationHistory,
   adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminSetAffiliateWithdrawalAccess, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode,
   toPublicUrl, planLabel, aiGenerateTemplate,
@@ -99,6 +99,8 @@ export default function AdmUsers() {
   const [saving, setSaving] = useState(false)
   const [savingPushPreference, setSavingPushPreference] = useState<keyof UserPushPreferences | null>(null)
   const [savingManagerChatAccess, setSavingManagerChatAccess] = useState(false)
+  const [grantingEmailAddon, setGrantingEmailAddon] = useState(false)
+  const [emailAddonPack, setEmailAddonPack] = useState<"20" | "50" | "100" | "200">("50")
   const [tab, setTab] = useState<Tab>("account")
   const [activityWindow, setActivityWindow] = useState<AdminUserActivityWindow>("all")
   const [activityStats, setActivityStats] = useState<AdminUserActivity | null>(null)
@@ -270,6 +272,22 @@ export default function AdmUsers() {
       setToast({ type: "error", message: error?.message || "Could not update Manager chat access." })
     } finally {
       setSavingManagerChatAccess(false)
+    }
+  }
+
+  async function handleGrantEmailAddon() {
+    if (!detail || !openId || grantingEmailAddon) return
+    setGrantingEmailAddon(true)
+    try {
+      const result = await grantAdminEmailAddon(openId, emailAddonPack)
+      setDetail(current => current?.user.id === openId
+        ? { ...current, user: { ...current.user, emailQuotaAddons: result.summary } }
+        : current)
+      setToast({ type: "success", message: `${Number(emailAddonPack)} extra emails granted to this account.` })
+    } catch (error: any) {
+      setToast({ type: "error", message: error?.message || "Could not grant email add-on." })
+    } finally {
+      setGrantingEmailAddon(false)
     }
   }
 
@@ -510,7 +528,7 @@ export default function AdmUsers() {
 
               {/* Activity and quota summary — fixed in the desktop header */}
               {detail && (
-                <div className="hidden sm:block px-5 pt-3 pb-3 border-b border-[#e6e8ec] shrink-0">
+                <div className="hidden sm:block px-5 pt-2 pb-2 border-b border-[#e6e8ec] shrink-0">
                   <ActivitySummary
                     activity={activityStats}
                     loading={activityLoading}
@@ -519,22 +537,19 @@ export default function AdmUsers() {
                     templates={detail.stats.templates}
                     compact
                   />
-                  <div className="grid grid-cols-2 gap-2 mt-2">
+                  <div className="grid grid-cols-3 gap-1 mt-1">
                     <QuotaCard
                       icon={<Mail size={13} />}
-                      label="Email plan usage"
+                      label="Email plan"
                       used={detail.user.emailQuota?.used ?? 0}
                       limit={detail.user.emailQuota?.limit ?? 0}
-                      resetAt={detail.user.emailQuota?.resetAt}
-                      plan={detail.user.plan}
                     />
+                    <EmailAddonBalanceCard balance={detail.user.emailQuotaAddons?.remaining ?? 0} />
                     <QuotaCard
                       icon={<Sparkles size={13} />}
                       label="AI credits"
                       used={detail.user.aiCredits?.used ?? 0}
                       limit={detail.user.aiCredits?.unlimited ? null : detail.user.aiCredits?.limit ?? 0}
-                      resetAt={detail.user.aiCredits?.resetAt}
-                      plan={detail.user.plan}
                     />
                   </div>
                 </div>
@@ -573,22 +588,19 @@ export default function AdmUsers() {
                             onWindowChange={setActivityWindow}
                             templates={detail.stats.templates}
                           />
-                          <div className="grid grid-cols-1 gap-2 mt-2">
+                          <div className="grid grid-cols-1 gap-1 mt-1">
                             <QuotaCard
                               icon={<Mail size={13} />}
-                              label="Email plan usage"
+                              label="Email plan"
                               used={detail.user.emailQuota?.used ?? 0}
                               limit={detail.user.emailQuota?.limit ?? 0}
-                              resetAt={detail.user.emailQuota?.resetAt}
-                              plan={detail.user.plan}
                             />
+                            <EmailAddonBalanceCard balance={detail.user.emailQuotaAddons?.remaining ?? 0} />
                             <QuotaCard
                               icon={<Sparkles size={13} />}
                               label="AI credits"
                               used={detail.user.aiCredits?.used ?? 0}
                               limit={detail.user.aiCredits?.unlimited ? null : detail.user.aiCredits?.limit ?? 0}
-                              resetAt={detail.user.aiCredits?.resetAt}
-                              plan={detail.user.plan}
                             />
                           </div>
                         </div>
@@ -754,7 +766,7 @@ export default function AdmUsers() {
                           <div className="rounded-2xl border border-[#e6e8ec] p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                             <UsageRow label="Emails sent (lifetime, excludes manual replies)" value={detail.user.totalEmailsSent} />
                             <UsageRow label="Follow-ups sent (lifetime)" value={detail.user.totalFollowupEmailsSent} />
-                            <UsageRow label="Email quota used (current plan period)" value={`${detail.user.emailQuota?.used ?? 0} / ${detail.user.emailQuota?.limit ?? 0}`} />
+                            <UsageRow label="Emails sent this plan period (including add-ons)" value={`${detail.user.emailQuota?.used ?? 0} / ${detail.user.emailQuota?.limit ?? 0}`} />
                             {detail.user.aiCredits && (
                               <UsageRow
                                 label="AI usage credits / limit"
@@ -775,6 +787,48 @@ export default function AdmUsers() {
                             )}
                             <UsageRow label="Account created" value={fmt(detail.user.createdAt)} />
                             <UsageRow label="Last updated" value={fmt(detail.user.updatedAt)} />
+                          </div>
+                        </section>
+
+                        <section>
+                          <div className="mb-2 flex items-center justify-between gap-3">
+                            <Label>Extra email add-ons</Label>
+                            <span className="rounded-full bg-[#f2edff] px-2.5 py-1 text-[10px] font-extrabold text-[#6654a6]">Separate from plan quota</span>
+                          </div>
+                          <div className="rounded-2xl border border-[#e5ddf1] bg-gradient-to-br from-white via-[#fcfaff] to-[#fff8f3] p-4">
+                            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                              <div>
+                                <div className="text-lg font-extrabold tabular-nums text-[#342d5d]">{new Intl.NumberFormat().format(detail.user.emailQuotaAddons?.remaining ?? 0)} emails available</div>
+                                <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-[#817a95]">Add-on balance is used after the user's monthly plan allowance and carries over until spent.</p>
+                              </div>
+                              <div className="flex shrink-0 flex-col gap-2 sm:w-64">
+                                <select value={emailAddonPack} onChange={(event) => setEmailAddonPack(event.target.value as typeof emailAddonPack)} className="h-10 rounded-xl border border-[#ddd5e8] bg-white px-3 text-xs font-semibold text-[#433b5b] outline-none focus:border-[#8b70c4]">
+                                  <option value="20">Gift 20 emails</option>
+                                  <option value="50">Gift 50 emails</option>
+                                  <option value="100">Gift 100 emails</option>
+                                  <option value="200">Gift 200 emails</option>
+                                </select>
+                                <button type="button" disabled={grantingEmailAddon || detail.user.role === "Business"} onClick={() => void handleGrantEmailAddon()} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] px-4 text-xs font-extrabold text-white transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50">
+                                  {grantingEmailAddon ? <><Loader2 size={13} className="animate-spin" /> Granting…</> : <><Gift size={13} /> Give free add-on</>}
+                                </button>
+                              </div>
+                            </div>
+                            {(detail.user.emailQuotaAddons?.recentGrants?.length ?? 0) > 0 && (
+                              <div className="mt-4 border-t border-[#ece6f3] pt-3">
+                                <div className="mb-2 text-[9px] font-extrabold uppercase tracking-[0.15em] text-[#9a91ac]">Recent grants and purchases</div>
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                  {detail.user.emailQuotaAddons.recentGrants.slice(0, 4).map((grant) => (
+                                    <div key={grant.id} className="flex items-center justify-between gap-3 rounded-xl border border-[#eee9f5] bg-white/80 px-3 py-2">
+                                      <div className="min-w-0">
+                                        <div className="text-[11px] font-bold text-[#514477]">{new Intl.NumberFormat().format(grant.emailsRemaining)} remaining</div>
+                                        <div className="text-[9px] text-[#9a91ac]">{grant.source === "admin_gift" ? "Admin gift" : "Stripe purchase"} · {fmt(grant.createdAt)}</div>
+                                      </div>
+                                      <span className="shrink-0 text-[10px] font-semibold text-[#817a95]">of {new Intl.NumberFormat().format(grant.emailsGranted)}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </section>
 
@@ -2564,35 +2618,39 @@ function ReplyIcon() {
 }
 
 function QuotaCard({
-  icon, label, used, limit, resetAt, plan,
+  icon, label, used, limit,
 }: {
   icon: React.ReactNode
   label: string
   used: number
   limit: number | null
-  resetAt?: string
-  plan: string
 }) {
-  const unlimited = limit === null
-  const remaining = limit === null ? null : Math.max(0, limit - used)
   const percent = limit && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0
   return (
-    <div className="rounded-xl bg-[#faf9ff] border border-[#e8e4f5] px-3 py-2.5 min-w-0">
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-[10px] uppercase tracking-wider font-bold text-[#64748b] flex items-center gap-1.5 min-w-0">
-          <span className="text-[#7563a8] shrink-0">{icon}</span><span className="truncate">{label}</span>
-        </div>
-        <span className="text-[9px] font-bold uppercase text-[#8a7ab5] shrink-0">{planLabel(plan)}</span>
+    <div className="flex min-h-[48px] min-w-0 flex-col justify-center rounded-lg border border-[#e8e4f5] bg-[#faf9ff] px-2 py-1.5">
+      <div className="flex min-w-0 items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">
+        <span className="shrink-0 text-[#7563a8] [&>svg]:h-3 [&>svg]:w-3">{icon}</span><span className="truncate">{label}</span>
       </div>
-      <div className="flex items-baseline gap-1 mt-1">
-        <span className="text-sm font-bold text-[#2f2b54] tabular-nums">{used.toLocaleString()}</span>
-        <span className="text-[11px] text-[#8790a0]">/ {limit === null ? "∞" : limit.toLocaleString()}</span>
-        <span className="ml-auto text-[10px] text-[#64748b]">{unlimited ? "Unlimited" : `${remaining!.toLocaleString()} left`}</span>
+      <div className="mt-0.5 flex items-baseline gap-1">
+        <span className="text-xs font-extrabold text-[#2f2b54] tabular-nums">{used.toLocaleString()}</span>
+        <span className="text-[9px] text-[#8790a0]">/ {limit === null ? "∞" : limit.toLocaleString()}</span>
       </div>
-      {unlimited
-        ? <div className="mt-1.5 flex items-center gap-2"><div className="h-1.5 flex-1 rounded-full bg-gradient-to-r from-[#2f2b54]/15 via-[#8b6fc2]/45 to-[#e87428]/35" /><span className="text-sm font-bold text-[#5e51a8]">∞</span></div>
-        : <div className="h-1.5 rounded-full bg-[#e9e6f2] overflow-hidden mt-1.5"><div className="h-full rounded-full bg-gradient-to-r from-[#f2bb56] via-[#ed8c84] to-[#7663cf] transition-[width]" style={{ width: `${percent}%` }} /></div>}
-      <div className="text-[9px] text-[#98a2b3] mt-1">{unlimited ? "Usage tracked for reporting; no user credits deducted" : `Current plan period${resetAt ? ` · resets ${fmt(resetAt)}` : ""}`}</div>
+      {limit !== null && <div className="mt-1 h-0.5 overflow-hidden rounded-full bg-[#e9e6f2]"><div className="h-full rounded-full bg-gradient-to-r from-[#f2bb56] via-[#ed8c84] to-[#7663cf] transition-[width]" style={{ width: `${percent}%` }} /></div>}
+    </div>
+  )
+}
+
+function EmailAddonBalanceCard({ balance }: { balance: number }) {
+  return (
+    <div className="flex min-h-[48px] min-w-0 flex-col justify-center rounded-lg border border-[#e8e4f5] bg-[#faf9ff] px-2 py-1.5">
+      <div className="flex min-w-0 items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">
+        <span className="shrink-0 text-[#7563a8]"><MailPlus size={12} /></span>
+        <span className="truncate">Extra emails</span>
+      </div>
+      <div className="mt-0.5 flex items-baseline gap-1">
+        <span className="text-xs font-extrabold text-[#2f2b54] tabular-nums">{balance.toLocaleString()}</span>
+        <span className="text-[9px] text-[#64748b]">available</span>
+      </div>
     </div>
   )
 }

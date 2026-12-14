@@ -22,7 +22,7 @@ import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { AFFILIATE_COMMISSION_RATE_BPS, backfillAffiliatePaymentCommissions, getAffiliateCommissionRateBps } from "../services/affiliateCommission.js"
 import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
-import { buildQuotaUsageCarryoverSet, getBillableEmailUsage } from "../services/emailQuotaUsage.js"
+import { buildQuotaUsageCarryoverSet, getBillableEmailUsage, getEmailQuotaAddonSummary } from "../services/emailQuotaUsage.js"
 import { getMailDomain } from "../services/adminEmail.js"
 import { getAdminAffiliateWithdrawalSummary, getAdminUserAffiliateWithdrawals } from "./affiliateWithdrawal.controller.js"
 import { sendProfilePhoto } from "./creatorProfile.controller.js"
@@ -1079,6 +1079,7 @@ export async function getUserDetail(req: Request, res: Response) {
         : 0
     const emailLimit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
     const emailUsed = await getBillableEmailUsage(oid, user)
+    const emailQuotaAddons = await getEmailQuotaAddonSummary(oid)
 
     // Sessions collection (Better Auth) — sem model próprio, vamos direto.
     // BA grava userId como string; pra evitar dor de cabeça matchamos os dois
@@ -1341,6 +1342,7 @@ export async function getUserDetail(req: Request, res: Response) {
           periodKey,
           resetAt: resetAt.toISOString(),
         },
+        emailQuotaAddons,
         followupSettings:        user.followupSettings || {},
         followupTemplates:       Array.isArray(user.followupTemplates) ? user.followupTemplates : [],
         templates: Array.isArray(user.templates) ? user.templates.map((template: any) => ({

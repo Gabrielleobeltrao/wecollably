@@ -2,6 +2,8 @@ import { Router } from "express"
 import bodyParser from "body-parser"
 import {
   createCheckoutSession,
+  getEmailAddonOptions,
+  createEmailAddonCheckoutSession,
   createPortalSession,
   stripeWebhook,
   getBillingInfo,
@@ -37,6 +39,8 @@ router.post(
 
 // 2) Checkout assinatura
 router.post("/billing/checkout", bodyParser.json({ type: "application/json" }), requireAuth, createCheckoutSession)
+router.get("/billing/email-addons", requireAuth, getEmailAddonOptions)
+router.post("/billing/email-addons/checkout", bodyParser.json({ type: "application/json" }), requireAuth, createEmailAddonCheckoutSession)
 
 // 3) Portal do cliente
 router.post("/billing/portal", bodyParser.json({ type: "application/json" }), requireAuth, createPortalSession)

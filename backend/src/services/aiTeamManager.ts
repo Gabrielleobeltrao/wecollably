@@ -29,7 +29,7 @@ import { AFFILIATE_MANAGER_SECTIONS, formatCreatorAffiliateAnswer, getCreatorAff
 import { applyAffiliateSupportCodeForUser, resolveActiveAffiliateSupportCode } from "./affiliateSupport.js"
 import { normalizeAffiliateSupportCode } from "./affiliateSupportCodes.js"
 import { startOutreach, injectOpenPixel, newTrackingId, fillPlaceholders, inferFirstNameFromEmail, fillCreatorSignatureVariables } from "./outreach.js"
-import { getBillableEmailUsage, getEmailLimitForUser } from "./emailQuotaUsage.js"
+import { getAvailableEmailSends } from "./emailQuotaUsage.js"
 import { checkCooldown } from "./manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { getPublicApiBaseUrl } from "./publicApiUrl.js"
@@ -1256,7 +1256,7 @@ async function sendManagerBrandEmail({
     const code = String(error?.code || error?.message || "send_failed")
     const clientMessage = language === "pt"
       ? code === "email_month_quota_exceeded"
-        ? "Não consegui enviar porque você atingiu o limite atual de e-mails."
+        ? "Não consegui enviar porque sua cota mensal e o saldo de e-mails adicionais foram usados. Você pode adicionar mais saldo ou aguardar a renovação do plano."
         : code === "pro_contact_required"
           ? "Este contato exige o plano Pro ou superior. O e-mail não foi enviado."
           : code === "business_contact_not_available" || code === "brand_email_not_in_list"
@@ -1265,7 +1265,7 @@ async function sendManagerBrandEmail({
               ? "Não encontrei a conta ou a marca. O e-mail não foi enviado."
               : "O serviço de e-mail não conseguiu enviar esta mensagem. Nenhum envio foi concluído."
       : code === "email_month_quota_exceeded"
-        ? "I couldn’t send it because you’ve reached your current email allowance."
+        ? "I couldn’t send it because your monthly allowance and add-on balance are used up. Add more emails or wait for your plan to renew."
         : code === "pro_contact_required"
           ? "This contact requires a Pro-or-higher plan. I didn’t send the email."
           : code === "business_contact_not_available" || code === "brand_email_not_in_list"
@@ -1292,18 +1292,15 @@ async function sendManagerBrandEmailBatch({
   const cooldownBlocked = new Set(cooldownResults.filter(([, result]) => !result.allowed).map(([email]) => email))
   const sendableRecipients = selectedRecipients.filter((email) => isPlatformEmailAddress(email) || !cooldownBlocked.has(email))
   const billableRecipients = sendableRecipients.filter((email) => !isPlatformEmailAddress(email))
-  const [used, limit] = await Promise.all([
-    getBillableEmailUsage(userId, user),
-    Promise.resolve(getEmailLimitForUser(user)),
-  ])
-  if (billableRecipients.length > Math.max(0, limit - used)) {
+  const remaining = await getAvailableEmailSends(userId, user)
+  if (billableRecipients.length > remaining) {
     execution.status = "blocked"; execution.errorCode = "email_month_quota_exceeded"
     execution.resultSummary = "The selected recipients exceed the creator's remaining email allowance; the batch was not sent."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     return {
       text: language === "pt"
-        ? `Não enviei para ninguém: sua cota atual não cobre os ${billableRecipients.length} contatos externos selecionados que passaram pelo intervalo anti-spam. Reduza a seleção ou aguarde a renovação da cota.`
-        : `I didn’t send to anyone: your current allowance does not cover the ${billableRecipients.length} selected external contacts that passed cooldown. Reduce the selection or wait for your quota to renew.`,
+        ? `Não enviei para ninguém: sua cota mensal e o saldo adicional não cobrem os ${billableRecipients.length} contatos externos selecionados que passaram pelo intervalo anti-spam. Adicione mais saldo ou aguarde a renovação do plano.`
+        : `I didn’t send to anyone: your monthly allowance and add-on balance do not cover the ${billableRecipients.length} selected external contacts that passed cooldown. Add more emails or wait for your plan to renew.`,
       execution, credits: null, metadata: null,
     }
   }
@@ -1546,15 +1543,15 @@ async function sendManagerBrandMultiBrandBatch({ userId, user, items, language, 
     if (!isPlatformEmailAddress(item.recipient) && cooldownByEmail.get(item.recipient)?.allowed !== true) rows.get(item.brandId)!.skippedCount += 1
   }
   const billableCount = sendable.filter((item) => !isPlatformEmailAddress(item.recipient)).length
-  const [used, limit] = await Promise.all([getBillableEmailUsage(userId, user), Promise.resolve(getEmailLimitForUser(user))])
-  if (billableCount > Math.max(0, limit - used)) {
+  const remaining = await getAvailableEmailSends(userId, user)
+  if (billableCount > remaining) {
     execution.status = "blocked"; execution.errorCode = "email_month_quota_exceeded"
     execution.resultSummary = "The selected brand batch exceeds the remaining email quota; no recipient was sent the batch."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     return {
       text: language === "pt"
-        ? "Não enviei para ninguém: sua cota restante não cobre os " + billableCount + " envios externos selecionados. Reduza a seleção ou aguarde a renovação da cota."
-        : "I didn’t send to anyone: your remaining allowance does not cover the " + billableCount + " selected external emails. Reduce the selection or wait for renewal.",
+        ? "Não enviei para ninguém: sua cota mensal e o saldo adicional não cobrem os " + billableCount + " envios externos selecionados. Adicione mais saldo ou aguarde a renovação do plano."
+        : "I didn’t send to anyone: your monthly allowance and add-on balance do not cover the " + billableCount + " selected external emails. Add more emails or wait for your plan to renew.",
       execution, credits: null, metadata: null,
     }
   }

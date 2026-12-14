@@ -1,4 +1,5 @@
 import { Request, Response } from "express"
+import mongoose from "mongoose"
 import Stripe from "stripe"
 import { stripe } from "../lib/stripe.js"
 import { invalidateStripeRevenueCache } from "../services/stripeRevenue.js"
@@ -10,6 +11,8 @@ import { calculateAffiliateCommissionCents, getAffiliateCommissionRateBps } from
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { sendPushOnce } from "../services/webPush.js"
 import { buildQuotaUsageCarryoverSet } from "../services/emailQuotaUsage.js"
+import { EmailQuotaAddon } from "../models/emailQuotaAddon.js"
+import { EMAIL_QUOTA_ADDON_PACKS, getEmailQuotaAddonPack } from "../config/emailQuotaAddons.js"
 
 function successUrl() {
   return `${process.env.FRONT_BASE_URL}/HomeCreator?fromCheckout=1`
@@ -353,6 +356,113 @@ const PRICE_MAP: Record<CheckoutPlan, string | undefined> = {
   max:  process.env.STRIPE_PRICE_MAX  ?? process.env.STRIPE_PRICE_PRO_PLUS,
 }
 
+const EMAIL_ADDON_PRICE_MAP: Record<string, string | undefined> = {
+  "20": process.env.STRIPE_EMAIL_ADDON_20_PRICE_ID,
+  "50": process.env.STRIPE_EMAIL_ADDON_50_PRICE_ID,
+  "100": process.env.STRIPE_EMAIL_ADDON_100_PRICE_ID,
+  "200": process.env.STRIPE_EMAIL_ADDON_200_PRICE_ID,
+}
+
+export async function getEmailAddonOptions(_req: Request, res: Response) {
+  const packs = await Promise.all(EMAIL_QUOTA_ADDON_PACKS.map(async (pack) => {
+    const displayPrice = { amount: pack.priceCents / 100, currency: "USD" }
+    const priceId = EMAIL_ADDON_PRICE_MAP[pack.key]
+    if (!priceId) return { ...pack, available: false, price: displayPrice }
+    try {
+      const price = await stripe.prices.retrieve(priceId)
+      const available = price.active
+        && !price.recurring
+        && Number(price.unit_amount || 0) === pack.priceCents
+        && String(price.currency || "").toLowerCase() === "usd"
+      return {
+        ...pack,
+        available,
+        price: displayPrice,
+      }
+    } catch (error: any) {
+      console.warn("[email-addons] could not load Stripe price:", pack.key, error?.message || error)
+      return { ...pack, available: false, price: displayPrice }
+    }
+  }))
+  return res.json({ packs })
+}
+
+export async function createEmailAddonCheckoutSession(req: Request, res: Response) {
+  const user = (req as any).user
+  if (!["Creator", "Adm"].includes(String(user?.role))) {
+    return res.status(403).json({ error: "email_addons_are_creator_only" })
+  }
+  const pack = getEmailQuotaAddonPack(req.body?.packKey)
+  if (!pack) return res.status(400).json({ error: "invalid_email_addon_pack" })
+  const priceId = EMAIL_ADDON_PRICE_MAP[pack.key]
+  if (!priceId) return res.status(503).json({ error: "email_addon_checkout_not_configured" })
+
+  try {
+    const price = await stripe.prices.retrieve(priceId)
+    if (
+      !price.active
+      || price.recurring
+      || Number(price.unit_amount || 0) !== pack.priceCents
+      || String(price.currency || "").toLowerCase() !== "usd"
+    ) {
+      return res.status(503).json({ error: "email_addon_checkout_not_configured" })
+    }
+    const base = String(process.env.FRONT_BASE_URL || "").replace(/\/$/, "")
+    const session = await stripe.checkout.sessions.create({
+      mode: "payment",
+      line_items: [{ price: priceId, quantity: 1 }],
+      success_url: `${base}/HomeCreator?emailAddon=1`,
+      cancel_url: `${base}/HomeCreator`,
+      billing_address_collection: "auto",
+      client_reference_id: String(user?._id || ""),
+      customer: user?.stripe?.customerId || undefined,
+      customer_email: user?.stripe?.customerId ? undefined : user?.email,
+      metadata: {
+        purchaseType: "email_quota_addon",
+        userId: String(user?._id || ""),
+        packKey: pack.key,
+        emails: String(pack.emails),
+      },
+    })
+    return res.json({ url: session.url })
+  } catch (error: any) {
+    console.error("[email-addons] checkout creation failed:", error)
+    return res.status(500).json({ error: "email_addon_checkout_failed" })
+  }
+}
+
+async function grantPaidEmailAddon(session: Stripe.Checkout.Session) {
+  if (session.mode !== "payment" || session.metadata?.purchaseType !== "email_quota_addon") return
+  if (session.payment_status !== "paid") return
+  const userId = String(session.client_reference_id || session.metadata?.userId || "")
+  const pack = getEmailQuotaAddonPack(session.metadata?.packKey)
+  if (!mongoose.isValidObjectId(userId) || !pack) throw new Error("invalid_email_addon_checkout_metadata")
+
+  const result = await EmailQuotaAddon.updateOne(
+    { stripeCheckoutSessionId: session.id },
+    { $setOnInsert: {
+      userId: new mongoose.Types.ObjectId(userId),
+      emailsGranted: pack.emails,
+      emailsRemaining: pack.emails,
+      source: "stripe_purchase",
+      packKey: pack.key,
+      stripeCheckoutSessionId: session.id,
+      stripePaymentIntentId: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null,
+    } },
+    { upsert: true },
+  )
+  if (result.upsertedCount > 0) {
+    await User.updateOne(
+      { _id: userId },
+      { $set: {
+        "pendingEmailAddonNotice.emailsAdded": pack.emails,
+        "pendingEmailAddonNotice.triggeredAt": new Date(),
+        "pendingEmailAddonNotice.source": "stripe_purchase",
+      } },
+    )
+  }
+}
+
 export async function createCheckoutSession(req: Request, res: Response) {
   try {
     const rawPlan = req.body?.plan ?? "pro"
@@ -548,6 +658,11 @@ export async function stripeWebhook(req: Request, res: Response) {
       case "checkout.session.completed": {
         const session = event.data.object as Stripe.Checkout.Session
 
+        if (session.mode === "payment") {
+          await grantPaidEmailAddon(session)
+          break
+        }
+
         if (session.mode === "subscription" && session.subscription) {
           const subId =
             typeof session.subscription === "string"
@@ -565,6 +680,11 @@ export async function stripeWebhook(req: Request, res: Response) {
           }
         }
 
+        break
+      }
+
+      case "checkout.session.async_payment_succeeded": {
+        await grantPaidEmailAddon(event.data.object as Stripe.Checkout.Session)
         break
       }
 

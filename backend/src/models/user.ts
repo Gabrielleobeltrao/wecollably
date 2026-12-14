@@ -257,6 +257,13 @@ const userSchema = new Schema({
     triggeredAt: { type: Date,   default: null },
     source:      { type: String, enum: ["admin", "stripe", null], default: null },
   },
+  // Welcome notice after an email add-on purchase or an administrator gift.
+  // The source selects the matching creator-facing popup; the plan quota stays separate.
+  pendingEmailAddonNotice: {
+    emailsAdded: { type: Number, default: null },
+    triggeredAt: { type: Date, default: null },
+    source: { type: String, enum: ["admin_gift", "stripe_purchase", null], default: null },
+  },
   // IANA timezone do user (ex: "America/Sao_Paulo", "America/New_York").
   // Capturado no frontend via Intl.DateTimeFormat()…timeZone e enviado pro
   // PATCH /user/timezone. Usado pelos marketing dispatchers em modo
