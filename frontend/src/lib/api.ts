@@ -1653,6 +1653,13 @@ export type AiTeamChatConversation = {
   messages?: AiTeamChatMessage[]
 }
 
+export type AiTeamCollabIdentity = {
+  name: string
+  role: "LEAD" | "MANAGER" | "SPECIALIST"
+  specialty: string
+  avatar: { initials: string; palette: "violet" | "teal" | "rose" | "amber" }
+}
+
 export type AiTeamExecution = {
   id: string
   userId: string
@@ -1677,6 +1684,7 @@ export type AiTeamExecution = {
   steps: Array<{
     agentId: string
     agentName: string
+    collabIdentity?: AiTeamCollabIdentity | null
     kind: "manager" | "department_manager" | "specialist" | "workflow" | "tool" | "policy"
     status: "succeeded" | "failed" | "skipped"
     model?: string | null
@@ -1697,6 +1705,7 @@ export type AiTeamAgentConfig = {
   id: string
   name: string
   initials: string
+  collabIdentity: AiTeamCollabIdentity
   kind: "General Manager" | "Department Manager" | "Specialist" | "Workflow Service"
   title: string
   department: string
