@@ -1,7 +1,7 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
-import { getOverview, listAllUsers, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, listAiUsageLogs, getAiUsageLogDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
+import { getOverview, listAllUsers, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
 import { adminUpdateUserPushPreferences, getAdminNotificationAudit, getAdminPushOverview, getAdminUserNotificationAudit, sendAdminPush } from "../controllers/webPush.controller.js"
 import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/systemPopup.controller.js"
 import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
@@ -44,8 +44,6 @@ router.get("/admin/conversations/:id", requireAuth, requireAdm, adminGetConversa
 router.get("/admin/emails",     requireAuth, requireAdm, listAllEmails)
 router.get("/admin/emails/inbox-notifications", requireAuth, requireAdm, listAdminInAppInboxNotifications)
 router.get("/admin/emails/:id", requireAuth, requireAdm, getEmailDetail)
-router.get("/admin/ai-logs",    requireAuth, requireAdm, listAiUsageLogs)
-router.get("/admin/ai-logs/:id", requireAuth, requireAdm, getAiUsageLogDetail)
 router.get("/admin/brands/email-activity-summary", requireAuth, requireAdm, getAdminBrandEmailActivitySummary)
 router.get("/admin/brands/:id/email-activity", requireAuth, requireAdm, getAdminBrandEmailActivity)
 router.post("/admin/brands/:id/emails/unbounce", requireAuth, requireAdm, adminClearBrandEmailBounce)

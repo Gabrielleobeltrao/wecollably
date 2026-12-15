@@ -462,7 +462,7 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
         format:   format   ?? null,
         emoji:    emoji    ?? null,
         // Marca quando o draft é direcionado a uma brand específica (BrandPopup).
-        // Permite filtrar no AdmAiLogs por "brand-specific" vs "generic template".
+        // Distinguishes brand-specific generation from generic template generation in the audit record.
         brandId:  hasBrandId ? rawBrandId : null,
       },
       output: {

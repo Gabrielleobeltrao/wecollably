@@ -1,4 +1,4 @@
-// User picker compartilhado entre páginas admin (AdmEmails, AdmAiLogs).
+// User picker compartilhado entre ferramentas administrativas.
 // Internamente usa um Combobox genérico com portal + debounced search.
 
 import { useEffect, useRef, useState } from "react"
