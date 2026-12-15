@@ -28,7 +28,7 @@ export default function AIUsageCosts() {
   const providerRows = usage?.providerUsage?.byProvider || []
   const providerCost = providerRows.reduce((sum, row) => sum + (row.estimatedCostUsd || 0), 0)
   const providerCostKnown = providerRows.some((row) => row.estimatedCostUsd != null)
-  const workflowRows = usage.byWorkflow || []
+  const workflowRows = usage?.byWorkflow ?? []
   const selectionLabel = selectedIds.length === 0 ? `All agents (${agents.length})` : `${selectedIds.length} ${selectedIds.length === 1 ? "agent" : "agents"} selected`
   const toggleAgent = (id: string) => setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
 
