@@ -36,6 +36,29 @@ type CollabsActivityEvent = {
   createdAt: string
 }
 
+type ManagerAccessUser = {
+  role?: string
+  plan?: string
+  planExpiresAt?: string | null
+  stripe?: {
+    cancelAtPeriodEnd?: boolean
+    currentPeriodEnd?: string | null
+  } | null
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  if (error && typeof error === "object" && "message" in error && typeof error.message === "string" && error.message.trim()) {
+    return error.message
+  }
+  return fallback
+}
+
+function isManagerAccessDenied(error: unknown) {
+  if (!error || typeof error !== "object") return false
+  const value = error as { status?: unknown; code?: unknown }
+  return value.status === 403 || value.code === "ai_max_plan_required" || value.code === "automatic_inbox_workflows_creator_only"
+}
+
 const COLLAB_CHAT_SCOPES = [
   { id: "creator-writing-manager", name: "Lia", title: "Brand outreach", description: "Find brands, prepare pitches, and use the existing send checks." },
   { id: "brand-intelligence-manager", name: "Clara", title: "Brand research", description: "Search the brand directory and review brand information. No outreach is sent here." },
@@ -137,7 +160,7 @@ export default function CreatorCollabs() {
     setError("")
     setAccessDenied(false)
     try {
-      const user: any = await fetchCurrentUser({ globalLoading: false, timeoutMs: 12_000 })
+      const user = await fetchCurrentUser({ globalLoading: false, timeoutMs: 12_000 }) as ManagerAccessUser | null
       if (!user || user.role !== "Creator" || String(user.plan || "").toLowerCase() !== "max") {
         setAccessDenied(true)
         return
@@ -159,11 +182,11 @@ export default function CreatorCollabs() {
       setAssignments(assignmentResult.assignments)
       setPlatformEnabled(assignmentResult.platformEnabled)
       setUnreadReviewAlerts(assignmentResult.unreadReviewAlerts)
-    } catch (cause: any) {
-      if (cause?.status === 403 || cause?.code === "ai_max_plan_required" || cause?.code === "automatic_inbox_workflows_creator_only") {
+    } catch (cause: unknown) {
+      if (isManagerAccessDenied(cause)) {
         setAccessDenied(true)
       } else {
-        setError(cause?.message || "Could not load your Collabs workspace.")
+        setError(errorMessage(cause, "Could not load your Collabs workspace."))
       }
     } finally {
       setLoading(false)
@@ -211,8 +234,8 @@ export default function CreatorCollabs() {
       setAssignments(current.assignments)
       setPlatformEnabled(current.platformEnabled)
       setUnreadReviewAlerts(current.unreadReviewAlerts)
-    } catch (cause: any) {
-      setError(cause?.message || "Could not update the automation pause.")
+    } catch (cause: unknown) {
+      setError(errorMessage(cause, "Could not update the automation pause."))
     } finally {
       setSavingMaster(false)
     }
@@ -228,8 +251,8 @@ export default function CreatorCollabs() {
         ...(patch.intervalHours !== undefined ? { intervalHours: patch.intervalHours } : {}),
       })
       setAssignments(result.assignments)
-    } catch (cause: any) {
-      setError(cause?.message || "Could not update this workflow.")
+    } catch (cause: unknown) {
+      setError(errorMessage(cause, "Could not update this workflow."))
     } finally {
       setSavingAssignmentId(null)
     }
@@ -247,8 +270,8 @@ export default function CreatorCollabs() {
     try {
       const result = await listCreatorManagerAssignmentRuns(assignment.id, 8)
       setRunsByAssignment((current) => ({ ...current, [assignment.id]: result.runs }))
-    } catch (cause: any) {
-      setError(cause?.message || "Could not load workflow history.")
+    } catch (cause: unknown) {
+      setError(errorMessage(cause, "Could not load workflow history."))
     } finally {
       setLoadingRunsId(null)
     }
