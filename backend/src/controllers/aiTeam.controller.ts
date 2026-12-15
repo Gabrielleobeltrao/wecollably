@@ -253,6 +253,7 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
     settings: {
       inboxReadEnabled: settings?.inboxReadEnabled === true,
       automationsEnabled: isCreatorAccount && settings?.automationsEnabled !== false,
+      collabsPresenceEnabled: settings?.collabsPresenceEnabled !== false,
       inboxEmbeddingEnabled: settings?.inboxEmbeddingEnabled === true,
       inboxAutoIndexEnabled: isCreatorAccount && settings?.inboxAutoIndexEnabled === true,
       inboxAutoIndexIndexedCount: Math.max(indexedCount, Number(settings?.inboxAutoIndexIndexedCount || 0)),
@@ -288,6 +289,26 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
     modelsByAgent: AI_AGENT_MODEL_CONFIG,
     categoriesLimit: CATEGORIES_LIMIT,
   })
+}
+
+export async function getCreatorManagerPresencePreference(req: Request, res: Response) {
+  if (!(await guardCreatorManager(req, res))) return
+  const settings: any = await AiTeamSettings.findOne({ userId: new mongoose.Types.ObjectId(uid(req)) })
+    .select({ collabsPresenceEnabled: 1 }).lean()
+  return res.json({ collabsPresenceEnabled: settings?.collabsPresenceEnabled !== false })
+}
+
+export async function updateCreatorManagerPresencePreference(req: Request, res: Response) {
+  if (!(await guardCreatorManager(req, res))) return
+  if (typeof req.body?.collabsPresenceEnabled !== "boolean") {
+    return res.status(400).json({ error: "collabs_presence_preference_invalid" })
+  }
+  const settings: any = await AiTeamSettings.findOneAndUpdate(
+    { userId: new mongoose.Types.ObjectId(uid(req)) },
+    { $set: { collabsPresenceEnabled: req.body.collabsPresenceEnabled, lastUpdatedByUserId: new mongoose.Types.ObjectId(uid(req)) } },
+    { new: true, upsert: true, setDefaultsOnInsert: true },
+  ).select({ collabsPresenceEnabled: 1 }).lean()
+  return res.json({ collabsPresenceEnabled: settings?.collabsPresenceEnabled !== false })
 }
 
 const MAX_MANAGER_AUDIO_DURATION_MS = 3 * 60 * 1000
@@ -382,6 +403,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   const boolField = (key: string, fallback: boolean) => body[key] === undefined ? fallback : body[key] === true
   const inboxReadEnabled = boolField("inboxReadEnabled", existing?.inboxReadEnabled === true)
   const automationsEnabled = boolField("automationsEnabled", existing?.automationsEnabled !== false)
+  const collabsPresenceEnabled = boolField("collabsPresenceEnabled", existing?.collabsPresenceEnabled !== false)
   let inboxEmbeddingEnabled = boolField("inboxEmbeddingEnabled", existing?.inboxEmbeddingEnabled === true)
   let inboxAutoIndexEnabled = existing?.inboxAutoIndexEnabled === true
   let inboxAutoIndexUserDisabled = existing?.inboxAutoIndexUserDisabled === true
@@ -503,6 +525,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
     { userId: new mongoose.Types.ObjectId(userId) },
     { $set: {
       automationsEnabled: isCreatorAccount && automationsEnabled,
+      collabsPresenceEnabled,
       inboxReadEnabled,
       inboxEmbeddingEnabled,
       inboxAutoIndexEnabled,

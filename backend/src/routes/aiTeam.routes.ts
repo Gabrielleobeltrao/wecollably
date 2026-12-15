@@ -11,6 +11,7 @@ import {
   getAdminAiTeamExecution,
   getAdminAiTeamUsage,
   getCreatorManagerConversation,
+  getCreatorManagerPresencePreference,
   getCreatorManagerSettings,
   listCreatorManagerAssignments,
   listCreatorManagerAssignmentRuns,
@@ -22,6 +23,7 @@ import {
   transcribeCreatorManagerAudio,
   updateAdminAiTeamPlatformControl,
   updateCreatorManagerSettings,
+  updateCreatorManagerPresencePreference,
   updateCreatorManagerAssignment,
 } from "../controllers/aiTeam.controller.js"
 import {
@@ -70,6 +72,8 @@ const handleManagerAudioUpload: RequestHandler = (req, res, next) => {
 
 router.get("/manager/settings", requireAuth, getCreatorManagerSettings)
 router.put("/manager/settings", requireAuth, managerWriteLimiter, updateCreatorManagerSettings)
+router.get("/manager/presence-preference", requireAuth, getCreatorManagerPresencePreference)
+router.put("/manager/presence-preference", requireAuth, managerWriteLimiter, updateCreatorManagerPresencePreference)
 router.get("/manager/assignments", requireAuth, listCreatorManagerAssignments)
 router.get("/manager/assignments/:id/runs", requireAuth, listCreatorManagerAssignmentRuns)
 router.get("/manager/activity", requireAuth, streamCreatorManagerActivity)

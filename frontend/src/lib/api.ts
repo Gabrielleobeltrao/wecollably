@@ -1542,6 +1542,7 @@ export async function aiGenerateTemplate(
 // ===== Creator Manager / AI Team =====
 export type AiTeamSettings = {
   automationsEnabled: boolean
+  collabsPresenceEnabled: boolean
   inboxReadEnabled: boolean
   inboxEmbeddingEnabled: boolean
   inboxAutoIndexEnabled: boolean
@@ -1867,6 +1868,16 @@ export function getCreatorManagerSettings() {
 export function updateCreatorManagerSettings(patch: Partial<AiTeamSettings>) {
   return aiTeamRequest<{ ok: boolean; settings: AiTeamSettings; assignments: AiTeamAssignment[]; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus }>("manager/settings", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
+  })
+}
+
+export function getCreatorManagerPresencePreference() {
+  return aiTeamRequest<{ collabsPresenceEnabled: boolean }>("manager/presence-preference")
+}
+
+export function updateCreatorManagerPresencePreference(collabsPresenceEnabled: boolean) {
+  return aiTeamRequest<{ collabsPresenceEnabled: boolean }>("manager/presence-preference", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collabsPresenceEnabled }),
   })
 }
 

@@ -4,6 +4,8 @@ const AiTeamSettingsSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, unique: true, index: true },
   // Account-level kill switch for scheduled/event workflows; Manager chat stays independent.
   automationsEnabled: { type: Boolean, default: true },
+  // Controls only the visual inbox presence cue; it never pauses inbox workflows.
+  collabsPresenceEnabled: { type: Boolean, default: true },
   // Max initializes this read permission with the included background search
   // feature; the account owner can pause it in Manager settings. Other inbox
   // workflows still require their separate permissions below.

@@ -5,6 +5,7 @@ import BrandLoadingLogo from "../components/BrandLoadingLogo"
 import {
   API_ORIGIN,
   fetchCurrentUser,
+  updateCreatorManagerPresencePreference,
   getCreatorManagerSettings,
   listCreatorManagerAssignmentRuns,
   listCreatorManagerAssignments,
@@ -141,6 +142,7 @@ export default function CreatorCollabs() {
   const [settings, setSettings] = useState<AiTeamSettings | null>(null)
   const [assignments, setAssignments] = useState<AiTeamAssignment[]>([])
   const [platformEnabled, setPlatformEnabled] = useState(true)
+  const [presenceEnabled, setPresenceEnabled] = useState(true)
   const [unreadReviewAlerts, setUnreadReviewAlerts] = useState<{ conversationId: string | null; count: number }>({ conversationId: null, count: 0 })
   const [activityEvents, setActivityEvents] = useState<CollabsActivityEvent[]>([])
   const [activityConnection, setActivityConnection] = useState<"connecting" | "live" | "reconnecting">("connecting")
@@ -149,6 +151,7 @@ export default function CreatorCollabs() {
   const [error, setError] = useState("")
   const [accessDenied, setAccessDenied] = useState(false)
   const [savingMaster, setSavingMaster] = useState(false)
+  const [savingPresence, setSavingPresence] = useState(false)
   const [savingAssignmentId, setSavingAssignmentId] = useState<string | null>(null)
   const [expandedRuns, setExpandedRuns] = useState<string[]>([])
   const [runsByAssignment, setRunsByAssignment] = useState<Record<string, AiTeamAssignmentRun[]>>({})
@@ -179,6 +182,7 @@ export default function CreatorCollabs() {
         listCreatorManagerAssignments(),
       ])
       setSettings(settingsResult.settings)
+      setPresenceEnabled(settingsResult.settings.collabsPresenceEnabled !== false)
       setAssignments(assignmentResult.assignments)
       setPlatformEnabled(assignmentResult.platformEnabled)
       setUnreadReviewAlerts(assignmentResult.unreadReviewAlerts)
@@ -241,6 +245,20 @@ export default function CreatorCollabs() {
     }
   }
 
+  async function togglePresence() {
+    if (savingPresence || !settings) return
+    setSavingPresence(true)
+    setError("")
+    try {
+      const result = await updateCreatorManagerPresencePreference(!presenceEnabled)
+      setPresenceEnabled(result.collabsPresenceEnabled)
+    } catch (cause: unknown) {
+      setError(errorMessage(cause, "Could not update the Inbox presence setting."))
+    } finally {
+      setSavingPresence(false)
+    }
+  }
+
   async function updateAssignment(assignment: AiTeamAssignment, patch: { status?: "active" | "paused"; intervalHours?: number }) {
     if (savingAssignmentId) return
     setSavingAssignmentId(assignment.id)
@@ -296,6 +314,10 @@ export default function CreatorCollabs() {
           <button type="button" role="switch" aria-checked={settings?.automationsEnabled === true} aria-label="Enable all Collabs workflows" onClick={() => void toggleMaster()} disabled={savingMaster || !settings} className={`relative inline-flex h-8 w-[58px] shrink-0 items-center rounded-full p-1 transition ${settings?.automationsEnabled ? "bg-[#5e51a8]" : "bg-[#d4d0dc]"} disabled:cursor-wait disabled:opacity-60`}><span className={`grid h-6 w-6 place-items-center rounded-full bg-white text-[#5e51a8] shadow-sm transition-transform ${settings?.automationsEnabled ? "translate-x-[26px]" : "translate-x-0"}`}>{savingMaster ? <LoaderCircle size={13} className="animate-spin" /> : settings?.automationsEnabled ? <Play size={12} fill="currentColor" /> : <Pause size={12} />}</span></button>
         </div>
         {!platformEnabled && <p role="status" className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-800">The platform has temporarily paused background workflows. Your settings are saved and will take effect when they are re-enabled.</p>}
+        <div className="mt-4 flex flex-col gap-3 border-t border-[#eee9f4] pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0"><h3 className="text-xs font-extrabold">Show Collabs presence in Inbox</h3><p className="mt-1 max-w-3xl text-[11px] leading-5 text-[#77718f]">Show a temporary visual cue when a Collab changes an inbox category. This does not pause or change the workflow itself.</p></div>
+          <button type="button" role="switch" aria-checked={presenceEnabled} aria-label="Show Collabs presence indicators in Inbox" onClick={() => void togglePresence()} disabled={savingPresence || !settings} className={`relative inline-flex h-8 w-[58px] shrink-0 items-center rounded-full p-1 transition ${presenceEnabled ? "bg-[#5e51a8]" : "bg-[#d4d0dc]"} disabled:cursor-wait disabled:opacity-60`}><span className={`grid h-6 w-6 place-items-center rounded-full bg-white text-[#5e51a8] shadow-sm transition-transform ${presenceEnabled ? "translate-x-[26px]" : "translate-x-0"}`}>{savingPresence ? <LoaderCircle size={13} className="animate-spin" /> : presenceEnabled ? <Check size={12} /> : <Pause size={12} />}</span></button>
+        </div>
       </section>
 
       <section className="mb-5 flex flex-col gap-3 rounded-[20px] border border-[#e7e1ef] bg-white px-4 py-3.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">

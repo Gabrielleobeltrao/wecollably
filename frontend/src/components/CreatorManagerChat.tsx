@@ -43,6 +43,7 @@ const DEMO_AGENT_ACTIVITY = [
 const STARTER_PROMPTS = ["What is my current bio?", "Draft a new bio", "Manage my email templates", "Search brands by category", "Search my inbox"]
 const DEFAULT_SETTINGS: AiTeamSettings = {
   automationsEnabled: true,
+  collabsPresenceEnabled: true,
   inboxReadEnabled: false,
   inboxEmbeddingEnabled: false,
   inboxAutoIndexEnabled: false,
