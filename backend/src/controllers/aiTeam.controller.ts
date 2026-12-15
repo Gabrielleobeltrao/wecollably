@@ -816,6 +816,23 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   if (requestedTemplateId && !mongoose.isValidObjectId(requestedTemplateId)) return res.status(400).json({ error: "manager_template_id_invalid" })
   const requestedInboxConversationId = String(req.body?.context?.selectedInboxConversationId || "").trim()
   if (requestedInboxConversationId && !mongoose.isValidObjectId(requestedInboxConversationId)) return res.status(400).json({ error: "manager_inbox_conversation_id_invalid" })
+  const allowedInboxSelectionOperations = ["read", "reply", "archive", "unarchive", "trash", "restore", "delete_permanently", "categorize"]
+  const requestedInboxOperation = String(req.body?.context?.selectedInboxOperation || "").trim()
+  if (requestedInboxOperation && (!allowedInboxSelectionOperations.includes(requestedInboxOperation) || !requestedInboxConversationId)) {
+    return res.status(400).json({ error: "manager_inbox_selection_invalid" })
+  }
+  if (requestedInboxOperation && !String(req.body?.context?.selectorResponseSourceMessageId || "").trim()) {
+    return res.status(400).json({ error: "manager_inbox_selection_source_required" })
+  }
+  const requestedInboxPrompt = String(req.body?.context?.selectedInboxRequestPrompt || "").trim()
+  if (requestedInboxPrompt.length > 1200) return res.status(400).json({ error: "manager_inbox_request_too_long" })
+  const requestedInboxCategoryName = String(req.body?.context?.selectedInboxCategoryName || "").trim().slice(0, 40)
+  const selectorResponseSourceMessageId = String(req.body?.context?.selectorResponseSourceMessageId || "").trim()
+  const selectorResponseLabel = String(req.body?.context?.selectorResponseLabel || "").trim()
+  if (Boolean(selectorResponseSourceMessageId) !== Boolean(selectorResponseLabel)
+    || (selectorResponseSourceMessageId && (!mongoose.isValidObjectId(selectorResponseSourceMessageId) || selectorResponseLabel.length > 1200))) {
+    return res.status(400).json({ error: "manager_selector_response_invalid" })
+  }
   const rawSelectedContacts = req.body?.context?.selectedBrandContactEmails
   if (rawSelectedContacts !== undefined && !Array.isArray(rawSelectedContacts)) {
     return res.status(400).json({ error: "manager_brand_contact_selection_invalid" })
@@ -854,6 +871,38 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   const conversation: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(userId) })
   if (!conversation) return res.status(404).json({ error: "manager_conversation_not_found" })
   if (await replayManagerRequest({ res, userId, conversationId: String(conversation._id), requestId, user })) return
+  let selectedInboxSubject = ""
+  if (requestedInboxOperation) {
+    const inboxThread: any = await Conversation.findOne({ _id: requestedInboxConversationId, userId: new mongoose.Types.ObjectId(userId) }).select({ subject: 1 }).lean()
+    if (!inboxThread) return res.status(404).json({ error: "manager_inbox_conversation_not_found" })
+    selectedInboxSubject = String(inboxThread.subject || "Inbox conversation").trim().slice(0, 180)
+  }
+  if (selectorResponseSourceMessageId) {
+    const sourceIndex = (conversation.messages || []).findIndex((message: any) => String(message._id || "") === selectorResponseSourceMessageId)
+    const selectorSource = sourceIndex >= 0 ? conversation.messages[sourceIndex] : null
+    const supportedSelectorKinds = ["text_choice", "inbox_search", "inbox_conversation_picker", "inbox_category_picker", "inbox_thread_preview", "brand_send_contact_picker"]
+    if (selectorSource?.role !== "assistant" || !supportedSelectorKinds.includes(String(selectorSource?.metadata?.kind || ""))) {
+      return res.status(409).json({ error: "manager_selector_no_longer_available" })
+    }
+    const alreadyAnswered = (conversation.messages || []).some((message: any) =>
+      message?.role === "user" && String(message?.metadata?.sourceMessageId || "") === selectorResponseSourceMessageId,
+    )
+    if (alreadyAnswered || sourceIndex !== conversation.messages.length - 1) {
+      return res.status(409).json({ error: alreadyAnswered ? "manager_selector_already_answered" : "manager_selector_no_longer_available" })
+    }
+    if (requestedInboxOperation) {
+      const sourceKind = String(selectorSource?.metadata?.kind || "")
+      const listedThreadIds = Array.isArray(selectorSource?.metadata?.results)
+        ? selectorSource.metadata.results.map((result: any) => String(result?.conversationId || ""))
+        : [String(selectorSource?.metadata?.conversationId || "")]
+      if (!["inbox_search", "inbox_conversation_picker", "inbox_category_picker", "inbox_thread_preview"].includes(sourceKind)
+        || !listedThreadIds.includes(requestedInboxConversationId)) {
+        return res.status(409).json({ error: "manager_inbox_selection_no_longer_available" })
+      }
+    }
+  }
+  const executionPrompt = requestedInboxOperation ? (requestedInboxPrompt || content) : content
+  const visibleUserMessage = selectorResponseLabel || (requestedInboxOperation ? selectedInboxSubject : content)
   const now = new Date()
   const settings: any = await getAiTeamSettings(userId)
   const previousMessages: any[] = conversation.messages || []
@@ -869,13 +918,18 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   try {
     execution = await AiTeamExecution.create({
       userId: new mongoose.Types.ObjectId(userId), conversationId: conversation._id, clientRequestId: requestId,
-      trigger: "chat", status: "running", requestSummary: content, planSnapshot: String(user.plan || "free"), startedAt: now,
+      trigger: "chat", status: "running", requestSummary: executionPrompt, planSnapshot: String(user.plan || "free"), startedAt: now,
     })
   } catch (error: any) {
     if (error?.code === 11000 && await replayManagerRequest({ res, userId, conversationId: String(conversation._id), requestId, user })) return
     throw error
   }
-  conversation.messages.push({ role: "user", content, createdAt: now })
+  conversation.messages.push({
+    role: "user",
+    content: visibleUserMessage,
+    metadata: selectorResponseSourceMessageId ? { kind: "selector_response", sourceMessageId: selectorResponseSourceMessageId } : null,
+    createdAt: now,
+  })
   if (conversation.messages.length === 1 && conversation.title === "New conversation") {
     const compact = content.replace(/\s+/g, " ").trim()
     conversation.title = compact.length > 45 ? `${compact.slice(0, 45).trimEnd()}…` : compact
@@ -883,9 +937,14 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   await conversation.save()
 
   let result: any
-  const managerContext: any = { selectedBrandId: requestedBrandId || null, selectedBrandIds, selectedTemplateId: requestedTemplateId || null, selectedBrandContactEmails, selectedBrandBatchRecipients, selectedInboxConversationId: selectedInboxConversationId || null }
+  const managerContext: any = {
+    selectedBrandId: requestedBrandId || null, selectedBrandIds, selectedTemplateId: requestedTemplateId || null,
+    selectedBrandContactEmails, selectedBrandBatchRecipients, selectedInboxConversationId: selectedInboxConversationId || null,
+    selectedInboxOperation: requestedInboxOperation || null, selectedInboxRequestPrompt: requestedInboxPrompt || undefined,
+    selectedInboxCategoryName: requestedInboxCategoryName || undefined,
+  }
   try {
-    result = await executeCreatorManagerRequest({ user, conversation, prompt: content, settings, execution, context: managerContext })
+    result = await executeCreatorManagerRequest({ user, conversation, prompt: executionPrompt, settings, execution, context: managerContext })
   } catch (error: any) {
     execution.status = "failed"
     execution.errorCode = String(error?.code || "ai_execution_failed").slice(0, 100)

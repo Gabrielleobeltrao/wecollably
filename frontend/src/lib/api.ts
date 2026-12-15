@@ -1573,7 +1573,7 @@ export type AiTeamChatMessage = {
   content: string
   executionId: string | null
   metadata?: {
-    kind: "brand_search_results" | "brand_send_clarification" | "brand_send_contact_picker" | "brand_email_sent" | "brand_email_batch_sent" | "inbox_search" | "inbox_indexed" | "inbox_action" | "inbox_thread_preview" | "inbox_conversation_picker" | "inbox_category_picker" | "inbox_category_created" | "inbox_reply_clarification" | "inbox_compose_clarification" | "inbox_reply_review" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker" | "creator_templates" | "creator_template_quota" | "creator_template_detail" | "creator_template_change" | "platform_knowledge"
+    kind: "selector_response" | "brand_search_results" | "brand_send_clarification" | "brand_send_contact_picker" | "brand_email_sent" | "brand_email_batch_sent" | "inbox_search" | "inbox_indexed" | "inbox_action" | "inbox_thread_preview" | "inbox_conversation_picker" | "inbox_category_picker" | "inbox_category_created" | "inbox_reply_clarification" | "inbox_compose_clarification" | "inbox_reply_review" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker" | "creator_templates" | "creator_template_quota" | "creator_template_detail" | "creator_template_change" | "platform_knowledge"
     brands?: Array<{ id: string; name: string; description: string; tags: string[]; matchedTerms?: string[]; eligibleContactCount: number; replyRate: number | null }>
     draftId?: string
     brandId?: string
@@ -1600,6 +1600,7 @@ export type AiTeamChatMessage = {
     failedCount?: number
     language?: "pt" | "en"
     internal?: boolean
+    sourceMessageId?: string
     conversationId?: string
     state?: "needs_review" | "auto_replied"
     summary?: string
@@ -1624,6 +1625,7 @@ export type AiTeamChatMessage = {
     semanticReady?: boolean
     results?: Array<{ conversationId: string; messageId: string; subject: string; summary: string; intent: string; category: string; urgency: string; receivedAt: string; relevance: number | null; status?: string; unreadCount?: number; hasAttachments?: boolean }>
     inboxOperation?: "search" | "filter" | "read" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize" | "create_category"
+    selectionOperation?: "read" | "reply" | "archive" | "unarchive" | "trash" | "categorize"
     requestPrompt?: string
     autoSend?: boolean
     capabilities?: { read?: boolean; reply?: boolean; compose?: boolean; categorize?: boolean; archive?: boolean; trash?: boolean; permanentlyDelete?: boolean }
@@ -1840,7 +1842,7 @@ export function deleteCreatorManagerConversation(id: string) {
   return aiTeamRequest<{ ok: boolean }>(`manager/conversations/${encodeURIComponent(id)}`, { method: "DELETE" })
 }
 
-export function sendCreatorManagerMessage(id: string, content: string, requestId: string, context?: { selectedBrandId?: string; selectedBrandIds?: string[]; selectedTemplateId?: string; selectedBrandContactEmails?: string[]; selectedBrandBatchRecipients?: Array<{ brandId: string; emails: string[] }>; selectedInboxConversationId?: string }) {
+export function sendCreatorManagerMessage(id: string, content: string, requestId: string, context?: { selectedBrandId?: string; selectedBrandIds?: string[]; selectedTemplateId?: string; selectedBrandContactEmails?: string[]; selectedBrandBatchRecipients?: Array<{ brandId: string; emails: string[] }>; selectedInboxConversationId?: string; selectedInboxOperation?: string; selectedInboxRequestPrompt?: string; selectedInboxCategoryName?: string; selectorResponseSourceMessageId?: string; selectorResponseLabel?: string }) {
   return aiTeamRequest<{ conversationId: string; message: AiTeamChatMessage; execution: AiTeamExecution; credits: AiCreditsStatus | null; errorCode: string | null }>(`manager/conversations/${encodeURIComponent(id)}/messages`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, requestId, context }),
   })

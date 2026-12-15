@@ -54,6 +54,7 @@ const AiTeamPendingActionSchema = new Schema({
   brandSendOriginalPrompt: { type: String, default: null, maxlength: 1200 },
   brandSendBrandNames: { type: [String], default: [] },
   brandSendSearchTerms: { type: [String], default: [] },
+  brandSendCategories: { type: [String], default: [] },
   brandSendExcludeContacted: { type: Boolean, default: false },
   // Zero represents all matching directory brands; no fixed batch cap.
   brandSendResultLimit: { type: Number, default: 0, min: 0 },
