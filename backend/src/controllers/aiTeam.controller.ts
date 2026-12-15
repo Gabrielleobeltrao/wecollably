@@ -10,7 +10,7 @@ import { Conversation } from "../models/conversation.js"
 import { InboxCategory } from "../models/inboxCategory.js"
 import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
-import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig } from "../services/aiTeamCatalog.js"
+import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
 import { AiTeamError, analyzeCreatorInboundReplyMetadata, appendAutomationMessage, createAutomationExecution, createScheduledDigest, decideCreatorUsernameChange, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, loadNewInboundForDigest, loadUncategorizedInboxSince, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml } from "../services/aiTeamManager.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
 import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
@@ -166,6 +166,9 @@ function serializeExecutionSteps(execution: any) {
       : agentId === "general-manager" ? "General Manager"
       : value?.agentName
     return [{ ...value, agentId, agentName }]
+  }).map((step) => {
+    const collabIdentity = getAiTeamCollabIdentity(String(step?.agentId || ""))
+    return collabIdentity ? { ...step, collabIdentity } : step
   })
 }
 
@@ -1023,6 +1026,7 @@ export async function getAdminAiTeamCatalog(_req: Request, res: Response) {
   const byAutomation = new Map(automationUsage.map((row: any) => [row._id, row]))
   const agents = AI_TEAM_AGENTS.map((agent) => ({
     ...agent,
+    collabIdentity: AI_TEAM_COLLAB_IDENTITIES[agent.id],
     tags: AI_TEAM_AGENT_TAGS[agent.id],
     inputContract: getAiAgentInputContract(agent.id),
     metrics: (() => {

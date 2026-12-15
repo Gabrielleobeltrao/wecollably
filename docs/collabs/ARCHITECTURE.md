@@ -1,0 +1,34 @@
+# Architecture — current decisions and target design
+
+Reutilizar registro de agentes, tracing, AI Studio, chat, serviços, banco, jobs e filas existentes. Separar fatos atuais de decisões de implementação futura; não acrescentar infraestrutura sem uma lacuna comprovada.
+
+## Fatos verificados — fase 1
+- Catálogo/runtime: `backend/src/services/aiTeamCatalog.ts` contém 18 entradas ativas de modelo ou workflow, contratos de entrada e saídas, ferramentas, departamentos e automações. `AI_TEAM_COLLAB_IDENTITIES` agora fornece identidade de apresentação para cada ID existente.
+- Tracing: `AiTeamExecution` já persiste execução e passos. `serializeExecutionSteps` em `backend/src/controllers/aiTeam.controller.ts` já corrige alguns IDs antigos e filtra placeholders; agora anexa a identidade atual na serialização, sem alterar registros históricos nem armazenar nomes como chave.
+- Admin: `getAdminAiTeamCatalog` expõe as identidades junto ao catálogo. As páginas de agentes, organização/departamento, ferramenta, custos, filtros de logs e detalhe de execução mostram a mesma identidade. IDs técnicos continuam usados em URLs, filtros, joins e métricas.
+- Chat: `CreatorManagerChat.tsx` usa a identidade devolvida em cada execução e mantém `aiAgentDisplay.ts` apenas como fallback para previews e respostas antigas sem metadados.
+- Papéis: `LEAD`, `MANAGER` e `SPECIALIST` descrevem responsabilidade, não se o item faz uma chamada LLM. Workflows determinísticos permanecem tools/serviços do backend e não foram renomeados como capacidades.
+- Identidade é somente apresentação. Não há migration, alteração de autorização, mudança de roteamento ou criação de novos managers na fase 1.
+
+Evidência desta fase: `npm run build` passou no backend e frontend. Lint do repositório não passa por erros existentes em diversos arquivos; veja `PROGRESS.md`.
+
+## Shared execution
+Registro de Collabs: ID estável, nome, avatar, role (LEAD/MANAGER/SPECIALIST), descrição, capacidades, inputs/outputs, condições de acionamento e exclusão, tools e delegações permitidas, suporte a chat/automação. Lead roteia intenção: tarefa simples -> especialista; processo -> manager; operação determinística -> tool autorizada; recorrência -> proposta de Assignment. Manager pode chamar especialistas compartilhados e tools; scheduler chama manager ou especialista diretamente. Limitar profundidade, ciclos, chamadas, tempo e orçamento. Origem explícita: chat, scheduled, event, manual assignment. Validação server-side, não confiar em LLM para autorização.
+
+## Durable workflows
+Conceitos (adaptar ao schema real): definição versionada, assignment por creator, run, step, approval, activity event. Jobs persistentes, timezone/DST, retries limitados, backoff, leases/concurrency, idempotência, recuperação após restart, dedupe por entidade e ação, cancelamento cooperativo. Estado de aprovação vinculado ao conteúdo/recipiente e escopo. Revalidar antes de efeitos externos; tratar envio incerto sem retry cego, reconciliar com provider quando possível. Pausa/downgrade bloqueiam novos efeitos; documentar ações já em trânsito. Scheduler não depende de browser.
+
+## Segurança e billing
+Isolamento por creator em queries, eventos e chats. Verificar plano, contato elegível, créditos, orçamento IA, limites, autorização, opt-out, supressão, respostas recebidas e duplicidade. Consumir mensal antes de extra, atomicamente, reconciliar falhas conforme billing existente; sem compra automática. Nunca expor segredos, prompts internos ou raciocínio privado. Conteúdo externo é dado não confiável, não instrução. Testes sem envio real. Preservar recursos existentes fora do Max.
+
+## Activity
+Eventos estruturados persistentes: eventId, creatorId, collabId, runId, stepId, assignmentId, origem, tipo, estado, entidade, resumo seguro, timestamp, resultado. Reutilizar tracing; publicar após persistência/commit, deduplicar e ordenar, recuperar após reconexão. SSE/WebSocket ou mecanismo existente, autorização por creator. Workspace, histórico, chat e Presence consomem mesma fonte. Presence usa IDs estáveis de entidade/componente, overlay pointer-events none; sem depender de DOM para execução. Não inventar progresso.
+
+## Decision log
+Preencher durante implementação: data, fase, decisão, evidência no código, tradeoff, arquivos, testes e pendências.
+
+### 2026-12-14 — Fase 1, identidade compartilhada
+- Decisão: manter os IDs técnicos como fonte de roteamento/tracing e acrescentar uma camada única de identidade Collab retornada pelo catálogo. UI não deve derivar identidade do nome interno do agente.
+- Evidência: `AI_TEAM_AGENTS`, `AI_TEAM_COLLAB_IDENTITIES`, `getAiTeamCollabIdentity`, `serializeExecutionSteps` e `getAdminAiTeamCatalog`.
+- Tradeoff: respostas e traces antigos são apresentados com a identidade atual do ID canônico; snapshots históricos não guardam nomes/avatars antigos. Isso evita migration e mantém consistência atual entre chat/admin.
+- Pendência: validar se produto deseja preservar snapshots históricos da identidade; por ora não é necessário e não altera dados armazenados.

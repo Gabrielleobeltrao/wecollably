@@ -3,7 +3,7 @@ import { Check, CircleAlert, CircleDashed, Clock3, X } from "lucide-react"
 
 type AgentStatus = "Active" | "Idle" | "Degraded" | "Planned"
 type LogStatus = "Succeeded" | "Failed" | "Partial" | "running" | "succeeded" | "partial" | "failed" | "blocked" | "skipped"
-type AITeamAgent = { initials: string; color: string }
+type AITeamAgent = { id?: string; initials: string; color: string }
 type ModelName = string
 
 export function AIPageHeader({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description: string; action?: ReactNode }) {
@@ -59,9 +59,9 @@ export function AIStatusBadge({ status }: { status: AgentStatus | LogStatus }) {
   return <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[9px] font-bold leading-none ${style}`}><Icon size={10} />{status}</span>
 }
 
-export function AIAgentAvatar({ agent, size = "md" }: { agent: Pick<AITeamAgent, "initials" | "color">; size?: "sm" | "md" | "lg" }) {
+export function AIAgentAvatar({ agent, size = "md" }: { agent: Pick<AITeamAgent, "id" | "initials" | "color">; size?: "sm" | "md" | "lg" }) {
   const sizeClass = size === "sm" ? "h-8 w-8 rounded-xl text-[10px]" : size === "lg" ? "h-14 w-14 rounded-2xl text-base" : "h-10 w-10 rounded-xl text-xs"
-  return <span className={`inline-flex shrink-0 items-center justify-center bg-gradient-to-br ${agent.color} font-extrabold text-white shadow-sm ${sizeClass}`}>{agent.initials}</span>
+  return <span data-collab-avatar={"id" in agent ? agent.id : undefined} aria-hidden="true" className={`inline-flex shrink-0 items-center justify-center bg-gradient-to-br ${agent.color} font-extrabold text-white shadow-sm ${sizeClass}`}>{agent.initials}</span>
 }
 
 export function AIModelBadge({ model }: { model: ModelName | string }) {

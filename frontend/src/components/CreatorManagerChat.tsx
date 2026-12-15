@@ -14,7 +14,7 @@ import {
   saveProfile, sendCreatorManagerMessage, transcribeCreatorManagerAudio, updateCreatorManagerSettings, uploadMyCreatorProfilePhoto,
   type AiTeamChatConversation, type AiTeamChatMessage, type AiTeamSettings, type Brand as ApiBrand, type EmailDraft, type ReplyAttachment,
 } from "../lib/api"
-import { aiAgentDisplayName, aiAgentFunction, aiAgentType } from "../lib/aiAgentDisplay"
+import { aiAgentDisplayName, aiAgentFunction, aiAgentType, AI_AGENT_DISPLAY_IDENTITIES, aiCollabRoleLabel } from "../lib/aiAgentDisplay"
 import BrandPopup from "./BrandPopup"
 import CreatorProfileBannerArtwork from "./CreatorProfileBannerArtwork"
 import CreatorTierBannerEffects from "./CreatorTierBannerEffects"
@@ -2325,16 +2325,22 @@ function FeaturedWorkActionPicker({ metadata, disabled, demoInteractive = false,
   </section>
 }
 
-function agentNameForStep(agentName: string, agentId: string) {
+type StepCollabIdentity = NonNullable<NonNullable<AiTeamChatMessage["execution"]>["steps"][number]["collabIdentity"]>
+
+function agentNameForStep(agentName: string, agentId: string, identity?: StepCollabIdentity | null) {
+  if (identity?.name) return identity.name
   return aiAgentDisplayName(agentId, agentName || "WeCollably Agent")
 }
 
-function agentTypeForStep(kind: string) {
+function agentTypeForStep(kind: string, agentId: string, identity?: StepCollabIdentity | null) {
+  const role = identity?.role || AI_AGENT_DISPLAY_IDENTITIES[agentId]?.role
+  if (role) return aiCollabRoleLabel(role)
   if (kind === "tool") return "Tool"
   return aiAgentType(kind)
 }
 
-function agentRoleForStep(kind: string, agentId: string) {
+function agentRoleForStep(kind: string, agentId: string, identity?: StepCollabIdentity | null) {
+  if (identity?.specialty) return identity.specialty
   if (aiAgentFunction(agentId, "")) return aiAgentFunction(agentId)
   if (kind === "department_manager") return "domain coordinator"
   if (kind === "workflow") return "workflow"
@@ -2370,7 +2376,7 @@ function DemoAgentThinkingIndicator() {
       </span>
       <span key={agent.agentId} className="min-w-0 truncate text-[12px] text-[#968aa8]">
         <span className="font-bold text-[#66558f]">{agentNameForStep(agent.agentName, agent.agentId)}</span>
-        <span> — {agentTypeForStep(agent.kind)} · {agentRoleForStep(agent.kind, agent.agentId)}</span>
+        <span> — {agentTypeForStep(agent.kind, agent.agentId)} · {agentRoleForStep(agent.kind, agent.agentId)}</span>
       </span>
     </span>
   </div>
@@ -2385,12 +2391,12 @@ function ExecutionTeamTrace({ steps }: { steps: NonNullable<AiTeamChatMessage["e
   return <details className="manager-team-trace mt-2 border-t border-[#f0edf4] pt-1.5">
     <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md py-0.5 text-[12px] text-[#817494] transition hover:text-[#5f4b83]">
       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#8b68aa]" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate"><span className="font-semibold text-[#66558f]">{agentNameForStep(lastParticipant.agentName, lastParticipant.agentId)}</span><span className="text-[#a39bae]"> — {agentTypeForStep(lastParticipant.kind)} · {agentRoleForStep(lastParticipant.kind, lastParticipant.agentId)}</span></span>
+      <span className="min-w-0 flex-1 truncate"><span className="font-semibold text-[#66558f]">{agentNameForStep(lastParticipant.agentName, lastParticipant.agentId, lastParticipant.collabIdentity)}</span><span className="text-[#a39bae]"> — {agentTypeForStep(lastParticipant.kind, lastParticipant.agentId, lastParticipant.collabIdentity)} · {agentRoleForStep(lastParticipant.kind, lastParticipant.agentId, lastParticipant.collabIdentity)}</span></span>
       <ChevronDown size={11} className="shrink-0 text-[#968da4] transition-transform" />
     </summary>
     <div className="ml-0.5 mt-1 space-y-1 border-l border-[#e4dced] py-0.5 pl-2.5">
       {participants.map((step, index) => <p key={`${step.agentId}-${index}`} className="truncate text-[12px] leading-3.5">
-        <span className="font-medium text-[#66558f]">{agentNameForStep(step.agentName, step.agentId)}</span><span className="text-[#a39bae]"> — {agentTypeForStep(step.kind)} · {agentRoleForStep(step.kind, step.agentId)}</span>
+        <span className="font-medium text-[#66558f]">{agentNameForStep(step.agentName, step.agentId, step.collabIdentity)}</span><span className="text-[#a39bae]"> — {agentTypeForStep(step.kind, step.agentId, step.collabIdentity)} · {agentRoleForStep(step.kind, step.agentId, step.collabIdentity)}</span>
       </p>)}
     </div>
   </details>
