@@ -114,6 +114,8 @@ export default function CreatorManagerChat() {
   const [search, setSearch] = useState("")
   const [draft, setDraft] = useState("")
   const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
+  const [pendingInboxSelectionId, setPendingInboxSelectionId] = useState<string | null>(null)
   const [recording, setRecording] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
   const [waveformBarCount, setWaveformBarCount] = useState(25)
@@ -150,6 +152,9 @@ export default function CreatorManagerChat() {
   const currentView = useRef({ open, selectedId, mobileView })
   currentView.current = { open, selectedId, mobileView }
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId) || null
+  const answeredSelectorMessageIds = new Set((selectedConversation?.messages || [])
+    .filter((message) => message.role === "user" && message.metadata?.kind === "selector_response")
+    .map((message) => String(message.metadata?.sourceMessageId || "")))
 
   useEffect(() => setMounted(true), [])
 
@@ -430,8 +435,8 @@ export default function CreatorManagerChat() {
     } catch (cause: any) { setError(friendlyError(cause)) }
   }
 
-  async function submitManagerRequest(content: string, context?: { selectedBrandId?: string; selectedBrandIds?: string[]; selectedTemplateId?: string; selectedBrandContactEmails?: string[]; selectedBrandBatchRecipients?: Array<{ brandId: string; emails: string[] }>; selectedInboxConversationId?: string }) {
-    if (!content || sending) return
+  async function submitManagerRequest(content: string, context?: { selectedBrandId?: string; selectedBrandIds?: string[]; selectedTemplateId?: string; selectedBrandContactEmails?: string[]; selectedBrandBatchRecipients?: Array<{ brandId: string; emails: string[] }>; selectedInboxConversationId?: string; selectedInboxOperation?: string; selectedInboxRequestPrompt?: string; selectedInboxCategoryName?: string; selectorResponseSourceMessageId?: string; selectorResponseLabel?: string }) {
+    if (!content || sendingRef.current || sending) return
     if (selectedConversation?.id === DEMO_TEMPLATES_PREVIEW_ID) {
       const createdAt = new Date().toISOString()
       const userMessage: ChatMessage = { id: `local-${Date.now()}`, role: "user", content, executionId: null, createdAt }
@@ -444,7 +449,10 @@ export default function CreatorManagerChat() {
     }
     if (selectedConversation?.id === DEMO_TEXT_CHOICE_PREVIEW_ID) {
       const createdAt = new Date().toISOString()
-      const userMessage: ChatMessage = { id: `local-${Date.now()}`, role: "user", content, executionId: null, createdAt }
+      const userMessage: ChatMessage = {
+        id: `local-${Date.now()}`, role: "user", content: context?.selectorResponseLabel?.trim() || content, executionId: null, createdAt,
+        ...(context?.selectorResponseSourceMessageId ? { metadata: { kind: "selector_response", sourceMessageId: context.selectorResponseSourceMessageId } as any } : {}),
+      }
       const assistantMessage: ChatMessage = {
         id: `local-${Date.now()}-response`, role: "assistant",
         content: `Prévia local: recebi “${content.slice(0, 180)}”. Na conversa real, o Manager compara sua resposta com a pergunta pendente e decide se ela esclarece a escolha ou inicia outro pedido. Este demo não alterou seu perfil.`,
@@ -463,8 +471,10 @@ export default function CreatorManagerChat() {
       return
     }
     setError("")
+    sendingRef.current = true
     setSending(true)
     let conversation = selectedConversation?.id === DEMO_LOADING_PREVIEW_ID || selectedConversation?.id === DEMO_FEATURED_WORK_PREVIEW_ID || selectedConversation?.id === DEMO_TEXT_CHOICE_PREVIEW_ID ? null : selectedConversation
+    let optimisticSelectorResponse: { conversationId: string; messageId: string } | null = null
     try {
       if (!conversation) {
         const result = await createCreatorManagerConversation()
@@ -472,13 +482,19 @@ export default function CreatorManagerChat() {
         setConversations((items) => [conversation!, ...items])
         setSelectedId(conversation.id)
       }
-      const userMessage: ChatMessage = { id: `local-${Date.now()}`, role: "user", content, executionId: null, createdAt: new Date().toISOString() }
+      const displayContent = context?.selectorResponseLabel?.trim() || content
+      const userMessage: ChatMessage = {
+        id: `local-${Date.now()}`, role: "user", content: displayContent, executionId: null, createdAt: new Date().toISOString(),
+        ...(context?.selectorResponseSourceMessageId ? { metadata: { kind: "selector_response", sourceMessageId: context.selectorResponseSourceMessageId } as any } : {}),
+      }
       const conversationId = conversation.id
-      const title = conversation.title === "New conversation" ? makeTitle(content) : conversation.title
+      if (context?.selectorResponseSourceMessageId) optimisticSelectorResponse = { conversationId, messageId: userMessage.id }
+      const title = conversation.title === "New conversation" ? makeTitle(displayContent) : conversation.title
       setConversations((items) => items.map((item) => item.id === conversationId
-        ? { ...item, title, preview: content, updatedAt: new Date().toISOString(), messages: [...item.messages, userMessage] }
+        ? { ...item, title, preview: displayContent, updatedAt: new Date().toISOString(), messages: [...item.messages, userMessage] }
         : item))
       setDraft("")
+      scrollToLatestMessageFor(conversationId)
       const requestId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
       const response = await sendCreatorManagerMessage(conversationId, content, requestId, context)
       const assistant = response.message as ChatMessage
@@ -488,6 +504,7 @@ export default function CreatorManagerChat() {
       setConversations((items) => items.map((item) => item.id === conversationId
         ? { ...item, title, preview: assistant.content, updatedAt: new Date().toISOString(), messages: [...item.messages, assistant] }
         : item))
+      scrollToLatestMessageFor(conversationId)
       const inboxPending = assistant.metadata?.kind === "inbox_action" && assistant.metadata.autoSend === true
         ? assistant.metadata.pendingAction
         : null
@@ -540,10 +557,25 @@ export default function CreatorManagerChat() {
       setError(friendlyError(cause))
       if (conversation) {
         const failed: ChatMessage = { id: `error-${Date.now()}`, role: "assistant", content: friendlyError(cause), executionId: null, createdAt: new Date().toISOString() }
-        setConversations((items) => items.map((item) => item.id === conversation!.id ? { ...item, messages: [...item.messages, failed] } : item))
+        if (optimisticSelectorResponse) {
+          setConversations((items) => items.map((item) => item.id !== optimisticSelectorResponse!.conversationId ? item : {
+            ...item,
+            messages: [...item.messages.filter((entry) => entry.id !== optimisticSelectorResponse!.messageId), failed],
+          }))
+          try {
+            const fresh = await getCreatorManagerConversation(optimisticSelectorResponse.conversationId)
+            setConversations((items) => items.map((item) => item.id === optimisticSelectorResponse!.conversationId
+              ? { ...item, messages: fresh.conversation.messages || [] }
+              : item))
+          } catch {}
+        } else {
+          setConversations((items) => items.map((item) => item.id === conversation!.id ? { ...item, messages: [...item.messages, failed] } : item))
+        }
       }
     } finally {
+      sendingRef.current = false
       setSending(false)
+      setPendingInboxSelectionId(null)
     }
   }
 
@@ -767,8 +799,8 @@ export default function CreatorManagerChat() {
     navigate(`/inbox?conv=${encodeURIComponent(conversationId)}`)
   }
 
-  function selectInboxConversation(conversationId: string, operation: string, requestPrompt?: string) {
-    if (!conversationId || sending) return
+  function selectInboxConversation(conversationId: string, operation: string, requestPrompt?: string, sourceMessageId?: string, subject?: string) {
+    if (!conversationId || sendingRef.current || sending) return
     const prompt = requestPrompt?.trim() || ({
       read: "Open and summarize this selected inbox conversation.",
       reply: "Draft a reply to this selected inbox conversation.",
@@ -779,12 +811,27 @@ export default function CreatorManagerChat() {
       delete_permanently: "Permanently delete this selected conversation from Trash.",
       categorize: "Categorize this selected inbox conversation.",
     } as Record<string, string>)[operation] || "Open this selected inbox conversation."
-    void submitManagerRequest(prompt, { selectedInboxConversationId: conversationId })
+    setPendingInboxSelectionId(conversationId)
+    void submitManagerRequest(prompt, {
+      selectedInboxConversationId: conversationId,
+      selectedInboxOperation: operation,
+      selectedInboxRequestPrompt: prompt,
+      selectorResponseSourceMessageId: sourceMessageId,
+      selectorResponseLabel: subject || "Inbox conversation",
+    })
   }
 
-  function chooseInboxCategory(conversationId: string, categoryName: string) {
-    if (!conversationId || !categoryName || sending) return
-    void submitManagerRequest(`Categorize this selected inbox conversation as “${categoryName}”.`, { selectedInboxConversationId: conversationId })
+  function chooseInboxCategory(conversationId: string, categoryName: string, sourceMessageId?: string) {
+    if (!conversationId || !categoryName || sendingRef.current || sending) return
+    const prompt = `Categorize this selected inbox conversation as “${categoryName}”.`
+    void submitManagerRequest(prompt, {
+      selectedInboxConversationId: conversationId,
+      selectedInboxOperation: "categorize",
+      selectedInboxRequestPrompt: prompt,
+      selectedInboxCategoryName: categoryName,
+      selectorResponseSourceMessageId: sourceMessageId,
+      selectorResponseLabel: categoryName,
+    })
   }
 
   function createInboxCategory(name: string) {
@@ -1056,6 +1103,17 @@ export default function CreatorManagerChat() {
     scrollBox.scrollTo({ top: scrollBox.scrollHeight, behavior: "smooth" })
   }
 
+  function scrollToLatestMessageFor(conversationId: string) {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (currentView.current.selectedId !== conversationId) return
+      const scrollBox = messagesScrollRef.current
+      if (!scrollBox) return
+      scrollBox.scrollTo({ top: scrollBox.scrollHeight, behavior: "smooth" })
+      messageScrollPositionsRef.current.set(conversationId, scrollBox.scrollHeight)
+      updateMessageScrollState(scrollBox)
+    }))
+  }
+
   return createPortal(<div className="font-sans">
     {open ? <section ref={panelRef} aria-label="WeCollably Manager chat" className="manager-chat-panel">
       <header className="flex shrink-0 items-center gap-3 gradient-brand px-4 py-3 text-white sm:px-5">
@@ -1114,7 +1172,51 @@ export default function CreatorManagerChat() {
               <div className="mt-4 flex flex-wrap justify-center gap-2">{STARTER_PROMPTS.map((prompt) => <button key={prompt} type="button" onClick={() => setDraft(prompt)} className="rounded-full border border-[#e7e2ef] bg-white px-3 py-2 text-[11px] font-semibold text-[#716a83] transition hover:border-[#cfc2e0] hover:text-[#51417a]">{prompt}</button>)}</div>
             </div> : <>
               <div className="mb-4 text-center"><span className="rounded-full border border-[#ece8f2] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#9891a5]">Private Manager conversation</span></div>
-              {selectedConversation.messages.map((message, index) => <ChatMessage key={message.id} message={message} onOpenKnowledgePath={(path) => { if (path.startsWith("/") && !path.startsWith("//")) navigate(path) }} demoFeaturedWorkPreview={selectedConversation.id === DEMO_FEATURED_WORK_PREVIEW_ID} demoTextChoicePreview={selectedConversation.id === DEMO_TEXT_CHOICE_PREVIEW_ID} demoTemplatePreview={selectedConversation.id === DEMO_TEMPLATES_PREVIEW_ID} textChoicePending={selectedConversation.id === DEMO_TEXT_CHOICE_PREVIEW_ID || index === selectedConversation.messages.length - 1} demoNotice={selectedConversation.id === DEMO_FEATURED_WORK_PREVIEW_ID ? demoFeaturedWorkNotice : ""} profilePhotoHasPhoto={profilePhotoExists ?? (message.metadata?.kind === "profile_photo_actions" && message.metadata.hasPhoto === true)} profilePhotoUrl={profilePhotoUrl} profilePhotoBusy={profilePhotoBusy} profilePhotoNotice={profilePhotoNotice} onUploadProfilePhoto={uploadProfilePhoto} onRemoveProfilePhoto={removeProfilePhoto} bannerBusyId={bannerBusyId} bannerNotice={bannerNotice} onChooseProfileBanner={chooseProfileBanner} onDraftPitch={draftPitchForBrand} onStartBrandOutreach={startBrandOutreach} brandPitchDraftEnabled={settings.brandPitchDraftEnabled} brandComposerLoadingId={brandComposerLoadingId} onApplyBioDraft={applyBioDraft} onOpenDraft={openSavedDraft} onOpenInboxConversation={openInboxConversation} onSelectInboxConversation={selectInboxConversation} onChooseInboxCategory={chooseInboxCategory} onCreateInboxCategory={createInboxCategory} onIndexNext={() => void submitManagerRequest("Index the next batch of recent inbox messages for search.")} onChooseFeaturedWorkAction={chooseFeaturedWorkAction} onChooseBrandContacts={(selection, language, groupedBatch) => { const grouped = groupedBatch === true || (selection.length > 0 && typeof selection[0] !== "string"); const count = grouped ? (selection as Array<{ brandId: string; emails: string[] }>).reduce((total, group) => total + group.emails.length, 0) : (selection as string[]).length; const confirmation = grouped ? (language === "pt" ? "Confirmar envio para os contatos selecionados e os contatos únicos incluídos no lote." : "Confirm sending to the selected contacts and the single eligible contacts included in this batch.") : (language === "pt" ? `Enviar para ${count} contato(s) selecionado(s).` : `Send to ${count} selected contact(s).`); void submitManagerRequest(confirmation, grouped ? { selectedBrandBatchRecipients: selection as Array<{ brandId: string; emails: string[] }> } : { selectedBrandContactEmails: selection as string[] }) }} onChooseTextChoice={(option) => void submitManagerRequest(option.value)} onChooseTemplate={chooseTemplateAction} onDecideUsername={decideUsernameChange} actionDisabled={sending || !canUseAI} usernameActionDisabled={sending || usernameActionBusy} />)}
+              {selectedConversation.messages.map((message, index) => <ChatMessage
+                key={message.id}
+                message={message}
+                onOpenKnowledgePath={(path) => { if (path.startsWith("/") && !path.startsWith("//")) navigate(path) }}
+                demoFeaturedWorkPreview={selectedConversation.id === DEMO_FEATURED_WORK_PREVIEW_ID}
+                demoTextChoicePreview={selectedConversation.id === DEMO_TEXT_CHOICE_PREVIEW_ID}
+                demoTemplatePreview={selectedConversation.id === DEMO_TEMPLATES_PREVIEW_ID}
+                textChoicePending={index === selectedConversation.messages.length - 1}
+                selectorResolved={answeredSelectorMessageIds.has(message.id)}
+                pendingInboxSelectionId={pendingInboxSelectionId}
+                demoNotice={selectedConversation.id === DEMO_FEATURED_WORK_PREVIEW_ID ? demoFeaturedWorkNotice : ""}
+                profilePhotoHasPhoto={profilePhotoExists ?? (message.metadata?.kind === "profile_photo_actions" && message.metadata.hasPhoto === true)}
+                profilePhotoUrl={profilePhotoUrl}
+                profilePhotoBusy={profilePhotoBusy}
+                profilePhotoNotice={profilePhotoNotice}
+                onUploadProfilePhoto={uploadProfilePhoto}
+                onRemoveProfilePhoto={removeProfilePhoto}
+                bannerBusyId={bannerBusyId}
+                bannerNotice={bannerNotice}
+                onChooseProfileBanner={chooseProfileBanner}
+                onDraftPitch={draftPitchForBrand}
+                onStartBrandOutreach={startBrandOutreach}
+                brandPitchDraftEnabled={settings.brandPitchDraftEnabled}
+                brandComposerLoadingId={brandComposerLoadingId}
+                onApplyBioDraft={applyBioDraft}
+                onOpenDraft={openSavedDraft}
+                onOpenInboxConversation={openInboxConversation}
+                onSelectInboxConversation={(id, operation, requestPrompt, sourceMessageId, subject) => selectInboxConversation(id, operation, requestPrompt, sourceMessageId, subject)}
+                onChooseInboxCategory={(id, name, sourceMessageId) => chooseInboxCategory(id, name, sourceMessageId)}
+                onCreateInboxCategory={createInboxCategory}
+                onIndexNext={() => void submitManagerRequest("Index the next batch of recent inbox messages for search.")}
+                onChooseFeaturedWorkAction={chooseFeaturedWorkAction}
+                onChooseBrandContacts={(selection, language, groupedBatch, sourceMessageId, responseLabel) => {
+                  const grouped = groupedBatch === true || (selection.length > 0 && typeof selection[0] !== "string")
+                  const count = grouped ? (selection as Array<{ brandId: string; emails: string[] }>).reduce((total, group) => total + group.emails.length, 0) : (selection as string[]).length
+                  const confirmation = grouped ? (language === "pt" ? "Confirmar envio para os contatos selecionados e os contatos únicos incluídos no lote." : "Confirm sending to the selected contacts and the single eligible contacts included in this batch.") : (language === "pt" ? `Enviar para ${count} contato(s) selecionado(s).` : `Send to ${count} selected contact(s).`)
+                  const selectorContext = sourceMessageId ? { selectorResponseSourceMessageId: sourceMessageId, selectorResponseLabel: responseLabel || confirmation } : {}
+                  void submitManagerRequest(confirmation, grouped ? { ...selectorContext, selectedBrandBatchRecipients: selection as Array<{ brandId: string; emails: string[] }> } : { ...selectorContext, selectedBrandContactEmails: selection as string[] })
+                }}
+                onChooseTextChoice={(option, sourceMessageId) => void submitManagerRequest(option.value, { selectorResponseSourceMessageId: sourceMessageId, selectorResponseLabel: option.label })}
+                onChooseTemplate={chooseTemplateAction}
+                onDecideUsername={decideUsernameChange}
+                actionDisabled={sending || !canUseAI}
+                usernameActionDisabled={sending || usernameActionBusy}
+              />)}
               {demoLoadingPreviewEnabled && selectedConversation?.id === DEMO_LOADING_PREVIEW_ID && !sending
                 ? <DemoAgentThinkingIndicator />
                 : sending ? <TypingIndicator /> : null}
@@ -1580,7 +1682,7 @@ function createDemoCreatorTemplatesPreviewConversation(): Conversation {
 
 const KNOWLEDGE_ICON_COMPONENTS = { help: CircleHelp, home: House, profile: UserRound, brands: Building2, inbox: Inbox, templates: FileText, settings: Settings2, search: Search, email: Mail, upload: Upload, sparkles: Sparkles, campaign: Megaphone }
 
-function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandOutreach, brandPitchDraftEnabled = true, brandComposerLoadingId, onApplyBioDraft, onOpenDraft, onOpenInboxConversation, onSelectInboxConversation, onChooseInboxCategory, onCreateInboxCategory, onIndexNext, onChooseFeaturedWorkAction, onChooseBrandContacts, onChooseTextChoice, onChooseTemplate, onDecideUsername, onUploadProfilePhoto, onRemoveProfilePhoto, onChooseProfileBanner, actionDisabled = false, usernameActionDisabled = false, demoFeaturedWorkPreview = false, demoTextChoicePreview = false, demoTemplatePreview = false, textChoicePending = false, demoNotice = "", profilePhotoHasPhoto = false, profilePhotoUrl, profilePhotoBusy = false, profilePhotoNotice = "", bannerBusyId = null, bannerNotice = "" }: { message: ChatMessage; onOpenKnowledgePath?: (path: string) => void; onDraftPitch?: (brand: ManagerBrandSearchResult) => void; onStartBrandOutreach?: (brand: ManagerBrandSearchResult) => void; brandPitchDraftEnabled?: boolean; brandComposerLoadingId?: string | null; onApplyBioDraft?: (bio: string) => void; onOpenDraft?: (draftId: string) => void; onOpenInboxConversation?: (conversationId: string) => void; onSelectInboxConversation?: (conversationId: string, operation: string, requestPrompt?: string) => void; onChooseInboxCategory?: (conversationId: string, categoryName: string) => void; onCreateInboxCategory?: (name: string) => void; onIndexNext?: () => void; onChooseFeaturedWorkAction?: (url: string, action: "remove" | "hide" | "show") => void; onChooseBrandContacts?: (selection: string[] | Array<{ brandId: string; emails: string[] }>, language: "pt" | "en", groupedBatch?: boolean) => void; onChooseTextChoice?: (option: { label: string; value: string }) => void; onChooseTemplate?: (id: string, name: string, action: "read" | "update" | "delete") => void; onDecideUsername?: (actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) => void; onUploadProfilePhoto?: (file?: File) => void; onRemoveProfilePhoto?: () => void; onChooseProfileBanner?: (bannerId: string) => void; actionDisabled?: boolean; usernameActionDisabled?: boolean; demoFeaturedWorkPreview?: boolean; demoTextChoicePreview?: boolean; demoTemplatePreview?: boolean; textChoicePending?: boolean; demoNotice?: string; profilePhotoHasPhoto?: boolean; profilePhotoUrl?: string | null; profilePhotoBusy?: boolean; profilePhotoNotice?: string; bannerBusyId?: string | null; bannerNotice?: string }) {
+function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandOutreach, brandPitchDraftEnabled = true, brandComposerLoadingId, onApplyBioDraft, onOpenDraft, onOpenInboxConversation, onSelectInboxConversation, onChooseInboxCategory, onCreateInboxCategory, onIndexNext, onChooseFeaturedWorkAction, onChooseBrandContacts, onChooseTextChoice, onChooseTemplate, onDecideUsername, onUploadProfilePhoto, onRemoveProfilePhoto, onChooseProfileBanner, actionDisabled = false, usernameActionDisabled = false, demoFeaturedWorkPreview = false, demoTextChoicePreview = false, demoTemplatePreview = false, textChoicePending = false, selectorResolved = false, pendingInboxSelectionId = null, demoNotice = "", profilePhotoHasPhoto = false, profilePhotoUrl, profilePhotoBusy = false, profilePhotoNotice = "", bannerBusyId = null, bannerNotice = "" }: { message: ChatMessage; onOpenKnowledgePath?: (path: string) => void; onDraftPitch?: (brand: ManagerBrandSearchResult) => void; onStartBrandOutreach?: (brand: ManagerBrandSearchResult) => void; brandPitchDraftEnabled?: boolean; brandComposerLoadingId?: string | null; onApplyBioDraft?: (bio: string) => void; onOpenDraft?: (draftId: string) => void; onOpenInboxConversation?: (conversationId: string) => void; onSelectInboxConversation?: (conversationId: string, operation: string, requestPrompt?: string, sourceMessageId?: string, subject?: string) => void; onChooseInboxCategory?: (conversationId: string, categoryName: string, sourceMessageId?: string) => void; onCreateInboxCategory?: (name: string) => void; onIndexNext?: () => void; onChooseFeaturedWorkAction?: (url: string, action: "remove" | "hide" | "show") => void; onChooseBrandContacts?: (selection: string[] | Array<{ brandId: string; emails: string[] }>, language: "pt" | "en", groupedBatch?: boolean, sourceMessageId?: string, responseLabel?: string) => void; onChooseTextChoice?: (option: { label: string; value: string }, sourceMessageId?: string) => void; onChooseTemplate?: (id: string, name: string, action: "read" | "update" | "delete") => void; onDecideUsername?: (actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) => void; onUploadProfilePhoto?: (file?: File) => void; onRemoveProfilePhoto?: () => void; onChooseProfileBanner?: (bannerId: string) => void; actionDisabled?: boolean; usernameActionDisabled?: boolean; demoFeaturedWorkPreview?: boolean; demoTextChoicePreview?: boolean; demoTemplatePreview?: boolean; textChoicePending?: boolean; selectorResolved?: boolean; pendingInboxSelectionId?: string | null; demoNotice?: string; profilePhotoHasPhoto?: boolean; profilePhotoUrl?: string | null; profilePhotoBusy?: boolean; profilePhotoNotice?: string; bannerBusyId?: string | null; bannerNotice?: string }) {
   if (message.role === "user") return <div className="mb-3 flex justify-end"><div className="max-w-[88%] rounded-2xl rounded-br-md bg-[#67558f] px-4 py-3 text-white shadow-sm"><p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p></div></div>
   const brandResults = message.metadata?.kind === "brand_search_results" ? message.metadata.brands || [] : []
   const inboxMatches = message.metadata?.kind === "inbox_search" ? message.metadata.results || [] : []
@@ -1609,8 +1711,8 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
     {(demoFeaturedWorkPreview || demoTemplatePreview) && <span className="mb-1.5 inline-flex rounded-full border border-[#e5ddf0] bg-[#f7f3fb] px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#776398]">Visual demo · local only</span>}
     <p className="whitespace-pre-wrap text-sm leading-6 text-[#514a66]">{message.content}</p>
     {knowledgeSources.length > 0 && <section className="mt-3 space-y-2" aria-label="Published WeCollab guidance used"><p className="flex items-center gap-1.5 text-[12px] font-extrabold uppercase tracking-wide text-[#776398]"><BookOpen size={11} /> WeCollab guidance</p>{knowledgeSources.map((source) => <article key={source.id} className="rounded-xl border border-[#e9e2f0] bg-[#fbf9fd] p-2.5"><div className="flex flex-wrap items-center gap-1.5"><span className="rounded-full bg-[#f1edf8] px-2 py-0.5 text-[11px] font-bold uppercase text-[#66558f]">{source.kind === "tutorial" ? "Guide" : "Playbook"}</span><span className="text-[12px] font-bold text-[#49415f]">{source.title}</span><span className="ml-auto text-[11px] text-[#9690a4]">v{source.version}</span></div>{source.summary && <p className="mt-1.5 text-[12px] leading-4 text-[#77718f]">{source.summary}</p>}{source.kind === "tutorial" && source.steps.length > 0 && <ol className="mt-2 space-y-1.5">{source.steps.slice(0, 5).map((step, index) => { const Icon = KNOWLEDGE_ICON_COMPONENTS[step.icon as keyof typeof KNOWLEDGE_ICON_COMPONENTS] || CircleHelp; return <li key={`${source.id}-${index}`} className="flex items-start gap-2 rounded-lg bg-white px-2 py-1.5"><span className="mt-0.5 text-[#7968ad]"><Icon size={11} /></span><span className="min-w-0 flex-1 text-[12px] leading-4 text-[#6f687e]"><strong className="text-[#514786]">{step.title}</strong>{step.body ? ` · ${step.body}` : ""}</span>{step.path.startsWith("/") && !step.path.startsWith("//") && <button type="button" onClick={() => onOpenKnowledgePath?.(step.path)} className="shrink-0 text-[11px] font-bold text-[#66558f] hover:underline">Open</button>}</li> })}</ol>}</article>)}</section>}
-    {brandSendContactPicker && <BrandSendContactPicker metadata={brandSendContactPicker} disabled={actionDisabled || !textChoicePending} onSelect={onChooseBrandContacts} />}
-    {textChoice && <TextChoicePicker metadata={textChoice} disabled={demoTextChoicePreview ? !textChoicePending : actionDisabled || !textChoicePending} onChoose={onChooseTextChoice} />}
+    {brandSendContactPicker && !selectorResolved && <BrandSendContactPicker metadata={brandSendContactPicker} disabled={actionDisabled || !textChoicePending} sourceMessageId={message.id} onSelect={onChooseBrandContacts} />}
+    {textChoice && !selectorResolved && <TextChoicePicker metadata={textChoice} disabled={demoTextChoicePreview ? !textChoicePending : actionDisabled || !textChoicePending} onChoose={(option) => onChooseTextChoice?.(option, message.id)} />}
     {message.metadata?.kind === "brand_email_sent" && <section className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-2.5"><p className="text-[11px] font-extrabold text-emerald-800">Email sent · {message.metadata.brandName}{Number(message.metadata.sentCount || 1) > 1 ? ` · ${message.metadata.sentCount} contacts` : ""}</p><p className="mt-1 text-[12px] leading-4 text-emerald-800/75">{message.metadata.internal ? "Delivered through the internal WeCollab inbox; no external email provider or Creator email credits were used." : "Sent through your existing brand outreach service and recorded in your inbox."}</p></section>}
     {message.metadata?.kind === "brand_email_batch_sent" && <section className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-3">
       <div className="flex items-center gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white text-emerald-700"><Check size={14} strokeWidth={3} /></span><p className="text-[12px] font-extrabold text-emerald-800">{message.metadata.sentCount || 0} {message.metadata.sentCount === 1 ? "email" : "emails"} sent · {message.metadata.sentBrands?.filter((brand) => brand.sentCount > 0).length || 0} {message.metadata.sentBrands?.filter((brand) => brand.sentCount > 0).length === 1 ? "brand" : "brands"}</p></div>
@@ -1623,10 +1725,10 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
     {templateQuota && <TemplateQuotaCard metadata={templateQuota} />}
     {inboxIndex && <section className="mt-3 rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5"><div className="flex items-start gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#f0ebf8] text-[#66558f]"><Database size={13} /></span><div className="min-w-0 flex-1"><p className="text-[12px] font-extrabold text-[#514786]">Inbox search index</p><p className="mt-1 text-[12px] leading-4 text-[#77718f]">{inboxIndex.analyzedCount || 0} new message analyses · {inboxIndex.embeddedCount || 0} embeddings{inboxIndex.semanticReady ? " · semantic ready" : " · text search ready"}</p>{inboxIndex.moreAvailable && <button type="button" disabled={!onIndexNext || actionDisabled} onClick={onIndexNext} className="mt-2 h-7 rounded-full gradient-brand px-3 text-[12px] font-bold text-white disabled:opacity-50">Index next batch</button>}</div></div></section>}
     {inboxReplyReview && <InboxReplyReviewCard metadata={inboxReplyReview} disabled={actionDisabled} onOpen={onOpenInboxConversation} />}
-    {inboxMatches.length > 0 && <InboxConversationResults results={inboxMatches} capabilities={message.metadata?.capabilities} disabled={actionDisabled} onSelect={onSelectInboxConversation} onOpen={onOpenInboxConversation} />}
-    {inboxPicker && <InboxConversationResults results={inboxPicker.results || []} capabilities={inboxPicker.capabilities} pickerPrompt={inboxPicker.requestPrompt} pickerOperation={String(inboxPicker.operation || "read")} disabled={actionDisabled} onSelect={onSelectInboxConversation} onOpen={onOpenInboxConversation} />}
-    {inboxCategoriesPicker && <InboxCategoryPicker metadata={inboxCategoriesPicker} disabled={actionDisabled} onChoose={onChooseInboxCategory} onCreate={onCreateInboxCategory} />}
-    {inboxThread && <InboxThreadPreview metadata={inboxThread} disabled={actionDisabled} onOpen={onOpenInboxConversation} onSelect={onSelectInboxConversation} />}
+    {inboxMatches.length > 0 && !selectorResolved && <InboxConversationResults results={inboxMatches} capabilities={message.metadata?.capabilities} selectionOperation={String(message.metadata?.selectionOperation || "read")} selectionRequestPrompt={String(message.metadata?.requestPrompt || "")} disabled={actionDisabled || !textChoicePending} pendingSelectionId={pendingInboxSelectionId} sourceMessageId={message.id} onSelect={onSelectInboxConversation} onOpen={onOpenInboxConversation} />}
+    {inboxPicker && !selectorResolved && <InboxConversationResults results={inboxPicker.results || []} capabilities={inboxPicker.capabilities} pickerPrompt={inboxPicker.requestPrompt} pickerOperation={String(inboxPicker.operation || "read")} disabled={actionDisabled || !textChoicePending} pendingSelectionId={pendingInboxSelectionId} sourceMessageId={message.id} onSelect={onSelectInboxConversation} onOpen={onOpenInboxConversation} />}
+    {inboxCategoriesPicker && !selectorResolved && <InboxCategoryPicker metadata={inboxCategoriesPicker} disabled={actionDisabled || !textChoicePending} sourceMessageId={message.id} onChoose={onChooseInboxCategory} onCreate={onCreateInboxCategory} />}
+    {inboxThread && !selectorResolved && <InboxThreadPreview metadata={inboxThread} disabled={actionDisabled || !textChoicePending} onOpen={onOpenInboxConversation} onSelect={(id, operation, prompt) => onSelectInboxConversation?.(id, operation, prompt || String(message.metadata?.requestPrompt || ""), message.id, String(inboxThread.subject || "Inbox conversation"))} />}
     {inboxClarification && <InboxClarificationCard metadata={inboxClarification} disabled={actionDisabled} onOpen={onOpenInboxConversation} />}
     {inboxAction && <InboxActionCard metadata={inboxAction} disabled={actionDisabled || usernameActionDisabled} onDecide={onDecideUsername} />}
     {featuredWorkPicker && <FeaturedWorkActionPicker metadata={featuredWorkPicker} disabled={demoFeaturedWorkPreview ? false : actionDisabled} demoInteractive={demoFeaturedWorkPreview} onChoose={onChooseFeaturedWorkAction} />}
@@ -1662,21 +1764,28 @@ function InboxReplyReviewCard({ metadata, disabled, onOpen }: { metadata: NonNul
 type InboxCapabilities = NonNullable<ChatMessage["metadata"]>["capabilities"]
 type InboxResult = NonNullable<NonNullable<ChatMessage["metadata"]>["results"]>[number]
 
-function InboxConversationResults({ results, capabilities, pickerPrompt, pickerOperation, disabled, onSelect, onOpen }: {
+function InboxConversationResults({ results, capabilities, pickerPrompt, pickerOperation, selectionOperation, selectionRequestPrompt, disabled, sourceMessageId, pendingSelectionId, onSelect, onOpen }: {
   results: InboxResult[]
   capabilities?: InboxCapabilities
   pickerPrompt?: string
   pickerOperation?: string
+  selectionOperation?: string
+  selectionRequestPrompt?: string
   disabled: boolean
-  onSelect?: (conversationId: string, operation: string, requestPrompt?: string) => void
+  sourceMessageId?: string
+  pendingSelectionId?: string | null
+  onSelect?: (conversationId: string, operation: string, requestPrompt?: string, sourceMessageId?: string, subject?: string) => void
   onOpen?: (conversationId: string) => void
 }) {
   const picker = Boolean(pickerPrompt)
   return <section className="mt-3 space-y-2" aria-label={picker ? "Select an inbox conversation" : "Inbox search results"}>
-    {results.map((result) => <article key={result.conversationId} className="rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5">
-      <button type="button" disabled={disabled} onClick={() => picker
-        ? onSelect?.(result.conversationId, pickerOperation || "read", pickerPrompt)
-        : onSelect?.(result.conversationId, "read")}
+    {results.map((result) => {
+      const selected = pendingSelectionId === result.conversationId
+      const select = (operation: string, requestPrompt?: string) => onSelect?.(result.conversationId, operation, requestPrompt || selectionRequestPrompt, sourceMessageId, result.subject || "Inbox conversation")
+      return <article key={result.conversationId} className={`rounded-xl border p-2.5 transition ${selected ? "border-[#a78aca] bg-[#f5effb] ring-1 ring-[#d9c8ea]" : "border-[#e9e4f0] bg-[#fcfbfe]"}`}>
+      <button type="button" disabled={disabled || selected} onClick={() => picker
+        ? select(pickerOperation || "read", pickerPrompt)
+        : select(selectionOperation || "read")}
         className="block w-full text-left disabled:opacity-50">
         <span className="flex items-start justify-between gap-2"><span className="min-w-0 truncate text-[11px] font-extrabold text-[#413a55]">{result.subject || "(no subject)"}</span><span className="shrink-0 text-[11px] font-medium text-[#9690a4]">{dateLabel(result.receivedAt)}</span></span>
         <span className="mt-1 block line-clamp-2 text-[12px] leading-4 text-[#77718f]">{result.summary}</span>
@@ -1691,33 +1800,34 @@ function InboxConversationResults({ results, capabilities, pickerPrompt, pickerO
       </button>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {picker
-          ? <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, pickerOperation || "read", pickerPrompt)} className="h-7 rounded-full gradient-brand px-2.5 text-[12px] font-bold text-white disabled:opacity-50">Select this conversation</button>
+          ? <button type="button" disabled={disabled || selected} onClick={() => select(pickerOperation || "read", pickerPrompt)} className="inline-flex h-7 items-center gap-1.5 rounded-full gradient-brand px-2.5 text-[12px] font-bold text-white disabled:opacity-55">{selected ? <><LoaderCircle size={11} className="animate-spin" /> Continuing…</> : "Select this conversation"}</button>
           : <>
-            {result.status !== "trash" && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "reply")} className="inline-flex h-7 items-center gap-1 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50"><Mail size={9} /> Reply</button>}
-            {capabilities?.categorize && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "categorize")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50">Categorize</button>}
+            {result.status !== "trash" && <button type="button" disabled={disabled || selected} onClick={() => select("reply")} className="inline-flex h-7 items-center gap-1 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50"><Mail size={9} /> Reply</button>}
+            {capabilities?.categorize && <button type="button" disabled={disabled || selected} onClick={() => select("categorize")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50">Categorize</button>}
             {result.status === "trash"
               ? <>
-                {capabilities?.archive && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "restore")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50">Restore</button>}
-                {capabilities?.permanentlyDelete && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "delete_permanently")} className="h-7 rounded-full border border-rose-200 bg-white px-2.5 text-[12px] font-bold text-rose-700 disabled:opacity-50">Delete permanently</button>}
+                {capabilities?.archive && <button type="button" disabled={disabled || selected} onClick={() => select("restore")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50">Restore</button>}
+                {capabilities?.permanentlyDelete && <button type="button" disabled={disabled || selected} onClick={() => select("delete_permanently")} className="h-7 rounded-full border border-rose-200 bg-white px-2.5 text-[12px] font-bold text-rose-700 disabled:opacity-50">Delete permanently</button>}
               </>
               : <>
-                {result.status === "archived" && capabilities?.archive && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "unarchive")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50">Move to Inbox</button>}
-                {capabilities?.archive && result.status !== "archived" && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "archive")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50">Archive</button>}
-                {capabilities?.trash && <button type="button" disabled={disabled} onClick={() => onSelect?.(result.conversationId, "trash")} className="h-7 rounded-full border border-rose-100 bg-white px-2.5 text-[12px] font-bold text-rose-700 disabled:opacity-50">Trash</button>}
+                {result.status === "archived" && capabilities?.archive && <button type="button" disabled={disabled || selected} onClick={() => select("unarchive")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50">Move to Inbox</button>}
+                {capabilities?.archive && result.status !== "archived" && <button type="button" disabled={disabled || selected} onClick={() => select("archive")} className="h-7 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50">Archive</button>}
+                {capabilities?.trash && <button type="button" disabled={disabled || selected} onClick={() => select("trash")} className="h-7 rounded-full border border-rose-100 bg-white px-2.5 text-[12px] font-bold text-rose-700 disabled:opacity-50">Trash</button>}
               </>}
             <button type="button" disabled={disabled} onClick={() => onOpen?.(result.conversationId)} className="ml-auto h-7 rounded-full px-2.5 text-[12px] font-semibold text-[#8a8299] hover:bg-white disabled:opacity-50">Open inbox</button>
           </>}
       </div>
-    </article>)}
+    </article>})}
     {!results.length && <p className="rounded-lg bg-white px-3 py-2 text-[12px] text-[#827b92]">No matching conversations.</p>}
     {picker && pickerOperation === "categorize" && <p className="px-1 text-[11px] leading-4 text-[#9690a4]">Select the conversation first; then choose an existing category.</p>}
   </section>
 }
 
-function InboxCategoryPicker({ metadata, disabled, onChoose, onCreate }: {
+function InboxCategoryPicker({ metadata, disabled, sourceMessageId, onChoose, onCreate }: {
   metadata: NonNullable<ChatMessage["metadata"]>
   disabled: boolean
-  onChoose?: (conversationId: string, categoryName: string) => void
+  sourceMessageId?: string
+  onChoose?: (conversationId: string, categoryName: string, sourceMessageId?: string) => void
   onCreate?: (name: string) => void
 }) {
   const [newName, setNewName] = useState("")
@@ -1725,9 +1835,9 @@ function InboxCategoryPicker({ metadata, disabled, onChoose, onCreate }: {
   const categories = metadata.categories || []
   return <section className="mt-3 rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5">
     <p className="text-[12px] font-extrabold text-[#514786]">Choose an inbox category</p>
-    {categories.length ? <div className="mt-2 flex flex-wrap gap-1.5">{categories.map((category) => <button key={category.id} type="button" disabled={disabled} onClick={() => onChoose?.(conversationId, category.name)} className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: category.color }} />{category.name}</button>)}</div> : <p className="mt-1 text-[12px] text-[#827b92]">There are no saved categories yet.</p>}
-    <form className="mt-3 flex gap-1.5" onSubmit={(event) => { event.preventDefault(); onCreate?.(newName); setNewName("") }}>
-      <input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={40} placeholder="Create a category" className="h-8 min-w-0 flex-1 rounded-lg border border-[#e5dfec] bg-white px-2 text-[12px] text-[#514a66] outline-none focus:border-[#b5a6ce]" />
+    {categories.length ? <div className="mt-2 flex flex-wrap gap-1.5">{categories.map((category) => <button key={category.id} type="button" disabled={disabled} onClick={() => onChoose?.(conversationId, category.name, sourceMessageId)} className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#e4ddee] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] disabled:opacity-50"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: category.color }} />{category.name}</button>)}</div> : <p className="mt-1 text-[12px] text-[#827b92]">There are no saved categories yet.</p>}
+    <form className="mt-3 flex gap-1.5" onSubmit={(event) => { event.preventDefault(); if (disabled) return; onCreate?.(newName); setNewName("") }}>
+      <input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={40} disabled={disabled} placeholder="Create a category" className="h-8 min-w-0 flex-1 rounded-lg border border-[#e5dfec] bg-white px-2 text-[12px] text-[#514a66] outline-none focus:border-[#b5a6ce] disabled:bg-[#f5f3f8] disabled:opacity-60" />
       <button type="submit" disabled={disabled || newName.trim().length < 2} className="h-8 rounded-lg gradient-brand px-2.5 text-[12px] font-bold text-white disabled:opacity-50">Create</button>
     </form>
   </section>
@@ -1939,7 +2049,7 @@ function TextChoicePicker({ metadata, disabled, onChoose }: { metadata: NonNulla
   </section>
 }
 
-function BrandSendContactPicker({ metadata, disabled, onSelect }: { metadata: NonNullable<ChatMessage["metadata"]>; disabled: boolean; onSelect?: (selection: string[] | Array<{ brandId: string; emails: string[] }>, language: "pt" | "en", groupedBatch?: boolean) => void }) {
+function BrandSendContactPicker({ metadata, disabled, sourceMessageId, onSelect }: { metadata: NonNullable<ChatMessage["metadata"]>; disabled: boolean; sourceMessageId?: string; onSelect?: (selection: string[] | Array<{ brandId: string; emails: string[] }>, language: "pt" | "en", groupedBatch?: boolean, sourceMessageId?: string, responseLabel?: string) => void }) {
   const choices = metadata.choices || []
   const groups = metadata.brandGroups || []
   const [selected, setSelected] = useState<string[]>([])
@@ -1962,7 +2072,11 @@ function BrandSendContactPicker({ metadata, disabled, onSelect }: { metadata: No
         brandId: group.brandId,
         emails: [...new Set(allContactsSelected ? group.choices.map((choice) => choice.value) : selectedByBrand[group.brandId] || [])],
       })).filter((group) => group.emails.length > 0)
-      onSelect?.(selection, language, true)
+      const brandNames = [...new Set([...selection.map((item) => groups.find((group) => group.brandId === item.brandId)?.brandName || ""), ...(metadata.automaticBrands || [])].filter(Boolean))]
+      const responseLabel = language === "pt"
+        ? `${sendCount} contato(s) selecionado(s)${brandNames.length ? ` · ${brandNames.slice(0, 3).join(", ")}${brandNames.length > 3 ? ` +${brandNames.length - 3}` : ""}` : ""}`
+        : `${sendCount} contact(s) selected${brandNames.length ? ` · ${brandNames.slice(0, 3).join(", ")}${brandNames.length > 3 ? ` +${brandNames.length - 3}` : ""}` : ""}`
+      onSelect?.(selection, language, true, sourceMessageId, responseLabel)
     }
     const allSelectedInPicker = groups.length > 0 && groups.every((group) => {
       const selectedForBrand = selectedByBrand[group.brandId] || []
@@ -2030,7 +2144,14 @@ function BrandSendContactPicker({ metadata, disabled, onSelect }: { metadata: No
   const selectedEmails = allContactsSelected ? choices.map((choice) => choice.value) : choices.filter((choice) => selected.includes(choice.value)).map((choice) => choice.value)
   const allSelectedInPicker = choices.length > 0 && choices.every((choice) => selected.includes(choice.value))
   const toggleAllInPicker = () => setSelected(allSelectedInPicker ? [] : choices.map((choice) => choice.value))
-  const submitSelection = () => { if (selectedEmails.length) onSelect?.(selectedEmails, language) }
+  const submitSelection = () => {
+    if (!selectedEmails.length) return
+    const labels = choices.filter((choice) => selectedEmails.includes(choice.value)).map((choice) => choice.label)
+    const responseLabel = language === "pt"
+      ? `${selectedEmails.length} contato(s) selecionado(s)${labels.length ? ` · ${labels.slice(0, 3).join(", ")}${labels.length > 3 ? ` +${labels.length - 3}` : ""}` : ""}`
+      : `${selectedEmails.length} contact(s) selected${labels.length ? ` · ${labels.slice(0, 3).join(", ")}${labels.length > 3 ? ` +${labels.length - 3}` : ""}` : ""}`
+    onSelect?.(selectedEmails, language, false, sourceMessageId, responseLabel)
+  }
   return <section className="mt-3 rounded-xl border border-[#e8e2ef] bg-[#fcfbfe] p-2.5">
     <div className="mb-2 flex items-start gap-2">
       <div className="min-w-0 flex-1"><p className="text-[11px] font-extrabold text-[#514786]">{metadata.title || (language === "pt" ? "Quem deve receber?" : "Who should receive it?")}</p>
@@ -2317,6 +2438,9 @@ function ProfileBannerPicker({ metadata, busyId, notice, onChoose }: { metadata:
 
 function friendlyError(error: any) {
   const code = String(error?.code || error?.message || "")
+  if (code === "manager_selector_already_answered") return "That option was already selected. Continue with the latest message in the conversation."
+  if (code === "manager_selector_no_longer_available") return "That option is no longer active because the conversation moved on. Use the latest options instead."
+  if (code === "manager_inbox_selection_no_longer_available") return "That inbox conversation is no longer in the displayed results. Search again to refresh the options."
   if (code === "unauthorized") return "Your session expired. Sign in again to use Manager."
   if (code === "manager_rate_limit_reached") return "Manager is receiving requests too quickly. Wait a moment and try again."
   if (code === "manager_conversation_limit_reached") return "You’ve reached the conversation limit. Delete an older Manager chat to continue."

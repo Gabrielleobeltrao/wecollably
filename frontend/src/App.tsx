@@ -17,7 +17,6 @@ import AdmBrands from './pages/AdmBrands'
 import AdmDashboard from './pages/AdmDashboard'
 import AdmUsers from './pages/AdmUsers'
 import AdmEmails from './pages/AdmEmails'
-import AdmAiLogs from './pages/AdmAiLogs'
 import AdmMarketing from './pages/AdmMarketing'
 import AdmNotifications from './pages/AdmNotifications'
 import AITeamLayout from './pages/admin/ai-team/AITeamLayout'
@@ -253,10 +252,10 @@ function App() {
 
           <Route element={<PlatformAdminAccountRoute />}>
             <Route path="/adm" element={<Layout><AdmDashboard /></Layout>} />
+            <Route path="/adm/ai-logs" element={<Navigate to="/adm/ai-team/executions" replace />} />
             <Route path="/adm/brands" element={<Layout><AdmBrands /></Layout>} />
             <Route path="/adm/users" element={<Layout><AdmUsers /></Layout>} />
             <Route path="/adm/emails" element={<Layout><AdmEmails /></Layout>} />
-            <Route path="/adm/ai-logs" element={<Layout><AdmAiLogs /></Layout>} />
             <Route path="/adm/inbox" element={<Layout><AdmMarketing inboxOnly /></Layout>} />
             <Route path="/adm/marketing" element={<Layout><AdmMarketing /></Layout>} />
             <Route path="/adm/notifications" element={<Layout><AdmNotifications /></Layout>} />

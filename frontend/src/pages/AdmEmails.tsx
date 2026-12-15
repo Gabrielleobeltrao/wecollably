@@ -682,8 +682,8 @@ function MetaRow({ label, value }: { label: string; value: React.ReactNode }) {
   )
 }
 
-// Combobox + UserPicker agora vivem em components/admin/UserPicker.tsx (shared
-// entre AdmEmails e AdmAiLogs). BrandPicker continua local porque só /adm/emails usa.
+// Combobox + UserPicker agora vivem em components/admin/UserPicker.tsx e são
+// compartilhados pelas ferramentas administrativas. BrandPicker continua local porque só /adm/emails usa.
 
 // ===== Brand picker =====
 function BrandPicker({

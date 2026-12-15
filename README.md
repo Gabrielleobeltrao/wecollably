@@ -89,7 +89,7 @@ wecollably/
 │       │   ├── resendEvents.controller.ts   # Resend webhook → email validity (bounce/delivered)
 │       │   ├── tracking.controller.ts       # /t/open.gif pixel handler + ONR scheduling
 │       │   ├── stripe.controller.ts         # Checkout + portal + webhook
-│       │   └── admin.controller.ts          # Overview / users / emails / AI logs
+│       │   └── admin.controller.ts          # Overview / users / email administration
 │       ├── routes/                          # Express routers per concern
 │       ├── services/
 │       │   ├── mailer/                # Resend provider abstraction
@@ -134,7 +134,7 @@ wecollably/
             ├── Inbox.tsx             # Email-client style: full-width list ⇄ full-page email view
             ├── InfluencerTemplate.tsx # Manage outreach templates (initial / followup / opened_noreply)
             ├── InfluencerProfile.tsx  # Personal info + Addresses + Social accounts + Follow-ups + Billing
-            └── Adm*.tsx              # Admin panels (Users / Brands / Emails / AI logs / Dashboard)
+            └── Adm*.tsx              # Admin panels (Users / Brands / Emails / Dashboard)
 ```
 
 ---
@@ -160,7 +160,7 @@ wecollably/
 - **Social OAuth integrations** — connect Instagram, TikTok, YouTube. Verified data (handle, followers, avg views, engagement, demographics, etc.) becomes template variables. Connected accounts render a "✓ Verified by <platform>" inline badge in the outbound email so brands trust the numbers.
 
 ### Admin side (`/adm`)
-- **Overview dashboard** — live MRR (Stripe API, cached 5min, with EST fallback to per-tier env prices), 4-plan mix breakdown (Pro / Plus / Max counts + per-tier MRR contribution), per-tier activations in range, weighted past-due at-risk amount, churn, ARR, ARPU, plan prices tile (no more hardcoded $29), email validity panel (delivery / bounce / open / reply rates lifetime), 7d/30d/90d/custom range picker, accounts created + messages activity charts, top brands + top creators leaderboards, recent signups + recent brands, AI usage panel with cost estimate. Header carries quick links to Email logs / AI logs / Manage users.
+- **Overview dashboard** — live MRR (Stripe API, cached 5min, with EST fallback to per-tier env prices), 4-plan mix breakdown (Pro / Plus / Max counts + per-tier MRR contribution), per-tier activations in range, weighted past-due at-risk amount, churn, ARR, ARPU, plan prices tile (no more hardcoded $29), email validity panel (delivery / bounce / open / reply rates lifetime), 7d/30d/90d/custom range picker, accounts created + messages activity charts, top brands + top creators leaderboards, recent signups + recent brands, and AI usage metrics with cost estimates. Header carries quick links to Email logs / Manage users; detailed AI traces and usage are in AI Team.
 - **Users panel** — paginated list with filters (search / role / plan), per-user detail modal:
   - Profile fields (firstName / lastName / Plan picker)
   - **Plan change popup** (custom modal) — pick Free / Pro / Plus / Max + Permanent / 7d / 30d / 90d / Custom date. Temp grants act like a real subscription: quotas reset on the day-of-month matching the grant date (e.g. granted on the 10th → resets every 10th). On expiration the `adminGrantExpiry` scheduler reverts the user to Free.
@@ -169,7 +169,7 @@ wecollably/
   - Follow-up settings (gated by plan)
   - Stats panel (conversations / sent / received), Email validity (delivered / bounced / opened / replied), Stripe billing info, AI credits with reset date, social accounts state.
 - **Email logs** — paginated message search (in/out, status, date range, owner, brand). Detail modal renders the HTML with the **tracking pixel stripped** (so admin viewing the log doesn't fake-open the email). Each row shows the message kind (Initial / FU #N / ONR / Reply) and broadcast attribution when the message came from an Admin broadcast.
-- **AI logs** — paginated LLM call log with feature filter, search, full input / output viewer, token cost, credits charged.
+- **AI Team** — execution traces and model usage are available in AI Team → Execution Logs and Usage & Costs. The former standalone AI Logs page and API endpoints have been retired; template-generation audit records remain stored internally.
 - **Brands admin** — CRUD for the brand directory, including emailList management (pro flag + bounce metadata + lastDeliveredAt counters).
 
 ---

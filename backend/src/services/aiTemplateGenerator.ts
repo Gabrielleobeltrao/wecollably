@@ -88,7 +88,7 @@ export type GenerateResult = {
     completionTokens: number
     totalTokens: number
   }
-  // Snapshot completo do que rodou — guardado pra auditoria (admin AI logs).
+  // Full request/response snapshot retained for template-generation auditing.
   raw: {
     request: {
       model:       string

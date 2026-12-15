@@ -184,9 +184,8 @@ export default function Menu() {
     icon: <BrainCircuit {...ICON_PROPS} />,
   }
 
-  // Users, Email logs, AI logs movidos pra botões DENTRO do Admin Overview.
-  // Mantidos como rotas (/adm/users, /adm/emails, /adm/ai-logs) — só não
-  // aparecem mais na navegação primária.
+  // Users e Email logs são acessados pelos atalhos do Admin Overview.
+  // O histórico detalhado de IA fica em AI Team → Execution Logs e Usage & Costs.
 
   // 🔒 Página de busca de e-mails (desativada)
   // const pageAdmSearchEmail = {
