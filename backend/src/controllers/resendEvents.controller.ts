@@ -4,6 +4,7 @@ import { Resend } from "resend"
 import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
 import { MarketingSend, MarketingCampaign, EmailTrigger } from "../models/marketing.js"
+import { releaseEmailQuotaAddonReservation } from "../services/emailQuotaUsage.js"
 
 // Resend webhook payload (event types: email.sent, email.delivered,
 // email.delivery_delayed, email.bounced, email.complained, email.opened,
@@ -247,9 +248,13 @@ export async function resendEventsWebhook(req: Request, res: Response) {
           status: newStatus,
           ...(deliveredAt ? { sentAt: deliveredAt } : {}),
           ...(newStatus === "bounced" ? { error: evt.data?.bounce?.message || type } : {}),
+          ...(newStatus === "failed" ? { error: type } : {}),
         },
       },
     )
+    // A definitive provider failure releases an add-on reservation; uncertain
+    // network outcomes keep it until the provider resolves the event.
+    if (newStatus === "failed") await releaseEmailQuotaAddonReservation(msg._id).catch(() => {})
   }
 
   // ===== Targets do evento =====

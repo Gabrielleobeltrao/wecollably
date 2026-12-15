@@ -29,6 +29,150 @@ const MAX_CLAIMS_PER_RUN = 200
 const RESCHEDULE_ON_ERROR_MINUTES = 60
 const CLAIM_TTL_MINUTES = 5            // se worker crashar, retry após esse tempo
 const JITTER_MAX_HOURS  = 2            // espalha sends pra evitar bursts
+// Resend retains email idempotency keys for 24 hours. Stop and surface an
+// uncertain delivery before that window closes instead of risking a duplicate.
+const PROVIDER_IDEMPOTENCY_WINDOW_MS = 23 * 60 * 60 * 1000
+
+function providerStatusCode(error: any): number {
+  return Number(error?.statusCode) || 0
+}
+
+function isDefiniteProviderRejection(error: any): boolean {
+  const status = providerStatusCode(error)
+  const code = String(error?.code || "").toLowerCase()
+  if (code === "concurrent_idempotent_requests") return false
+  return status >= 400 && status < 500 && ![408, 425, 429].includes(status)
+}
+
+async function recordFollowupSendFailure(options: {
+  error: any
+  message: any
+  conversationId: any
+  nextAtField: "nextFollowupAt" | "nextOnrFollowupAt"
+  requestStarted: boolean
+}) {
+  const { error, message, conversationId, nextAtField, requestStarted } = options
+  const code = String(error?.code || "")
+  const hasPriorProviderAttempt = Boolean(message?.providerIdempotencyStartedAt)
+  const mayHaveReachedProvider = requestStarted || hasPriorProviderAttempt
+  const quotaRejected = code === EMAIL_MONTH_QUOTA_EXCEEDED
+  const definiteRejection = isDefiniteProviderRejection(error)
+
+  if (quotaRejected && mayHaveReachedProvider) {
+    await Message.updateOne(
+      { _id: message._id, status: { $in: ["queued", "failed"] } },
+      { $set: { status: "uncertain", error: "delivery_status_uncertain_quota_recheck" } },
+    )
+    await Conversation.updateOne(
+      { _id: conversationId },
+      { $set: { [nextAtField]: null, stopReason: "delivery_status_uncertain" } },
+    )
+    return
+  }
+
+  const safeToReleaseReservation = quotaRejected || definiteRejection || !mayHaveReachedProvider
+  if (safeToReleaseReservation) await releaseEmailQuotaAddonReservation(message._id).catch(() => {})
+
+  if (mayHaveReachedProvider && !safeToReleaseReservation) {
+    // A timeout/network/5xx response can happen after provider acceptance.
+    // Leave the message queued (and its quota reservation held) so the next
+    // attempt reuses the same provider idempotency key and exact stored body.
+    await Message.updateOne(
+      { _id: message._id, status: "queued" },
+      { $set: { error: `delivery_status_uncertain: ${String(error?.message || error).slice(0, 500)}` } },
+    )
+    await Conversation.updateOne(
+      { _id: conversationId },
+      { $set: { [nextAtField]: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
+    )
+    return
+  }
+
+  await Message.updateOne(
+    { _id: message._id, status: "queued" },
+    { $set: { status: "failed", error: String(error?.message || error).slice(0, 500) } },
+  )
+  if (quotaRejected) {
+    await Conversation.updateOne(
+      { _id: conversationId },
+      { $set: { [nextAtField]: null, stopReason: "monthly_email_limit_reached" } },
+    )
+  } else if (definiteRejection) {
+    await Conversation.updateOne(
+      { _id: conversationId },
+      { $set: { [nextAtField]: null, stopReason: "provider_rejected_message" } },
+    )
+  } else {
+    // Local setup errors did not reach the provider. Provider throttles,
+    // concurrent idempotent requests, timeouts, and 5xx responses stay queued
+    // above so retry can safely use the same key and quota reservation.
+    await Conversation.updateOne(
+      { _id: conversationId },
+      { $set: { [nextAtField]: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
+    )
+  }
+}
+
+async function getOrCreateFollowupMessage(providerIdempotencyKey: string, input: Record<string, unknown>) {
+  const existing = await Message.findOne({ providerIdempotencyKey }).lean() as any
+  if (existing) return existing
+  try {
+    return await Message.create({ ...input, providerIdempotencyKey })
+  } catch (error: any) {
+    if (Number(error?.code) !== 11000) throw error
+    const concurrent = await Message.findOne({ providerIdempotencyKey }).lean() as any
+    if (concurrent) return concurrent
+    throw error
+  }
+}
+
+async function prepareFollowupMessageForRetry(
+  message: any,
+  conversationId: any,
+  nextIndex: number,
+  maxCount: number,
+  delayDays: number,
+  openedNoReply: boolean,
+) {
+  const status = String(message?.status || "")
+  if (["sent", "delivered", "bounced"].includes(status)) {
+    const update = openedNoReply
+      ? { $set: { onrSent: true, nextOnrFollowupAt: null, onrTriggerMessageId: null, nextFollowupAt: null, lastMessageAt: message.sentAt || message.createdAt || new Date(), stopReason: status === "bounced" ? "email_bounced" : "onr_sent" } }
+      : { $set: { followupIndex: nextIndex, nextFollowupAt: status !== "bounced" && nextIndex < maxCount ? nextWithJitter(delayDays) : null, lastMessageAt: message.sentAt || message.createdAt || new Date(), stopReason: status === "bounced" ? "email_bounced" : null } }
+    await Conversation.updateOne(
+      { _id: conversationId, ...(openedNoReply ? {} : { followupIndex: { $lt: nextIndex } }) },
+      update,
+    )
+    return { send: false, uncertain: false }
+  }
+
+  const idempotencyStartedAtMs = message?.providerIdempotencyStartedAt
+    ? new Date(message.providerIdempotencyStartedAt).getTime()
+    : 0
+  if (idempotencyStartedAtMs && Date.now() - idempotencyStartedAtMs >= PROVIDER_IDEMPOTENCY_WINDOW_MS) {
+    await Message.updateOne(
+      { _id: message._id, status: { $in: ["queued", "failed"] } },
+      { $set: { status: "uncertain", error: "delivery_status_uncertain_provider_retry_window_expired" } },
+    )
+    await Conversation.updateOne(
+      { _id: conversationId },
+      { $set: { ...(openedNoReply ? { nextOnrFollowupAt: null } : { nextFollowupAt: null }), stopReason: "delivery_status_uncertain" } },
+    )
+    return { send: false, uncertain: true }
+  }
+
+  if (status === "failed") {
+    await Message.updateOne(
+      { _id: message._id, status: "failed" },
+      { $set: { status: "queued", error: null } },
+    )
+  }
+  const latest = await Message.findById(message._id).lean() as any
+  if (["sent", "delivered", "bounced"].includes(String(latest?.status || ""))) {
+    return prepareFollowupMessageForRetry(latest, conversationId, nextIndex, maxCount, delayDays, openedNoReply)
+  }
+  return { send: latest?.status === "queued", uncertain: false }
+}
 
 /** Calcula próximo nextFollowupAt com jitter ±JITTER_MAX_HOURS pra evitar bunching. */
 function nextWithJitter(delayDays: number): Date {
@@ -227,7 +371,8 @@ async function processOneConversation(conv: any) {
 
   // Cria o Message ANTES de tentar enviar — fica em "queued" e atualiza pra "sent"/"failed".
   // Flags isFollowup/followupIndex marcam que é envio do scheduler (não reply manual).
-  const msg = await Message.create({
+  const providerIdempotencyKey = `followup/${String(conv._id)}/${newIndex}`
+  const msg = await getOrCreateFollowupMessage(providerIdempotencyKey, {
     conversationId: conv._id,
     userId:         conv.userId,
     direction:      "outbound",
@@ -238,6 +383,7 @@ async function processOneConversation(conv: any) {
     html:           trackedHtml,
     text:           "",
     provider:       "resend",
+    providerReplyTo: conv.replyAddress,
     inReplyTo:      inReplyTo || null,
     references:     references || null,
     status:         "queued",
@@ -246,18 +392,32 @@ async function processOneConversation(conv: any) {
     followupIndex:  newIndex,
     countsTowardEmailQuota: true,
   })
+  const retryState = await prepareFollowupMessageForRetry(msg, conv._id, newIndex, maxCount, delayDays, false)
+  if (!retryState.send) return
 
+  let providerRequestStarted = false
   try {
     await assertQueuedEmailWithinQuota(msg._id, conv.userId, user)
     const mailer = getMailer()
+    const attemptAt = new Date()
+    await Message.updateOne(
+      { _id: msg._id, status: "queued", providerIdempotencyStartedAt: null },
+      { $set: { providerIdempotencyStartedAt: attemptAt } },
+    )
+    await Message.updateOne(
+      { _id: msg._id, status: "queued" },
+      { $set: { providerLastAttemptAt: attemptAt } },
+    )
+    providerRequestStarted = true
     const result = await mailer.send({
-      from:       { address: fromAddress, name: fromName || undefined },
-      to:         conv.brandEmail,
-      replyTo:    conv.replyAddress,
-      subject,
-      html:       trackedHtml,
-      inReplyTo,
-      references,
+      from:       { address: String(msg.fromAddress), name: String(msg.fromName || "") || undefined },
+      to:         String(msg.toAddress),
+      replyTo:    String(msg.providerReplyTo || conv.replyAddress),
+      subject:    String(msg.subject || ""),
+      html:       String(msg.html || ""),
+      inReplyTo:  msg.inReplyTo || undefined,
+      references: msg.references || undefined,
+      idempotencyKey: providerIdempotencyKey,
       tags: {
         conversationId: conv._id.toString(),
         messageId:      msg._id.toString(),
@@ -265,8 +425,8 @@ async function processOneConversation(conv: any) {
       },
     })
 
-    await Message.updateOne(
-      { _id: msg._id },
+    const sentTransition = await Message.updateOne(
+      { _id: msg._id, status: "queued" },
       { $set: { status: "sent", sentAt: new Date(), providerMsgId: result.providerMsgId, messageId: result.messageId } },
     )
 
@@ -286,39 +446,25 @@ async function processOneConversation(conv: any) {
     void invalidateInboxSummary(String(conv.userId))
 
     // Contadores do user
-    const mk = getQuotaPeriodKey(user)
-    const followupMonthKey = getMonthKey()
-    await User.updateOne(
-      { _id: user._id },
-      {
-        $inc: {
-          totalEmailsSent:         1,
-          totalFollowupEmailsSent: 1,
-          "emailUsage.sent":       1,
-          "followupUsage.sent":    1,
+    if (sentTransition.modifiedCount > 0) {
+      const mk = getQuotaPeriodKey(user)
+      const followupMonthKey = getMonthKey()
+      await User.updateOne(
+        { _id: user._id },
+        {
+          $inc: {
+            totalEmailsSent:         1,
+            totalFollowupEmailsSent: 1,
+            "emailUsage.sent":       1,
+            "followupUsage.sent":    1,
+          },
+          $set: { "emailUsage.monthKey": mk, "followupUsage.monthKey": followupMonthKey },
         },
-        $set: { "emailUsage.monthKey": mk, "followupUsage.monthKey": followupMonthKey },
-      },
-    )
-    void notifyUsageThresholdAlerts(String(user._id))
-  } catch (e: any) {
-    await releaseEmailQuotaAddonReservation(msg._id).catch(() => {})
-    await Message.updateOne(
-      { _id: msg._id },
-      { $set: { status: "failed", error: e?.message || String(e) } },
-    )
-    if (e?.code === EMAIL_MONTH_QUOTA_EXCEEDED) {
-      await Conversation.updateOne(
-        { _id: conv._id },
-        { $set: { nextFollowupAt: null, stopReason: "monthly_email_limit_reached" } },
       )
-    } else {
-      // Reagenda em ~1h pra retry
-      await Conversation.updateOne(
-        { _id: conv._id },
-        { $set: { nextFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
-      )
+      void notifyUsageThresholdAlerts(String(user._id))
     }
+  } catch (e: any) {
+    await recordFollowupSendFailure({ error: e, message: msg, conversationId: conv._id, nextAtField: "nextFollowupAt", requestStarted: providerRequestStarted })
   }
 }
 
@@ -442,25 +588,41 @@ async function processOneOnr(conv: any) {
   const inReplyTo = lastOutbound.messageId || undefined
   const references = [lastOutbound.references, lastOutbound.messageId].filter(Boolean).join(" ") || undefined
 
-  const msg = await Message.create({
+  const providerIdempotencyKey = `opened-noreply/${String(conv._id)}`
+  const msg = await getOrCreateFollowupMessage(providerIdempotencyKey, {
     conversationId: conv._id, userId: conv.userId, direction: "outbound",
     fromAddress, fromName, toAddress: conv.brandEmail, subject,
     html: trackedHtml, text: "", provider: "resend",
+    providerReplyTo: conv.replyAddress,
     inReplyTo: inReplyTo || null, references: references || null,
     status: "queued", trackingId, isFollowup: true, countsTowardEmailQuota: true,
   })
+  const retryState = await prepareFollowupMessageForRetry(msg, conv._id, Number(conv.followupIndex || 0), 0, Number(directConfig.delayDays || 2), true)
+  if (!retryState.send) return
 
+  let providerRequestStarted = false
   try {
     await assertQueuedEmailWithinQuota(msg._id, conv.userId, user)
     const mailer = getMailer()
+    const attemptAt = new Date()
+    await Message.updateOne(
+      { _id: msg._id, status: "queued", providerIdempotencyStartedAt: null },
+      { $set: { providerIdempotencyStartedAt: attemptAt } },
+    )
+    await Message.updateOne(
+      { _id: msg._id, status: "queued" },
+      { $set: { providerLastAttemptAt: attemptAt } },
+    )
+    providerRequestStarted = true
     const result = await mailer.send({
-      from: { address: fromAddress, name: fromName || undefined },
-      to: conv.brandEmail, replyTo: conv.replyAddress, subject, html: trackedHtml,
-      inReplyTo, references,
+      from: { address: String(msg.fromAddress), name: String(msg.fromName || "") || undefined },
+      to: String(msg.toAddress), replyTo: String(msg.providerReplyTo || conv.replyAddress), subject: String(msg.subject || ""), html: String(msg.html || ""),
+      inReplyTo: msg.inReplyTo || undefined, references: msg.references || undefined,
+      idempotencyKey: providerIdempotencyKey,
       tags: { conversationId: conv._id.toString(), messageId: msg._id.toString(), kind: "onr_followup" },
     })
-    await Message.updateOne(
-      { _id: msg._id },
+    const sentTransition = await Message.updateOne(
+      { _id: msg._id, status: "queued" },
       { $set: { status: "sent", sentAt: new Date(), providerMsgId: result.providerMsgId, messageId: result.messageId } },
     )
     // Marca ONR como enviado + cancela qualquer follow-up regular pendente
@@ -479,33 +641,19 @@ async function processOneOnr(conv: any) {
     )
     void invalidateInboxSummary(String(conv.userId))
     // Bump usage
-    const mk = getQuotaPeriodKey(user)
-    await User.updateOne(
-      { _id: user._id },
-      {
-        $inc: { totalEmailsSent: 1, "emailUsage.sent": 1 },
-        $set: { "emailUsage.monthKey": mk },
-      },
-    )
-    void notifyUsageThresholdAlerts(String(user._id))
-  } catch (e: any) {
-    await releaseEmailQuotaAddonReservation(msg._id).catch(() => {})
-    await Message.updateOne(
-      { _id: msg._id },
-      { $set: { status: "failed", error: e?.message || String(e) } },
-    )
-    if (e?.code === EMAIL_MONTH_QUOTA_EXCEEDED) {
-      await Conversation.updateOne(
-        { _id: conv._id },
-        { $set: { nextOnrFollowupAt: null, stopReason: "monthly_email_limit_reached" } },
+    if (sentTransition.modifiedCount > 0) {
+      const mk = getQuotaPeriodKey(user)
+      await User.updateOne(
+        { _id: user._id },
+        {
+          $inc: { totalEmailsSent: 1, "emailUsage.sent": 1 },
+          $set: { "emailUsage.monthKey": mk },
+        },
       )
-    } else {
-      // Reagenda em 1h pra retry
-      await Conversation.updateOne(
-        { _id: conv._id },
-        { $set: { nextOnrFollowupAt: dayjs().add(RESCHEDULE_ON_ERROR_MINUTES, "minute").toDate() } },
-      )
+      void notifyUsageThresholdAlerts(String(user._id))
     }
+  } catch (e: any) {
+    await recordFollowupSendFailure({ error: e, message: msg, conversationId: conv._id, nextAtField: "nextOnrFollowupAt", requestStarted: providerRequestStarted })
   }
 }
 

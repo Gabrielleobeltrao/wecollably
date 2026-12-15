@@ -23,8 +23,16 @@ const MessageSchema = new Schema(
     // ===== Provider metadata =====
     provider:        { type: String, default: null }, // "resend" | "postmark" | etc
     providerMsgId:   { type: String, default: null }, // id retornado pelo provider
+    providerReplyTo: { type: String, default: null },
     // Stable link used to make platform-internal delivery idempotent.
     internalDeliveryId: { type: String, default: null },
+    // Stable provider request key for retried scheduled follow-ups. Keeping it
+    // on the message lets a crashed worker retry the exact same payload.
+    providerIdempotencyKey: { type: String, default: null },
+    // First and latest provider attempt timestamps. The first one anchors the
+    // provider idempotency retention window across worker retries.
+    providerIdempotencyStartedAt: { type: Date, default: null },
+    providerLastAttemptAt: { type: Date, default: null },
     providerEvents:  [{
       type:      { type: String }, // "delivered" | "opened" | "bounced" | "complained" | "failed"
       at:        { type: Date, default: Date.now },
@@ -34,7 +42,7 @@ const MessageSchema = new Schema(
     // ===== Status =====
     status: {
       type: String,
-      enum: ["queued", "sent", "delivered", "bounced", "failed", "received"],
+      enum: ["queued", "sent", "delivered", "bounced", "failed", "uncertain", "received"],
       default: "queued",
     },
     sentAt: { type: Date, default: null, index: true },
@@ -106,6 +114,10 @@ MessageSchema.index({ "openEvents.ip": 1, "openEvents.at": -1 })
 MessageSchema.index(
   { internalDeliveryId: 1 },
   { unique: true, partialFilterExpression: { internalDeliveryId: { $type: "string" } } },
+)
+MessageSchema.index(
+  { providerIdempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { providerIdempotencyKey: { $type: "string" } } },
 )
 
 export type MessageDoc = InferSchemaType<typeof MessageSchema> & {
