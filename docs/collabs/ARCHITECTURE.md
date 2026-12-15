@@ -34,27 +34,28 @@ Evidência desta fase: `npm run build` passou no backend e frontend. Lint do rep
 - Runtime authority remains in the existing atomic settings/queue claims (`AiTeamSettings` and inbound message status), not in the assignment projection. This avoids introducing a second lease that could disagree with the current worker. `AiTeamAssignment` stores the user-facing assignment identity, enabled state, cadence/next run, and last execution link.
 - Any future email-sending assignment stays disabled until the account's explicit automation and send permissions are present; current chat send permissions do not grant scheduled/event sends.
 - Implemented after the initial F4 pass: assignments are surfaced in the Max workspace and have owner-scoped pause/resume controls. The existing worker/lease system remains authoritative; no second executor was added.
-- Remaining: verify plan downgrade, worker restart, and overlapping scheduler behavior against a connected database. Do not add a run/step executor unless the existing `AiTeamExecution` trace proves insufficient.
+- Isolated MongoDB runtime checks passed for account-scoped assignments, pause/resume, downgrade blocking, overlapping scheduler claims, and recovery of an expired lease. These tests do not simulate a process restart and do not cover every billing/reconciliation edge.
+- Remaining: exercise a real worker restart, uncertain-send reconciliation, monthly quota-before-addon ordering, and response/opt-out suppression with provider calls mocked. Do not add a run/step executor unless the existing `AiTeamExecution` trace proves insufficient.
 
 ## Fase 5 — Workspace (in progress)
 - `/collabs` is a Creator Max surface for the account's supported assignments, run summaries, inbox-review alerts, global automation state, and focused Collab chat entry points. It does not expose admin controls to creators.
 - Navigation is shown only for active Max Creator sessions; every API action is independently checked server-side for owner, Creator role, and active Max plan.
-- Remaining: validate the actual layout and plan-transition behavior in a browser with the application database connected.
+- Server-side plan/role guards and account-scoped API behavior were reviewed; builds pass. Remaining: validate the actual responsive layout, PWA states, and plan transitions in a browser. The computer-use browser host was unavailable in this session.
 
 ## Fase 6 — Live activity (in progress)
 - `AiTeamActivityEvent` is the account-scoped, 90-day event stream for execution start/step/finish and safe entity changes. Full execution traces remain in `AiTeamExecution`.
 - Authenticated SSE polls persisted events, uses ordered cursors, and emits only Collab identity, safe tool/status labels, and identifiers. It excludes email bodies/subjects/addresses, prompts, and model reasoning.
-- Remaining: exercise reconnect, duplicate delivery, stale cursors, and concurrent streams in a database-backed runtime.
+- Temporary MongoDB runtime checks confirmed account isolation, safe event serialization, and cursor-based replay after a saved event ID. Remaining: exercise the actual SSE HTTP connection through reconnect/disconnect, duplicate delivery, stale cursors, and multiple concurrent streams. ObjectId cursor ordering has not been stress-tested across independent processes.
 
 ## Fase 7 — Focused chats (in progress)
 - Lia/Clara/Renan/Bia are allowlisted `collabId` values on the existing conversation model. A partial unique index gives each account one persistent conversation per focused Collab while ordinary Manager chats remain independent.
 - Server-side route, selected inbox operation, pending action, and selector validation enforce each Collab's domain boundary; unsupported requests are blocked before domain dispatch. Focused chats reuse the existing Manager/runtime and do not create separate LLM agents or billing paths.
-- Remaining: test a matrix of allowed and denied actions against persisted conversations in runtime.
+- Temporary MongoDB checks confirmed focused conversations persist, remain distinct per `collabId`, and are invisible across owners. Pure scope guards and server dispatch checks were reviewed. Remaining: exercise the complete allowed/denied action matrix through authenticated HTTP requests.
 
 ## Fase 8 — Inbox presence (in progress)
 - Successful AI inbox categorization/uncategorization emits a safe `entity_changed` event tied to the account, execution, and inbox conversation. Only identifiers, change type, category label, and actor identity are shared.
 - Creator Inbox consumes the account-authorized SSE feed and shows an expiring row indicator or dismissible toast. It never opens, selects, or scrolls the conversation automatically.
-- Remaining: verify actual multi-tab/browser delivery and expiry using a connected database.
+- Temporary runtime tests confirmed the account-scoped entity event and safe serializer; a persisted `collabsPresenceEnabled` setting now disables only the Inbox visual cue and is independent from automation pause. Inbox does not open its presence stream when the setting is off. Remaining: verify the visible row/toast, timer expiry, mobile layout, multiple tabs, and OS reduced-motion behavior in a browser.
 
 ## Shared execution
 Registro de Collabs: ID estável, nome, avatar, role (LEAD/MANAGER/SPECIALIST), descrição, capacidades, inputs/outputs, condições de acionamento e exclusão, tools e delegações permitidas, suporte a chat/automação. Lead roteia intenção: tarefa simples -> especialista; processo -> manager; operação determinística -> tool autorizada; recorrência -> proposta de Assignment. Manager pode chamar especialistas compartilhados e tools; scheduler chama manager ou especialista diretamente. Limitar profundidade, ciclos, chamadas, tempo e orçamento. Origem explícita: chat, scheduled, event, manual assignment. Validação server-side, não confiar em LLM para autorização.
@@ -70,6 +71,12 @@ Eventos estruturados persistentes: eventId, creatorId, collabId, runId, stepId, 
 
 ## Decision log
 Preencher durante implementação: data, fase, decisão, evidência no código, tradeoff, arquivos, testes e pendências.
+
+### 2026-12-15 — Presence visual opt-out
+- Decisão: persistir `collabsPresenceEnabled` em `AiTeamSettings`, default `true`, e tratá-la como preferência de apresentação por conta. Ela não muda consentimento, plano, automações ou a execução de `inbox-classifier`.
+- Evidência: `getCreatorManagerSettings`/`updateCreatorManagerSettings` serializam e gravam o campo; `/collabs` oferece switch acessível; `Inbox` consulta a preferência e só abre o SSE de presença quando ativa. A atividade da própria página Collabs continua disponível.
+- Tradeoff: ao abrir a Inbox de uma conta Max, uma rota leve lê apenas essa preferência; falha nessa leitura suprime a indicação visual e não bloqueia o Inbox. Ela não carrega as demais configurações do Manager nem dispara indexação/análise.
+- Testes: banco Mongo temporário confirmou default, persistência e independência de `automationsEnabled`; builds backend/frontend passaram e ESLint direcionado a `CreatorCollabs.tsx` passou. Browser host indisponível; inspeção visual fica pendente.
 
 ### 2026-12-14 — Fase 1, identidade compartilhada
 - Decisão: manter os IDs técnicos como fonte de roteamento/tracing e acrescentar uma camada única de identidade Collab retornada pelo catálogo. UI não deve derivar identidade do nome interno do agente.
