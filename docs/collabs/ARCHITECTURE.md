@@ -20,6 +20,11 @@ Evidência desta fase: `npm run build` passou no backend e frontend. Lint do rep
 - Evidência desta fase: revisão dos caminhos no serviço e `npm run build` backend concluído. `backend/package.json` não define suite de testes. Não foram enviados e-mails reais.
 - Limitação: o registry do planner e o dispatch do serviço são contratos declarativos mais branches explícitos, não um executor genérico de grafo. O executor de workflows persistentes da fase 4 precisa permanecer separado e não deve alterar a semântica atual do chat.
 
+## Fase 3 — managers em andamento
+- `follow-up-operations-manager` é um workflow determinístico, sem chamada própria ao modelo. Ele coordena elegibilidade e seleção; `follow-up-writer` continua sendo o único especialista de escrita quando não existe copy salva para reaproveitar.
+- A finalidade (`followup` ou `opened_noreply`) e o ID da mensagem de origem são guardados na ação pendente. A resposta ao seletor é validada no servidor contra o último seletor ainda não respondido e contra o conjunto de conversas exibidas. Antes do envio explícito, o servidor verifica novamente plano, configuração, última mensagem enviada, ausência de resposta posterior e, para aberto-sem-resposta, `firstActionableOpenAt`.
+- Essa implementação não agenda follow-ups, não envia automaticamente e não amplia a política de envio existente. Fase 3 segue incompleta até os demais managers e os limites de domínio planejados serem auditados.
+
 ## Shared execution
 Registro de Collabs: ID estável, nome, avatar, role (LEAD/MANAGER/SPECIALIST), descrição, capacidades, inputs/outputs, condições de acionamento e exclusão, tools e delegações permitidas, suporte a chat/automação. Lead roteia intenção: tarefa simples -> especialista; processo -> manager; operação determinística -> tool autorizada; recorrência -> proposta de Assignment. Manager pode chamar especialistas compartilhados e tools; scheduler chama manager ou especialista diretamente. Limitar profundidade, ciclos, chamadas, tempo e orçamento. Origem explícita: chat, scheduled, event, manual assignment. Validação server-side, não confiar em LLM para autorização.
 
@@ -46,3 +51,9 @@ Preencher durante implementação: data, fase, decisão, evidência no código, 
 - Evidência: enum `ManagerAction`, schema `MANAGER_PLAN_SCHEMA`, `plannerPrompt`, branches de `executeCreatorManagerRequest`, `executeBrandEmailSendWorkflow`, confirmação `executePendingBrandSendChoice` e ferramenta `dispatch_registered_route`.
 - Tradeoff: perguntas compostas que precisem de vários domínios ainda podem exigir mais de uma interação; lotes de outreach já são executados em uma tarefa única. Não há paralelismo multi-agente no chat atual.
 - Pendência: fase 3 define os limites e uso efetivo de Reach/Echo/Scout/Sort; fase 4 tratará recorrência, persistência, pausa, retries e eventos.
+
+### 2026-12-14 — Fase 3, coordenação de follow-up (parcial)
+- Decisão: um fluxo determinístico confere a elegibilidade e escolhe a conversa; reutiliza a sequência salva e chama o Follow-up Writer compartilhado apenas se precisar de nova escrita.
+- Evidência: `executeCreatorFollowupRequest`, `findEligibleFollowupThreads`, `inboxDraftPurpose`/`inboxDraftSourceMessageId` no pending action e revalidação em `decideCreatorInboxAction`.
+- Tradeoff: sem chamada adicional de planner depois que o creator escolhe a conversa; o envio continua dependente do botão explícito e do handler de reply já existente.
+- Pendências: revisar cobertura de manager para os demais domínios e validar os fluxos interativos em ambiente de desenvolvimento. Nenhum envio real foi feito nesta sessão.

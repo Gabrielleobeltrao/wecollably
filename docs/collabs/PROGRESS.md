@@ -6,7 +6,7 @@ Status inicial: não implementado nem auditado por este plano. Não confundir fu
 |---|---|---|
 | 1 Identity | Verified | Shared backend identity map in `backend/src/services/aiTeamCatalog.ts`; admin API serializes it for agents and execution steps; Creator Manager chat and AI Team pages consume it. Backend/frontend builds pass. |
 | 2 Routing | Verified | `aiTeamManager.ts` routes one typed Manager action, applies exact-category and outreach-history overrides, uses bounded pending interactions, and dispatches to registered account/template/brand/inbox workflows. Server handlers recheck permissions and send eligibility. Backend TypeScript build passes. |
-| 3 Managers | Pending | — |
+| 3 Managers | In progress | `aiTeamCatalog.ts` registers the deterministic Follow-up Workflow manager and its contracts; the workflow checks account plan/settings, no-reply eligibility, and revalidates before explicit send. Builds pass; broader manager coverage remains. |
 | 4 Workflow engine | Pending | — |
 | 5 Workspace | Pending | — |
 | 6 Live activity | Pending | — |
@@ -32,3 +32,10 @@ Registrar fase, mudanças, arquivos, migrations, comandos e resultados, decisõe
 - Evidência: inspeção de `MANAGER_PLANNER_SYSTEM`, `MANAGER_PLAN_SCHEMA`, `plannerPrompt`, `executeCreatorManagerRequest`, `executeBrandEmailSendWorkflow`, `executePendingBrandSendChoice` e `sendManagerBrandMultiBrandBatch`; `npm run build` em `backend` passou. Não há suite de testes de backend configurada no `backend/package.json`; os limites e caminhos foram confirmados pelo código e pela compilação, não por envio real.
 - Tradeoff: o Manager continua usando uma chamada de planejamento por tarefa não determinística; chamadas diretas existentes reduzem custo para operações triviais. A fase não adiciona novo modelo, ferramenta ou envio externo.
 - Próximo: inventariar managers/domínios atuais e decidir como Reach/Echo/Scout reutilizam workflows existentes sem duplicar regras nem introduzir chamadas de modelo desnecessárias.
+
+### 2026-12-14 — Follow-up workflow e continuação de seletores
+- Registrei `follow-up-operations-manager` como workflow determinístico de domínio, com contrato de entrada, escopo por creator e tools declaradas. Ele distingue follow-up comum de aberto-sem-resposta, reutiliza o texto salvo da sequência quando existe e chama o Follow-up Writer compartilhado apenas quando precisa gerar copy. O fluxo só cria rascunho; não agenda nem envia por conta própria.
+- A lista de conversas usa a mensagem de saída mais recente por thread. Para aberto-sem-resposta exige `firstActionableOpenAt`; para ambos bloqueia threads respondidas ou fora da sequência elegível. A ação explícita de envio revalida plano, configuração, mensagem de origem, estado de resposta e sinal de abertura antes de chamar o handler já existente.
+- A seleção de inbox preserva a finalidade no metadado persistido do seletor; o servidor valida que a resposta selecionou um resultado listado e que o seletor ainda está pendente. Corrigi também a detecção de `answer` para aceitar erros comuns (`awnser`, `anwser`, `answear`) e a recuperação visual do seletor após falha temporária, evitando uma resposta de erro que o deixaria travado.
+- Evidência: `npm run build` passou no backend e frontend nesta sessão. O build frontend avisou que Node 18.20.5 está abaixo do mínimo pedido por Vite (20.19+ ou 22.12+), além dos avisos preexistentes de chunks/import dinâmico. `git diff --check` passou. Não rodei testes nem enviei e-mails reais.
+- Limite: Fase 3 continua em andamento; este commit cobre somente coordenação de follow-up e continuidade do seletor, não todos os managers/domínios planejados. A tela antiga/atalho “AI Logs” do Admin Overview já foi removida em `575fca9`; os logs permanecem em AI Team → Execution Logs.

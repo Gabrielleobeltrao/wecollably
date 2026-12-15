@@ -1,6 +1,6 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
-import { User } from "../models/user.js"
+import { User, hasFollowups, hasOpenedNoReply } from "../models/user.js"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
 import { AiTeamSettings } from "../models/aiTeamSettings.js"
@@ -693,8 +693,28 @@ async function decideCreatorInboxAction({ userId, conversationId, actionId, deci
     let actionResult: any = { ok: true }
     if (operation === "reply") {
       if (!mongoose.isValidObjectId(threadId)) throw new AiTeamError("manager_inbox_conversation_required", 400)
-      const thread = await Conversation.findOne({ _id: threadId, userId: ownerId, deletedAt: null }).select({ _id: 1 }).lean()
+      const draftPurpose = String(claimedAction.inboxDraftPurpose || "")
+      const thread: any = await Conversation.findOne({ _id: threadId, userId: ownerId, deletedAt: null })
+        .select({ _id: 1, repliedAt: 1, onrSent: 1, followupIndex: 1, followupMax: 1 }).lean()
       if (!thread) throw new AiTeamError("manager_inbox_conversation_unavailable", 404)
+      if (draftPurpose === "followup" || draftPurpose === "opened_noreply") {
+        const planAllowsDraft = draftPurpose === "followup" ? hasFollowups(user.plan) : hasOpenedNoReply(user.plan)
+        const settingAllowsDraft = draftPurpose === "followup" ? settings?.brandFollowupDraftEnabled !== false : settings?.brandOpenedNoReplyDraftEnabled !== false
+        if (!planAllowsDraft || !settingAllowsDraft) throw new AiTeamError("manager_followup_draft_unavailable", 403)
+        if (thread.repliedAt || (draftPurpose === "followup" && Number(thread.followupMax || 0) > 0 && Number(thread.followupIndex || 0) >= Number(thread.followupMax || 0)) || (draftPurpose === "opened_noreply" && thread.onrSent === true)) {
+          throw new AiTeamError("manager_followup_thread_no_longer_eligible", 409)
+        }
+        const sourceMessageId = claimedAction.inboxDraftSourceMessageId ? String(claimedAction.inboxDraftSourceMessageId) : ""
+        if (!mongoose.isValidObjectId(sourceMessageId)) throw new AiTeamError("manager_followup_source_unavailable", 409)
+        const latestMessages: any[] = await Message.find({ userId: ownerId, conversationId: thread._id })
+          .sort({ createdAt: -1, _id: -1 }).limit(1)
+          .select({ _id: 1, direction: 1, firstActionableOpenAt: 1 }).lean()
+        const latestMessage = latestMessages[0]
+        if (!latestMessage || String(latestMessage._id) !== sourceMessageId || latestMessage.direction !== "outbound"
+          || (draftPurpose === "opened_noreply" && !latestMessage.firstActionableOpenAt)) {
+          throw new AiTeamError("manager_followup_thread_no_longer_eligible", 409)
+        }
+      }
       const html = sanitizeManagerEmailHtml(payload.html ?? claimedAction.inboxHtml ?? "").slice(0, 12000)
       const text = String(payload.text ?? claimedAction.inboxText ?? "").slice(0, 6000)
       const subject = String(payload.subject ?? claimedAction.inboxSubject ?? "").slice(0, 180)
@@ -875,6 +895,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   if (!conversation) return res.status(404).json({ error: "manager_conversation_not_found" })
   if (await replayManagerRequest({ res, userId, conversationId: String(conversation._id), requestId, user })) return
   let selectedInboxSubject = ""
+  let selectedInboxDraftPurpose: "followup" | "opened_noreply" | undefined
   if (requestedInboxOperation) {
     const inboxThread: any = await Conversation.findOne({ _id: requestedInboxConversationId, userId: new mongoose.Types.ObjectId(userId) }).select({ subject: 1 }).lean()
     if (!inboxThread) return res.status(404).json({ error: "manager_inbox_conversation_not_found" })
@@ -901,6 +922,13 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       if (!["inbox_search", "inbox_conversation_picker", "inbox_category_picker", "inbox_thread_preview"].includes(sourceKind)
         || !listedThreadIds.includes(requestedInboxConversationId)) {
         return res.status(409).json({ error: "manager_inbox_selection_no_longer_available" })
+      }
+      const draftPurpose = String(selectorSource?.metadata?.draftPurpose || "")
+      if (draftPurpose) {
+        if (requestedInboxOperation !== "reply" || !["followup", "opened_noreply"].includes(draftPurpose)) {
+          return res.status(409).json({ error: "manager_inbox_selection_no_longer_available" })
+        }
+        selectedInboxDraftPurpose = draftPurpose as "followup" | "opened_noreply"
       }
     }
   }
@@ -944,7 +972,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     selectedBrandId: requestedBrandId || null, selectedBrandIds, selectedTemplateId: requestedTemplateId || null,
     selectedBrandContactEmails, selectedBrandBatchRecipients, selectedInboxConversationId: selectedInboxConversationId || null,
     selectedInboxOperation: requestedInboxOperation || null, selectedInboxRequestPrompt: requestedInboxPrompt || undefined,
-    selectedInboxCategoryName: requestedInboxCategoryName || undefined,
+    selectedInboxCategoryName: requestedInboxCategoryName || undefined, selectedInboxDraftPurpose,
   }
   try {
     result = await executeCreatorManagerRequest({ user, conversation, prompt: executionPrompt, settings, execution, context: managerContext })

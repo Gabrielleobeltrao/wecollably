@@ -69,6 +69,8 @@ const AiTeamPendingActionSchema = new Schema({
   inboxSubject: { type: String, default: null, maxlength: 180 },
   inboxHtml: { type: String, default: null, maxlength: 16000 },
   inboxText: { type: String, default: null, maxlength: 12000 },
+  inboxDraftPurpose: { type: String, enum: ["followup", "opened_noreply", null], default: null },
+  inboxDraftSourceMessageId: { type: Schema.Types.ObjectId, ref: "Message", default: null },
   inboxCategoryId: { type: Schema.Types.ObjectId, ref: "InboxCategory", default: null },
   inboxCategoryName: { type: String, default: null, maxlength: 40 },
   createdAt: { type: Date, default: Date.now },

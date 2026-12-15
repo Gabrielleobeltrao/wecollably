@@ -166,6 +166,7 @@ type ManagerContext = {
   selectedInboxOperation?: "read" | "reply" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize" | null
   selectedInboxRequestPrompt?: string
   selectedInboxCategoryName?: string
+  selectedInboxDraftPurpose?: "followup" | "opened_noreply"
   platformKnowledge?: AiKnowledgeHit[]
   platformKnowledgeSources?: Array<Pick<AiKnowledgeHit, "id" | "title" | "kind" | "topic" | "summary" | "steps" | "version" | "updatedAt">>
 }
@@ -5310,15 +5311,15 @@ async function loadManagerInboxThread(userId: string, conversationId: string) {
   if (!mongoose.isValidObjectId(conversationId)) return null
   const ownerId = new mongoose.Types.ObjectId(userId)
   const conversation: any = await Conversation.findOne({ _id: conversationId, userId: ownerId })
-    .select({ _id: 1, subject: 1, brandEmail: 1, status: 1, deletedAt: 1, lastMessageAt: 1, unreadCount: 1, hasAttachments: 1 }).lean()
+    .select({ _id: 1, subject: 1, brandEmail: 1, status: 1, deletedAt: 1, lastMessageAt: 1, unreadCount: 1, hasAttachments: 1, repliedAt: 1, followupIndex: 1, followupMax: 1, followupSteps: 1, openedNoreplyEnabled: 1, openedNoreplyBody: 1, onrSent: 1 }).lean()
   if (!conversation) return null
   const messages: any[] = await Message.find({ conversationId: conversation._id, userId: ownerId })
     .sort({ createdAt: -1, _id: -1 }).limit(8)
-    .select({ _id: 1, direction: 1, subject: 1, text: 1, html: 1, createdAt: 1, attachments: 1 }).lean()
+    .select({ _id: 1, direction: 1, subject: 1, text: 1, html: 1, createdAt: 1, attachments: 1, firstActionableOpenAt: 1, isFollowup: 1, followupIndex: 1 }).lean()
   return { conversation, messages: messages.reverse() }
 }
 
-function createInboxPendingAction(conversation: any, input: { operation: string; conversationId?: string; recipients?: string[]; subject?: string; html?: string; text?: string; categoryId?: string; categoryName?: string }) {
+function createInboxPendingAction(conversation: any, input: { operation: string; conversationId?: string; recipients?: string[]; subject?: string; html?: string; text?: string; categoryId?: string; categoryName?: string; draftPurpose?: "followup" | "opened_noreply"; draftSourceMessageId?: string }) {
   const actionId = new mongoose.Types.ObjectId().toString()
   const expiresAt = new Date(Date.now() + 20 * 60_000)
   conversation.pendingActions = (conversation.pendingActions || []).filter((action: any) => action.status !== "pending").slice(-19)
@@ -5329,8 +5330,174 @@ function createInboxPendingAction(conversation: any, input: { operation: string;
     inboxHtml: String(input.html || "").slice(0, 16000), inboxText: String(input.text || "").slice(0, 12000),
     inboxCategoryId: input.categoryId && mongoose.isValidObjectId(input.categoryId) ? new mongoose.Types.ObjectId(input.categoryId) : null,
     inboxCategoryName: String(input.categoryName || "").slice(0, 40), createdAt: new Date(), expiresAt,
+    inboxDraftPurpose: input.draftPurpose || null,
+    inboxDraftSourceMessageId: input.draftSourceMessageId && mongoose.isValidObjectId(input.draftSourceMessageId) ? new mongoose.Types.ObjectId(input.draftSourceMessageId) : null,
   })
   return { actionId, expiresAt: expiresAt.toISOString() }
+}
+
+type FollowupDraftPurpose = "followup" | "opened_noreply"
+
+function detectFollowupDraftPurpose(prompt: string): FollowupDraftPurpose | null {
+  const value = String(prompt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  const openedNoReply = /\b(?:opened\s*(?:and|but)?\s*(?:no[- ]?reply|without (?:a )?reply)|open(?:ed)?[- ]no[- ]reply|opened\s+but\s+not\s+answered|viewed\s+but\s+(?:did not|has not)\s+repl(?:y|ied)|abriu\s+(?:o\s+)?email\s+e\s+nao\s+respondeu|aberto\s+e\s+nao\s+respondido|visualizou\s+e\s+nao\s+respondeu|aberto\s+sem\s+resposta)\b/.test(value)
+  const followupMention = /\b(?:follow[ -]?up|acompanhamento|cobrar\s+(?:um\s+)?retorno)\b/.test(value)
+  const asksForDraft = /\b(?:draft|write|create|prepare|compose|generate|send|make|escrev\w*|crie?\w*|prepar\w*|mont\w*|gere?\w*|envie?\w*|mande?\w*|faca\w*|fazer|redija\w*|elabore\w*)\b/.test(value)
+  if (openedNoReply && (followupMention || asksForDraft)) return "opened_noreply"
+  if (followupMention && asksForDraft) return "followup"
+  return null
+}
+
+async function findEligibleFollowupThreads(userId: string, purpose: FollowupDraftPurpose) {
+  const ownerId = new mongoose.Types.ObjectId(userId)
+  const conversations: any[] = await Conversation.find({
+    userId: ownerId,
+    deletedAt: null,
+    status: { $ne: "archived" },
+    repliedAt: null,
+    ...(purpose === "opened_noreply" ? { onrSent: { $ne: true } } : {}),
+  }).sort({ lastMessageAt: -1, _id: -1 }).limit(500)
+    .select({ _id: 1, subject: 1, lastMessageAt: 1, status: 1, categoryId: 1, unreadCount: 1, hasAttachments: 1, followupIndex: 1, followupMax: 1 }).lean()
+  if (!conversations.length) return []
+  const ids = conversations.map((item) => item._id)
+  const latestMessages: any[] = await Message.aggregate([
+    { $match: { userId: ownerId, conversationId: { $in: ids } } },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $group: { _id: "$conversationId", message: { $first: "$$ROOT" } } },
+    { $match: { "message.direction": "outbound", ...(purpose === "opened_noreply" ? { "message.firstActionableOpenAt": { $ne: null } } : {}) } },
+    { $project: { _id: "$message._id", conversationId: "$_id", subject: "$message.subject", text: "$message.text", html: "$message.html", createdAt: "$message.createdAt", firstActionableOpenAt: "$message.firstActionableOpenAt" } },
+  ])
+  const latestByConversation = new Map<string, any>(latestMessages.map((message) => [String(message.conversationId), message]))
+  const categories: any[] = await InboxCategory.find({ userId: ownerId }).select({ _id: 1, name: 1 }).lean()
+  const categoryById = new Map(categories.map((item) => [String(item._id), String(item.name || "")]))
+  return conversations.flatMap((item) => {
+    const latest: any = latestByConversation.get(String(item._id))
+    if (!latest) return []
+    if (purpose === "followup" && Number(item.followupMax || 0) > 0 && Number(item.followupIndex || 0) >= Number(item.followupMax || 0)) return []
+    return [{
+      conversationId: String(item._id),
+      messageId: String(latest._id),
+      subject: safeHtmlText(item.subject || latest.subject || "(no subject)", 180) || "(no subject)",
+      summary: safeHtmlText(latest.text || latest.html || "", 360) || "No sent-message preview available.",
+      intent: "sent",
+      category: categoryById.get(String(item.categoryId || "")) || "Uncategorized",
+      urgency: "unknown",
+      receivedAt: new Date(latest.createdAt || item.lastMessageAt || Date.now()).toISOString(),
+      relevance: null,
+      status: String(item.status || "open"),
+      unreadCount: Number(item.unreadCount || 0),
+      hasAttachments: item.hasAttachments === true,
+      actionableOpenAt: latest.firstActionableOpenAt ? new Date(latest.firstActionableOpenAt).toISOString() : null,
+    }]
+  })
+}
+
+async function executeCreatorFollowupRequest({ user, prompt, conversation, settings, execution, context, purpose, startedAt }: {
+  user: any; prompt: string; conversation: any; settings: any; execution: any; context: ManagerContext; purpose: FollowupDraftPurpose; startedAt: Date
+}) {
+  const userId = userIdOf(user)
+  const language: "pt" | "en" = /\b(?:qual|quais|meu|minha|meus|minhas|para|pra|responde|responder|resposta|marca|marcas|aberto|abriu|visualizou|follow.up|acompanhamento)\b/i.test(prompt) ? "pt" : "en"
+  const accountPlan = await getAiTeamUser(userId)
+  const featureAvailable = purpose === "followup" ? hasFollowups(accountPlan?.plan) : hasOpenedNoReply(accountPlan?.plan)
+  const settingEnabled = purpose === "followup" ? settings?.brandFollowupDraftEnabled !== false : settings?.brandOpenedNoReplyDraftEnabled !== false
+  if (!accountPlan || !isActiveMaxInboxPlan(accountPlan) || !featureAvailable || !settingEnabled) {
+    execution.status = "blocked"
+    execution.errorCode = purpose === "followup" ? "manager_followup_draft_unavailable" : "manager_opened_noreply_draft_unavailable"
+    execution.resultSummary = "The requested follow-up draft is not available for the active plan or Manager settings. No message was sent."
+    execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+    return { text: language === "pt" ? "Esse tipo de follow-up não está disponível no seu plano ou foi desativado em Manager settings. Nenhuma mensagem foi enviada." : "This follow-up type is unavailable on your plan or is disabled in Manager settings. No message was sent.", execution, credits: null, metadata: null }
+  }
+  if (!settings?.inboxReadEnabled) {
+    execution.status = "blocked"; execution.errorCode = "ai_inbox_permission_required"
+    execution.resultSummary = "Follow-up draft requires inbox read permission; no message was sent."
+    execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+    return { text: language === "pt" ? "Ative a leitura da inbox em Manager settings para eu localizar a conversa elegível." : "Enable inbox reading in Manager settings so I can find an eligible conversation.", execution, credits: null, metadata: null }
+  }
+
+  execution.steps.push({
+    agentId: "follow-up-operations-manager", agentName: "Follow-up Workflow", kind: "manager", status: "succeeded",
+    promptSummary: "Determine follow-up type, plan eligibility, and account-scoped no-reply thread candidates before asking a writer for copy.",
+    outputSummary: purpose === "opened_noreply" ? "Opened-no-reply eligibility is based on a trusted actionable-open signal, not raw pixel fetches." : "Regular follow-up eligibility is based on the signed-in creator's outbound conversation with no later inbound reply.", durationMs: 0,
+  })
+
+  const candidates = await findEligibleFollowupThreads(userId, purpose)
+  const selectedId = String(context.selectedInboxConversationId || "")
+  if (!selectedId) {
+    const sameThreadCandidates = candidates
+    if (!sameThreadCandidates.length) {
+      execution.status = "succeeded"; execution.resultSummary = "No eligible no-reply conversation was found; no message was prepared or sent."
+      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+      return { text: language === "pt" ? purpose === "opened_noreply" ? "Não encontrei uma conversa sem resposta com um sinal de abertura confiável. Não preparei nem enviei mensagem." : "Não encontrei uma conversa enviada sem resposta que esteja elegível para follow-up." : purpose === "opened_noreply" ? "I couldn’t find an unanswered conversation with a trusted open signal. No message was prepared or sent." : "I couldn’t find an unanswered sent conversation eligible for a follow-up.", execution, credits: null, metadata: null }
+    }
+    execution.steps.push({ agentId: "follow-up-operations-manager", agentName: "Follow-up Workflow", kind: "tool", toolName: "filter_creator_inbox", status: "succeeded", promptSummary: "Filter the authenticated creator's own no-reply threads; opened-no-reply results must have an actionable signal.", outputSummary: `Found ${sameThreadCandidates.length} eligible conversation(s); message addresses were not exposed.`, durationMs: 0 })
+    if (sameThreadCandidates.length !== 1) {
+      const metadata = { kind: "inbox_conversation_picker", operation: "reply", draftPurpose: purpose, requestPrompt: prompt, capabilities: inboxCapabilities(settings), results: sameThreadCandidates }
+      execution.status = "succeeded"; execution.resultSummary = `Presented ${sameThreadCandidates.length} eligible follow-up conversation choices; no draft or send occurred.`
+      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+      return { text: language === "pt" ? `Encontrei ${sameThreadCandidates.length} conversas elegíveis. Selecione a conversa exata para eu preparar o follow-up.` : `I found ${sameThreadCandidates.length} eligible conversations. Select the exact thread so I can prepare the follow-up.`, execution, credits: null, metadata }
+    }
+    context.selectedInboxConversationId = sameThreadCandidates[0].conversationId
+  }
+
+  const selectedCandidate = candidates.find((item) => item.conversationId === selectedId) || (selectedId ? null : candidates[0])
+  if (!selectedCandidate) {
+    execution.status = "blocked"; execution.errorCode = "manager_followup_thread_no_longer_eligible"
+    execution.resultSummary = "The selected thread no longer meets follow-up eligibility; no draft or send occurred."
+    execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+    return { text: language === "pt" ? "Essa conversa já não está elegível para follow-up. Posso buscar as conversas elegíveis novamente." : "That conversation is no longer eligible for a follow-up. I can search eligible conversations again.", execution, credits: null, metadata: null }
+  }
+  const thread = await loadManagerInboxThread(userId, selectedCandidate.conversationId)
+  const latestMessage: any = thread?.messages?.[thread.messages.length - 1]
+  if (!thread || thread.conversation.deletedAt || thread.conversation.repliedAt || latestMessage?.direction !== "outbound"
+    || (purpose === "opened_noreply" && !latestMessage.firstActionableOpenAt)) {
+    execution.status = "blocked"; execution.errorCode = "manager_followup_thread_no_longer_eligible"
+    execution.resultSummary = "The selected thread changed after the list was prepared; no draft or send occurred."
+    execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+    return { text: language === "pt" ? "A conversa mudou e não está mais elegível para esse follow-up. Nenhuma mensagem foi enviada." : "The conversation changed and is no longer eligible for this follow-up. No message was sent.", execution, credits: null, metadata: null }
+  }
+  execution.steps.push({ agentId: "follow-up-operations-manager", agentName: "Follow-up Workflow", kind: "tool", toolName: "read_creator_conversation", status: "succeeded", promptSummary: "Load only the selected creator-owned thread and verify the latest message remains the eligible outbound message.", outputSummary: `Loaded ${thread.messages.length} bounded message(s) for ${thread.conversation.subject || "the selected conversation"}.`, durationMs: 0 })
+
+  const savedBody = purpose === "opened_noreply"
+    ? String(thread.conversation.openedNoreplyBody || "").trim()
+    : String(thread.conversation.followupSteps?.[Math.max(0, Number(thread.conversation.followupIndex || 0))]?.body || "").trim()
+  let subject = String(thread.conversation.subject || "").trim().slice(0, 180)
+  if (!/^re:/i.test(subject)) subject = `Re: ${subject}`.slice(0, 180)
+  let html = ""
+  let text = ""
+  if (savedBody) {
+    html = safeTemplateHtml(savedBody) || `<p>${escapeHtml(savedBody).replace(/\n/g, "<br>")}</p>`
+    text = safeHtmlText(savedBody, 6000)
+    execution.steps.push({ agentId: "follow-up-operations-manager", agentName: "Follow-up Workflow", kind: "tool", toolName: "reuse_saved_followup_copy", status: "succeeded", promptSummary: "Reuse the exact follow-up copy captured on this conversation instead of making a model call.", outputSummary: "Loaded the saved thread-specific follow-up body; it remains editable before sending.", durationMs: 0 })
+  } else {
+    const writerInput = {
+      purpose,
+      creatorInstruction: prompt.slice(0, 1200),
+      conversation: { subject: safeHtmlText(thread.conversation.subject, 180), messages: thread.messages.map((message: any) => ({ direction: message.direction, subject: safeHtmlText(message.subject, 180), body: safeHtmlText(message.text || message.html, 1600), sentAt: new Date(message.createdAt || Date.now()).toISOString() })) },
+      language,
+      policy: "Write a concise follow-up for the exact latest outbound message. Do not claim that the recipient read it. Do not invent commitments, product experience, dates, compensation, or terms. This is an editable draft only; never send or schedule.",
+    }
+    const writerStartedAt = Date.now()
+    const writer = await callJsonModel<{ subject: string; html: string; text: string; needsClarification: boolean; clarification: string }>(user, JSON.stringify(writerInput), "creator_followup_draft", INBOX_REPLY_DRAFT_SCHEMA as unknown as Record<string, unknown>, `${INBOX_REPLY_DRAFT_SYSTEM} This message is a follow-up, not a response to an inbound message. For opened-no-reply, use only the trusted open signal to justify a gentle check-in; never state that the recipient definitely read the email.`, { agentId: "follow-up-writer", maxCompletionTokens: 1000 })
+    addModelUsage(execution, writer)
+    execution.steps.push({ agentId: "follow-up-writer", agentName: "Follow-up Writer", kind: "specialist", status: writer.value.needsClarification ? "blocked" : "succeeded", model: writer.model, promptSummary: purpose === "opened_noreply" ? "Write a gentle follow-up for a message with an actionable open signal; do not assert human readership." : "Write a concise follow-up using the selected account-owned thread and the creator's instruction.", outputSummary: writer.value.needsClarification ? "Requested a missing factual detail; no message was drafted or sent." : "Prepared editable same-thread follow-up copy; no scheduling or sending occurred.", durationMs: Math.max(0, Date.now() - writerStartedAt), inputTokens: writer.inputTokens, outputTokens: writer.outputTokens, creditsCharged: writer.creditsCharged, estimatedCostUsd: writer.estimatedCostUsd })
+    if (writer.value.needsClarification) {
+      execution.status = "succeeded"; execution.resultSummary = "Follow-up Writer requested a missing fact; no draft or send occurred."
+      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+      return { text: String(writer.value.clarification || (language === "pt" ? "Preciso confirmar um detalhe antes de preparar o follow-up." : "I need to confirm one detail before preparing the follow-up.")).slice(0, 700), execution, credits: writer.credits, metadata: null }
+    }
+    subject = String(writer.value.subject || subject).trim().slice(0, 180)
+    html = safeTemplateHtml(writer.value.html) || `<p>${escapeHtml(String(writer.value.text || "").slice(0, 6000)).replace(/\n/g, "<br>")}</p>`
+    text = String(writer.value.text || safeHtmlText(html, 6000)).slice(0, 6000)
+  }
+  const pending = inboxActionPermission(settings, "reply") ? createInboxPendingAction(conversation, {
+    operation: "reply", conversationId: selectedCandidate.conversationId, subject, html, text,
+    draftPurpose: purpose, draftSourceMessageId: latestMessage._id ? String(latestMessage._id) : "",
+  }) : null
+  const metadata = { kind: "inbox_action", operation: "reply", canSend: Boolean(pending), autoSend: false, draftPurpose: purpose, pendingAction: pending ? { actionId: pending.actionId, type: "inbox_action", status: "pending", operation: "reply", expiresAt: pending.expiresAt } : null, inboxDraft: { conversationId: selectedCandidate.conversationId, subject, html, text } }
+  execution.status = "succeeded"; execution.intent = purpose === "opened_noreply" ? "inbox_opened_noreply_draft" : "inbox_followup_draft"
+  execution.resultSummary = "Prepared an editable follow-up draft on the selected creator-owned thread. No message was sent or scheduled."
+  execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+  return { text: language === "pt" ? pending ? "Preparei um rascunho de follow-up na conversa selecionada. Revise e clique em Enviar quando estiver pronto; nada será enviado ou agendado sem essa ação." : "Preparei o rascunho, mas enviar pelo chat está desativado. Ative a permissão de resposta da inbox em Manager settings." : pending ? "I prepared a follow-up draft in the selected conversation. Review it and choose Send when ready; nothing is sent or scheduled without that action." : "The draft is ready, but inbox replies are disabled in Manager settings. Enable reply permission to send from chat.", execution, credits: null, metadata }
 }
 
 function inferInboxSelectionOperation(prompt: string): "read" | "reply" | "archive" | "unarchive" | "trash" | "categorize" {
@@ -5339,7 +5506,7 @@ function inferInboxSelectionOperation(prompt: string): "read" | "reply" | "archi
   if (/\b(?:unarchive|move back to inbox|desarquivar|tirar do arquivo)\b/.test(value)) return "unarchive"
   if (/\b(?:archive|arquivar)\b/.test(value)) return "archive"
   if (/\b(?:trash|delete|deletar|apagar|excluir|lixeira)\b/.test(value)) return "trash"
-  const asksToReply = /\b(?:reply|respond|answer|responder|responda|responde|resposta)\b/.test(value)
+  const asksToReply = /\b(?:reply|respond|answer|awnser|anwser|answear|responder|responda|responde|resposta)\b/.test(value)
     && /\b(?:email|e mail|message|mensagem|conversation|conversa|thread|last|latest|ultimo|ultima|this|that|it|isso|essa|esse|esta|este|ela|ele)\b/.test(value)
   return asksToReply ? "reply" : "read"
 }
@@ -5553,6 +5720,14 @@ export async function executeCreatorManagerRequest({
 
   const selectedInboxOperation = context.selectedInboxOperation
   if (context.selectedInboxConversationId && selectedInboxOperation) {
+    if (context.selectedInboxDraftPurpose) {
+      execution.steps.push({
+        ...baseStep,
+        outputSummary: "Continued the selected follow-up workflow using the purpose and candidate list saved on the original selector; no second planning call was made.",
+        durationMs: 0,
+      })
+      return executeCreatorFollowupRequest({ user, prompt, conversation, settings, execution, context, purpose: context.selectedInboxDraftPurpose, startedAt })
+    }
     const responseLanguage: "pt" | "en" = /\b(?:qual|quais|meu|minha|meus|minhas|para|pra|responde|responder|resposta|categoria|arquivar|lixeira|restaurar|seleciona|escolhe)\b/i.test(prompt) ? "pt" : "en"
     const directInboxPlan = {
       action: "inbox_request", response: "", choiceTitle: "", choiceHint: "", choiceOptions: [],
@@ -5602,6 +5777,16 @@ export async function executeCreatorManagerRequest({
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime()
     await execution.save()
     return { text: "Hi! I’m your WeCollably Manager. I can help organize your inbox by classifying conversations and managing categories. What would you like to do?", execution, credits: null }
+  }
+
+  const followupPurpose = detectFollowupDraftPurpose(prompt)
+  if (followupPurpose) {
+    execution.steps.push({
+      ...baseStep,
+      outputSummary: "Routed an explicit follow-up request to the deterministic follow-up workflow before general planning; eligibility and thread scope are verified server-side.",
+      durationMs: 0,
+    })
+    return executeCreatorFollowupRequest({ user, prompt, conversation, settings, execution, context, purpose: followupPurpose, startedAt })
   }
 
   if (isAffiliateManagerRequest(prompt)) {

@@ -10,16 +10,16 @@ export default function AIOrganization() {
   if (error || !catalog) return <><AIPageHeader eyebrow="Team structure and routing" title="Organization" description="See the AI Team by role, responsibility, and the paths requests can take." /><AIRequestError message={error || "AI Team catalog is unavailable."} onRetry={() => void reload()} /></>
 
   const manager = catalog.agents.find((agent) => agent.id === catalog.organization.generalManagerId)
-  const departmentManagers = catalog.agents.filter((agent) => agent.kind === "Department Manager")
-  const specialists = catalog.agents.filter((agent) => agent.kind === "Specialist")
-  const workflowServices = catalog.agents.filter((agent) => agent.kind === "Workflow Service")
+  const departmentManagers = catalog.agents.filter((agent) => agent.collabIdentity.role === "MANAGER")
+  const specialists = catalog.agents.filter((agent) => agent.collabIdentity.role === "SPECIALIST")
+  const workflowServices = catalog.agents.filter((agent) => agent.kind === "Workflow Service" && agent.collabIdentity.role !== "MANAGER")
   const activeSpecialists = specialists.filter((agent) => agent.availability === "Active").length
-  const modelAgentCount = catalog.agents.filter((agent) => agent.kind !== "Workflow Service").length
+  const modelAgentCount = catalog.agents.filter((agent) => !["Backend workflow", "Backend tools", "Backend retrieval"].includes(agent.model)).length
 
   return <>
-    <AIPageHeader eyebrow="Team structure and routing" title="Organization" description="Model-backed agents have three tiers. Deterministic backend workflows sit beside the hierarchy and do not make model calls." action={<span className="inline-flex items-center gap-1.5 rounded-full bg-[#f1edf8] px-3 py-2 text-[10px] font-bold text-[#5e51a8]"><Network size={13} /> {modelAgentCount} agents · {workflowServices.length} backend workflows</span>} />
+    <AIPageHeader eyebrow="Team structure and routing" title="Organization" description="Roles show responsibility; each manager or specialist may use a model or deterministic backend workflow, as shown on its profile." action={<span className="inline-flex items-center gap-1.5 rounded-full bg-[#f1edf8] px-3 py-2 text-[10px] font-bold text-[#5e51a8]"><Network size={13} /> {modelAgentCount} model-backed agents · {workflowServices.length} backend services</span>} />
 
-    <AIPanel title="Model-backed agent hierarchy" description="Tier 2 is a real model-backed domain agent only where it adds interpretation or coordination. Clear requests can go straight to a server workflow or specialist to avoid an unnecessary model call.">
+    <AIPanel title="Collab hierarchy" description="Tier 2 managers coordinate a complete domain workflow. Clear, supported work can run deterministically and skip an extra model call; ambiguous work can still use a specialist configured for that task.">
       <TierHeading number="1" title="Orchestration" subtitle="Understands the request, checks scope and permissions, and selects the route." />
       {manager ? <Link to={`/adm/ai-team/agents/${manager.id}`} className="mx-auto mt-2 flex max-w-[680px] min-w-0 items-center gap-3 rounded-2xl border border-[#d9d1eb] bg-[#f7f3fc] p-3.5 transition hover:border-[#bdb1d7] hover:shadow-sm sm:rounded-3xl sm:p-4">
         <AIAgentAvatar agent={avatarAgent(manager)} size="md" />
@@ -28,7 +28,7 @@ export default function AIOrganization() {
       </Link> : <AIEmptyState title="No General Manager configured" description="Register the General Manager in the backend catalog." />}
 
       <div className="flex justify-center py-2"><ArrowDown size={15} className="text-[#b2a8c6]" /></div>
-      <TierHeading number="2" title="Domain managers" subtitle="Model-backed domain agents reason about ambiguous or multi-step requests, then hand validated tasks to backend tools or specialists." />
+      <TierHeading number="2" title="Domain managers" subtitle="Managers own an end-to-end area. Some coordinate with a model; deterministic workflows keep simple steps in code and reuse existing specialists." />
       <div className="mt-2 grid min-w-0 gap-2 md:grid-cols-3">
         {departmentManagers.length ? departmentManagers.map((agent) => {
           const department = catalog.organization.departments.find((item) => item.managerId === agent.id)

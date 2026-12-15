@@ -176,6 +176,17 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     ],
     outputFormat: "A bounded result list, safe thread preview, category picker, editable reply/new-email card, or confirmation-gated action. Sending uses existing inbox handlers for threading, recipients, attachments, quota, anti-spam, and delivery. Permanent deletion is available only after Trash and a separate confirmation.",
   },
+  "follow-up-operations-manager": {
+    summary: "Deterministic coordination for explicit creator follow-up drafts. It checks eligibility, selects one exact thread, reuses saved sequence copy when possible, and shares Follow-up Writer only for new copy.",
+    fields: [
+      { name: "creatorScope", requirement: "required", type: "authenticated account scope", format: "Creator id injected by the server; never supplied by the model", source: "Session", stage: "runtime", description: "All thread reads and pending actions belong to the signed-in creator." },
+      { name: "draftPurpose", requirement: "required", type: "enum", format: "followup | opened_noreply", source: "Explicit creator request or original saved selector metadata", stage: "coordinator", description: "Opened-no-reply additionally requires a trusted actionable-open signal. The server verifies plan access and the matching Manager setting." },
+      { name: "selectedConversation", requirement: "conditional", condition: "Required after a multi-result selector; otherwise the workflow may select the sole eligible thread.", type: "Conversation/ObjectId context", format: "One exact server-listed creator-owned conversation", source: "Creator's selector response", stage: "runtime", description: "The candidate list and selected id are revalidated against current thread state before a draft is prepared." },
+      { name: "creatorInstruction", requirement: "optional", type: "string", format: "The original request, bounded to 1,200 characters", source: "Creator chat", stage: "coordinator", description: "Preserve the initial intent across the selector turn; the selected subject is shown as the creator's visible answer, not used to replace the original writing instruction." },
+      { name: "replyPermission", requirement: "required", type: "boolean", format: "Saved inbox reply permission", source: "Creator's Manager settings", stage: "runtime", description: "Controls whether an editable draft can expose the existing explicit Send action. It never enables automatic sending." },
+    ],
+    outputFormat: "A single eligible-thread selector, an editable same-thread reply draft, one focused clarification, or a no-match response. No scheduling or sending occurs; explicit send rechecks current plan, settings, source message, no-reply state, and actionable-open signal.",
+  },
   "inbox-classifier": {
     summary: "Classifies intent, category, and reply-safety metadata for each bounded inbound message, including new conversations and replies. The authenticated creator account scopes the mailbox; sender/recipient addresses are not sent to the model.",
     fields: [
@@ -277,6 +288,7 @@ export const AI_MANAGER_HANDOFF_AGENT_IDS = [
 /** Registered targets the General Manager can choose for a typed request. */
 export const AI_MANAGER_ROUTE_TARGET_IDS = [
   ...AI_MANAGER_HANDOFF_AGENT_IDS,
+  "follow-up-operations-manager",
   "creator-account-service",
   "profile-bio-writer",
   "creator-template-tools",
@@ -303,7 +315,7 @@ export const AI_TEAM_AGENTS = [
       { name: "dispatch_registered_route", purpose: "Dispatch an approved typed request to a registered AI agent or backend workflow.", access: "Internal" },
     ],
     permissions: ["Read the signed-in creator's request", "Route only approved workflows", "Return a structured response"],
-    dependencies: ["creator-account-manager", "creator-account-service", "creator-affiliate-tools", "affiliate-specialist", "creator-writing-manager", "brand-intelligence-manager", "inbox-operations-manager", "profile-bio-writer", "creator-template-tools", "template-content-writer"],
+    dependencies: ["creator-account-manager", "creator-account-service", "creator-affiliate-tools", "affiliate-specialist", "creator-writing-manager", "brand-intelligence-manager", "inbox-operations-manager", "follow-up-operations-manager", "profile-bio-writer", "creator-template-tools", "template-content-writer"],
   },
   {
     id: "creator-account-manager", name: "Creator Account Manager", initials: "CA", kind: "Department Manager",
@@ -478,6 +490,21 @@ export const AI_TEAM_AGENTS = [
     dependencies: ["inbox-classifier"],
   },
   {
+    id: "follow-up-operations-manager", name: "Follow-up Workflow", initials: "FO", kind: "Workflow Service",
+    title: "Creator follow-up coordination", department: "Creator Follow-ups", model: "Backend workflow",
+    version: "creator-follow-up-operations-1.0.0", status: "Active", availability: "Active",
+    summary: "A deterministic workflow manager for explicit, account-scoped follow-up requests. It distinguishes regular follow-ups from opened-no-reply drafts, checks the exact thread and saved actionable-open signal when relevant, reuses a saved sequence body when available, and calls the shared Follow-up Writer only when fresh copy is needed. It prepares an editable reply and never schedules or sends by itself.",
+    responsibilities: ["Find only the signed-in creator's eligible outbound threads", "Require an actionable open signal for opened-no-reply requests", "Reuse the next saved follow-up body when one exists", "Call the shared Follow-up Writer only when new copy is needed", "Return an editable same-thread draft", "Recheck plan, inbox permissions, and reply state before an explicit send", "Never schedule a recurring sequence or send in the background"],
+    promptVersion: "Backend workflow", promptSummary: "Deterministic account-scoped eligibility and thread selection; one shared Follow-up Writer handles new copy. Sending uses the existing inbox reply handler after the creator's explicit send action.",
+    tools: [
+      { name: "filter_creator_inbox", purpose: "Find account-owned outbound conversations that still have no inbound reply.", access: "Read" },
+      { name: "read_creator_conversation", purpose: "Load the exact selected thread and latest outbound message before writing.", access: "Read" },
+      { name: "send_creator_inbox_reply", purpose: "Send only through the existing creator-confirmed inbox reply handler.", access: "Write" },
+    ],
+    permissions: ["Read only the authenticated creator's inbox", "Regular follow-up drafts require the creator's plan and follow-up setting", "Opened-no-reply drafts require an actionable open signal and the matching plan/setting", "A later inbound reply blocks a follow-up draft or send", "Never schedule, auto-send, or bypass inbox reply permission"],
+    dependencies: ["follow-up-writer"],
+  },
+  {
     id: "platform-knowledge-service", name: "Platform Knowledge Retrieval", initials: "PK", kind: "Workflow Service",
     title: "Published product guides and strategy playbooks", department: "Platform Knowledge", model: "Backend retrieval",
     version: "platform-knowledge-1.0.0", status: "Active", availability: "Active",
@@ -616,8 +643,9 @@ export const AI_TEAM_COLLAB_IDENTITIES = {
   "affiliate-specialist": { name: "Luca", role: "SPECIALIST", specialty: "answers affiliate questions", avatar: { initials: "LU", palette: "teal" } },
   "creator-writing-manager": { name: "Lia", role: "MANAGER", specialty: "coordinates authorized brand outreach", avatar: { initials: "LI", palette: "rose" } },
   "profile-bio-writer": { name: "Maya", role: "SPECIALIST", specialty: "writes creator bios", avatar: { initials: "MA", palette: "amber" } },
-  "brand-intelligence-manager": { name: "Clara", role: "SPECIALIST", specialty: "searches the brand directory", avatar: { initials: "CL", palette: "violet" } },
+  "brand-intelligence-manager": { name: "Clara", role: "MANAGER", specialty: "coordinates brand discovery and directory search", avatar: { initials: "CL", palette: "violet" } },
   "inbox-operations-manager": { name: "Davi", role: "MANAGER", specialty: "coordinates account-scoped inbox workflows", avatar: { initials: "DA", palette: "teal" } },
+  "follow-up-operations-manager": { name: "Renan", role: "MANAGER", specialty: "coordinates eligible creator follow-up drafts", avatar: { initials: "RE", palette: "rose" } },
   "platform-knowledge-service": { name: "Nico", role: "SPECIALIST", specialty: "retrieves published platform guides", avatar: { initials: "NI", palette: "amber" } },
   "platform-marketing-writer": { name: "Milo", role: "SPECIALIST", specialty: "writes platform email drafts", avatar: { initials: "MI", palette: "rose" } },
   "pitch-writer": { name: "Theo", role: "SPECIALIST", specialty: "writes brand pitches", avatar: { initials: "TH", palette: "violet" } },
@@ -638,10 +666,11 @@ export const AI_TEAM_DEPARTMENTS = [
   { id: "platform-marketing", name: "Platform Marketing", summary: "Admin-only platform email drafts are generated by Platform Marketing Writer and reviewed before use in a campaign.", managerId: null, agentIds: ["platform-marketing-writer"], availability: "Active" },
   { id: "creator-account", name: "Creator Account", summary: "Clear reads and exact changes go directly to scoped account tools. Ambiguous or compound requests use the model-backed Creator Account Manager; public bio writing uses Profile Bio Writer.", managerId: "creator-account-manager", agentIds: ["profile-bio-writer"], availability: "Active" },
   { id: "creator-affiliates", name: "Creator Affiliates", summary: "Affiliate Specialist interprets the question, then deterministic tools return exact account-scoped codes, referral status, payments, commission totals, and payout rules. Creator Support changes require confirmation.", managerId: null, agentIds: ["affiliate-specialist", "creator-affiliate-tools"], availability: "Active" },
-  { id: "creator-experience", name: "Creator Writing", summary: "Brand outreach uses account-scoped history, visible brand facts, creator profile and saved initial templates. Batch sends include every requested eligible brand; Pitch Writer uses bounded internal chunks only when new copy is needed.", managerId: null, agentIds: ["pitch-writer", "follow-up-writer"], availability: "Active" },
+  { id: "creator-experience", name: "Brand Outreach", summary: "Reach coordinates account-scoped history, visible brand facts, creator profile and saved initial templates. Batch sends include every requested eligible brand; Pitch Writer is reused only when new copy is needed.", managerId: "creator-writing-manager", agentIds: ["pitch-writer"], availability: "Active" },
+  { id: "creator-follow-ups", name: "Creator Follow-ups", summary: "Echo finds eligible no-reply threads, distinguishes regular follow-ups from actionable opened-no-reply messages, reuses saved sequence copy, and delegates new writing to the shared Follow-up Writer. Drafts remain editable; the existing inbox reply permission and handler control sending.", managerId: "follow-up-operations-manager", agentIds: ["follow-up-writer"], availability: "Active" },
   { id: "creator-templates", name: "Creator Templates & Signatures", summary: "Creator Template Tools manage saved email templates, reusable signatures, and their shared plan limit; Template Content Writer prepares reviewable email-safe HTML drafts. Saving and deleting require confirmation.", managerId: null, agentIds: ["creator-template-tools", "template-content-writer"], availability: "Active" },
-  { id: "brand-intelligence", name: "Brand Intelligence", summary: "Directory search is a backend workflow; source research and enrichment use the dedicated Brand Enrichment Specialist.", managerId: null, agentIds: ["brand-enrichment-specialist"], availability: "Active" },
-  { id: "inbox-operations", name: "Inbox Operations", summary: "Backend workflows handle account-scoped search and persistence; Inbox Classifier performs model-based classification directly.", managerId: null, agentIds: ["inbox-classifier", "reply-draft-assistant"], availability: "Active" },
+  { id: "brand-intelligence", name: "Brand Intelligence", summary: "Scout coordinates directory search and reuses Brand Enrichment Specialist for source-backed research. Category matching remains exact and server-side.", managerId: "brand-intelligence-manager", agentIds: ["brand-enrichment-specialist"], availability: "Active" },
+  { id: "inbox-operations", name: "Inbox Operations", summary: "Davi coordinates inbox workflows; Inbox Classifier remains a direct specialist for categorization and reply-risk metadata.", managerId: "inbox-operations-manager", agentIds: ["inbox-classifier", "reply-draft-assistant"], availability: "Active" },
 ] as const
 
 export const AI_TEAM_TOOLS = [
@@ -686,10 +715,10 @@ export const AI_TEAM_TOOLS = [
   { name: "triage_creator_inbound_reply", purpose: "Reuse the message's saved Inbox Classifier reply-risk metadata; invoke that same classifier only if the record is missing or incomplete. No sender address or saved shipping address is sent to the model.", access: "Read", agentIds: ["inbox-classifier"], availability: "Active" },
   { name: "apply_inbound_reply_policy", purpose: "Deterministically route a new inbound message to creator review or evaluate the separately authorized gift-only acknowledgement using saved classifier flags, account settings, plan, sender, and content checks; makes no model call.", access: "Internal", agentIds: ["inbox-operations-manager"], availability: "Active" },
   { name: "send_creator_pr_gift_reply", purpose: "Send a fixed, non-negotiating acknowledgement only for a classifier-approved no-obligation gifted-product offer, after separate inbox reply, PR-only auto-reply, and (when needed) primary-address sharing permissions; the existing reply handler still validates threading, quota, cooldown, and delivery.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
-  { name: "send_creator_inbox_reply", purpose: "Send a creator-confirmed reply in the selected thread through the existing reply handler, preserving threading, attachment, cooldown, provider, and account checks.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
+  { name: "send_creator_inbox_reply", purpose: "Send a creator-confirmed reply in the selected thread through the existing reply handler, preserving threading, attachment, cooldown, provider, and account checks.", access: "Write", agentIds: ["inbox-operations-manager", "follow-up-operations-manager"], availability: "Active" },
   { name: "send_creator_inbox_email", purpose: "Send a creator-confirmed new inbox email through the existing compose handler, preserving recipient validation, attachments, and email-quota checks.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
-  { name: "filter_creator_inbox", purpose: "Filter only the signed-in creator's conversations by folder, unread state, attachment, category, dates, and explicit text terms.", access: "Read", agentIds: ["inbox-operations-manager"], availability: "Active" },
-  { name: "read_creator_conversation", purpose: "Read a bounded message history from one creator-owned conversation selected by the user.", access: "Read", agentIds: ["inbox-operations-manager", "reply-draft-assistant"], availability: "Active" },
+  { name: "filter_creator_inbox", purpose: "Filter only the signed-in creator's conversations by folder, unread state, attachment, category, dates, and explicit text terms.", access: "Read", agentIds: ["inbox-operations-manager", "follow-up-operations-manager"], availability: "Active" },
+  { name: "read_creator_conversation", purpose: "Read a bounded message history from one creator-owned conversation selected by the user.", access: "Read", agentIds: ["inbox-operations-manager", "follow-up-operations-manager", "reply-draft-assistant"], availability: "Active" },
   { name: "archive_creator_conversation", purpose: "Archive one selected creator-owned conversation after the owner enables archive access and confirms the action.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
   { name: "unarchive_creator_conversation", purpose: "Move one selected archived creator-owned conversation back to Inbox after confirmation, using the existing archive handler.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
   { name: "trash_creator_conversation", purpose: "Move one selected creator-owned conversation to Trash after permission and confirmation; the existing recovery window remains in effect.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
@@ -796,7 +825,7 @@ export const AI_TEAM_AUTOMATIONS = [
 // more than one area when it coordinates or combines those workflows.
 export const AI_TEAM_DOMAIN_TAGS = [
   "Profile", "Account Access", "Affiliate", "Inbox", "Email Classification", "Reply Risk", "Reply Decision",
-  "Reply Drafting", "Reply Sending", "Email Sending", "Auto Reply", "Brands", "Brand Categories", "Outreach History", "Batch Outreach",
+  "Reply Drafting", "Reply Sending", "Email Sending", "Auto Reply", "Follow-up Eligibility", "Follow-up Coordination", "Follow-up Sending", "Brands", "Brand Categories", "Outreach History", "Batch Outreach",
   "Writing", "Templates", "Orchestration", "Platform Knowledge", "Platform Marketing", "Voice Input", "Help Guides", "Creator Strategy", "Signatures",
 ] as const
 export type AiTeamDomainTag = typeof AI_TEAM_DOMAIN_TAGS[number]
@@ -815,6 +844,7 @@ export const AI_TEAM_AGENT_TAGS = {
   "profile-bio-writer": ["Profile", "Writing"],
   "brand-intelligence-manager": ["Brands", "Brand Categories"],
   "inbox-operations-manager": ["Inbox", "Reply Decision", "Reply Sending", "Auto Reply"],
+  "follow-up-operations-manager": ["Inbox", "Follow-up Eligibility", "Follow-up Coordination", "Follow-up Sending", "Writing"],
   "pitch-writer": ["Profile", "Brands", "Writing"],
   "follow-up-writer": ["Profile", "Brands", "Inbox", "Writing"],
   "brand-enrichment-specialist": ["Brands"],
@@ -850,10 +880,10 @@ export const AI_TEAM_TOOL_TAGS = {
   triage_creator_inbound_reply: ["Inbox", "Email Classification", "Reply Risk"],
   apply_inbound_reply_policy: ["Inbox", "Reply Risk", "Reply Decision"],
   send_creator_pr_gift_reply: ["Inbox", "Reply Decision", "Reply Sending", "Auto Reply"],
-  send_creator_inbox_reply: ["Inbox", "Reply Sending"],
+  send_creator_inbox_reply: ["Inbox", "Reply Sending", "Follow-up Sending"],
   send_creator_inbox_email: ["Inbox", "Email Sending"],
-  filter_creator_inbox: ["Inbox"],
-  read_creator_conversation: ["Inbox"],
+  filter_creator_inbox: ["Inbox", "Follow-up Eligibility", "Follow-up Coordination"],
+  read_creator_conversation: ["Inbox", "Follow-up Eligibility", "Follow-up Coordination"],
   archive_creator_conversation: ["Inbox"],
   unarchive_creator_conversation: ["Inbox"],
   trash_creator_conversation: ["Inbox"],
