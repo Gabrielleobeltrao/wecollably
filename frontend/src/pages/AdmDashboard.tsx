@@ -2108,7 +2108,6 @@ function AiTeamAdminSection({ window, onWindowChange }: {
             <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${control?.managerChatEnabled ? "left-6" : "left-1"}`} />
           </button>
           <Link to="/adm/ai-team/overview" className="hidden text-[10px] font-bold text-[#6554ad] hover:underline sm:inline-flex sm:items-center sm:gap-1">AI Team overview <ArrowRight size={11} /></Link>
-          <Link to="/adm/ai-team/executions" className="hidden text-[10px] font-bold text-[#6554ad] hover:underline sm:inline-flex sm:items-center sm:gap-1">Execution logs <ArrowRight size={11} /></Link>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2.5 p-4 sm:grid-cols-4 lg:gap-3 lg:p-5">
