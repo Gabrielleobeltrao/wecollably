@@ -2,6 +2,8 @@ import { Schema, model, Types, InferSchemaType } from "mongoose"
 
 const AiTeamSettingsSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, unique: true, index: true },
+  // Account-level kill switch for scheduled/event workflows; Manager chat stays independent.
+  automationsEnabled: { type: Boolean, default: true },
   // Max initializes this read permission with the included background search
   // feature; the account owner can pause it in Manager settings. Other inbox
   // workflows still require their separate permissions below.
@@ -38,8 +40,12 @@ const AiTeamSettingsSchema = new Schema({
   inboxPermanentDeleteEnabled: { type: Boolean, default: false },
   autoCategorizeEnabled: { type: Boolean, default: false },
   autoCategorizeIntervalHours: { type: Number, enum: [1, 6, 12, 24], default: 24 },
+  autoCategorizeLeaseId: { type: String, default: null, maxlength: 80 },
+  autoCategorizeLeaseUntil: { type: Date, default: null, index: true },
   inboxDigestEnabled: { type: Boolean, default: false },
   inboxDigestIntervalHours: { type: Number, enum: [24, 168], default: 168 },
+  inboxDigestLeaseId: { type: String, default: null, maxlength: 80 },
+  inboxDigestLeaseUntil: { type: Date, default: null, index: true },
   // Chat sending requires a direct request in the conversation. This is
   // separate from future time- or event-triggered autonomous automations.
   brandOutreachMode: { type: String, enum: ["manual", "approval", "send_on_request", "custom"], default: "approval" },

@@ -80,6 +80,9 @@ const AiTeamPendingActionSchema = new Schema({
 
 const AiTeamConversationSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  // A scoped Manager chat keeps a server-validated Collab boundary. General
+  // conversations remain null for backward compatibility.
+  collabId: { type: String, default: null, maxlength: 80 },
   title: { type: String, required: true, trim: true, maxlength: 80, default: "New conversation" },
   messages: { type: [AiTeamMessageSchema], default: [] },
   // Pending chat workflows. Account mutations use explicit confirmation;
@@ -95,6 +98,12 @@ AiTeamConversationSchema.index({ userId: 1, updatedAt: -1 })
 AiTeamConversationSchema.index(
   { userId: 1, systemKey: 1 },
   { unique: true, partialFilterExpression: { systemKey: { $type: "string" } } },
+)
+// Each account keeps one durable conversation per focused Collab. The
+// partial index leaves ordinary Manager conversations unaffected.
+AiTeamConversationSchema.index(
+  { userId: 1, collabId: 1 },
+  { unique: true, partialFilterExpression: { collabId: { $type: "string" } } },
 )
 
 export type AiTeamConversationDoc = InferSchemaType<typeof AiTeamConversationSchema> & { _id: Types.ObjectId }

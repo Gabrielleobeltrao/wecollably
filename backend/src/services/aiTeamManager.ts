@@ -11,6 +11,10 @@ import { EmailDraft } from "../models/emailDraft.js"
 import { isUsernameAvailable, normalizeUsername, validateUsername } from "../lib/username.js"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
+import { AiTeamAssignment } from "../models/aiTeamAssignment.js"
+import { recordAiTeamEntityActivity, trackAiTeamExecutionActivity } from "./aiTeamActivity.js"
+import { AI_TEAM_CHAT_SCOPES, aiTeamChatScopeAllowsAction, aiTeamChatScopeAllowsInboxOperation } from "./aiTeamChatScopes.js"
+import { syncAiTeamAssignmentsFromSettings } from "./aiTeamAssignments.js"
 import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { AiEmailAnalysis } from "../models/aiEmailAnalysis.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
@@ -157,6 +161,7 @@ type ManagerPlan = {
   inboxSendNow: boolean
 }
 type ManagerContext = {
+  collabId?: string | null
   selectedBrandId?: string | null
   selectedBrandIds?: string[]
   selectedTemplateId?: string | null
@@ -3273,10 +3278,21 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
     summary: item.summary.slice(0, 300), body: item.body.slice(0, 900),
     steps: item.steps.slice(0, 2).map((step) => ({ title: step.title.slice(0, 80), body: step.body.slice(0, 220), path: step.path })),
   }))
+  const chatScopeId = String(conversation?.collabId || "")
+  const chatScope = chatScopeId && Object.prototype.hasOwnProperty.call(AI_TEAM_CHAT_SCOPES, chatScopeId)
+    ? AI_TEAM_CHAT_SCOPES[chatScopeId as keyof typeof AI_TEAM_CHAT_SCOPES]
+    : null
   return JSON.stringify({
     currentRequest: redactEmailAddresses(prompt),
     recentConversation: history,
     pendingInteraction,
+    activeChatScope: chatScope ? {
+      id: chatScopeId,
+      title: chatScope.title,
+      description: chatScope.description,
+      allowedActions: chatScope.actions,
+      rule: "Stay within this conversation's domain. If the request needs another domain, explain the boundary and suggest the main Manager chat. The server independently enforces this scope.",
+    } : null,
     publishedPlatformKnowledge: knowledgeForPlanner,
     availableCapabilities: {
       findVisibleBrands: settings?.brandSearchEnabled !== false,
@@ -4854,6 +4870,18 @@ export async function classifyAndOrganizeInbox({
         managerAutoCategoryNeedsReview: false,
       } })
       if (update.modifiedCount) {
+        const previousCategoryId = conversation.conversationCategoryId ? String(conversation.conversationCategoryId) : ""
+        const nextCategoryId = selectedCategory?._id ? String(selectedCategory._id) : ""
+        if (previousCategoryId !== nextCategoryId) {
+          await recordAiTeamEntityActivity({
+            userId,
+            executionId: String(execution?._id || ""),
+            collabId: "inbox-classifier",
+            entityId: String(conversation.conversationId),
+            changeType: selectedCategory ? "categorized" : "uncategorized",
+            entityLabel: selectedCategory?.name || null,
+          })
+        }
         if (selectedCategory) {
           applied += 1
           appliedLabels.push(`${conversation.key} → ${selectedCategory.name} (${Math.round(Number(item.confidence) * 100)}%)`)
@@ -5713,13 +5741,40 @@ export async function executeCreatorManagerRequest({
   const activePlanUser = await getAiTeamUser(userId)
   if (!activePlanUser || !isActiveMaxInboxPlan(activePlanUser)) throw new AiTeamError("ai_max_plan_required", 403)
   const startedAt = new Date()
+  const chatScopeId = String(conversation?.collabId || "") || null
   const baseStep = {
     agentId: "general-manager", agentName: "Manager", kind: "manager", status: "succeeded",
     promptSummary: "Check the request against the supported WeCollably Manager workflows before any provider call.",
   }
+  const blockScopedAction = async (action: string, language: "pt" | "en" = "en") => {
+    const identity = chatScopeId && Object.prototype.hasOwnProperty.call(AI_TEAM_CHAT_SCOPES, chatScopeId)
+      ? AI_TEAM_CHAT_SCOPES[chatScopeId as keyof typeof AI_TEAM_CHAT_SCOPES]
+      : null
+    execution.steps.push({
+      ...baseStep,
+      status: "blocked",
+      outputSummary: `The ${identity?.title || "scoped Collab"} chat rejected the out-of-scope action “${String(action).slice(0, 60)}” before running a domain tool.`,
+      durationMs: 0,
+    })
+    execution.status = "blocked"
+    execution.intent = "collab_scope_blocked"
+    execution.errorCode = "manager_chat_scope_action_forbidden"
+    execution.resultSummary = "A scoped Collab chat blocked a request outside its server-enforced capability boundary."
+    execution.completedAt = new Date()
+    execution.durationMs = Date.now() - startedAt.getTime()
+    await execution.save()
+    const mainManager = language === "pt" ? "Abra o chat principal do Manager para esse pedido." : "Use the main Manager chat for that request."
+    const message = language === "pt"
+      ? `Este chat é focado em ${identity?.title || "uma função específica"} e não executa essa ação. ${mainManager}`
+      : `This chat is scoped to ${identity?.title || "a specific workflow"} and cannot run that action. ${mainManager}`
+    return { text: message, execution, credits: null, errorCode: "manager_chat_scope_action_forbidden", metadata: null }
+  }
 
   const selectedInboxOperation = context.selectedInboxOperation
   if (context.selectedInboxConversationId && selectedInboxOperation) {
+    if (chatScopeId && !aiTeamChatScopeAllowsInboxOperation(chatScopeId, selectedInboxOperation, context.selectedInboxDraftPurpose)) {
+      return blockScopedAction("inbox operation", /\b(?:qual|quais|meu|minha|para|pra|responde|resposta|categoria|arquivar|lixeira|seleciona|escolhe)\b/i.test(prompt) ? "pt" : "en")
+    }
     if (context.selectedInboxDraftPurpose) {
       execution.steps.push({
         ...baseStep,
@@ -5750,6 +5805,7 @@ export async function executeCreatorManagerRequest({
   }
 
   const emailIdentityRequest = detectCreatorEmailIdentityRequest(prompt)
+  if (emailIdentityRequest && chatScopeId) return blockScopedAction("account email lookup", /\b(?:qual|quais|meu|minha|para|pra|responde|resposta|categoria|arquivar|lixeira|seleciona|escolhe)\b/i.test(prompt) ? "pt" : "en")
   if (emailIdentityRequest) {
     execution.steps.push({
       ...baseStep,
@@ -5758,7 +5814,9 @@ export async function executeCreatorManagerRequest({
     return executeCreatorEmailIdentityRequest({ userId, request: emailIdentityRequest, prompt, execution, startedAt })
   }
 
-  const pendingBrandSend = await executePendingBrandSendChoice({ userId, user, conversation, prompt, settings, execution, startedAt, context })
+  const pendingBrandSend = !chatScopeId || chatScopeId === "creator-writing-manager"
+    ? await executePendingBrandSendChoice({ userId, user, conversation, prompt, settings, execution, startedAt, context })
+    : null
   if (pendingBrandSend) return pendingBrandSend
 
   if (isDateQuestion(prompt)) {
@@ -5776,11 +5834,31 @@ export async function executeCreatorManagerRequest({
     execution.resultSummary = "Returned a deterministic greeting; no model tokens used."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime()
     await execution.save()
-    return { text: "Hi! I’m your WeCollably Manager. I can help organize your inbox by classifying conversations and managing categories. What would you like to do?", execution, credits: null }
+    const greetingByScope: Record<string, { en: string; pt: string }> = {
+      "creator-writing-manager": {
+        en: "Hi! I’m Lia. I can help search brands, prepare pitches, and send approved outreach through the existing checks. What would you like to work on?",
+        pt: "Oi! Sou a Lia. Posso buscar marcas, preparar pitches e enviar contatos aprovados pelas validações existentes. O que você quer fazer?",
+      },
+      "brand-intelligence-manager": {
+        en: "Hi! I’m Clara. I can search the brand directory and research brand information. What would you like to find out?",
+        pt: "Oi! Sou a Clara. Posso buscar marcas no diretório e pesquisar informações sobre elas. O que você quer descobrir?",
+      },
+      "follow-up-operations-manager": {
+        en: "Hi! I’m Renan. I can find eligible follow-up threads and prepare a reply for your review. What should I look for?",
+        pt: "Oi! Sou o Renan. Posso encontrar conversas elegíveis para follow-up e preparar uma resposta para você revisar. O que devo procurar?",
+      },
+      "inbox-classifier": {
+        en: "Hi! I’m Bia. I can search and organize your inbox. What would you like me to review?",
+        pt: "Oi! Sou a Bia. Posso buscar e organizar sua caixa de entrada. O que você quer que eu revise?",
+      },
+    }
+    const greeting = greetingByScope[chatScopeId || ""]
+    const language = /\b(?:oi|olá|ola|bom dia|boa tarde|boa noite|obrigad[oa])\b/i.test(prompt) ? "pt" : "en"
+    return { text: greeting ? greeting[language] : "Hi! I’m your WeCollably Manager. I can help with your account, inbox, templates, and brand outreach. What would you like to do?", execution, credits: null }
   }
 
   const followupPurpose = detectFollowupDraftPurpose(prompt)
-  if (followupPurpose) {
+  if (followupPurpose && (!chatScopeId || chatScopeId === "follow-up-operations-manager")) {
     execution.steps.push({
       ...baseStep,
       outputSummary: "Routed an explicit follow-up request to the deterministic follow-up workflow before general planning; eligibility and thread scope are verified server-side.",
@@ -5789,7 +5867,7 @@ export async function executeCreatorManagerRequest({
     return executeCreatorFollowupRequest({ user, prompt, conversation, settings, execution, context, purpose: followupPurpose, startedAt })
   }
 
-  if (isAffiliateManagerRequest(prompt)) {
+  if (isAffiliateManagerRequest(prompt) && !chatScopeId) {
     return executeCreatorAffiliateRequest({ user, prompt, conversation, execution, startedAt })
   }
 
@@ -5802,7 +5880,7 @@ export async function executeCreatorManagerRequest({
   }
 
   const categoryName = parseCategoryCreationRequest(prompt)
-  if (categoryName) {
+  if (categoryName && (!chatScopeId || chatScopeId === "inbox-classifier")) {
     execution.steps.push({ ...baseStep, outputSummary: "The request matches the inbox category tool; no open-ended model routing was used." })
     execution.intent = "create_inbox_category"
     if (!settings.inboxCategoryWriteEnabled) {
@@ -5830,7 +5908,7 @@ export async function executeCreatorManagerRequest({
     }
   }
 
-  if (isInboxOrganizationRequest(prompt)) {
+  if (isInboxOrganizationRequest(prompt) && (!chatScopeId || chatScopeId === "inbox-classifier")) {
     execution.intent = "inbox_categorization"
     if (!settings.inboxReadEnabled) {
       execution.steps.push({ ...baseStep, outputSummary: "Inbox reading is disabled in the creator's Manager settings." })
@@ -5881,7 +5959,7 @@ export async function executeCreatorManagerRequest({
     }
   }
 
-  if (isInboxIndexRequest(prompt)) {
+  if (isInboxIndexRequest(prompt) && (!chatScopeId || chatScopeId === "inbox-classifier")) {
     return indexCreatorInboxMetadata({ user, settings, execution })
   }
 
@@ -5961,6 +6039,41 @@ export async function executeCreatorManagerRequest({
   }
   const managerRouteStartedAt = Date.now()
   addModelUsage(execution, managerPlanResult)
+  const scopeAllowsPlannedInboxOperation = plan.action !== "inbox_request"
+    || !chatScopeId
+    || aiTeamChatScopeAllowsInboxOperation(chatScopeId, plan.inboxOperation, context.selectedInboxDraftPurpose)
+  if (chatScopeId && (!aiTeamChatScopeAllowsAction(chatScopeId, plan.action) || !scopeAllowsPlannedInboxOperation)) {
+    const identity = Object.prototype.hasOwnProperty.call(AI_TEAM_CHAT_SCOPES, chatScopeId)
+      ? AI_TEAM_CHAT_SCOPES[chatScopeId as keyof typeof AI_TEAM_CHAT_SCOPES]
+      : null
+    execution.steps.push({
+      ...baseStep,
+      status: "blocked",
+      model: managerPlanResult.model,
+      promptSummary: "Classify the request against the scoped Collab capabilities.",
+      outputSummary: `The planner selected “${String(plan.action).slice(0, 60)}”, which is outside ${identity?.title || "this Collab chat"}; the server blocked it before dispatch.`,
+      durationMs: Math.max(0, Date.now() - managerRouteStartedAt),
+      inputTokens: managerPlanResult.inputTokens, outputTokens: managerPlanResult.outputTokens,
+      creditsCharged: managerPlanResult.creditsCharged, estimatedCostUsd: managerPlanResult.estimatedCostUsd,
+    })
+    execution.status = "blocked"
+    execution.intent = "collab_scope_blocked"
+    execution.errorCode = "manager_chat_scope_action_forbidden"
+    execution.resultSummary = "The server blocked an action outside this conversation's Collab scope before domain dispatch."
+    execution.completedAt = new Date()
+    execution.durationMs = Date.now() - startedAt.getTime()
+    await execution.save()
+    const isPortuguese = plan.responseLanguage === "pt"
+    return {
+      text: isPortuguese
+        ? `Este chat é focado em ${identity?.title || "uma função específica"} e não executa essa ação. Abra o chat principal do Manager para esse pedido.`
+        : `This chat is scoped to ${identity?.title || "a specific workflow"} and cannot run that action. Use the main Manager chat for that request.`,
+      execution,
+      credits: managerPlanResult.credits,
+      errorCode: "manager_chat_scope_action_forbidden",
+      metadata: null,
+    }
+  }
   execution.steps.push({
     ...baseStep, model: managerPlanResult.model,
     promptSummary: "Understand the user's request, check the active tool registry and route to one supported action.",
@@ -6287,15 +6400,28 @@ export async function createScheduledDigest({ user, settings, messages, executio
   return { text: [summary, important].filter(Boolean).join("\n\n"), execution, credits: result.credits }
 }
 
-export async function createAutomationExecution(user: any, automationId: string) {
-  return AiTeamExecution.create({
+export async function createAutomationExecution(user: any, automationId: string, trigger: "schedule" | "event" = "schedule") {
+  const userId = String(user?._id || "")
+  let assignment: any = null
+  if (mongoose.isValidObjectId(userId)) {
+    const settings = await getAiTeamSettings(userId)
+    await syncAiTeamAssignmentsFromSettings(userId, settings, userId)
+    assignment = await AiTeamAssignment.findOne({ userId: new mongoose.Types.ObjectId(userId), automationId, assignmentKey: "default" }).select({ _id: 1 }).lean()
+  }
+  const execution = await AiTeamExecution.create({
     userId: user._id,
     automationId,
-    trigger: "schedule",
+    assignmentId: assignment?._id || null,
+    trigger,
     status: "running",
     planSnapshot: String(user.plan || "free"),
     startedAt: new Date(),
   })
+  if (assignment?._id) {
+    await AiTeamAssignment.updateOne({ _id: assignment._id, userId: user._id }, { $set: { lastRunAt: execution.startedAt, lastExecutionId: execution._id } })
+  }
+  trackAiTeamExecutionActivity(execution)
+  return execution
 }
 
 export async function loadNewInboundForDigest(userId: string, since: Date | null) {
@@ -6319,16 +6445,36 @@ export async function loadNewInboundForDigest(userId: string, since: Date | null
   }))
 }
 
-export async function appendAutomationMessage({ userId, systemKey, title, text, executionId, metadata = null }: { userId: string; systemKey: string; title: string; text: string; executionId: mongoose.Types.ObjectId; metadata?: Record<string, unknown> | null }) {
-  const conversation: any = await AiTeamConversation.findOneAndUpdate(
-    { userId: new mongoose.Types.ObjectId(userId), systemKey },
-    { $setOnInsert: { title, messages: [], unreadCount: 0 } },
-    { new: true, upsert: true, setDefaultsOnInsert: true },
-  )
-  conversation.messages.push({ role: "assistant", content: text.slice(0, 6000), executionId, metadata, createdAt: new Date() })
-  conversation.unreadCount = Math.max(0, Number(conversation.unreadCount || 0)) + 1
-  await conversation.save()
-  return conversation
+export async function appendAutomationMessage({ userId, systemKey, title, text, executionId, metadata = null, dedupeKey }: { userId: string; systemKey: string; title: string; text: string; executionId: mongoose.Types.ObjectId; metadata?: Record<string, unknown> | null; dedupeKey?: string }) {
+  const ownerId = new mongoose.Types.ObjectId(userId)
+  const identity = { userId: ownerId, systemKey }
+  const safeDedupeKey = typeof dedupeKey === "string" ? dedupeKey.trim().slice(0, 160) : ""
+  const messageMetadata = metadata || safeDedupeKey
+    ? { ...(metadata || {}), ...(safeDedupeKey ? { dedupeKey: safeDedupeKey } : {}) }
+    : null
+  const filter: any = safeDedupeKey
+    ? { ...identity, "messages.metadata.dedupeKey": { $ne: safeDedupeKey } }
+    : identity
+  try {
+    return await AiTeamConversation.findOneAndUpdate(
+      filter,
+      {
+        $setOnInsert: { title },
+        $push: { messages: { role: "assistant", content: text.slice(0, 6000), executionId, metadata: messageMetadata, createdAt: new Date() } },
+        $inc: { unreadCount: 1 },
+      },
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: false },
+    )
+  } catch (error: any) {
+    // A duplicate-key result can happen when a concurrent retry attempts the
+    // same scheduled notification and the partial unique thread index rejects
+    // its upsert. Return the existing thread; never append or count it twice.
+    if (safeDedupeKey && (error?.code === 11000 || error?.code === 11001)) {
+      const existing = await AiTeamConversation.findOne(identity)
+      if (existing) return existing
+    }
+    throw error
+  }
 }
 
 export async function loadUncategorizedInboxSince(userId: string, since: Date | null) {

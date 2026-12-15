@@ -4,7 +4,7 @@ const AiTeamExecutionStepSchema = new Schema({
   agentId: { type: String, required: true, maxlength: 80 },
   agentName: { type: String, required: true, maxlength: 100 },
   kind: { type: String, enum: ["manager", "department_manager", "specialist", "workflow", "tool", "policy"], required: true },
-  status: { type: String, enum: ["succeeded", "failed", "skipped"], default: "succeeded" },
+  status: { type: String, enum: ["succeeded", "failed", "skipped", "blocked"], default: "succeeded" },
   model: { type: String, default: null, maxlength: 80 },
   toolName: { type: String, default: null, maxlength: 100 },
   promptSummary: { type: String, default: "", maxlength: 1200 },
@@ -23,6 +23,7 @@ const AiTeamExecutionSchema = new Schema({
   // the same LLM request or charging credits twice.
   clientRequestId: { type: String, default: null, maxlength: 80 },
   automationId: { type: String, default: null, maxlength: 80, index: true },
+  assignmentId: { type: Schema.Types.ObjectId, ref: "AiTeamAssignment", default: null, index: true },
   trigger: { type: String, enum: ["chat", "schedule", "event"], required: true },
   status: { type: String, enum: ["running", "succeeded", "partial", "failed", "blocked", "skipped"], default: "running", index: true },
   intent: { type: String, default: "", maxlength: 100 },
@@ -38,6 +39,9 @@ const AiTeamExecutionSchema = new Schema({
   // server-side rate overrides; this is not a provider invoice amount.
   estimatedCostUsd: { type: Number, min: 0, default: null },
   durationMs: { type: Number, min: 0, default: 0 },
+  // Monotonic activity cursor used to order independently persisted Collabs
+  // activity events across overlapping workers and reconnects.
+  activitySequence: { type: Number, min: 0, default: 0 },
   steps: { type: [AiTeamExecutionStepSchema], default: [] },
   startedAt: { type: Date, default: Date.now, index: true },
   createdAt: { type: Date, default: Date.now, index: true },
@@ -46,6 +50,7 @@ const AiTeamExecutionSchema = new Schema({
 
 AiTeamExecutionSchema.index({ userId: 1, createdAt: -1 })
 AiTeamExecutionSchema.index({ status: 1, createdAt: -1 })
+AiTeamExecutionSchema.index({ status: 1, trigger: 1, assignmentId: 1, startedAt: 1 })
 AiTeamExecutionSchema.index(
   { userId: 1, clientRequestId: 1 },
   { unique: true, partialFilterExpression: { clientRequestId: { $type: "string" } } },

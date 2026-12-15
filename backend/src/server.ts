@@ -32,6 +32,8 @@ import { scheduleAiTeamAutomations, runAiTeamAutomationsOnBoot } from "./schedul
 import { AiTeamConversation } from "./models/aiTeamConversation.js"
 import { AiTeamExecution } from "./models/aiTeamExecution.js"
 import { AiTeamSettings } from "./models/aiTeamSettings.js"
+import { AiTeamAssignment } from "./models/aiTeamAssignment.js"
+import { AiTeamActivityEvent } from "./models/aiTeamActivityEvent.js"
 import { AiEmailAnalysis } from "./models/aiEmailAnalysis.js"
 // import {
 //   scheduleReplyPoller,
@@ -49,6 +51,8 @@ import { AiEmailAnalysis } from "./models/aiEmailAnalysis.js"
       AiTeamConversation.createIndexes(),
       AiTeamExecution.createIndexes(),
       AiTeamSettings.createIndexes(),
+      AiTeamAssignment.createIndexes(),
+      AiTeamActivityEvent.createIndexes(),
       AiEmailAnalysis.createIndexes(),
     ])
 

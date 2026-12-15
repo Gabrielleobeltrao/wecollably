@@ -3,8 +3,10 @@ import mongoose from "mongoose"
 import { User, hasFollowups, hasOpenedNoReply } from "../models/user.js"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
+import { AiTeamActivityEvent } from "../models/aiTeamActivityEvent.js"
 import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { AiTeamPlatformControl } from "../models/aiTeamPlatformControl.js"
+import { AiTeamAssignment } from "../models/aiTeamAssignment.js"
 import { AiEmailAnalysis } from "../models/aiEmailAnalysis.js"
 import { Conversation } from "../models/conversation.js"
 import { InboxCategory } from "../models/inboxCategory.js"
@@ -20,6 +22,9 @@ import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { archiveConversationHandler, deleteConversationHandler, replyToConversationHandler, restoreConversationHandler, setConversationCategoryHandler, trashConversationHandler } from "./inbox.controller.js"
 import { sendCustomEmailHandler } from "./outreach.controller.js"
 import { getAiTeamPlatformControl } from "../services/aiTeamPlatformControl.js"
+import { serializeAiTeamAssignment, syncAiTeamAssignmentsFromSettings } from "../services/aiTeamAssignments.js"
+import { recordAiTeamEntityActivity, serializeAiTeamActivityEvent, trackAiTeamExecutionActivity } from "../services/aiTeamActivity.js"
+import { aiTeamChatScopeAllowsInboxOperation, aiTeamChatScopeAllowsPendingAction, isAiTeamChatScopeId } from "../services/aiTeamChatScopes.js"
 
 const MINUTE = 60_000
 const CATEGORIES_LIMIT = 40
@@ -178,6 +183,7 @@ function serializeConversation(conversation: any, includeMessages = false, execu
   return {
     id: String(conversation._id),
     title: String(conversation.title || "New conversation"),
+    collabId: isAiTeamChatScopeId(conversation.collabId) ? conversation.collabId : null,
     updatedAt: new Date(conversation.updatedAt || conversation.createdAt || Date.now()).toISOString(),
     preview: last?.metadata?.kind === "brand_recommendations"
       ? "Older brand-fit result retired; search the directory with specific terms."
@@ -239,9 +245,14 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
     ? await ensureMaxInboxAutoIndexSettings(userId, user)
     : initialSettings
   const indexedCount = await AiEmailAnalysis.countDocuments({ userId: new mongoose.Types.ObjectId(userId) })
+  const assignmentSettings = canAutoIndexInbox && isCreatorAccount
+    ? settings
+    : { ...settings, inboxAutoIndexEnabled: false, autoCategorizeEnabled: false, inboxDigestEnabled: false, inboxReplyTriageEnabled: false, inboxAutoReplyGiftOnlyEnabled: false }
+  const assignments = await syncAiTeamAssignmentsFromSettings(userId, assignmentSettings, userId)
   return res.json({
     settings: {
       inboxReadEnabled: settings?.inboxReadEnabled === true,
+      automationsEnabled: isCreatorAccount && settings?.automationsEnabled !== false,
       inboxEmbeddingEnabled: settings?.inboxEmbeddingEnabled === true,
       inboxAutoIndexEnabled: isCreatorAccount && settings?.inboxAutoIndexEnabled === true,
       inboxAutoIndexIndexedCount: Math.max(indexedCount, Number(settings?.inboxAutoIndexIndexedCount || 0)),
@@ -273,6 +284,7 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
     voyageConfigured: isVoyageConfigured(),
     voyageVectorSearchConfigured: isVoyageVectorSearchConfigured(),
     credits: getAiCreditsStatus(user),
+    assignments: assignments.map(serializeAiTeamAssignment),
     modelsByAgent: AI_AGENT_MODEL_CONFIG,
     categoriesLimit: CATEGORIES_LIMIT,
   })
@@ -369,6 +381,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
     : await getAiTeamSettings(userId)
   const boolField = (key: string, fallback: boolean) => body[key] === undefined ? fallback : body[key] === true
   const inboxReadEnabled = boolField("inboxReadEnabled", existing?.inboxReadEnabled === true)
+  const automationsEnabled = boolField("automationsEnabled", existing?.automationsEnabled !== false)
   let inboxEmbeddingEnabled = boolField("inboxEmbeddingEnabled", existing?.inboxEmbeddingEnabled === true)
   let inboxAutoIndexEnabled = existing?.inboxAutoIndexEnabled === true
   let inboxAutoIndexUserDisabled = existing?.inboxAutoIndexUserDisabled === true
@@ -420,6 +433,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
     brandOutreachMode = "custom"
   }
   if (!isCreatorAccount) {
+    if (body.automationsEnabled === true) return res.status(403).json({ error: "automatic_inbox_workflows_creator_only" })
     if (body.inboxAutoIndexEnabled === true || body.autoCategorizeEnabled === true || body.inboxDigestEnabled === true || body.inboxReplyTriageEnabled === true || body.inboxAutoReplyGiftOnlyEnabled === true || body.inboxAutoSharePrimaryAddressEnabled === true) {
       return res.status(403).json({ error: "automatic_inbox_workflows_creator_only" })
     }
@@ -462,6 +476,9 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   if ((inboxReplyTriageEnabled || inboxAutoReplyGiftOnlyEnabled || inboxAutoSharePrimaryAddressEnabled) && !activeMaxPlan) {
     return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
   }
+  if (automationsEnabled && !activeMaxPlan && body.automationsEnabled === true) {
+    return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
+  }
   if ((inboxReplyTriageEnabled || inboxAutoReplyGiftOnlyEnabled || inboxAutoSharePrimaryAddressEnabled) && !inboxReadEnabled) {
     return res.status(400).json({ error: "manager_inbox_triage_requires_read_permission" })
   }
@@ -485,6 +502,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   const settings = await AiTeamSettings.findOneAndUpdate(
     { userId: new mongoose.Types.ObjectId(userId) },
     { $set: {
+      automationsEnabled: isCreatorAccount && automationsEnabled,
       inboxReadEnabled,
       inboxEmbeddingEnabled,
       inboxAutoIndexEnabled,
@@ -533,7 +551,212 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
       $set: { inboxAutoIndexIndexedCount: 0 },
     })
   }
-  return res.json({ ok: true, settings, canAutoIndexInbox: activeMaxPlan, inboxAutoIndexPaused: inboxAutoIndexUserDisabled || !activeMaxPlan, voyageConfigured: isVoyageConfigured(), voyageVectorSearchConfigured: isVoyageVectorSearchConfigured(), credits: getAiCreditsStatus(user) })
+  const assignmentSettings = activeMaxPlan && isCreatorAccount
+    ? settings
+    : { ...settings, inboxAutoIndexEnabled: false, autoCategorizeEnabled: false, inboxDigestEnabled: false, inboxReplyTriageEnabled: false, inboxAutoReplyGiftOnlyEnabled: false }
+  const assignments = await syncAiTeamAssignmentsFromSettings(userId, assignmentSettings, userId)
+  return res.json({ ok: true, settings, assignments: assignments.map(serializeAiTeamAssignment), canAutoIndexInbox: activeMaxPlan, inboxAutoIndexPaused: inboxAutoIndexUserDisabled || !activeMaxPlan, voyageConfigured: isVoyageConfigured(), voyageVectorSearchConfigured: isVoyageVectorSearchConfigured(), credits: getAiCreditsStatus(user) })
+}
+
+/** Return the durable, account-scoped automation assignments for this Max Creator. */
+export async function listCreatorManagerAssignments(req: Request, res: Response) {
+  const userId = uid(req)
+  const user: any = await getAiTeamUser(userId)
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  if (String(user.role || "").toLowerCase() !== "creator") return res.status(403).json({ error: "automatic_inbox_workflows_creator_only" })
+  if (!isActiveMaxCreatorPlan(user)) return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
+  const settings = await getAiTeamSettings(userId)
+  const rows = await syncAiTeamAssignmentsFromSettings(userId, settings, userId)
+  const control: any = await getAiTeamPlatformControl()
+  const reviewConversation: any = await AiTeamConversation.findOne({
+    userId: new mongoose.Types.ObjectId(userId), systemKey: "inbox-reply-review",
+  }).select({ _id: 1, unreadCount: 1 }).lean()
+  return res.json({
+    assignments: rows.map(serializeAiTeamAssignment),
+    platformEnabled: control?.automationsEnabled !== false,
+    unreadReviewAlerts: {
+      conversationId: reviewConversation ? String(reviewConversation._id) : null,
+      count: Math.max(0, Number(reviewConversation?.unreadCount || 0)),
+    },
+  })
+}
+
+/** Return a small, owner-scoped execution history for one real assignment. */
+export async function listCreatorManagerAssignmentRuns(req: Request, res: Response) {
+  const userId = uid(req)
+  const user: any = await getAiTeamUser(userId)
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  if (String(user.role || "").toLowerCase() !== "creator") return res.status(403).json({ error: "automatic_inbox_workflows_creator_only" })
+  if (!isActiveMaxCreatorPlan(user)) return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "assignment_id_invalid" })
+
+  const assignment = await AiTeamAssignment.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(userId) }).select({ _id: 1 }).lean()
+  if (!assignment) return res.status(404).json({ error: "assignment_not_found" })
+  const limit = Math.min(20, Math.max(1, Math.floor(Number(req.query.limit) || 8)))
+  const rows: any[] = await AiTeamExecution.find({ userId: new mongoose.Types.ObjectId(userId), assignmentId: assignment._id })
+    .sort({ startedAt: -1, _id: -1 }).limit(limit)
+    .select({ status: 1, trigger: 1, startedAt: 1, completedAt: 1, durationMs: 1, inputTokens: 1, outputTokens: 1, estimatedCostUsd: 1, resultSummary: 1, errorCode: 1 })
+    .lean()
+  return res.json({ runs: rows.map((row) => ({
+    id: String(row._id), status: row.status, trigger: row.trigger,
+    startedAt: row.startedAt || row.createdAt || null, completedAt: row.completedAt || null,
+    durationMs: Number(row.durationMs || 0), inputTokens: Number(row.inputTokens || 0),
+    outputTokens: Number(row.outputTokens || 0),
+    estimatedCostUsd: typeof row.estimatedCostUsd === "number" ? row.estimatedCostUsd : null,
+    resultSummary: String(row.resultSummary || "").slice(0, 500), errorCode: row.errorCode || null,
+  })) })
+}
+
+/** Stream persisted Collabs activity for the authenticated Max creator only.
+ * EventSource resumes with Last-Event-ID; a fresh stream replays recent history. */
+export async function streamCreatorManagerActivity(req: Request, res: Response) {
+  if (!(await guardCreatorManager(req, res))) return
+  const userId = uid(req)
+  if (!mongoose.isValidObjectId(userId)) return res.status(401).json({ error: "unauthorized" })
+  const userObjectId = new mongoose.Types.ObjectId(userId)
+  const lastEventId = String(req.get("Last-Event-ID") || "").trim()
+  let cursor: mongoose.Types.ObjectId | null = mongoose.isValidObjectId(lastEventId)
+    ? new mongoose.Types.ObjectId(lastEventId)
+    : null
+  let closed = false
+  let polling = false
+  let lastHeartbeatAt = Date.now()
+  let timer: NodeJS.Timeout | null = null
+
+  res.status(200).set({
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  })
+  res.flushHeaders()
+  res.write("retry: 3000\n: connected\n\n")
+
+  const close = () => {
+    closed = true
+    if (timer) clearInterval(timer)
+  }
+  req.on("aborted", close)
+  res.on("close", close)
+  res.on("finish", close)
+
+  const poll = async () => {
+    if (closed || polling || res.writableEnded) return
+    polling = true
+    try {
+      const filter: any = { userId: userObjectId }
+      if (cursor) filter._id = { $gt: cursor }
+      const rows: any[] = await AiTeamActivityEvent.find(filter)
+        .sort(cursor ? { _id: 1 } : { _id: -1 })
+        .limit(cursor ? 100 : 20)
+        .lean()
+      if (!cursor) rows.reverse()
+      for (const row of rows) {
+        if (closed || res.writableEnded) break
+        const eventId = String(row._id)
+        res.write(`id: ${eventId}\ndata: ${JSON.stringify(serializeAiTeamActivityEvent(row))}\n\n`)
+        cursor = row._id
+      }
+      if (Date.now() - lastHeartbeatAt >= 15_000 && !closed && !res.writableEnded) {
+        res.write(": keep-alive\n\n")
+        lastHeartbeatAt = Date.now()
+      }
+    } catch (error: any) {
+      console.error("[ai-team/activity] stream poll failed:", String(error?.code || "activity_read_failed").slice(0, 100))
+      if (Date.now() - lastHeartbeatAt >= 15_000 && !closed && !res.writableEnded) {
+        res.write(": keep-alive\n\n")
+        lastHeartbeatAt = Date.now()
+      }
+    } finally {
+      polling = false
+    }
+  }
+
+  await poll()
+  if (!closed && !res.writableEnded) timer = setInterval(() => { void poll() }, 2_000)
+}
+
+/** Pause/resume a known assignment by updating its existing consent/settings source of truth. */
+export async function updateCreatorManagerAssignment(req: Request, res: Response) {
+  const userId = uid(req)
+  const user: any = await getAiTeamUser(userId)
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  if (String(user.role || "").toLowerCase() !== "creator") return res.status(403).json({ error: "automatic_inbox_workflows_creator_only" })
+  if (!isActiveMaxCreatorPlan(user)) return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "assignment_id_invalid" })
+
+  const { status, intervalHours } = req.body || {}
+  if (!["active", "paused"].includes(String(status))) return res.status(400).json({ error: "assignment_status_invalid" })
+  if (intervalHours !== undefined && (!Number.isInteger(intervalHours) || intervalHours < 1 || intervalHours > 168)) {
+    return res.status(400).json({ error: "assignment_interval_invalid" })
+  }
+
+  const settings: any = await getAiTeamSettings(userId)
+  const rows = await syncAiTeamAssignmentsFromSettings(userId, settings, userId)
+  const assignment: any = await AiTeamAssignment.findOne({
+    _id: req.params.id,
+    userId: new mongoose.Types.ObjectId(userId),
+    assignmentKey: "default",
+  }).lean()
+  if (!assignment || !rows.some((row: any) => String(row._id) === String(assignment._id))) {
+    return res.status(404).json({ error: "assignment_not_found" })
+  }
+
+  const active = status === "active"
+  const set: Record<string, unknown> = { lastUpdatedByUserId: new mongoose.Types.ObjectId(userId) }
+  switch (assignment.automationId) {
+    case "max-inbox-auto-index":
+      if (active && !settings?.inboxReadEnabled) return res.status(409).json({ error: "manager_inbox_read_required" })
+      set.inboxAutoIndexEnabled = active
+      set.inboxAutoIndexUserDisabled = !active
+      set.inboxAutoIndexInitializedAt = settings?.inboxAutoIndexInitializedAt || new Date()
+      if (active) set.nextInboxAutoIndexAt = new Date()
+      break
+    case "inbox-auto-categorize":
+      if (active && (!settings?.inboxReadEnabled || !settings?.inboxCategoryWriteEnabled)) return res.status(409).json({ error: "manager_auto_categorize_requires_permissions" })
+      set.autoCategorizeEnabled = active
+      if (intervalHours !== undefined) {
+        if (![1, 6, 12, 24].includes(intervalHours)) return res.status(400).json({ error: "manager_auto_interval_invalid" })
+        set.autoCategorizeIntervalHours = intervalHours
+      }
+      set.nextAutoCategorizeAt = active ? new Date() : null
+      break
+    case "inbox-digest":
+      if (active && !settings?.inboxReadEnabled) return res.status(409).json({ error: "manager_digest_requires_inbox_read" })
+      set.inboxDigestEnabled = active
+      if (intervalHours !== undefined) {
+        if (![24, 168].includes(intervalHours)) return res.status(400).json({ error: "manager_digest_interval_invalid" })
+        set.inboxDigestIntervalHours = intervalHours
+      }
+      set.nextInboxDigestAt = active ? new Date(Date.now() + Number(intervalHours ?? settings?.inboxDigestIntervalHours ?? 168) * 60 * MINUTE) : null
+      break
+    case "inbound-triage":
+      if (active && !settings?.inboxReadEnabled) return res.status(409).json({ error: "manager_inbox_triage_requires_read_permission" })
+      set.inboxReplyTriageEnabled = active
+      if (!active) {
+        // The event worker rechecks these settings before any reply side effect.
+        set.inboxAutoReplyGiftOnlyEnabled = false
+        set.inboxAutoSharePrimaryAddressEnabled = false
+      }
+      break
+    case "auto-reply":
+      if (active && (!settings?.inboxReadEnabled || !settings?.inboxReplyTriageEnabled || !settings?.inboxReplyEnabled)) {
+        return res.status(409).json({ error: "manager_safe_pr_reply_requires_triage_and_reply_permissions" })
+      }
+      set.inboxAutoReplyGiftOnlyEnabled = active
+      if (!active) set.inboxAutoSharePrimaryAddressEnabled = false
+      break
+    default:
+      return res.status(400).json({ error: "assignment_automation_unsupported" })
+  }
+
+  const updatedSettings: any = await AiTeamSettings.findOneAndUpdate(
+    { userId: new mongoose.Types.ObjectId(userId) },
+    { $set: set },
+    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+  ).lean()
+  const updatedAssignments = await syncAiTeamAssignmentsFromSettings(userId, updatedSettings, userId)
+  return res.json({ assignment: serializeAiTeamAssignment(updatedAssignments.find((row: any) => row.automationId === assignment.automationId)), assignments: updatedAssignments.map(serializeAiTeamAssignment) })
 }
 
 export async function listCreatorManagerConversations(req: Request, res: Response) {
@@ -547,9 +770,34 @@ export async function listCreatorManagerConversations(req: Request, res: Respons
 export async function createCreatorManagerConversation(req: Request, res: Response) {
   if (!(await guardCreatorManager(req, res))) return
   const userId = uid(req)
+  const requestedCollabId = req.body?.collabId == null || req.body?.collabId === "" ? null : String(req.body.collabId)
+  if (requestedCollabId && !isAiTeamChatScopeId(requestedCollabId)) return res.status(400).json({ error: "manager_chat_scope_invalid" })
+  if (requestedCollabId) {
+    const ownerId = new mongoose.Types.ObjectId(userId)
+    const existing = await AiTeamConversation.findOne({ userId: ownerId, collabId: requestedCollabId })
+    if (existing) return res.status(200).json({ conversation: serializeConversation(existing, true) })
+    const count = await AiTeamConversation.countDocuments({ userId })
+    if (count >= 200) return res.status(409).json({ error: "manager_conversation_limit_reached" })
+    try {
+      const conversation = await AiTeamConversation.findOneAndUpdate(
+        { userId: ownerId, collabId: requestedCollabId },
+        { $setOnInsert: { title: "New conversation", messages: [], unreadCount: 0 } },
+        { new: true, upsert: true, setDefaultsOnInsert: true },
+      )
+      return res.status(201).json({ conversation: serializeConversation(conversation, true) })
+    } catch (error: any) {
+      // A concurrent tab may have created this scoped thread after our first
+      // read. The unique account+Collab index makes that race converge safely.
+      if (error?.code === 11000) {
+        const existingAfterRace = await AiTeamConversation.findOne({ userId: ownerId, collabId: requestedCollabId })
+        if (existingAfterRace) return res.status(200).json({ conversation: serializeConversation(existingAfterRace, true) })
+      }
+      throw error
+    }
+  }
   const count = await AiTeamConversation.countDocuments({ userId })
   if (count >= 200) return res.status(409).json({ error: "manager_conversation_limit_reached" })
-  const conversation = await AiTeamConversation.create({ userId, title: "New conversation", messages: [], unreadCount: 0 })
+  const conversation = await AiTeamConversation.create({ userId, collabId: requestedCollabId, title: "New conversation", messages: [], unreadCount: 0 })
   return res.status(201).json({ conversation: serializeConversation(conversation, true) })
 }
 
@@ -606,13 +854,14 @@ function setInboxActionState(conversation: any, actionId: string, status: string
 
 async function recordInboxActionExecution({ conversation, userId, actionId, operation, status, durationMs, outputSummary }: {
   conversation: any; userId: string; actionId: string; operation: string; status: "succeeded" | "partial" | "failed"; durationMs: number; outputSummary: string
-}) {
+}): Promise<string | null> {
   try {
     const assistantMessage = (conversation.messages || []).find((message: any) => String(message?.metadata?.pendingAction?.actionId || "") === actionId)
     const executionId = String(assistantMessage?.executionId || "")
-    if (!mongoose.isValidObjectId(executionId)) return
+    if (!mongoose.isValidObjectId(executionId)) return null
     const execution: any = await AiTeamExecution.findOne({ _id: executionId, userId: new mongoose.Types.ObjectId(userId) })
-    if (!execution) return
+    if (!execution) return null
+    trackAiTeamExecutionActivity(execution, { recordStart: false })
     const toolByOperation: Record<string, string> = {
       reply: "send_creator_inbox_reply", compose: "send_creator_inbox_email", archive: "archive_creator_conversation", unarchive: "unarchive_creator_conversation",
       trash: "trash_creator_conversation", restore: "restore_creator_conversation",
@@ -629,10 +878,12 @@ async function recordInboxActionExecution({ conversation, userId, actionId, oper
     execution.completedAt = new Date()
     execution.durationMs = Math.max(Number(execution.durationMs || 0), Date.now() - new Date(execution.startedAt || Date.now()).getTime())
     await execution.save()
+    return executionId
   } catch (error) {
     // The email action has already run through the existing handler. A log
     // update must never turn a successful send into a failed user action.
     console.error("[ai-team] could not append inbox action to execution log", error)
+    return null
   }
 }
 
@@ -769,10 +1020,20 @@ async function decideCreatorInboxAction({ userId, conversationId, actionId, deci
       : operation === "compose"
         ? `Sent ${Number(actionResult?.sent || 0)} email(s)${failedCount ? `; ${failedCount} recipient(s) failed` : ""} through the existing inbox compose handler.`
         : String(actionResult?.message || `Confirmed ${operation.replace(/_/g, " ")} operation completed.`)
-    await recordInboxActionExecution({
+    const actionExecutionId = await recordInboxActionExecution({
       conversation, userId, actionId, operation, status: failedCount && Number(actionResult?.sent || 0) > 0 ? "partial" : "succeeded",
       durationMs: Date.now() - new Date(claimedAction.createdAt || Date.now()).getTime(), outputSummary: actionSummary,
     })
+    if (operation === "categorize" && actionExecutionId && mongoose.isValidObjectId(threadId)) {
+      await recordAiTeamEntityActivity({
+        userId,
+        executionId: actionExecutionId,
+        collabId: "inbox-operations-manager",
+        entityId: threadId,
+        changeType: "categorized",
+        entityLabel: String(claimedAction.inboxCategoryName || "Inbox category"),
+      })
+    }
 
     const sent = operation === "reply" ? (actionResult?.internal ? "Reply delivered inside WeCollably." : "Reply sent.")
       : operation === "compose" ? `Sent ${Number(actionResult?.sent || 0)} email(s)${failedCount ? `; ${failedCount} failed` : ""}.`
@@ -803,8 +1064,11 @@ export async function decideCreatorManagerAction(req: Request, res: Response) {
   if (decision !== "confirm" && decision !== "cancel") return res.status(400).json({ error: "manager_action_decision_invalid" })
   try {
     const ownerId = new mongoose.Types.ObjectId(uid(req))
-    const conversation: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: ownerId }).select({ pendingActions: 1 }).lean()
+    const conversation: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: ownerId }).select({ collabId: 1, pendingActions: 1 }).lean()
     const pendingAction: any = (conversation?.pendingActions || []).find((item: any) => String(item.actionId) === actionId)
+    if (conversation?.collabId && !aiTeamChatScopeAllowsPendingAction(conversation.collabId, pendingAction)) {
+      return res.status(403).json({ error: "manager_chat_scope_action_forbidden" })
+    }
     if (pendingAction?.type === "inbox_action") {
       const result = await decideCreatorInboxAction({ userId: uid(req), conversationId: req.params.id, actionId, decision, payload: req.body?.payload || {} })
       return res.json({ ok: true, ...result })
@@ -893,6 +1157,10 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   if (!user) return res.status(404).json({ error: "user_not_found" })
   const conversation: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(userId) })
   if (!conversation) return res.status(404).json({ error: "manager_conversation_not_found" })
+  if (conversation.collabId && !isAiTeamChatScopeId(conversation.collabId)) return res.status(403).json({ error: "manager_chat_scope_invalid" })
+  if (conversation.collabId && requestedInboxOperation && !aiTeamChatScopeAllowsInboxOperation(conversation.collabId, requestedInboxOperation)) {
+    return res.status(403).json({ error: "manager_chat_scope_action_forbidden" })
+  }
   if (await replayManagerRequest({ res, userId, conversationId: String(conversation._id), requestId, user })) return
   let selectedInboxSubject = ""
   let selectedInboxDraftPurpose: "followup" | "opened_noreply" | undefined
@@ -924,6 +1192,9 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
         return res.status(409).json({ error: "manager_inbox_selection_no_longer_available" })
       }
       const draftPurpose = String(selectorSource?.metadata?.draftPurpose || "")
+      if (conversation.collabId && requestedInboxOperation && !aiTeamChatScopeAllowsInboxOperation(conversation.collabId, requestedInboxOperation, draftPurpose)) {
+        return res.status(403).json({ error: "manager_chat_scope_action_forbidden" })
+      }
       if (draftPurpose) {
         if (requestedInboxOperation !== "reply" || !["followup", "opened_noreply"].includes(draftPurpose)) {
           return res.status(409).json({ error: "manager_inbox_selection_no_longer_available" })
@@ -955,6 +1226,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     if (error?.code === 11000 && await replayManagerRequest({ res, userId, conversationId: String(conversation._id), requestId, user })) return
     throw error
   }
+  trackAiTeamExecutionActivity(execution)
   conversation.messages.push({
     role: "user",
     content: visibleUserMessage,
@@ -973,6 +1245,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     selectedBrandContactEmails, selectedBrandBatchRecipients, selectedInboxConversationId: selectedInboxConversationId || null,
     selectedInboxOperation: requestedInboxOperation || null, selectedInboxRequestPrompt: requestedInboxPrompt || undefined,
     selectedInboxCategoryName: requestedInboxCategoryName || undefined, selectedInboxDraftPurpose,
+    collabId: conversation.collabId || null,
   }
   try {
     result = await executeCreatorManagerRequest({ user, conversation, prompt: executionPrompt, settings, execution, context: managerContext })
@@ -1012,7 +1285,7 @@ function serializeExecution(row: any, user?: any) {
   return {
     id: String(row._id), userId: String(row.userId), userName: [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.name || "Creator",
     userEmail: user?.email || "", plan: row.planSnapshot, conversationId: row.conversationId ? String(row.conversationId) : null,
-    automationId: row.automationId || null, trigger: row.trigger, status: row.status, intent: row.intent,
+    automationId: row.automationId || null, assignmentId: row.assignmentId ? String(row.assignmentId) : null, trigger: row.trigger, status: row.status, intent: row.intent,
     requestSummary: row.requestSummary, resultSummary: row.resultSummary, errorCode: row.errorCode || null,
     model: row.model || null, inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0),
     totalTokens: Number(row.inputTokens || 0) + Number(row.outputTokens || 0), creditsCharged: Number(row.creditsCharged || 0),
@@ -1356,7 +1629,7 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
 export async function getAdminAiTeamPlatformControl(_req: Request, res: Response) {
   try {
     const control: any = await getAiTeamPlatformControl()
-    return res.json({ managerChatEnabled: control?.managerChatEnabled !== false, updatedAt: control?.updatedAt || null })
+    return res.json({ managerChatEnabled: control?.managerChatEnabled !== false, automationsEnabled: control?.automationsEnabled !== false, updatedAt: control?.updatedAt || null })
   } catch (error) {
     console.error("[ai-team/admin/control] load failed:", error)
     return res.status(500).json({ error: "ai_team_control_load_failed" })
@@ -1364,23 +1637,30 @@ export async function getAdminAiTeamPlatformControl(_req: Request, res: Response
 }
 
 export async function updateAdminAiTeamPlatformControl(req: Request, res: Response) {
-  if (typeof req.body?.managerChatEnabled !== "boolean") {
-    return res.status(400).json({ error: "manager_chat_enabled_must_be_boolean" })
+  const patch: Record<string, boolean> = {}
+  if (req.body?.managerChatEnabled !== undefined) {
+    if (typeof req.body.managerChatEnabled !== "boolean") return res.status(400).json({ error: "manager_chat_enabled_must_be_boolean" })
+    patch.managerChatEnabled = req.body.managerChatEnabled
   }
+  if (req.body?.automationsEnabled !== undefined) {
+    if (typeof req.body.automationsEnabled !== "boolean") return res.status(400).json({ error: "automations_enabled_must_be_boolean" })
+    patch.automationsEnabled = req.body.automationsEnabled
+  }
+  if (!Object.keys(patch).length) return res.status(400).json({ error: "platform_control_update_required" })
   try {
     const adminId = (req.user as any)?._id
     const control: any = await AiTeamPlatformControl.findOneAndUpdate(
       { key: "global" },
       {
         $set: {
-          managerChatEnabled: req.body.managerChatEnabled,
+          ...patch,
           lastUpdatedByUserId: mongoose.isValidObjectId(adminId) ? new mongoose.Types.ObjectId(adminId) : null,
         },
         $setOnInsert: { key: "global" },
       },
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
     ).lean()
-    return res.json({ ok: true, managerChatEnabled: control?.managerChatEnabled !== false, updatedAt: control?.updatedAt || null })
+    return res.json({ ok: true, managerChatEnabled: control?.managerChatEnabled !== false, automationsEnabled: control?.automationsEnabled !== false, updatedAt: control?.updatedAt || null })
   } catch (error) {
     console.error("[ai-team/admin/control] update failed:", error)
     return res.status(500).json({ error: "ai_team_control_update_failed" })
@@ -1439,9 +1719,10 @@ function inboundReplyReviewReason(assessment: any, risk: ReturnType<typeof serve
   return "This message may need your decision or a personal response. I did not reply."
 }
 
-async function runCreatorInboundReplyTriageBatch(now = new Date()) {
+async function runCreatorInboundReplyTriageBatch(now = new Date(), shouldContinue: () => Promise<boolean> = async () => true) {
   const staleClaim = new Date(now.getTime() - 15 * MINUTE)
   for (let processed = 0; processed < 12; processed += 1) {
+    if (!await shouldContinue()) return
     const candidate: any = await Message.findOne({
       direction: "inbound",
       $or: [
@@ -1471,7 +1752,7 @@ async function runCreatorInboundReplyTriageBatch(now = new Date()) {
         AiTeamSettings.findOne({ userId: claimed.userId, inboxReadEnabled: true, inboxReplyTriageEnabled: true }).lean() as any,
         Conversation.findOne({ _id: claimed.conversationId, userId: claimed.userId, deletedAt: null }).lean() as any,
       ])
-      if (!user || String(user.role || "").toLowerCase() !== "creator" || !isActiveMaxCreatorPlan(user) || !settings || !conversation) {
+      if (!user || String(user.role || "").toLowerCase() !== "creator" || !isActiveMaxCreatorPlan(user) || !settings || settings.automationsEnabled === false || !conversation) {
         await Message.updateOne({ _id: claimed._id, managerReplyTriageStatus: "processing" }, { $set: { managerReplyTriageStatus: "skipped", managerReplyTriageProcessedAt: new Date() } })
         continue
       }
@@ -1485,16 +1766,11 @@ async function runCreatorInboundReplyTriageBatch(now = new Date()) {
         continue
       }
 
-      execution = await AiTeamExecution.create({
-        userId: claimed.userId,
-        automationId: "inbound-triage",
-        trigger: "event",
-        status: "running",
-        intent: "inbound_message_triage",
-        requestSummary: "Classify a newly received inbox message and assess whether the creator needs to act.",
-        planSnapshot: "max",
-        startedAt: new Date(startedAt),
-      })
+      execution = await createAutomationExecution(user, "inbound-triage", "event")
+      execution.startedAt = new Date(startedAt)
+      execution.intent = "inbound_message_triage"
+      execution.requestSummary = "Classify a newly received inbox message and assess whether the creator needs to act."
+      execution.planSnapshot = "max"
       const risk = serverDetectedReplyRisk(thread)
       const classifierStartedAt = Date.now()
       const { assessment, model, modelCalled, summary } = await analyzeCreatorInboundReplyMetadata({
@@ -1525,6 +1801,7 @@ async function runCreatorInboundReplyTriageBatch(now = new Date()) {
       const requestedAddress = assessment.requestsShippingAddress === true
       const currentSettings: any = await AiTeamSettings.findOne({
         userId: claimed.userId,
+        automationsEnabled: { $ne: false },
         inboxReadEnabled: true,
         inboxReplyTriageEnabled: true,
       }).lean()
@@ -1583,6 +1860,11 @@ async function runCreatorInboundReplyTriageBatch(now = new Date()) {
           : `Hi! Thank you for reaching out and offering the product. I’m happy to receive it as a gift with no obligation to publish content.${primaryAddress ? `\n\nShipping address:\n${primaryAddress}` : ""}\n\nThank you!`
         const html = `<p>${replyText.split("\n\n").map((part) => part.split("\n").map((line) => escapeManagerHtml(line)).join("<br>")).join("</p><p>")}</p>`
         execution.automationId = "auto-reply"
+        const autoReplyAssignment: any = await AiTeamAssignment.findOne({ userId: claimed.userId, automationId: "auto-reply", assignmentKey: "default" }).select({ _id: 1 }).lean()
+        execution.assignmentId = autoReplyAssignment?._id || null
+        if (autoReplyAssignment?._id) {
+          await AiTeamAssignment.updateOne({ _id: autoReplyAssignment._id, userId: claimed.userId }, { $set: { lastRunAt: new Date(startedAt), lastExecutionId: execution._id } })
+        }
         autoReplyAttempted = true
         await runManagerInboxController(replyToConversationHandler, {
           userId,
@@ -1694,26 +1976,80 @@ function escapeManagerHtml(value: unknown) {
 export async function runAiTeamAutomationsTick() {
   const now = new Date()
 
+  const platformAutomationsAreEnabled = async () => {
+    try {
+      const control: any = await getAiTeamPlatformControl()
+      return control?.automationsEnabled !== false
+    } catch (error: any) {
+      console.error("[ai-team] automation control unavailable; skipping new work:", String(error?.code || "control_read_failed").slice(0, 100))
+      return false
+    }
+  }
+
+  // Operational kill switch for background and event automations. This is
+  // intentionally independent from the user-facing Manager chat switch.
+  // Close abandoned traces so an interrupted scheduler run does not remain
+  // "running" forever after the lease has expired and another worker retries.
+  const interruptedBefore = new Date(now.getTime() - 20 * MINUTE)
+  const interruptedRuns: any[] = await AiTeamExecution.find({
+    status: "running", trigger: { $in: ["schedule", "event"] }, assignmentId: { $ne: null },
+    startedAt: { $lt: interruptedBefore },
+  }).sort({ startedAt: 1, _id: 1 }).limit(50).select({ _id: 1, startedAt: 1 }).lean()
+  for (const run of interruptedRuns) {
+    await AiTeamExecution.updateOne({ _id: run._id, status: "running" }, { $set: {
+      status: "failed",
+      errorCode: "worker_interrupted",
+      resultSummary: "The background worker stopped before this run could finish. The schedule can retry it safely.",
+      completedAt: now,
+      durationMs: Math.max(0, now.getTime() - new Date(run.startedAt || now).getTime()),
+    } })
+  }
+
+  if (!await platformAutomationsAreEnabled()) return
+
   // Process only newly received messages that were queued while the Creator
   // explicitly had inbox triage enabled. This is bounded per scheduler tick.
   try {
-    await runCreatorInboundReplyTriageBatch(now)
+    await runCreatorInboundReplyTriageBatch(now, platformAutomationsAreEnabled)
   } catch (error: any) {
     console.error("[ai-team] inbound reply triage queue failed:", String(error?.code || "queue_error").slice(0, 100))
   }
 
   // Materialize background inbox processing only for active Creator Max accounts.
   // Admin/demo workspaces may use the Manager chat, but are not scanned in the background.
-  const maxAccounts = User.find({
-    role: "Creator",
-    plan: "max",
-    $or: [{ planExpiresAt: null }, { planExpiresAt: { $exists: false } }, { planExpiresAt: { $gt: now } }],
-  }).select({ _id: 1, role: 1, plan: 1, planExpiresAt: 1 }).lean().cursor()
+  // Only find Max accounts that have not been initialized. Scanning every Max
+  // account and issuing an N+1 settings query every five minutes gets expensive
+  // as the customer base grows.
+  const maxAccounts = User.aggregate([
+    { $match: {
+      role: "Creator",
+      plan: "max",
+      $or: [{ planExpiresAt: null }, { planExpiresAt: { $exists: false } }, { planExpiresAt: { $gt: now } }],
+    } },
+    { $match: { $or: [
+      { planGrantedAt: { $exists: true, $ne: null } },
+      { $and: [
+        { "stripe.status": { $nin: ["canceled", "unpaid", "incomplete_expired"] } },
+        { $or: [{ "stripe.cancelAtPeriodEnd": { $ne: true } }, { "stripe.currentPeriodEnd": { $gt: now } }] },
+      ] },
+    ] } },
+    { $lookup: {
+      from: AiTeamSettings.collection.name,
+      localField: "_id",
+      foreignField: "userId",
+      as: "managerSettings",
+    } },
+    { $match: { "managerSettings.inboxAutoIndexInitializedAt": null } },
+    { $sort: { _id: 1 } },
+    { $limit: 100 },
+    { $project: { _id: 1, role: 1, plan: 1, planExpiresAt: 1 } },
+  ]).cursor({ batchSize: 100 })
   for await (const maxAccount of maxAccounts) {
     await ensureMaxInboxAutoIndexSettings(String((maxAccount as any)._id), maxAccount)
   }
 
   const autoIndexDue: any[] = await AiTeamSettings.find({
+    automationsEnabled: { $ne: false },
     inboxAutoIndexEnabled: true,
     inboxReadEnabled: true,
     inboxAutoIndexUserDisabled: { $ne: true },
@@ -1725,6 +2061,7 @@ export async function runAiTeamAutomationsTick() {
 
   let totalAutoIndexBatches = 0
   for (const candidate of autoIndexDue) {
+    if (!await platformAutomationsAreEnabled()) break
     if (totalAutoIndexBatches >= MAX_AUTO_INDEX_BATCHES_PER_TICK) break
     const leaseId = new mongoose.Types.ObjectId().toString()
     const leaseNow = new Date()
@@ -1757,9 +2094,20 @@ export async function runAiTeamAutomationsTick() {
 
       if (!await AiTeamSettings.exists({ _id: leased._id })) continue
       for (let batchIndex = 0; batchIndex < MAX_AUTO_INDEX_BATCHES_PER_ACCOUNT_TICK && totalAutoIndexBatches < MAX_AUTO_INDEX_BATCHES_PER_TICK; batchIndex += 1) {
+        if (!await platformAutomationsAreEnabled()) break
+        const heartbeatAt = new Date()
+        const heartbeat = await AiTeamSettings.updateOne({
+          _id: leased._id,
+          inboxAutoIndexLeaseId: leaseId,
+          automationsEnabled: { $ne: false },
+          inboxAutoIndexEnabled: true,
+          inboxAutoIndexUserDisabled: { $ne: true },
+          inboxReadEnabled: true,
+        }, { $set: { inboxAutoIndexLeaseUntil: new Date(heartbeatAt.getTime() + AUTO_INDEX_LEASE_MS) } })
+        if (!heartbeat.matchedCount) break
         const currentSettings: any = await AiTeamSettings.findById(leased._id).lean()
         const currentUser: any = await getAiTeamUser(String(leased.userId))
-        if (!currentSettings?.inboxAutoIndexEnabled || currentSettings?.inboxAutoIndexUserDisabled || !currentSettings?.inboxReadEnabled || !currentUser || !isActiveMaxCreatorPlan(currentUser)) break
+        if (currentSettings?.automationsEnabled === false || !currentSettings?.inboxAutoIndexEnabled || currentSettings?.inboxAutoIndexUserDisabled || !currentSettings?.inboxReadEnabled || !currentUser || !isActiveMaxCreatorPlan(currentUser)) break
         const result = await runMaxInboxAutoIndexBatch({ user: currentUser, settings: currentSettings })
         totalAutoIndexBatches += 1
         if (!result.hasMore) break
@@ -1778,15 +2126,33 @@ export async function runAiTeamAutomationsTick() {
     }
   }
 
-  const autoDue: any[] = await AiTeamSettings.find({ autoCategorizeEnabled: true, inboxReadEnabled: true, inboxCategoryWriteEnabled: true, nextAutoCategorizeAt: { $lte: now } }).limit(5).lean()
+  const autoDue: any[] = await AiTeamSettings.find({
+    automationsEnabled: { $ne: false }, autoCategorizeEnabled: true, inboxReadEnabled: true,
+    inboxCategoryWriteEnabled: true, nextAutoCategorizeAt: { $lte: now },
+    $or: [{ autoCategorizeLeaseUntil: null }, { autoCategorizeLeaseUntil: { $lte: now } }],
+  }).sort({ nextAutoCategorizeAt: 1, _id: 1 }).limit(5).lean()
   for (const settings of autoDue) {
-    const next = new Date(Date.now() + Number(settings.autoCategorizeIntervalHours || 24) * 60 * MINUTE)
-    const locked = await AiTeamSettings.findOneAndUpdate({ _id: settings._id, nextAutoCategorizeAt: settings.nextAutoCategorizeAt }, { $set: { nextAutoCategorizeAt: next } }, { new: true })
+    if (!await platformAutomationsAreEnabled()) break
+    if (settings.automationsEnabled === false) continue
+    const leaseId = new mongoose.Types.ObjectId().toString()
+    const leaseStartedAt = new Date()
+    const locked = await AiTeamSettings.findOneAndUpdate({
+      _id: settings._id,
+      automationsEnabled: { $ne: false },
+      autoCategorizeEnabled: true,
+      nextAutoCategorizeAt: settings.nextAutoCategorizeAt,
+      $or: [{ autoCategorizeLeaseUntil: null }, { autoCategorizeLeaseUntil: { $lte: leaseStartedAt } }],
+    }, { $set: { autoCategorizeLeaseId: leaseId, autoCategorizeLeaseUntil: new Date(leaseStartedAt.getTime() + 15 * MINUTE) } }, { new: true }).lean()
     if (!locked) continue
     const user: any = await getAiTeamUser(String(settings.userId))
     if (!user || !isActiveMaxCreatorPlan(user)) {
       if (!user || String(user.role || "").toLowerCase() !== "creator") {
-        await AiTeamSettings.updateOne({ _id: settings._id }, { $set: { autoCategorizeEnabled: false } })
+        await AiTeamSettings.updateOne({ _id: settings._id, autoCategorizeLeaseId: leaseId }, { $set: { autoCategorizeEnabled: false }, $unset: { autoCategorizeLeaseId: 1, autoCategorizeLeaseUntil: 1 } })
+      } else {
+        await AiTeamSettings.updateOne({ _id: settings._id, autoCategorizeLeaseId: leaseId }, {
+          $set: { nextAutoCategorizeAt: new Date(Date.now() + 24 * 60 * MINUTE) },
+          $unset: { autoCategorizeLeaseId: 1, autoCategorizeLeaseUntil: 1 },
+        })
       }
       continue
     }
@@ -1799,7 +2165,13 @@ export async function runAiTeamAutomationsTick() {
       const inboxReadDurationMs = Math.max(0, Date.now() - inboxReadStartedAt)
       if (!pendingMessages.length) {
         // A scheduled poll with nothing to categorize is not an execution.
-        await AiTeamSettings.updateOne({ _id: settings._id }, { $set: { lastAutoCategorizeAt: now } })
+        await AiTeamSettings.updateOne({ _id: settings._id, autoCategorizeLeaseId: leaseId }, {
+          $set: {
+            lastAutoCategorizeAt: now,
+            nextAutoCategorizeAt: new Date(Date.now() + Number(settings.autoCategorizeIntervalHours || 24) * 60 * MINUTE),
+          },
+          $unset: { autoCategorizeLeaseId: 1, autoCategorizeLeaseUntil: 1 },
+        })
         continue
       }
 
@@ -1820,8 +2192,9 @@ export async function runAiTeamAutomationsTick() {
       const nextCategorizeAt = pendingMessages.length >= 8
         ? new Date(Date.now() + 5 * MINUTE)
         : new Date(Date.now() + Number(settings.autoCategorizeIntervalHours || 24) * 60 * MINUTE)
-      await AiTeamSettings.updateOne({ _id: settings._id, autoCategorizeEnabled: true, autoCategorizeIntervalHours: settings.autoCategorizeIntervalHours }, {
+      await AiTeamSettings.updateOne({ _id: settings._id, autoCategorizeLeaseId: leaseId, autoCategorizeEnabled: true }, {
         $set: { lastAutoCategorizeAt: now, nextAutoCategorizeAt: nextCategorizeAt },
+        $unset: { autoCategorizeLeaseId: 1, autoCategorizeLeaseUntil: 1 },
       })
     } catch (error: any) {
       // Preserve an execution trace for real scan/classification failures, but
@@ -1851,46 +2224,99 @@ export async function runAiTeamAutomationsTick() {
       execution.status = "failed"; execution.errorCode = String(error?.code || "automation_failed").slice(0, 100)
       execution.resultSummary = "The scheduled inbox classification did not complete; no outbound email was sent."
       execution.completedAt = new Date(); execution.durationMs = Math.max(0, execution.completedAt.getTime() - new Date(execution.startedAt || now).getTime()); await execution.save()
-      await AiTeamSettings.updateOne({ _id: settings._id, autoCategorizeEnabled: true, autoCategorizeIntervalHours: settings.autoCategorizeIntervalHours }, { $set: { nextAutoCategorizeAt: new Date(Date.now() + 15 * MINUTE) } })
+      await AiTeamSettings.updateOne({ _id: settings._id, autoCategorizeLeaseId: leaseId }, {
+        $set: { nextAutoCategorizeAt: new Date(Date.now() + 15 * MINUTE) },
+        $unset: { autoCategorizeLeaseId: 1, autoCategorizeLeaseUntil: 1 },
+      })
       console.error("[ai-team] scheduled inbox categorization failed:", error?.code || error)
     }
   }
 
-  const digestDue: any[] = await AiTeamSettings.find({ inboxDigestEnabled: true, inboxReadEnabled: true, nextInboxDigestAt: { $lte: now } }).limit(5).lean()
+  const digestDue: any[] = await AiTeamSettings.find({
+    automationsEnabled: { $ne: false }, inboxDigestEnabled: true, inboxReadEnabled: true,
+    nextInboxDigestAt: { $lte: now },
+    $or: [{ inboxDigestLeaseUntil: null }, { inboxDigestLeaseUntil: { $lte: now } }],
+  }).sort({ nextInboxDigestAt: 1, _id: 1 }).limit(5).lean()
   for (const settings of digestDue) {
-    const next = new Date(Date.now() + Number(settings.inboxDigestIntervalHours || 168) * 60 * MINUTE)
-    const locked = await AiTeamSettings.findOneAndUpdate({ _id: settings._id, nextInboxDigestAt: settings.nextInboxDigestAt }, { $set: { nextInboxDigestAt: next } }, { new: true })
+    if (!await platformAutomationsAreEnabled()) break
+    if (settings.automationsEnabled === false) continue
+    const leaseId = new mongoose.Types.ObjectId().toString()
+    const leaseStartedAt = new Date()
+    const locked: any = await AiTeamSettings.findOneAndUpdate({
+      _id: settings._id,
+      automationsEnabled: { $ne: false },
+      inboxDigestEnabled: true,
+      inboxReadEnabled: true,
+      nextInboxDigestAt: settings.nextInboxDigestAt,
+      $or: [{ inboxDigestLeaseUntil: null }, { inboxDigestLeaseUntil: { $lte: leaseStartedAt } }],
+    }, { $set: { inboxDigestLeaseId: leaseId, inboxDigestLeaseUntil: new Date(leaseStartedAt.getTime() + 15 * MINUTE) } }, { new: true }).lean()
     if (!locked) continue
     const user: any = await getAiTeamUser(String(settings.userId))
     if (!user || !isActiveMaxCreatorPlan(user)) {
       if (!user || String(user.role || "").toLowerCase() !== "creator") {
-        await AiTeamSettings.updateOne({ _id: settings._id }, { $set: { inboxDigestEnabled: false } })
+        await AiTeamSettings.updateOne({ _id: settings._id, inboxDigestLeaseId: leaseId }, {
+          $set: { inboxDigestEnabled: false },
+          $unset: { inboxDigestLeaseId: 1, inboxDigestLeaseUntil: 1 },
+        })
+      } else {
+        await AiTeamSettings.updateOne({ _id: settings._id, inboxDigestLeaseId: leaseId }, {
+          $set: { nextInboxDigestAt: new Date(Date.now() + 24 * 60 * MINUTE) },
+          $unset: { inboxDigestLeaseId: 1, inboxDigestLeaseUntil: 1 },
+        })
       }
       continue
     }
-    const digestReadStartedAt = Date.now()
-    const messages = await loadNewInboundForDigest(String(settings.userId), settings.lastInboxDigestAt || null)
-    const digestReadDurationMs = Math.max(0, Date.now() - digestReadStartedAt)
-    if (!messages.length) { await AiTeamSettings.updateOne({ _id: settings._id }, { $set: { lastInboxDigestAt: now } }); continue }
-    const execution: any = await createAutomationExecution(user, "inbox-digest")
-    execution.startedAt = new Date(digestReadStartedAt)
-    execution.intent = "inbox_digest"
-    execution.requestSummary = `Scheduled inbox digest for ${messages.length} new inbound messages.`
+    let execution: any = null
     try {
+      const digestReadStartedAt = Date.now()
+      const messages = await loadNewInboundForDigest(String(settings.userId), settings.lastInboxDigestAt || null)
+      const digestReadDurationMs = Math.max(0, Date.now() - digestReadStartedAt)
+      if (!messages.length) {
+        await AiTeamSettings.updateOne({ _id: settings._id, inboxDigestLeaseId: leaseId }, {
+          $set: {
+            lastInboxDigestAt: now,
+            nextInboxDigestAt: new Date(Date.now() + Number(settings.inboxDigestIntervalHours || 168) * 60 * MINUTE),
+          },
+          $unset: { inboxDigestLeaseId: 1, inboxDigestLeaseUntil: 1 },
+        })
+        continue
+      }
+      execution = await createAutomationExecution(user, "inbox-digest")
+      execution.startedAt = new Date(digestReadStartedAt)
+      execution.intent = "inbox_digest"
+      execution.requestSummary = `Scheduled inbox digest for ${messages.length} new inbound messages.`
       const result = await createScheduledDigest({ user, settings, messages, execution, inboxReadDurationMs: digestReadDurationMs })
       if (result) {
-        await appendAutomationMessage({ userId: String(settings.userId), systemKey: "inbox-digest", title: "Inbox digest", text: result.text, executionId: execution._id })
+        const digestAnchor = settings.lastInboxDigestAt ? new Date(settings.lastInboxDigestAt).toISOString() : "initial"
+        await appendAutomationMessage({
+          userId: String(settings.userId), systemKey: "inbox-digest", title: "Inbox digest",
+          text: result.text, executionId: execution._id,
+          dedupeKey: `scheduled-inbox-digest:${settings.userId}:${digestAnchor}`,
+          metadata: { kind: "inbox_digest", summary: "Scheduled summary of recent inbound email." },
+        })
         execution.status = "succeeded"
         execution.resultSummary = `Summarized ${messages.length} new inbound messages in the user's Manager chat.`
         execution.completedAt = new Date()
         execution.durationMs = Math.max(0, execution.completedAt.getTime() - new Date(execution.startedAt || now).getTime())
         await execution.save()
       }
-      await AiTeamSettings.updateOne({ _id: settings._id }, { $set: { lastInboxDigestAt: now } })
+      await AiTeamSettings.updateOne({ _id: settings._id, inboxDigestLeaseId: leaseId, inboxDigestEnabled: true }, {
+        $set: {
+          lastInboxDigestAt: now,
+          nextInboxDigestAt: new Date(Date.now() + Number(settings.inboxDigestIntervalHours || 168) * 60 * MINUTE),
+        },
+        $unset: { inboxDigestLeaseId: 1, inboxDigestLeaseUntil: 1 },
+      })
     } catch (error: any) {
-      execution.status = "failed"; execution.errorCode = String(error?.code || "automation_failed").slice(0, 100)
-      execution.resultSummary = "The scheduled inbox digest did not complete."
-      execution.completedAt = new Date(); execution.durationMs = Math.max(0, execution.completedAt.getTime() - new Date(execution.startedAt || now).getTime()); await execution.save()
+      if (execution) {
+        execution.status = "failed"; execution.errorCode = String(error?.code || "automation_failed").slice(0, 100)
+        execution.resultSummary = "The scheduled inbox digest did not complete."
+        execution.completedAt = new Date(); execution.durationMs = Math.max(0, execution.completedAt.getTime() - new Date(execution.startedAt || now).getTime()); await execution.save().catch(() => undefined)
+      }
+      await AiTeamSettings.updateOne({ _id: settings._id, inboxDigestLeaseId: leaseId }, {
+        $set: { nextInboxDigestAt: new Date(Date.now() + 15 * MINUTE) },
+        $unset: { inboxDigestLeaseId: 1, inboxDigestLeaseUntil: 1 },
+      })
       console.error("[ai-team] scheduled inbox digest failed:", error?.code || error)
     }
   }

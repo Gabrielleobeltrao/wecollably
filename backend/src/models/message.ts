@@ -100,6 +100,7 @@ MessageSchema.index({ userId: 1, direction: 1, _id: 1 })
 MessageSchema.index({ messageId: 1 })
 MessageSchema.index({ managerAutoReplySourceMessageId: 1 }, { unique: true, partialFilterExpression: { managerAutoReplySourceMessageId: { $type: "objectId" } } })
 MessageSchema.index({ direction: 1, managerReplyTriageStatus: 1, managerReplyTriageClaimedAt: 1, _id: 1 })
+MessageSchema.index({ direction: 1, managerReplyTriageStatus: 1, _id: 1 })
 MessageSchema.index({ toAddress: 1, provider: 1, direction: 1, status: 1, updatedAt: -1 })
 MessageSchema.index({ "openEvents.ip": 1, "openEvents.at": -1 })
 MessageSchema.index(
