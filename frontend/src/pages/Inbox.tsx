@@ -860,11 +860,15 @@ export default function Inbox() {
   }, [items])
 
   useEffect(() => {
-    let user: any = null
-    try { user = JSON.parse(localStorage.getItem("user") || "null") } catch { /* signed out */ }
+    let user: { role?: unknown; plan?: unknown } | null = null
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem("user") || "null")
+      if (parsed && typeof parsed === "object") user = parsed as { role?: unknown; plan?: unknown }
+    } catch { /* signed out */ }
     if (!user || !["Creator", "Adm"].includes(String(user.role || "")) || String(user.plan || "").toLowerCase() !== "max") return
 
     const stream = new EventSource(`${API_ORIGIN}/ai-team/manager/activity`, { withCredentials: true })
+    const presenceTimers = inboxPresenceTimers.current
     stream.onmessage = (message) => {
       if (seenInboxActivityIds.current.has(message.lastEventId)) return
       seenInboxActivityIds.current.add(message.lastEventId)
@@ -878,15 +882,15 @@ export default function Inbox() {
           : "AI removed inbox category"
         const expiresAt = Date.now() + INBOX_ACTIVITY_TTL_MS
         setInboxPresence(current => ({ ...current, [event.entityId!]: { message: changeMessage, expiresAt } }))
-        const previousTimer = inboxPresenceTimers.current.get(event.entityId)
+        const previousTimer = presenceTimers.get(event.entityId)
         if (previousTimer) window.clearTimeout(previousTimer)
-        inboxPresenceTimers.current.set(event.entityId, window.setTimeout(() => {
+        presenceTimers.set(event.entityId, window.setTimeout(() => {
           setInboxPresence(current => {
             const next = { ...current }
             if (next[event.entityId!]?.expiresAt === expiresAt) delete next[event.entityId!]
             return next
           })
-          inboxPresenceTimers.current.delete(event.entityId!)
+          presenceTimers.delete(event.entityId!)
         }, INBOX_ACTIVITY_TTL_MS))
 
         if (!inboxItemIdsRef.current.has(event.entityId)) {
@@ -900,8 +904,8 @@ export default function Inbox() {
     }
     return () => {
       stream.close()
-      inboxPresenceTimers.current.forEach(timer => window.clearTimeout(timer))
-      inboxPresenceTimers.current.clear()
+      presenceTimers.forEach(timer => window.clearTimeout(timer))
+      presenceTimers.clear()
       if (inboxToastTimer.current) window.clearTimeout(inboxToastTimer.current)
     }
   }, [])
