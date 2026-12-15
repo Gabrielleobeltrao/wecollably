@@ -252,7 +252,6 @@ function App() {
 
           <Route element={<PlatformAdminAccountRoute />}>
             <Route path="/adm" element={<Layout><AdmDashboard /></Layout>} />
-            <Route path="/adm/ai-logs" element={<Navigate to="/adm/ai-team/executions" replace />} />
             <Route path="/adm/brands" element={<Layout><AdmBrands /></Layout>} />
             <Route path="/adm/users" element={<Layout><AdmUsers /></Layout>} />
             <Route path="/adm/emails" element={<Layout><AdmEmails /></Layout>} />

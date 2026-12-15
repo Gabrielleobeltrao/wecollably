@@ -12,6 +12,14 @@ Reutilizar registro de agentes, tracing, AI Studio, chat, serviços, banco, jobs
 
 Evidência desta fase: `npm run build` passou no backend e frontend. Lint do repositório não passa por erros existentes em diversos arquivos; veja `PROGRESS.md`.
 
+## Fatos verificados — fase 2
+- O runtime em `backend/src/services/aiTeamManager.ts` usa um `ManagerPlan` tipado e uma chamada do General Manager para pedidos não triviais. Ações determinísticas de baixo risco podem ser resolvidas antes do planner. O plano escolhe um branch backend conhecido; texto do modelo nunca chama ferramenta arbitrária.
+- `plannerPrompt` limita histórico recente, remove respostas factuais de conta do contexto e envia capacidades/rotas permitidas. Handlers de perfil, templates, inbox e outreach voltam a validar plano, propriedade, consentimento, permissão e confirmação no servidor.
+- Outreach já aceita um conjunto solicitado de marcas sem teto fixo; resolve tags existentes exatamente, consulta histórico da conta, reutiliza template inicial e ignora o Pitch Writer quando usa texto completo fornecido. Envio precisa de intenção explícita e permissão; seletores resolvem contatos ambíguos e uma ação pendente é reivindicada atomicamente para impedir envio duplicado.
+- O chat não tem ação de agendamento/follow-up recorrente. `delegate_agent` está `Planned`, e o runtime não executa dispatch recursivo; portanto não há ciclo/delegação ilimitada a conter ainda.
+- Evidência desta fase: revisão dos caminhos no serviço e `npm run build` backend concluído. `backend/package.json` não define suite de testes. Não foram enviados e-mails reais.
+- Limitação: o registry do planner e o dispatch do serviço são contratos declarativos mais branches explícitos, não um executor genérico de grafo. O executor de workflows persistentes da fase 4 precisa permanecer separado e não deve alterar a semântica atual do chat.
+
 ## Shared execution
 Registro de Collabs: ID estável, nome, avatar, role (LEAD/MANAGER/SPECIALIST), descrição, capacidades, inputs/outputs, condições de acionamento e exclusão, tools e delegações permitidas, suporte a chat/automação. Lead roteia intenção: tarefa simples -> especialista; processo -> manager; operação determinística -> tool autorizada; recorrência -> proposta de Assignment. Manager pode chamar especialistas compartilhados e tools; scheduler chama manager ou especialista diretamente. Limitar profundidade, ciclos, chamadas, tempo e orçamento. Origem explícita: chat, scheduled, event, manual assignment. Validação server-side, não confiar em LLM para autorização.
 
@@ -32,3 +40,9 @@ Preencher durante implementação: data, fase, decisão, evidência no código, 
 - Evidência: `AI_TEAM_AGENTS`, `AI_TEAM_COLLAB_IDENTITIES`, `getAiTeamCollabIdentity`, `serializeExecutionSteps` e `getAdminAiTeamCatalog`.
 - Tradeoff: respostas e traces antigos são apresentados com a identidade atual do ID canônico; snapshots históricos não guardam nomes/avatars antigos. Isso evita migration e mantém consistência atual entre chat/admin.
 - Pendência: validar se produto deseja preservar snapshots históricos da identidade; por ora não é necessário e não altera dados armazenados.
+
+### 2026-12-14 — Fase 2, roteamento do Manager
+- Decisão: manter uma única ação tipada por solicitação do chat e reutilizar handlers backend existentes. Não adicionar um segundo Manager LLM para Reach/Echo/Scout antes de provar que a coordenação determinística atual não cobre o processo.
+- Evidência: enum `ManagerAction`, schema `MANAGER_PLAN_SCHEMA`, `plannerPrompt`, branches de `executeCreatorManagerRequest`, `executeBrandEmailSendWorkflow`, confirmação `executePendingBrandSendChoice` e ferramenta `dispatch_registered_route`.
+- Tradeoff: perguntas compostas que precisem de vários domínios ainda podem exigir mais de uma interação; lotes de outreach já são executados em uma tarefa única. Não há paralelismo multi-agente no chat atual.
+- Pendência: fase 3 define os limites e uso efetivo de Reach/Echo/Scout/Sort; fase 4 tratará recorrência, persistência, pausa, retries e eventos.

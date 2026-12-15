@@ -139,6 +139,8 @@ export default function CreatorManagerChat() {
   const panelRef = useRef<HTMLElement | null>(null)
   const messagesScrollRef = useRef<HTMLDivElement | null>(null)
   const messageScrollPositionsRef = useRef(new Map<string, number>())
+  const submittedSelectorMessageIdsRef = useRef(new Set<string>())
+  const pendingAutoScrollConversationIdRef = useRef<string | null>(null)
   const [showScrollToLatest, setShowScrollToLatest] = useState(false)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const mediaStreamRef = useRef<MediaStream | null>(null)
@@ -304,6 +306,19 @@ export default function CreatorManagerChat() {
     updateMessageScrollState(messagesScrollRef.current)
   }, [open, selectedConversation?.messages.length])
 
+  useLayoutEffect(() => {
+    if (!open || !selectedId || pendingAutoScrollConversationIdRef.current !== selectedId) return
+    const scrollBox = messagesScrollRef.current
+    if (!scrollBox) return
+    // Selector replies should immediately become the visible user message, with
+    // the Manager's thinking state below it. A direct scroll avoids smooth-scroll
+    // being interrupted when the response changes the height of the message list.
+    scrollBox.scrollTop = scrollBox.scrollHeight
+    messageScrollPositionsRef.current.set(selectedId, scrollBox.scrollTop)
+    pendingAutoScrollConversationIdRef.current = null
+    updateMessageScrollState(scrollBox)
+  }, [open, selectedId, selectedConversation?.messages.length])
+
   useEffect(() => {
     if (!managerToast) return
     const id = managerToast.id
@@ -437,6 +452,9 @@ export default function CreatorManagerChat() {
 
   async function submitManagerRequest(content: string, context?: { selectedBrandId?: string; selectedBrandIds?: string[]; selectedTemplateId?: string; selectedBrandContactEmails?: string[]; selectedBrandBatchRecipients?: Array<{ brandId: string; emails: string[] }>; selectedInboxConversationId?: string; selectedInboxOperation?: string; selectedInboxRequestPrompt?: string; selectedInboxCategoryName?: string; selectorResponseSourceMessageId?: string; selectorResponseLabel?: string }) {
     if (!content || sendingRef.current || sending) return
+    const selectorSourceId = context?.selectorResponseSourceMessageId?.trim()
+    if (selectorSourceId && submittedSelectorMessageIdsRef.current.has(selectorSourceId)) return
+    if (selectorSourceId) submittedSelectorMessageIdsRef.current.add(selectorSourceId)
     if (selectedConversation?.id === DEMO_TEMPLATES_PREVIEW_ID) {
       const createdAt = new Date().toISOString()
       const userMessage: ChatMessage = { id: `local-${Date.now()}`, role: "user", content, executionId: null, createdAt }
@@ -464,6 +482,7 @@ export default function CreatorManagerChat() {
           steps: [{ agentId: "general-manager", agentName: "General Manager", kind: "manager", status: "succeeded", promptSummary: "Interpret the reply with the previous clarification and decide whether it answers that question or starts a new request.", outputSummary: "Live behavior is routed through normal Manager planning and server validation; this local preview did not run an action.", durationMs: 0, inputTokens: 0, outputTokens: 0 }],
         },
       }
+      pendingAutoScrollConversationIdRef.current = DEMO_TEXT_CHOICE_PREVIEW_ID
       setConversations((items) => items.map((conversation) => conversation.id !== DEMO_TEXT_CHOICE_PREVIEW_ID ? conversation : {
         ...conversation, preview: content, updatedAt: createdAt, messages: [...conversation.messages, userMessage, assistantMessage],
       }))
@@ -490,6 +509,7 @@ export default function CreatorManagerChat() {
       const conversationId = conversation.id
       if (context?.selectorResponseSourceMessageId) optimisticSelectorResponse = { conversationId, messageId: userMessage.id }
       const title = conversation.title === "New conversation" ? makeTitle(displayContent) : conversation.title
+      pendingAutoScrollConversationIdRef.current = conversationId
       setConversations((items) => items.map((item) => item.id === conversationId
         ? { ...item, title, preview: displayContent, updatedAt: new Date().toISOString(), messages: [...item.messages, userMessage] }
         : item))
@@ -501,6 +521,7 @@ export default function CreatorManagerChat() {
       if (assistant.metadata?.kind === "profile_updated") {
         window.dispatchEvent(new Event("wecollably:creator-profile-updated"))
       }
+      pendingAutoScrollConversationIdRef.current = conversationId
       setConversations((items) => items.map((item) => item.id === conversationId
         ? { ...item, title, preview: assistant.content, updatedAt: new Date().toISOString(), messages: [...item.messages, assistant] }
         : item))
@@ -554,6 +575,7 @@ export default function CreatorManagerChat() {
         }
       }
     } catch (cause: any) {
+      if (selectorSourceId) submittedSelectorMessageIdsRef.current.delete(selectorSourceId)
       setError(friendlyError(cause))
       if (conversation) {
         const failed: ChatMessage = { id: `error-${Date.now()}`, role: "assistant", content: friendlyError(cause), executionId: null, createdAt: new Date().toISOString() }
@@ -1104,12 +1126,14 @@ export default function CreatorManagerChat() {
   }
 
   function scrollToLatestMessageFor(conversationId: string) {
+    pendingAutoScrollConversationIdRef.current = conversationId
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (currentView.current.selectedId !== conversationId) return
       const scrollBox = messagesScrollRef.current
       if (!scrollBox) return
-      scrollBox.scrollTo({ top: scrollBox.scrollHeight, behavior: "smooth" })
-      messageScrollPositionsRef.current.set(conversationId, scrollBox.scrollHeight)
+      scrollBox.scrollTop = scrollBox.scrollHeight
+      messageScrollPositionsRef.current.set(conversationId, scrollBox.scrollTop)
+      pendingAutoScrollConversationIdRef.current = null
       updateMessageScrollState(scrollBox)
     }))
   }
@@ -1712,7 +1736,7 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
     <p className="whitespace-pre-wrap text-sm leading-6 text-[#514a66]">{message.content}</p>
     {knowledgeSources.length > 0 && <section className="mt-3 space-y-2" aria-label="Published WeCollab guidance used"><p className="flex items-center gap-1.5 text-[12px] font-extrabold uppercase tracking-wide text-[#776398]"><BookOpen size={11} /> WeCollab guidance</p>{knowledgeSources.map((source) => <article key={source.id} className="rounded-xl border border-[#e9e2f0] bg-[#fbf9fd] p-2.5"><div className="flex flex-wrap items-center gap-1.5"><span className="rounded-full bg-[#f1edf8] px-2 py-0.5 text-[11px] font-bold uppercase text-[#66558f]">{source.kind === "tutorial" ? "Guide" : "Playbook"}</span><span className="text-[12px] font-bold text-[#49415f]">{source.title}</span><span className="ml-auto text-[11px] text-[#9690a4]">v{source.version}</span></div>{source.summary && <p className="mt-1.5 text-[12px] leading-4 text-[#77718f]">{source.summary}</p>}{source.kind === "tutorial" && source.steps.length > 0 && <ol className="mt-2 space-y-1.5">{source.steps.slice(0, 5).map((step, index) => { const Icon = KNOWLEDGE_ICON_COMPONENTS[step.icon as keyof typeof KNOWLEDGE_ICON_COMPONENTS] || CircleHelp; return <li key={`${source.id}-${index}`} className="flex items-start gap-2 rounded-lg bg-white px-2 py-1.5"><span className="mt-0.5 text-[#7968ad]"><Icon size={11} /></span><span className="min-w-0 flex-1 text-[12px] leading-4 text-[#6f687e]"><strong className="text-[#514786]">{step.title}</strong>{step.body ? ` · ${step.body}` : ""}</span>{step.path.startsWith("/") && !step.path.startsWith("//") && <button type="button" onClick={() => onOpenKnowledgePath?.(step.path)} className="shrink-0 text-[11px] font-bold text-[#66558f] hover:underline">Open</button>}</li> })}</ol>}</article>)}</section>}
     {brandSendContactPicker && !selectorResolved && <BrandSendContactPicker metadata={brandSendContactPicker} disabled={actionDisabled || !textChoicePending} sourceMessageId={message.id} onSelect={onChooseBrandContacts} />}
-    {textChoice && !selectorResolved && <TextChoicePicker metadata={textChoice} disabled={demoTextChoicePreview ? !textChoicePending : actionDisabled || !textChoicePending} onChoose={(option) => onChooseTextChoice?.(option, message.id)} />}
+    {textChoice && !selectorResolved && <TextChoicePicker metadata={textChoice} disabled={demoTextChoicePreview ? !textChoicePending : actionDisabled || !textChoicePending} pending={textChoicePending} onChoose={(option) => onChooseTextChoice?.(option, message.id)} />}
     {message.metadata?.kind === "brand_email_sent" && <section className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-2.5"><p className="text-[11px] font-extrabold text-emerald-800">Email sent · {message.metadata.brandName}{Number(message.metadata.sentCount || 1) > 1 ? ` · ${message.metadata.sentCount} contacts` : ""}</p><p className="mt-1 text-[12px] leading-4 text-emerald-800/75">{message.metadata.internal ? "Delivered through the internal WeCollab inbox; no external email provider or Creator email credits were used." : "Sent through your existing brand outreach service and recorded in your inbox."}</p></section>}
     {message.metadata?.kind === "brand_email_batch_sent" && <section className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-3">
       <div className="flex items-center gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white text-emerald-700"><Check size={14} strokeWidth={3} /></span><p className="text-[12px] font-extrabold text-emerald-800">{message.metadata.sentCount || 0} {message.metadata.sentCount === 1 ? "email" : "emails"} sent · {message.metadata.sentBrands?.filter((brand) => brand.sentCount > 0).length || 0} {message.metadata.sentBrands?.filter((brand) => brand.sentCount > 0).length === 1 ? "brand" : "brands"}</p></div>
@@ -1725,8 +1749,8 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
     {templateQuota && <TemplateQuotaCard metadata={templateQuota} />}
     {inboxIndex && <section className="mt-3 rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5"><div className="flex items-start gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#f0ebf8] text-[#66558f]"><Database size={13} /></span><div className="min-w-0 flex-1"><p className="text-[12px] font-extrabold text-[#514786]">Inbox search index</p><p className="mt-1 text-[12px] leading-4 text-[#77718f]">{inboxIndex.analyzedCount || 0} new message analyses · {inboxIndex.embeddedCount || 0} embeddings{inboxIndex.semanticReady ? " · semantic ready" : " · text search ready"}</p>{inboxIndex.moreAvailable && <button type="button" disabled={!onIndexNext || actionDisabled} onClick={onIndexNext} className="mt-2 h-7 rounded-full gradient-brand px-3 text-[12px] font-bold text-white disabled:opacity-50">Index next batch</button>}</div></div></section>}
     {inboxReplyReview && <InboxReplyReviewCard metadata={inboxReplyReview} disabled={actionDisabled} onOpen={onOpenInboxConversation} />}
-    {inboxMatches.length > 0 && !selectorResolved && <InboxConversationResults results={inboxMatches} capabilities={message.metadata?.capabilities} selectionOperation={String(message.metadata?.selectionOperation || "read")} selectionRequestPrompt={String(message.metadata?.requestPrompt || "")} disabled={actionDisabled || !textChoicePending} pendingSelectionId={pendingInboxSelectionId} sourceMessageId={message.id} onSelect={onSelectInboxConversation} onOpen={onOpenInboxConversation} />}
-    {inboxPicker && !selectorResolved && <InboxConversationResults results={inboxPicker.results || []} capabilities={inboxPicker.capabilities} pickerPrompt={inboxPicker.requestPrompt} pickerOperation={String(inboxPicker.operation || "read")} disabled={actionDisabled || !textChoicePending} pendingSelectionId={pendingInboxSelectionId} sourceMessageId={message.id} onSelect={onSelectInboxConversation} onOpen={onOpenInboxConversation} />}
+    {inboxMatches.length > 0 && !selectorResolved && <InboxConversationResults results={inboxMatches} capabilities={message.metadata?.capabilities} selectionOperation={String(message.metadata?.selectionOperation || "read")} selectionRequestPrompt={String(message.metadata?.requestPrompt || "")} disabled={actionDisabled || !textChoicePending} pendingSelectionId={pendingInboxSelectionId} sourceMessageId={message.id} current={textChoicePending} onSelect={onSelectInboxConversation} onOpen={onOpenInboxConversation} />}
+    {inboxPicker && !selectorResolved && <InboxConversationResults results={inboxPicker.results || []} capabilities={inboxPicker.capabilities} pickerPrompt={inboxPicker.requestPrompt} pickerOperation={String(inboxPicker.operation || "read")} disabled={actionDisabled || !textChoicePending} pendingSelectionId={pendingInboxSelectionId} sourceMessageId={message.id} current={textChoicePending} onSelect={onSelectInboxConversation} onOpen={onOpenInboxConversation} />}
     {inboxCategoriesPicker && !selectorResolved && <InboxCategoryPicker metadata={inboxCategoriesPicker} disabled={actionDisabled || !textChoicePending} sourceMessageId={message.id} onChoose={onChooseInboxCategory} onCreate={onCreateInboxCategory} />}
     {inboxThread && !selectorResolved && <InboxThreadPreview metadata={inboxThread} disabled={actionDisabled || !textChoicePending} onOpen={onOpenInboxConversation} onSelect={(id, operation, prompt) => onSelectInboxConversation?.(id, operation, prompt || String(message.metadata?.requestPrompt || ""), message.id, String(inboxThread.subject || "Inbox conversation"))} />}
     {inboxClarification && <InboxClarificationCard metadata={inboxClarification} disabled={actionDisabled} onOpen={onOpenInboxConversation} />}
@@ -1764,7 +1788,7 @@ function InboxReplyReviewCard({ metadata, disabled, onOpen }: { metadata: NonNul
 type InboxCapabilities = NonNullable<ChatMessage["metadata"]>["capabilities"]
 type InboxResult = NonNullable<NonNullable<ChatMessage["metadata"]>["results"]>[number]
 
-function InboxConversationResults({ results, capabilities, pickerPrompt, pickerOperation, selectionOperation, selectionRequestPrompt, disabled, sourceMessageId, pendingSelectionId, onSelect, onOpen }: {
+function InboxConversationResults({ results, capabilities, pickerPrompt, pickerOperation, selectionOperation, selectionRequestPrompt, disabled, sourceMessageId, pendingSelectionId, current, onSelect, onOpen }: {
   results: InboxResult[]
   capabilities?: InboxCapabilities
   pickerPrompt?: string
@@ -1774,11 +1798,13 @@ function InboxConversationResults({ results, capabilities, pickerPrompt, pickerO
   disabled: boolean
   sourceMessageId?: string
   pendingSelectionId?: string | null
+  current: boolean
   onSelect?: (conversationId: string, operation: string, requestPrompt?: string, sourceMessageId?: string, subject?: string) => void
   onOpen?: (conversationId: string) => void
 }) {
   const picker = Boolean(pickerPrompt)
   return <section className="mt-3 space-y-2" aria-label={picker ? "Select an inbox conversation" : "Inbox search results"}>
+    {!current && <p className="text-[11px] leading-4 text-[#9690a4]">This selection is no longer active. Continue in the conversation below.</p>}
     {results.map((result) => {
       const selected = pendingSelectionId === result.conversationId
       const select = (operation: string, requestPrompt?: string) => onSelect?.(result.conversationId, operation, requestPrompt || selectionRequestPrompt, sourceMessageId, result.subject || "Inbox conversation")
@@ -2038,7 +2064,7 @@ function readFileAsBase64(file: File) {
   })
 }
 
-function TextChoicePicker({ metadata, disabled, onChoose }: { metadata: NonNullable<ChatMessage["metadata"]>; disabled: boolean; onChoose?: (option: { label: string; value: string }) => void }) {
+function TextChoicePicker({ metadata, disabled, pending, onChoose }: { metadata: NonNullable<ChatMessage["metadata"]>; disabled: boolean; pending: boolean; onChoose?: (option: { label: string; value: string }) => void }) {
   const choices = (metadata.choices || []).slice(0, 8)
   if (choices.length < 2) return null
   return <section className="mt-2 w-full divide-y divide-[#eeeaf4]">
@@ -2046,6 +2072,7 @@ function TextChoicePicker({ metadata, disabled, onChoose }: { metadata: NonNulla
         <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border border-[#d9d0e5] text-[#6b5a92] group-hover:border-[#9a87ba]"><span className="h-1.5 w-1.5 rounded-full bg-transparent group-hover:bg-[#9a87ba]" /></span>
         <span className="min-w-0 flex-1"><span className="block whitespace-normal break-words text-[12px] font-semibold leading-4 text-[#514a66]">{option.label}</span>{option.description && <span className="mt-0.5 block whitespace-normal break-words text-[12px] leading-4 text-[#77718f]">{option.description}</span>}</span>
       </button>)}
+      {!pending && <p className="px-2.5 py-2 text-[11px] leading-4 text-[#9690a4]">This question is no longer active. Continue in the conversation below.</p>}
   </section>
 }
 
