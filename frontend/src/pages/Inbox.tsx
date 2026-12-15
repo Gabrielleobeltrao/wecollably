@@ -9,6 +9,7 @@ import EmailHtmlPreview, { plainTextToEmailHtml } from "../components/EmailHtmlP
 import { scrollElementToTopOfContainer } from "../lib/scrollToLatestMessage"
 import { bindEmailHtmlLinkClicks, prepareEmailHtmlForExternalLinks } from "../lib/emailHtmlLinks"
 import {
+  API_ORIGIN,
   listConversations,
   listEmailDrafts,
   deleteEmailDraft,
@@ -512,7 +513,7 @@ function BulkCategoryPicker({
 }
 
 function CompactRow({
-  it, active, onClick, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen,
+  it, active, onClick, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen, presenceMessage,
 }: {
   it: ConversationListItem
   active: boolean
@@ -523,10 +524,12 @@ function CompactRow({
   onSelectCategory: (categoryId: string | null) => void
   onCreateCategory: () => void
   detailOpen?: boolean
+  presenceMessage?: string
 }) {
   const unread = (it.unreadCount || 0) > 0
   return (
-    <div className={`w-full flex items-center gap-2 border-b border-[#f0f2f6] hover:bg-[#f0f2f6] transition ${active || selected ? "bg-[#f0f2f6]" : ""}`}>
+    <div data-inbox-entity-id={it.id} className={`relative w-full flex items-center gap-2 border-b border-[#f0f2f6] hover:bg-[#f0f2f6] transition ${active || selected ? "bg-[#f0f2f6]" : ""}`}>
+      {presenceMessage && <span aria-live="polite" className="pointer-events-none absolute right-12 top-0.5 z-10 max-w-[42%] truncate rounded-full border border-[#ddd4f1] bg-white/95 px-2 py-0.5 text-[9px] font-semibold text-[#66539a] shadow-sm">{presenceMessage}</span>}
       {onToggleSelected && <input type="checkbox" checked={!!selected} onChange={onToggleSelected} aria-label={`Select ${it.brandName}`} className="ml-2 h-[18px] w-[18px] accent-[#5e51a8] shrink-0" />}
       <button type="button" onClick={onClick} className="min-w-0 flex-1 text-left flex items-center gap-2 py-2 pr-1">
       {/* Notification badge no lugar onde antes ficava o dot colorido por
@@ -576,7 +579,7 @@ function CompactRow({
 }
 
 function ConversationRow({
-  it, active, onClick, bucket, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen,
+  it, active, onClick, bucket, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen, presenceMessage,
 }: {
   it: ConversationListItem
   active: boolean
@@ -588,12 +591,14 @@ function ConversationRow({
   onSelectCategory: (categoryId: string | null) => void
   onCreateCategory: () => void
   detailOpen?: boolean
+  presenceMessage?: string
 }) {
   const unread = (it.unreadCount || 0) > 0
   const showEmail = it.brandId && it.brandEmail && it.brandEmail !== it.brandName
   const preview = `${it.lastDirection === "outbound" ? "You: " : ""}${it.lastPreview || ""}`
   return (
-    <div className={`w-full flex items-start border-b border-[#e6e8ec] hover:bg-[#f0f2f6] transition ${active || selected ? "bg-[#f0f2f6]" : ""}`}>
+    <div data-inbox-entity-id={it.id} className={`relative w-full flex items-start border-b border-[#e6e8ec] hover:bg-[#f0f2f6] transition ${active || selected ? "bg-[#f0f2f6]" : ""}`}>
+      {presenceMessage && <span aria-live="polite" className="pointer-events-none absolute right-3 top-1 z-10 max-w-[38%] truncate rounded-full border border-[#ddd4f1] bg-white/95 px-2 py-0.5 text-[9px] font-semibold text-[#66539a] shadow-sm">{presenceMessage}</span>}
       {onToggleSelected && <input type="checkbox" checked={!!selected} onChange={onToggleSelected} aria-label={`Select ${it.brandName}`} className={`ml-2 ${detailOpen ? "mt-[13px]" : "mt-[13px] lg:mt-[17px]"} h-[18px] w-[18px] accent-[#5e51a8] shrink-0`} />}
       <button type="button" onClick={onClick} className={`flex-1 min-w-0 text-left ${detailOpen ? "px-2 py-2" : "px-2 py-2 lg:px-3 lg:py-2.5"}`}>
       <div className={`flex items-start ${detailOpen ? "gap-2" : "gap-2 lg:gap-2.5"}`}>
@@ -749,6 +754,17 @@ function formatStopReason(reason: string): string {
 
 const INBOX_CACHE_PREFIX = "wecollably.inbox.cache.v1"
 const INBOX_PAGE_SIZE = 100
+const INBOX_ACTIVITY_TTL_MS = 8_000
+
+type InboxActivityPresence = { message: string; expiresAt: number }
+type InboxActivityEvent = {
+  eventType?: string
+  entityType?: string | null
+  entityId?: string | null
+  changeType?: "categorized" | "uncategorized" | null
+  entityLabel?: string | null
+  createdAt?: string
+}
 
 function inboxCacheOwner(): string {
   try {
@@ -832,6 +848,63 @@ export default function Inbox() {
   const [refreshKey, setRefreshKey] = useState(0)
   const lastListRefreshKey = useRef(refreshKey)
   const lastSummaryRefreshKey = useRef(refreshKey)
+  const [inboxPresence, setInboxPresence] = useState<Record<string, InboxActivityPresence>>({})
+  const [inboxActivityToast, setInboxActivityToast] = useState<{ entityId: string; message: string } | null>(null)
+  const inboxItemIdsRef = useRef<Set<string>>(new Set())
+  const inboxPresenceTimers = useRef<Map<string, number>>(new Map())
+  const inboxToastTimer = useRef<number | null>(null)
+  const seenInboxActivityIds = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    inboxItemIdsRef.current = new Set(items.map(item => item.id))
+  }, [items])
+
+  useEffect(() => {
+    let user: any = null
+    try { user = JSON.parse(localStorage.getItem("user") || "null") } catch { /* signed out */ }
+    if (!user || !["Creator", "Adm"].includes(String(user.role || "")) || String(user.plan || "").toLowerCase() !== "max") return
+
+    const stream = new EventSource(`${API_ORIGIN}/ai-team/manager/activity`, { withCredentials: true })
+    stream.onmessage = (message) => {
+      if (seenInboxActivityIds.current.has(message.lastEventId)) return
+      seenInboxActivityIds.current.add(message.lastEventId)
+      if (seenInboxActivityIds.current.size > 200) seenInboxActivityIds.current.clear()
+      try {
+        const event = JSON.parse(message.data) as InboxActivityEvent
+        const createdAt = Date.parse(String(event.createdAt || ""))
+        if (event.eventType !== "entity_changed" || event.entityType !== "inbox_conversation" || !event.entityId || !Number.isFinite(createdAt) || Date.now() - createdAt > INBOX_ACTIVITY_TTL_MS) return
+        const changeMessage = event.changeType === "categorized"
+          ? `AI categorized · ${String(event.entityLabel || "Inbox").slice(0, 40)}`
+          : "AI removed inbox category"
+        const expiresAt = Date.now() + INBOX_ACTIVITY_TTL_MS
+        setInboxPresence(current => ({ ...current, [event.entityId!]: { message: changeMessage, expiresAt } }))
+        const previousTimer = inboxPresenceTimers.current.get(event.entityId)
+        if (previousTimer) window.clearTimeout(previousTimer)
+        inboxPresenceTimers.current.set(event.entityId, window.setTimeout(() => {
+          setInboxPresence(current => {
+            const next = { ...current }
+            if (next[event.entityId!]?.expiresAt === expiresAt) delete next[event.entityId!]
+            return next
+          })
+          inboxPresenceTimers.current.delete(event.entityId!)
+        }, INBOX_ACTIVITY_TTL_MS))
+
+        if (!inboxItemIdsRef.current.has(event.entityId)) {
+          setInboxActivityToast({ entityId: event.entityId, message: changeMessage })
+          if (inboxToastTimer.current) window.clearTimeout(inboxToastTimer.current)
+          inboxToastTimer.current = window.setTimeout(() => setInboxActivityToast(null), INBOX_ACTIVITY_TTL_MS)
+        }
+      } catch {
+        // A malformed event must not interrupt the inbox or the event stream.
+      }
+    }
+    return () => {
+      stream.close()
+      inboxPresenceTimers.current.forEach(timer => window.clearTimeout(timer))
+      inboxPresenceTimers.current.clear()
+      if (inboxToastTimer.current) window.clearTimeout(inboxToastTimer.current)
+    }
+  }, [])
 
   async function reloadDrafts() {
     setDraftsLoading(true)
@@ -1830,7 +1903,10 @@ export default function Inbox() {
   }
 
   return (
-    <main className="flex flex-col w-full h-full overflow-hidden" data-inbox-ready={inboxBootstrapped ? "true" : undefined}>
+    <main className="relative flex flex-col w-full h-full overflow-hidden" data-inbox-ready={inboxBootstrapped ? "true" : undefined}>
+      {inboxActivityToast && !items.some(item => item.id === inboxActivityToast.entityId) && <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-5 right-5 z-[90] max-w-[min(360px,calc(100vw-32px))] rounded-2xl border border-[#e6e0f0] bg-white/95 px-4 py-3 text-xs font-semibold text-[#66539a] shadow-lg shadow-[#2f2b54]/10 backdrop-blur-sm">
+        <div className="flex items-start gap-3"><span className="min-w-0 flex-1">Inbox updated · {inboxActivityToast.message}</span><button type="button" aria-label="Dismiss inbox update" onClick={() => setInboxActivityToast(null)} className="pointer-events-auto -mr-1 -mt-1 grid h-6 w-6 shrink-0 place-items-center rounded-full text-[#8a829b] hover:bg-[#f6f3f9]"><X size={13} /></button></div>
+      </div>}
       {/* Header e busca permanecem visíveis no desktop enquanto a thread está aberta. */}
       <div className={`${activeId ? "hidden lg:block" : "block"} px-4 lg:px-8 pt-6 lg:pt-7 pb-3 border-b border-[#e6e8ec]`}>
         {/* Inbox title and summary at left; mailbox actions stay at upper right. */}
@@ -2046,8 +2122,8 @@ export default function Inbox() {
 
           {tab === "open" && (filter === "all" || !!categoryFilterId) ? (
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
-              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />)
           ) : tab === "open" ? (
             // Agrupado em buckets (ordem importa — replied primeiro pra puxar atenção)
             (["replied", "opened", "awaiting", "followup", "cold"] as Bucket[]).map(b => {
@@ -2087,8 +2163,8 @@ export default function Inbox() {
                     )}
                   </div>
                   {!collapsed && list.map(it => density === "compact"
-                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
-                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={b} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />,
+                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />
+                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={b} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />,
                   )}
                 </div>
               )
@@ -2096,8 +2172,8 @@ export default function Inbox() {
           ) : (
             // Archived: lista simples sem buckets
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />
-              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} />)
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />)
           )}
           {!draftsView && totalConversations > INBOX_PAGE_SIZE && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e6e8ec] px-2 py-3 sm:px-3">
             <span className="text-[11px] text-[#64748b]">Page {currentPage} of {pageCount} · {totalConversations.toLocaleString()} conversations</span>
