@@ -16,7 +16,7 @@ import {
 } from "../lib/api"
 
 type DirectionFilter = "" | "outbound" | "inbound"
-const STATUSES = ["sent", "delivered", "received", "queued", "failed", "bounced"] as const
+const STATUSES = ["sent", "delivered", "received", "queued", "uncertain", "failed", "bounced"] as const
 
 function useDebounced<T>(value: T, delay = 300): T {
   const [v, setV] = useState(value)
@@ -667,7 +667,7 @@ function StatusBadge({ status }: { status: string }) {
       ? "bg-emerald-100 text-emerald-700"
       : s === "failed" || s === "bounced"
         ? "bg-red-100 text-red-700"
-        : s === "queued"
+        : s === "queued" || s === "uncertain"
           ? "bg-amber-100 text-amber-700"
           : "bg-[#f0f2f6] text-[#64748b]"
   return <span className={`text-[9px] font-bold rounded px-1.5 py-0.5 uppercase ${cls}`}>{s}</span>
