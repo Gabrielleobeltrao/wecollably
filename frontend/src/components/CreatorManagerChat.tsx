@@ -582,7 +582,11 @@ export default function CreatorManagerChat() {
         if (optimisticSelectorResponse) {
           setConversations((items) => items.map((item) => item.id !== optimisticSelectorResponse!.conversationId ? item : {
             ...item,
-            messages: [...item.messages.filter((entry) => entry.id !== optimisticSelectorResponse!.messageId), failed],
+            // Keep the original selector as the last actionable assistant turn
+            // when the request never completed. The error is shown above the
+            // composer; a failed assistant bubble would leave the selector
+            // visible but permanently disabled.
+            messages: item.messages.filter((entry) => entry.id !== optimisticSelectorResponse!.messageId),
           }))
           try {
             const fresh = await getCreatorManagerConversation(optimisticSelectorResponse.conversationId)
