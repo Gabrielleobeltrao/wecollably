@@ -20,10 +20,41 @@ Evidência desta fase: `npm run build` passou no backend e frontend. Lint do rep
 - Evidência desta fase: revisão dos caminhos no serviço e `npm run build` backend concluído. `backend/package.json` não define suite de testes. Não foram enviados e-mails reais.
 - Limitação: o registry do planner e o dispatch do serviço são contratos declarativos mais branches explícitos, não um executor genérico de grafo. O executor de workflows persistentes da fase 4 precisa permanecer separado e não deve alterar a semântica atual do chat.
 
-## Fase 3 — managers em andamento
-- `follow-up-operations-manager` é um workflow determinístico, sem chamada própria ao modelo. Ele coordena elegibilidade e seleção; `follow-up-writer` continua sendo o único especialista de escrita quando não existe copy salva para reaproveitar.
-- A finalidade (`followup` ou `opened_noreply`) e o ID da mensagem de origem são guardados na ação pendente. A resposta ao seletor é validada no servidor contra o último seletor ainda não respondido e contra o conjunto de conversas exibidas. Antes do envio explícito, o servidor verifica novamente plano, configuração, última mensagem enviada, ausência de resposta posterior e, para aberto-sem-resposta, `firstActionableOpenAt`.
-- Essa implementação não agenda follow-ups, não envia automaticamente e não amplia a política de envio existente. Fase 3 segue incompleta até os demais managers e os limites de domínio planejados serem auditados.
+## Fase 3 — managers verificados
+- Reach-equivalent: `creator-writing-manager` owns explicit directory outreach, exact category batches, account history, contact eligibility, template reuse, shared Pitch Writer handoff, and the protected send route.
+- Echo-equivalent: `follow-up-operations-manager` is deterministic and has no separate planner call. It checks eligibility and selection; `follow-up-writer` remains the single shared writer when saved copy cannot be reused. Purpose and source message are saved in the pending action; the server validates the latest unanswered selector and rechecks the thread, plan, settings, and actionable-open signal before explicit send.
+- Scout-equivalent: `brand-intelligence-manager` owns deterministic directory search and exact saved-tag matching, and delegates current-source research to the shared Brand Enrichment Specialist when needed. It does not claim creator-brand fit.
+- Sort: `inbox-classifier` remains a directly invoked specialist for categorization/reply-risk metadata; Davi's inbox workflow service handles deterministic operations and policy. Direct classification does not call the General Manager again.
+- Traces persist technical IDs and expose the matching Collab identity through the shared catalog. Specialist writers/classifier/research are reused, not duplicated. None of these chat workflows starts a recurring job or sends a message without the existing explicit permission/send route.
+
+## Fase 4 — workflow engine em andamento
+- Existing worker infrastructure already supports scheduled inbox indexing, scheduled categorization/digest, and event-queued inbound triage. It uses bounded batches, persisted cursors/next-run values, lease claims, limited retry/backoff, active-Max checks, and handler-level consent/permission validation.
+- `AiTeamAssignment` now persists one account-scoped assignment for each supported built-in workflow. It projects the existing `AiTeamSettings` consent/schedule fields, supports owner-scoped pause/resume, and links a real automation execution to its assignment. It does not create a second worker or send path.
+- The admin platform control now has a separate `automationsEnabled` kill switch. The five-minute worker fails closed if that control cannot be read; it stops claiming new scheduled/event work while leaving the independent Manager chat setting alone. Already claimed work may finish.
+- Runtime authority remains in the existing atomic settings/queue claims (`AiTeamSettings` and inbound message status), not in the assignment projection. This avoids introducing a second lease that could disagree with the current worker. `AiTeamAssignment` stores the user-facing assignment identity, enabled state, cadence/next run, and last execution link.
+- Any future email-sending assignment stays disabled until the account's explicit automation and send permissions are present; current chat send permissions do not grant scheduled/event sends.
+- Implemented after the initial F4 pass: assignments are surfaced in the Max workspace and have owner-scoped pause/resume controls. The existing worker/lease system remains authoritative; no second executor was added.
+- Remaining: verify plan downgrade, worker restart, and overlapping scheduler behavior against a connected database. Do not add a run/step executor unless the existing `AiTeamExecution` trace proves insufficient.
+
+## Fase 5 — Workspace (in progress)
+- `/collabs` is a Creator Max surface for the account's supported assignments, run summaries, inbox-review alerts, global automation state, and focused Collab chat entry points. It does not expose admin controls to creators.
+- Navigation is shown only for active Max Creator sessions; every API action is independently checked server-side for owner, Creator role, and active Max plan.
+- Remaining: validate the actual layout and plan-transition behavior in a browser with the application database connected.
+
+## Fase 6 — Live activity (in progress)
+- `AiTeamActivityEvent` is the account-scoped, 90-day event stream for execution start/step/finish and safe entity changes. Full execution traces remain in `AiTeamExecution`.
+- Authenticated SSE polls persisted events, uses ordered cursors, and emits only Collab identity, safe tool/status labels, and identifiers. It excludes email bodies/subjects/addresses, prompts, and model reasoning.
+- Remaining: exercise reconnect, duplicate delivery, stale cursors, and concurrent streams in a database-backed runtime.
+
+## Fase 7 — Focused chats (in progress)
+- Lia/Clara/Renan/Bia are allowlisted `collabId` values on the existing conversation model. A partial unique index gives each account one persistent conversation per focused Collab while ordinary Manager chats remain independent.
+- Server-side route, selected inbox operation, pending action, and selector validation enforce each Collab's domain boundary; unsupported requests are blocked before domain dispatch. Focused chats reuse the existing Manager/runtime and do not create separate LLM agents or billing paths.
+- Remaining: test a matrix of allowed and denied actions against persisted conversations in runtime.
+
+## Fase 8 — Inbox presence (in progress)
+- Successful AI inbox categorization/uncategorization emits a safe `entity_changed` event tied to the account, execution, and inbox conversation. Only identifiers, change type, category label, and actor identity are shared.
+- Creator Inbox consumes the account-authorized SSE feed and shows an expiring row indicator or dismissible toast. It never opens, selects, or scrolls the conversation automatically.
+- Remaining: verify actual multi-tab/browser delivery and expiry using a connected database.
 
 ## Shared execution
 Registro de Collabs: ID estável, nome, avatar, role (LEAD/MANAGER/SPECIALIST), descrição, capacidades, inputs/outputs, condições de acionamento e exclusão, tools e delegações permitidas, suporte a chat/automação. Lead roteia intenção: tarefa simples -> especialista; processo -> manager; operação determinística -> tool autorizada; recorrência -> proposta de Assignment. Manager pode chamar especialistas compartilhados e tools; scheduler chama manager ou especialista diretamente. Limitar profundidade, ciclos, chamadas, tempo e orçamento. Origem explícita: chat, scheduled, event, manual assignment. Validação server-side, não confiar em LLM para autorização.
@@ -52,8 +83,20 @@ Preencher durante implementação: data, fase, decisão, evidência no código, 
 - Tradeoff: perguntas compostas que precisem de vários domínios ainda podem exigir mais de uma interação; lotes de outreach já são executados em uma tarefa única. Não há paralelismo multi-agente no chat atual.
 - Pendência: fase 3 define os limites e uso efetivo de Reach/Echo/Scout/Sort; fase 4 tratará recorrência, persistência, pausa, retries e eventos.
 
-### 2026-12-14 — Fase 3, coordenação de follow-up (parcial)
+### 2026-12-14 — Fase 3, domain managers audit
+- Decisão: implement Reach/Echo/Scout behavior by making current account-scoped workflow owners explicit, not by adding three more model planners. Sort remains a directly invoked specialist for classification.
+- Evidência: `AI_TEAM_DEPARTMENTS`, `AI_AGENT_INPUT_CONTRACTS`, `executeCreatorManagerRequest`, existing outreach, brand-directory, follow-up, and inbox handlers. Shared Pitch Writer, Follow-up Writer, Brand Enrichment Specialist and Inbox Classifier stay single specialists.
+- Tradeoff: domain workflow managers may be deterministic code and skip LLM calls when the task is clear; the General Manager remains the only cross-domain natural-language planner. Date-sensitive web research is the only domain handoff that makes its own model call when source research is requested.
+
+### 2026-12-14 — Fase 3, coordenação de follow-up
 - Decisão: um fluxo determinístico confere a elegibilidade e escolhe a conversa; reutiliza a sequência salva e chama o Follow-up Writer compartilhado apenas se precisar de nova escrita.
 - Evidência: `executeCreatorFollowupRequest`, `findEligibleFollowupThreads`, `inboxDraftPurpose`/`inboxDraftSourceMessageId` no pending action e revalidação em `decideCreatorInboxAction`.
 - Tradeoff: sem chamada adicional de planner depois que o creator escolhe a conversa; o envio continua dependente do botão explícito e do handler de reply já existente.
-- Pendências: revisar cobertura de manager para os demais domínios e validar os fluxos interativos em ambiente de desenvolvimento. Nenhum envio real foi feito nesta sessão.
+- Pendência concluída: os demais domínios foram auditados contra os contratos e o runtime; Fase 3 está verificada. Nenhum envio real foi feito.
+
+### 2026-12-14 — Fase 4, assignments duráveis
+- Decisão: a entidade `AiTeamAssignment` é um registro durável e account-scoped que projeta o consentimento/schedule legado; os workers atuais continuam responsáveis por leases, cursores, retries e efeitos.
+- Implementado: materialização/sincronização nas leituras e gravações do Manager Settings; endpoints de listagem e pause/resume validam dono, papel Creator, Max ativo, consentimentos e dependências. Categorization/digest aceitam apenas intervalos já permitidos pelo produto.
+- Implementado: cada execução de schedule/event aponta para `assignmentId` e atualiza o último run da atribuição. O controle administrativo tem um switch global independente para automações; se a leitura falhar, o worker não inicia uma nova rodada.
+- Limite: desligar uma atribuição bloqueia novos claims pelo settings/queue atual; uma ação que já foi reivindicada pode terminar. O assignment ainda é uma projeção, não um executor independente nem uma lease concorrente.
+- Próximo: validar downgrade, restart e sobreposição do cron com MongoDB conectado antes de concluir a fase 4; assignments já foram integrados ao workspace Max.
