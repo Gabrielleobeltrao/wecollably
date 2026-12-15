@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit, Sparkles } from "lucide-react"
 import { useSession } from "../../lib/authClient"
 import { fetchCurrentUser, getInboxSummary, listAdminEmailMailboxes } from "../../lib/api"
 import { BrandLogoMark } from "../BrandIdentity"
@@ -14,6 +14,8 @@ export default function Menu() {
   // Fallback pro localStorage cobre o tick antes da session resolver.
   const { data: session } = useSession()
   const [role, setRole] = useState<string | null>(null)
+  const [creatorPlan, setCreatorPlan] = useState<string | null>(null)
+  const [creatorPlanActive, setCreatorPlanActive] = useState(false)
   const [adminUnreadInboxCount, setAdminUnreadInboxCount] = useState(0)
   const [creatorUnreadInboxCount, setCreatorUnreadInboxCount] = useState(0)
 
@@ -24,8 +26,20 @@ export default function Menu() {
     // backend. BetterAuth/localStorage can briefly retain a previous role when
     // switching between Creator, Business, and Admin accounts.
     if (sessionRole) setRole(sessionRole)
+    setCreatorPlan(null)
+    setCreatorPlanActive(false)
     fetchCurrentUser({ globalLoading: false, timeoutMs: 12_000 })
-      .then((user) => { if (active) setRole(user?.role ? String(user.role) : null) })
+      .then((user) => {
+        if (!active) return
+        setRole(user?.role ? String(user.role) : null)
+        setCreatorPlan(String(user?.plan || "").toLowerCase())
+        const expiresAt = user?.planExpiresAt ? new Date(user.planExpiresAt).getTime() : null
+        const periodEnd = user?.stripe?.cancelAtPeriodEnd === true && user?.stripe?.currentPeriodEnd
+          ? new Date(user.stripe.currentPeriodEnd).getTime()
+          : null
+        setCreatorPlanActive((expiresAt == null || (Number.isFinite(expiresAt) && expiresAt > Date.now()))
+          && (periodEnd == null || (Number.isFinite(periodEnd) && periodEnd > Date.now())))
+      })
       .catch(() => { if (active && !sessionRole) setRole(null) })
     return () => { active = false }
   }, [session?.user?.id, (session?.user as { role?: string } | undefined)?.role])
@@ -134,6 +148,13 @@ export default function Menu() {
     icon: <Inbox {...ICON_PROPS} />,
   }
 
+  const pageCollabs = {
+    key: "collabs",
+    label: "Collabs",
+    path: "/collabs",
+    icon: <Sparkles {...ICON_PROPS} />,
+  }
+
   const pageProfile = {
     key: "profile",
     label: "Profile",
@@ -205,9 +226,10 @@ export default function Menu() {
   // DESKTOP
   // =========================================================
   function SidebarDesktop() {
+    const canSeeCollabs = role === "Creator" && creatorPlan === "max" && creatorPlanActive
     const pages = isAdminRoute
       ? [pageAdmDashboard, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
-      : [pageHome, pageInbox, pageBrands, pageTemplate]
+      : [pageHome, pageInbox, pageBrands, pageTemplate, ...(canSeeCollabs ? [pageCollabs] : [])]
 
     return (
       <aside className="hidden lg:block w-fit h-full flex-shrink-0 p-3 lg:py-6 lg:pl-6 lg:pr-0 z-30">
@@ -268,9 +290,10 @@ export default function Menu() {
   function BottomNavMobile() {
     const isAdm = role === "Adm"
     const adminMode = isAdm && isAdminRoute
+    const canSeeCollabs = role === "Creator" && creatorPlan === "max" && creatorPlanActive
     const navPages = adminMode
       ? [pageAdmDashboard, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
-      : [pageInbox, pageBrands, pageTemplate]
+      : [pageInbox, pageBrands, pageTemplate, ...(canSeeCollabs ? [pageCollabs] : [])]
     const navItemSize = adminMode ? "h-[34px] w-[34px]" : "h-[40px] w-[40px]"
     const navIconClass = adminMode ? "[&_svg]:h-5 [&_svg]:w-5" : "[&_svg]:h-6 [&_svg]:w-6"
 

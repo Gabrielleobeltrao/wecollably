@@ -2055,9 +2055,22 @@ function AiTeamAdminSection({ window, onWindowChange }: {
     setSaving(true)
     setError("")
     try {
-      setControl(await updateAdminAiTeamPlatformControl(!control.managerChatEnabled))
+      setControl(await updateAdminAiTeamPlatformControl({ managerChatEnabled: !control.managerChatEnabled }))
     } catch (cause: any) {
       setError(cause?.message || "Could not update Manager chat availability.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function toggleAutomations() {
+    if (!control || saving) return
+    setSaving(true)
+    setError("")
+    try {
+      setControl(await updateAdminAiTeamPlatformControl({ automationsEnabled: !control.automationsEnabled }))
+    } catch (cause: any) {
+      setError(cause?.message || "Could not update background automation availability.")
     } finally {
       setSaving(false)
     }
@@ -2107,6 +2120,12 @@ function AiTeamAdminSection({ window, onWindowChange }: {
           <button type="button" role="switch" aria-label="Enable Manager chat for eligible accounts" aria-checked={control?.managerChatEnabled === true} disabled={!control || saving} onClick={() => void toggleManagerChat()} className={`relative h-7 w-12 rounded-full transition disabled:cursor-not-allowed disabled:opacity-50 ${control?.managerChatEnabled ? "bg-emerald-500" : "bg-[#cbd0d8]"}`}>
             <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${control?.managerChatEnabled ? "left-6" : "left-1"}`} />
           </button>
+          <span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${control?.automationsEnabled ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>
+            {control ? control.automationsEnabled ? "Automations active" : "Automations paused" : loading ? "Loading status" : "Status unavailable"}
+          </span>
+          <button type="button" role="switch" aria-label="Enable scheduled and event AI automations" aria-checked={control?.automationsEnabled === true} disabled={!control || saving} onClick={() => void toggleAutomations()} className={`relative h-7 w-12 rounded-full transition disabled:cursor-not-allowed disabled:opacity-50 ${control?.automationsEnabled ? "bg-emerald-500" : "bg-[#cbd0d8]"}`}>
+            <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${control?.automationsEnabled ? "left-6" : "left-1"}`} />
+          </button>
           <Link to="/adm/ai-team/overview" className="hidden text-[10px] font-bold text-[#6554ad] hover:underline sm:inline-flex sm:items-center sm:gap-1">AI Team overview <ArrowRight size={11} /></Link>
         </div>
       </div>
@@ -2125,7 +2144,7 @@ function AiTeamAdminSection({ window, onWindowChange }: {
         <p className="mt-2 text-[8px] leading-relaxed text-[#9891a8]">Rate-based estimates. Voyage's free account allowance is not deducted, so the list-rate estimate may exceed the actual invoice. Detailed tracking starts with this release; earlier requests cannot be reconstructed.</p>
       </div>
       {error && <div role="alert" className="mx-4 mb-4 rounded-xl border border-rose-100 bg-rose-50 px-3 py-2 text-[10px] text-rose-700 lg:mx-5">{error}</div>}
-      <p className="px-5 pb-4 text-[9px] leading-4 text-[#9891a8]">The global switch blocks Manager chat requests and hides the chat for eligible accounts. It does not pause separate scheduled AI workflows. Token and cost totals come from recorded model usage; executions without a model call contribute no tokens or model cost.</p>
+      <p className="px-5 pb-4 text-[9px] leading-4 text-[#9891a8]">The chat switch controls Manager conversations. The separate automation switch stops new scheduled and event-driven AI work; an operation already in progress may finish. Token and cost totals come from recorded model usage; executions without a model call contribute no tokens or model cost.</p>
       <div className="grid gap-3 border-t border-[#eeeaf4] p-4 sm:grid-cols-2 lg:p-5">
         <AiUsageBreakdown title="Most used agents" empty="No model-backed agent usage in this period." loading={loading} hasRows={agentRows.length > 0}>
           {agentRows.map((agent) => (

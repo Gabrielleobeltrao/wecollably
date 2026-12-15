@@ -42,6 +42,7 @@ const DEMO_AGENT_ACTIVITY = [
 ] as const
 const STARTER_PROMPTS = ["What is my current bio?", "Draft a new bio", "Manage my email templates", "Search brands by category", "Search my inbox"]
 const DEFAULT_SETTINGS: AiTeamSettings = {
+  automationsEnabled: true,
   inboxReadEnabled: false,
   inboxEmbeddingEnabled: false,
   inboxAutoIndexEnabled: false,
@@ -159,6 +160,24 @@ export default function CreatorManagerChat() {
     .map((message) => String(message.metadata?.sourceMessageId || "")))
 
   useEffect(() => setMounted(true), [])
+
+  useEffect(() => {
+    const openManagerChat = (event: Event) => {
+      const detail = (event as CustomEvent<{ conversationId?: string | null; collabId?: string | null }>).detail
+      const conversationId = detail?.conversationId
+      const collabId = detail?.collabId
+      if (conversationId) void selectConversation(conversationId)
+      else if (collabId) {
+        const existing = conversations.find((item) => item.collabId === collabId)
+        if (existing) void selectConversation(existing.id)
+        else void startNewConversation(collabId)
+      }
+      else setMobileView("list")
+      setOpen(true)
+    }
+    window.addEventListener("wecollably:open-manager-chat", openManagerChat)
+    return () => window.removeEventListener("wecollably:open-manager-chat", openManagerChat)
+  }, [conversations])
 
   useEffect(() => {
     let active = true
@@ -367,10 +386,10 @@ export default function CreatorManagerChat() {
 
   if (!mounted || loading || !canOpenManager) return null
 
-  async function startNewConversation() {
+  async function startNewConversation(collabId?: string | null) {
     setError("")
     try {
-      const { conversation } = await createCreatorManagerConversation()
+      const { conversation } = await createCreatorManagerConversation(collabId)
       const fresh = { ...conversation, messages: conversation.messages || [] }
       setConversations((items) => [fresh, ...items])
       setSelectedId(fresh.id)
@@ -1168,6 +1187,7 @@ export default function CreatorManagerChat() {
               <div className="group flex min-w-0 items-center gap-1">
                 <button type="button" onClick={() => void selectConversation(conversation.id)} aria-current={conversation.id === selectedId ? "true" : undefined} className="min-w-0 flex-1 rounded-lg py-1 pl-3 pr-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]">
                   <span className="flex items-center gap-1.5"><span className="min-w-0 flex-1 truncate text-[11px] font-bold text-[#514a66]">{conversation.title}</span><span className="ml-auto shrink-0 text-[9px] text-[#a39bae]">{dateLabel(conversation.updatedAt)}</span></span>
+                  {conversation.collabId && <span className="mt-1 inline-flex rounded-full bg-white/80 px-2 py-0.5 text-[8px] font-bold text-[#66558f]">{aiAgentDisplayName(conversation.collabId)} · scoped chat</span>}
                   <span className="mt-1 block truncate text-[11px] leading-4 text-[#89839a]">{conversation.preview || "Start a new conversation"}</span>
                 </button>
                 <button type="button" onClick={() => setOpenActionsId((current) => current === conversation.id ? null : conversation.id)} aria-label={`Actions for ${conversation.title}`} aria-expanded={openActionsId === conversation.id} title="Conversation options" className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#8c849a] transition hover:bg-white hover:text-[#514a66] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1] md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"><MoreHorizontal size={15} /></button>
@@ -1186,7 +1206,7 @@ export default function CreatorManagerChat() {
           <div className="flex shrink-0 items-center gap-2.5 border-b border-[#eeeaf4] px-3.5 py-3 sm:px-4">
             <button type="button" onClick={() => setMobileView("list")} aria-label="Back to conversations" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#766f86] hover:bg-[#f5f2f8] md:hidden"><ArrowLeft size={16} /></button>
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#f0ebf8] text-[#66558f]"><Bot size={15} /></span>
-            <div className="min-w-0 flex-1"><h3 className="truncate text-sm font-extrabold text-[#413a55]">{selectedConversation?.title || "New conversation"}</h3><p className="mt-0.5 text-[11px] text-[#9690a4]">Manager · inbox and category workflows</p></div>
+            <div className="min-w-0 flex-1"><h3 className="truncate text-sm font-extrabold text-[#413a55]">{selectedConversation?.title || "New conversation"}</h3><p className="mt-0.5 text-[11px] text-[#9690a4]">{selectedConversation?.collabId ? `${aiAgentDisplayName(selectedConversation.collabId)} · ${aiAgentFunction(selectedConversation.collabId)} · scoped chat` : "Manager · inbox and category workflows"}</p></div>
             <button type="button" onClick={() => setDraft("Compose a new email. Ask me for any missing recipient or message details, then prepare an editable draft.")} aria-label="Start a new inbox email" title="New inbox email" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#766f86] hover:bg-[#f5f2f8]"><MailPlus size={14} /></button>
             <button type="button" onClick={() => void startNewConversation()} aria-label="Start a new conversation" title="New conversation" className="hidden h-8 w-8 shrink-0 place-items-center rounded-full text-[#766f86] hover:bg-[#f5f2f8] sm:grid"><MessageSquarePlus size={14} /></button>
           </div>
@@ -1398,6 +1418,11 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <div className="space-y-4">
+            <section className="rounded-2xl border border-[#e5dff0] bg-gradient-to-br from-[#fbf9ff] to-white p-4 sm:p-5">
+              <div className="mb-3"><h3 className="text-base font-extrabold text-[#514a66]">Automation control</h3><p className="mt-1 text-xs leading-5 text-[#89839a]">Pause or resume every scheduled and event-triggered inbox workflow on this account. The Manager chat stays available.</p></div>
+              <SettingToggle title="Allow automatic workflows" description="Turning this off pauses all assignments without clearing their individual settings. Work already claimed by a worker may finish." checked={draft.automationsEnabled} disabled={!canAutoIndexInbox && !draft.automationsEnabled} onChange={(value) => toggle("automationsEnabled", value)} />
+              {!canAutoIndexInbox && <p className="mt-2 text-[11px] leading-5 text-[#89839a]">Automatic workflows require an active Creator Max plan. Other plans can still use the Manager and existing AI features.</p>}
+            </section>
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
               <div className="mb-3"><h3 className="text-base font-extrabold text-[#514a66]">Inbox access &amp; search</h3><p className="mt-1 text-xs leading-5 text-[#89839a]">Control whether Manager can read messages and prepare private search data.</p></div>
               <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">

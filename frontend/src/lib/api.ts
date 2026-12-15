@@ -1541,6 +1541,7 @@ export async function aiGenerateTemplate(
 
 // ===== Creator Manager / AI Team =====
 export type AiTeamSettings = {
+  automationsEnabled: boolean
   inboxReadEnabled: boolean
   inboxEmbeddingEnabled: boolean
   inboxAutoIndexEnabled: boolean
@@ -1565,6 +1566,44 @@ export type AiTeamSettings = {
   brandOpenedNoReplyDraftEnabled: boolean
   brandChatSendEnabled: boolean
   timezone: string
+}
+
+export type AiTeamAssignment = {
+  id: string
+  userId: string
+  automationId: string
+  collabId: string
+  collabIdentity?: {
+    name: string
+    role: "LEAD" | "MANAGER" | "SPECIALIST"
+    specialty: string
+    avatar: { initials: string; palette: string }
+  } | null
+  assignmentKey: string
+  title: string
+  trigger: "schedule" | "event"
+  status: "active" | "paused"
+  approvalMode: "automatic" | "review"
+  timezone: string
+  intervalHours: number | null
+  nextRunAt: string | null
+  lastRunAt: string | null
+  lastExecutionId: string | null
+  updatedAt: string | null
+}
+
+export type AiTeamAssignmentRun = {
+  id: string
+  status: "running" | "succeeded" | "partial" | "failed" | "blocked" | "skipped"
+  trigger: "chat" | "schedule" | "event"
+  startedAt: string | null
+  completedAt: string | null
+  durationMs: number
+  inputTokens: number
+  outputTokens: number
+  estimatedCostUsd: number | null
+  resultSummary: string
+  errorCode: string | null
 }
 
 export type AiTeamChatMessage = {
@@ -1647,6 +1686,7 @@ export type AiTeamChatMessage = {
 export type AiTeamChatConversation = {
   id: string
   title: string
+  collabId?: string | null
   updatedAt: string
   preview: string
   unreadCount: number
@@ -1668,6 +1708,7 @@ export type AiTeamExecution = {
   plan: string
   conversationId: string | null
   automationId: string | null
+  assignmentId: string | null
   trigger: "chat" | "schedule" | "event"
   status: "running" | "succeeded" | "partial" | "failed" | "blocked" | "skipped"
   intent: string
@@ -1798,7 +1839,7 @@ export type AiTeamUsage = {
     byUser: Array<{ userId: string; name: string; email: string; plan: string; provider: string; calls: number; voyageTokens: number; audioMinutes: number; estimatedCostUsd: number | null }>
   }
 }
-export type AdminAiTeamPlatformControl = { managerChatEnabled: boolean; updatedAt: string | null }
+export type AdminAiTeamPlatformControl = { managerChatEnabled: boolean; automationsEnabled: boolean; updatedAt: string | null }
 
 async function aiTeamRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await apiFetch(`${BASE_URL}/ai-team/${path.replace(/^\//, "")}`, {
@@ -1820,21 +1861,43 @@ async function aiTeamRequest<T>(path: string, init: RequestInit = {}): Promise<T
 }
 
 export function getCreatorManagerSettings() {
-  return aiTeamRequest<{ settings: AiTeamSettings; plan: string; canUseAI: boolean; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus; modelsByAgent: Partial<Record<"general-manager" | "pitch-writer" | "follow-up-writer" | "inbox-classifier" | "brand-enrichment-specialist", { model: string; reasoningEffort: string }>>; categoriesLimit: number }>("manager/settings")
+  return aiTeamRequest<{ settings: AiTeamSettings; assignments: AiTeamAssignment[]; plan: string; canUseAI: boolean; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus; modelsByAgent: Partial<Record<"general-manager" | "pitch-writer" | "follow-up-writer" | "inbox-classifier" | "brand-enrichment-specialist", { model: string; reasoningEffort: string }>>; categoriesLimit: number }>("manager/settings")
 }
 
 export function updateCreatorManagerSettings(patch: Partial<AiTeamSettings>) {
-  return aiTeamRequest<{ ok: boolean; settings: AiTeamSettings; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus }>("manager/settings", {
+  return aiTeamRequest<{ ok: boolean; settings: AiTeamSettings; assignments: AiTeamAssignment[]; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus }>("manager/settings", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
   })
+}
+
+export function listCreatorManagerAssignments() {
+  return aiTeamRequest<{
+    assignments: AiTeamAssignment[]
+    platformEnabled: boolean
+    unreadReviewAlerts: { conversationId: string | null; count: number }
+  }>("manager/assignments")
+}
+
+export function updateCreatorManagerAssignment(id: string, patch: { status: "active" | "paused"; intervalHours?: number }) {
+  return aiTeamRequest<{ assignment: AiTeamAssignment; assignments: AiTeamAssignment[] }>(`manager/assignments/${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
+  })
+}
+
+export function listCreatorManagerAssignmentRuns(id: string, limit = 8) {
+  const query = new URLSearchParams({ limit: String(limit) })
+  return aiTeamRequest<{ runs: AiTeamAssignmentRun[] }>(`manager/assignments/${encodeURIComponent(id)}/runs?${query.toString()}`)
 }
 
 export function listCreatorManagerConversations() {
   return aiTeamRequest<{ conversations: AiTeamChatConversation[] }>("manager/conversations")
 }
 
-export function createCreatorManagerConversation() {
-  return aiTeamRequest<{ conversation: AiTeamChatConversation }>("manager/conversations", { method: "POST" })
+export function createCreatorManagerConversation(collabId?: string | null) {
+  return aiTeamRequest<{ conversation: AiTeamChatConversation }>("manager/conversations", {
+    method: "POST",
+    ...(collabId ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collabId }) } : {}),
+  })
 }
 
 export function getCreatorManagerConversation(id: string) {
@@ -1925,11 +1988,11 @@ export function getAdminAiTeamPlatformControl() {
   return aiTeamRequest<AdminAiTeamPlatformControl>("admin/platform-control")
 }
 
-export function updateAdminAiTeamPlatformControl(managerChatEnabled: boolean) {
+export function updateAdminAiTeamPlatformControl(patch: Partial<Pick<AdminAiTeamPlatformControl, "managerChatEnabled" | "automationsEnabled">>) {
   return aiTeamRequest<{ ok: true } & AdminAiTeamPlatformControl>("admin/platform-control", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ managerChatEnabled }),
+    body: JSON.stringify(patch),
   })
 }
 
