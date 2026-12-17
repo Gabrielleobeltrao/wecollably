@@ -498,7 +498,10 @@ export default function CreatorCollabs() {
         </button>
         <div className="flex items-center justify-between gap-3 border-t border-[#eee8f4] pt-3 sm:pl-[62px]">
           <span className="text-[9px] font-bold uppercase tracking-[.12em] text-[#9690a4]">Assistant</span>
-          <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("wecollably:open-manager-chat", { detail: { newConversation: true, collabIdentity: hubIdentity(managerIdentity) } }))} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#66558f] px-4 text-xs font-bold text-white transition hover:bg-[#58467f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]"><MessageCircle size={14} /> Chat with {hubVisualName === "Hub" ? "Hub" : hubVisualName}</button>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => window.dispatchEvent(new Event("wecollably:open-hub-settings"))} className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#ded5eb] bg-white px-3 text-xs font-bold text-[#514a66] transition hover:border-[#c8b8dc] hover:bg-[#f4effa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]"><Settings2 size={14} /> Settings</button>
+            <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("wecollably:open-manager-chat", { detail: { newConversation: true, collabIdentity: hubIdentity(managerIdentity) } }))} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#66558f] px-4 text-xs font-bold text-white transition hover:bg-[#58467f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]"><MessageCircle size={14} /> Chat with {hubVisualName === "Hub" ? "Hub" : hubVisualName}</button>
+          </div>
         </div>
       </article>}
 

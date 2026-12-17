@@ -245,7 +245,15 @@ export default function CreatorManagerChat() {
       setOpen(true)
     }
     window.addEventListener("wecollably:open-manager-chat", openManagerChat)
-    return () => window.removeEventListener("wecollably:open-manager-chat", openManagerChat)
+    const openHubSettings = () => {
+      void refreshSettings()
+      setSettingsOpen(true)
+    }
+    window.addEventListener("wecollably:open-hub-settings", openHubSettings)
+    return () => {
+      window.removeEventListener("wecollably:open-manager-chat", openManagerChat)
+      window.removeEventListener("wecollably:open-hub-settings", openHubSettings)
+    }
   }, [conversations])
 
   useEffect(() => {
@@ -1512,19 +1520,12 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
   }
 
   return <div className="manager-chat-settings-modal fixed inset-0 z-[1000] flex items-center justify-center bg-black/35 p-2 sm:p-4" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <section role="dialog" aria-modal="true" aria-labelledby="manager-settings-title" className="flex h-[calc(100dvh-16px)] max-h-[920px] w-full max-w-[1120px] flex-col overflow-hidden rounded-[24px] border border-[#e8e3ef] bg-white p-4 shadow-[0_24px_80px_rgba(30,23,57,.28)] sm:h-[min(920px,calc(100dvh-32px))] sm:p-6">
+    <section role="dialog" aria-modal="true" aria-labelledby="manager-settings-title" className="flex h-[calc(100dvh-16px)] max-h-[920px] w-full max-w-[900px] flex-col overflow-hidden rounded-[24px] border border-[#e8e3ef] bg-white p-4 shadow-[0_24px_80px_rgba(30,23,57,.28)] sm:h-[min(920px,calc(100dvh-32px))] sm:p-6">
       <div className="mb-4 flex shrink-0 items-start gap-3 border-b border-[#eeeaf4] pb-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#f0ebf8] text-[#66558f]"><Settings2 size={18} /></span><div className="min-w-0 flex-1"><h2 id="manager-settings-title" className="text-base font-extrabold text-[#413a55]">Hub Settings</h2><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Choose the Hub’s appearance and account permissions. Changes apply to this account.</p></div><button type="button" onClick={onClose} aria-label="Close Hub Settings" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#89839a] hover:bg-[#f6f3f9]"><X size={16} /></button></div>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        <div className="space-y-4">
           <div className="space-y-4">
-            <section className="rounded-2xl border border-[#e5dff0] bg-white p-4">
-              <div className="mb-3"><h3 className="text-sm font-extrabold text-[#514a66]">Hub appearance</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Choose an existing Collab to represent Hub in conversations. This changes the name and character shown; Hub’s role, tools, and permissions stay the same.</p></div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{Object.entries(AI_AGENT_DISPLAY_IDENTITIES).filter(([agentId, identity]) => agentId === "general-manager" || (identity.role !== "LEAD" && identity.role !== "WORKFLOW")).map(([agentId, identity]) => {
-                const selected = (draft.hubVisualAgentId || "general-manager") === agentId
-                return <button key={agentId} type="button" aria-pressed={selected} onClick={() => { setDraft((current) => ({ ...current, hubVisualAgentId: agentId })); setSaved(false) }} className={`flex min-w-0 items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition ${selected ? "border-[#7566b2] bg-[#f3effb] ring-1 ring-[#7566b2]/20" : "border-[#e9e5ef] bg-white hover:bg-[#faf9fc]"}`}><CollabMascot collabKey={agentId} name={identity.name} size={27} /><span className="min-w-0"><span className="block truncate text-xs font-bold text-[#514a66]">{identity.name}</span><span className="block truncate text-[10px] text-[#89839a]">{identity.role === "LEAD" ? "Default Hub" : identity.role === "MANAGER" ? "Coordinator" : "Specialist"}</span></span></button>
-              })}</div>
-            </section>
             <section className="rounded-2xl border border-[#e5dff0] bg-gradient-to-br from-[#fbf9ff] to-white p-4 sm:p-5">
               <div className="mb-3"><h3 className="text-sm font-extrabold text-[#514a66]">Automation control</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Pause or resume every scheduled and event-triggered inbox workflow on this account. The Hub chat stays available.</p></div>
               <SettingToggle title="Allow automatic workflows" description="Turning this off pauses all assignments without clearing their individual settings. Work already claimed by a worker may finish." checked={draft.automationsEnabled} disabled={!canAutoIndexInbox && !draft.automationsEnabled} onChange={(value) => toggle("automationsEnabled", value)} />
@@ -1532,7 +1533,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
             </section>
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
               <div className="mb-3"><h3 className="text-sm font-extrabold text-[#514a66]">Inbox access &amp; search</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Control whether Hub can read messages and prepare private search data.</p></div>
-              <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2.5">
                 <SettingToggle title="Allow Manager to read my inbox" description={canAutoIndexInbox && draft.inboxAutoIndexEnabled ? "Max prepares all inbound messages, including marketing, for search automatically. The configured AI model processes excerpts up to 650 characters and saves short metadata, not raw email bodies. Only derived metadata goes to Voyage when semantic search is enabled." : "When you request search, indexing, or organization, selected inbound message excerpts are processed by the configured AI service. Saved analysis contains short metadata, not the raw email body."} checked={draft.inboxReadEnabled} onChange={(value) => toggle("inboxReadEnabled", value)} />
                 <SettingToggle title="Enable semantic inbox search" description="With your permission, WeCollably saves compact summaries and sends those derived summaries to Voyage AI to create private search embeddings. Raw email bodies are not sent to Voyage; provider usage may have separate charges." checked={draft.inboxEmbeddingEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxEmbeddingEnabled", value)} />
                 <SettingToggle title="Automatically index my inbox (Max)" description={canAutoIndexInbox ? `Max prepares old and new inbound messages for Manager search in background batches of eight. Provider usage is covered by the platform, not deducted from your monthly AI credits. You can pause this anytime. ${formatCompact(draft.inboxAutoIndexIndexedCount)} messages indexed so far.` : draft.inboxAutoIndexEnabled ? "Indexing is paused until this account has Max again. Turn it off to keep it paused if you upgrade later." : canUseAI ? "Automatic inbox indexing is available only for active Creator Max accounts. Admin and demo workspaces are excluded." : "Upgrade to Max to automatically prepare old and new inbound messages for Manager search."} checked={draft.inboxAutoIndexEnabled} disabled={!canAutoIndexInbox && !draft.inboxAutoIndexEnabled} onChange={(value) => toggle("inboxAutoIndexEnabled", value)} />
@@ -1544,7 +1545,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
 
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
               <div className="mb-3"><h3 className="text-sm font-extrabold text-[#514a66]">Inbox actions &amp; replies</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Choose which changes Hub may make, and when it should ask you first.</p></div>
-              <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2.5">
                 <SettingToggle title="Send replies from Manager chat" description="Allow replies after an explicit send request or your confirmation. Without this permission, you can still copy the prepared reply. Sending uses the inbox threading, limits, and delivery checks." checked={draft.inboxReplyEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxReplyEnabled", value)} />
                 <SettingToggle title="Inbox Reply workflow" description="For new incoming emails and replies, create an isolated chat when routing detects a direct question. Prepare replies in chat; sending still requires your approval." checked={draft.inboxReplyWorkflowEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxReplyWorkflowEnabled", value)} />
                 <SettingToggle title="Auto-handle clear, low-risk requests using public profile information" description="This permission currently covers a request for a connected public social handle saved on your profile. Requires reply permission too. Personal, sensitive, or unclear requests always go to a private chat for your review." checked={draft.autoReplyPublicSocialEnabled} disabled={!draft.inboxReadEnabled || !draft.inboxReplyWorkflowEnabled || !draft.inboxReplyEnabled} onChange={(value) => toggle("autoReplyPublicSocialEnabled", value)} />
@@ -1563,12 +1564,12 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
           <div className="space-y-4">
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
               <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-sm font-extrabold text-[#514a66]">Brand outreach &amp; email permissions</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">These controls apply to Hub actions. Your regular email composer remains available separately.</p></div><span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1.5 text-[10px] font-bold text-emerald-700">Account-specific</span></div>
-              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 2xl:grid-cols-3">
+              <div className="mt-4 grid grid-cols-1 gap-2">
                 <button type="button" aria-pressed={draft.brandOutreachMode === "manual"} onClick={() => setBrandOutreachPreset("manual")} className={`rounded-xl border p-3.5 text-left transition ${draft.brandOutreachMode === "manual" ? "border-[#7566b2] bg-[#f3effb] ring-1 ring-[#7566b2]/20" : "border-[#e9e5ef] bg-white hover:bg-[#faf9fc]"}`}><span className="block text-[13px] font-extrabold text-[#514a66]">Manual assistance</span><span className="mt-1 block text-xs leading-5 text-[#89839a]">Manager can search. You write and send from the email composer.</span></button>
                 <button type="button" aria-pressed={draft.brandOutreachMode === "approval"} onClick={() => setBrandOutreachPreset("approval")} className={`rounded-xl border p-3.5 text-left transition ${draft.brandOutreachMode === "approval" ? "border-[#7566b2] bg-[#f3effb] ring-1 ring-[#7566b2]/20" : "border-[#e9e5ef] bg-white hover:bg-[#faf9fc]"}`}><span className="block text-[13px] font-extrabold text-[#514a66]">Prepare for my approval</span><span className="mt-1 block text-xs leading-5 text-[#89839a]">Manager drafts pitches and follow-ups. You review and send them.</span></button>
                 <button type="button" aria-pressed={draft.brandOutreachMode === "send_on_request"} onClick={() => setBrandOutreachPreset("send_on_request")} className={`rounded-xl border p-3.5 text-left transition ${draft.brandOutreachMode === "send_on_request" ? "border-[#7566b2] bg-[#f3effb] ring-1 ring-[#7566b2]/20" : "border-[#e9e5ef] bg-white hover:bg-[#faf9fc]"}`}><span className="block text-[13px] font-extrabold text-[#514a66]">Send when I ask in chat</span><span className="mt-1 block text-xs leading-5 text-[#89839a]">After you explicitly ask, Manager resolves the brand, contact and message, then sends when details are complete. No background sending.</span></button>
               </div>
-              <div className="mt-3 grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+              <div className="mt-3 grid grid-cols-1 gap-2.5">
                 <SettingToggle title="Search visible brands" description="Find directory brands with contacts available to your current plan." checked={draft.brandSearchEnabled} onChange={(value) => setBrandPermission("brandSearchEnabled", value)} />
                 <SettingToggle title="Create AI pitch drafts" description="The shared Pitch Writer prepares an unsent first-contact draft for a selected brand." checked={draft.brandPitchDraftEnabled} onChange={(value) => setBrandPermission("brandPitchDraftEnabled", value)} />
                 <SettingToggle title="Draft regular follow-ups with AI" description="AI can write time-based follow-ups. Selecting a saved template or typing manually remains your choice." checked={draft.brandFollowupDraftEnabled} onChange={(value) => setBrandPermission("brandFollowupDraftEnabled", value)} />
@@ -1580,12 +1581,20 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
 
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-sm font-extrabold text-[#514a66]">Inbox automations</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Runs only for active Creator Max accounts. Categorization starts from inbound email events and processes the saved queue in order.</p></div><span className={`shrink-0 rounded-full px-2.5 py-1.5 text-[10px] font-bold ${canAutoIndexInbox ? "bg-emerald-50 text-emerald-700" : "bg-[#f2eef7] text-[#776f88]"}`}>{canAutoIndexInbox ? "Available with Creator Max" : canUseAI ? "Admin/demo excluded" : "Creator Max required"}</span></div>
-              <div className="mt-3 grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+              <div className="mt-3 grid grid-cols-1 gap-2.5">
                 <SettingToggle title="Automatically organize inbox categories" description="A new email or reply is queued by the inbound webhook and processed FIFO, one conversation at a time. Existing uncategorized conversations are queued once when enabled. AI-owned labels can refresh after a reply; your manual category choices stay intact." checked={draft.autoCategorizeEnabled} disabled={!canAutoIndexInbox || !draft.inboxReadEnabled || !draft.inboxCategoryWriteEnabled} onChange={(value) => toggle("autoCategorizeEnabled", value)} />
               </div>
               {!canAutoIndexInbox && <p className="mt-3 rounded-xl bg-[#f4f0f8] px-3 py-2.5 text-xs leading-5 text-[#746b85]">{canUseAI ? "This Admin/demo workspace can use Manager chat manually under its Max entitlement, but automatic inbox indexing and categorization are disabled." : "Inbox automation requires an active Creator Max plan. Existing Plus AI buttons elsewhere are not affected."}</p>}
             </section>
           </div>
+
+          <section className="rounded-2xl border border-[#e5dff0] bg-white p-4">
+            <div className="mb-3"><h3 className="text-sm font-extrabold text-[#514a66]">Hub appearance</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Choose an existing Collab to represent Hub in conversations. This changes the name and character shown; Hub’s role, tools, and permissions stay the same.</p></div>
+            <div className="flex flex-wrap justify-center gap-2.5">{Object.entries(AI_AGENT_DISPLAY_IDENTITIES).filter(([agentId, identity]) => agentId === "general-manager" || (identity.role !== "LEAD" && identity.role !== "WORKFLOW")).map(([agentId, identity]) => {
+              const selected = (draft.hubVisualAgentId || "general-manager") === agentId
+              return <button key={agentId} type="button" aria-label={identity.name} title={identity.name} aria-pressed={selected} onClick={() => { setDraft((current) => ({ ...current, hubVisualAgentId: agentId })); setSaved(false) }} className={`grid h-12 w-12 place-items-center rounded-xl border transition ${selected ? "border-[#7566b2] bg-[#f3effb] ring-1 ring-[#7566b2]/20" : "border-[#e9e5ef] bg-white hover:bg-[#faf9fc]"}`}><CollabMascot collabKey={agentId} name={identity.name} size={31} /></button>
+            })}</div>
+          </section>
         </div>
       </div>
 
