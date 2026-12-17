@@ -116,14 +116,24 @@ function MascotBody({ shape, color }: { shape: MascotShape; color: string }) {
 /** Simple, expressive flat avatars for the Collab and Manager interfaces. */
 export default function CollabMascot({ collabKey, name, size = 40, className = "" }: { collabKey?: string | null; name?: string | null; size?: number; className?: string }) {
   const { shape, color } = mascotStyle(collabKey, name)
+  const animationSeed = hashKey(collabKey || name || "wecollably-collab")
+  const gazeDelay = -((animationSeed % 6800) / 1000)
+  const blinkDelay = -(((animationSeed * 17) % 5700) / 1000)
+  const breatheDelay = -(((animationSeed * 31) % 4600) / 1000)
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" className={`shrink-0 ${className}`} aria-hidden="true" focusable="false">
-      <g style={{ filter: "drop-shadow(0 1.6px 1.6px rgba(43, 32, 64, .2))" }}>
-        <MascotBody shape={shape} color={color} />
+      <g className="collab-mascot-breathe" style={{ animationDelay: `${breatheDelay}s` }}>
+        <g style={{ filter: "drop-shadow(0 1.6px 1.6px rgba(43, 32, 64, .2))" }}>
+          <MascotBody shape={shape} color={color} />
+        </g>
+        <ellipse cx="32" cy="16" rx="5.5" ry="2" transform="rotate(-20 32 16)" fill="#fff" opacity=".14" />
+        <g className="collab-mascot-gaze" style={{ animationDelay: `${gazeDelay}s` }}>
+          <g className="collab-mascot-blink" style={{ animationDelay: `${blinkDelay}s` }}>
+            <rect x="22.4" y="24.5" width="5.3" height="14" rx="2.65" transform="rotate(4 25.05 31.5)" fill="#fff" />
+            <rect x="36.3" y="24.5" width="5.3" height="14" rx="2.65" transform="rotate(-4 38.95 31.5)" fill="#fff" />
+          </g>
+        </g>
       </g>
-      <ellipse cx="32" cy="16" rx="5.5" ry="2" transform="rotate(-20 32 16)" fill="#fff" opacity=".14" />
-      <rect x="22.4" y="24.5" width="5.3" height="14" rx="2.65" transform="rotate(4 25.05 31.5)" fill="#fff" />
-      <rect x="36.3" y="24.5" width="5.3" height="14" rx="2.65" transform="rotate(-4 38.95 31.5)" fill="#fff" />
     </svg>
   )
 }
