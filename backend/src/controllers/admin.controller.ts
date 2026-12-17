@@ -1032,6 +1032,42 @@ export async function listAllUsers(req: Request, res: Response) {
   }
 }
 
+/** GET /admin/overview/top-creators — all creators ranked by outbound emails sent. */
+export async function listAdminTopCreators(req: Request, res: Response) {
+  try {
+    const page = Math.max(parseInt(String(req.query.page || "1"), 10) || 1, 1)
+    const limit = Math.min(Math.max(parseInt(String(req.query.limit || "25"), 10) || 25, 1), 100)
+    const [result] = await Message.aggregate([
+      { $match: { direction: "outbound", provider: { $ne: "internal" } } },
+      { $group: { _id: "$userId", sent: { $sum: 1 } } },
+      { $sort: { sent: -1, _id: 1 } },
+      { $facet: {
+        data: [
+          { $skip: (page - 1) * limit }, { $limit: limit },
+          { $lookup: { from: "users", localField: "_id", foreignField: "_id", as: "u" } },
+          { $unwind: { path: "$u", preserveNullAndEmptyArrays: true } },
+          { $project: { _id: 0, userId: "$_id", sent: 1, name: "$u.name", firstName: "$u.firstName", lastName: "$u.lastName", email: "$u.email", plan: "$u.plan" } },
+        ],
+        total: [{ $count: "count" }],
+      } },
+    ])
+    const total = Number(result?.total?.[0]?.count || 0)
+    return res.json({
+      data: (result?.data || []).map((u: any) => ({
+        userId: String(u.userId),
+        name: u.name || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || u.email || "(unknown)",
+        email: u.email || "",
+        plan: u.plan || "free",
+        sent: Number(u.sent || 0),
+      })),
+      page, limit, total, totalPages: Math.max(Math.ceil(total / limit), 1),
+    })
+  } catch (error) {
+    console.error("[admin/overview/top-creators] error:", error)
+    return res.status(500).json({ error: "failed_to_list_top_creators" })
+  }
+}
+
 /** GET /admin/users/:id/profile-photo — image scoped to an exact account ID. */
 export async function getAdminUserProfilePhoto(req: Request, res: Response) {
   let oid: mongoose.Types.ObjectId

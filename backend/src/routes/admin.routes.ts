@@ -1,7 +1,7 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
-import { getOverview, listAllUsers, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
+import { getOverview, listAllUsers, listAdminTopCreators, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
 import { adminUpdateUserPushPreferences, getAdminNotificationAudit, getAdminPushOverview, getAdminUserNotificationAudit, sendAdminPush } from "../controllers/webPush.controller.js"
 import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/systemPopup.controller.js"
 import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
@@ -22,6 +22,7 @@ router.post("/admin/notifications/scheduled/preview", requireAuth, requireAdm, p
 router.post("/admin/notifications/scheduled", requireAuth, requireAdm, createScheduledPushAlert)
 router.post("/admin/notifications/scheduled/:id/cancel", requireAuth, requireAdm, cancelScheduledPushAlert)
 router.get("/admin/overview",   requireAuth, requireAdm, getOverview)
+router.get("/admin/overview/top-creators", requireAuth, requireAdm, listAdminTopCreators)
 router.get("/admin/affiliate/withdrawals", requireAuth, requireAdm, getAdminAffiliateWithdrawals)
 router.patch("/admin/affiliate/withdrawals/settings", requireAuth, requireAdm, adminUpdateAffiliatePayoutSettings)
 router.patch("/admin/affiliate/withdrawals/:id", requireAuth, requireAdm, adminAffiliateWithdrawalDecision)
