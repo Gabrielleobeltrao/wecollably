@@ -7,10 +7,9 @@ import { Message } from "../models/message.js"
 import { getMailer } from "../services/mailer/index.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
-import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { isPlatformEmailAddress } from "../services/internalEmail.js"
-import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
+import { recordAcceptedFollowupUsage } from "../services/followupSendAccounting.js"
 import {
   assertQueuedEmailWithinQuota,
   releaseEmailQuotaAddonReservation,
@@ -44,7 +43,7 @@ function isDefiniteProviderRejection(error: any): boolean {
   return status >= 400 && status < 500 && ![408, 425, 429].includes(status)
 }
 
-async function recordFollowupSendFailure(options: {
+export async function recordFollowupSendFailure(options: {
   error: any
   message: any
   conversationId: any
@@ -113,6 +112,39 @@ async function recordFollowupSendFailure(options: {
   }
 }
 
+type FollowupProviderAttemptResult = { providerMsgId: string; messageId: string | null }
+
+/**
+ * Shared provider boundary for both scheduled follow-up types. Keeping the
+ * side-effect sequence here makes quota revalidation, final consent checks,
+ * the persisted attempt marker, provider dispatch, acceptance persistence,
+ * and uncertain-result handling one testable lifecycle.
+ */
+export async function sendFollowupProviderAttempt(options: {
+  assertQuota: () => Promise<void>
+  revalidate: () => Promise<boolean>
+  markProviderAttemptStarted: () => Promise<void>
+  send: () => Promise<FollowupProviderAttemptResult>
+  persistAccepted: (result: FollowupProviderAttemptResult) => Promise<{ modifiedCount?: number }>
+  onAccepted: (result: FollowupProviderAttemptResult, sentTransition: { modifiedCount?: number }) => Promise<void>
+  onFailure: (error: unknown, requestStarted: boolean) => Promise<void>
+}): Promise<"accepted" | "suppressed" | "failed"> {
+  let requestStarted = false
+  try {
+    await options.assertQuota()
+    if (!(await options.revalidate())) return "suppressed"
+    await options.markProviderAttemptStarted()
+    requestStarted = true
+    const result = await options.send()
+    const sentTransition = await options.persistAccepted(result)
+    await options.onAccepted(result, sentTransition)
+    return "accepted"
+  } catch (error) {
+    await options.onFailure(error, requestStarted)
+    return "failed"
+  }
+}
+
 async function getOrCreateFollowupMessage(providerIdempotencyKey: string, input: Record<string, unknown>) {
   const existing = await Message.findOne({ providerIdempotencyKey }).lean() as any
   if (existing) return existing
@@ -136,6 +168,7 @@ async function prepareFollowupMessageForRetry(
 ) {
   const status = String(message?.status || "")
   if (["sent", "delivered", "bounced"].includes(status)) {
+    await recordAcceptedFollowupUsage(message._id)
     const update = openedNoReply
       ? { $set: { onrSent: true, nextOnrFollowupAt: null, onrTriggerMessageId: null, nextFollowupAt: null, lastMessageAt: message.sentAt || message.createdAt || new Date(), stopReason: status === "bounced" ? "email_bounced" : "onr_sent" } }
       : { $set: { followupIndex: nextIndex, nextFollowupAt: status !== "bounced" && nextIndex < maxCount ? nextWithJitter(delayDays) : null, lastMessageAt: message.sentAt || message.createdAt || new Date(), stopReason: status === "bounced" ? "email_bounced" : null } }
@@ -197,6 +230,155 @@ function remainingFollowupsForUser(user: any) {
 
 async function remainingEmailsForUser(user: any) {
   return getAvailableEmailSends(user._id, user)
+}
+
+type FollowupEligibilityMode = "regular" | "opened_no_reply"
+
+/**
+ * Pure final guard for the last persisted state before a scheduled send.
+ * The scheduler's initial claim can become stale while it loads templates,
+ * account data, or quota reservations, so reply/pause/downgrade must be checked
+ * again at the provider boundary.
+ */
+export function isFollowupSendEligible(input: {
+  conversation: any
+  user: any
+  mode: FollowupEligibilityMode
+  maxCount?: number
+  triggerMessageId?: unknown
+}): boolean {
+  const { conversation, user, mode } = input
+  if (!conversation || !user || conversation.status !== "open" || conversation.deletedAt || conversation.repliedAt) return false
+
+  if (mode === "regular") {
+    const maxCount = Math.max(0, Number(input.maxCount || 0))
+    return hasFollowups(user.plan)
+      && user?.followupSettings?.enabled === true
+      && conversation.nextFollowupAt != null
+      && Number(conversation.followupIndex || 0) < maxCount
+  }
+
+  return hasOpenedNoReply(user.plan)
+    && conversation.openedNoreplyEnabled === true
+    && conversation.onrSent !== true
+    && conversation.nextOnrFollowupAt != null
+    && Boolean(conversation.onrTriggerMessageId)
+    && String(conversation.onrTriggerMessageId) === String(input.triggerMessageId || "")
+}
+
+function getAcceptedRegularFollowupStopReason(conversation: any, user: any, nextIndex: number, maxCount: number) {
+  if (!conversation) return "conversation_missing"
+  if (conversation.deletedAt) return "conversation_deleted"
+  if (conversation.status === "replied" || conversation.repliedAt) return "replied_by_brand"
+  if (["archived", "closed"].includes(String(conversation.status || ""))) return `conversation_${conversation.status}`
+  if (!user || !hasFollowups(user.plan)) return "plan_feature_unavailable"
+  if (user?.followupSettings?.enabled !== true) return "disabled_by_user"
+  if (nextIndex >= maxCount) return "max_followups_reached"
+  return "followup_state_changed"
+}
+
+/**
+ * Record an accepted follow-up without scheduling another step if the creator
+ * replied, paused, or lost the feature while this provider request was in
+ * flight. A conditional update closes the conversation-state race; the next
+ * run still rechecks account consent and plan before any further dispatch.
+ */
+export async function finishAcceptedRegularFollowup(options: {
+  conversationId: any
+  userId: any
+  nextIndex: number
+  maxCount: number
+  delayDays: number
+}) {
+  const { conversationId, userId, nextIndex, maxCount, delayDays } = options
+  const [conversation, user] = await Promise.all([
+    Conversation.findOne({ _id: conversationId, userId }).lean() as any,
+    User.findById(userId).lean() as any,
+  ])
+  const continueSequence = isFollowupSendEligible({ conversation, user, mode: "regular", maxCount })
+    && nextIndex < maxCount
+  if (continueSequence) {
+    const result = await Conversation.updateOne(
+      { _id: conversationId, userId, status: "open", deletedAt: null, repliedAt: null, nextFollowupAt: { $ne: null } },
+      { $set: { followupIndex: nextIndex, nextFollowupAt: nextWithJitter(delayDays), lastMessageAt: new Date(), stopReason: null } },
+    )
+    if (Number(result.matchedCount ?? result.modifiedCount ?? 0) > 0) return true
+  }
+
+  const latestConversation: any = await Conversation.findOne({ _id: conversationId, userId }).lean()
+  const latestUser: any = await User.findById(userId).lean()
+  await Conversation.updateOne(
+    { _id: conversationId, userId },
+    {
+      $set: {
+        followupIndex: nextIndex,
+        nextFollowupAt: null,
+        lastMessageAt: new Date(),
+        stopReason: getAcceptedRegularFollowupStopReason(latestConversation, latestUser, nextIndex, maxCount),
+      },
+    },
+  )
+  return false
+}
+
+async function revalidateFollowupBeforeProviderSend(options: {
+  message: any
+  conversationId: any
+  userId: any
+  mode: FollowupEligibilityMode
+  maxCount?: number
+  triggerMessageId?: unknown
+}): Promise<boolean> {
+  const { message, conversationId, userId, mode } = options
+  const field = mode === "opened_no_reply" ? "nextOnrFollowupAt" : "nextFollowupAt"
+  const [conversation, user] = await Promise.all([
+    Conversation.findOne({ _id: conversationId, userId }).lean() as any,
+    User.findById(userId).lean() as any,
+  ])
+  let eligible = isFollowupSendEligible({ ...options, conversation, user })
+  if (eligible && mode === "opened_no_reply") {
+    eligible = Boolean(await Message.exists({
+      _id: options.triggerMessageId,
+      conversationId,
+      userId,
+      direction: "outbound",
+      firstActionableOpenAt: { $ne: null },
+    }))
+  }
+  if (eligible) return true
+
+  // If this stable key already crossed the provider boundary and its outcome
+  // is still unknown, suppress another request but keep the quota reservation
+  // until a provider event reconciles whether the email was accepted.
+  const priorOutcomeWasDefinitiveFailure = String(message?.status || "") === "failed"
+  const mayHaveBeenAccepted = Boolean(message?.providerIdempotencyStartedAt) && !priorOutcomeWasDefinitiveFailure
+  await Message.updateOne(
+    { _id: message._id, status: "queued" },
+    {
+      $set: {
+        status: mayHaveBeenAccepted ? "uncertain" : "failed",
+        error: mayHaveBeenAccepted
+          ? "delivery_status_uncertain_suppressed_after_state_change"
+          : "followup_suppressed_before_provider",
+      },
+    },
+  )
+  if (!mayHaveBeenAccepted) await releaseEmailQuotaAddonReservation(message._id).catch(() => {})
+
+  const stopReason = conversation?.status === "replied" || conversation?.repliedAt
+    ? "replied_by_brand"
+    : conversation?.deletedAt
+      ? "conversation_deleted"
+      : user && mode === "regular" && (!hasFollowups(user.plan) || user?.followupSettings?.enabled !== true)
+        ? "disabled_by_user"
+        : user && mode === "opened_no_reply" && !hasOpenedNoReply(user.plan)
+          ? "plan_feature_unavailable"
+          : "paused_by_user"
+  await Conversation.updateOne(
+    { _id: conversationId, userId, [field]: { $ne: null }, status: "open" },
+    { $set: { [field]: null, stopReason } },
+  )
+  return false
 }
 
 function slugifyName(first?: string, last?: string): string {
@@ -395,21 +577,28 @@ async function processOneConversation(conv: any) {
   const retryState = await prepareFollowupMessageForRetry(msg, conv._id, newIndex, maxCount, delayDays, false)
   if (!retryState.send) return
 
-  let providerRequestStarted = false
-  try {
-    await assertQueuedEmailWithinQuota(msg._id, conv.userId, user)
-    const mailer = getMailer()
-    const attemptAt = new Date()
-    await Message.updateOne(
-      { _id: msg._id, status: "queued", providerIdempotencyStartedAt: null },
-      { $set: { providerIdempotencyStartedAt: attemptAt } },
-    )
-    await Message.updateOne(
-      { _id: msg._id, status: "queued" },
-      { $set: { providerLastAttemptAt: attemptAt } },
-    )
-    providerRequestStarted = true
-    const result = await mailer.send({
+  const mailer = getMailer()
+  await sendFollowupProviderAttempt({
+    assertQuota: () => assertQueuedEmailWithinQuota(msg._id, conv.userId, user),
+    revalidate: () => revalidateFollowupBeforeProviderSend({
+      message: msg,
+      conversationId: conv._id,
+      userId: conv.userId,
+      mode: "regular",
+      maxCount,
+    }),
+    markProviderAttemptStarted: async () => {
+      const attemptAt = new Date()
+      await Message.updateOne(
+        { _id: msg._id, status: "queued", providerIdempotencyStartedAt: null },
+        { $set: { providerIdempotencyStartedAt: attemptAt } },
+      )
+      await Message.updateOne(
+        { _id: msg._id, status: "queued" },
+        { $set: { providerLastAttemptAt: attemptAt } },
+      )
+    },
+    send: () => mailer.send({
       from:       { address: String(msg.fromAddress), name: String(msg.fromName || "") || undefined },
       to:         String(msg.toAddress),
       replyTo:    String(msg.providerReplyTo || conv.replyAddress),
@@ -423,49 +612,18 @@ async function processOneConversation(conv: any) {
         messageId:      msg._id.toString(),
         kind:           "followup",
       },
-    })
-
-    const sentTransition = await Message.updateOne(
+    }),
+    persistAccepted: (result) => Message.updateOne(
       { _id: msg._id, status: "queued" },
       { $set: { status: "sent", sentAt: new Date(), providerMsgId: result.providerMsgId, messageId: result.messageId } },
-    )
-
-    const hasMore = newIndex < maxCount
-    const next = hasMore ? nextWithJitter(delayDays) : null
-    await Conversation.updateOne(
-      { _id: conv._id },
-      {
-        $set: {
-          followupIndex:  newIndex,
-          nextFollowupAt: next,
-          lastMessageAt:  new Date(),
-          stopReason:     null, // sucesso limpa qualquer reason anterior
-        },
-      },
-    )
-    void invalidateInboxSummary(String(conv.userId))
-
-    // Contadores do user
-    if (sentTransition.modifiedCount > 0) {
-      const mk = getQuotaPeriodKey(user)
-      const followupMonthKey = getMonthKey()
-      await User.updateOne(
-        { _id: user._id },
-        {
-          $inc: {
-            totalEmailsSent:         1,
-            totalFollowupEmailsSent: 1,
-            "emailUsage.sent":       1,
-            "followupUsage.sent":    1,
-          },
-          $set: { "emailUsage.monthKey": mk, "followupUsage.monthKey": followupMonthKey },
-        },
-      )
-      void notifyUsageThresholdAlerts(String(user._id))
-    }
-  } catch (e: any) {
-    await recordFollowupSendFailure({ error: e, message: msg, conversationId: conv._id, nextAtField: "nextFollowupAt", requestStarted: providerRequestStarted })
-  }
+    ),
+    onAccepted: async (_result, sentTransition) => {
+      await finishAcceptedRegularFollowup({ conversationId: conv._id, userId: conv.userId, nextIndex: newIndex, maxCount, delayDays })
+      void invalidateInboxSummary(String(conv.userId))
+      if (sentTransition.modifiedCount && sentTransition.modifiedCount > 0) await recordAcceptedFollowupUsage(msg._id)
+    },
+    onFailure: (error, requestStarted) => recordFollowupSendFailure({ error, message: msg, conversationId: conv._id, nextAtField: "nextFollowupAt", requestStarted }),
+  })
 }
 
 /**
@@ -600,61 +758,58 @@ async function processOneOnr(conv: any) {
   const retryState = await prepareFollowupMessageForRetry(msg, conv._id, Number(conv.followupIndex || 0), 0, Number(directConfig.delayDays || 2), true)
   if (!retryState.send) return
 
-  let providerRequestStarted = false
-  try {
-    await assertQueuedEmailWithinQuota(msg._id, conv.userId, user)
-    const mailer = getMailer()
-    const attemptAt = new Date()
-    await Message.updateOne(
-      { _id: msg._id, status: "queued", providerIdempotencyStartedAt: null },
-      { $set: { providerIdempotencyStartedAt: attemptAt } },
-    )
-    await Message.updateOne(
-      { _id: msg._id, status: "queued" },
-      { $set: { providerLastAttemptAt: attemptAt } },
-    )
-    providerRequestStarted = true
-    const result = await mailer.send({
+  const mailer = getMailer()
+  await sendFollowupProviderAttempt({
+    assertQuota: () => assertQueuedEmailWithinQuota(msg._id, conv.userId, user),
+    revalidate: () => revalidateFollowupBeforeProviderSend({
+      message: msg,
+      conversationId: conv._id,
+      userId: conv.userId,
+      mode: "opened_no_reply",
+      triggerMessageId: conv.onrTriggerMessageId,
+    }),
+    markProviderAttemptStarted: async () => {
+      const attemptAt = new Date()
+      await Message.updateOne(
+        { _id: msg._id, status: "queued", providerIdempotencyStartedAt: null },
+        { $set: { providerIdempotencyStartedAt: attemptAt } },
+      )
+      await Message.updateOne(
+        { _id: msg._id, status: "queued" },
+        { $set: { providerLastAttemptAt: attemptAt } },
+      )
+    },
+    send: () => mailer.send({
       from: { address: String(msg.fromAddress), name: String(msg.fromName || "") || undefined },
       to: String(msg.toAddress), replyTo: String(msg.providerReplyTo || conv.replyAddress), subject: String(msg.subject || ""), html: String(msg.html || ""),
       inReplyTo: msg.inReplyTo || undefined, references: msg.references || undefined,
       idempotencyKey: providerIdempotencyKey,
       tags: { conversationId: conv._id.toString(), messageId: msg._id.toString(), kind: "onr_followup" },
-    })
-    const sentTransition = await Message.updateOne(
+    }),
+    persistAccepted: (result) => Message.updateOne(
       { _id: msg._id, status: "queued" },
       { $set: { status: "sent", sentAt: new Date(), providerMsgId: result.providerMsgId, messageId: result.messageId } },
-    )
-    // Marca ONR como enviado + cancela qualquer follow-up regular pendente
-    await Conversation.updateOne(
-      { _id: conv._id },
-      {
-        $set: {
-          onrSent: true,
-          nextOnrFollowupAt: null,
-          onrTriggerMessageId: null,
-          nextFollowupAt: null,       // open detectado → cancela follow-ups regulares
-          stopReason: "onr_sent",
-          lastMessageAt: new Date(),
-        },
-      },
-    )
-    void invalidateInboxSummary(String(conv.userId))
-    // Bump usage
-    if (sentTransition.modifiedCount > 0) {
-      const mk = getQuotaPeriodKey(user)
-      await User.updateOne(
-        { _id: user._id },
+    ),
+    onAccepted: async (_result, sentTransition) => {
+      // Mark ONR as sent and cancel any regular follow-up after provider acceptance.
+      await Conversation.updateOne(
+        { _id: conv._id },
         {
-          $inc: { totalEmailsSent: 1, "emailUsage.sent": 1 },
-          $set: { "emailUsage.monthKey": mk },
+          $set: {
+            onrSent: true,
+            nextOnrFollowupAt: null,
+            onrTriggerMessageId: null,
+            nextFollowupAt: null,
+            stopReason: "onr_sent",
+            lastMessageAt: new Date(),
+          },
         },
       )
-      void notifyUsageThresholdAlerts(String(user._id))
-    }
-  } catch (e: any) {
-    await recordFollowupSendFailure({ error: e, message: msg, conversationId: conv._id, nextAtField: "nextOnrFollowupAt", requestStarted: providerRequestStarted })
-  }
+      void invalidateInboxSummary(String(conv.userId))
+      if (sentTransition.modifiedCount && sentTransition.modifiedCount > 0) await recordAcceptedFollowupUsage(msg._id)
+    },
+    onFailure: (error, requestStarted) => recordFollowupSendFailure({ error, message: msg, conversationId: conv._id, nextAtField: "nextOnrFollowupAt", requestStarted }),
+  })
 }
 
 export async function runFollowupSender() {

@@ -9,11 +9,13 @@ import {
   getAdminAiTeamCatalog,
   getAdminAiTeamPlatformControl,
   getAdminAiTeamExecution,
+  getAdminAiTeamBrandIntelligence,
   getAdminAiTeamUsage,
   getCreatorManagerConversation,
   getCreatorManagerPresencePreference,
   getCreatorManagerSettings,
   listCreatorManagerAssignments,
+  listCreatorManagerCollabs,
   listCreatorManagerAssignmentRuns,
   streamCreatorManagerActivity,
   listAdminAiTeamExecutions,
@@ -75,6 +77,7 @@ router.put("/manager/settings", requireAuth, managerWriteLimiter, updateCreatorM
 router.get("/manager/presence-preference", requireAuth, getCreatorManagerPresencePreference)
 router.put("/manager/presence-preference", requireAuth, managerWriteLimiter, updateCreatorManagerPresencePreference)
 router.get("/manager/assignments", requireAuth, listCreatorManagerAssignments)
+router.get("/manager/collabs", requireAuth, listCreatorManagerCollabs)
 router.get("/manager/assignments/:id/runs", requireAuth, listCreatorManagerAssignmentRuns)
 router.get("/manager/activity", requireAuth, streamCreatorManagerActivity)
 router.patch("/manager/assignments/:id", requireAuth, managerWriteLimiter, updateCreatorManagerAssignment)
@@ -88,6 +91,7 @@ router.post("/manager/conversations/:id/messages", requireAuth, managerWriteLimi
 router.post("/manager/transcribe", requireAuth, managerTranscriptionLimiter, handleManagerAudioUpload, transcribeCreatorManagerAudio)
 
 router.get("/admin/catalog", requireAuth, requireAdm, getAdminAiTeamCatalog)
+router.get("/admin/brand-intelligence", requireAuth, requireAdm, getAdminAiTeamBrandIntelligence)
 router.get("/admin/knowledge", requireAuth, requireAdm, listAdminAiKnowledge)
 router.post("/admin/knowledge", requireAuth, requireAdm, managerWriteLimiter, createAdminAiKnowledge)
 router.patch("/admin/knowledge/:id", requireAuth, requireAdm, managerWriteLimiter, updateAdminAiKnowledge)

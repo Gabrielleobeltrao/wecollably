@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
+    "test": "tsx --test test/*.test.ts",
     "migrate:affiliate-withdrawals": "tsx src/scripts/migrateAffiliateWithdrawals.ts",
     "migrate:platform-email-handles": "tsx src/scripts/migratePlatformEmailHandles.ts",
     "start": "node dist/server.js"

@@ -1,10 +1,13 @@
 import mongoose from "mongoose"
 import { AiTeamAssignment } from "../models/aiTeamAssignment.js"
-import { getAiTeamCollabIdentity } from "./aiTeamCatalog.js"
+import { getAiTeamCollabIdentity, type AiTeamCollabIdentity } from "./aiTeamCatalog.js"
+import { getAiTeamChatWorkflowIdentity } from "./aiTeamChatScopes.js"
 
 type AssignmentDefinition = {
   automationId: string
   collabId: string
+  collabIds: string[]
+  workflowIdentity: AiTeamCollabIdentity
   title: string
   trigger: "schedule" | "event"
   approvalMode: "automatic" | "review"
@@ -15,34 +18,39 @@ type AssignmentDefinition = {
 
 const DEFINITIONS: AssignmentDefinition[] = [
   {
-    automationId: "max-inbox-auto-index", collabId: "inbox-classifier", title: "Prepare inbox search",
+    automationId: "max-inbox-auto-index", collabId: "inbox-classifier", collabIds: ["inbox-classifier"], title: "Prepare inbox search",
+    workflowIdentity: getAiTeamChatWorkflowIdentity("workflow:max-inbox-auto-index")!,
     trigger: "schedule", approvalMode: "automatic",
-    enabled: (settings) => settings?.automationsEnabled !== false && settings?.inboxAutoIndexEnabled === true && settings?.inboxReadEnabled === true && settings?.inboxAutoIndexUserDisabled !== true,
+    enabled: (settings) => settings?.automationsEnabled !== false && settings?.inboxAutoIndexEnabled === true && settings?.inboxReadEnabled === true && settings?.inboxAutoIndexUserDisabled !== true && Boolean(settings?.maxInboxDataEligibleSince),
     nextRunAt: (settings) => settings?.nextInboxAutoIndexAt ? new Date(settings.nextInboxAutoIndexAt) : null,
   },
   {
-    automationId: "inbox-auto-categorize", collabId: "inbox-classifier", title: "Organize inbox categories",
-    trigger: "schedule", approvalMode: "automatic",
-    enabled: (settings) => settings?.automationsEnabled !== false && settings?.autoCategorizeEnabled === true && settings?.inboxReadEnabled === true && settings?.inboxCategoryWriteEnabled === true,
-    intervalHours: (settings) => Number(settings?.autoCategorizeIntervalHours || 24),
-    nextRunAt: (settings) => settings?.nextAutoCategorizeAt ? new Date(settings.nextAutoCategorizeAt) : null,
-  },
-  {
-    automationId: "inbox-digest", collabId: "inbox-classifier", title: "Summarize new inbox messages",
-    trigger: "schedule", approvalMode: "automatic",
-    enabled: (settings) => settings?.automationsEnabled !== false && settings?.inboxDigestEnabled === true && settings?.inboxReadEnabled === true,
-    intervalHours: (settings) => Number(settings?.inboxDigestIntervalHours || 168),
-    nextRunAt: (settings) => settings?.nextInboxDigestAt ? new Date(settings.nextInboxDigestAt) : null,
-  },
-  {
-    automationId: "inbound-triage", collabId: "inbox-classifier", title: "Review incoming messages",
-    trigger: "event", approvalMode: "review",
-    enabled: (settings) => settings?.automationsEnabled !== false && settings?.inboxReplyTriageEnabled === true && settings?.inboxReadEnabled === true,
-  },
-  {
-    automationId: "auto-reply", collabId: "inbox-operations-manager", title: "Send eligible PR acknowledgements",
+    automationId: "inbox-auto-categorize", collabId: "inbox-classifier", collabIds: [], title: "Organize inbox categories",
+    workflowIdentity: getAiTeamChatWorkflowIdentity("workflow:inbox-auto-categorize")!,
     trigger: "event", approvalMode: "automatic",
-    enabled: (settings) => settings?.automationsEnabled !== false && settings?.inboxAutoReplyGiftOnlyEnabled === true && settings?.inboxReplyTriageEnabled === true && settings?.inboxReplyEnabled === true,
+    enabled: (settings) => settings?.automationsEnabled !== false && settings?.autoCategorizeEnabled === true && settings?.inboxReadEnabled === true && settings?.inboxCategoryWriteEnabled === true && Boolean(settings?.maxInboxDataEligibleSince),
+  },
+  {
+    automationId: "inbox-reply", collabId: "inbox-classifier", collabIds: ["reply-draft-assistant"], title: "Inbox Reply",
+    workflowIdentity: getAiTeamChatWorkflowIdentity("workflow:inbox-reply")!, trigger: "event", approvalMode: "review",
+    enabled: (settings) => settings?.automationsEnabled !== false && settings?.inboxReplyWorkflowEnabled === true && settings?.inboxReadEnabled === true && Boolean(settings?.maxInboxDataEligibleSince),
+  },
+  {
+    automationId: "brand-opportunity", collabId: "inbox-classifier", collabIds: ["creator-writing-manager", "pitch-writer"], title: "Brand Opportunity",
+    workflowIdentity: getAiTeamChatWorkflowIdentity("workflow:brand-opportunity")!, trigger: "event", approvalMode: "review",
+    enabled: (settings) => settings?.automationsEnabled !== false && settings?.brandOpportunityWorkflowEnabled === true && settings?.inboxReadEnabled === true && Boolean(settings?.maxInboxDataEligibleSince),
+  },
+  {
+    automationId: "outreach-followup", collabId: "inbox-classifier", collabIds: ["follow-up-operations-manager", "follow-up-writer"], title: "Outreach Follow-up",
+    workflowIdentity: getAiTeamChatWorkflowIdentity("workflow:outreach-followup")!, trigger: "event", approvalMode: "review",
+    enabled: (settings) => settings?.automationsEnabled !== false && settings?.outreachFollowupWorkflowEnabled === true && settings?.inboxReadEnabled === true && Boolean(settings?.maxInboxDataEligibleSince),
+  },
+  {
+    automationId: "brand-discovery", collabId: "brand-intelligence-manager", collabIds: ["brand-intelligence-manager", "creator-writing-manager", "pitch-writer", "brand-enrichment-specialist"], title: "Brand Outreach",
+    workflowIdentity: getAiTeamChatWorkflowIdentity("workflow:brand-discovery")!, trigger: "schedule", approvalMode: "review",
+    enabled: (settings) => settings?.automationsEnabled !== false && settings?.brandDiscoveryEnabled === true && settings?.brandSearchEnabled !== false && Boolean(settings?.brandDiscoveryCategories?.length || settings?.brandDiscoveryUseProfile),
+    intervalHours: (settings) => [168, 336, 720].includes(Number(settings?.brandDiscoveryIntervalHours)) ? Number(settings.brandDiscoveryIntervalHours) : 168,
+    nextRunAt: (settings) => settings?.brandDiscoveryNextRunAt ? new Date(settings.brandDiscoveryNextRunAt) : new Date(),
   },
 ]
 
@@ -77,18 +85,30 @@ export async function syncAiTeamAssignmentsFromSettings(userId: string, settings
     )
   }))
 
+  // Remove durable assignments for workflows retired from the product.
+  await AiTeamAssignment.deleteMany({
+    userId: userObjectId,
+    automationId: { $nin: DEFINITIONS.map((definition) => definition.automationId) },
+  })
+
   return AiTeamAssignment.find({ userId: userObjectId }).sort({ title: 1 }).lean()
 }
 
 export function serializeAiTeamAssignment(row: any) {
   const collabId = String(row.collabId || "")
   const collabIdentity = getAiTeamCollabIdentity(collabId)
+  const definition = DEFINITIONS.find((item) => item.automationId === String(row.automationId))
+  const collabIdentities = (definition?.collabIds || [collabId])
+    .map((agentId) => ({ agentId, identity: getAiTeamCollabIdentity(agentId) }))
+    .filter((item): item is { agentId: string; identity: NonNullable<ReturnType<typeof getAiTeamCollabIdentity>> } => item.identity !== null)
   return {
     id: String(row._id),
     userId: String(row.userId),
     automationId: String(row.automationId),
     collabId,
-    collabIdentity,
+    collabIdentity: definition ? (collabIdentities[0]?.identity || null) : collabIdentity,
+    collabIdentities,
+    workflowIdentity: definition?.workflowIdentity || null,
     assignmentKey: String(row.assignmentKey || "default"),
     title: String(row.title || "Automation"),
     trigger: row.trigger,
@@ -101,4 +121,9 @@ export function serializeAiTeamAssignment(row: any) {
     lastExecutionId: row.lastExecutionId ? String(row.lastExecutionId) : null,
     updatedAt: row.updatedAt || null,
   }
+}
+
+/** Creator-facing assignment endpoints must never expose internal admin jobs. */
+export function isCreatorVisibleAssignment(automationId: string) {
+  return automationId !== "max-inbox-auto-index"
 }

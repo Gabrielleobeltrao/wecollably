@@ -514,7 +514,7 @@ function BulkCategoryPicker({
 }
 
 function CompactRow({
-  it, active, onClick, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen, presenceMessage,
+  it, active, onClick, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen, presence,
 }: {
   it: ConversationListItem
   active: boolean
@@ -525,12 +525,12 @@ function CompactRow({
   onSelectCategory: (categoryId: string | null) => void
   onCreateCategory: () => void
   detailOpen?: boolean
-  presenceMessage?: string
+  presence?: InboxActivityPresence
 }) {
   const unread = (it.unreadCount || 0) > 0
   return (
-    <div data-inbox-entity-id={it.id} className={`relative w-full flex items-center gap-2 border-b border-[#f0f2f6] hover:bg-[#f0f2f6] transition ${active || selected ? "bg-[#f0f2f6]" : ""}`}>
-      {presenceMessage && <span aria-live="polite" className="pointer-events-none absolute right-12 top-0.5 z-10 max-w-[42%] truncate rounded-full border border-[#ddd4f1] bg-white/95 px-2 py-0.5 text-[9px] font-semibold text-[#66539a] shadow-sm">{presenceMessage}</span>}
+    <div data-inbox-entity-id={it.id} className={`relative w-full flex items-center gap-2 border-b border-[#f0f2f6] hover:bg-[#f0f2f6] transition ${active || selected ? "bg-[#f0f2f6]" : ""} ${presence ? "collabs-presence-highlight" : ""}`}>
+      {presence && <CollabsPresenceCue presence={presence} compact />}
       {onToggleSelected && <input type="checkbox" checked={!!selected} onChange={onToggleSelected} aria-label={`Select ${it.brandName}`} className="ml-2 h-[18px] w-[18px] accent-[#5e51a8] shrink-0" />}
       <button type="button" onClick={onClick} className="min-w-0 flex-1 text-left flex items-center gap-2 py-2 pr-1">
       {/* Notification badge no lugar onde antes ficava o dot colorido por
@@ -580,7 +580,7 @@ function CompactRow({
 }
 
 function ConversationRow({
-  it, active, onClick, bucket, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen, presenceMessage,
+  it, active, onClick, bucket, selected, onToggleSelected, categories, onSelectCategory, onCreateCategory, detailOpen, presence,
 }: {
   it: ConversationListItem
   active: boolean
@@ -592,14 +592,14 @@ function ConversationRow({
   onSelectCategory: (categoryId: string | null) => void
   onCreateCategory: () => void
   detailOpen?: boolean
-  presenceMessage?: string
+  presence?: InboxActivityPresence
 }) {
   const unread = (it.unreadCount || 0) > 0
   const showEmail = it.brandId && it.brandEmail && it.brandEmail !== it.brandName
   const preview = `${it.lastDirection === "outbound" ? "You: " : ""}${it.lastPreview || ""}`
   return (
-    <div data-inbox-entity-id={it.id} className={`relative w-full flex items-start border-b border-[#e6e8ec] hover:bg-[#f0f2f6] transition ${active || selected ? "bg-[#f0f2f6]" : ""}`}>
-      {presenceMessage && <span aria-live="polite" className="pointer-events-none absolute right-3 top-1 z-10 max-w-[38%] truncate rounded-full border border-[#ddd4f1] bg-white/95 px-2 py-0.5 text-[9px] font-semibold text-[#66539a] shadow-sm">{presenceMessage}</span>}
+    <div data-inbox-entity-id={it.id} className={`relative w-full flex items-start border-b border-[#e6e8ec] hover:bg-[#f0f2f6] transition ${active || selected ? "bg-[#f0f2f6]" : ""} ${presence ? "collabs-presence-highlight" : ""}`}>
+      {presence && <CollabsPresenceCue presence={presence} />}
       {onToggleSelected && <input type="checkbox" checked={!!selected} onChange={onToggleSelected} aria-label={`Select ${it.brandName}`} className={`ml-2 ${detailOpen ? "mt-[13px]" : "mt-[13px] lg:mt-[17px]"} h-[18px] w-[18px] accent-[#5e51a8] shrink-0`} />}
       <button type="button" onClick={onClick} className={`flex-1 min-w-0 text-left ${detailOpen ? "px-2 py-2" : "px-2 py-2 lg:px-3 lg:py-2.5"}`}>
       <div className={`flex items-start ${detailOpen ? "gap-2" : "gap-2 lg:gap-2.5"}`}>
@@ -757,14 +757,41 @@ const INBOX_CACHE_PREFIX = "wecollably.inbox.cache.v1"
 const INBOX_PAGE_SIZE = 100
 const INBOX_ACTIVITY_TTL_MS = 8_000
 
-type InboxActivityPresence = { message: string; expiresAt: number }
+type InboxActivityPresence = {
+  message: string
+  expiresAt: number
+  collabId: string
+  collabName: string
+}
 type InboxActivityEvent = {
   eventType?: string
   entityType?: string | null
   entityId?: string | null
+  collabId?: string | null
+  collabName?: string | null
   changeType?: "categorized" | "uncategorized" | null
   entityLabel?: string | null
   createdAt?: string
+}
+
+function presenceAvatarGradient(collabId: string) {
+  if (collabId === "inbox-classifier") return "from-[#7968c1] to-[#51458f]"
+  if (collabId === "inbox-operations-manager") return "from-[#f7bd4a] to-[#e47a37]"
+  return "from-[#bf2d99] to-[#5e51a8]"
+}
+
+function CollabsPresenceCue({ presence, compact = false }: { presence: InboxActivityPresence; compact?: boolean }) {
+  const initials = presence.collabName.trim().split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase() || "AI"
+  return <span
+    role="status"
+    aria-live="polite"
+    title={`${presence.collabName}: ${presence.message}`}
+    className={`pointer-events-none absolute z-10 inline-flex max-w-[55%] items-center gap-1 rounded-full border border-[#ddd4f1] bg-white/95 font-semibold text-[#66539a] shadow-sm backdrop-blur-sm ${compact ? "right-12 top-0.5 px-1.5 py-0.5 text-[8px]" : "right-3 top-1 px-2 py-0.5 text-[9px]"}`}
+  >
+    <span aria-hidden="true" className={`grid h-4 w-4 shrink-0 place-items-center rounded-full bg-gradient-to-br ${presenceAvatarGradient(presence.collabId)} text-[7px] font-extrabold leading-none text-white`}>{initials}</span>
+    <span className="shrink-0">{presence.collabName}</span>
+    <span className="min-w-0 truncate font-medium">{presence.message}</span>
+  </span>
 }
 
 function inboxCacheOwner(): string {
@@ -850,7 +877,7 @@ export default function Inbox() {
   const lastListRefreshKey = useRef(refreshKey)
   const lastSummaryRefreshKey = useRef(refreshKey)
   const [inboxPresence, setInboxPresence] = useState<Record<string, InboxActivityPresence>>({})
-  const [inboxActivityToast, setInboxActivityToast] = useState<{ entityId: string; message: string } | null>(null)
+  const [inboxActivityToast, setInboxActivityToast] = useState<{ entityId: string; message: string; collabId: string; collabName: string } | null>(null)
   const inboxItemIdsRef = useRef<Set<string>>(new Set())
   const inboxPresenceTimers = useRef<Map<string, number>>(new Map())
   const inboxToastTimer = useRef<number | null>(null)
@@ -883,10 +910,12 @@ export default function Inbox() {
           const createdAt = Date.parse(String(event.createdAt || ""))
           if (event.eventType !== "entity_changed" || event.entityType !== "inbox_conversation" || !event.entityId || !Number.isFinite(createdAt) || Date.now() - createdAt > INBOX_ACTIVITY_TTL_MS) return
           const changeMessage = event.changeType === "categorized"
-            ? `AI categorized · ${String(event.entityLabel || "Inbox").slice(0, 40)}`
-            : "AI removed inbox category"
+            ? `Categorized · ${String(event.entityLabel || "Inbox").slice(0, 40)}`
+            : "Removed inbox category"
+          const collabId = String(event.collabId || "inbox-classifier").slice(0, 80)
+          const collabName = String(event.collabName || "Inbox Collab").slice(0, 60)
           const expiresAt = Date.now() + INBOX_ACTIVITY_TTL_MS
-          setInboxPresence(current => ({ ...current, [event.entityId!]: { message: changeMessage, expiresAt } }))
+          setInboxPresence(current => ({ ...current, [event.entityId!]: { message: changeMessage, expiresAt, collabId, collabName } }))
           const previousTimer = presenceTimers.get(event.entityId)
           if (previousTimer) window.clearTimeout(previousTimer)
           presenceTimers.set(event.entityId, window.setTimeout(() => {
@@ -899,7 +928,7 @@ export default function Inbox() {
           }, INBOX_ACTIVITY_TTL_MS))
 
           if (!inboxItemIdsRef.current.has(event.entityId)) {
-            setInboxActivityToast({ entityId: event.entityId, message: changeMessage })
+            setInboxActivityToast({ entityId: event.entityId, message: changeMessage, collabId, collabName })
             if (inboxToastTimer.current) window.clearTimeout(inboxToastTimer.current)
             inboxToastTimer.current = window.setTimeout(() => setInboxActivityToast(null), INBOX_ACTIVITY_TTL_MS)
           }
@@ -2135,8 +2164,8 @@ export default function Inbox() {
 
           {tab === "open" && (filter === "all" || !!categoryFilterId) ? (
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />
-              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />)
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presence={inboxPresence[it.id]} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} selected={selectedIds.has(it.id)} onToggleSelected={() => toggleSelected(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presence={inboxPresence[it.id]} />)
           ) : tab === "open" ? (
             // Agrupado em buckets (ordem importa — replied primeiro pra puxar atenção)
             (["replied", "opened", "awaiting", "followup", "cold"] as Bucket[]).map(b => {
@@ -2176,8 +2205,8 @@ export default function Inbox() {
                     )}
                   </div>
                   {!collapsed && list.map(it => density === "compact"
-                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />
-                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={b} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />,
+                    ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presence={inboxPresence[it.id]} />
+                    : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={b} selected={selectedIds.has(it.id)} onToggleSelected={tab === "open" ? () => toggleSelected(it.id) : undefined} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presence={inboxPresence[it.id]} />,
                   )}
                 </div>
               )
@@ -2185,8 +2214,8 @@ export default function Inbox() {
           ) : (
             // Archived: lista simples sem buckets
             filtered.map(it => density === "compact"
-              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />
-              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presenceMessage={inboxPresence[it.id]?.message} />)
+              ? <CompactRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} selected={selectedIds.has(it.id)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presence={inboxPresence[it.id]} />
+              : <ConversationRow key={it.id} it={it} active={it.id === activeId} onClick={() => selectConversation(it.id)} bucket={bucketFor(it)} categories={categories} onSelectCategory={categoryId => void assignCategory(it, categoryId)} onCreateCategory={() => createCategoryForConversation(it.id)} detailOpen={!!activeId} presence={inboxPresence[it.id]} />)
           )}
           {!draftsView && totalConversations > INBOX_PAGE_SIZE && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e6e8ec] px-2 py-3 sm:px-3">
             <span className="text-[11px] text-[#64748b]">Page {currentPage} of {pageCount} · {totalConversations.toLocaleString()} conversations</span>

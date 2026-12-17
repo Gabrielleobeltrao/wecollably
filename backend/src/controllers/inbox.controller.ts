@@ -18,7 +18,6 @@ import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { isBusinessFeatureEnabled } from "../middleware/requireBusinessFeature.js"
 import { deliverInternalEmail, isPlatformEmailAddress } from "../services/internalEmail.js"
-
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
 }
@@ -900,31 +899,6 @@ export async function replyToConversationHandler(req: Request, res: Response) {
   const conv = await Conversation.findOne({ _id: convId, userId })
   if (!conv) return res.status(404).json({ error: "not_found" })
 
-  // This server-only marker is injected by the opted-in Manager automation;
-  // it is never read from req.body. It makes a provider timeout/retry safe:
-  // once an outbound record exists, the automation will not send it again.
-  const managerAutoReplySourceMessageId = String((req as any).managerAutoReplySourceMessageId || "")
-  if (managerAutoReplySourceMessageId) {
-    if (!mongoose.isValidObjectId(managerAutoReplySourceMessageId)) {
-      return res.status(400).json({ error: "invalid_manager_auto_reply_source" })
-    }
-    const sourceMessage = await Message.findOne({
-      _id: managerAutoReplySourceMessageId,
-      conversationId: conv._id,
-      userId,
-      direction: "inbound",
-    }).select({ _id: 1 }).lean()
-    if (!sourceMessage) return res.status(409).json({ error: "manager_auto_reply_source_not_owned" })
-
-    const existingAutoReply: any = await Message.findOne({ managerAutoReplySourceMessageId }).select({ _id: 1, status: 1 }).lean()
-    if (existingAutoReply) {
-      if (["sent", "delivered"].includes(String(existingAutoReply.status))) {
-        return res.json({ ok: true, messageId: String(existingAutoReply._id), alreadySent: true })
-      }
-      return res.status(409).json({ error: "manager_auto_reply_delivery_uncertain" })
-    }
-  }
-
   const internal = isPlatformEmailAddress(conv.brandEmail)
 
   // Anti-spam: applies to external contacts, not platform-to-platform messages.
@@ -993,18 +967,8 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     status:     "queued",
     trackingId,
     countsTowardEmailQuota: false,
-    ...(managerAutoReplySourceMessageId ? { managerAutoReplySourceMessageId: new mongoose.Types.ObjectId(managerAutoReplySourceMessageId) } : {}),
     })
   } catch (error: any) {
-    // A second worker can race after the read above. The unique source-message
-    // index decides the winner; never create another send for this inbound.
-    if (managerAutoReplySourceMessageId && Number(error?.code) === 11000) {
-      const existingAutoReply: any = await Message.findOne({ managerAutoReplySourceMessageId }).select({ _id: 1, status: 1 }).lean()
-      if (["sent", "delivered"].includes(String(existingAutoReply?.status || ""))) {
-        return res.json({ ok: true, messageId: String(existingAutoReply._id), alreadySent: true })
-      }
-      return res.status(409).json({ error: "manager_auto_reply_delivery_uncertain" })
-    }
     throw error
   }
 

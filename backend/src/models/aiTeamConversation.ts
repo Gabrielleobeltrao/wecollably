@@ -24,6 +24,12 @@ const AiTeamBrandSendBatchItemSchema = new Schema({
   eligibleContactEmails: { type: [String], default: [] },
 }, { _id: false })
 
+const AiTeamConversationOriginSchema = new Schema({
+  workflowId: { type: String, required: true, maxlength: 100 },
+  sourceType: { type: String, enum: ["inbox_email", "brand_opportunity", "campaign"], required: true },
+  sourceId: { type: String, required: true, maxlength: 180 },
+}, { _id: false })
+
 const AiTeamPendingActionSchema = new Schema({
   actionId: { type: String, required: true, maxlength: 48 },
   type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "brand_email_batch_send", "inbox_action"], required: true },
@@ -90,8 +96,9 @@ const AiTeamConversationSchema = new Schema({
   pendingActions: { type: [AiTeamPendingActionSchema], default: [] },
   unreadCount: { type: Number, min: 0, default: 0 },
   // Automation-created threads have stable keys so a scheduler never creates
-  // one new chat per run. Normal user conversations keep this null.
-  systemKey: { type: String, default: null },
+  // duplicates on retries. Case chats use a key per workflow and source item.
+  systemKey: { type: String, default: null, maxlength: 380 },
+  origin: { type: AiTeamConversationOriginSchema, default: null },
 }, { timestamps: true })
 
 AiTeamConversationSchema.index({ userId: 1, updatedAt: -1 })
@@ -99,12 +106,26 @@ AiTeamConversationSchema.index(
   { userId: 1, systemKey: 1 },
   { unique: true, partialFilterExpression: { systemKey: { $type: "string" } } },
 )
-// Each account keeps one durable conversation per focused Collab. The
-// partial index leaves ordinary Manager conversations unaffected.
+// A Collab can have many independent conversations per account. Keep this
+// non-unique index for loading a creator's chats by Collab without coupling
+// their message histories.
 AiTeamConversationSchema.index(
   { userId: 1, collabId: 1 },
-  { unique: true, partialFilterExpression: { collabId: { $type: "string" } } },
+  { partialFilterExpression: { collabId: { $type: "string" } } },
 )
+
+/** Drop the former one-conversation-per-Collab unique index before creating
+ * the current indexes. Existing conversation documents remain untouched. */
+export async function ensureAiTeamConversationIndexes() {
+  const indexes = await AiTeamConversation.collection.indexes().catch((error: any) => {
+    if (error?.code === 26 || error?.codeName === "NamespaceNotFound") return []
+    throw error
+  })
+  const legacyScopeIndex = indexes.find((index: any) => index.unique === true
+    && index.key?.userId === 1 && index.key?.collabId === 1)
+  if (legacyScopeIndex?.name) await AiTeamConversation.collection.dropIndex(legacyScopeIndex.name)
+  await AiTeamConversation.createIndexes()
+}
 
 export type AiTeamConversationDoc = InferSchemaType<typeof AiTeamConversationSchema> & { _id: Types.ObjectId }
 export const AiTeamConversation = model<AiTeamConversationDoc>("AiTeamConversation", AiTeamConversationSchema)

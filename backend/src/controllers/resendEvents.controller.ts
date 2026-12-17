@@ -5,6 +5,7 @@ import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
 import { MarketingSend, MarketingCampaign, EmailTrigger } from "../models/marketing.js"
 import { releaseEmailQuotaAddonReservation } from "../services/emailQuotaUsage.js"
+import { recordAcceptedFollowupUsage } from "../services/followupSendAccounting.js"
 
 // Resend webhook payload (event types: email.sent, email.delivered,
 // email.delivery_delayed, email.bounced, email.complained, email.opened,
@@ -14,6 +15,8 @@ type ResendEvent = {
   created_at?: string
   data?: {
     email_id?: string        // Resend's message id
+    message_id?: string      // SMTP Message-ID for thread/reply matching
+    created_at?: string
     to?: string[]            // recipient addresses
     from?: string
     subject?: string
@@ -165,16 +168,27 @@ export async function resendEventsWebhook(req: Request, res: Response) {
   }
 
   // ===== Lookup Message + MarketingSend =====
-  // providerMsgId é o ID que o Resend retornou no send (mailer.send) e que
-  // a gente salvou na Message (outreach) ou MarketingSend (broadcasts/triggers).
-  const [msg, mktSendByProviderId] = await Promise.all([
+  // Provider ID é a lookup principal. A tag messageId recupera follow-ups
+  // persistidos antes do send quando o worker perdeu a resposta do Resend.
+  const [msgByProviderId, mktSendByProviderId] = await Promise.all([
     Message.findOne({ providerMsgId: emailId })
-      .select("_id status userId conversationId toAddress").lean(),
+      .select("_id status userId conversationId toAddress provider providerMsgId messageId providerIdempotencyKey isFollowup followupIndex").lean(),
     MarketingSend.findOne({ providerMsgId: emailId })
       .select("_id bouncedAt firstOpenAt firstClickAt campaignId triggerId").lean(),
   ]) as any
-  // Tags também identificam o envio e cobrem eventos que chegam antes de
-  // salvarmos o providerMsgId retornado pelo Resend.
+  const taggedMessageId = String(evt.data?.tags?.messageId || "")
+  const taggedMessage = !msgByProviderId && Types.ObjectId.isValid(taggedMessageId)
+    ? await Message.findOne({
+      _id: new Types.ObjectId(taggedMessageId),
+      provider: "resend",
+      providerIdempotencyKey: { $type: "string" },
+      providerMsgId: { $in: [null, emailId] },
+    }).select("_id status userId conversationId toAddress provider providerMsgId messageId providerIdempotencyKey isFollowup followupIndex").lean()
+    : null
+  const msg = msgByProviderId || taggedMessage as any
+
+  // Tags identify marketing sends too, including before their provider ID was
+  // recorded locally.
   const taggedSendId = evt.data?.tags?.marketingSendId
   const mktSend = mktSendByProviderId || (
     taggedSendId && Types.ObjectId.isValid(taggedSendId)
@@ -233,6 +247,7 @@ export async function resendEventsWebhook(req: Request, res: Response) {
 
   // Atualiza status da Message se aplicável (mesmo se não temos brand match)
   const STATUS_FROM_TYPE: Record<string, string> = {
+    "email.sent":      "sent",
     "email.delivered":  "delivered",
     "email.bounced":    "bounced",
     "email.complained": "bounced",   // tratamos como bounce pra fins de exclusão
@@ -240,18 +255,35 @@ export async function resendEventsWebhook(req: Request, res: Response) {
   }
   const newStatus = STATUS_FROM_TYPE[type]
   if (msg && newStatus) {
-    const deliveredAt = type === "email.delivered" ? (evt.created_at ? new Date(evt.created_at) : new Date()) : null
-    await Message.updateOne(
-      { _id: msg._id },
-      {
-        $set: {
-          status: newStatus,
-          ...(deliveredAt ? { sentAt: deliveredAt } : {}),
-          ...(newStatus === "bounced" ? { error: evt.data?.bounce?.message || type } : {}),
-          ...(newStatus === "failed" ? { error: type } : {}),
-        },
-      },
-    )
+    const acceptedAt = evt.created_at || evt.data?.created_at
+    const providerFields = {
+      providerMsgId: emailId,
+      ...(evt.data?.message_id ? { messageId: evt.data.message_id } : {}),
+    }
+    const statusFields = {
+      status: newStatus,
+      ...(newStatus === "sent" || newStatus === "delivered"
+        ? { sentAt: acceptedAt ? new Date(acceptedAt) : new Date() }
+        : {}),
+      ...(newStatus === "bounced" ? { error: evt.data?.bounce?.message || type } : {}),
+      ...(newStatus === "failed" ? { error: type } : {}),
+    }
+    const statusFilter = newStatus === "sent"
+      ? { _id: msg._id, status: { $in: ["queued", "uncertain"] } }
+      : { _id: msg._id }
+    const statusWrite = await Message.updateOne(statusFilter, { $set: { ...providerFields, ...statusFields } })
+    // A late `email.sent` event must not downgrade delivered/bounced state, but
+    // it can still fill provider identifiers missing from that earlier event.
+    if (newStatus === "sent" && statusWrite.matchedCount === 0) {
+      await Message.updateOne(
+        { _id: msg._id, providerMsgId: { $in: [null, emailId] } },
+        { $set: providerFields },
+      )
+    }
+    if (["sent", "delivered", "bounced"].includes(newStatus)
+      && msg.isFollowup === true && Boolean(msg.providerIdempotencyKey)) {
+      await recordAcceptedFollowupUsage(msg._id)
+    }
     // A definitive provider failure releases an add-on reservation; uncertain
     // network outcomes keep it until the provider resolves the event.
     if (newStatus === "failed") await releaseEmailQuotaAddonReservation(msg._id).catch(() => {})

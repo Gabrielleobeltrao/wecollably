@@ -7,6 +7,7 @@ import { parseCreatorFeaturedVideoUrl, resolveCreatorFeaturedVideoUrl } from "..
 import { getBillableEmailUsage, getEmailQuotaAddonBalance } from "../services/emailQuotaUsage.js"
 import { getMailDomain } from "../services/adminEmail.js"
 import { PROFILE_BANNER_THEMES, getMinimumPlanForProfileBanner, planMeetsMinimum } from "../config/planCatalog.js"
+import { isCreatorWorkspaceAccount } from "../services/creatorPlanEntitlement.js"
 
 function addProfilePhotoUrl(payload: any, user: any) {
   if (!payload) return payload
@@ -69,7 +70,7 @@ export async function getMe(req: Request, res: Response) {
     // to be able to verify where password recovery messages will be delivered.
     if (doc.role === "Business") payload.recoveryEmail = String(doc.recoveryEmail || "")
     let profileSlug = String(doc.publicProfile?.slug || "")
-    if (doc.role === "Creator" && !profileSlug) {
+    if (isCreatorWorkspaceAccount(doc) && !profileSlug) {
       try {
         profileSlug = await ensureCreatorPublicProfileSlug(doc)
       } catch (error: any) {
@@ -132,7 +133,7 @@ export async function updateMe(req: Request, res: Response) {
     if (!v.ok) return res.status(400).json({ error: "invalid_username", reason: v.reason })
     const currentUser: any = await User.findById(authUser._id).select("role username platformEmailChangeCount").lean()
     if (!currentUser) return res.status(404).json({ error: "user_not_found" })
-    if (currentUser.role !== "Creator") return res.status(403).json({ error: "platform_email_change_not_allowed" })
+    if (!isCreatorWorkspaceAccount(currentUser)) return res.status(403).json({ error: "platform_email_change_not_allowed" })
     currentPlatformHandle = normalizeUsername(String(currentUser.username || ""))
     if (next !== currentPlatformHandle) {
       if (Number(currentUser.platformEmailChangeCount || 0) >= 2) {

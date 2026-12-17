@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react"
 import { createPortal } from "react-dom"
-import { Activity, Bot, CheckCircle2, CircleX, Coins, FileText, Search, Sparkles, Timer, X } from "lucide-react"
+import { Activity, ArrowRight, Bot, CheckCircle2, CircleX, Coins, FileText, Search, Sparkles, Timer, X } from "lucide-react"
 import { Link } from "react-router-dom"
 import { AIEmptyState, AIPageHeader, AIMetricCard, AIPanel, AIRequestError, AIStatusBadge, AILoadingState, formatCompact, formatDateTime, formatLatency, formatUsd } from "../../../components/admin/ai-team/AITeamUI"
-import { getAdminAiTeamUsage, listAdminAiTeamExecutions, type AdminNotificationWindow, type AiTeamExecution, type AiTeamUsage } from "../../../lib/api"
+import { getAdminAiTeamBrandIntelligence, getAdminAiTeamUsage, listAdminAiTeamExecutions, type AdminBrandIntelligence, type AdminBrandIntelligenceRow, type AdminNotificationWindow, type AiTeamExecution, type AiTeamUsage } from "../../../lib/api"
 import { useAiTeamAdminCatalog } from "./useAiTeamAdmin"
+import BrandSignalsModal from "../../../components/admin/BrandSignalsModal"
 
 export default function AIOverview() {
   const { catalog, loading: catalogLoading, error: catalogError, reload } = useAiTeamAdminCatalog()
@@ -13,6 +14,9 @@ export default function AIOverview() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [reportOpen, setReportOpen] = useState(false)
+  const [brandSignals, setBrandSignals] = useState<AdminBrandIntelligence | null>(null)
+  const [brandSignalsError, setBrandSignalsError] = useState("")
+  const [brandSignalsOpen, setBrandSignalsOpen] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -24,6 +28,13 @@ export default function AIOverview() {
       })
       .catch((cause: any) => { if (active) setError(cause?.message || "Could not load execution data.") })
       .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    getAdminAiTeamBrandIntelligence({ limit: 5 }).then((result) => { if (active) setBrandSignals(result) })
+      .catch((cause: any) => { if (active) setBrandSignalsError(cause?.message || "Brand signals are unavailable.") })
     return () => { active = false }
   }, [])
 
@@ -63,6 +74,13 @@ export default function AIOverview() {
       </AIPanel>
     </div>
 
+    <div className="mt-3">
+      <AIPanel title="Brand signals and momentum" description="Ranks opportunities using WeCollab response history, marketplace activity, current campaigns, and classifier-based predictions. Predicted PR/paid activity is directional, not a verified deal label; no email body or creator identity is shown." action={<button type="button" onClick={() => setBrandSignalsOpen(true)} className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5e51a8] hover:underline">All brands <ArrowRight size={12} /></button>}>
+        {brandSignalsError ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-[10px] text-amber-800">{brandSignalsError}</p> : brandSignals?.items.length ? <div className="divide-y divide-[#f0edf5]">{brandSignals.items.map((brand, index) => <BrandSignalRow key={brand.id} brand={brand} index={index + 1} />)}</div> : <AIEmptyState title="No brand signals yet" description="Signals appear as WeCollab outreach, marketplace applications, and eligible classified collaboration emails accumulate." />}
+        <p className="mt-3 text-[8px] leading-relaxed text-[#9690a4]">Score v{brandSignals?.scoreVersion || "brand-relevance-v1"}: 28 reply-history points, 20 accepted-marketplace conversion, 24 active paid/PR campaign points, 22 classifier activity points, and 6 for the latest opportunity. Email activity decays continuously with a 30-day half-life, so it fades gradually instead of expiring at a fixed date. Response history discounts likely automatic replies; classifier signals are confidence-weighted predictions. Classifier coverage depends on inbox classification being enabled{brandSignals?.computedAt ? ` · updated ${formatDateTime(brandSignals.computedAt)}` : ""}</p>
+      </AIPanel>
+    </div>
+
     <div className="mt-4 grid min-w-0 gap-3 xl:grid-cols-[1.1fr_.9fr]">
       <AIPanel title="Recent executions" description="Latest persisted Manager and automation runs." action={<Link to="/adm/ai-team/executions" className="text-[10px] font-bold text-[#5e51a8] hover:underline">View all</Link>}>
         {recent.length ? <div className="divide-y divide-[#f0edf5]">{recent.map((execution) => <Link key={execution.id} to={`/adm/ai-team/executions/${execution.id}`} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0 hover:bg-[#fcfbfe]">
@@ -82,7 +100,21 @@ export default function AIOverview() {
       </AIPanel>
     </div>
     {reportOpen && <AiUsageReportModal onClose={() => setReportOpen(false)} />}
+    {brandSignalsOpen && <BrandSignalsModal onClose={() => setBrandSignalsOpen(false)} />}
   </>
+}
+
+function BrandSignalRow({ brand, index }: { brand: AdminBrandIntelligenceRow; index: number }) {
+  const facts = [
+    brand.responseRate == null ? "No outreach sample" : `${brand.responseRate}% raw reply rate · estimated human ${brand.humanResponseRate ?? "—"}% · ${brand.outreachCount} outreach`,
+    brand.acceptedApplicationCount ? `${brand.acceptedApplicationCount} accepted collaboration${brand.acceptedApplicationCount === 1 ? "" : "s"}` : "",
+    brand.openPaidCampaignCount ? `${brand.openPaidCampaignCount} paid open` : "",
+    brand.openGiftCampaignCount ? `${brand.openGiftCampaignCount} PR/gift open` : "",
+    brand.paidActivityEstimate !== "no_signal" ? `Estimated paid activity: ${brand.paidActivityEstimate}` : "",
+    brand.prActivityEstimate !== "no_signal" ? `Estimated PR/gifting activity: ${brand.prActivityEstimate}` : "",
+    brand.addressRequestSignalCount ? `${brand.addressRequestSignalCount.toFixed(1)} decayed address-request signal weight` : "",
+  ].filter(Boolean)
+  return <div className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#f3eff9] text-[10px] font-extrabold text-[#66558f]">{index}</span><div className="min-w-0 flex-1"><p className="truncate text-[11px] font-bold text-[#453d5e]">{brand.name}</p><p className="mt-0.5 line-clamp-2 text-[9px] leading-relaxed text-[#89839a]">{facts.length ? facts.join(" · ") : "Directory listing; not enough performance evidence yet"}</p></div><div className="shrink-0 text-right"><p className="text-sm font-extrabold tabular-nums text-[#514786]">{brand.relevanceScore}</p><p className="text-[8px] capitalize text-[#9690a4]">{brand.evidenceConfidence} sample</p></div></div>
 }
 
 function AiUsageReportModal({ onClose }: { onClose: () => void }) {

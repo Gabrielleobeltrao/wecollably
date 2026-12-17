@@ -7,6 +7,7 @@ import { injectOpenPixel, newTrackingId } from "./outreach.js"
 import { getPublicApiBaseUrl } from "./publicApiUrl.js"
 import { getAdminSenderName, resolveAdminSenderAddress } from "./adminEmail.js"
 import { deliverInternalEmail, isPlatformEmailAddress } from "./internalEmail.js"
+import { isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
 
 /**
  * Mailer pra marketing (broadcasts + triggers). Diferenças vs system mailer:
@@ -262,7 +263,7 @@ type CampaignRecipientType = "account_email" | "wecollab_inbox"
 function platformInboxAddress(user: { role?: string; username?: string | null }): string | null {
   const domain = String(process.env.MAIL_FROM_DOMAIN || "").trim().toLowerCase().replace(/^@/, "")
   const username = String(user.username || "").trim().toLowerCase()
-  if (!domain || user.role !== "Creator" || !username || /[^a-z0-9._-]/.test(username)) return null
+  if (!domain || !isCreatorWorkspaceAccount(user) || !username || /[^a-z0-9._-]/.test(username)) return null
   const address = `${username}@${domain}`
   return isPlatformEmailAddress(address) ? address : null
 }

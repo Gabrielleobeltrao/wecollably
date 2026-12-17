@@ -913,7 +913,7 @@ function MultiSelectField({ label, value, options, placeholder, hint, onToggle }
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
+        onClick={(event) => { event.preventDefault(); event.stopPropagation(); setOpen((current) => !current) }}
         className="mt-1.5 flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-[#e6e2ef] bg-white px-3.5 py-2 text-left text-sm font-normal normal-case tracking-normal text-[#2f2b54] outline-none transition hover:border-[#cfc6e2] focus:border-[#8778bb] focus:ring-2 focus:ring-[#8778bb]/10"
       >
         <span className={`min-w-0 truncate ${value.length ? "text-[#2f2b54]" : "text-[#9891aa]"}`}>
@@ -922,7 +922,7 @@ function MultiSelectField({ label, value, options, placeholder, hint, onToggle }
         <ChevronDown size={15} className={`shrink-0 text-[#8a7db5] transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {value.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">
-        {value.map((item) => <button key={item} type="button" onClick={() => onToggle(item)} aria-label={`Remove ${item}`} title={`Remove ${item}`} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#e7e0f2] bg-[#f6f2fc] py-1 pl-2.5 pr-1.5 text-[10px] font-semibold normal-case tracking-normal text-[#62558a] transition hover:border-[#d3c6e9] hover:bg-[#efe9f8]">
+        {value.map((item) => <button key={item} type="button" onClick={(event) => { event.preventDefault(); event.stopPropagation(); onToggle(item) }} aria-label={`Remove ${item}`} title={`Remove ${item}`} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#e7e0f2] bg-[#f6f2fc] py-1 pl-2.5 pr-1.5 text-[10px] font-semibold normal-case tracking-normal text-[#62558a] transition hover:border-[#d3c6e9] hover:bg-[#efe9f8]">
           <span className="truncate">{item}</span><X size={11} className="shrink-0" />
         </button>)}
       </div>}
@@ -940,7 +940,7 @@ function MultiSelectField({ label, value, options, placeholder, hint, onToggle }
                   key={option}
                   type="button"
                   aria-pressed={selected}
-                  onClick={() => onToggle(option)}
+                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); onToggle(option) }}
                   className={`inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-[10px] font-bold normal-case tracking-normal transition ${selected ? "border-[#8d7abc] bg-[#f2eefb] text-[#544583] shadow-sm" : "border-[#e8e4f0] bg-white text-[#77718f] hover:border-[#cfc6e2] hover:bg-[#fcfbff]"}`}
                 >
                   {selected && <Check size={12} className="shrink-0" />}{option}

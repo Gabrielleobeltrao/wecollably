@@ -29,12 +29,14 @@ import { ensureSystemTriggers } from "./services/systemEmailTriggers.js"
 import { ensureMarketingSendIndexes } from "./models/marketing.js"
 import { retireLegacyOutreachAutomation } from "./services/retireLegacyOutreachAutomation.js"
 import { scheduleAiTeamAutomations, runAiTeamAutomationsOnBoot } from "./scheduler/aiTeamAutomations.js"
-import { AiTeamConversation } from "./models/aiTeamConversation.js"
+import { ensureAiTeamConversationIndexes } from "./models/aiTeamConversation.js"
 import { AiTeamExecution } from "./models/aiTeamExecution.js"
 import { AiTeamSettings } from "./models/aiTeamSettings.js"
 import { AiTeamAssignment } from "./models/aiTeamAssignment.js"
 import { AiTeamActivityEvent } from "./models/aiTeamActivityEvent.js"
 import { AiEmailAnalysis } from "./models/aiEmailAnalysis.js"
+import { AiInboxCategorizationJob } from "./models/aiInboxCategorizationJob.js"
+import { AiInboxWorkflowEvent } from "./models/aiInboxWorkflowEvent.js"
 // import {
 //   scheduleReplyPoller,
 //   runReplyPollerOnBoot
@@ -44,16 +46,17 @@ import { AiEmailAnalysis } from "./models/aiEmailAnalysis.js"
   try {
     await connectBD()
 
-    // Create the AI Team's per-user uniqueness and idempotency indexes before
-    // any worker or request can run. `createIndexes()` only adds declared
-    // indexes; it does not drop or rewrite existing data.
+    // Migrate the old one-chat-per-Collab uniqueness rule before serving
+    // requests, then ensure all AI Team idempotency indexes are ready.
     await Promise.all([
-      AiTeamConversation.createIndexes(),
+      ensureAiTeamConversationIndexes(),
       AiTeamExecution.createIndexes(),
       AiTeamSettings.createIndexes(),
       AiTeamAssignment.createIndexes(),
       AiTeamActivityEvent.createIndexes(),
       AiEmailAnalysis.createIndexes(),
+      AiInboxCategorizationJob.createIndexes(),
+      AiInboxWorkflowEvent.createIndexes(),
     ])
 
     // Corrige os índices antigos de deduplicação antes dos schedulers ou de
