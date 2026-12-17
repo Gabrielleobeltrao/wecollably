@@ -726,10 +726,18 @@ export async function listCreatorManagerAssignmentRuns(req: Request, res: Respon
   if (!isActiveMaxCreatorPlan(user)) return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "assignment_id_invalid" })
 
-  const assignment = await AiTeamAssignment.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(userId) }).select({ _id: 1 }).lean()
+  const assignment: any = await AiTeamAssignment.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(userId) }).select({ _id: 1, automationId: 1 }).lean()
   if (!assignment) return res.status(404).json({ error: "assignment_not_found" })
   const limit = Math.min(20, Math.max(1, Math.floor(Number(req.query.limit) || 8)))
-  const rows: any[] = await AiTeamExecution.find({ userId: new mongoose.Types.ObjectId(userId), assignmentId: assignment._id })
+  const rows: any[] = await AiTeamExecution.find({
+    userId: new mongoose.Types.ObjectId(userId),
+    $or: [
+      { assignmentId: assignment._id },
+      // Older background executions predate assignment linkage. Include their
+      // event-triggered runs so existing Creator workflow history is recoverable.
+      { assignmentId: null, automationId: String(assignment.automationId), trigger: "event" },
+    ],
+  })
     .sort({ startedAt: -1, _id: -1 }).limit(limit)
     .select({ status: 1, trigger: 1, startedAt: 1, completedAt: 1, durationMs: 1, inputTokens: 1, outputTokens: 1, estimatedCostUsd: 1, resultSummary: 1, errorCode: 1 })
     .lean()

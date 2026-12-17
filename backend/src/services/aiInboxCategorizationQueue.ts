@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 import { AiInboxCategorizationJob } from "../models/aiInboxCategorizationJob.js"
 import { AiInboxCategorizationWorkerLock } from "../models/aiInboxCategorizationWorkerLock.js"
+import { AiTeamAssignment } from "../models/aiTeamAssignment.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
 import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { Conversation } from "../models/conversation.js"
@@ -24,9 +25,13 @@ let localWorkerRunning = false
 
 async function createAutomationExecution(user: any, automationId: string) {
   const userId = String(user?._id || user?.id || "")
+  const assignment = automationId === "inbox-auto-categorize"
+    ? await AiTeamAssignment.findOne({ userId: new mongoose.Types.ObjectId(userId), automationId, assignmentKey: "default" }).select({ _id: 1 }).lean()
+    : null
   return AiTeamExecution.create({
     userId: new mongoose.Types.ObjectId(userId),
     automationId,
+    assignmentId: assignment?._id || null,
     trigger: "event",
     status: "running",
     planSnapshot: String(user?.plan || "free"),
