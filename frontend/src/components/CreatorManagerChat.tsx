@@ -30,16 +30,16 @@ type Conversation = AiTeamChatConversation & { messages: ChatMessage[] }
 type ManagerToast = { id: string; conversationId: string; conversationTitle: string; count: number }
 type ViewMode = "list" | "conversation"
 
-function managerConversationIdentity(conversation: AiTeamChatConversation | null | undefined) {
+function managerConversationIdentity(conversation: AiTeamChatConversation | null | undefined, hubVisualAgentId = "general-manager") {
   if (!conversation) return null
   if (!conversation.collabId) {
-    const name = aiAgentDisplayName("general-manager")
+    const name = aiAgentDisplayName(hubVisualAgentId)
     return {
       name,
       label: `${name} - General Manager`,
-      avatar: aiAgentAvatar("general-manager"),
-      mascotKey: "general-manager",
-      subtitle: "General Manager · your all-purpose AI partner",
+      avatar: aiAgentAvatar(hubVisualAgentId),
+      mascotKey: hubVisualAgentId,
+      subtitle: `${name === "Hub" ? "Hub" : `${name} · Hub`} · your all-purpose AI partner`,
     }
   }
   if (conversation.collabIdentity) {
@@ -82,6 +82,7 @@ const STARTER_PROMPTS = ["What is my current bio?", "Draft a new bio", "Manage m
 const DEFAULT_SETTINGS: AiTeamSettings = {
   automationsEnabled: true,
   collabsPresenceEnabled: true,
+  hubVisualAgentId: "general-manager",
   inboxReadEnabled: false,
   inboxEmbeddingEnabled: false,
   inboxAutoIndexEnabled: false,
@@ -204,13 +205,14 @@ export default function CreatorManagerChat() {
   const stopRequestedRef = useRef(false)
   const currentView = useRef({ open, selectedId, mobileView })
   currentView.current = { open, selectedId, mobileView }
+  const hubVisualAgentId = settings.hubVisualAgentId || "general-manager"
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId) || null
-  const selectedConversationIdentity = managerConversationIdentity(selectedConversation) || (openingCollabIdentity ? {
+  const selectedConversationIdentity = managerConversationIdentity(selectedConversation, hubVisualAgentId) || (openingCollabIdentity ? {
     name: openingCollabIdentity.name,
     label: `${openingCollabIdentity.name} - ${openingCollabIdentity.role === "LEAD" ? "General Manager" : openingCollabIdentity.title || openingCollabIdentity.specialty}`,
     avatar: openingCollabIdentity.avatar,
-    mascotKey: openingCollabIdentity.name,
-    subtitle: `${openingCollabIdentity.role === "WORKFLOW" ? "Workflow" : openingCollabIdentity.role === "SPECIALIST" ? "Specialist" : "General Manager"} · ${openingCollabIdentity.specialty}`,
+    mascotKey: openingCollabIdentity.role === "LEAD" ? hubVisualAgentId : openingCollabIdentity.name,
+    subtitle: `${openingCollabIdentity.role === "WORKFLOW" ? "Workflow" : openingCollabIdentity.role === "SPECIALIST" ? "Specialist" : "Hub"} · ${openingCollabIdentity.specialty}`,
   } : null)
   const answeredSelectorMessageIds = new Set((selectedConversation?.messages || [])
     .filter((message) => message.role === "user" && message.metadata?.kind === "selector_response")
@@ -462,11 +464,11 @@ export default function CreatorManagerChat() {
   async function startNewConversation(collabId?: string | null, collabIdentity?: AiTeamCollabIdentity | null) {
     setError("")
     setOpeningCollabIdentity(collabIdentity || (!collabId ? {
-      name: aiAgentDisplayName("general-manager"),
+      name: aiAgentDisplayName(hubVisualAgentId),
       title: "Manager",
       role: "LEAD",
       specialty: "your all-purpose AI partner",
-      avatar: aiAgentAvatar("general-manager"),
+      avatar: aiAgentAvatar(hubVisualAgentId),
     } : null))
     setSelectedId("")
     setMobileView("conversation")
@@ -1277,8 +1279,8 @@ export default function CreatorManagerChat() {
 
       <div className="flex min-h-0 flex-1">
         <aside aria-label="Conversation history" className={`${mobileView === "list" ? "flex" : "hidden md:flex"} w-full shrink-0 flex-col border-r border-[#eeeaf4] bg-[#faf8fd] md:w-[260px]`}>
-          <div className="flex items-center justify-between gap-2 px-3.5 pb-2 pt-4 sm:px-4"><div className="min-w-0"><div className="flex items-center gap-2"><h3 className="text-sm font-extrabold text-[#51417a]">Conversations</h3><span className="rounded-full bg-[#f0ebf8] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{conversations.length}</span></div><p className="mt-1 text-[11px] text-[#9690a4]">Your private Manager history</p></div><div className="flex shrink-0 items-center gap-1"><button type="button" onClick={() => { void refreshSettings(); setSettingsOpen(true) }} aria-label="Manager settings" title="Settings" className="grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-[#e8e2ef] bg-white text-[#766f86] transition hover:border-[#d8cce7] hover:bg-[#f7f3fb] hover:text-[#514a66]"><Settings2 size={15} /></button><button type="button" onClick={minimizeManagerChat} aria-label="Close Manager chat" title="Close chat" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#e8e2ef] bg-white text-[#766f86] transition hover:border-[#d7cce5] hover:bg-[#f4eff9] hover:text-[#514a66] md:hidden"><X size={15} /></button></div></div>
-          <button type="button" onClick={() => void startNewConversation()} className="mx-3.5 mt-2 inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[#ded5eb] bg-transparent px-3 text-xs font-bold text-[#514a66] transition hover:border-[#c8b8dc] hover:bg-[#f4effa] sm:mx-4"><CollabMascot collabKey="general-manager" name={aiAgentDisplayName("general-manager")} size={25} /><span>New chat with Hub</span><MessageSquarePlus size={13} className="ml-auto text-[#766f86]" /></button>
+          <div className="flex items-center justify-between gap-2 px-3.5 pb-2 pt-4 sm:px-4"><div className="min-w-0"><div className="flex items-center gap-2"><h3 className="text-sm font-extrabold text-[#51417a]">Conversations</h3><span className="rounded-full bg-[#f0ebf8] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{conversations.length}</span></div><p className="mt-1 text-[11px] text-[#9690a4]">Your private Hub history</p></div><div className="flex shrink-0 items-center gap-1"><button type="button" onClick={() => { void refreshSettings(); setSettingsOpen(true) }} aria-label="Hub Settings" title="Settings" className="grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-[#e8e2ef] bg-white text-[#766f86] transition hover:border-[#d8cce7] hover:bg-[#f7f3fb] hover:text-[#514a66]"><Settings2 size={15} /></button><button type="button" onClick={minimizeManagerChat} aria-label="Close Hub chat" title="Close chat" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#e8e2ef] bg-white text-[#766f86] transition hover:border-[#d7cce5] hover:bg-[#f4eff9] hover:text-[#514a66] md:hidden"><X size={15} /></button></div></div>
+          <button type="button" onClick={() => void startNewConversation()} className="mx-3.5 mt-2 inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[#ded5eb] bg-transparent px-3 text-xs font-bold text-[#514a66] transition hover:border-[#c8b8dc] hover:bg-[#f4effa] sm:mx-4"><CollabMascot collabKey={hubVisualAgentId} name={aiAgentDisplayName(hubVisualAgentId)} size={25} /><span>New chat with {hubVisualAgentId === "general-manager" ? "Hub" : aiAgentDisplayName(hubVisualAgentId)}</span><MessageSquarePlus size={13} className="ml-auto text-[#766f86]" /></button>
           <label className="relative mx-3.5 mt-3 sm:mx-4"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#a39bae]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" className="h-9 w-full rounded-lg border border-[#e9e5ef] bg-white pl-8 pr-2 text-xs text-[#514a66] outline-none placeholder:text-[#aaa4b3] focus:border-[#b7a8d1]" /></label>
           <nav className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto px-2.5 pb-3 pt-1 sm:px-3">
             {filteredConversations.map((conversation) => editingConversationId === conversation.id ? <form key={conversation.id} onSubmit={(event) => void saveRename(event, conversation.id)} className="flex items-center gap-1 rounded-xl border border-[#dcd2e9] bg-white p-1.5">
@@ -1288,9 +1290,9 @@ export default function CreatorManagerChat() {
             </form> : <div key={conversation.id} className={`relative rounded-xl px-1.5 py-1.5 transition ${conversation.id === selectedId ? "bg-[#eee9f6]" : "hover:bg-white"}`}>
               <div className="group flex min-w-0 items-center gap-1">
                 <button type="button" onClick={() => void selectConversation(conversation.id)} aria-current={conversation.id === selectedId ? "true" : undefined} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1 pl-3 pr-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]">
-                  {managerConversationIdentity(conversation) && <span className="relative grid h-9 w-9 shrink-0 place-items-center"><CollabMascot collabKey={managerConversationIdentity(conversation)?.mascotKey} name={managerConversationIdentity(conversation)?.name} size={34} />{conversation.unreadCount > 0 && <span aria-label={`${conversation.unreadCount} unread messages`} className="absolute -right-1 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-gradient-to-r from-[#f3bf3f] via-[#e87428] to-[#bf2d99] px-0.5 text-[7px] font-extrabold leading-none text-white shadow-sm ring-2 ring-[#faf8fd]">{conversation.unreadCount > 9 ? "9+" : conversation.unreadCount}</span>}</span>}
+                  {managerConversationIdentity(conversation, hubVisualAgentId) && <span className="relative grid h-9 w-9 shrink-0 place-items-center"><CollabMascot collabKey={managerConversationIdentity(conversation, hubVisualAgentId)?.mascotKey} name={managerConversationIdentity(conversation, hubVisualAgentId)?.name} size={34} />{conversation.unreadCount > 0 && <span aria-label={`${conversation.unreadCount} unread messages`} className="absolute -right-1 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-gradient-to-r from-[#f3bf3f] via-[#e87428] to-[#bf2d99] px-0.5 text-[7px] font-extrabold leading-none text-white shadow-sm ring-2 ring-[#faf8fd]">{conversation.unreadCount > 9 ? "9+" : conversation.unreadCount}</span>}</span>}
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5"><span className="min-w-0 flex-1 truncate text-[11px] font-bold text-[#514a66]">{conversation.collabIdentity ? `${managerConversationIdentity(conversation)?.name || conversation.collabIdentity.name} · ${conversation.title}` : conversation.title}</span><span className="ml-auto shrink-0 text-[9px] text-[#a39bae]">{dateLabel(conversation.updatedAt)}</span></span>
+                    <span className="flex items-center gap-1.5"><span className="min-w-0 flex-1 truncate text-[11px] font-bold text-[#514a66]">{`${managerConversationIdentity(conversation, hubVisualAgentId)?.name || "Hub"} · ${conversation.title}`}</span><span className="ml-auto shrink-0 text-[9px] text-[#a39bae]">{dateLabel(conversation.updatedAt)}</span></span>
                     <span className="mt-1 block truncate text-[11px] leading-4 text-[#89839a]">{conversation.preview || "Start a new conversation"}</span>
                   </span>
                 </button>
@@ -1399,11 +1401,11 @@ export default function CreatorManagerChat() {
         </main>
       </div>
     </section> : <button type="button" onClick={() => setOpen(true)} aria-label={`Open WeCollably conversations${totalUnread ? `, ${totalUnread} new messages` : ""}`} title="WeCollably conversations" className="fixed bottom-[82px] right-4 z-[400] grid h-14 w-14 place-items-center rounded-full border-[3px] border-transparent bg-white text-[#5e51a8] shadow-[0_10px_30px_rgba(58,42,94,0.22)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_36px_rgba(58,42,94,0.30)] sm:bottom-6 sm:right-6" style={{ background: "linear-gradient(#fff,#fff) padding-box, linear-gradient(45deg,#f3bf3f,#e87428,#bf2d99,#5e51a8) border-box" }}>
-      <CollabMascot collabKey="general-manager" name={aiAgentDisplayName("general-manager")} size={44} className="drop-shadow-sm" />
+      <CollabMascot collabKey={hubVisualAgentId} name={aiAgentDisplayName(hubVisualAgentId)} size={44} className="drop-shadow-sm" />
       {totalUnread > 0 ? <span aria-label={`${totalUnread} new messages`} className="absolute -right-1 -top-1 grid h-6 min-w-6 place-items-center rounded-full border-2 border-white bg-gradient-to-r from-[#f3bf3f] via-[#e87428] to-[#bf2d99] px-1 text-[9px] font-extrabold leading-none text-white shadow-md">{totalUnread > 9 ? "9+" : totalUnread}</span> : <span className="absolute right-0.5 top-0.5 h-3 w-3 rounded-full border-2 border-white bg-[#81dfb2]" />}
     </button>}
 
-    {settingsOpen && <ManagerSettingsDialog settings={settings} canUseAI={canUseAI} canAutoIndexInbox={canAutoIndexInbox} voyageConfigured={voyageConfigured} voyageVectorSearchConfigured={voyageVectorSearchConfigured} onClose={() => setSettingsOpen(false)} onSaved={(next, configured, vectorConfigured, canAutoIndex) => { setSettings(next); if (configured !== undefined) setVoyageConfigured(configured); if (vectorConfigured !== undefined) setVoyageVectorSearchConfigured(vectorConfigured); if (canAutoIndex !== undefined) setCanAutoIndexInbox(canAutoIndex) }} />}
+    {settingsOpen && <ManagerSettingsDialog settings={settings} canUseAI={canUseAI} canAutoIndexInbox={canAutoIndexInbox} voyageConfigured={voyageConfigured} voyageVectorSearchConfigured={voyageVectorSearchConfigured} onClose={() => setSettingsOpen(false)} onSaved={(next, configured, vectorConfigured, canAutoIndex) => { setSettings(next); window.dispatchEvent(new Event("wecollably:manager-workflows-updated")); if (configured !== undefined) setVoyageConfigured(configured); if (vectorConfigured !== undefined) setVoyageVectorSearchConfigured(vectorConfigured); if (canAutoIndex !== undefined) setCanAutoIndexInbox(canAutoIndex) }} />}
 
     {brandComposer && <BrandPopup
       brand={brandComposer.brand}
@@ -1511,18 +1513,25 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
 
   return <div className="manager-chat-settings-modal fixed inset-0 z-[1000] flex items-center justify-center bg-black/35 p-2 sm:p-4" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <section role="dialog" aria-modal="true" aria-labelledby="manager-settings-title" className="flex h-[calc(100dvh-16px)] max-h-[920px] w-full max-w-[1120px] flex-col overflow-hidden rounded-[24px] border border-[#e8e3ef] bg-white p-4 shadow-[0_24px_80px_rgba(30,23,57,.28)] sm:h-[min(920px,calc(100dvh-32px))] sm:p-6">
-      <div className="mb-4 flex shrink-0 items-start gap-3 border-b border-[#eeeaf4] pb-4 sm:mb-5 sm:pb-5"><span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#f0ebf8] text-[#66558f]"><Settings2 size={20} /></span><div className="min-w-0 flex-1"><h2 id="manager-settings-title" className="text-lg font-extrabold text-[#413a55] sm:text-xl">Manager settings</h2><p className="mt-1 text-xs leading-5 text-[#89839a] sm:text-sm">Choose what the Manager can access and which inbox workflows may run. Changes are account-specific.</p></div><button type="button" onClick={onClose} aria-label="Close Manager settings" className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#89839a] hover:bg-[#f6f3f9]"><X size={18} /></button></div>
+      <div className="mb-4 flex shrink-0 items-start gap-3 border-b border-[#eeeaf4] pb-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#f0ebf8] text-[#66558f]"><Settings2 size={18} /></span><div className="min-w-0 flex-1"><h2 id="manager-settings-title" className="text-base font-extrabold text-[#413a55]">Hub Settings</h2><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Choose the Hub’s appearance and account permissions. Changes apply to this account.</p></div><button type="button" onClick={onClose} aria-label="Close Hub Settings" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#89839a] hover:bg-[#f6f3f9]"><X size={16} /></button></div>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <div className="space-y-4">
+            <section className="rounded-2xl border border-[#e5dff0] bg-white p-4">
+              <div className="mb-3"><h3 className="text-sm font-extrabold text-[#514a66]">Hub appearance</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Choose an existing Collab to represent Hub in conversations. This changes the name and character shown; Hub’s role, tools, and permissions stay the same.</p></div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{Object.entries(AI_AGENT_DISPLAY_IDENTITIES).filter(([agentId, identity]) => agentId === "general-manager" || (identity.role !== "LEAD" && identity.role !== "WORKFLOW")).map(([agentId, identity]) => {
+                const selected = (draft.hubVisualAgentId || "general-manager") === agentId
+                return <button key={agentId} type="button" aria-pressed={selected} onClick={() => { setDraft((current) => ({ ...current, hubVisualAgentId: agentId })); setSaved(false) }} className={`flex min-w-0 items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition ${selected ? "border-[#7566b2] bg-[#f3effb] ring-1 ring-[#7566b2]/20" : "border-[#e9e5ef] bg-white hover:bg-[#faf9fc]"}`}><CollabMascot collabKey={agentId} name={identity.name} size={27} /><span className="min-w-0"><span className="block truncate text-xs font-bold text-[#514a66]">{identity.name}</span><span className="block truncate text-[10px] text-[#89839a]">{identity.role === "LEAD" ? "Default Hub" : identity.role === "MANAGER" ? "Coordinator" : "Specialist"}</span></span></button>
+              })}</div>
+            </section>
             <section className="rounded-2xl border border-[#e5dff0] bg-gradient-to-br from-[#fbf9ff] to-white p-4 sm:p-5">
-              <div className="mb-3"><h3 className="text-base font-extrabold text-[#514a66]">Automation control</h3><p className="mt-1 text-xs leading-5 text-[#89839a]">Pause or resume every scheduled and event-triggered inbox workflow on this account. The Manager chat stays available.</p></div>
+              <div className="mb-3"><h3 className="text-sm font-extrabold text-[#514a66]">Automation control</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Pause or resume every scheduled and event-triggered inbox workflow on this account. The Hub chat stays available.</p></div>
               <SettingToggle title="Allow automatic workflows" description="Turning this off pauses all assignments without clearing their individual settings. Work already claimed by a worker may finish." checked={draft.automationsEnabled} disabled={!canAutoIndexInbox && !draft.automationsEnabled} onChange={(value) => toggle("automationsEnabled", value)} />
               {!canAutoIndexInbox && <p className="mt-2 text-[11px] leading-5 text-[#89839a]">Automatic workflows require an active Creator Max plan. Other plans can still use the Manager and existing AI features.</p>}
             </section>
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
-              <div className="mb-3"><h3 className="text-base font-extrabold text-[#514a66]">Inbox access &amp; search</h3><p className="mt-1 text-xs leading-5 text-[#89839a]">Control whether Manager can read messages and prepare private search data.</p></div>
+              <div className="mb-3"><h3 className="text-sm font-extrabold text-[#514a66]">Inbox access &amp; search</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Control whether Hub can read messages and prepare private search data.</p></div>
               <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
                 <SettingToggle title="Allow Manager to read my inbox" description={canAutoIndexInbox && draft.inboxAutoIndexEnabled ? "Max prepares all inbound messages, including marketing, for search automatically. The configured AI model processes excerpts up to 650 characters and saves short metadata, not raw email bodies. Only derived metadata goes to Voyage when semantic search is enabled." : "When you request search, indexing, or organization, selected inbound message excerpts are processed by the configured AI service. Saved analysis contains short metadata, not the raw email body."} checked={draft.inboxReadEnabled} onChange={(value) => toggle("inboxReadEnabled", value)} />
                 <SettingToggle title="Enable semantic inbox search" description="With your permission, WeCollably saves compact summaries and sends those derived summaries to Voyage AI to create private search embeddings. Raw email bodies are not sent to Voyage; provider usage may have separate charges." checked={draft.inboxEmbeddingEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxEmbeddingEnabled", value)} />

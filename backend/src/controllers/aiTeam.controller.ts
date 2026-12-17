@@ -435,6 +435,15 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   const inboxReadEnabled = boolField("inboxReadEnabled", existing?.inboxReadEnabled === true)
   const automationsEnabled = boolField("automationsEnabled", existing?.automationsEnabled !== false)
   const collabsPresenceEnabled = boolField("collabsPresenceEnabled", existing?.collabsPresenceEnabled !== false)
+  const availableHubVisualAgentIds = new Set([
+    "general-manager", "creator-account-manager", "creator-account-service", "creator-template-tools",
+    "creator-affiliate-tools", "affiliate-specialist", "creator-writing-manager", "pitch-writer",
+    "brand-intelligence-manager", "brand-enrichment-specialist", "inbox-classifier", "inbox-operations-manager",
+    "follow-up-operations-manager", "follow-up-writer", "reply-draft-assistant", "platform-knowledge-service",
+    "platform-marketing-writer", "template-content-writer", "profile-bio-writer",
+  ])
+  const hubVisualAgentId = String(body.hubVisualAgentId ?? existing?.hubVisualAgentId ?? "general-manager")
+  if (!availableHubVisualAgentIds.has(hubVisualAgentId)) return res.status(400).json({ error: "hub_visual_agent_invalid" })
   let inboxEmbeddingEnabled = boolField("inboxEmbeddingEnabled", existing?.inboxEmbeddingEnabled === true)
   let inboxAutoIndexEnabled = existing?.inboxAutoIndexEnabled === true
   let inboxAutoIndexUserDisabled = existing?.inboxAutoIndexUserDisabled === true
@@ -577,6 +586,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
     { $set: {
       automationsEnabled: isCreatorAccount && automationsEnabled,
       collabsPresenceEnabled,
+      hubVisualAgentId,
       inboxReadEnabled,
       inboxEmbeddingEnabled,
       inboxAutoIndexEnabled,

@@ -199,6 +199,8 @@ function statusColor(status: AiTeamAssignmentRun["status"]) {
 
 export default function CreatorCollabs() {
   const [settings, setSettings] = useState<AiTeamSettings | null>(null)
+  const hubVisualAgentId = settings?.hubVisualAgentId || "general-manager"
+  const hubVisualName = aiAgentDisplayName(hubVisualAgentId)
   const [assignments, setAssignments] = useState<AiTeamAssignment[]>([])
   const [managerIdentity, setManagerIdentity] = useState<AiTeamCollabIdentity | null>(null)
   const [areaManagers, setAreaManagers] = useState<AiTeamCreatorManager[]>([])
@@ -489,6 +491,17 @@ export default function CreatorCollabs() {
         </div>
       </div>
 
+      {(collabFilter === "all" || collabFilter === "team") && managerMatchesSearch && <article className="mb-4 flex flex-col gap-4 rounded-[24px] border border-[#e4dcef] bg-gradient-to-r from-white via-[#fcfaff] to-[#f6f1fb] p-4 shadow-sm transition hover:border-[#d8cce9] hover:shadow-md sm:p-5">
+        <button type="button" onClick={openManagerDetails} aria-label="View Hub details" className="flex min-w-0 items-center gap-3.5 rounded-2xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]">
+          <CollabMascot collabKey={hubVisualAgentId} name={hubVisualName} size={48} />
+          <div className="min-w-0"><h2 className="flex min-w-0 items-baseline gap-1.5 text-base font-extrabold text-[#2f2b54]"><span className="shrink-0">{hubVisualName === "Hub" ? "Hub" : `Hub · ${hubVisualName}`}</span><span className="truncate text-xs font-semibold text-[#77718f]">- Your Assistant</span></h2><p className="mt-1 max-w-2xl text-xs leading-5 text-[#77718f]">Your starting point for anything. Hub brings in the right team members or workflows.</p></div>
+        </button>
+        <div className="flex items-center justify-between gap-3 border-t border-[#eee8f4] pt-3 sm:pl-[62px]">
+          <span className="text-[9px] font-bold uppercase tracking-[.12em] text-[#9690a4]">Assistant</span>
+          <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("wecollably:open-manager-chat", { detail: { newConversation: true, collabIdentity: hubIdentity(managerIdentity) } }))} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#66558f] px-4 text-xs font-bold text-white transition hover:bg-[#58467f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]"><MessageCircle size={14} /> Chat with {hubVisualName === "Hub" ? "Hub" : hubVisualName}</button>
+        </div>
+      </article>}
+
       {(collabFilter === "all" || collabFilter === "workflows") && <section aria-labelledby="creator-workflows-title">
         <div className="mb-3 flex items-end justify-between gap-3"><div><h2 id="creator-workflows-title" className="text-base font-extrabold text-[#2f2b54]">Workflows</h2><p className="mt-0.5 text-[11px] text-[#89839a]">Automations that run on a schedule or when an event happens.</p></div><span className="rounded-full bg-white px-2.5 py-1 text-[9px] font-bold text-[#837a98]">{filteredAssignments.length}</span></div>
       {sortedAssignments.length === 0 ? <section className="rounded-[24px] border border-dashed border-[#dcd5e8] bg-white px-5 py-12 text-center"><Inbox size={24} className="mx-auto text-[#9a90b2]" /><h3 className="mt-3 text-sm font-bold">No workflows available</h3><p className="mt-1 text-xs text-[#89839a]">Workflows appear here when their account permissions are configured.</p></section>
@@ -530,16 +543,6 @@ export default function CreatorCollabs() {
         })}
       </div>}
       </section>}
-      {(collabFilter === "all" || collabFilter === "team") && managerMatchesSearch && <article className="mb-4 flex flex-col gap-4 rounded-[24px] border border-[#e4dcef] bg-gradient-to-r from-white via-[#fcfaff] to-[#f6f1fb] p-4 shadow-sm transition hover:border-[#d8cce9] hover:shadow-md sm:p-5">
-        <button type="button" onClick={openManagerDetails} aria-label="View Hub details" className="flex min-w-0 items-center gap-3.5 rounded-2xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]">
-          <CollabMascot collabKey="general-manager" name="Hub" size={48} />
-          <div className="min-w-0"><h2 className="flex min-w-0 items-baseline gap-1.5 text-base font-extrabold text-[#2f2b54]"><span className="shrink-0">Hub</span><span className="truncate text-xs font-semibold text-[#77718f]">- Your Assistant</span></h2><p className="mt-1 max-w-2xl text-xs leading-5 text-[#77718f]">Your starting point for anything. Hub brings in the right team members or workflows.</p></div>
-        </button>
-        <div className="flex items-center justify-between gap-3 border-t border-[#eee8f4] pt-3 sm:pl-[62px]">
-          <span className="text-[9px] font-bold uppercase tracking-[.12em] text-[#9690a4]">Assistant</span>
-          <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("wecollably:open-manager-chat", { detail: { newConversation: true, collabIdentity: hubIdentity(managerIdentity) } }))} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#66558f] px-4 text-xs font-bold text-white transition hover:bg-[#58467f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]"><MessageCircle size={14} /> Chat with Hub</button>
-        </div>
-      </article>}
       {(collabFilter === "all" || collabFilter === "team") && <section className="mb-7" aria-labelledby="creator-team-managers-title">
         <div className="mb-2 flex items-end justify-between gap-3"><div><h2 id="creator-team-managers-title" className="text-base font-extrabold text-[#2f2b54]">Coordinators</h2><p className="mt-0.5 text-[11px] text-[#89839a]">Chat with a coordinator for a specific part of your account.</p></div><span className="rounded-full bg-white px-2.5 py-1 text-[9px] font-bold text-[#837a98]">{filteredAreaManagers.length}</span></div>
         {filteredAreaManagers.length === 0 ? <section className="rounded-[22px] border border-dashed border-[#dcd5e8] bg-white px-5 py-8 text-center"><Search size={20} className="mx-auto text-[#9a90b2]" /><h3 className="mt-2 text-xs font-bold">No matching team members</h3><p className="mt-1 text-[10px] text-[#89839a]">Try another name or task.</p></section>

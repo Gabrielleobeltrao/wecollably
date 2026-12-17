@@ -1543,6 +1543,7 @@ export async function aiGenerateTemplate(
 export type AiTeamSettings = {
   automationsEnabled: boolean
   collabsPresenceEnabled: boolean
+  hubVisualAgentId: string
   inboxReadEnabled: boolean
   inboxEmbeddingEnabled: boolean
   inboxAutoIndexEnabled: boolean

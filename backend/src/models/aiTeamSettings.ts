@@ -6,6 +6,9 @@ const AiTeamSettingsSchema = new Schema({
   automationsEnabled: { type: Boolean, default: true },
   // Controls only the visual inbox presence cue; it never pauses inbox workflows.
   collabsPresenceEnabled: { type: Boolean, default: true },
+  // Presentation only: the main Hub keeps its tools and permissions while
+  // the account may choose another existing Collab mascot for its UI.
+  hubVisualAgentId: { type: String, default: "general-manager", maxlength: 80 },
   // Per-account monotonic cursor for persisted Collabs SSE activity.
   collabsActivitySequence: { type: Number, min: 0, default: 0 },
   // Max initializes this read permission with the included background search
