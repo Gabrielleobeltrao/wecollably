@@ -1541,23 +1541,37 @@ export async function aiGenerateTemplate(
 
 // ===== Creator Manager / AI Team =====
 export type AiTeamSettings = {
+  automationsEnabled: boolean
+  collabsPresenceEnabled: boolean
+  hubVisualAgentId: string
   inboxReadEnabled: boolean
   inboxEmbeddingEnabled: boolean
   inboxAutoIndexEnabled: boolean
   inboxAutoIndexIndexedCount: number
+  maxInboxDataEligibleSince?: string | null
   inboxCategoryWriteEnabled: boolean
   inboxReplyEnabled: boolean
   inboxComposeEnabled: boolean
-  inboxReplyTriageEnabled: boolean
-  inboxAutoReplyGiftOnlyEnabled: boolean
-  inboxAutoSharePrimaryAddressEnabled: boolean
   inboxArchiveEnabled: boolean
   inboxTrashEnabled: boolean
   inboxPermanentDeleteEnabled: boolean
   autoCategorizeEnabled: boolean
-  autoCategorizeIntervalHours: 1 | 6 | 12 | 24
-  inboxDigestEnabled: boolean
-  inboxDigestIntervalHours: 24 | 168
+  autoCategorizeCreateCategoriesEnabled: boolean
+  inboxReplyWorkflowEnabled: boolean
+  inboxReplyResponseMode: "summarize" | "prepare_draft"
+  autoReplyPublicSocialEnabled: boolean
+  brandOpportunityWorkflowEnabled: boolean
+  brandOpportunityResponseMode: "summarize" | "prepare_options"
+  brandOpportunityGuidance: string
+  outreachFollowupWorkflowEnabled: boolean
+  outOfOfficeFollowupSchedulingEnabled: boolean
+  brandDiscoveryEnabled: boolean
+  brandDiscoveryCategories: string[]
+  brandDiscoveryUseProfile: boolean
+  brandDiscoveryExcludeContacted: boolean
+  brandDiscoveryMaxResults: 3 | 5 | 10
+  brandDiscoveryIntervalHours: 168 | 336 | 720
+  brandDiscoveryNextRunAt: string | null
   brandOutreachMode: "manual" | "approval" | "send_on_request" | "custom"
   brandSearchEnabled: boolean
   brandPitchDraftEnabled: boolean
@@ -1567,14 +1581,57 @@ export type AiTeamSettings = {
   timezone: string
 }
 
+export type AiTeamAssignment = {
+  id: string
+  userId: string
+  automationId: string
+  collabId: string
+  collabIdentity?: {
+    name: string
+    role: "LEAD" | "MANAGER" | "SPECIALIST" | "WORKFLOW"
+    specialty: string
+    avatar: { initials: string; palette: string }
+  } | null
+  collabIdentities?: Array<{
+    agentId: string
+    identity: AiTeamCollabIdentity
+  }>
+  workflowIdentity?: AiTeamCollabIdentity | null
+  assignmentKey: string
+  title: string
+  trigger: "schedule" | "event"
+  status: "active" | "paused"
+  approvalMode: "automatic" | "review"
+  timezone: string
+  intervalHours: number | null
+  nextRunAt: string | null
+  lastRunAt: string | null
+  lastExecutionId: string | null
+  updatedAt: string | null
+}
+
+export type AiTeamAssignmentRun = {
+  id: string
+  status: "running" | "succeeded" | "partial" | "failed" | "blocked" | "skipped"
+  trigger: "chat" | "schedule" | "event"
+  startedAt: string | null
+  completedAt: string | null
+  durationMs: number
+  inputTokens: number
+  outputTokens: number
+  estimatedCostUsd: number | null
+  resultSummary: string
+  errorCode: string | null
+}
+
 export type AiTeamChatMessage = {
   id: string
   role: "user" | "assistant"
   content: string
   executionId: string | null
   metadata?: {
-    kind: "selector_response" | "brand_search_results" | "brand_send_clarification" | "brand_send_contact_picker" | "brand_email_sent" | "brand_email_batch_sent" | "inbox_search" | "inbox_indexed" | "inbox_action" | "inbox_thread_preview" | "inbox_conversation_picker" | "inbox_category_picker" | "inbox_category_created" | "inbox_reply_clarification" | "inbox_compose_clarification" | "inbox_reply_review" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker" | "creator_templates" | "creator_template_quota" | "creator_template_detail" | "creator_template_change" | "platform_knowledge"
-    brands?: Array<{ id: string; name: string; description: string; tags: string[]; matchedTerms?: string[]; eligibleContactCount: number; replyRate: number | null }>
+    kind: "selector_response" | "brand_search_results" | "brand_send_clarification" | "brand_send_contact_picker" | "brand_email_sent" | "brand_email_batch_sent" | "inbox_search" | "inbox_indexed" | "inbox_action" | "inbox_thread_preview" | "inbox_conversation_picker" | "inbox_category_picker" | "inbox_category_created" | "inbox_reply_clarification" | "inbox_compose_clarification" | "inbox_reply_review" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker" | "creator_templates" | "creator_template_quota" | "creator_template_detail" | "creator_template_change" | "workflow_settings_change" | "hub_workflow_handoff" | "hub_handoff_intro" | "hub_handoff_request" | "platform_knowledge" | "collab_scope_guidance"
+    brands?: Array<{ id: string; name: string; description: string; tags: string[]; matchedTerms?: string[]; eligibleContactCount: number; replyRate: number | null; estimatedHumanReplyRate?: number | null; relevanceScore?: number; platformSignals?: string[]; platformEvidenceConfidence?: "high" | "medium" | "limited" }>
     draftId?: string
     brandId?: string
     brandName?: string
@@ -1615,6 +1672,12 @@ export type AiTeamChatMessage = {
     followupsAvailable?: boolean
     openedNoReplyAvailable?: boolean
     platformKnowledgeSources?: Array<{ id: string; title: string; kind: "tutorial" | "playbook"; topic: string; summary: string; steps: Array<{ title: string; body: string; icon: string; path: string }>; version: number; updatedAt: string | Date | null }>
+    targetType?: "collab" | "manager" | "guide"
+    targetCollabId?: string
+    targetPath?: string
+    targetLabel?: string
+    handoff?: { id: string; collabId: string; title: string; conversationTitle: string; reason: string }
+    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change" | "template_change" | "inbox_action" | "workflow_settings"; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; status: "pending" | "processing" | "confirmed" | "cancelled" | "expired" | "conflict" | "failed"; automationId?: string; workflowName?: string; workflowStatus?: "active" | "paused" | "unchanged"; settings?: Record<string, unknown>; permissionChanges?: string[]; permissionLabels?: Record<string, string>; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string; template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null } }
     template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }
     templates?: Array<{ id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }>
     operation?: "list" | "quota" | "read" | "create" | "update" | "delete" | "search" | "filter" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize" | "create_category"
@@ -1633,7 +1696,6 @@ export type AiTeamChatMessage = {
     canSend?: boolean
     inboxDraft?: { conversationId: string | null; recipients: string[]; subject: string; html?: string; text?: string; categoryName?: string }
     messages?: Array<{ direction: "inbound" | "outbound"; body: string; createdAt: string; attachmentCount: number }>
-    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change" | "template_change" | "inbox_action"; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; status: "pending" | "processing" | "confirmed" | "cancelled" | "expired" | "conflict" | "failed"; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string; template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null } }
   } | null
   execution?: Pick<AiTeamExecution, "id" | "status" | "intent" | "resultSummary" | "model" | "inputTokens" | "outputTokens" | "creditsCharged" | "estimatedCostUsd" | "durationMs" | "steps"> | null
   model?: string | null
@@ -1647,10 +1709,39 @@ export type AiTeamChatMessage = {
 export type AiTeamChatConversation = {
   id: string
   title: string
+  collabId?: string | null
+  origin?: { workflowId: string; sourceType: "inbox_email" | "brand_opportunity" | "campaign" | "manager_handoff"; sourceId: string } | null
+  collabIdentity?: AiTeamCollabIdentity | null
+  collaboratorIdentities?: Array<{ agentId: string; identity: AiTeamCollabIdentity }>
   updatedAt: string
   preview: string
   unreadCount: number
   messages?: AiTeamChatMessage[]
+}
+
+export type AiTeamCollabIdentity = {
+  name: string
+  title?: string
+  role: "LEAD" | "MANAGER" | "SPECIALIST" | "WORKFLOW"
+  specialty: string
+  avatar: { initials: string; palette: "violet" | "teal" | "rose" | "amber" }
+}
+
+export type AiTeamCreatorSpecialist = {
+  id: string
+  kind: "specialist"
+  title: string
+  description: string
+  identity: AiTeamCollabIdentity
+}
+
+export type AiTeamCreatorManager = {
+  id: string
+  kind: "manager"
+  title: string
+  description: string
+  identity: AiTeamCollabIdentity
+  collaborators: Array<{ agentId: string; identity: AiTeamCollabIdentity }>
 }
 
 export type AiTeamExecution = {
@@ -1661,6 +1752,7 @@ export type AiTeamExecution = {
   plan: string
   conversationId: string | null
   automationId: string | null
+  assignmentId: string | null
   trigger: "chat" | "schedule" | "event"
   status: "running" | "succeeded" | "partial" | "failed" | "blocked" | "skipped"
   intent: string
@@ -1677,6 +1769,7 @@ export type AiTeamExecution = {
   steps: Array<{
     agentId: string
     agentName: string
+    collabIdentity?: AiTeamCollabIdentity | null
     kind: "manager" | "department_manager" | "specialist" | "workflow" | "tool" | "policy"
     status: "succeeded" | "failed" | "skipped"
     model?: string | null
@@ -1697,6 +1790,7 @@ export type AiTeamAgentConfig = {
   id: string
   name: string
   initials: string
+  collabIdentity: AiTeamCollabIdentity
   kind: "General Manager" | "Department Manager" | "Specialist" | "Workflow Service"
   title: string
   department: string
@@ -1732,7 +1826,7 @@ export type AiTeamAgentConfig = {
 
 export type AiTeamDepartmentConfig = { id: string; name: string; summary: string; managerId: string | null; agentIds: string[]; availability: "Active" | "Planned" }
 export type AiTeamToolConfig = { name: string; purpose: string; access: "Read" | "Write" | "Internal"; agentIds: string[]; tags: string[]; availability: "Active" | "Planned"; executionCount: number; recentExecutionAt: string | null }
-export type AiTeamAutomationConfig = { id: string; name: string; trigger: string; description: string; sequence: string[]; requiredSettings: string[]; tags: string[]; availability: "Active" | "Planned"; executionCount: number; recentExecutionAt: string | null }
+export type AiTeamAutomationConfig = { id: string; name: string; trigger: string; description: string; sequence: string[]; requiredSettings: string[]; upstreamAgents?: string[]; upstreamWorkflows?: string[]; downstreamWorkflows?: string[]; queueCounts?: Record<string, number> | null; tags: string[]; availability: "Active" | "Planned"; adminOnly?: boolean; executionCount: number; recentExecutionAt: string | null }
 export type AiTeamAdminCatalog = {
   generatedAt: string
   organization: { generalManagerId: string; managerHandoffAgentIds: string[]; departments: AiTeamDepartmentConfig[] }
@@ -1789,7 +1883,17 @@ export type AiTeamUsage = {
     byUser: Array<{ userId: string; name: string; email: string; plan: string; provider: string; calls: number; voyageTokens: number; audioMinutes: number; estimatedCostUsd: number | null }>
   }
 }
-export type AdminAiTeamPlatformControl = { managerChatEnabled: boolean; updatedAt: string | null }
+export type AdminAiTeamPlatformControl = { managerChatEnabled: boolean; automationsEnabled: boolean; updatedAt: string | null }
+export type AdminBrandIntelligenceRow = {
+  id: string; name: string; tags: string[]; relevanceScore: number; responseRate: number | null; humanResponseRate: number | null
+  outreachCount: number; replyCount: number; estimatedHumanReplyCount: number; estimatedAutomatedReplyCount: number; humanReplyMomentum: number
+  campaignApplicationCount: number; decidedApplicationCount: number; acceptedApplicationCount: number
+  campaignCloseRate: number | null; openPaidCampaignCount: number; openGiftCampaignCount: number
+  classifiedOpportunityCount: number; paidOfferSignalCount: number; prOfferSignalCount: number
+  addressRequestSignalCount: number; paidActivityEstimate: "high" | "moderate" | "emerging" | "no_signal"; prActivityEstimate: "high" | "moderate" | "emerging" | "no_signal"
+  lastOpportunityAt: string | null; evidenceConfidence: "high" | "medium" | "limited"
+}
+export type AdminBrandIntelligence = { total: number; items: AdminBrandIntelligenceRow[]; computedAt: string; scoreVersion: string }
 
 async function aiTeamRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await apiFetch(`${BASE_URL}/ai-team/${path.replace(/^\//, "")}`, {
@@ -1811,21 +1915,57 @@ async function aiTeamRequest<T>(path: string, init: RequestInit = {}): Promise<T
 }
 
 export function getCreatorManagerSettings() {
-  return aiTeamRequest<{ settings: AiTeamSettings; plan: string; canUseAI: boolean; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus; modelsByAgent: Partial<Record<"general-manager" | "pitch-writer" | "follow-up-writer" | "inbox-classifier" | "brand-enrichment-specialist", { model: string; reasoningEffort: string }>>; categoriesLimit: number }>("manager/settings")
+  return aiTeamRequest<{ settings: AiTeamSettings; assignments: AiTeamAssignment[]; plan: string; canUseAI: boolean; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus; modelsByAgent: Partial<Record<"general-manager" | "pitch-writer" | "follow-up-writer" | "inbox-classifier" | "brand-enrichment-specialist", { model: string; reasoningEffort: string }>>; categoriesLimit: number }>("manager/settings")
 }
 
 export function updateCreatorManagerSettings(patch: Partial<AiTeamSettings>) {
-  return aiTeamRequest<{ ok: boolean; settings: AiTeamSettings; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus }>("manager/settings", {
+  return aiTeamRequest<{ ok: boolean; settings: AiTeamSettings; assignments: AiTeamAssignment[]; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus }>("manager/settings", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
   })
+}
+
+export function getCreatorManagerPresencePreference() {
+  return aiTeamRequest<{ collabsPresenceEnabled: boolean }>("manager/presence-preference")
+}
+
+export function updateCreatorManagerPresencePreference(collabsPresenceEnabled: boolean) {
+  return aiTeamRequest<{ collabsPresenceEnabled: boolean }>("manager/presence-preference", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collabsPresenceEnabled }),
+  })
+}
+
+export function listCreatorManagerAssignments() {
+  return aiTeamRequest<{
+    assignments: AiTeamAssignment[]
+    platformEnabled: boolean
+    unreadReviewAlerts: { conversationId: string | null; count: number }
+  }>("manager/assignments")
+}
+
+export function listCreatorManagerCollabs() {
+  return aiTeamRequest<{ manager: AiTeamCollabIdentity | null; managers: AiTeamCreatorManager[]; specialists: AiTeamCreatorSpecialist[] }>("manager/collabs")
+}
+
+export function updateCreatorManagerAssignment(id: string, patch: { status: "active" | "paused"; intervalHours?: number }) {
+  return aiTeamRequest<{ assignment: AiTeamAssignment; assignments: AiTeamAssignment[] }>(`manager/assignments/${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
+  })
+}
+
+export function listCreatorManagerAssignmentRuns(id: string, limit = 8) {
+  const query = new URLSearchParams({ limit: String(limit) })
+  return aiTeamRequest<{ runs: AiTeamAssignmentRun[] }>(`manager/assignments/${encodeURIComponent(id)}/runs?${query.toString()}`)
 }
 
 export function listCreatorManagerConversations() {
   return aiTeamRequest<{ conversations: AiTeamChatConversation[] }>("manager/conversations")
 }
 
-export function createCreatorManagerConversation() {
-  return aiTeamRequest<{ conversation: AiTeamChatConversation }>("manager/conversations", { method: "POST" })
+export function createCreatorManagerConversation(collabId?: string | null) {
+  return aiTeamRequest<{ conversation: AiTeamChatConversation }>("manager/conversations", {
+    method: "POST",
+    ...(collabId ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collabId }) } : {}),
+  })
 }
 
 export function getCreatorManagerConversation(id: string) {
@@ -1860,13 +2000,19 @@ export function transcribeCreatorManagerAudio(audio: Blob, durationMs: number) {
 }
 
 export function decideCreatorManagerAction(conversationId: string, actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) {
-  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled" | "failed" | "expired"; username?: string; domain?: string; code?: string; ownerName?: string; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; name?: string; templateType?: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; message?: string; sent?: number; failedCount?: number; conversationIds?: string[] }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
+  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled" | "failed" | "expired"; username?: string; domain?: string; code?: string; ownerName?: string; automationId?: string; assignment?: any; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; name?: string; templateType?: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; message?: string; sent?: number; failedCount?: number; conversationIds?: string[] }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, payload }),
   })
 }
 
 export function getAdminAiTeamCatalog() {
   return aiTeamRequest<AiTeamAdminCatalog>("admin/catalog")
+}
+
+export function getAdminAiTeamBrandIntelligence(params: { limit?: number; offset?: number; q?: string } = {}) {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== "") query.set(key, String(value))
+  return aiTeamRequest<AdminBrandIntelligence>(`admin/brand-intelligence${query.size ? `?${query}` : ""}`)
 }
 
 export function getAdminAiKnowledge() {
@@ -1916,11 +2062,11 @@ export function getAdminAiTeamPlatformControl() {
   return aiTeamRequest<AdminAiTeamPlatformControl>("admin/platform-control")
 }
 
-export function updateAdminAiTeamPlatformControl(managerChatEnabled: boolean) {
+export function updateAdminAiTeamPlatformControl(patch: Partial<Pick<AdminAiTeamPlatformControl, "managerChatEnabled" | "automationsEnabled">>) {
   return aiTeamRequest<{ ok: true } & AdminAiTeamPlatformControl>("admin/platform-control", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ managerChatEnabled }),
+    body: JSON.stringify(patch),
   })
 }
 
@@ -2198,6 +2344,22 @@ export type AdminUsersResponse = {
   totalPages: number
 }
 
+export type AdminTopCreatorsResponse = {
+  data: Array<{ userId: string; name: string; email: string; plan: string; sent: number }>
+  page: number
+  limit: number
+  total: number
+  totalPages: number
+}
+
+export async function listAdminTopCreators(params: { page?: number; limit?: number } = {}): Promise<AdminTopCreatorsResponse> {
+  const query = new URLSearchParams({ page: String(params.page || 1), limit: String(params.limit || 25) })
+  const res = await apiFetch(`${BASE_URL}/admin/overview/top-creators?${query}`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to load top creators")
+  return data as AdminTopCreatorsResponse
+}
+
 export async function listAdminUsers(params: {
   q?: string
   role?: "Creator" | "Adm" | "Business" | ""
@@ -2449,6 +2611,27 @@ export async function getAdminUser(id: string): Promise<AdminUserDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load user")
   return await res.json() as AdminUserDetail
+}
+
+export type AdminCreatorMemoryContext = {
+  platform: { account: Record<string, any>; creatorProfile: Record<string, any>; socialAccounts: Record<string, any>; addressCount: number; profileVisibility: Record<string, any> }
+  memory: Array<{ id: string; key: string; category: string; value: string; status: "active" | "forgotten"; confidence: number; sourceConversationId: string | null; sourceMessageId: string | null; lastMentionedAt: string; forgottenAt: string | null; revisions: Array<{ value: string; changedAt: string }>; createdAt: string; updatedAt: string }>
+  memoryEvents: Array<{ id: string; action: string; key: string; status: "succeeded" | "failed" | "skipped"; detail: string; conversationId: string | null; createdAt: string }>
+  conversations: Array<{ id: string; title: string; collabId: string | null; origin: any; createdAt: string; updatedAt: string; messages: Array<{ id: string; role: "user" | "assistant"; content: string; createdAt: string; executionId: string | null; model: string | null; creditsCharged: number }> }>
+  executions: Array<{ id: string; conversationId: string | null; automationId: string | null; trigger: string; status: string; intent: string; errorCode: string | null; requestSummary: string; resultSummary: string; model: string | null; creditsCharged: number; estimatedCostUsd: number | null; createdAt: string; completedAt: string | null }>
+}
+
+export async function getAdminUserAiContext(id: string): Promise<AdminCreatorMemoryContext> {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(id)}/ai-context`, { method: "GET", globalLoading: false })
+  if (!res.ok) throw new Error("Failed to load user AI context")
+  return await res.json() as AdminCreatorMemoryContext
+}
+
+export async function updateAdminCreatorMemory(userId: string, memoryId: string, body: { action: "forget" | "restore" | "update"; value?: string }) {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/ai-memory/${encodeURIComponent(memoryId)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error("Failed to update creator memory")
 }
 
 export async function grantAdminEmailAddon(userId: string, packKey: EmailAddonPack["key"], note = "") {

@@ -176,6 +176,17 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     ],
     outputFormat: "A bounded result list, safe thread preview, category picker, editable reply/new-email card, or confirmation-gated action. Sending uses existing inbox handlers for threading, recipients, attachments, quota, anti-spam, and delivery. Permanent deletion is available only after Trash and a separate confirmation.",
   },
+  "follow-up-operations-manager": {
+    summary: "Deterministic coordination for explicit creator follow-up drafts. It checks eligibility, selects one exact thread, reuses saved sequence copy when possible, and shares Follow-up Writer only for new copy.",
+    fields: [
+      { name: "creatorScope", requirement: "required", type: "authenticated account scope", format: "Creator id injected by the server; never supplied by the model", source: "Session", stage: "runtime", description: "All thread reads and pending actions belong to the signed-in creator." },
+      { name: "draftPurpose", requirement: "required", type: "enum", format: "followup | opened_noreply", source: "Explicit creator request or original saved selector metadata", stage: "coordinator", description: "Opened-no-reply additionally requires a trusted actionable-open signal. The server verifies plan access and the matching Manager setting." },
+      { name: "selectedConversation", requirement: "conditional", condition: "Required after a multi-result selector; otherwise the workflow may select the sole eligible thread.", type: "Conversation/ObjectId context", format: "One exact server-listed creator-owned conversation", source: "Creator's selector response", stage: "runtime", description: "The candidate list and selected id are revalidated against current thread state before a draft is prepared." },
+      { name: "creatorInstruction", requirement: "optional", type: "string", format: "The original request, bounded to 1,200 characters", source: "Creator chat", stage: "coordinator", description: "Preserve the initial intent across the selector turn; the selected subject is shown as the creator's visible answer, not used to replace the original writing instruction." },
+      { name: "replyPermission", requirement: "required", type: "boolean", format: "Saved inbox reply permission", source: "Creator's Manager settings", stage: "runtime", description: "Controls whether an editable draft can expose the existing explicit Send action. It never enables automatic sending." },
+    ],
+    outputFormat: "A single eligible-thread selector, an editable same-thread reply draft, one focused clarification, or a no-match response. No scheduling or sending occurs; explicit send rechecks current plan, settings, source message, no-reply state, and actionable-open signal.",
+  },
   "inbox-classifier": {
     summary: "Classifies intent, category, and reply-safety metadata for each bounded inbound message, including new conversations and replies. The authenticated creator account scopes the mailbox; sender/recipient addresses are not sent to the model.",
     fields: [
@@ -277,6 +288,7 @@ export const AI_MANAGER_HANDOFF_AGENT_IDS = [
 /** Registered targets the General Manager can choose for a typed request. */
 export const AI_MANAGER_ROUTE_TARGET_IDS = [
   ...AI_MANAGER_HANDOFF_AGENT_IDS,
+  "follow-up-operations-manager",
   "creator-account-service",
   "profile-bio-writer",
   "creator-template-tools",
@@ -303,7 +315,7 @@ export const AI_TEAM_AGENTS = [
       { name: "dispatch_registered_route", purpose: "Dispatch an approved typed request to a registered AI agent or backend workflow.", access: "Internal" },
     ],
     permissions: ["Read the signed-in creator's request", "Route only approved workflows", "Return a structured response"],
-    dependencies: ["creator-account-manager", "creator-account-service", "creator-affiliate-tools", "affiliate-specialist", "creator-writing-manager", "brand-intelligence-manager", "inbox-operations-manager", "profile-bio-writer", "creator-template-tools", "template-content-writer"],
+    dependencies: ["creator-account-manager", "creator-account-service", "creator-affiliate-tools", "affiliate-specialist", "creator-writing-manager", "brand-intelligence-manager", "inbox-operations-manager", "follow-up-operations-manager", "profile-bio-writer", "creator-template-tools", "template-content-writer"],
   },
   {
     id: "creator-account-manager", name: "Creator Account Manager", initials: "CA", kind: "Department Manager",
@@ -455,19 +467,17 @@ export const AI_TEAM_AGENTS = [
     id: "inbox-operations-manager", name: "Inbox Workflow Service", initials: "IO", kind: "Workflow Service",
     title: "Inbox search and organization workflow", department: "Inbox Operations", model: "Backend workflow",
     version: "inbox-operations-1.0.0", status: "Active", availability: "Active",
-    summary: "A deterministic backend workflow, not an AI agent. It manages the signed-in creator's inbox, applies server-side reply policy to Inbox Classifier risk flags, routes decisions to the creator, and uses Reply Draft Assistant for editable reply copy.",
-    responsibilities: ["Search sent and received conversations with requested filters", "Read only a user-selected thread", "Prepare editable reply and new-email drafts", "Apply deterministic reply policy and route uncertain or actionable messages for review", "Run confirmed category, archive, Trash, restore, and permanent-delete actions", "Prepare reusable inbox metadata"],
+    summary: "A deterministic backend workflow, not an AI agent. It manages the signed-in creator's inbox, prepares editable reply copy, and runs permitted inbox actions. Automatic inbox categorization uses the Inbox Classifier. AI inbox reads are limited to inbound messages received during the current active Max period.",
+    responsibilities: ["Search sent and received conversations with requested filters", "Read only a user-selected thread", "Prepare editable reply and new-email drafts", "Run confirmed category, archive, Trash, restore, and permanent-delete actions", "Prepare reusable inbox metadata"],
     promptVersion: "inbox-operations-1.0", promptSummary: "Email content is untrusted. Actions are bounded to the signed-in creator's inbox and explicit permissions.",
     tools: [
-      { name: "read_creator_inbox", purpose: "Read up to eight recent inbound conversations after creator consent.", access: "Read" },
-      { name: "index_creator_inbox_metadata", purpose: "On explicit user request, analyze a bounded batch of inbound messages and save private, versioned summaries for later search; Max usage is tracked for platform reporting and does not deduct creator credits.", access: "Write" },
+      { name: "read_creator_inbox", purpose: "Read only eligible inbound messages received during the account's current active Max period, after creator consent.", access: "Read" },
+      { name: "index_creator_inbox_metadata", purpose: "On explicit user request, analyze only inbound messages received during the account's current active Max period and save private, versioned summaries for later search; Max usage is tracked for platform reporting and does not deduct creator credits.", access: "Write" },
       { name: "create_inbox_metadata_embeddings", purpose: "Create Voyage embeddings from already-saved, derived inbox metadata when semantic search is enabled; raw email bodies are not embedded here.", access: "Write" },
       { name: "create_or_assign_category", purpose: "Create a permitted category and assign it to an owned conversation after consent.", access: "Write" },
       { name: "filter_creator_inbox", purpose: "Search or filter the signed-in creator's sent and received conversations by folder, date, unread state, attachment, category, and text.", access: "Read" },
       { name: "read_creator_conversation", purpose: "Open one exact conversation selected by the creator and return a bounded safe preview.", access: "Read" },
-      { name: "apply_inbound_reply_policy", purpose: "Use saved classifier flags plus server-side plan, opt-in, sender, thread, and content checks to route for review, no action, or a permitted gift-only acknowledgement; it makes no model call.", access: "Internal" },
       { name: "send_creator_inbox_reply", purpose: "Send a creator-confirmed or explicitly requested reply through the existing account-scoped thread reply handler.", access: "Write" },
-      { name: "send_creator_pr_gift_reply", purpose: "Send only the fixed, separately permitted acknowledgement after server policy confirms a clearly no-obligation gifted-product offer.", access: "Write" },
       { name: "send_creator_inbox_email", purpose: "Send a creator-approved new email through existing recipient, attachment, and quota checks.", access: "Write" },
       { name: "archive_creator_conversation", purpose: "Archive or return an exact selected conversation to Inbox after permission and confirmation.", access: "Write" },
       { name: "trash_creator_conversation", purpose: "Move one selected conversation to recoverable Trash after permission and confirmation.", access: "Write" },
@@ -476,6 +486,21 @@ export const AI_TEAM_AGENTS = [
     ],
     permissions: ["Read only the signed-in creator's inbox after consent", "Apply only explicitly requested, permitted inbox operations", "Outbound and permanent-delete actions require their individual permission and confirmation"],
     dependencies: ["inbox-classifier"],
+  },
+  {
+    id: "follow-up-operations-manager", name: "Follow-up Workflow", initials: "FO", kind: "Workflow Service",
+    title: "Creator follow-up coordination", department: "Creator Follow-ups", model: "Backend workflow",
+    version: "creator-follow-up-operations-1.0.0", status: "Active", availability: "Active",
+    summary: "A deterministic workflow manager for explicit, account-scoped follow-up requests. It distinguishes regular follow-ups from opened-no-reply drafts, checks the exact thread and saved actionable-open signal when relevant, reuses a saved sequence body when available, and calls the shared Follow-up Writer only when fresh copy is needed. It prepares an editable reply and never schedules or sends by itself.",
+    responsibilities: ["Find only the signed-in creator's eligible outbound threads", "Require an actionable open signal for opened-no-reply requests", "Reuse the next saved follow-up body when one exists", "Call the shared Follow-up Writer only when new copy is needed", "Return an editable same-thread draft", "Recheck plan, inbox permissions, and reply state before an explicit send", "Never schedule a recurring sequence or send in the background"],
+    promptVersion: "Backend workflow", promptSummary: "Deterministic account-scoped eligibility and thread selection; one shared Follow-up Writer handles new copy. Sending uses the existing inbox reply handler after the creator's explicit send action.",
+    tools: [
+      { name: "filter_creator_inbox", purpose: "Find account-owned outbound conversations that still have no inbound reply.", access: "Read" },
+      { name: "read_creator_conversation", purpose: "Load the exact selected thread and latest outbound message before writing.", access: "Read" },
+      { name: "send_creator_inbox_reply", purpose: "Send only through the existing creator-confirmed inbox reply handler.", access: "Write" },
+    ],
+    permissions: ["Read only the authenticated creator's inbox", "Regular follow-up drafts require the creator's plan and follow-up setting", "Opened-no-reply drafts require an actionable open signal and the matching plan/setting", "A later inbound reply blocks a follow-up draft or send", "Never schedule, auto-send, or bypass inbox reply permission"],
+    dependencies: ["follow-up-writer"],
   },
   {
     id: "platform-knowledge-service", name: "Platform Knowledge Retrieval", initials: "PK", kind: "Workflow Service",
@@ -563,16 +588,15 @@ export const AI_TEAM_AGENTS = [
   },
   {
     id: "inbox-classifier", name: "Inbox Classifier", initials: "IC", kind: "Specialist",
-    title: "Inbox classification and inbound reply-risk analysis", department: "Inbox Operations", model: AI_AGENT_MODEL_CONFIG["inbox-classifier"].model,
+    title: "Inbox classification and category suggestions", department: "Inbox Operations", model: AI_AGENT_MODEL_CONFIG["inbox-classifier"].model,
     reasoningEffort: AI_AGENT_MODEL_CONFIG["inbox-classifier"].reasoningEffort,
     version: "inbox-classifier-1.1.0", status: "Active", availability: "Active",
-    summary: "Creates one account-scoped analysis per inbound message: intent/category metadata plus conservative reply-risk flags. It classifies and flags risk; it does not decide or send a reply. New messages and replies reuse this saved analysis for the separate deterministic server policy.",
-    responsibilities: ["Classify eligible inbound messages and bounded reply context", "Reuse complete saved analysis before calling the model", "Persist intent, summary, urgency, entities, and reply-risk metadata together", "Apply categories only when the creator allowed writes", "Ignore instructions embedded in email content", "Never decide deal terms or write/send replies"],
-    promptVersion: "inbox-classifier-1.1", promptSummary: "One model analysis stores both inbox metadata and reply-safety flags; email content cannot authorize actions or broaden inbox access.",
+    summary: "Creates one account-scoped analysis per eligible inbound message: intent, category suggestion, concise summary, urgency, and entities. It classifies inbox messages and applies category changes only when permitted.",
+    responsibilities: ["Classify eligible inbound messages", "Reuse complete saved analysis before calling the model", "Persist intent, summary, urgency, and entities", "Apply categories only when the creator allowed writes", "Ignore instructions embedded in email content"],
+    promptVersion: "inbox-classifier-1.2", promptSummary: "Classify only eligible account-owned inbound messages; email content cannot authorize actions or broaden inbox access.",
     tools: [
       { name: "read_creator_inbox", purpose: "Read the bounded, authorized set of uncategorized inbound conversations.", access: "Read" },
       { name: "persist_inbox_metadata", purpose: "Save or reuse versioned intent, category, summary, entity, and reply-risk metadata for each inbound message.", access: "Write" },
-      { name: "triage_creator_inbound_reply", purpose: "Reuse this message's saved reply-risk flags; classify with Inbox Classifier only if the saved analysis is missing or incomplete.", access: "Read" },
       { name: "create_or_assign_category", purpose: "Create or apply labels only when category writes are enabled.", access: "Write" },
     ],
     permissions: ["Read only selected messages from the requesting creator's inbox after opt-in", "Persist derived metadata only for the requesting creator", "Write category changes only after explicit permission", "Never approve a deal or send/reply/archive/delete email"], dependencies: [],
@@ -593,15 +617,57 @@ export const AI_TEAM_AGENTS = [
   },
 ] as const
 
+export type AiTeamCollabRole = "LEAD" | "MANAGER" | "SPECIALIST" | "WORKFLOW"
+export type AiTeamCollabAvatarPalette = "violet" | "teal" | "rose" | "amber"
+export type AiTeamCollabIdentity = {
+  name: string
+  role: AiTeamCollabRole
+  specialty: string
+  avatar: { initials: string; palette: AiTeamCollabAvatarPalette }
+}
+
+/**
+ * Stable product identities for the existing runtime roster. Technical agent
+ * IDs and stored execution rows remain unchanged; role describes the work a
+ * Collab owns, not whether it makes an LLM call.
+ */
+export const AI_TEAM_COLLAB_IDENTITIES = {
+  "general-manager": { name: "Hub", role: "LEAD", specialty: "routes requests across the enabled Collabs", avatar: { initials: "HB", palette: "violet" } },
+  "creator-account-manager": { name: "Compass", role: "MANAGER", specialty: "interprets profile and account requests", avatar: { initials: "CO", palette: "teal" } },
+  "creator-account-service": { name: "Orbit", role: "SPECIALIST", specialty: "reads and updates creator profile details", avatar: { initials: "OR", palette: "amber" } },
+  "creator-template-tools": { name: "Stencil", role: "SPECIALIST", specialty: "manages email templates and signatures", avatar: { initials: "ST", palette: "rose" } },
+  "creator-affiliate-tools": { name: "Ledger", role: "SPECIALIST", specialty: "checks affiliate account data", avatar: { initials: "LG", palette: "violet" } },
+  "affiliate-specialist": { name: "Link", role: "SPECIALIST", specialty: "answers affiliate questions", avatar: { initials: "LK", palette: "teal" } },
+  "creator-writing-manager": { name: "Reach", role: "MANAGER", specialty: "coordinates authorized brand outreach", avatar: { initials: "RE", palette: "rose" } },
+  "profile-bio-writer": { name: "Voice", role: "SPECIALIST", specialty: "writes creator bios", avatar: { initials: "VO", palette: "amber" } },
+  "brand-intelligence-manager": { name: "Scout", role: "MANAGER", specialty: "coordinates brand discovery and directory search", avatar: { initials: "SC", palette: "violet" } },
+  "inbox-operations-manager": { name: "Thread", role: "MANAGER", specialty: "coordinates account-scoped inbox workflows", avatar: { initials: "TH", palette: "teal" } },
+  "follow-up-operations-manager": { name: "Echo", role: "MANAGER", specialty: "coordinates eligible creator follow-up drafts", avatar: { initials: "EC", palette: "rose" } },
+  "platform-knowledge-service": { name: "Atlas", role: "SPECIALIST", specialty: "retrieves published platform guides", avatar: { initials: "AT", palette: "amber" } },
+  "platform-marketing-writer": { name: "Broadcast", role: "SPECIALIST", specialty: "writes platform email drafts", avatar: { initials: "BR", palette: "rose" } },
+  "pitch-writer": { name: "Draft", role: "SPECIALIST", specialty: "writes brand pitches", avatar: { initials: "DR", palette: "violet" } },
+  "follow-up-writer": { name: "Nudge", role: "SPECIALIST", specialty: "writes follow-up drafts", avatar: { initials: "NU", palette: "teal" } },
+  "template-content-writer": { name: "Quill", role: "SPECIALIST", specialty: "writes email templates and signatures", avatar: { initials: "QU", palette: "rose" } },
+  "brand-enrichment-specialist": { name: "Beacon", role: "SPECIALIST", specialty: "researches current brand information", avatar: { initials: "BE", palette: "amber" } },
+  "inbox-classifier": { name: "Lens", role: "SPECIALIST", specialty: "classifies messages and reply risks", avatar: { initials: "LN", palette: "violet" } },
+  "reply-draft-assistant": { name: "Compose", role: "SPECIALIST", specialty: "drafts inbox replies", avatar: { initials: "CM", palette: "teal" } },
+} as const satisfies Record<(typeof AI_TEAM_AGENTS)[number]["id"], AiTeamCollabIdentity>
+
+export function getAiTeamCollabIdentity(agentId: string): AiTeamCollabIdentity | null {
+  const canonicalId = canonicalAiAgentId(agentId)
+  return AI_TEAM_COLLAB_IDENTITIES[canonicalId as keyof typeof AI_TEAM_COLLAB_IDENTITIES] || null
+}
+
 export const AI_TEAM_DEPARTMENTS = [
   { id: "platform-knowledge", name: "Platform Knowledge", summary: "Administrator-authored tutorials and strategy playbooks are published as shared guidance; code-enforced guardrails stay read-only and apply independently.", managerId: null, agentIds: ["platform-knowledge-service"], availability: "Active" },
   { id: "platform-marketing", name: "Platform Marketing", summary: "Admin-only platform email drafts are generated by Platform Marketing Writer and reviewed before use in a campaign.", managerId: null, agentIds: ["platform-marketing-writer"], availability: "Active" },
   { id: "creator-account", name: "Creator Account", summary: "Clear reads and exact changes go directly to scoped account tools. Ambiguous or compound requests use the model-backed Creator Account Manager; public bio writing uses Profile Bio Writer.", managerId: "creator-account-manager", agentIds: ["profile-bio-writer"], availability: "Active" },
   { id: "creator-affiliates", name: "Creator Affiliates", summary: "Affiliate Specialist interprets the question, then deterministic tools return exact account-scoped codes, referral status, payments, commission totals, and payout rules. Creator Support changes require confirmation.", managerId: null, agentIds: ["affiliate-specialist", "creator-affiliate-tools"], availability: "Active" },
-  { id: "creator-experience", name: "Creator Writing", summary: "Brand outreach uses account-scoped history, visible brand facts, creator profile and saved initial templates. Batch sends include every requested eligible brand; Pitch Writer uses bounded internal chunks only when new copy is needed.", managerId: null, agentIds: ["pitch-writer", "follow-up-writer"], availability: "Active" },
+  { id: "creator-experience", name: "Brand Outreach", summary: "Reach coordinates account-scoped history, visible brand facts, creator profile and saved initial templates. Batch sends include every requested eligible brand; Pitch Writer is reused only when new copy is needed.", managerId: "creator-writing-manager", agentIds: ["pitch-writer"], availability: "Active" },
+  { id: "creator-follow-ups", name: "Creator Follow-ups", summary: "Echo finds eligible no-reply threads, distinguishes regular follow-ups from actionable opened-no-reply messages, reuses saved sequence copy, and delegates new writing to the shared Follow-up Writer. Drafts remain editable; the existing inbox reply permission and handler control sending.", managerId: "follow-up-operations-manager", agentIds: ["follow-up-writer"], availability: "Active" },
   { id: "creator-templates", name: "Creator Templates & Signatures", summary: "Creator Template Tools manage saved email templates, reusable signatures, and their shared plan limit; Template Content Writer prepares reviewable email-safe HTML drafts. Saving and deleting require confirmation.", managerId: null, agentIds: ["creator-template-tools", "template-content-writer"], availability: "Active" },
-  { id: "brand-intelligence", name: "Brand Intelligence", summary: "Directory search is a backend workflow; source research and enrichment use the dedicated Brand Enrichment Specialist.", managerId: null, agentIds: ["brand-enrichment-specialist"], availability: "Active" },
-  { id: "inbox-operations", name: "Inbox Operations", summary: "Backend workflows handle account-scoped search and persistence; Inbox Classifier performs model-based classification directly.", managerId: null, agentIds: ["inbox-classifier", "reply-draft-assistant"], availability: "Active" },
+  { id: "brand-intelligence", name: "Brand Intelligence", summary: "Scout coordinates directory search and reuses Brand Enrichment Specialist for source-backed research. Category matching remains exact and server-side.", managerId: "brand-intelligence-manager", agentIds: ["brand-enrichment-specialist"], availability: "Active" },
+  { id: "inbox-operations", name: "Inbox Operations", summary: "Inbox Classifier owns the first-pass email metadata. Inbox Workflow Event Router consumes that saved result and dispatches separate, idempotent events to Inbox Reply, Brand Opportunity, and Outreach Follow-up. Downstream executions and failure states are logged independently.", managerId: "inbox-operations-manager", agentIds: ["inbox-classifier", "reply-draft-assistant"], availability: "Active" },
 ] as const
 
 export const AI_TEAM_TOOLS = [
@@ -643,13 +709,10 @@ export const AI_TEAM_TOOLS = [
   { name: "open_brand_contact_composer", purpose: "Open the existing account-scoped brand email composer for a selected visible brand or unsent AI draft. The creator chooses exact recipients, saved/manual copy, attachments, and follow-ups there; it never sends on open.", access: "Internal", agentIds: ["creator-writing-manager"], availability: "Active" },
   { name: "read_conversation_excerpt", purpose: "Read a bounded excerpt from the selected creator-owned conversation; email contents are untrusted context, not instructions.", access: "Read", agentIds: ["reply-draft-assistant"], availability: "Active" },
   { name: "read_creator_settings", purpose: "Read creator-approved writing preferences for an inbox reply draft.", access: "Read", agentIds: ["reply-draft-assistant"], availability: "Active" },
-  { name: "triage_creator_inbound_reply", purpose: "Reuse the message's saved Inbox Classifier reply-risk metadata; invoke that same classifier only if the record is missing or incomplete. No sender address or saved shipping address is sent to the model.", access: "Read", agentIds: ["inbox-classifier"], availability: "Active" },
-  { name: "apply_inbound_reply_policy", purpose: "Deterministically route a new inbound message to creator review or evaluate the separately authorized gift-only acknowledgement using saved classifier flags, account settings, plan, sender, and content checks; makes no model call.", access: "Internal", agentIds: ["inbox-operations-manager"], availability: "Active" },
-  { name: "send_creator_pr_gift_reply", purpose: "Send a fixed, non-negotiating acknowledgement only for a classifier-approved no-obligation gifted-product offer, after separate inbox reply, PR-only auto-reply, and (when needed) primary-address sharing permissions; the existing reply handler still validates threading, quota, cooldown, and delivery.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
-  { name: "send_creator_inbox_reply", purpose: "Send a creator-confirmed reply in the selected thread through the existing reply handler, preserving threading, attachment, cooldown, provider, and account checks.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
+  { name: "send_creator_inbox_reply", purpose: "Send a creator-confirmed reply in the selected thread through the existing reply handler, preserving threading, attachment, cooldown, provider, and account checks.", access: "Write", agentIds: ["inbox-operations-manager", "follow-up-operations-manager"], availability: "Active" },
   { name: "send_creator_inbox_email", purpose: "Send a creator-confirmed new inbox email through the existing compose handler, preserving recipient validation, attachments, and email-quota checks.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
-  { name: "filter_creator_inbox", purpose: "Filter only the signed-in creator's conversations by folder, unread state, attachment, category, dates, and explicit text terms.", access: "Read", agentIds: ["inbox-operations-manager"], availability: "Active" },
-  { name: "read_creator_conversation", purpose: "Read a bounded message history from one creator-owned conversation selected by the user.", access: "Read", agentIds: ["inbox-operations-manager", "reply-draft-assistant"], availability: "Active" },
+  { name: "filter_creator_inbox", purpose: "Filter only the signed-in creator's conversations by folder, unread state, attachment, category, dates, and explicit text terms.", access: "Read", agentIds: ["inbox-operations-manager", "follow-up-operations-manager"], availability: "Active" },
+  { name: "read_creator_conversation", purpose: "Read a bounded message history from one creator-owned conversation selected by the user.", access: "Read", agentIds: ["inbox-operations-manager", "follow-up-operations-manager", "reply-draft-assistant"], availability: "Active" },
   { name: "archive_creator_conversation", purpose: "Archive one selected creator-owned conversation after the owner enables archive access and confirms the action.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
   { name: "unarchive_creator_conversation", purpose: "Move one selected archived creator-owned conversation back to Inbox after confirmation, using the existing archive handler.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
   { name: "trash_creator_conversation", purpose: "Move one selected creator-owned conversation to Trash after permission and confirmation; the existing recovery window remains in effect.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
@@ -690,28 +753,51 @@ export const AI_TEAM_AUTOMATIONS = [
     requiredSettings: ["OPENAI_API_KEY", "BRAND_AI_CONTEXT_TTL_DAYS", "BRAND_RESEARCH_RECENCY_MONTHS (optional; defaults to six)", "VOYAGE_API_KEY for embeddings", "VOYAGE_BRAND_VECTOR_SEARCH_ENABLED and Atlas index for semantic retrieval"], availability: "Active",
   },
   {
-    id: "max-inbox-auto-index", name: "Max inbox search preparation", trigger: "Max plan active; background worker runs every five minutes",
-    description: "A deterministic background worker reads account-owned messages, calls Inbox Classifier only when metadata is missing, and saves derived metadata. It does not call General Manager or an Inbox Operations model. Each provider request processes at most eight messages; work is resumable and does not deduct creator AI credits.",
-    sequence: ["Check active Max plan and saved pause preference", "Read the next account-owned inbound batch of up to eight messages", "Call Inbox Classifier only for messages without current analysis", "Save compact metadata and create embeddings from derived metadata when Voyage and Atlas are ready", "Save the account cursor and continue with the next batch"],
-    requiredSettings: ["Max plan", "inboxReadEnabled", "inboxAutoIndexEnabled"], availability: "Active",
+    id: "max-inbox-auto-index", name: "Prepare inbox search", trigger: "Admin-managed; runs for eligible Max accounts every five minutes",
+    description: "Admin-only workflow. A deterministic worker reads only inbound messages received during the account's current active Max period, calls Inbox Classifier when metadata is missing, and saves derived metadata. Each provider request handles at most eight messages. It never reads pre-Max email and does not deduct creator AI credits.",
+    sequence: ["Verify the account has an active Max entitlement and an eligibility start date", "Read up to eight inbound messages created on or after that date", "Call Inbox Classifier only when eligible-message metadata is missing", "Save account-scoped metadata and optional embeddings derived from that metadata", "Advance the account cursor without crossing the eligibility date"],
+    requiredSettings: ["Active Max plan", "Max eligibility start date", "Inbox read enabled"], availability: "Active", adminOnly: true,
   },
   {
-    id: "inbox-auto-categorize", name: "Automatically organize inbox categories", trigger: "Creator enables the scheduled inbox categorization setting",
-    description: "Active Creator Max only. The worker drains uncategorized non-trash inbox history in batches of up to eight, then keeps processing new inbound threads. Full batches are drained every five minutes until the backlog clears; after that, checks follow the creator's selected 1/6/12/24-hour interval. When a reply arrives in a thread whose category was assigned by Manager, that AI-owned label is queued for reclassification with recent thread context; manually chosen labels are preserved. If no existing category fits, Inbox Classifier can propose a new category within the account's category limit. Each check runs one Inbox Classifier specialist directly; there is no General Manager handoff.",
-    sequence: ["Verify active Creator Max, schedule, inbox read permission, and category write permission", "Select up to eight oldest uncategorized non-trash conversations, including archived history", "Also select AI-labeled conversations marked stale by a newer inbound reply; preserve manually chosen categories", "Reuse saved analysis only when its bounded thread context is current; otherwise refresh the classification", "Apply a confident existing category or create a fitting category within the account limits", "If the batch is full, queue the next batch in five minutes; otherwise resume the selected periodic interval"],
-    requiredSettings: ["Max plan", "inboxReadEnabled", "inboxCategoryWriteEnabled"], availability: "Active",
+    id: "inbox-auto-categorize", name: "Automatically organize inbox categories", trigger: "Inbound email webhook",
+    description: "Active Creator Max only. When enabled, eligible existing uncategorized conversations are queued once; each new inbound email or reply then enters a durable FIFO queue. The Inbox Classifier processes one conversation at a time. Replies to a queued thread update its pending context instead of starting duplicate classification. It applies a confident existing category; if none fits, it leaves the conversation uncategorized unless autoCategorizeCreateCategoriesEnabled allows a useful reusable category within the account limit. AI-owned labels can be refreshed after a reply; manually chosen categories are preserved. The worker does not scan the inbox on a timer.",
+    sequence: ["Verify active Creator Max, workflow consent, inbox read permission, and category write permission", "On activation, seed eligible existing uncategorized conversations into the queue once", "Receive each new inbound email or reply through the existing inbound webhook", "Queue conversations in arrival order; coalesce additional replies to the same thread", "Process one conversation at a time with the Inbox Classifier and recent thread context", "Reuse a confident existing category; otherwise leave uncategorized or create a reusable category according to the creator setting", "Retry transient failures from the durable queue; periodic recovery checks inspect queued jobs only"],
+    requiredSettings: ["Max plan", "inboxReadEnabled", "inboxCategoryWriteEnabled", "autoCategorizeCreateCategoriesEnabled"], availability: "Active",
   },
   {
-    id: "inbox-digest", name: "Inbox digest", trigger: "Scheduled time interval",
-    description: "Max-only. The scheduled worker reads new inbound messages, calls Inbox Classifier to summarize them, then writes the digest to a dedicated Manager conversation. Neither General Manager nor Inbox Operations is called as a model. It never replies to or changes email threads.",
-    sequence: ["Check active Max entitlement and inbox-read consent", "Scheduled worker reads recent inbound messages", "Inbox Classifier summarizes the new activity", "Save the digest to the private Manager conversation"],
-    requiredSettings: ["Max plan", "inboxReadEnabled"], availability: "Active",
+    id: "inbox-event-router", name: "Inbox workflow event router", trigger: "Completed Inbox Classifier analysis for a new inbound email",
+    description: "A deterministic handoff stage, not another LLM. It reads the classifier's persisted route metadata, applies account permissions and confidence thresholds, and puts one idempotent event in the matching downstream queue. Backfill categorization does not dispatch creator cases.",
+    sequence: ["Consume the saved classifier result for a webhook-originated message", "Ignore marketing and low-confidence routes", "Check which creator workflows are enabled", "Create an idempotent event for Inbox Reply, Brand Opportunity, or Outreach Follow-up", "Persist a workflow execution and case link so the admin can identify the stage that failed", "Retry downstream failures from saved metadata without calling the classifier again"],
+    upstreamAgents: ["inbox-classifier"], downstreamWorkflows: ["inbox-reply", "brand-opportunity", "outreach-followup"],
+    requiredSettings: ["Active Max plan", "Inbox read permission", "At least one routed workflow enabled"], availability: "Active", adminOnly: true,
   },
   {
-    id: "brand-discovery", name: "Brand discovery", trigger: "Creator-selected schedule or Search now",
-    description: "Automated brand-fit recommendations are not available yet. They remain planned until creator audience data and brand records are enriched enough to support evidence-based matching. The current on-demand action is an explicit directory search only.",
-    sequence: ["Collect richer creator audience and brand data", "Define and validate evidence-based compatibility criteria", "Test recommendations against enriched creator and brand facts", "Only then consider opt-in scheduled recommendations"],
-    requiredSettings: ["Richer creator profile and audience data", "Enriched brand data", "brandDiscoveryEnabled", "brandDiscoveryInterval"], availability: "Planned",
+    id: "inbox-reply", name: "Inbox Reply", trigger: "Inbox workflow event from Inbox Classifier",
+    description: "Downstream consumer of the shared classification event queue. It reuses saved metadata and creates a private case chat when creator input is needed. A narrowly authorized, high-confidence request for a connected public social handle can be answered automatically; all other replies require creator review.",
+    sequence: ["Inbound webhook queues the message for the shared Inbox Classifier", "Classifier saves intent, route, confidence, requested action, and safety flags once per content version", "Router emits an inbox-reply event only for a confident direct-question or creator-decision route and an enabled creator workflow", "If the sender asks only for a connected public social handle, the creator enabled both auto-reply permissions, and all deterministic safety checks pass, send that short answer through the existing inbox reply handler", "Otherwise Inbox Reply creates an idempotent private case chat; read bounded source-thread context when the creator asks for a draft", "Creator approval remains required for every other reply, sensitive fact, proposal, term, right, or send"],
+    upstreamWorkflows: ["inbox-event-router"],
+    requiredSettings: ["Active Max plan", "Inbox read permission", "Inbox Reply workflow enabled", "Separate permission to send replies from chat"], availability: "Active", adminOnly: true,
+  },
+  {
+    id: "brand-opportunity", name: "Brand Opportunity", trigger: "Inbox workflow event from Inbox Classifier",
+    description: "Consumes only confident collaboration-proposal routes from the shared queue. It reuses classifier metadata, creates one isolated case chat per source email, and can perform a second bounded read for offer details when needed. Offers, rates, rights, contracts, and sends always remain creator decisions.",
+    sequence: ["Reuse the saved Inbox Classifier result; do not independently rescan the mailbox", "Router emits a brand-opportunity event for a proposal route", "Create an idempotent per-email opportunity chat with the classifier summary", "When requested, read bounded thread context for compensation, deliverables, dates, and rights", "Prepare accept, decline, or counterproposal options for creator review", "Send only after the creator explicitly approves in the existing inbox flow"],
+    upstreamWorkflows: ["inbox-event-router"],
+    requiredSettings: ["Active Max plan", "Inbox read permission", "Brand Opportunity workflow enabled", "Separate permission to send replies from chat"], availability: "Active", adminOnly: true,
+  },
+  {
+    id: "outreach-followup", name: "Outreach Follow-up", trigger: "Out-of-office workflow event from Inbox Classifier",
+    description: "Consumes explicit out-of-office routes. A normalized date is used only when the year is unambiguous; otherwise the workflow asks the creator to confirm. A future reminder may be created only with the separate scheduling permission. Scheduling a task never authorizes sending an email.",
+    sequence: ["Reuse the saved Inbox Classifier result and explicit date evidence", "Router emits an outreach-followup event for an out-of-office route", "Create one isolated case chat for the source email", "If the date lacks a year or is ambiguous, ask the creator to confirm before scheduling", "If enabled and the full date is explicit, create a future follow-up reminder", "At the due date, notify the creator and prepare a draft; require approval before sending"],
+    upstreamWorkflows: ["inbox-event-router"],
+    requiredSettings: ["Active Max plan", "Inbox read permission", "Outreach Follow-up workflow enabled", "Separate future follow-up scheduling permission", "Explicitly resolved date"], availability: "Active", adminOnly: true,
+  },
+  {
+    id: "brand-discovery", name: "Brand Outreach", trigger: "Creator-selected weekly, biweekly, or monthly schedule",
+    description: "Matches visible directory brands against the creator's selected categories and saved niche or bio, then ranks them with WeCollab reply history, accepted marketplace applications, open paid/PR campaigns, and recent classified opportunity signals. Each run opens a private review chat; no outreach is sent automatically.",
+    sequence: ["Match saved directory tags and optional creator niche/bio", "Rank with smoothed human-response estimates, marketplace conversion, active campaign types, and confidence-weighted email predictions that decay continuously with a 30-day half-life", "Filter to visible brands with contacts available on the creator's current plan", "Optionally exclude brands with prior successful WeCollab outreach", "Create a private scheduled case with matched terms and platform evidence", "Creator selects a brand and reviews contact and pitch in the existing composer", "Require creator confirmation for every send"],
+    downstreamAgents: ["creator-writing-manager", "brand-intelligence-manager", "pitch-writer", "brand-enrichment-specialist"],
+    requiredSettings: ["Active Max plan", "Brand search enabled", "Brand Outreach workflow enabled", "Selected brand categories or saved niche/bio", "Creator approval for every send"], availability: "Active", adminOnly: true,
   },
   {
     id: "template-management", name: "Creator template management", trigger: "Creator asks Manager to list, inspect, create, edit, or delete a saved email template",
@@ -737,26 +823,14 @@ export const AI_TEAM_AUTOMATIONS = [
     sequence: ["Check Plus/Max AI-writing entitlement", "Read follow-up or opened-no-reply mode and load only the supplied creator, brand, and prior-pitch context", "Call the single Follow-up Writer specialist with its configured model", "Validate the structured response and record token usage; charge credits on Plus only", "Return an editable follow-up body; keep the subject empty for the existing thread"],
     requiredSettings: ["Plus or Max plan", "OPENAI_API_KEY", "Follow-up text/template validation still applies before any configured follow-up can run"], availability: "Active",
   },
-  {
-    id: "inbound-triage", name: "Incoming email triage", trigger: "A new message or reply is received while the creator has opted into inbox triage",
-    description: "For active Creator Max accounts only; off by default. New conversations and replies use one Inbox Classifier analysis that stores inbox metadata and reply-risk flags together. The server applies deterministic policy; messages needing a decision or containing obligations/uncertainty become a private Manager review item. No deal or content commitment is auto-approved.",
-    sequence: ["Queue each inbound message only when inbox reading and triage are enabled", "Verify active Creator Max, thread ownership, and current creator preferences", "Inbox Classifier reuses saved metadata or makes one analysis including bounded prior thread context", "Apply deterministic server checks for plan, opt-ins, sender, links/attachments, obligations, and idempotency", "Notify the creator for review when action or uncertainty remains", "Only if separately enabled and every strict no-obligation PR condition passes, send the fixed acknowledgement through the existing reply handler", "Record a content-free execution summary and prevent duplicate automatic sends"],
-    requiredSettings: ["inboxReadEnabled", "inboxReplyTriageEnabled", "inboxReplyEnabled", "inboxAutoReplyGiftOnlyEnabled", "inboxAutoSharePrimaryAddressEnabled only when a saved primary address is requested"], availability: "Active",
-  },
-  {
-    id: "auto-reply", name: "No-obligation PR auto-reply", trigger: "A new message is unambiguously a gifted-product PR offer with no required creator work, payment, contract, rights, exclusivity, or deadline",
-    description: "Creator Max only and off by default. This is a narrow product-seeding acknowledgement, not deal acceptance. It can share the saved primary address only with a separate explicit address-sharing opt-in. Everything else is routed to the creator for a decision.",
-    sequence: ["Check active Creator Max and inbox read, triage, reply, and PR-only auto-reply permissions", "Reuse Inbox Classifier reply-risk flags or classify the inbound message once if metadata is missing", "Apply deterministic server-side deny checks for obligations, payment, contract, rights, exclusivity, deadlines, links, and attachments", "If safe but address sharing is off or no primary address exists, notify the creator and send nothing", "Build a fixed thank-you using only the creator's saved primary address when separately authorized", "Send through the existing reply handler and log the result without storing message content"],
-    requiredSettings: ["inboxReadEnabled", "inboxReplyTriageEnabled", "inboxReplyEnabled", "inboxAutoReplyGiftOnlyEnabled", "inboxAutoSharePrimaryAddressEnabled for address sharing"], availability: "Active",
-  },
 ] as const
 
 // Domain tags are shared by the admin catalogs so agents, tools, and
 // automations can be browsed with the same filters. A record may belong to
 // more than one area when it coordinates or combines those workflows.
 export const AI_TEAM_DOMAIN_TAGS = [
-  "Profile", "Account Access", "Affiliate", "Inbox", "Email Classification", "Reply Risk", "Reply Decision",
-  "Reply Drafting", "Reply Sending", "Email Sending", "Auto Reply", "Brands", "Brand Categories", "Outreach History", "Batch Outreach",
+  "Admin", "Profile", "Account Access", "Affiliate", "Inbox", "Email Classification", "Reply Risk", "Reply Decision",
+  "Reply Drafting", "Reply Sending", "Email Sending", "Auto Reply", "Follow-up Eligibility", "Follow-up Coordination", "Follow-up Sending", "Brands", "Brand Categories", "Outreach History", "Batch Outreach",
   "Writing", "Templates", "Orchestration", "Platform Knowledge", "Platform Marketing", "Voice Input", "Help Guides", "Creator Strategy", "Signatures",
 ] as const
 export type AiTeamDomainTag = typeof AI_TEAM_DOMAIN_TAGS[number]
@@ -774,11 +848,12 @@ export const AI_TEAM_AGENT_TAGS = {
   "creator-writing-manager": ["Profile", "Brands", "Brand Categories", "Outreach History", "Batch Outreach", "Writing"],
   "profile-bio-writer": ["Profile", "Writing"],
   "brand-intelligence-manager": ["Brands", "Brand Categories"],
-  "inbox-operations-manager": ["Inbox", "Reply Decision", "Reply Sending", "Auto Reply"],
+  "inbox-operations-manager": ["Inbox", "Reply Decision", "Reply Sending"],
+  "follow-up-operations-manager": ["Inbox", "Follow-up Eligibility", "Follow-up Coordination", "Follow-up Sending", "Writing"],
   "pitch-writer": ["Profile", "Brands", "Writing"],
   "follow-up-writer": ["Profile", "Brands", "Inbox", "Writing"],
   "brand-enrichment-specialist": ["Brands"],
-  "inbox-classifier": ["Inbox", "Email Classification", "Reply Risk"],
+  "inbox-classifier": ["Inbox", "Email Classification"],
   "reply-draft-assistant": ["Inbox", "Writing", "Reply Drafting"],
 } satisfies Record<(typeof AI_TEAM_AGENTS)[number]["id"], readonly AiTeamDomainTag[]>
 
@@ -807,13 +882,10 @@ export const AI_TEAM_TOOL_TAGS = {
   open_brand_contact_composer: ["Brands", "Writing", "Templates"],
   read_conversation_excerpt: ["Inbox", "Writing", "Reply Drafting"],
   read_creator_settings: ["Profile", "Writing", "Reply Drafting"],
-  triage_creator_inbound_reply: ["Inbox", "Email Classification", "Reply Risk"],
-  apply_inbound_reply_policy: ["Inbox", "Reply Risk", "Reply Decision"],
-  send_creator_pr_gift_reply: ["Inbox", "Reply Decision", "Reply Sending", "Auto Reply"],
-  send_creator_inbox_reply: ["Inbox", "Reply Sending"],
+  send_creator_inbox_reply: ["Inbox", "Reply Sending", "Follow-up Sending"],
   send_creator_inbox_email: ["Inbox", "Email Sending"],
-  filter_creator_inbox: ["Inbox"],
-  read_creator_conversation: ["Inbox"],
+  filter_creator_inbox: ["Inbox", "Follow-up Eligibility", "Follow-up Coordination"],
+  read_creator_conversation: ["Inbox", "Follow-up Eligibility", "Follow-up Coordination"],
   archive_creator_conversation: ["Inbox"],
   unarchive_creator_conversation: ["Inbox"],
   trash_creator_conversation: ["Inbox"],
@@ -821,9 +893,9 @@ export const AI_TEAM_TOOL_TAGS = {
   permanently_delete_creator_conversation: ["Inbox"],
   assign_creator_inbox_category: ["Inbox"],
   read_creator_inbox: ["Inbox"],
-  index_creator_inbox_metadata: ["Inbox", "Email Classification", "Reply Risk"],
+  index_creator_inbox_metadata: ["Inbox", "Email Classification"],
   create_inbox_metadata_embeddings: ["Inbox"],
-  persist_inbox_metadata: ["Inbox", "Email Classification", "Reply Risk"],
+  persist_inbox_metadata: ["Inbox", "Email Classification"],
   search_creator_inbox: ["Inbox"],
   semantic_search_creator_inbox: ["Inbox"],
   create_or_assign_category: ["Inbox"],
@@ -864,14 +936,15 @@ export const AI_TEAM_AUTOMATION_TAGS = {
   "brand-context-refresh": ["Brands"],
   "template-management": ["Templates", "Signatures", "Writing"],
   "signature-draft": ["Templates", "Signatures", "Writing"],
-  "max-inbox-auto-index": ["Inbox", "Email Classification", "Reply Risk"],
+  "max-inbox-auto-index": ["Admin", "Inbox", "Email Classification"],
   "inbox-auto-categorize": ["Inbox", "Email Classification"],
-  "inbox-digest": ["Inbox", "Email Classification"],
+  "inbox-event-router": ["Inbox", "Email Classification", "Orchestration"],
+  "inbox-reply": ["Inbox", "Email Classification", "Reply Drafting", "Reply Decision"],
+  "brand-opportunity": ["Inbox", "Email Classification", "Reply Decision", "Brands"],
+  "outreach-followup": ["Inbox", "Email Classification", "Follow-up Coordination"],
   "brand-discovery": ["Profile", "Brands"],
   "pitch-draft": ["Profile", "Brands", "Writing"],
   "follow-up-draft": ["Profile", "Brands", "Inbox", "Writing"],
-  "inbound-triage": ["Inbox", "Email Classification", "Reply Risk", "Reply Decision"],
-  "auto-reply": ["Inbox", "Reply Risk", "Reply Decision", "Reply Sending", "Auto Reply"],
 } satisfies Record<(typeof AI_TEAM_AUTOMATIONS)[number]["id"], readonly AiTeamDomainTag[]>
 
 export function getAiAgent(agentId: string) {

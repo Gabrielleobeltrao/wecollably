@@ -12,6 +12,7 @@ import { getMailer } from "./mailer/index.js"
 import { invalidateInboxSummary } from "./inboxSummary.js"
 import { deliverInternalEmail, isPlatformEmailAddress, stripInternalOpenPixel } from "./internalEmail.js"
 import { uploadAttachment } from "./attachmentStorage.js"
+import { isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
 import {
   assertEmailQuotaAvailable,
   assertQueuedEmailWithinQuota,
@@ -109,7 +110,7 @@ export function injectOpenPixel(html: string, baseUrl: string, trackingId: strin
  * remain available, while new Creator outreach to a Business mailbox follows
  * the same visibility and plan rules as the brand directory. */
 async function assertCreatorCanContactBusinessMailbox(user: any, toEmail: string) {
-  if (String(user?.role || "Creator") !== "Creator") return
+  if (!isCreatorWorkspaceAccount(user)) return
   const [mailbox, listedBusinessBrand]: any[] = await Promise.all([
     BusinessMailbox.findOne({ address: toEmail, isActive: true })
       .select({ workspaceId: 1 })
@@ -170,7 +171,7 @@ async function assertCreatorCanContactBusinessMailbox(user: any, toEmail: string
  * Free-plan contact. Unlisted external addresses remain governed by the
  * account's normal send quota. */
 async function assertCreatorCanContactProDirectoryEmail(user: any, toEmail: string) {
-  if (String(user?.role || "Creator") !== "Creator" || hasProContacts(user?.plan)) return
+  if (!isCreatorWorkspaceAccount(user) || hasProContacts(user?.plan)) return
   const escapedEmail = toEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   const proContact = await Brand.exists({
     emailList: {

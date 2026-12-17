@@ -24,9 +24,21 @@ export function agentColor(id: string) {
   return colors[hash % colors.length]
 }
 
-export function avatarAgent(agent: { id?: string; initials?: string } | null | undefined) {
+const collabAvatarColors = {
+  violet: "from-[#5e51a8] to-[#9b78bd]",
+  teal: "from-[#297b83] to-[#60b8ae]",
+  rose: "from-[#b35b80] to-[#e295a8]",
+  amber: "from-[#bd7529] to-[#edb46b]",
+} as const
+
+export function avatarAgent(agent: { id?: string; initials?: string; collabIdentity?: { avatar?: { initials?: string; palette?: keyof typeof collabAvatarColors } } } | null | undefined) {
   const id = agent?.id || "manager"
-  return { initials: agent?.initials || id.slice(0, 2).toUpperCase(), color: agentColor(id) }
+  const palette = agent?.collabIdentity?.avatar?.palette
+  return {
+    id,
+    initials: agent?.collabIdentity?.avatar?.initials || agent?.initials || id.slice(0, 2).toUpperCase(),
+    color: palette ? collabAvatarColors[palette] : agentColor(id),
+  }
 }
 
 export function statusForCalls(calls: number, failures: number): "Active" | "Idle" | "Degraded" {

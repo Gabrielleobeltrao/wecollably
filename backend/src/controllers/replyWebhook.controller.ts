@@ -3,7 +3,6 @@ import mongoose from "mongoose"
 import crypto from "crypto"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
-import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { EmailLog } from "../models/emailLog.js"
 import { User } from "../models/user.js"
 import { Brand, computeBrandScore } from "../models/brand.js"
@@ -18,6 +17,7 @@ import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessMessage } from "../models/businessMessage.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
 import { isBusinessFeatureEnabled } from "../middleware/requireBusinessFeature.js"
+import { enqueueAiInboxCategorizationJob } from "../services/aiInboxCategorizationQueue.js"
 
 // Payload normalizado — internamente trabalhamos na shape PascalCase do
 // Postmark (histórico), mas o handler aceita tanto Postmark quanto Resend
@@ -655,6 +655,7 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
   }
 
   if (conv) {
+    let categorizationEnqueueFailed = false
     if (routingTier) console.log(`[inboundReply] routed via ${routingTier}: conv=${conv._id}`)
     if (!conv.replyToken) {
       const replyToken = generateReplyToken()
@@ -672,8 +673,21 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         conversationId: conv._id,
         direction: "inbound",
         messageId: inboundMsgId,
-      }).select({ _id: 1 }).lean()
-      if (dup) return res.json({ ok: true, deduped: true })
+      }).select({ _id: 1, createdAt: 1 }).lean()
+      if (dup) {
+        try {
+          await enqueueAiInboxCategorizationJob({
+            userId: String(conv.userId), conversationId: String(conv._id), messageId: String(dup._id),
+            queuedAt: (dup as any).createdAt ? new Date((dup as any).createdAt) : new Date(),
+          })
+        } catch (error: any) {
+          console.warn("[inboundReply] inbox categorization enqueue failed:", error?.message || error)
+          // Acknowledge only after the durable queue write succeeds. The provider
+          // can retry this idempotent delivery and the duplicate branch will enqueue it.
+          return res.status(503).json({ ok: false, error: "inbox_categorization_enqueue_failed" })
+        }
+        return res.json({ ok: true, deduped: true })
+      }
     }
 
     const fromAddress =
@@ -713,14 +727,6 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         payload.Attachments.map(a => `${a.Name}[${a.ContentDisposition || "?"}]`).join(", "))
     }
 
-    const replyTriageEnabled = await AiTeamSettings.exists({
-      userId: conv.userId,
-      inboxReadEnabled: true,
-      inboxReplyTriageEnabled: true,
-    }).catch((error) => {
-      console.warn("[inboundReply] Manager triage preference check failed:", error?.message || error)
-      return null
-    })
     const newMsg = await Message.create({
       conversationId: conv._id,
       userId:         conv.userId,
@@ -736,7 +742,6 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       references:     refs,
       provider,
       status:         "received",
-      managerReplyTriageStatus: replyTriageEnabled ? "queued" : null,
     })
 
     // Sobe anexos pro GridFS — se algum falhar, ainda registra metadata sem gridfsId.
@@ -815,6 +820,17 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         $inc: { unreadCount: 1 },
       },
     )
+    try {
+      await enqueueAiInboxCategorizationJob({
+        userId: String(conv.userId),
+        conversationId: String(conv._id),
+        messageId: String(newMsg._id),
+        queuedAt: new Date((newMsg as any).createdAt || Date.now()),
+      })
+    } catch (error: any) {
+      categorizationEnqueueFailed = true
+      console.warn("[inboundReply] inbox categorization enqueue failed:", error?.message || error)
+    }
     await invalidateInboxSummary(String(conv.userId))
     const notificationBrandQuery = conv.brandId
       ? Brand.findById(conv.brandId).select({ name: 1, emailList: 1 }).lean().catch(() => null)
@@ -873,6 +889,11 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       }).catch((err) => console.error("[replyWebhook] brand stats update failed:", err))
     }
 
+    if (categorizationEnqueueFailed) {
+      // The message is already safely stored; a provider retry is idempotent and
+      // can recover the missing queue item through the duplicate-message path.
+      return res.status(503).json({ ok: false, error: "inbox_categorization_enqueue_failed" })
+    }
     return res.json({ ok: true, conversationId: conv._id.toString() })
   }
 

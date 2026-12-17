@@ -4,6 +4,7 @@ import sharp from "sharp"
 import { User } from "../models/user.js"
 import { parseCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
 import { ensureCreatorPublicProfileSlug } from "../lib/creatorProfile.js"
+import { isCreatorWorkspaceAccount } from "../services/creatorPlanEntitlement.js"
 import {
   PROFILE_BANNER_THEMES,
   getMinimumPlanForProfileBanner,
@@ -244,7 +245,7 @@ export async function getOwnCreatorProfilePreview(req: Request, res: Response) {
 
     if (!user) return res.status(404).json({ error: "user_not_found" })
 
-    if (user.role === "Creator" && !user.publicProfile?.slug) {
+    if (isCreatorWorkspaceAccount(user) && !user.publicProfile?.slug) {
       const slug = await ensureCreatorPublicProfileSlug(user)
       user.publicProfile = { ...(user.publicProfile || {}), slug }
     }

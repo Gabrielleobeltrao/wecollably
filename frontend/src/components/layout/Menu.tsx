@@ -7,6 +7,14 @@ import { BrandLogoMark } from "../BrandIdentity"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
 
+function CollabsSidebarIcon() {
+  return <svg aria-hidden="true" viewBox="0 0 64 64" className="h-[26px] w-[26px]" focusable="false">
+    <rect x="8" y="10" width="48" height="47" rx="17" fill="none" stroke="white" strokeWidth="6" />
+    <rect x="21.4" y="24" width="7.2" height="15" rx="3.6" transform="rotate(4 25 31.5)" fill="white" />
+    <rect x="35.4" y="24" width="7.2" height="15" rx="3.6" transform="rotate(-4 39 31.5)" fill="white" />
+  </svg>
+}
+
 export default function Menu() {
   const location = useLocation()
   const isAdminRoute = location.pathname.startsWith("/adm")
@@ -25,7 +33,10 @@ export default function Menu() {
     // switching between Creator, Business, and Admin accounts.
     if (sessionRole) setRole(sessionRole)
     fetchCurrentUser({ globalLoading: false, timeoutMs: 12_000 })
-      .then((user) => { if (active) setRole(user?.role ? String(user.role) : null) })
+      .then((user) => {
+        if (!active) return
+        setRole(user?.role ? String(user.role) : null)
+      })
       .catch(() => { if (active && !sessionRole) setRole(null) })
     return () => { active = false }
   }, [session?.user?.id, (session?.user as { role?: string } | undefined)?.role])
@@ -134,6 +145,13 @@ export default function Menu() {
     icon: <Inbox {...ICON_PROPS} />,
   }
 
+  const pageCollabs = {
+    key: "collabs",
+    label: "Collabs",
+    path: "/collabs",
+    icon: <CollabsSidebarIcon />,
+  }
+
   const pageProfile = {
     key: "profile",
     label: "Profile",
@@ -205,9 +223,10 @@ export default function Menu() {
   // DESKTOP
   // =========================================================
   function SidebarDesktop() {
+    const creatorWorkspaceLink = { ...pageHome, key: "creatorHome", label: "Creator" }
     const pages = isAdminRoute
-      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
-      : [pageHome, pageInbox, pageBrands, pageTemplate]
+      ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
+      : [pageHome, pageInbox, pageBrands, pageTemplate, pageCollabs]
 
     return (
       <aside className="hidden lg:block w-fit h-full flex-shrink-0 p-3 lg:py-6 lg:pl-6 lg:pr-0 z-30">
@@ -227,7 +246,7 @@ export default function Menu() {
                     title={page.label}
                     className="relative flex h-[48px] w-full shrink-0 flex-col items-center justify-center gap-[2px] px-[5px] text-white"
                   >
-                    <span className="relative flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">
+                    <span className={`relative flex h-6 items-center justify-center ${page.key === "collabs" ? "[&_svg]:!h-[22px] [&_svg]:!w-[22px]" : "[&_svg]:h-5 [&_svg]:w-5"}`}>
                       {page.icon}
                       {page.key === "admInbox" && adminUnreadInboxCount > 0 && <span aria-label={`${adminUnreadInboxCount} unread emails`} title={`${adminUnreadInboxCount} unread emails`} className="absolute -left-1 -top-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-white bg-white px-0.5 text-[8px] font-extrabold leading-none tabular-nums text-[#5e51a8] shadow-sm">{adminUnreadInboxCount > 99 ? "99+" : adminUnreadInboxCount}</span>}
                       {page.key === "inbox" && creatorUnreadInboxCount > 0 && <span aria-label={`${creatorUnreadInboxCount} unread messages`} title={`${creatorUnreadInboxCount} unread messages`} className="absolute -left-1 -top-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-white bg-white px-0.5 text-[8px] font-extrabold leading-none tabular-nums text-[#5e51a8] shadow-sm">{creatorUnreadInboxCount > 99 ? "99+" : creatorUnreadInboxCount}</span>}
@@ -268,9 +287,10 @@ export default function Menu() {
   function BottomNavMobile() {
     const isAdm = role === "Adm"
     const adminMode = isAdm && isAdminRoute
+    const creatorWorkspaceLink = { ...pageHome, key: "creatorHome", label: "Creator" }
     const navPages = adminMode
-      ? [pageAdmDashboard, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
-      : [pageInbox, pageBrands, pageTemplate]
+      ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
+      : [pageInbox, pageBrands, pageTemplate, pageCollabs]
     const navItemSize = adminMode ? "h-[34px] w-[34px]" : "h-[40px] w-[40px]"
     const navIconClass = adminMode ? "[&_svg]:h-5 [&_svg]:w-5" : "[&_svg]:h-6 [&_svg]:w-6"
 

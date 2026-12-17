@@ -108,7 +108,7 @@ export async function getBillableEmailUsage(userId: string | mongoose.Types.Obje
     // Exclude them even when older records still have the legacy quota flag set.
     provider: { $ne: "internal" },
     // queued messages reserve a slot while a send is in progress; failures do not.
-    status: { $in: ["queued", "sent", "delivered", "bounced"] },
+    status: { $in: ["queued", "sent", "delivered", "bounced", "uncertain"] },
     $or: [
       { countsTowardEmailQuota: true },
       legacyQuotaMessages,
@@ -210,8 +210,14 @@ export async function assertQueuedEmailWithinQuota(
   const id = typeof userId === "string" ? new mongoose.Types.ObjectId(userId) : userId
   const messageObjectId = typeof messageId === "string" ? new mongoose.Types.ObjectId(messageId) : messageId
   const existing = await Message.findOne({ _id: messageObjectId, userId: id })
-    .select({ emailQuotaAddonLotId: 1, status: 1 }).lean() as any
-  if (existing?.emailQuotaAddonLotId) return
+    .select({ emailQuotaAddonLotId: 1, emailQuotaAddonReleasedAt: 1, status: 1 }).lean() as any
+  if (existing?.emailQuotaAddonLotId && !existing.emailQuotaAddonReleasedAt) return
+  if (existing?.emailQuotaAddonLotId && existing.emailQuotaAddonReleasedAt) {
+    await Message.updateOne(
+      { _id: messageObjectId, userId: id, status: "queued", emailQuotaAddonReleasedAt: { $ne: null } },
+      { $set: { emailQuotaAddonLotId: null, emailQuotaAddonReleasedAt: null } },
+    )
+  }
 
   // Decrement one oldest available lot atomically. Concurrent sends therefore
   // cannot spend the same add-on email twice.

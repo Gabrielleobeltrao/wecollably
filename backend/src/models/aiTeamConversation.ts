@@ -24,9 +24,15 @@ const AiTeamBrandSendBatchItemSchema = new Schema({
   eligibleContactEmails: { type: [String], default: [] },
 }, { _id: false })
 
+const AiTeamConversationOriginSchema = new Schema({
+  workflowId: { type: String, required: true, maxlength: 100 },
+  sourceType: { type: String, enum: ["inbox_email", "brand_opportunity", "campaign", "manager_handoff"], required: true },
+  sourceId: { type: String, required: true, maxlength: 180 },
+}, { _id: false })
+
 const AiTeamPendingActionSchema = new Schema({
   actionId: { type: String, required: true, maxlength: 48 },
-  type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "brand_email_batch_send", "inbox_action"], required: true },
+  type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "brand_email_batch_send", "inbox_action", "workflow_settings"], required: true },
   status: { type: String, enum: ["pending", "processing", "confirmed", "cancelled", "expired", "conflict", "failed"], default: "pending" },
   currentUsername: { type: String, default: null, maxlength: 30 },
   requestedUsername: { type: String, default: null, maxlength: 30 },
@@ -69,8 +75,14 @@ const AiTeamPendingActionSchema = new Schema({
   inboxSubject: { type: String, default: null, maxlength: 180 },
   inboxHtml: { type: String, default: null, maxlength: 16000 },
   inboxText: { type: String, default: null, maxlength: 12000 },
+  inboxDraftPurpose: { type: String, enum: ["followup", "opened_noreply", null], default: null },
+  inboxDraftSourceMessageId: { type: Schema.Types.ObjectId, ref: "Message", default: null },
   inboxCategoryId: { type: Schema.Types.ObjectId, ref: "InboxCategory", default: null },
   inboxCategoryName: { type: String, default: null, maxlength: 40 },
+  workflowAutomationId: { type: String, default: null, maxlength: 80 },
+  workflowStatus: { type: String, enum: ["active", "paused", null], default: null },
+  workflowSettings: { type: Schema.Types.Mixed, default: null },
+  workflowPermissionChanges: { type: [String], default: [] },
   createdAt: { type: Date, default: Date.now },
   expiresAt: { type: Date, required: true },
   completedAt: { type: Date, default: null },
@@ -78,6 +90,9 @@ const AiTeamPendingActionSchema = new Schema({
 
 const AiTeamConversationSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  // A scoped Manager chat keeps a server-validated Collab boundary. General
+  // conversations remain null for backward compatibility.
+  collabId: { type: String, default: null, maxlength: 80 },
   title: { type: String, required: true, trim: true, maxlength: 80, default: "New conversation" },
   messages: { type: [AiTeamMessageSchema], default: [] },
   // Pending chat workflows. Account mutations use explicit confirmation;
@@ -85,8 +100,9 @@ const AiTeamConversationSchema = new Schema({
   pendingActions: { type: [AiTeamPendingActionSchema], default: [] },
   unreadCount: { type: Number, min: 0, default: 0 },
   // Automation-created threads have stable keys so a scheduler never creates
-  // one new chat per run. Normal user conversations keep this null.
-  systemKey: { type: String, default: null },
+  // duplicates on retries. Case chats use a key per workflow and source item.
+  systemKey: { type: String, default: null, maxlength: 380 },
+  origin: { type: AiTeamConversationOriginSchema, default: null },
 }, { timestamps: true })
 
 AiTeamConversationSchema.index({ userId: 1, updatedAt: -1 })
@@ -94,6 +110,26 @@ AiTeamConversationSchema.index(
   { userId: 1, systemKey: 1 },
   { unique: true, partialFilterExpression: { systemKey: { $type: "string" } } },
 )
+// A Collab can have many independent conversations per account. Keep this
+// non-unique index for loading a creator's chats by Collab without coupling
+// their message histories.
+AiTeamConversationSchema.index(
+  { userId: 1, collabId: 1 },
+  { partialFilterExpression: { collabId: { $type: "string" } } },
+)
+
+/** Drop the former one-conversation-per-Collab unique index before creating
+ * the current indexes. Existing conversation documents remain untouched. */
+export async function ensureAiTeamConversationIndexes() {
+  const indexes = await AiTeamConversation.collection.indexes().catch((error: any) => {
+    if (error?.code === 26 || error?.codeName === "NamespaceNotFound") return []
+    throw error
+  })
+  const legacyScopeIndex = indexes.find((index: any) => index.unique === true
+    && index.key?.userId === 1 && index.key?.collabId === 1)
+  if (legacyScopeIndex?.name) await AiTeamConversation.collection.dropIndex(legacyScopeIndex.name)
+  await AiTeamConversation.createIndexes()
+}
 
 export type AiTeamConversationDoc = InferSchemaType<typeof AiTeamConversationSchema> & { _id: Types.ObjectId }
 export const AiTeamConversation = model<AiTeamConversationDoc>("AiTeamConversation", AiTeamConversationSchema)

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import AppExperienceSettings from "../components/AppExperienceSettings"
 import {
-  User as UserIcon, CreditCard, RefreshCw, Crown, Globe2, Camera, Pencil, ExternalLink, LoaderCircle,
+  User as UserIcon, CreditCard, RefreshCw, Crown, Globe2, Camera, Pencil, LoaderCircle,
   Mail, Phone, MapPin, Building2, AlertCircle, XCircle, LogOut, Eye, EyeOff,
   Sparkles, Link2, Copy, Check, CheckCircle2, UsersRound, DollarSign, Wallet, Clock3, ArrowUpRight, CircleHelp, Heart, Tag, Settings as SettingsIcon, Play, Gift, Search, FileText, Inbox as InboxIcon, LockKeyhole, Palette, ChevronDown,
 } from "lucide-react"
@@ -241,7 +241,6 @@ export default function InfluencerProfile() {
   const navigate = useNavigate()
 
   const [tab, setTab] = useState<Tab>(() => searchParams.get("section") === "affiliate" ? "affiliate" : searchParams.get("section") === "settings" ? "settings" : "profile")
-  const [nameEditorOpen, setNameEditorOpen] = useState(false)
   const [nameDraft, setNameDraft] = useState({ firstName: user.firstName || "", lastName: user.lastName || "" })
   const [nameSaving, setNameSaving] = useState(false)
   const [tutorialRestarting, setTutorialRestarting] = useState(false)
@@ -354,7 +353,6 @@ export default function InfluencerProfile() {
     },
   })
   const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(user?.profilePhotoUrl ?? null)
-  const [profilePublicSlug, setProfilePublicSlug] = useState<string>(user?.publicProfile?.slug ?? "")
   const [profileBannerTheme, setProfileBannerTheme] = useState<CreatorProfileBannerId>(resolveCreatorProfileBanner(user?.publicProfile?.bannerTheme, user?.planFeatures))
   const [bannerPickerOpen, setBannerPickerOpen] = useState(false)
   const [bannerSaving, setBannerSaving] = useState(false)
@@ -528,7 +526,6 @@ export default function InfluencerProfile() {
         showOnProfile: address?.showOnProfile === true,
       })))
     }
-    setProfilePublicSlug(String(updated.publicProfile?.slug || ""))
       setProfileBannerTheme(resolveCreatorProfileBanner(updated.publicProfile?.bannerTheme, updated.planFeatures))
     setNameDraft({ firstName: String(updated.firstName || ""), lastName: String(updated.lastName || "") })
   }
@@ -568,17 +565,6 @@ export default function InfluencerProfile() {
     } finally {
       setHeaderPhotoSaving(false)
       if (headerPhotoInput.current) headerPhotoInput.current.value = ""
-    }
-  }
-
-  async function copyPublicProfileLink() {
-    if (!profilePublicSlug) return
-    const url = `${window.location.origin}/creator/${profilePublicSlug}`
-    try {
-      await navigator.clipboard.writeText(url)
-      setToast({ type: "success", message: "Public profile link copied." })
-    } catch {
-      setToast({ type: "error", message: "Could not copy the profile link." })
     }
   }
 
@@ -629,7 +615,6 @@ export default function InfluencerProfile() {
     try {
       const updated = await saveProfile({ firstName, lastName })
       syncProfileUser(updated)
-      setNameEditorOpen(false)
       setToast({ type: "success", message: "Profile name updated." })
     } catch (error: any) {
       setToast({ type: "error", message: error?.message || "Could not update your name." })
@@ -1006,11 +991,11 @@ export default function InfluencerProfile() {
   // ===== Render =====
   const fullName = [form.firstName, form.lastName].filter(Boolean).join(" ").trim() || "Creator"
   const initial = (fullName || "?").charAt(0).toUpperCase()
+  const canUseCreatorWorkspace = ["creator", "adm"].includes(String(user?.role || "").toLowerCase())
   const platformEmail = form.username
     ? `${form.username}@${MAIL_DOMAIN}`
-    : user?.role === "Creator" ? "Platform email is being set up" : "Administrator account"
+    : canUseCreatorWorkspace ? "Platform email is being set up" : "Administrator account"
   const platformEmailChangesRemaining = Math.max(0, Number(form.platformEmailChangesRemaining ?? 2 - Number(form.platformEmailChangeCount || 0)))
-  const publicProfileUrl = profilePublicSlug ? `${window.location.origin}/creator/${profilePublicSlug}` : ""
   // "isPro" é nome legado — na verdade significa "tem follow-ups habilitados",
   // o que hoje é Plus ou Max (Pro não tem follow-ups).
   // Pra display de badge usamos o plano específico via planLabel.
@@ -1061,8 +1046,6 @@ export default function InfluencerProfile() {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="max-w-full truncate text-lg font-black tracking-tight text-[#2f2b54] sm:text-2xl">{fullName}</h1>
-                  {user?.role === "Creator" && <button type="button" onClick={() => { setNameDraft({ firstName: form.firstName || "", lastName: form.lastName || "" }); setNameEditorOpen(true) }} title="Edit your name" aria-label="Edit your name" className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#e8e4f5] bg-white text-[#5e51a8] transition hover:bg-[#f8f5ff]"><Pencil size={12} /></button>}
-                  {user?.role === "Creator" && <span className="inline-flex items-center gap-1 rounded-full border border-[#e8e4f5] bg-[#faf8ff] px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#655393]"><Globe2 size={11} /> Public profile</span>}
                 </div>
                 <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] font-semibold text-[#5e5874] sm:text-xs"><Mail size={12} className="shrink-0 text-[#8a7db5]" />{platformEmail}</span>
@@ -1078,11 +1061,7 @@ export default function InfluencerProfile() {
           </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-2 pb-1">
-              <button type="button" onClick={() => setCreatorPreviewOpen(true)} title="Preview your card and full profile as a brand sees them" aria-label="Preview your profile as a brand" className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full border border-[#e5e0ef] bg-white px-3.5 text-[#5e51a8] transition hover:border-[#cfc6e5] hover:bg-[#faf8fe] sm:h-10 sm:px-4"><Eye size={15} /><span className="whitespace-nowrap text-[10px] font-bold">Preview as brand</span></button>
-              {user?.role === "Creator" && <>
-                <button type="button" onClick={() => void copyPublicProfileLink()} disabled={!profilePublicSlug} title="Copy public profile link" aria-label="Copy public profile link" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#e5e0ef] bg-white text-[#5e51a8] transition hover:bg-[#f8f5ff] disabled:cursor-not-allowed disabled:opacity-40"><Copy size={14} /></button>
-                {publicProfileUrl && <a href={publicProfileUrl} target="_blank" rel="noreferrer" title="Open public profile" aria-label="Open public profile" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#e5e0ef] bg-white text-[#5e51a8] transition hover:bg-[#f8f5ff]"><ExternalLink size={14} /></a>}
-              </>}
+              <button type="button" onClick={() => setCreatorPreviewOpen(true)} title="Preview your card and full profile as a brand sees them" aria-label="Preview your profile as a brand" className="hidden lg:inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full border border-[#e5e0ef] bg-white px-3.5 text-[#5e51a8] transition hover:border-[#cfc6e5] hover:bg-[#faf8fe] sm:h-10 sm:px-4"><Eye size={15} /><span className="whitespace-nowrap text-[10px] font-bold">Preview as brand</span></button>
               {!isPro && <div className="hidden lg:block"><UpgradeButton onClick={() => setShowUpgrade(true)} /></div>}
             </div>
           </div>
@@ -1103,6 +1082,14 @@ export default function InfluencerProfile() {
 
       {tab === "settings" && (
         <div className="mt-4 flex flex-col gap-4">
+
+          <SectionCard icon={<UserIcon size={14} />} title="Profile name" subtitle="This is the name shown on your creator profile.">
+            <form onSubmit={(event) => void saveCreatorName(event)} className="grid grid-cols-1 items-end gap-4 sm:grid-cols-[1fr_1fr_auto]">
+              <Field label="First name"><TextInput value={nameDraft.firstName} onChange={(firstName) => setNameDraft((current) => ({ ...current, firstName }))} placeholder="First name" /></Field>
+              <Field label="Last name"><TextInput value={nameDraft.lastName} onChange={(lastName) => setNameDraft((current) => ({ ...current, lastName }))} placeholder="Last name" /></Field>
+              <button type="submit" disabled={nameSaving} className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[#5e51a8] px-4 text-xs font-bold text-white transition hover:bg-[#50438f] disabled:opacity-50">{nameSaving ? <LoaderCircle size={13} className="animate-spin" /> : <Check size={13} />} Save name</button>
+            </form>
+          </SectionCard>
 
           <SectionCard className="order-1" icon={<UserIcon size={14} />} title="Login & contact" subtitle="Private details used for your account and support." actions={<AutoSaveIndicator state={settingsContactAutoState} />}>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -2004,22 +1991,6 @@ export default function InfluencerProfile() {
             </button>
           </div>
         </section>
-      )}
-
-      {nameEditorOpen && (
-        <ModalShell
-          icon={<Pencil size={15} className="text-[#6f62a2]" />}
-          title="Edit your name"
-          subtitle="This name appears on your public creator profile."
-          size="md"
-          onClose={() => { if (!nameSaving) setNameEditorOpen(false) }}
-          footer={<div className="flex justify-end gap-2"><button type="button" onClick={() => setNameEditorOpen(false)} disabled={nameSaving} className="h-10 rounded-full border border-[#e6e8ec] px-4 text-xs font-bold text-[#64748b]">Cancel</button><button type="submit" form="creator-name-editor" disabled={nameSaving} className="inline-flex h-10 items-center gap-2 rounded-full bg-gradient-to-r from-[#2f2b54] to-[#bf2d99] px-5 text-xs font-bold text-white disabled:opacity-50">{nameSaving ? <LoaderCircle size={13} className="animate-spin" /> : <Check size={13} />} Save name</button></div>}
-        >
-          <form id="creator-name-editor" onSubmit={(event) => void saveCreatorName(event)} className="grid gap-4 p-5 sm:grid-cols-2">
-            <Field label="First name"><TextInput value={nameDraft.firstName} onChange={(firstName) => setNameDraft((current) => ({ ...current, firstName }))} placeholder="First name" /></Field>
-            <Field label="Last name"><TextInput value={nameDraft.lastName} onChange={(lastName) => setNameDraft((current) => ({ ...current, lastName }))} placeholder="Last name" /></Field>
-          </form>
-        </ModalShell>
       )}
 
       {payoutSetupOpen && (

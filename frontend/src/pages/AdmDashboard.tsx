@@ -10,12 +10,14 @@ import {
   fetchAdminOverview, getAdminPushOverview, getAdminSystemPopups,
   getMarketingStats, isAdmin, toPublicUrl,
   getAdminAffiliateWithdrawals, updateAffiliateWithdrawalSettings, adminDecideAffiliateWithdrawal, adminRetryAffiliateWithdrawalNotification,
-  getAdminAiTeamUsage, getAdminAiTeamPlatformControl, updateAdminAiTeamPlatformControl,
+  getAdminAiTeamUsage, getAdminAiTeamPlatformControl, updateAdminAiTeamPlatformControl, getAdminAiTeamBrandIntelligence,
   type AdminNotificationWindow, type AdminOverview, type AdminPushOverview, type AdminSystemPopupsOverview,
   type MarketingStatsResponse,
   type AffiliateWithdrawalSettings, type AdminAffiliateWithdrawal,
-  type AiTeamUsage, type AdminAiTeamPlatformControl,
+  type AiTeamUsage, type AdminAiTeamPlatformControl, type AdminBrandIntelligenceRow,
 } from "../lib/api"
+import BrandSignalsModal from "../components/admin/BrandSignalsModal"
+import AdminOverviewListsModal from "../components/admin/AdminOverviewListsModal"
 
 function fmtDate(iso?: string): string {
   if (!iso) return "—"
@@ -70,6 +72,10 @@ export default function AdmDashboard() {
   const [notificationMetricsLoading, setNotificationMetricsLoading] = useState(true)
   const [notificationMetricsError, setNotificationMetricsError] = useState(false)
   const [affiliateRefreshToken, setAffiliateRefreshToken] = useState(0)
+  const [brandSignalHighlights, setBrandSignalHighlights] = useState<AdminBrandIntelligenceRow[]>([])
+  const [brandSignalHighlightsLoading, setBrandSignalHighlightsLoading] = useState(true)
+  const [brandSignalsOpen, setBrandSignalsOpen] = useState(false)
+  const [overviewListOpen, setOverviewListOpen] = useState<"signups" | "brands" | "topCreators" | null>(null)
 
   const rangeDays = range === "custom" ? null : RANGE_DAYS[range]
 
@@ -126,6 +132,15 @@ export default function AdmDashboard() {
       .then(stats => { if (alive) setMarketingStats(stats) })
       .catch((error: any) => { if (alive) setMarketingStatsError(error?.message || "Could not load marketing email usage") })
       .finally(() => { if (alive) setMarketingStatsLoading(false) })
+    return () => { alive = false }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    getAdminAiTeamBrandIntelligence({ limit: 3 })
+      .then((result) => { if (alive) setBrandSignalHighlights(result.items) })
+      .catch(() => { if (alive) setBrandSignalHighlights([]) })
+      .finally(() => { if (alive) setBrandSignalHighlightsLoading(false) })
     return () => { alive = false }
   }, [])
 
@@ -363,6 +378,11 @@ export default function AdmDashboard() {
             <SubStat icon={<TagIcon size={12} />} label="Unique tags"     value={data.brands.uniqueTags}          hint={data.brands.topTags[0]?.tag ? `top: ${data.brands.topTags[0].tag}` : "—"} />
             <SubStat icon={<Building2 size={12} />} label="Top tag count" value={data.brands.topTags[0]?.count || 0} hint={data.brands.topTags[0]?.tag || "—"} />
           </SubGrid>
+          <div className="mt-3 rounded-xl border border-[#eee9f4] bg-[#fcfbfe] p-3">
+            <div className="flex items-center justify-between gap-2"><p className="flex items-center gap-1.5 text-[10px] font-extrabold text-[#514786]"><Sparkles size={12} /> Opportunity momentum</p><button type="button" onClick={() => setBrandSignalsOpen(true)} className="inline-flex items-center gap-1 text-[9px] font-bold text-[#5e51a8] hover:underline">All brands <ArrowRight size={11} /></button></div>
+            {brandSignalHighlightsLoading ? <p className="mt-2 text-[9px] text-[#9690a4]">Loading brand signals…</p> : brandSignalHighlights.length ? <div className="mt-2 divide-y divide-[#eee9f4]">{brandSignalHighlights.map((brand, index) => <div key={brand.id} className="flex items-center gap-2 py-1.5 first:pt-0 last:pb-0"><span className="w-3 text-[8px] font-extrabold text-[#9891a8]">{index + 1}</span><span className="min-w-0 flex-1 truncate text-[9px] font-bold text-[#453d5e]">{brand.name}</span><span className="shrink-0 text-[9px] font-extrabold tabular-nums text-[#514786]">{brand.relevanceScore}</span></div>)}</div> : <p className="mt-2 text-[9px] text-[#9690a4]">No brand signals yet.</p>}
+            <p className="mt-2 text-[8px] leading-relaxed text-[#9690a4]">Live PR/paid estimates, human reply signals, and marketplace momentum.</p>
+          </div>
         </GroupPanel>
 
         {/* Messaging panel */}
@@ -550,7 +570,7 @@ export default function AdmDashboard() {
             <h2 className="text-sm font-bold text-[#2f2b54] flex items-center gap-2">
               <Users size={14} /> Top creators by activity
             </h2>
-            <span className="text-[11px] text-[#98a2b3]">emails sent</span>
+            <button onClick={() => setOverviewListOpen("topCreators")} className="text-[11px] font-semibold text-[#6f6aa1] hover:underline">View all <ArrowRight size={12} className="ml-1 inline" /></button>
           </div>
           {data.topCreators.length === 0 ? (
             <p className="px-5 py-10 text-center text-sm text-[#64748b]">No data yet.</p>
@@ -588,7 +608,7 @@ export default function AdmDashboard() {
             meta: fmtDate(u.createdAt),
             badge: u.plan === "pro" ? { text: "PRO", color: "bg-gradient-to-r from-amber-400 to-pink-500 text-white" } : null,
           }))}
-          actionHref="/adm/users"
+          onAction={() => setOverviewListOpen("signups")}
           actionLabel="View all"
         />
         <RecentListCard
@@ -600,10 +620,12 @@ export default function AdmDashboard() {
             meta: fmtDate(b.createdAt),
             imageUrl: b.imageUrl,
           }))}
-          actionHref="/adm/brands"
+          onAction={() => setOverviewListOpen("brands")}
           actionLabel="Manage all"
         />
       </div>
+      {brandSignalsOpen && <BrandSignalsModal onClose={() => setBrandSignalsOpen(false)} />}
+      {overviewListOpen && <AdminOverviewListsModal initialKind={overviewListOpen} onClose={() => setOverviewListOpen(null)} />}
       </div>
     </main>
   )
@@ -1755,18 +1777,23 @@ type RecentItem = {
 }
 
 function RecentListCard({
-  title, items, actionHref, actionLabel,
+  title, items, actionHref, actionLabel, onAction,
 }: {
   title: string
   items: RecentItem[]
   actionHref?: string
   actionLabel?: string
+  onAction?: () => void
 }) {
   return (
     <section className="rounded-2xl border border-[#e6e8ec] bg-white">
       <div className="flex items-center justify-between px-5 py-4 border-b border-[#e6e8ec]">
         <h2 className="text-sm font-bold text-[#2f2b54]">{title}</h2>
-        {actionHref && (
+        {onAction ? (
+          <button onClick={onAction} className="text-xs font-semibold text-[#6f6aa1] hover:underline flex items-center gap-1">
+            {actionLabel || "View all"} <ArrowRight size={12} />
+          </button>
+        ) : actionHref && (
           <Link to={actionHref} className="text-xs font-semibold text-[#6f6aa1] hover:underline flex items-center gap-1">
             {actionLabel || "View all"} <ArrowRight size={12} />
           </Link>
@@ -2055,9 +2082,22 @@ function AiTeamAdminSection({ window, onWindowChange }: {
     setSaving(true)
     setError("")
     try {
-      setControl(await updateAdminAiTeamPlatformControl(!control.managerChatEnabled))
+      setControl(await updateAdminAiTeamPlatformControl({ managerChatEnabled: !control.managerChatEnabled }))
     } catch (cause: any) {
       setError(cause?.message || "Could not update Manager chat availability.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function toggleAutomations() {
+    if (!control || saving) return
+    setSaving(true)
+    setError("")
+    try {
+      setControl(await updateAdminAiTeamPlatformControl({ automationsEnabled: !control.automationsEnabled }))
+    } catch (cause: any) {
+      setError(cause?.message || "Could not update background automation availability.")
     } finally {
       setSaving(false)
     }
@@ -2107,8 +2147,13 @@ function AiTeamAdminSection({ window, onWindowChange }: {
           <button type="button" role="switch" aria-label="Enable Manager chat for eligible accounts" aria-checked={control?.managerChatEnabled === true} disabled={!control || saving} onClick={() => void toggleManagerChat()} className={`relative h-7 w-12 rounded-full transition disabled:cursor-not-allowed disabled:opacity-50 ${control?.managerChatEnabled ? "bg-emerald-500" : "bg-[#cbd0d8]"}`}>
             <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${control?.managerChatEnabled ? "left-6" : "left-1"}`} />
           </button>
+          <span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${control?.automationsEnabled ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>
+            {control ? control.automationsEnabled ? "Automations active" : "Automations paused" : loading ? "Loading status" : "Status unavailable"}
+          </span>
+          <button type="button" role="switch" aria-label="Enable scheduled and event AI automations" aria-checked={control?.automationsEnabled === true} disabled={!control || saving} onClick={() => void toggleAutomations()} className={`relative h-7 w-12 rounded-full transition disabled:cursor-not-allowed disabled:opacity-50 ${control?.automationsEnabled ? "bg-emerald-500" : "bg-[#cbd0d8]"}`}>
+            <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${control?.automationsEnabled ? "left-6" : "left-1"}`} />
+          </button>
           <Link to="/adm/ai-team/overview" className="hidden text-[10px] font-bold text-[#6554ad] hover:underline sm:inline-flex sm:items-center sm:gap-1">AI Team overview <ArrowRight size={11} /></Link>
-          <Link to="/adm/ai-team/executions" className="hidden text-[10px] font-bold text-[#6554ad] hover:underline sm:inline-flex sm:items-center sm:gap-1">Execution logs <ArrowRight size={11} /></Link>
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2.5 p-4 sm:grid-cols-4 lg:gap-3 lg:p-5">
@@ -2126,7 +2171,7 @@ function AiTeamAdminSection({ window, onWindowChange }: {
         <p className="mt-2 text-[8px] leading-relaxed text-[#9891a8]">Rate-based estimates. Voyage's free account allowance is not deducted, so the list-rate estimate may exceed the actual invoice. Detailed tracking starts with this release; earlier requests cannot be reconstructed.</p>
       </div>
       {error && <div role="alert" className="mx-4 mb-4 rounded-xl border border-rose-100 bg-rose-50 px-3 py-2 text-[10px] text-rose-700 lg:mx-5">{error}</div>}
-      <p className="px-5 pb-4 text-[9px] leading-4 text-[#9891a8]">The global switch blocks Manager chat requests and hides the chat for eligible accounts. It does not pause separate scheduled AI workflows. Token and cost totals come from recorded model usage; executions without a model call contribute no tokens or model cost.</p>
+      <p className="px-5 pb-4 text-[9px] leading-4 text-[#9891a8]">The chat switch controls Manager conversations. The separate automation switch stops new scheduled and event-driven AI work; an operation already in progress may finish. Token and cost totals come from recorded model usage; executions without a model call contribute no tokens or model cost.</p>
       <div className="grid gap-3 border-t border-[#eeeaf4] p-4 sm:grid-cols-2 lg:p-5">
         <AiUsageBreakdown title="Most used agents" empty="No model-backed agent usage in this period." loading={loading} hasRows={agentRows.length > 0}>
           {agentRows.map((agent) => (

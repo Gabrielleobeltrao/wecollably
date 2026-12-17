@@ -1,13 +1,14 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
-import { getOverview, listAllUsers, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
+import { getOverview, listAllUsers, listAdminTopCreators, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
 import { adminUpdateUserPushPreferences, getAdminNotificationAudit, getAdminPushOverview, getAdminUserNotificationAudit, sendAdminPush } from "../controllers/webPush.controller.js"
 import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/systemPopup.controller.js"
 import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
 import { adminAffiliateWithdrawalDecision, adminRetryAffiliateWithdrawalNotificationById, adminSetAffiliateWithdrawalAccess, adminUpdateAffiliatePayoutSettings, getAdminAffiliateWithdrawals } from "../controllers/affiliateWithdrawal.controller.js"
 import { listAdminInAppInboxNotifications } from "../controllers/adminEmail.controller.js"
 import { grantAdminEmailQuotaAddon } from "../controllers/emailQuotaAddon.controller.js"
+import { adminUpdateUserCreatorMemory, getAdminUserAiContext } from "../controllers/adminCreatorMemory.controller.js"
 
 const router = Router()
 const pushSendLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: "draft-8", legacyHeaders: false })
@@ -22,6 +23,7 @@ router.post("/admin/notifications/scheduled/preview", requireAuth, requireAdm, p
 router.post("/admin/notifications/scheduled", requireAuth, requireAdm, createScheduledPushAlert)
 router.post("/admin/notifications/scheduled/:id/cancel", requireAuth, requireAdm, cancelScheduledPushAlert)
 router.get("/admin/overview",   requireAuth, requireAdm, getOverview)
+router.get("/admin/overview/top-creators", requireAuth, requireAdm, listAdminTopCreators)
 router.get("/admin/affiliate/withdrawals", requireAuth, requireAdm, getAdminAffiliateWithdrawals)
 router.patch("/admin/affiliate/withdrawals/settings", requireAuth, requireAdm, adminUpdateAffiliatePayoutSettings)
 router.patch("/admin/affiliate/withdrawals/:id", requireAuth, requireAdm, adminAffiliateWithdrawalDecision)
@@ -29,6 +31,8 @@ router.post("/admin/affiliate/withdrawals/:id/retry-notification", requireAuth, 
 router.get("/admin/users",      requireAuth, requireAdm, listAllUsers)
 router.get("/admin/users/:id/profile-photo", requireAuth, requireAdm, getAdminUserProfilePhoto)
 router.get("/admin/users/:id/activity", requireAuth, requireAdm, getAdminUserActivity)
+router.get("/admin/users/:id/ai-context", requireAuth, requireAdm, getAdminUserAiContext)
+router.patch("/admin/users/:id/ai-memory/:memoryId", requireAuth, requireAdm, adminUpdateUserCreatorMemory)
 router.get("/admin/users/:id/notification-history", requireAuth, requireAdm, getAdminUserNotificationAudit)
 router.get("/admin/users/:id",  requireAuth, requireAdm, getUserDetail)
 router.patch("/admin/users/:id", requireAuth, requireAdm, updateUserByAdmin)

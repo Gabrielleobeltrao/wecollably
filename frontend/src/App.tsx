@@ -34,6 +34,7 @@ import AIAutomations from './pages/admin/ai-team/AIAutomations'
 import AIKnowledge from './pages/admin/ai-team/AIKnowledge'
 // import AdmSearchEmail from './pages/AdmSearchEmail'
 import Inbox from './pages/Inbox'
+import CreatorCollabs from './pages/CreatorCollabs'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import PrivacyPolicy from './pages/PrivacyPolicy'
@@ -246,13 +247,13 @@ function App() {
             <Route path="/HomeCreator" element={<Layout><HomeCreator /></Layout>} />
             <Route path="/brands" element={<Layout><Brands /></Layout>} />
             <Route path="/template" element={<Layout><InfluencerTemplate /></Layout>} />
+            <Route path="/collabs" element={<Layout><CreatorCollabs /></Layout>} />
             <Route path="/inbox" element={<Layout><Inbox /></Layout>} />
             <Route path="/profile-influencer" element={<Layout><InfluencerProfile /></Layout>} />
           </Route>
 
           <Route element={<PlatformAdminAccountRoute />}>
             <Route path="/adm" element={<Layout><AdmDashboard /></Layout>} />
-            <Route path="/adm/ai-logs" element={<Navigate to="/adm/ai-team/executions" replace />} />
             <Route path="/adm/brands" element={<Layout><AdmBrands /></Layout>} />
             <Route path="/adm/users" element={<Layout><AdmUsers /></Layout>} />
             <Route path="/adm/emails" element={<Layout><AdmEmails /></Layout>} />

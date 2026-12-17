@@ -27,6 +27,14 @@ const AiEmailAnalysisSchema = new Schema({
   // analysis as intent/category metadata. The server alone applies permissions
   // and decides whether any reply may be sent.
   replyTriage: {
+    triageVersion: { type: Number, default: 0, min: 0 },
+    responseType: { type: String, enum: ["human", "automated", "unknown"], default: "unknown" },
+    route: { type: String, enum: ["marketing", "simple_question", "creator_decision", "brand_opportunity", "out_of_office", "other"], default: "other" },
+    isOutOfOffice: { type: Boolean, default: false },
+    proposedFollowupDate: { type: String, default: "", maxlength: 10 },
+    followupDateNeedsYearConfirmation: { type: Boolean, default: false },
+    asksForPublicSocialHandle: { type: Boolean, default: false },
+    requestedSocialPlatforms: { type: [{ type: String, enum: ["instagram", "tiktok", "youtube"] }], default: [] },
     giftedProductOffer: { type: Boolean, default: false },
     noObligationDetected: { type: Boolean, default: false },
     hasCollaborationProposal: { type: Boolean, default: false },
@@ -61,6 +69,8 @@ AiEmailAnalysisSchema.index({ userId: 1, messageId: 1, contentHash: 1, analysisV
 AiEmailAnalysisSchema.index({ userId: 1, analysisVersion: 1, messageId: 1 })
 AiEmailAnalysisSchema.index({ userId: 1, conversationId: 1, analyzedAt: -1 })
 AiEmailAnalysisSchema.index({ userId: 1, intent: 1, analyzedAt: -1 })
+AiEmailAnalysisSchema.index({ "replyTriage.route": 1, "replyTriage.confidence": 1, analyzedAt: -1 })
+AiEmailAnalysisSchema.index({ "replyTriage.responseType": 1, analyzedAt: -1 })
 
 export type AiEmailAnalysisDoc = InferSchemaType<typeof AiEmailAnalysisSchema> & { _id: Types.ObjectId }
 export const AiEmailAnalysis = model<AiEmailAnalysisDoc>("AiEmailAnalysis", AiEmailAnalysisSchema)

@@ -470,7 +470,7 @@ export default function InfluencerTemplate() {
   return (
     <main className="flex flex-col w-full h-full overflow-y-auto px-4 lg:px-10 pb-10">
       {/* Header */}
-      <div className="mt-10 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mt-10 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h1 className="text-2xl font-black tracking-tight text-[#2f2b54]">Templates</h1>
           <p className="mt-1 text-sm text-[#77718f]">Create reusable email templates, follow-ups, and signatures.</p>

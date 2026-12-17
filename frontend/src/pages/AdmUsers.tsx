@@ -5,7 +5,7 @@ import {
   Mail, MailPlus, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
   User as UserIcon, Plus, Trash2, Clock, Gift, Copy, Link2, Ban, RotateCcw,
   AlertTriangle, Instagram, Youtube, DollarSign, Wallet, UsersRound,
-  Repeat, Sparkles, Loader2, Smartphone, Bot,
+  Repeat, Sparkles, Loader2, Smartphone, Bot, Brain,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
@@ -21,6 +21,7 @@ import {
   isAdmin,
   listAdminUsers, getAdminUser, updateAdminUser, grantAdminEmailAddon, adminUpdateUserPushPreferences, getAdminConversation, adminUpdateAffiliateReferral,
   getAdminUserNotificationHistory,
+  getAdminUserAiContext, updateAdminCreatorMemory,
   adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminSetAffiliateWithdrawalAccess, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode,
   toPublicUrl, planLabel, aiGenerateTemplate,
   checkUsernameAvailable,
@@ -28,12 +29,13 @@ import {
   type AdminUserRow, type AdminUserDetail, type AdminTemplate, type AdminConversationView,
   type AdminNotificationAuditEvent, type AdminNotificationAuditResponse,
   type AdminUserActivity, type AdminUserActivityWindow,
+  type AdminCreatorMemoryContext,
   type AdminAddressEntry,
   type AiTone, type AiLength, type AiGoal, type AiLanguage, type AiFormat, type AiEmoji,
   type UserPushPreferences,
 } from "../lib/api"
 
-type Tab = "account" | "settings" | "affiliate" | "templates" | "inbox"
+type Tab = "account" | "settings" | "affiliate" | "templates" | "inbox" | "memory"
 
 function useDebounced<T>(value: T, delay = 300): T {
   const [v, setV] = useState(value)
@@ -105,6 +107,9 @@ export default function AdmUsers() {
   const [activityWindow, setActivityWindow] = useState<AdminUserActivityWindow>("all")
   const [activityStats, setActivityStats] = useState<AdminUserActivity | null>(null)
   const [activityLoading, setActivityLoading] = useState(false)
+  const [aiContext, setAiContext] = useState<AdminCreatorMemoryContext | null>(null)
+  const [aiContextLoading, setAiContextLoading] = useState(false)
+  const [aiContextError, setAiContextError] = useState<string | null>(null)
   const [editingTemplate, setEditingTemplate] = useState<AdminTemplate | null>(null)
   // Sub-modal de AI generate dentro do popup do user (acionado do "+ New AI" card
   // ou do botão "AI" no header do editor). Resultado preenche o editingTemplate.
@@ -170,7 +175,7 @@ export default function AdmUsers() {
 
   // Load detail when openId changes
   useEffect(() => {
-    if (!openId) { setDetail(null); setEditing({}); setEditingSocials({}); setUsernameCheck({ checking: false, result: null }); setTab("account"); return }
+    if (!openId) { setDetail(null); setEditing({}); setEditingSocials({}); setUsernameCheck({ checking: false, result: null }); setAiContext(null); setTab("account"); return }
     let alive = true
     ;(async () => {
       try {
@@ -230,6 +235,25 @@ export default function AdmUsers() {
       .finally(() => { if (alive) setActivityLoading(false) })
     return () => { alive = false }
   }, [openId, activityWindow])
+
+  useEffect(() => {
+    if (!openId || tab !== "memory") return
+    let alive = true
+    setAiContextLoading(true)
+    setAiContextError(null)
+    getAdminUserAiContext(openId)
+      .then(context => { if (alive) setAiContext(context) })
+      .catch((error: any) => { if (alive) setAiContextError(error?.message || "Could not load AI context.") })
+      .finally(() => { if (alive) setAiContextLoading(false) })
+    return () => { alive = false }
+  }, [openId, tab])
+
+  async function handleCreatorMemoryUpdate(memoryId: string, body: { action: "forget" | "restore" | "update"; value?: string }) {
+    if (!openId) return
+    await updateAdminCreatorMemory(openId, memoryId, body)
+    const context = await getAdminUserAiContext(openId)
+    setAiContext(context)
+  }
 
   async function handlePushPreferenceChange(key: keyof UserPushPreferences) {
     if (!detail || !openId || savingPushPreference) return
@@ -567,6 +591,7 @@ export default function AdmUsers() {
                 <TabButton active={tab === "inbox"} onClick={() => setTab("inbox")} icon={<InboxIcon size={14} />}>
                   Inbox{detail ? ` (${detail.stats.conversations})` : ""}
                 </TabButton>
+                <TabButton active={tab === "memory"} onClick={() => setTab("memory")} icon={<Brain size={14} />}>AI Context</TabButton>
                 <TabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Smartphone size={14} />}>App & Notifications</TabButton>
               </div>
 
@@ -1184,6 +1209,13 @@ export default function AdmUsers() {
                         onUpdated={setDetail}
                       />
                     )}
+
+                    {tab === "memory" && <AdminCreatorAiContextPanel
+                      context={aiContext}
+                      loading={aiContextLoading}
+                      error={aiContextError}
+                      onMemoryUpdate={handleCreatorMemoryUpdate}
+                    />}
 
                   </div>
                 )}
@@ -2131,6 +2163,56 @@ function AffiliateHistory({ history }: { history: AdminUserDetail["affiliate"]["
       </div>
     </details>
   )
+}
+
+function AdminCreatorAiContextPanel({ context, loading, error, onMemoryUpdate }: {
+  context: AdminCreatorMemoryContext | null
+  loading: boolean
+  error: string | null
+  onMemoryUpdate: (memoryId: string, body: { action: "forget" | "restore" | "update"; value?: string }) => Promise<void>
+}) {
+  const [savingId, setSavingId] = useState<string | null>(null)
+  const [expandedConversation, setExpandedConversation] = useState<string | null>(null)
+  async function update(memoryId: string, body: { action: "forget" | "restore" | "update"; value?: string }) {
+    setSavingId(memoryId)
+    try { await onMemoryUpdate(memoryId, body) }
+    catch (cause: any) { window.alert(cause?.message || "Could not update memory item.") }
+    finally { setSavingId(null) }
+  }
+  if (loading) return <div className="flex items-center justify-center gap-2 py-16 text-xs text-[#77718f]"><Loader2 size={16} className="animate-spin" /> Loading creator AI context…</div>
+  if (error) return <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700">{error}</div>
+  if (!context) return <p className="py-10 text-center text-xs text-[#77718f]">AI context has not been loaded.</p>
+  const platform = context.platform
+  const failures = context.executions.filter(item => item.status === "failed")
+  const dateTime = (value?: string | null) => value ? new Date(value).toLocaleString() : "—"
+  return <div className="space-y-5">
+    <section className="rounded-2xl border border-[#e6e1ef] bg-white p-4">
+      <div className="mb-3 flex items-center justify-between gap-3"><div><h3 className="text-sm font-extrabold text-[#2f2b54]">Platform data</h3><p className="mt-0.5 text-[10px] text-[#77718f]">Account facts already stored by WeCollab. These are the source of truth over remembered notes.</p></div><span className="rounded-full bg-[#f4f1f8] px-2.5 py-1 text-[9px] font-bold text-[#66558f]">{platform.account.plan}</span></div>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{[
+        ["Creator", platform.account.name], ["Username", platform.account.username || "—"], ["Email", platform.account.email], ["Niche", platform.creatorProfile.niche || "—"], ["Content style", platform.creatorProfile.contentStyle || "—"], ["Languages", (platform.creatorProfile.languages || []).join(", ") || "—"], ["Location", [platform.creatorProfile.city, platform.creatorProfile.country].filter(Boolean).join(", ") || "—"], ["Saved addresses", String(platform.addressCount)],
+      ].map(([label, value]) => <div key={label} className="rounded-xl bg-[#faf9fc] p-2.5"><div className="text-[9px] font-bold uppercase tracking-wide text-[#9690a4]">{label}</div><div className="mt-1 break-words text-[11px] font-semibold text-[#514786]">{String(value || "—")}</div></div>)}</div>
+      <div className="mt-3 flex flex-wrap gap-2">{Object.entries(platform.socialAccounts || {}).map(([name, account]: [string, any]) => <span key={name} className="rounded-full border border-[#e8e3f0] px-2.5 py-1 text-[9px] font-semibold text-[#66558f]">{name}: {account?.connected ? `@${String(account.handle || "").replace(/^@/, "")}` : "not connected"}</span>)}</div>
+    </section>
+
+    <section className="rounded-2xl border border-[#e6e1ef] bg-white p-4">
+      <div className="mb-3 flex items-center justify-between"><div><h3 className="text-sm font-extrabold text-[#2f2b54]">Creator memory</h3><p className="mt-0.5 text-[10px] text-[#77718f]">Durable facts shared in chat, with source and update history.</p></div><span className="rounded-full bg-[#f4f1f8] px-2.5 py-1 text-[9px] font-bold text-[#66558f]">{context.memory.filter(item => item.status === "active").length} active</span></div>
+      {context.memory.length === 0 ? <p className="rounded-xl bg-[#faf9fc] p-4 text-xs text-[#77718f]">No creator memory has been saved yet.</p> : <div className="space-y-2">{context.memory.map(item => <article key={item.id} className={`rounded-xl border p-3 ${item.status === "active" ? "border-[#e8e3f0] bg-[#fcfbfe]" : "border-slate-200 bg-slate-50 opacity-70"}`}>
+        <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><code className="text-[10px] font-bold text-[#66558f]">{item.key}</code><span className="rounded-full bg-white px-2 py-0.5 text-[8px] font-semibold text-[#817a92]">{item.category.replaceAll("_", " ")}</span><span className={`rounded-full px-2 py-0.5 text-[8px] font-bold ${item.status === "active" ? "bg-emerald-50 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{item.status}</span></div><p className="mt-1.5 text-xs leading-5 text-[#39344e]">{item.value}</p></div><div className="flex shrink-0 gap-1.5"><button disabled={savingId === item.id} onClick={() => { const value = window.prompt("Correct this memory item", item.value); if (value?.trim() && value.trim() !== item.value) void update(item.id, { action: "update", value: value.trim() }) }} className="rounded-lg border border-[#e6e1ef] bg-white px-2.5 py-1.5 text-[9px] font-bold text-[#66558f] disabled:opacity-50">Edit</button><button disabled={savingId === item.id} onClick={() => void update(item.id, { action: item.status === "active" ? "forget" : "restore" })} className="rounded-lg border border-[#e6e1ef] bg-white px-2.5 py-1.5 text-[9px] font-bold text-[#66558f] disabled:opacity-50">{item.status === "active" ? "Forget" : "Restore"}</button></div></div>
+        <div className="mt-2 text-[9px] text-[#9690a4]">Confidence {Math.round(item.confidence * 100)}% · Updated {dateTime(item.updatedAt)}{item.sourceConversationId && <> · <a className="text-[#66558f] underline" href={`#ai-chat-${item.sourceConversationId}`} onClick={() => setExpandedConversation(item.sourceConversationId)}>View source chat</a></>}</div>
+        {!!item.revisions.length && <details className="mt-2"><summary className="cursor-pointer text-[9px] font-semibold text-[#66558f]">Previous values ({item.revisions.length})</summary><div className="mt-1 space-y-1">{item.revisions.map((revision, index) => <p key={`${revision.changedAt}-${index}`} className="text-[9px] text-[#77718f]">{dateTime(revision.changedAt)} · {revision.value}</p>)}</div></details>}
+      </article>)}</div>}
+      <div className="mt-3 border-t border-[#f0edf4] pt-3"><h4 className="text-[10px] font-extrabold text-[#514786]">Memory activity and errors</h4>{context.memoryEvents.length ? <div className="mt-2 space-y-1.5">{context.memoryEvents.map(event => <div key={event.id} className="flex flex-wrap items-center gap-x-2 text-[9px]"><span className={`rounded-full px-2 py-0.5 font-bold ${event.status === "failed" ? "bg-rose-50 text-rose-700" : event.status === "skipped" ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700"}`}>{event.status}</span><span className="font-semibold text-[#514786]">{event.action} · {event.key || "—"}</span><span className="text-[#77718f]">{event.detail}</span><span className="ml-auto text-[#9690a4]">{dateTime(event.createdAt)}</span></div>)}</div> : <p className="mt-1 text-[10px] text-[#9690a4]">No memory write events recorded.</p>}</div>
+    </section>
+
+    <section className="rounded-2xl border border-[#e6e1ef] bg-white p-4">
+      <div className="mb-3 flex items-center justify-between gap-3"><div><h3 className="text-sm font-extrabold text-[#2f2b54]">Conversation history</h3><p className="mt-0.5 text-[10px] text-[#77718f]">Recent Manager, coordinator, specialist, and workflow chats.</p></div><span className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${failures.length ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>{failures.length} recent AI errors</span></div>
+      {context.conversations.length === 0 ? <p className="text-xs text-[#77718f]">No AI chats yet.</p> : <div className="space-y-2">{context.conversations.map(conversation => <article id={`ai-chat-${conversation.id}`} key={conversation.id} className="rounded-xl border border-[#eeeaf4] bg-[#fcfbfe]">
+        <button type="button" onClick={() => setExpandedConversation(expandedConversation === conversation.id ? null : conversation.id)} className="flex w-full items-center justify-between gap-3 p-3 text-left"><span className="min-w-0"><span className="block truncate text-[11px] font-bold text-[#514786]">{conversation.title || "Untitled chat"}</span><span className="mt-0.5 block text-[9px] text-[#9690a4]">{conversation.collabId || "Hub"} · {dateTime(conversation.updatedAt)} · {conversation.messages.length} recent messages</span></span><ChevronDown size={14} className={`shrink-0 text-[#817a92] transition ${expandedConversation === conversation.id ? "rotate-180" : ""}`} /></button>
+        {expandedConversation === conversation.id && <div className="max-h-[420px] space-y-2 overflow-y-auto border-t border-[#eeeaf4] p-3">{conversation.messages.map(message => <div key={message.id} className={`max-w-[90%] rounded-xl p-2.5 text-[10px] leading-relaxed ${message.role === "user" ? "ml-auto bg-[#f0ebf8] text-[#403561]" : "bg-white text-[#514786]"}`}><div className="mb-1 flex justify-between gap-3 text-[8px] text-[#9690a4]"><span className="font-bold uppercase">{message.role}</span><span>{dateTime(message.createdAt)}{message.model ? ` · ${message.model}` : ""}</span></div><div className="whitespace-pre-wrap break-words">{message.content}</div></div>)}</div>}
+      </article>)}</div>}
+      <details className="mt-4"><summary className="cursor-pointer text-[10px] font-extrabold text-[#514786]">Recent AI executions ({context.executions.length})</summary><div className="mt-2 space-y-1.5">{context.executions.map(execution => <div key={execution.id} className={`rounded-lg p-2.5 text-[9px] ${execution.status === "failed" ? "bg-rose-50 text-rose-800" : "bg-[#faf9fc] text-[#625b73]"}`}><div className="flex flex-wrap justify-between gap-2"><span className="font-bold">{execution.status} · {execution.intent || execution.automationId || execution.trigger}</span><span>{dateTime(execution.createdAt)}</span></div>{execution.errorCode && <div className="mt-1 font-mono">Error: {execution.errorCode}</div>}{execution.requestSummary && <div className="mt-1">Request: {execution.requestSummary}</div>}{execution.resultSummary && <div className="mt-1">Result: {execution.resultSummary}</div>}</div>)}</div></details>
+    </section>
+  </div>
 }
 
 function TabButton({ active, onClick, icon, children }: {
