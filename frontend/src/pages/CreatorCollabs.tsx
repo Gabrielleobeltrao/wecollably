@@ -85,7 +85,7 @@ function openWorkflowChat(assignment: AiTeamAssignment) {
 
 const WORKFLOW_DETAILS: Record<string, { description: string; impact: string; intervalOptions: number[] }> = {
   "inbox-auto-categorize": {
-    description: "Eligible existing uncategorized conversations are queued once when you enable this workflow. Each new email or reply then enters a durable FIFO queue and is organized one conversation at a time, applying a matching category or creating one within your account limit.",
+    description: "Eligible conversations are processed one at a time. The workflow reuses a fitting category and leaves the conversation uncategorized when none fits, unless you allow it to create a reusable category within your account limit.",
     impact: "Triggered by inbound email. AI-owned labels can refresh after a reply; manual categories stay untouched.",
     intervalOptions: [],
   },
@@ -719,7 +719,7 @@ export default function CreatorCollabs() {
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
             <section className="rounded-2xl border border-[#eee9f4] bg-[#fcfbfe] p-4">
               <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-extrabold text-[#514786]">How this workflow behaves</h3><span className={`rounded-full border px-2.5 py-1 text-[9px] font-bold capitalize ${workflowSettingsAssignment.status === "active" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-[#e9e5ef] bg-white text-[#77718f]"}`}>{workflowSettingsAssignment.status}</span></div>
-              {workflowSettingsAssignment.automationId === "inbox-auto-categorize" && <p className="mt-2 text-xs leading-5 text-[#6f6980]">New inbound messages and replies received during your current Max period enter a FIFO queue. The classifier applies a matching category or creates one within your account limit. Older messages from before Max are not read or categorized. Manually assigned categories stay untouched.</p>}
+              {workflowSettingsAssignment.automationId === "inbox-auto-categorize" && <p className="mt-2 text-xs leading-5 text-[#6f6980]">New inbound messages and replies received during your current Max period enter a FIFO queue. The classifier reuses a fitting category; if none fits, it leaves the email uncategorized unless category creation is enabled. Older messages from before Max are not read or categorized. Manually assigned categories stay untouched.</p>}
               <div className="mt-3 flex flex-wrap gap-2 text-[9px] font-semibold text-[#817a92]"><span className="rounded-full bg-white px-2.5 py-1">{workflowSettingsAssignment.trigger === "event" ? "Event triggered" : "Scheduled"}</span><span className="rounded-full bg-white px-2.5 py-1">{workflowSettingsAssignment.approvalMode === "review" ? "Requires your review" : "Automatic within its rules"}</span></div>
             </section>
 
