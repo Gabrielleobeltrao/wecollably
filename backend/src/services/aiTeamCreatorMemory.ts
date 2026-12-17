@@ -1,0 +1,87 @@
+import mongoose from "mongoose"
+import { AiCreatorMemory, AiCreatorMemoryEvent } from "../models/aiCreatorMemory.js"
+
+export type CreatorMemoryProposal = { operation: "upsert" | "forget"; key: string; category: string; value: string; confidence: number }
+
+const ALLOWED_CATEGORIES = new Set(["creator_preference", "representation", "communication", "business_rule", "goal", "other"])
+
+function memoryKey(value: unknown) {
+  return String(value || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80)
+}
+
+function looksSensitive(value: string) {
+  return /\b(address|home address|street|apartment|phone|telephone|password|passcode|credential|bank|routing number|credit card|social security|ssn|health|medical|diagnosis|endereco|endereço|rua|telefone|senha|credencial|banco|cartao de credito|cartão de crédito|saude|saúde|medico|médico|diagnostico|diagnóstico)\b/i.test(value)
+    || /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(value)
+    || /(?:\+?\d[\d ().-]{7,}\d)/.test(value)
+}
+
+export async function getCreatorMemoryContext(userId: string, limit = 20) {
+  if (!mongoose.isValidObjectId(userId)) return []
+  const rows: any[] = await AiCreatorMemory.find({ userId: new mongoose.Types.ObjectId(userId), status: "active" })
+    .sort({ updatedAt: -1 }).limit(Math.min(20, Math.max(1, limit))).select({ key: 1, category: 1, value: 1, confidence: 1 }).lean()
+  return rows.map((row) => ({ key: row.key, category: row.category, value: row.value, confidence: row.confidence }))
+}
+
+export async function applyCreatorMemoryProposals(input: {
+  userId: string; conversationId?: string | null; messageId?: string | null; proposals: CreatorMemoryProposal[]
+}) {
+  const { userId, proposals } = input
+  if (!mongoose.isValidObjectId(userId) || !Array.isArray(proposals)) return
+  const ownerId = new mongoose.Types.ObjectId(userId)
+  for (const proposal of proposals.slice(0, 3)) {
+    const key = memoryKey(proposal?.key)
+    const operation = proposal?.operation
+    const category = ALLOWED_CATEGORIES.has(proposal?.category) ? proposal.category : "other"
+    const value = String(proposal?.value || "").trim().replace(/\s+/g, " ").slice(0, 500)
+    const confidence = Math.max(0, Math.min(1, Number(proposal?.confidence || 0)))
+    if (!key || !["upsert", "forget"].includes(operation) || (operation === "upsert" && (!value || confidence < 0.7 || looksSensitive(value)))) {
+      if (operation && key) await AiCreatorMemoryEvent.create({ userId: ownerId, action: operation, key, status: "skipped", detail: "Proposal did not meet memory validation rules.", conversationId: validObjectIdOrNull(input.conversationId) })
+      continue
+    }
+    try {
+      const existing: any = await AiCreatorMemory.findOne({ userId: ownerId, key })
+      if (operation === "forget") {
+        if (!existing || existing.status === "forgotten") {
+          await AiCreatorMemoryEvent.create({ userId: ownerId, action: "forget", key, status: "skipped", detail: "No active memory item matched this key.", conversationId: validObjectIdOrNull(input.conversationId), memoryId: existing?._id || null })
+          continue
+        }
+        existing.status = "forgotten"
+        existing.forgottenAt = new Date()
+        await existing.save()
+        await AiCreatorMemoryEvent.create({ userId: ownerId, action: "forget", key, status: "succeeded", detail: "Creator memory marked as forgotten.", conversationId: validObjectIdOrNull(input.conversationId), memoryId: existing._id })
+        continue
+      }
+      if (existing) {
+        if (existing.value !== value) {
+          existing.revisions = [...(existing.revisions || []).slice(-7), { value: existing.value, changedAt: new Date(), sourceConversationId: validObjectIdOrNull(input.conversationId) }]
+        }
+        existing.value = value
+        existing.category = category
+        existing.status = "active"
+        existing.confidence = confidence
+        existing.sourceConversationId = validObjectIdOrNull(input.conversationId)
+        existing.sourceMessageId = validObjectIdOrNull(input.messageId)
+        existing.lastMentionedAt = new Date()
+        existing.forgottenAt = null
+        await existing.save()
+      } else {
+        const count = await AiCreatorMemory.countDocuments({ userId: ownerId, status: "active" })
+        if (count >= 30) {
+          await AiCreatorMemoryEvent.create({ userId: ownerId, action: "upsert", key, status: "skipped", detail: "The 30 active-memory item limit was reached.", conversationId: validObjectIdOrNull(input.conversationId) })
+          continue
+        }
+        const created: any = await AiCreatorMemory.create({ userId: ownerId, key, category, value, confidence, sourceConversationId: validObjectIdOrNull(input.conversationId), sourceMessageId: validObjectIdOrNull(input.messageId), lastMentionedAt: new Date() })
+        await AiCreatorMemoryEvent.create({ userId: ownerId, action: "upsert", key, status: "succeeded", detail: "Creator memory saved.", conversationId: validObjectIdOrNull(input.conversationId), memoryId: created._id })
+        continue
+      }
+      await AiCreatorMemoryEvent.create({ userId: ownerId, action: "upsert", key, status: "succeeded", detail: "Creator memory updated.", conversationId: validObjectIdOrNull(input.conversationId), memoryId: existing._id })
+    } catch (error: any) {
+      await AiCreatorMemoryEvent.create({ userId: ownerId, action: operation, key, status: "failed", detail: String(error?.message || "Memory write failed").slice(0, 300), conversationId: validObjectIdOrNull(input.conversationId) }).catch(() => undefined)
+    }
+  }
+}
+
+function validObjectIdOrNull(value?: string | null) {
+  return value && mongoose.isValidObjectId(value) ? new mongoose.Types.ObjectId(value) : null
+}

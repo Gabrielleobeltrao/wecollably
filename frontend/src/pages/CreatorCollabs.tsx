@@ -273,6 +273,12 @@ export default function CreatorCollabs() {
   useEffect(() => { void refresh() }, [refresh])
 
   useEffect(() => {
+    const reloadAfterHubChange = () => { void refresh() }
+    window.addEventListener("wecollably:manager-workflows-updated", reloadAfterHubChange)
+    return () => window.removeEventListener("wecollably:manager-workflows-updated", reloadAfterHubChange)
+  }, [refresh])
+
+  useEffect(() => {
     if (loading || accessDenied) return
     const stream = new EventSource(`${API_ORIGIN}/ai-team/manager/activity`, { withCredentials: true })
     stream.onmessage = (message) => {

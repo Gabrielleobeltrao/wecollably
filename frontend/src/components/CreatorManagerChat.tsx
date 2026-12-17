@@ -503,7 +503,9 @@ export default function CreatorManagerChat() {
     if (id === DEMO_LOADING_PREVIEW_ID || id === DEMO_FEATURED_WORK_PREVIEW_ID || id === DEMO_TEXT_CHOICE_PREVIEW_ID || id === DEMO_TEMPLATES_PREVIEW_ID || id === DEMO_UNREAD_REPLY_PREVIEW_ID) return
     try {
       const { conversation } = await getCreatorManagerConversation(id)
-      setConversations((items) => items.map((item) => item.id === id ? { ...conversation, messages: conversation.messages || [] } : item))
+      setConversations((items) => items.some((item) => item.id === id)
+        ? items.map((item) => item.id === id ? { ...conversation, messages: conversation.messages || [] } : item)
+        : [{ ...conversation, messages: conversation.messages || [] }, ...items])
     } catch (cause: any) { setError(friendlyError(cause)) }
   }
 
@@ -1135,6 +1137,7 @@ export default function CreatorManagerChat() {
           if (!metadata || !pending || pending.actionId !== actionId) return message
           const isTemplateAction = metadata.kind === "creator_template_change"
           const isInboxAction = pending.type === "inbox_action"
+          const isWorkflowAction = pending.type === "workflow_settings"
           return {
             ...message,
             content: isTemplateAction
@@ -1147,6 +1150,8 @@ export default function CreatorManagerChat() {
                   : "Template change cancelled. Your saved template is unchanged."
               : isInboxAction
                 ? result.message || (result.status === "confirmed" ? "Inbox action completed." : "Inbox action cancelled. No inbox changes were made.")
+              : isWorkflowAction
+                ? result.status === "confirmed" ? `${pending.workflowName || "Workflow"} settings updated.` : `${pending.workflowName || "Workflow"} change cancelled. Settings are unchanged.`
               : pending.type === "affiliate_support_change"
               ? result.status === "confirmed"
                 ? `Creator Support is now assigned to ${result.ownerName || "the selected creator"} with code ${result.code || pending.requestedCode}. Previously confirmed affiliate payments remain unchanged.`
@@ -1165,6 +1170,13 @@ export default function CreatorManagerChat() {
           setConversations((items) => items.map((item) => item.id === selectedConversation.id
             ? { ...item, messages: fresh.conversation.messages || [] }
             : item))
+        } catch {}
+      }
+      if (result.status === "confirmed" && selectedConversation.messages.some((message) => message.metadata?.pendingAction?.actionId === actionId && message.metadata?.pendingAction?.type === "workflow_settings")) {
+        try {
+          const refreshedSettings = await getCreatorManagerSettings()
+          setSettings(refreshedSettings.settings)
+          window.dispatchEvent(new Event("wecollably:manager-workflows-updated"))
         } catch {}
       }
       if (result.status === "confirmed" && result.operation && ["create", "update", "delete"].includes(result.operation)) {
@@ -1309,7 +1321,7 @@ export default function CreatorManagerChat() {
             {!selectedConversation?.messages.length ? <div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center py-6 text-center">
               <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[#f0ebf8] text-[#66558f]"><Sparkles size={21} /></span>
               <h4 className="mt-3 text-base font-extrabold text-[#413a55]">What can I help with?</h4>
-              <p className="mt-1.5 text-sm leading-6 text-[#89839a]">I can check your profile and plan, draft a bio for your review, search the brand directory using terms you choose, prepare an unsent pitch, and organize inbox categories when enabled. You approve profile changes and review every pitch before sending.</p>
+              <p className="mt-1.5 text-sm leading-6 text-[#89839a]">I can check your profile and plan, search brands, prepare drafts, and manage eligible workflows after you review and confirm each change. For ongoing cases, I can open a separate focused chat and keep this Hub conversation intact.</p>
               {!canUseAI && <p className="mt-3 rounded-xl bg-[#f5f1fa] px-3 py-2 text-xs font-semibold leading-5 text-[#66558f]">The conversational Manager and its inbox workflows require an active Max plan. Plus AI buttons elsewhere in WeCollably remain available with Plus.</p>}
               <div className="mt-4 flex flex-wrap justify-center gap-2">{STARTER_PROMPTS.map((prompt) => <button key={prompt} type="button" onClick={() => setDraft(prompt)} className="rounded-full border border-[#e7e2ef] bg-white px-3 py-2 text-[11px] font-semibold text-[#716a83] transition hover:border-[#cfc2e0] hover:text-[#51417a]">{prompt}</button>)}</div>
             </div> : <>
@@ -1522,7 +1534,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
             </section>
 
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
-              <div className="mb-3"><h3 className="text-base font-extrabold text-[#514a66]">Inbox actions &amp; replies</h3><p className="mt-1 text-xs leading-5 text-[#89839a]">Choose which changes Manager may make, and when it should ask you first.</p></div>
+              <div className="mb-3"><h3 className="text-sm font-extrabold text-[#514a66]">Inbox actions &amp; replies</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Choose which changes Hub may make, and when it should ask you first.</p></div>
               <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
                 <SettingToggle title="Send replies from Manager chat" description="Allow replies after an explicit send request or your confirmation. Without this permission, you can still copy the prepared reply. Sending uses the inbox threading, limits, and delivery checks." checked={draft.inboxReplyEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxReplyEnabled", value)} />
                 <SettingToggle title="Inbox Reply workflow" description="For new incoming emails and replies, create an isolated chat when routing detects a direct question. Prepare replies in chat; sending still requires your approval." checked={draft.inboxReplyWorkflowEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxReplyWorkflowEnabled", value)} />
@@ -1541,7 +1553,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
 
           <div className="space-y-4">
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
-              <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-base font-extrabold text-[#514a66]">Brand outreach &amp; email permissions</h3><p className="mt-1 text-xs leading-5 text-[#89839a]">These controls apply to Manager actions. Your regular email composer remains available separately.</p></div><span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1.5 text-[10px] font-bold text-emerald-700">Account-specific</span></div>
+              <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-sm font-extrabold text-[#514a66]">Brand outreach &amp; email permissions</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">These controls apply to Hub actions. Your regular email composer remains available separately.</p></div><span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1.5 text-[10px] font-bold text-emerald-700">Account-specific</span></div>
               <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 2xl:grid-cols-3">
                 <button type="button" aria-pressed={draft.brandOutreachMode === "manual"} onClick={() => setBrandOutreachPreset("manual")} className={`rounded-xl border p-3.5 text-left transition ${draft.brandOutreachMode === "manual" ? "border-[#7566b2] bg-[#f3effb] ring-1 ring-[#7566b2]/20" : "border-[#e9e5ef] bg-white hover:bg-[#faf9fc]"}`}><span className="block text-[13px] font-extrabold text-[#514a66]">Manual assistance</span><span className="mt-1 block text-xs leading-5 text-[#89839a]">Manager can search. You write and send from the email composer.</span></button>
                 <button type="button" aria-pressed={draft.brandOutreachMode === "approval"} onClick={() => setBrandOutreachPreset("approval")} className={`rounded-xl border p-3.5 text-left transition ${draft.brandOutreachMode === "approval" ? "border-[#7566b2] bg-[#f3effb] ring-1 ring-[#7566b2]/20" : "border-[#e9e5ef] bg-white hover:bg-[#faf9fc]"}`}><span className="block text-[13px] font-extrabold text-[#514a66]">Prepare for my approval</span><span className="mt-1 block text-xs leading-5 text-[#89839a]">Manager drafts pitches and follow-ups. You review and send them.</span></button>
@@ -1558,7 +1570,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
             </section>
 
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-base font-extrabold text-[#514a66]">Inbox automations</h3><p className="mt-1 text-xs leading-5 text-[#89839a]">Runs only for active Creator Max accounts. Categorization starts from inbound email events and processes the saved queue in order.</p></div><span className={`shrink-0 rounded-full px-2.5 py-1.5 text-[10px] font-bold ${canAutoIndexInbox ? "bg-emerald-50 text-emerald-700" : "bg-[#f2eef7] text-[#776f88]"}`}>{canAutoIndexInbox ? "Available with Creator Max" : canUseAI ? "Admin/demo excluded" : "Creator Max required"}</span></div>
+              <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-sm font-extrabold text-[#514a66]">Inbox automations</h3><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Runs only for active Creator Max accounts. Categorization starts from inbound email events and processes the saved queue in order.</p></div><span className={`shrink-0 rounded-full px-2.5 py-1.5 text-[10px] font-bold ${canAutoIndexInbox ? "bg-emerald-50 text-emerald-700" : "bg-[#f2eef7] text-[#776f88]"}`}>{canAutoIndexInbox ? "Available with Creator Max" : canUseAI ? "Admin/demo excluded" : "Creator Max required"}</span></div>
               <div className="mt-3 grid grid-cols-1 gap-2.5 xl:grid-cols-2">
                 <SettingToggle title="Automatically organize inbox categories" description="A new email or reply is queued by the inbound webhook and processed FIFO, one conversation at a time. Existing uncategorized conversations are queued once when enabled. AI-owned labels can refresh after a reply; your manual category choices stay intact." checked={draft.autoCategorizeEnabled} disabled={!canAutoIndexInbox || !draft.inboxReadEnabled || !draft.inboxCategoryWriteEnabled} onChange={(value) => toggle("autoCategorizeEnabled", value)} />
               </div>
@@ -1575,7 +1587,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
 }
 
 function SettingToggle({ title, description, checked, disabled = false, onChange }: { title: string; description: string; checked: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
-  return <label className={`flex h-full cursor-pointer items-start gap-3 rounded-xl border border-[#eeeaf4] bg-white px-3.5 py-3 ${disabled ? "cursor-not-allowed opacity-50" : ""}`}><input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#66558f]" /><span className="min-w-0"><span className="block text-[13px] font-bold leading-5 text-[#514a66]">{title}</span><span className="mt-1 block text-xs leading-5 text-[#89839a]">{description}</span></span></label>
+  return <label className={`flex h-full cursor-pointer items-start gap-3 rounded-xl border border-[#eeeaf4] bg-white px-3 py-2.5 ${disabled ? "cursor-not-allowed opacity-50" : ""}`}><input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#66558f]" /><span className="min-w-0"><span className="block text-xs font-bold leading-4 text-[#514a66]">{title}</span><span className="mt-1 block text-[11px] leading-4 text-[#89839a]">{description}</span></span></label>
 }
 
 function createDemoLoadingPreviewConversation(): Conversation {
@@ -1853,6 +1865,8 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
   const creatorTemplates = message.metadata?.kind === "creator_templates" ? message.metadata : null
   const templateDetail = message.metadata?.kind === "creator_template_detail" ? message.metadata.template : null
   const templateChange = message.metadata?.kind === "creator_template_change" ? message.metadata.pendingAction : null
+  const workflowChange = message.metadata?.kind === "workflow_settings_change" ? message.metadata.pendingAction : null
+  const workflowHandoff = message.metadata?.kind === "hub_workflow_handoff" ? message.metadata.handoff : null
   const templateQuota = message.metadata?.kind === "creator_template_quota" ? message.metadata : null
   const scopeGuidance = message.metadata?.kind === "collab_scope_guidance" ? message.metadata : null
   const knowledgeSources = message.metadata?.platformKnowledgeSources || []
@@ -1860,6 +1874,8 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
   return <div className="mb-3 flex min-w-0 items-end gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-[#f0ebf8] text-[#66558f]"><Bot size={14} /></span><div className="min-w-0 w-full flex-1 rounded-2xl rounded-bl-md border border-[#eeeaf4] bg-white p-4 shadow-[0_2px_8px_rgba(35,28,64,0.035)]">
     {(demoFeaturedWorkPreview || demoTemplatePreview) && <span className="mb-1.5 inline-flex rounded-full border border-[#e5ddf0] bg-[#f7f3fb] px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#776398]">Visual demo · local only</span>}
     <p className="whitespace-pre-wrap text-sm leading-6 text-[#514a66]">{message.content}</p>
+    {workflowHandoff && <section className="mt-3 rounded-xl border border-[#e8dfef] bg-gradient-to-r from-[#fbf9fd] to-white p-3"><div className="flex items-start gap-2.5"><CollabMascot collabKey={workflowHandoff.collabId} name={workflowHandoff.title} size={34} /><div className="min-w-0 flex-1"><p className="text-[12px] font-extrabold text-[#514786]">Continue with {workflowHandoff.title}</p><p className="mt-1 text-[11px] leading-4 text-[#77718f]">{workflowHandoff.reason || "This focused chat keeps the case context separate. Your Hub conversation stays here."}</p><button type="button" onClick={() => window.dispatchEvent(new CustomEvent("wecollably:open-manager-chat", { detail: { conversationId: workflowHandoff.id } }))} className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-full gradient-brand px-3 text-[11px] font-bold text-white shadow-sm transition hover:brightness-105"><MessageCircle size={12} /> Open focused chat <ArrowUpRight size={10} /></button></div></div></section>}
+    {workflowChange && <CreatorWorkflowSettingsChange pending={workflowChange} disabled={usernameActionDisabled} onDecide={onDecideUsername} />}
     {scopeGuidance && <div className="mt-3 flex flex-wrap gap-2">
       {scopeGuidance.targetType === "collab" && scopeGuidance.targetCollabId && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("wecollably:open-manager-chat", { detail: { collabId: scopeGuidance.targetCollabId } }))} className="inline-flex h-8 items-center gap-1.5 rounded-full gradient-brand px-3 text-[12px] font-bold text-white shadow-sm transition hover:brightness-105"><MessageCircle size={12} /> Open {scopeGuidance.targetLabel || "suggested Collab"}</button>}
       {scopeGuidance.targetType === "manager" && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("wecollably:open-manager-chat", { detail: { newConversation: true } }))} className="inline-flex h-8 items-center gap-1.5 rounded-full gradient-brand px-3 text-[12px] font-bold text-white shadow-sm transition hover:brightness-105"><MessageCircle size={12} /> Start with Manager</button>}
@@ -2419,6 +2435,39 @@ function CreatorTemplateDetail({ template, disabled, onChoose }: { template: Non
   </section>
 }
 
+function CreatorWorkflowSettingsChange({ pending, disabled, onDecide }: { pending: NonNullable<NonNullable<ChatMessage["metadata"]>["pendingAction"]>; disabled: boolean; onDecide?: (actionId: string, decision: "confirm" | "cancel") => void }) {
+  const proposed = pending.settings || {}
+  const changes = Object.entries(proposed).map(([key, value]) => {
+    const labels: Record<string, string> = {
+      autoCategorizeCreateCategoriesEnabled: "Create new categories when none fits",
+      inboxReplyResponseMode: "Inbox Reply behavior",
+      brandOpportunityResponseMode: "Brand Opportunity behavior",
+      brandOpportunityGuidance: "Brand Opportunity guidance",
+      outOfOfficeFollowupSchedulingEnabled: "Schedule follow-up suggestions from return dates",
+      brandDiscoveryCategories: "Brand categories",
+      brandDiscoveryUseProfile: "Match using creator profile",
+      brandDiscoveryExcludeContacted: "Exclude previously contacted brands",
+      brandDiscoveryMaxResults: "Brands per run",
+      brandDiscoveryIntervalHours: "Run cadence",
+    }
+    let formatted = String(value)
+    if (key.endsWith("ResponseMode")) formatted = formatted === "prepare_draft" || formatted === "prepare_options" ? "Prepare a draft/options for review" : "Summarize only"
+    if (key === "brandDiscoveryIntervalHours") formatted = `${Math.round(Number(value) / 24)} days`
+    if (key === "brandDiscoveryCategories") formatted = Array.isArray(value) && value.length ? value.join(", ") : "No category filter"
+    if (typeof value === "boolean") formatted = value ? "On" : "Off"
+    return { key, label: labels[key] || key, value: formatted }
+  })
+  const actionStatus = pending.workflowStatus
+  const activeChange = actionStatus === "active"
+  return <section className="mt-3 rounded-xl border border-[#e7dfef] bg-[#fbf9fd] p-3">
+    <div className="flex items-start gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#f0ebf8] text-[#66558f]"><Settings2 size={14} /></span><div className="min-w-0"><p className="text-[12px] font-extrabold text-[#514786]">Review {pending.workflowName || "workflow"} changes</p><p className="mt-1 text-[10px] leading-4 text-[#77718f]">The workflow will only change after you confirm. This does not authorize sending emails or signing terms.</p></div></div>
+    {(actionStatus === "active" || actionStatus === "paused") && <div className="mt-2 rounded-lg bg-white px-2.5 py-2 text-[11px] font-semibold text-[#514786]">Workflow: {actionStatus === "active" ? "Turn on" : "Pause"}</div>}
+    {changes.length > 0 && <ul className="mt-2 space-y-1.5">{changes.map(change => <li key={change.key} className="flex flex-wrap justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-[10px]"><span className="font-semibold text-[#77718f]">{change.label}</span><span className="max-w-[65%] break-words text-right font-bold text-[#514786]">{change.value}</span></li>)}</ul>}
+    {!!pending.permissionChanges?.length && <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2"><p className="text-[10px] font-extrabold text-amber-900">This also enables the required permission(s):</p><ul className="mt-1 list-disc pl-4 text-[10px] leading-4 text-amber-900">{pending.permissionChanges.map(key => <li key={key}>{pending.permissionLabels?.[key] || key}</li>)}</ul></div>}
+    {pending.status === "pending" ? <div className="mt-2 flex flex-wrap items-center gap-2"><button type="button" disabled={disabled} onClick={() => onDecide?.(pending.actionId, "confirm")} className="h-8 rounded-full gradient-brand px-3.5 text-[11px] font-bold text-white disabled:opacity-50">{activeChange ? `Confirm${pending.permissionChanges?.length ? " and allow" : ""}` : "Confirm changes"}</button><button type="button" disabled={disabled} onClick={() => onDecide?.(pending.actionId, "cancel")} className="h-8 rounded-full border border-[#e7e2ef] bg-white px-3 text-[11px] font-bold text-[#716a83] disabled:opacity-50">Cancel</button><span className="text-[9px] text-[#a39bae]">Expires {dateLabel(pending.expiresAt)}</span></div> : <p className={`mt-2 text-[11px] font-bold ${pending.status === "confirmed" ? "text-emerald-700" : pending.status === "failed" ? "text-rose-700" : "text-[#827b92]"}`}>{pending.status === "confirmed" ? "Workflow settings updated" : pending.status === "cancelled" ? "No workflow changes made" : pending.status === "expired" ? "Confirmation expired" : pending.status === "failed" ? "The settings were not changed" : "This confirmation is no longer available"}</p>}
+  </section>
+}
+
 function CreatorTemplateChange({ pending, disabled, onDecide }: { pending: NonNullable<NonNullable<ChatMessage["metadata"]>["pendingAction"]>; disabled: boolean; onDecide?: (actionId: string, decision: "confirm" | "cancel") => void }) {
   const template = pending.template
   const remove = pending.operation === "delete"
@@ -2617,6 +2666,11 @@ function friendlyError(error: any) {
   if (code === "username_taken") return "That WeCollably email username is no longer available. Your current address is unchanged."
   if (code === "platform_email_change_limit_reached") return "You’ve used both self-service WeCollably email changes. Contact support for help."
   if (code === "manager_action_expired") return "That confirmation expired. Ask Manager to prepare the change again."
+  if (code === "manager_action_not_pending") return "That confirmation is no longer active. Refresh the chat and ask Manager to prepare a new change."
+  if (code === "workflow_permission_required") return "The workflow still needs an account permission. Open Manager settings and enable the required permission, then try again."
+  if (code === "brand_discovery_requires_matching_source") return "Brand Outreach needs a creator profile match or at least one saved brand category. Choose a source before activating it."
+  if (code === "brand_discovery_category_invalid") return "One or more categories are not saved brand tags. Check the category names and try again."
+  if (code === "brand_discovery_search_disabled") return "Brand directory search is off in Manager settings. Enable it before activating Brand Outreach."
   if (code === "manager_template_changed") return "That template changed or was removed. Ask Manager to reload your templates and try again."
   if (code === "template_limit_reached") return "You’ve reached your plan’s template limit. Delete a saved template or upgrade before creating another."
   if (code === "signature_feature_plan_required") return "Email signatures are available on Pro and above. No signature was changed."

@@ -10,11 +10,12 @@ import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { EmailDraft } from "../models/emailDraft.js"
 import { isUsernameAvailable, normalizeUsername, validateUsername } from "../lib/username.js"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
+import { applyCreatorMemoryProposals, getCreatorMemoryContext, type CreatorMemoryProposal } from "./aiTeamCreatorMemory.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
 import { AiTeamAssignment } from "../models/aiTeamAssignment.js"
 import { recordAiTeamEntityActivity, trackAiTeamExecutionActivity } from "./aiTeamActivity.js"
 import { AI_TEAM_CHAT_SCOPES, aiTeamChatScopeAllowsAccountOperation, aiTeamChatScopeAllowsAction, aiTeamChatScopeAllowsInboxIntent, aiTeamChatScopeAllowsInboxOperation, aiTeamChatScopeAllowsInboxSend, getAiTeamChatCollabIdentity, getAiTeamChatScope, getAiTeamChatWorkflowIdentity, isAiTeamChatScopeId } from "./aiTeamChatScopes.js"
-import { syncAiTeamAssignmentsFromSettings } from "./aiTeamAssignments.js"
+import { applyAiTeamWorkflowChange, syncAiTeamAssignmentsFromSettings } from "./aiTeamAssignments.js"
 import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { AiEmailAnalysis } from "../models/aiEmailAnalysis.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
@@ -99,12 +100,27 @@ type EmailContext = {
   managerAutoCategorizedCategoryId?: mongoose.Types.ObjectId | null
   managerAutoCategoryNeedsReview?: boolean
 }
-type ManagerAction = "answer" | "clarify" | "find_brands" | "search_inbox" | "inbox_request" | "draft_brand_pitch" | "send_brand_email" | "account_request" | "template_request" | "signature_request" | "unsupported"
+type ManagerAction = "answer" | "clarify" | "find_brands" | "search_inbox" | "inbox_request" | "draft_brand_pitch" | "send_brand_email" | "account_request" | "template_request" | "signature_request" | "workflow_request" | "workflow_handoff" | "unsupported"
 type AccountOperation = "read_profile" | "read_plan" | "update_profile" | "update_social_account" | "add_featured_work" | "remove_featured_work" | "set_featured_work_item_visibility" | "reorder_social_accounts" | "reorder_featured_work" | "set_profile_visibility" | "set_profile_banner" | "manage_profile_photo" | "add_address" | "update_notification_preferences" | "request_username_change" | "draft_bio" | "request_support_code_change" | ""
 type CreatorAccountManagerOperation = Exclude<AccountOperation, "request_support_code_change">
 type AccountProfileField = "name" | "bio" | "niche" | "contentStyle" | "languages" | "birthday" | "socialAccounts" | "socialOrder" | "featuredWork" | "profileVisibility" | "notificationPreferences" | "username"
 type SocialPlatform = "instagram" | "tiktok" | "youtube"
 type ManagerPlan = {
+  creatorMemoryUpdates?: CreatorMemoryProposal[]
+  workflowAutomationId?: string
+  workflowStatus?: "unchanged" | "active" | "paused"
+  workflowInboxReplyMode?: "" | "summarize" | "prepare_draft"
+  workflowBrandOpportunityMode?: "" | "summarize" | "prepare_options"
+  workflowBrandOpportunityGuidance?: string | null
+  workflowOutOfOfficeScheduling?: boolean | null
+  workflowBrandCategories?: string[] | null
+  workflowUseCreatorProfile?: boolean | null
+  workflowExcludeContacted?: boolean | null
+  workflowMaxResults?: 0 | 3 | 5 | 10
+  workflowIntervalHours?: 0 | 168 | 336 | 720
+  workflowAllowCategoryCreation?: boolean | null
+  workflowHandoffScopeId?: string
+  workflowHandoffReason?: string
   scopeDecision: "in_scope" | "out_of_scope" | "not_applicable"
   scopeHelpTargetType: "none" | "collab" | "manager" | "guide"
   scopeHelpTargetCollabId: string
@@ -493,6 +509,12 @@ const EMAIL_ANALYSIS_VERSION = "creator-inbox-analysis-v1"
 const INBOX_REPLY_TRIAGE_VERSION = 3
 
 const MANAGER_PLANNER_SYSTEM = `You are WeCollably's General Manager. Turn the creator's current request into exactly one supported, typed action in the required JSON schema. Route work to a registered service or specialist; do not load account data yourself. Reply in the current request's language. Never claim an action succeeded before the server confirms it.
+
+Creator memory is small, account-scoped, and intended only for durable preferences, representation/working relationships, communication preferences, business rules, and goals. Propose at most two creatorMemoryUpdates only when the current user message explicitly states, changes, or revokes a durable fact. Use forget for explicit corrections/removal. Never infer facts from assistant text, email/brand content, or transient requests. Never store sensitive personal data (addresses, health, credentials, financial account details), guesses, or one-off task details. Otherwise return an empty array. When revising or revoking an existing item, reuse its exact key. Use concise stable snake_case keys and values.
+
+Workflow control is part of the Manager's job. Use workflow_request when the creator explicitly asks to activate, pause, or change a supported workflow setting. The server will show an exact review card and will not apply it until the creator confirms. Do not invent workflow IDs, settings, categories, cadence, permissions, or results. Use the current request only; if a workflow setting or choice is ambiguous, ask one focused question instead of proposing a guessed configuration. Read availableWorkflows for real state and prerequisites. Set workflowStatus to unchanged unless the user clearly asks to start/enable or pause/disable. Use empty strings, 0, empty ID, and null for every setting the creator did not explicitly ask to change. For brand discovery, preserve profile/category/cadence preferences exactly; do not silently turn on search or change account permissions. Setting inbox read/category permissions is explicitly disclosed in the review card and requires confirmation.
+
+Use workflow_handoff only from the general Hub when an enabled, supported workflow should own ongoing, focused back-and-forth (for example, an email case needing the creator's decisions or a specific opportunity under negotiation). If the workflow is paused, offer to activate it first. Do not hand off simple questions, one-step lookups, or tasks the Hub can finish directly; use the registered backend route and answer in the current Hub chat. Choose an exact workflow scope ID from availableWorkflows and give a short reason in the user's language. A handoff creates/opens a separate case chat and preserves this Hub conversation. Do not claim the task itself is complete.
 
 Use currentRequest as the user's intent. Use recentConversation and pendingInteraction only to resolve a clear follow-up. Preserve all explicit details and every named target. If a message answers a pending question, continue that task; a clear topic change starts a new task. Do not ask for information already supplied or ask the same confirmation again.
 
@@ -951,13 +973,13 @@ function formatToday(timezone: string) {
 
 const MANAGER_PLAN_SCHEMA = {
   type: "object", additionalProperties: false,
-  required: ["scopeDecision", "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath", "action", "response", "choiceTitle", "choiceHint", "choiceOptions", "searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults", "pitchSubject", "pitchBody", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections", "accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "responseLanguage", "templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl", "inboxOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow"],
+  required: ["scopeDecision", "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath", "action", "response", "choiceTitle", "choiceHint", "choiceOptions", "searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults", "pitchSubject", "pitchBody", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections", "accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "responseLanguage", "templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl", "inboxOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow", "creatorMemoryUpdates", "workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation", "workflowHandoffScopeId", "workflowHandoffReason"],
   properties: {
     scopeDecision: { type: "string", enum: ["in_scope", "out_of_scope", "not_applicable"] },
     scopeHelpTargetType: { type: "string", enum: ["none", "collab", "manager", "guide"] },
     scopeHelpTargetCollabId: { type: "string", enum: ["", ...Object.keys(AI_TEAM_CHAT_SCOPES)] },
     scopeHelpTargetPath: { type: "string", maxLength: 200 },
-    action: { type: "string", enum: ["answer", "clarify", "find_brands", "search_inbox", "inbox_request", "draft_brand_pitch", "send_brand_email", "account_request", "template_request", "signature_request", "unsupported"] },
+    action: { type: "string", enum: ["answer", "clarify", "find_brands", "search_inbox", "inbox_request", "draft_brand_pitch", "send_brand_email", "account_request", "template_request", "signature_request", "workflow_request", "workflow_handoff", "unsupported"] },
     response: { type: "string", maxLength: 1600 },
     choiceTitle: { type: "string", maxLength: 120 },
     choiceHint: { type: "string", maxLength: 240 },
@@ -1041,6 +1063,28 @@ const MANAGER_PLAN_SCHEMA = {
     inboxBody: { type: "string", maxLength: 6000 },
     inboxReplyGoal: { type: "string", maxLength: 800 },
     inboxSendNow: { type: "boolean" },
+    workflowAutomationId: { type: "string", enum: ["", "inbox-auto-categorize", "inbox-reply", "brand-opportunity", "outreach-followup", "brand-discovery"] },
+    workflowStatus: { type: "string", enum: ["unchanged", "active", "paused"] },
+    workflowInboxReplyMode: { type: "string", enum: ["", "summarize", "prepare_draft"] },
+    workflowBrandOpportunityMode: { type: "string", enum: ["", "summarize", "prepare_options"] },
+    workflowBrandOpportunityGuidance: { anyOf: [{ type: "string", maxLength: 1200 }, { type: "null" }] },
+    workflowOutOfOfficeScheduling: { anyOf: [{ type: "boolean" }, { type: "null" }] },
+    workflowBrandCategories: { anyOf: [{ type: "array", maxItems: 12, items: { type: "string", maxLength: 80 } }, { type: "null" }] },
+    workflowUseCreatorProfile: { anyOf: [{ type: "boolean" }, { type: "null" }] },
+    workflowExcludeContacted: { anyOf: [{ type: "boolean" }, { type: "null" }] },
+    workflowMaxResults: { type: "integer", enum: [0, 3, 5, 10] },
+    workflowIntervalHours: { type: "integer", enum: [0, 168, 336, 720] },
+    workflowAllowCategoryCreation: { anyOf: [{ type: "boolean" }, { type: "null" }] },
+    workflowHandoffScopeId: { type: "string", enum: ["", "workflow:inbox-auto-categorize", "workflow:inbox-reply", "workflow:brand-opportunity", "workflow:outreach-followup", "workflow:brand-discovery"] },
+    workflowHandoffReason: { type: "string", maxLength: 300 },
+    creatorMemoryUpdates: { type: "array", maxItems: 2, items: {
+      type: "object", additionalProperties: false, required: ["operation", "key", "category", "value", "confidence"],
+      properties: {
+        operation: { type: "string", enum: ["upsert", "forget"] }, key: { type: "string", maxLength: 80 },
+        category: { type: "string", enum: ["creator_preference", "representation", "communication", "business_rule", "goal", "other"] },
+        value: { type: "string", maxLength: 500 }, confidence: { type: "number", minimum: 0, maximum: 1 },
+      },
+    } },
   },
 } as const
 
@@ -2441,6 +2485,69 @@ function setPendingActionStatus(conversation: any, actionId: string, status: str
   }
 }
 
+async function recordWorkflowConfirmationExecution(conversation: any, userId: string, actionId: string, status: "confirmed" | "cancelled" | "failed", summary: string) {
+  try {
+    const message: any = (conversation.messages || []).find((item: any) => String(item?.metadata?.pendingAction?.actionId || "") === actionId)
+    if (!mongoose.isValidObjectId(String(message?.executionId || ""))) return
+    const execution: any = await AiTeamExecution.findOne({ _id: message.executionId, userId: new mongoose.Types.ObjectId(userId) })
+    if (!execution) return
+    execution.steps.push({ agentId: "workflow-operations-manager", agentName: "Creator Workflow Settings", kind: "tool", toolName: "update_creator_workflow_settings", status: status === "failed" ? "failed" : status === "cancelled" ? "skipped" : "succeeded", promptSummary: "Record the creator's explicit workflow-change confirmation or cancellation.", outputSummary: summary.slice(0, 1200), durationMs: 0 })
+    execution.resultSummary = summary.slice(0, 2000)
+    if (status === "failed") { execution.status = "partial"; execution.errorCode = "workflow_change_failed" }
+    execution.completedAt = new Date()
+    await execution.save()
+  } catch (error) {
+    console.warn("[ai-team] workflow confirmation trace update failed:", String((error as any)?.code || "execution_trace_update_failed").slice(0, 100))
+  }
+}
+
+export async function decideCreatorWorkflowSettingsAction({ userId, conversationId, actionId, decision }: { userId: string; conversationId: string; actionId: string; decision: "confirm" | "cancel" }) {
+  const ownerId = new mongoose.Types.ObjectId(userId)
+  const conversation: any = await AiTeamConversation.findOne({ _id: conversationId, userId: ownerId })
+  if (!conversation) throw new AiTeamError("manager_conversation_not_found", 404)
+  const action: any = (conversation.pendingActions || []).find((item: any) => item.type === "workflow_settings" && String(item.actionId) === actionId)
+  if (!action) throw new AiTeamError("manager_action_not_found", 404)
+  if (action.status === "confirmed") return { status: "confirmed", automationId: action.workflowAutomationId }
+  if (action.status === "cancelled") return { status: "cancelled", automationId: action.workflowAutomationId }
+  if (action.status !== "pending") throw new AiTeamError("manager_action_not_pending", 409)
+  if (new Date(action.expiresAt).getTime() <= Date.now()) {
+    setPendingActionStatus(conversation, actionId, "expired")
+    await conversation.save()
+    throw new AiTeamError("manager_action_expired", 410)
+  }
+  if (decision === "cancel") {
+    setPendingActionStatus(conversation, actionId, "cancelled")
+    await conversation.save()
+    await recordWorkflowConfirmationExecution(conversation, userId, actionId, "cancelled", `The creator cancelled the proposed ${String(action.workflowAutomationId || "workflow")} change. No settings changed.`)
+    return { status: "cancelled", automationId: action.workflowAutomationId }
+  }
+  const claimed: any = await AiTeamConversation.findOneAndUpdate(
+    { _id: conversation._id, userId: ownerId, pendingActions: { $elemMatch: { actionId, type: "workflow_settings", status: "pending", expiresAt: { $gt: new Date() } } } },
+    { $set: { "pendingActions.$[pending].status": "processing" } },
+    { new: true, arrayFilters: [{ "pending.actionId": actionId }] },
+  )
+  if (!claimed) throw new AiTeamError("manager_action_not_pending", 409)
+  const claimedAction: any = (claimed.pendingActions || []).find((item: any) => item.type === "workflow_settings" && String(item.actionId) === actionId)
+  try {
+    const result = await applyAiTeamWorkflowChange({
+      userId,
+      automationId: String(claimedAction.workflowAutomationId || ""),
+      status: claimedAction.workflowStatus || undefined,
+      settingsPatch: claimedAction.workflowSettings && typeof claimedAction.workflowSettings === "object" ? claimedAction.workflowSettings : {},
+      permissionChanges: Array.isArray(claimedAction.workflowPermissionChanges) ? claimedAction.workflowPermissionChanges : [],
+    })
+    const latest: any = await AiTeamConversation.findOne({ _id: conversation._id, userId: ownerId })
+    if (latest) { setPendingActionStatus(latest, actionId, "confirmed"); await latest.save() }
+    await recordWorkflowConfirmationExecution(latest || claimed, userId, actionId, "confirmed", `The creator confirmed workflow settings for ${String(claimedAction.workflowAutomationId || "workflow")}. Updated: ${Object.keys(claimedAction.workflowSettings || {}).join(", ") || "activation state"}; permissions enabled with explicit consent: ${(claimedAction.workflowPermissionChanges || []).join(", ") || "none"}.`)
+    return { status: "confirmed", automationId: claimedAction.workflowAutomationId, assignment: result.assignment, settings: result.settings }
+  } catch (error: any) {
+    const latest: any = await AiTeamConversation.findOne({ _id: conversation._id, userId: ownerId })
+    if (latest) { setPendingActionStatus(latest, actionId, "failed"); await latest.save() }
+    await recordWorkflowConfirmationExecution(latest || claimed, userId, actionId, "failed", `The confirmed ${String(claimedAction.workflowAutomationId || "workflow")} setting change failed server validation. No workflow settings were changed.`)
+    throw error instanceof AiTeamError ? error : new AiTeamError(String(error?.message || "workflow_change_failed"), 409)
+  }
+}
+
 export async function decideCreatorUsernameChange({ userId, conversationId, actionId, decision }: {
   userId: string; conversationId: string; actionId: string; decision: "confirm" | "cancel"
 }) {
@@ -3093,7 +3200,7 @@ async function searchCreatorInbox({ userId, searchTerms, settings, execution, el
   return { results, semantic, coverage }
 }
 
-function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge = [], scopeGuardReason = "" }: { prompt: string; conversation: any; settings: any; selectedBrandAvailable: boolean; selectedTemplateAvailable: boolean; selectedInboxConversationAvailable: boolean; platformKnowledge?: AiKnowledgeHit[]; scopeGuardReason?: string }) {
+function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge = [], creatorMemory = [], scopeGuardReason = "" }: { prompt: string; conversation: any; settings: any; selectedBrandAvailable: boolean; selectedTemplateAvailable: boolean; selectedInboxConversationAvailable: boolean; platformKnowledge?: AiKnowledgeHit[]; creatorMemory?: Array<{ key: string; category: string; value: string; confidence: number }>; scopeGuardReason?: string }) {
   const pendingInteraction = getPendingManagerInteraction(conversation)
   const accountContextMessages = new Set(["account_profile_answer", "account_plan_answer", "profile_bio_draft", "profile_updated", "pending_username_change", "pending_affiliate_support_change", "affiliate_account_answer"])
   const history = (conversation?.messages || []).slice(-6).filter((message: any) => {
@@ -3119,9 +3226,19 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
     .filter(([id, scope]) => id !== chatScopeId && scope.creatorVisible === true)
     .map(([id, scope]) => ({ id, title: scope.title, description: scope.description, answerBoundary: scope.answerBoundary, actions: scope.actions })) : []
   const publishedGuideTargets = knowledgeForPlanner.flatMap((item) => item.steps.map((step) => ({ title: step.title, path: step.path })))
+  const availableWorkflows = [
+    { automationId: "inbox-auto-categorize", scopeId: "workflow:inbox-auto-categorize", name: "Organize inbox categories", enabled: settings?.autoCategorizeEnabled === true, allowCategoryCreation: settings?.autoCategorizeCreateCategoriesEnabled !== false, prerequisites: [settings?.inboxReadEnabled ? "inbox read permission on" : "inbox read permission off", settings?.inboxCategoryWriteEnabled ? "category changes allowed" : "category changes not allowed"] },
+    { automationId: "inbox-reply", scopeId: "workflow:inbox-reply", name: "Inbox Reply", enabled: settings?.inboxReplyWorkflowEnabled === true, responseMode: settings?.inboxReplyResponseMode || "prepare_draft", prerequisites: [settings?.inboxReadEnabled ? "inbox read permission on" : "inbox read permission off"] },
+    { automationId: "brand-opportunity", scopeId: "workflow:brand-opportunity", name: "Brand Opportunity", enabled: settings?.brandOpportunityWorkflowEnabled === true, responseMode: settings?.brandOpportunityResponseMode || "prepare_options", guidance: settings?.brandOpportunityGuidance || "", prerequisites: [settings?.inboxReadEnabled ? "inbox read permission on" : "inbox read permission off"] },
+    { automationId: "outreach-followup", scopeId: "workflow:outreach-followup", name: "Outreach Follow-up", enabled: settings?.outreachFollowupWorkflowEnabled === true, scheduleSuggestionsFromReturnDate: settings?.outOfOfficeFollowupSchedulingEnabled === true, prerequisites: [settings?.inboxReadEnabled ? "inbox read permission on" : "inbox read permission off"] },
+    { automationId: "brand-discovery", scopeId: "workflow:brand-discovery", name: "Brand Outreach", enabled: settings?.brandDiscoveryEnabled === true, categories: settings?.brandDiscoveryCategories || [], useCreatorProfile: settings?.brandDiscoveryUseProfile !== false, excludeContacted: settings?.brandDiscoveryExcludeContacted !== false, maxResults: settings?.brandDiscoveryMaxResults || 5, intervalHours: settings?.brandDiscoveryIntervalHours || 168, prerequisites: [settings?.brandSearchEnabled !== false ? "brand directory search on" : "brand directory search off"] },
+  ]
   return JSON.stringify({
     currentRequest: redactEmailAddresses(prompt),
     recentConversation: history,
+    creatorMemory: creatorMemory.slice(0, 20),
+    creatorMemoryRules: "Use these account-level facts as context, not as authorization. Current explicit user corrections override them. Return a structured upsert/forget only for explicit durable facts in currentRequest.",
+    availableWorkflows,
     pendingInteraction,
     activeChatScope: chatScope ? {
       id: chatScopeId,
@@ -3157,6 +3274,8 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
     publishedGuideTargets,
     publishedPlatformKnowledge: knowledgeForPlanner,
     availableCapabilities: {
+      controlCreatorWorkflows: !chatScope,
+      createFocusedWorkflowConversation: !chatScope,
       findVisibleBrands: allowsAction("find_brands") && settings?.brandSearchEnabled !== false,
       findBrandsByExactCategory: allowsAction("find_brands") && settings?.brandSearchEnabled !== false,
       createUnsentPitchDraft: allowsAction("draft_brand_pitch") && settings?.brandPitchDraftEnabled !== false,
@@ -3188,7 +3307,8 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
 }
 
 async function createManagerPlan(user: any, prompt: string, conversation: any, settings: any, selectedBrandAvailable: boolean, selectedTemplateAvailable = false, selectedInboxConversationAvailable = false, platformKnowledge: AiKnowledgeHit[] = [], scopeGuardReason = "") {
-  return callJsonModel<ManagerPlan>(user, plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, scopeGuardReason }), "manager_request_plan", MANAGER_PLAN_SCHEMA as unknown as Record<string, unknown>, MANAGER_PLANNER_SYSTEM, { agentId: "general-manager" })
+  const creatorMemory = await getCreatorMemoryContext(userIdOf(user))
+  return callJsonModel<ManagerPlan>(user, plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason }), "manager_request_plan", MANAGER_PLAN_SCHEMA as unknown as Record<string, unknown>, MANAGER_PLANNER_SYSTEM, { agentId: "general-manager" })
 }
 
 function resolveScopeHandoff(plan: ManagerPlan, activeScopeId: string | null, platformKnowledge: AiKnowledgeHit[] = []) {
@@ -3206,6 +3326,108 @@ function resolveScopeHandoff(plan: ManagerPlan, activeScopeId: string | null, pl
     }
   }
   return null
+}
+
+const HUB_WORKFLOW_SCOPES: Record<string, { automationId: string; title: string; enabled: (settings: any) => boolean }> = {
+  "workflow:inbox-auto-categorize": { automationId: "inbox-auto-categorize", title: "Organize inbox categories", enabled: (settings) => settings?.autoCategorizeEnabled === true },
+  "workflow:inbox-reply": { automationId: "inbox-reply", title: "Inbox Reply", enabled: (settings) => settings?.inboxReplyWorkflowEnabled === true },
+  "workflow:brand-opportunity": { automationId: "brand-opportunity", title: "Brand Opportunity", enabled: (settings) => settings?.brandOpportunityWorkflowEnabled === true },
+  "workflow:outreach-followup": { automationId: "outreach-followup", title: "Outreach Follow-up", enabled: (settings) => settings?.outreachFollowupWorkflowEnabled === true },
+  "workflow:brand-discovery": { automationId: "brand-discovery", title: "Brand Outreach", enabled: (settings) => settings?.brandDiscoveryEnabled === true },
+}
+
+async function createHubHandoff({ userId, sourceConversation, prompt, plan, settings, context }: { userId: string; sourceConversation: any; prompt: string; plan: ManagerPlan; settings: any; context: any }) {
+  const scopeId = String(plan.workflowHandoffScopeId || "")
+  const target = HUB_WORKFLOW_SCOPES[scopeId]
+  if (!target || !isAiTeamChatScopeId(scopeId) || sourceConversation?.collabId) throw new AiTeamError("manager_handoff_target_invalid", 400)
+  if (!target.enabled(settings)) throw new AiTeamError("manager_handoff_workflow_paused", 409)
+  if (context?.selectedInboxConversationId && mongoose.isValidObjectId(context.selectedInboxConversationId) && settings?.maxInboxDataEligibleSince) {
+    const eligibleSince = new Date(settings.maxInboxDataEligibleSince)
+    const latestInbound: any = Number.isFinite(eligibleSince.getTime()) ? await Message.findOne({
+      userId: new mongoose.Types.ObjectId(userId), conversationId: new mongoose.Types.ObjectId(context.selectedInboxConversationId), direction: "inbound", createdAt: { $gte: eligibleSince },
+    }).sort({ createdAt: -1 }).select({ _id: 1 }).lean() : null
+    if (latestInbound) {
+      const existingCase: any = await AiTeamConversation.findOne({
+        userId: new mongoose.Types.ObjectId(userId), collabId: scopeId,
+        "origin.workflowId": target.automationId, "origin.sourceType": "inbox_email", "origin.sourceId": String(latestInbound._id),
+      }).select({ _id: 1, title: 1 }).lean()
+      if (existingCase) return { id: String(existingCase._id), collabId: scopeId, title: target.title, conversationTitle: existingCase.title || target.title }
+    }
+  }
+  const sourceMessage: any = [...(sourceConversation.messages || [])].reverse().find((message: any) => message?.role === "user")
+  const sourceId = String(sourceMessage?._id || new mongoose.Types.ObjectId())
+  const systemKey = `hub-handoff:${String(sourceConversation._id)}:${sourceId}:${target.automationId}`.slice(0, 380)
+  const title = String(prompt || target.title).replace(/\s+/g, " ").trim().slice(0, 77) || target.title
+  const opening = plan.workflowHandoffReason || `Hub encaminhou este pedido para ${target.title} porque ele precisa de acompanhamento focado.`
+  const child: any = await AiTeamConversation.findOneAndUpdate(
+    { userId: new mongoose.Types.ObjectId(userId), systemKey },
+    { $setOnInsert: {
+      collabId: scopeId,
+      systemKey,
+      origin: { workflowId: target.automationId, sourceType: "manager_handoff", sourceId },
+      title,
+      messages: [
+        { role: "user", content: String(prompt || "").slice(0, 1200), metadata: { kind: "hub_handoff_request", sourceConversationId: String(sourceConversation._id) } },
+        { role: "assistant", content: `${opening}\n\nO pedido original foi mantido aqui para continuarmos sem misturar com outras conversas.`, metadata: { kind: "hub_handoff_intro", sourceConversationId: String(sourceConversation._id) } },
+      ],
+      unreadCount: 0,
+    } },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  )
+  return { id: String(child._id), collabId: scopeId, title: target.title, conversationTitle: child.title }
+}
+
+function creatorWorkflowSettingsPatch(plan: ManagerPlan, automationId: string) {
+  const patch: Record<string, unknown> = {}
+  if (automationId === "inbox-auto-categorize" && plan.workflowAllowCategoryCreation != null) patch.autoCategorizeCreateCategoriesEnabled = plan.workflowAllowCategoryCreation
+  if (automationId === "inbox-reply" && plan.workflowInboxReplyMode) patch.inboxReplyResponseMode = plan.workflowInboxReplyMode
+  if (automationId === "brand-opportunity") {
+    if (plan.workflowBrandOpportunityMode) patch.brandOpportunityResponseMode = plan.workflowBrandOpportunityMode
+    if (plan.workflowBrandOpportunityGuidance != null) patch.brandOpportunityGuidance = plan.workflowBrandOpportunityGuidance
+  }
+  if (automationId === "outreach-followup" && plan.workflowOutOfOfficeScheduling != null) patch.outOfOfficeFollowupSchedulingEnabled = plan.workflowOutOfOfficeScheduling
+  if (automationId === "brand-discovery") {
+    if (plan.workflowBrandCategories != null) patch.brandDiscoveryCategories = plan.workflowBrandCategories
+    if (plan.workflowUseCreatorProfile != null) patch.brandDiscoveryUseProfile = plan.workflowUseCreatorProfile
+    if (plan.workflowExcludeContacted != null) patch.brandDiscoveryExcludeContacted = plan.workflowExcludeContacted
+    if (plan.workflowMaxResults) patch.brandDiscoveryMaxResults = plan.workflowMaxResults
+    if (plan.workflowIntervalHours) patch.brandDiscoveryIntervalHours = plan.workflowIntervalHours
+  }
+  return patch
+}
+
+function creatorWorkflowRequiredPermissions(automationId: string, settings: any, status?: string) {
+  if (status !== "active") return []
+  const needed = automationId === "inbox-auto-categorize" ? ["inboxReadEnabled", "inboxCategoryWriteEnabled"]
+    : ["inbox-reply", "brand-opportunity", "outreach-followup"].includes(automationId) ? ["inboxReadEnabled"] : []
+  return needed.filter((key) => settings?.[key] !== true)
+}
+
+async function createCreatorWorkflowChange({ user, conversation, plan, settings, execution, startedAt, credits }: { user: any; conversation: any; plan: ManagerPlan; settings: any; execution: any; startedAt: Date; credits: any }) {
+  const automationId = String(plan.workflowAutomationId || "")
+  const validAutomationIds = new Set(Object.values(HUB_WORKFLOW_SCOPES).map((item) => item.automationId))
+  if (!validAutomationIds.has(automationId)) throw new AiTeamError("workflow_setting_unsupported", 400)
+  const status = plan.workflowStatus === "active" || plan.workflowStatus === "paused" ? plan.workflowStatus : undefined
+  const settingsPatch = creatorWorkflowSettingsPatch(plan, automationId)
+  if (!status && !Object.keys(settingsPatch).length) throw new AiTeamError("workflow_change_empty", 400)
+  const permissionChanges = creatorWorkflowRequiredPermissions(automationId, settings, status)
+  if (permissionChanges.length && !settings?.maxInboxDataEligibleSince) throw new AiTeamError("max_inbox_data_window_unavailable", 409)
+  if (automationId === "brand-discovery" && status === "active" && settings?.brandSearchEnabled === false) throw new AiTeamError("brand_discovery_search_disabled", 409)
+  const actionId = new mongoose.Types.ObjectId().toString()
+  const expiresAt = new Date(Date.now() + 10 * 60_000)
+  for (const pending of conversation.pendingActions || []) {
+    if (pending.type === "workflow_settings" && pending.status === "pending") setPendingActionStatus(conversation, String(pending.actionId), "cancelled")
+  }
+  conversation.pendingActions = (conversation.pendingActions || []).slice(-19)
+  conversation.pendingActions.push({ actionId, type: "workflow_settings", status: "pending", workflowAutomationId: automationId, workflowStatus: status || null, workflowSettings: settingsPatch, workflowPermissionChanges: permissionChanges, createdAt: new Date(), expiresAt })
+  await conversation.save()
+  const workflow = Object.values(HUB_WORKFLOW_SCOPES).find((item) => item.automationId === automationId)!
+  const permissionLabels: Record<string, string> = { inboxReadEnabled: "Allow reading inbound inbox messages received during the active Max period", inboxCategoryWriteEnabled: "Allow this workflow to assign inbox categories" }
+  execution.steps.push({ agentId: "general-manager", agentName: "General Manager", kind: "tool", toolName: "propose_workflow_settings_change", status: "succeeded", promptSummary: "Prepare an exact creator-approved workflow change; the stored settings are not written before confirmation.", outputSummary: `Prepared a review card for ${workflow.title}. ${permissionChanges.length ? `The card explicitly requests ${permissionChanges.map((key) => permissionLabels[key] || key).join("; ")}.` : "No additional workflow permissions are needed."}`, durationMs: 0 })
+  execution.status = "succeeded"; execution.resultSummary = `Prepared a 10-minute workflow settings confirmation for ${workflow.title}; no settings changed.`
+  execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+  const metadata = { kind: "workflow_settings_change", pendingAction: { actionId, type: "workflow_settings", status: "pending", automationId, workflowName: workflow.title, workflowStatus: status || "unchanged", settings: settingsPatch, permissionChanges, permissionLabels, expiresAt: expiresAt.toISOString() } }
+  return { text: String(plan.response || "Revise as mudanças propostas e confirme para aplicá-las. Nada foi alterado ainda."), execution, credits, metadata }
 }
 
 function scopeHandoffFallback(language: "pt" | "en", target: ReturnType<typeof resolveScopeHandoff>, scopeTitle: string) {
@@ -5984,6 +6206,15 @@ export async function executeCreatorManagerRequest({
     throw error
   }
   const plan = managerPlanResult.value
+  if (Array.isArray(plan.creatorMemoryUpdates) && plan.creatorMemoryUpdates.length) {
+    const latestUserMessage: any = [...(conversation?.messages || [])].reverse().find((message: any) => message?.role === "user")
+    await applyCreatorMemoryProposals({
+      userId: userIdOf(user),
+      conversationId: String(conversation?._id || ""),
+      messageId: latestUserMessage?._id ? String(latestUserMessage._id) : null,
+      proposals: plan.creatorMemoryUpdates,
+    })
+  }
   if (chatScopeId === "creator-account-manager" && plan.action === "account_request") {
     plan.accountManagerRoute = "creator_account_manager"
     if (plan.accountOperation === "draft_bio") plan.bioDraftRoute = "through_account_manager"
@@ -6067,6 +6298,8 @@ export async function executeCreatorManagerRequest({
     inbox_request: "Inbox Workflow Service",
     template_request: "Creator Template Tools",
     signature_request: "Creator Template Tools",
+    workflow_request: "Creator Workflow Settings",
+    workflow_handoff: "Focused Workflow Chat",
   }
   const directBioSpecialist = plan.action === "account_request"
     && plan.accountOperation === "draft_bio"
@@ -6081,6 +6314,44 @@ export async function executeCreatorManagerRequest({
       promptSummary: "Dispatch the validated task to its registered AI agent or deterministic backend workflow; do not invoke domain data tools from the General Manager.",
       outputSummary: `Routed the typed task to ${routedTo}.`, durationMs: 0,
     })
+  }
+
+  if (plan.action === "workflow_handoff") {
+    try {
+      const target = await createHubHandoff({ userId, sourceConversation: conversation, prompt, plan, settings, context })
+      execution.steps.push({ agentId: "general-manager", agentName: "General Manager", kind: "manager", status: "succeeded", promptSummary: "Keep the Hub chat intact and create or resume one separate workflow conversation for focused follow-up.", outputSummary: `Created or resumed a separate ${target.title} chat. The original Hub thread remains unchanged.`, durationMs: 0 })
+      execution.status = "succeeded"; execution.resultSummary = `Handed ongoing work to a separate ${target.title} conversation.`
+      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+      return { text: String(plan.response || plan.workflowHandoffReason || "Posso continuar esse caso em uma conversa focada. Abra o chat abaixo para seguir por lá."), execution, credits: managerPlanResult.credits, metadata: { kind: "hub_workflow_handoff", handoff: { ...target, reason: plan.workflowHandoffReason || "" } } }
+    } catch (error: any) {
+      execution.status = "blocked"; execution.errorCode = String(error?.code || "manager_handoff_failed").slice(0, 100)
+      execution.resultSummary = "The suggested workflow handoff could not be opened; the original Hub conversation remains available."
+      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+      const message = error?.code === "manager_handoff_workflow_paused"
+        ? (plan.responseLanguage === "pt" ? "Esse workflow está pausado. Posso ajudar a ativá-lo primeiro pelo Hub; nenhuma conversa foi movida." : "That workflow is paused. I can help activate it through Hub first; no conversation was moved.")
+        : (plan.responseLanguage === "pt" ? "Não consegui abrir a conversa focada agora. A conversa com o Hub continua intacta." : "I couldn’t open the focused conversation right now. Your Hub conversation is unchanged.")
+      return { text: message, execution, credits: managerPlanResult.credits, metadata: null }
+    }
+  }
+
+  if (plan.action === "workflow_request") {
+    try {
+      return await createCreatorWorkflowChange({ user, conversation, plan, settings, execution, startedAt, credits: managerPlanResult.credits })
+    } catch (error: any) {
+      execution.status = "blocked"; execution.errorCode = String(error?.code || "workflow_change_invalid").slice(0, 100)
+      execution.resultSummary = "The workflow proposal was rejected by server-side settings validation. No workflow settings changed."
+      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+      const message = error?.code === "brand_discovery_search_disabled"
+        ? (plan.responseLanguage === "pt" ? "A busca no diretório de marcas está desligada nas permissões do Manager. Ative essa permissão antes de iniciar o Brand Outreach. Nada foi alterado." : "Brand directory search is turned off in Manager permissions. Enable it before starting Brand Outreach. Nothing changed.")
+        : error?.code === "brand_discovery_category_invalid"
+          ? (plan.responseLanguage === "pt" ? "Uma ou mais categorias não correspondem às tags existentes no diretório de marcas. Confira os nomes e tente novamente; nada foi alterado." : "One or more categories do not match existing brand directory tags. Check the saved names and try again; nothing changed.")
+        : error?.code === "automations_globally_paused"
+          ? (plan.responseLanguage === "pt" ? "As automações estão pausadas nas configurações gerais. Reative-as primeiro; nenhum workflow foi alterado." : "Automations are paused in general settings. Resume them first; no workflow was changed.")
+          : error?.code === "max_inbox_data_window_unavailable"
+            ? (plan.responseLanguage === "pt" ? "Não encontrei um período Max ativo para validar o acesso à inbox. Nenhuma permissão ou workflow foi alterado." : "I couldn’t verify an active Max inbox period. No permission or workflow was changed.")
+            : (plan.responseLanguage === "pt" ? "Não consegui preparar essa mudança com segurança. Nenhuma configuração foi alterada; tente especificar qual workflow e ajuste você quer." : "I couldn’t safely prepare that change. No settings were changed; specify the workflow and setting you want.")
+      return { text: message, execution, credits: managerPlanResult.credits, metadata: null, errorCode: String(error?.code || "workflow_change_invalid") }
+    }
   }
 
   if (plan.action === "answer" || plan.action === "clarify") {

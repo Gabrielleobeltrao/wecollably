@@ -11,7 +11,7 @@ const AiTeamAssignmentSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
   automationId: {
     type: String,
-    enum: ["max-inbox-auto-index", "inbox-auto-categorize", "inbox-digest", "inbound-triage", "auto-reply"],
+    enum: ["max-inbox-auto-index", "inbox-auto-categorize", "inbox-reply", "brand-opportunity", "outreach-followup", "brand-discovery"],
     required: true,
   },
   collabId: { type: String, required: true, maxlength: 80 },

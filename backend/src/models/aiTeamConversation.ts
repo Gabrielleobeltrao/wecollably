@@ -26,13 +26,13 @@ const AiTeamBrandSendBatchItemSchema = new Schema({
 
 const AiTeamConversationOriginSchema = new Schema({
   workflowId: { type: String, required: true, maxlength: 100 },
-  sourceType: { type: String, enum: ["inbox_email", "brand_opportunity", "campaign"], required: true },
+  sourceType: { type: String, enum: ["inbox_email", "brand_opportunity", "campaign", "manager_handoff"], required: true },
   sourceId: { type: String, required: true, maxlength: 180 },
 }, { _id: false })
 
 const AiTeamPendingActionSchema = new Schema({
   actionId: { type: String, required: true, maxlength: 48 },
-  type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "brand_email_batch_send", "inbox_action"], required: true },
+  type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "brand_email_batch_send", "inbox_action", "workflow_settings"], required: true },
   status: { type: String, enum: ["pending", "processing", "confirmed", "cancelled", "expired", "conflict", "failed"], default: "pending" },
   currentUsername: { type: String, default: null, maxlength: 30 },
   requestedUsername: { type: String, default: null, maxlength: 30 },
@@ -79,6 +79,10 @@ const AiTeamPendingActionSchema = new Schema({
   inboxDraftSourceMessageId: { type: Schema.Types.ObjectId, ref: "Message", default: null },
   inboxCategoryId: { type: Schema.Types.ObjectId, ref: "InboxCategory", default: null },
   inboxCategoryName: { type: String, default: null, maxlength: 40 },
+  workflowAutomationId: { type: String, default: null, maxlength: 80 },
+  workflowStatus: { type: String, enum: ["active", "paused", null], default: null },
+  workflowSettings: { type: Schema.Types.Mixed, default: null },
+  workflowPermissionChanges: { type: [String], default: [] },
   createdAt: { type: Date, default: Date.now },
   expiresAt: { type: Date, required: true },
   completedAt: { type: Date, default: null },

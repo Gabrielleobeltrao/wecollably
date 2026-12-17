@@ -1629,7 +1629,7 @@ export type AiTeamChatMessage = {
   content: string
   executionId: string | null
   metadata?: {
-    kind: "selector_response" | "brand_search_results" | "brand_send_clarification" | "brand_send_contact_picker" | "brand_email_sent" | "brand_email_batch_sent" | "inbox_search" | "inbox_indexed" | "inbox_action" | "inbox_thread_preview" | "inbox_conversation_picker" | "inbox_category_picker" | "inbox_category_created" | "inbox_reply_clarification" | "inbox_compose_clarification" | "inbox_reply_review" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker" | "creator_templates" | "creator_template_quota" | "creator_template_detail" | "creator_template_change" | "platform_knowledge" | "collab_scope_guidance"
+    kind: "selector_response" | "brand_search_results" | "brand_send_clarification" | "brand_send_contact_picker" | "brand_email_sent" | "brand_email_batch_sent" | "inbox_search" | "inbox_indexed" | "inbox_action" | "inbox_thread_preview" | "inbox_conversation_picker" | "inbox_category_picker" | "inbox_category_created" | "inbox_reply_clarification" | "inbox_compose_clarification" | "inbox_reply_review" | "email_draft_created" | "account_profile_answer" | "account_plan_answer" | "profile_updated" | "profile_bio_draft" | "pending_username_change" | "pending_affiliate_support_change" | "affiliate_account_answer" | "featured_work_picker" | "text_choice" | "profile_photo_actions" | "profile_banner_picker" | "creator_templates" | "creator_template_quota" | "creator_template_detail" | "creator_template_change" | "workflow_settings_change" | "hub_workflow_handoff" | "hub_handoff_intro" | "hub_handoff_request" | "platform_knowledge" | "collab_scope_guidance"
     brands?: Array<{ id: string; name: string; description: string; tags: string[]; matchedTerms?: string[]; eligibleContactCount: number; replyRate: number | null; estimatedHumanReplyRate?: number | null; relevanceScore?: number; platformSignals?: string[]; platformEvidenceConfidence?: "high" | "medium" | "limited" }>
     draftId?: string
     brandId?: string
@@ -1675,6 +1675,8 @@ export type AiTeamChatMessage = {
     targetCollabId?: string
     targetPath?: string
     targetLabel?: string
+    handoff?: { id: string; collabId: string; title: string; conversationTitle: string; reason: string }
+    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change" | "template_change" | "inbox_action" | "workflow_settings"; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; status: "pending" | "processing" | "confirmed" | "cancelled" | "expired" | "conflict" | "failed"; automationId?: string; workflowName?: string; workflowStatus?: "active" | "paused" | "unchanged"; settings?: Record<string, unknown>; permissionChanges?: string[]; permissionLabels?: Record<string, string>; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string; template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null } }
     template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }
     templates?: Array<{ id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null }>
     operation?: "list" | "quota" | "read" | "create" | "update" | "delete" | "search" | "filter" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize" | "create_category"
@@ -1693,7 +1695,6 @@ export type AiTeamChatMessage = {
     canSend?: boolean
     inboxDraft?: { conversationId: string | null; recipients: string[]; subject: string; html?: string; text?: string; categoryName?: string }
     messages?: Array<{ direction: "inbound" | "outbound"; body: string; createdAt: string; attachmentCount: number }>
-    pendingAction?: { actionId: string; type?: "username_change" | "affiliate_support_change" | "template_change" | "inbox_action"; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; status: "pending" | "processing" | "confirmed" | "cancelled" | "expired" | "conflict" | "failed"; currentUsername?: string; requestedUsername?: string; currentCode?: string | null; requestedCode?: string; requestedOwnerName?: string; domain?: string; changesRemaining?: number; expiresAt: string; template?: { id: string; name: string; title: string; type: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; typeLabel: string; body?: string; bodyPreview: string; attachments: Array<{ filename: string; contentType: string; size: number }>; updatedAt: string | null } }
   } | null
   execution?: Pick<AiTeamExecution, "id" | "status" | "intent" | "resultSummary" | "model" | "inputTokens" | "outputTokens" | "creditsCharged" | "estimatedCostUsd" | "durationMs" | "steps"> | null
   model?: string | null
@@ -1708,7 +1709,7 @@ export type AiTeamChatConversation = {
   id: string
   title: string
   collabId?: string | null
-  origin?: { workflowId: string; sourceType: "inbox_email" | "brand_opportunity" | "campaign"; sourceId: string } | null
+  origin?: { workflowId: string; sourceType: "inbox_email" | "brand_opportunity" | "campaign" | "manager_handoff"; sourceId: string } | null
   collabIdentity?: AiTeamCollabIdentity | null
   collaboratorIdentities?: Array<{ agentId: string; identity: AiTeamCollabIdentity }>
   updatedAt: string
@@ -1998,7 +1999,7 @@ export function transcribeCreatorManagerAudio(audio: Blob, durationMs: number) {
 }
 
 export function decideCreatorManagerAction(conversationId: string, actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) {
-  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled" | "failed" | "expired"; username?: string; domain?: string; code?: string; ownerName?: string; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; name?: string; templateType?: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; message?: string; sent?: number; failedCount?: number; conversationIds?: string[] }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
+  return aiTeamRequest<{ ok: boolean; status: "confirmed" | "cancelled" | "failed" | "expired"; username?: string; domain?: string; code?: string; ownerName?: string; automationId?: string; assignment?: any; operation?: "create" | "update" | "delete" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize"; name?: string; templateType?: "initial" | "followup" | "opened_noreply" | "signature"; signatureKey?: string; message?: string; sent?: number; failedCount?: number; conversationIds?: string[] }>(`manager/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, payload }),
   })
 }
@@ -2609,6 +2610,27 @@ export async function getAdminUser(id: string): Promise<AdminUserDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load user")
   return await res.json() as AdminUserDetail
+}
+
+export type AdminCreatorMemoryContext = {
+  platform: { account: Record<string, any>; creatorProfile: Record<string, any>; socialAccounts: Record<string, any>; addressCount: number; profileVisibility: Record<string, any> }
+  memory: Array<{ id: string; key: string; category: string; value: string; status: "active" | "forgotten"; confidence: number; sourceConversationId: string | null; sourceMessageId: string | null; lastMentionedAt: string; forgottenAt: string | null; revisions: Array<{ value: string; changedAt: string }>; createdAt: string; updatedAt: string }>
+  memoryEvents: Array<{ id: string; action: string; key: string; status: "succeeded" | "failed" | "skipped"; detail: string; conversationId: string | null; createdAt: string }>
+  conversations: Array<{ id: string; title: string; collabId: string | null; origin: any; createdAt: string; updatedAt: string; messages: Array<{ id: string; role: "user" | "assistant"; content: string; createdAt: string; executionId: string | null; model: string | null; creditsCharged: number }> }>
+  executions: Array<{ id: string; conversationId: string | null; automationId: string | null; trigger: string; status: string; intent: string; errorCode: string | null; requestSummary: string; resultSummary: string; model: string | null; creditsCharged: number; estimatedCostUsd: number | null; createdAt: string; completedAt: string | null }>
+}
+
+export async function getAdminUserAiContext(id: string): Promise<AdminCreatorMemoryContext> {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(id)}/ai-context`, { method: "GET", globalLoading: false })
+  if (!res.ok) throw new Error("Failed to load user AI context")
+  return await res.json() as AdminCreatorMemoryContext
+}
+
+export async function updateAdminCreatorMemory(userId: string, memoryId: string, body: { action: "forget" | "restore" | "update"; value?: string }) {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/ai-memory/${encodeURIComponent(memoryId)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error("Failed to update creator memory")
 }
 
 export async function grantAdminEmailAddon(userId: string, packKey: EmailAddonPack["key"], note = "") {
