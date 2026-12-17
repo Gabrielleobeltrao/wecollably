@@ -69,7 +69,45 @@ body,
   to { transform: scaleX(0); }
 }
 
+@keyframes collab-mascot-gaze {
+  0%, 35%, 100% { transform: translateX(0); }
+  42%, 48% { transform: translateX(4%); }
+  56%, 62% { transform: translateX(-4%); }
+  70% { transform: translateX(0); }
+}
+
+@keyframes collab-mascot-breathe {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.075); }
+}
+
+@keyframes collab-mascot-blink {
+  0%, 90%, 93%, 100% { transform: scaleY(1); }
+  91%, 92% { transform: scaleY(.08); }
+}
+
+.collab-mascot-breathe {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: collab-mascot-breathe 3.4s ease-in-out infinite;
+}
+
+.collab-mascot-gaze {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: collab-mascot-gaze 6.8s ease-in-out infinite;
+}
+
+.collab-mascot-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: collab-mascot-blink 5.7s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .collab-mascot-breathe,
+  .collab-mascot-gaze,
+  .collab-mascot-blink,
   .wecollably-in-app-toast,
   .wecollably-in-app-toast-progress {
     animation: none !important;
