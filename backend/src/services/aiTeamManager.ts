@@ -4953,6 +4953,8 @@ export async function classifyAndOrganizeInbox({
 
   let applied = 0
   const appliedLabels: string[] = []
+  let lowConfidenceSkipped = 0
+  let unmatchedCategorySkipped = 0
   if (canWrite) {
     for (const item of classified) {
       const conversation = messageByKey.get(item.key)
@@ -4960,6 +4962,8 @@ export async function classifyAndOrganizeInbox({
       const normalizedSuggestion = suggestedName.toLowerCase()
       const category = categoryByName.get(normalizedSuggestion)
       if (!conversation) continue
+      if (Number(item.confidence) < 0.55) lowConfidenceSkipped += 1
+      else if (!category) unmatchedCategorySkipped += 1
       // Keep overflowed new-category suggestions in the queue for the next
       // batch instead of marking them done without a label.
       const needsDeferredCategoryCreation = canCreate
@@ -5018,7 +5022,9 @@ export async function classifyAndOrganizeInbox({
     agentId: "inbox-classifier", agentName: "Inbox Classifier", kind: "tool", toolName: "create_or_assign_category",
     status: canWrite ? "succeeded" : "skipped",
     promptSummary: canWrite ? "Apply validated category IDs to unassigned conversations or refresh a category still owned by this automation; preserve manual labels." : "Category changes were not authorized; return suggestions without writing.",
-    outputSummary: canWrite ? `Applied ${applied} category changes and created ${newCategoryNames.length} category${newCategoryNames.length === 1 ? "" : "ies"}.` : "No categories were created or assigned because category changes are not enabled.",
+    outputSummary: canWrite
+      ? `Applied ${applied} category changes and created ${newCategoryNames.length} categor${newCategoryNames.length === 1 ? "y" : "ies"}.${lowConfidenceSkipped ? ` Left ${lowConfidenceSkipped} uncategorized because confidence was below 55%.` : ""}${unmatchedCategorySkipped ? ` Left ${unmatchedCategorySkipped} uncategorized because the suggested category was unavailable.` : ""}`
+      : "No categories were created or assigned because category changes are not enabled.",
     durationMs: canWrite ? Math.max(0, Date.now() - categoryWriteStartedAt) : 0,
   })
 
@@ -5052,7 +5058,7 @@ export async function classifyAndOrganizeInbox({
     : `I reviewed ${messages.length} pending conversations. Category changes are currently off, so these are suggestions only. Turn on “Create categories and organize inbox” in Manager settings to let me apply them.\n\n${suggestions.join("\n")}`
   execution.status = "succeeded"
   execution.intent = requestedBy === "chat" ? "inbox_categorization" : "inbox_auto_categorization"
-  execution.resultSummary = `Reviewed ${messages.length} threads; reused or created ${analysisResult.newAnalysisCount} message analyses; applied ${applied} labels; ${newCategoryNames.length} categories created.`
+  execution.resultSummary = `Reviewed ${messages.length} threads; reused or created ${analysisResult.newAnalysisCount} message analyses; applied ${applied} labels; ${newCategoryNames.length} categories created.${lowConfidenceSkipped ? ` ${lowConfidenceSkipped} left uncategorized for confidence below 55%.` : ""}${unmatchedCategorySkipped ? ` ${unmatchedCategorySkipped} left uncategorized because no matching category was available.` : ""}`
   execution.completedAt = new Date()
   execution.durationMs = Math.max(0, Date.now() - new Date(execution.startedAt || Date.now()).getTime())
   await execution.save()

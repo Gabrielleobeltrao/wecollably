@@ -895,53 +895,59 @@ export default function Inbox() {
     } catch { /* signed out */ }
     if (!user || !["Creator", "Adm"].includes(String(user.role || "")) || String(user.plan || "").toLowerCase() !== "max") return
 
-    let stream: EventSource | null = null
     let disposed = false
+    let showPresence = false
     const presenceTimers = inboxPresenceTimers.current
+    const stream = new EventSource(`${API_ORIGIN}/ai-team/manager/activity`, { withCredentials: true })
     void getCreatorManagerPresencePreference().then(({ collabsPresenceEnabled }) => {
-      if (disposed || !collabsPresenceEnabled) return
-      stream = new EventSource(`${API_ORIGIN}/ai-team/manager/activity`, { withCredentials: true })
-      stream.onmessage = (message) => {
-        if (seenInboxActivityIds.current.has(message.lastEventId)) return
-        seenInboxActivityIds.current.add(message.lastEventId)
-        if (seenInboxActivityIds.current.size > 200) seenInboxActivityIds.current.clear()
-        try {
-          const event = JSON.parse(message.data) as InboxActivityEvent
-          const createdAt = Date.parse(String(event.createdAt || ""))
-          if (event.eventType !== "entity_changed" || event.entityType !== "inbox_conversation" || !event.entityId || !Number.isFinite(createdAt) || Date.now() - createdAt > INBOX_ACTIVITY_TTL_MS) return
-          const changeMessage = event.changeType === "categorized"
-            ? `Categorized · ${String(event.entityLabel || "Inbox").slice(0, 40)}`
-            : "Removed inbox category"
-          const collabId = String(event.collabId || "inbox-classifier").slice(0, 80)
-          const collabName = String(event.collabName || "Inbox Collab").slice(0, 60)
-          const expiresAt = Date.now() + INBOX_ACTIVITY_TTL_MS
-          setInboxPresence(current => ({ ...current, [event.entityId!]: { message: changeMessage, expiresAt, collabId, collabName } }))
-          const previousTimer = presenceTimers.get(event.entityId)
-          if (previousTimer) window.clearTimeout(previousTimer)
-          presenceTimers.set(event.entityId, window.setTimeout(() => {
-            setInboxPresence(current => {
-              const next = { ...current }
-              if (next[event.entityId!]?.expiresAt === expiresAt) delete next[event.entityId!]
-              return next
-            })
-            presenceTimers.delete(event.entityId!)
-          }, INBOX_ACTIVITY_TTL_MS))
-
-          if (!inboxItemIdsRef.current.has(event.entityId)) {
-            setInboxActivityToast({ entityId: event.entityId, message: changeMessage, collabId, collabName })
-            if (inboxToastTimer.current) window.clearTimeout(inboxToastTimer.current)
-            inboxToastTimer.current = window.setTimeout(() => setInboxActivityToast(null), INBOX_ACTIVITY_TTL_MS)
-          }
-        } catch {
-          // A malformed event must not interrupt the inbox or the event stream.
-        }
-      }
+      if (!disposed) showPresence = collabsPresenceEnabled
     }).catch(() => {
       // Inbox remains usable if the optional Manager presence preference cannot be loaded.
     })
+    stream.onmessage = (message) => {
+      if (seenInboxActivityIds.current.has(message.lastEventId)) return
+      seenInboxActivityIds.current.add(message.lastEventId)
+      if (seenInboxActivityIds.current.size > 200) seenInboxActivityIds.current.clear()
+      try {
+        const event = JSON.parse(message.data) as InboxActivityEvent
+        const createdAt = Date.parse(String(event.createdAt || ""))
+        if (event.eventType !== "entity_changed" || event.entityType !== "inbox_conversation" || !event.entityId || !Number.isFinite(createdAt) || Date.now() - createdAt > INBOX_ACTIVITY_TTL_MS) return
+
+        // The category is already persisted when this event is emitted. Refresh
+        // the inbox data regardless of whether the user wants visual Collabs cues.
+        setRefreshKey(current => current + 1)
+        if (!showPresence) return
+
+        const changeMessage = event.changeType === "categorized"
+          ? `Categorized · ${String(event.entityLabel || "Inbox").slice(0, 40)}`
+          : "Removed inbox category"
+        const collabId = String(event.collabId || "inbox-classifier").slice(0, 80)
+        const collabName = String(event.collabName || "Inbox Collab").slice(0, 60)
+        const expiresAt = Date.now() + INBOX_ACTIVITY_TTL_MS
+        setInboxPresence(current => ({ ...current, [event.entityId!]: { message: changeMessage, expiresAt, collabId, collabName } }))
+        const previousTimer = presenceTimers.get(event.entityId)
+        if (previousTimer) window.clearTimeout(previousTimer)
+        presenceTimers.set(event.entityId, window.setTimeout(() => {
+          setInboxPresence(current => {
+            const next = { ...current }
+            if (next[event.entityId!]?.expiresAt === expiresAt) delete next[event.entityId!]
+            return next
+          })
+          presenceTimers.delete(event.entityId!)
+        }, INBOX_ACTIVITY_TTL_MS))
+
+        if (!inboxItemIdsRef.current.has(event.entityId)) {
+          setInboxActivityToast({ entityId: event.entityId, message: changeMessage, collabId, collabName })
+          if (inboxToastTimer.current) window.clearTimeout(inboxToastTimer.current)
+          inboxToastTimer.current = window.setTimeout(() => setInboxActivityToast(null), INBOX_ACTIVITY_TTL_MS)
+        }
+      } catch {
+        // A malformed event must not interrupt the inbox or the event stream.
+      }
+    }
     return () => {
       disposed = true
-      stream?.close()
+      stream.close()
       presenceTimers.forEach(timer => window.clearTimeout(timer))
       presenceTimers.clear()
       if (inboxToastTimer.current) window.clearTimeout(inboxToastTimer.current)
