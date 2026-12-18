@@ -6273,6 +6273,10 @@ export async function executeCreatorManagerRequest({
       responseLanguage, templateOperation: "", templateType: "", templateName: "", templateNewName: "", templateTitle: "", templateBody: "", templateImageUrl: "",
       inboxOperation: selectedInboxOperation, inboxSearchTerms: [], inboxFolder: "inbox", inboxDirection: "", inboxUnreadOnly: false, inboxFollowupOnly: false, inboxColdOnly: false, inboxHasAttachments: false, inboxSortBy: "newest", inboxDateFrom: "", inboxDateTo: "",
       inboxCategoryName: String(context.selectedInboxCategoryName || ""), inboxSubject: "", inboxBody: "", inboxReplyGoal: prompt, inboxSendNow: false,
+      hubTaskMemory: normalizeHubTaskMemory(conversation?.hubTaskMemory) || {
+        status: "active", domain: "inbox", objective: "Continue the selected inbox action",
+        decisions: [], openQuestions: [], nextStep: "Run the selected inbox action",
+      },
     } as ManagerPlan
     execution.steps.push({
       ...baseStep,
