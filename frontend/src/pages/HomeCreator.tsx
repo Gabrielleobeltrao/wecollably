@@ -11,6 +11,7 @@ import BrandPopup from "../components/BrandPopup"
 import SuggestBrandModal from "../components/SuggestBrandModal"
 import Portal from "../components/Portal"
 import { usePwaInstall } from "../components/PwaInstallProvider"
+import HomeCollabMessage from "../components/HomeCollabMessage"
 
 import type { Brand as ApiBrand } from "../lib/api"
 import { recommendFeaturedBrand } from "../lib/brand-reco"
@@ -531,13 +532,17 @@ export default function Home() {
       )}
 
       {/* ===== Header — greeting + unread ===== */}
-      <div className="flex items-start sm:items-center justify-between gap-3">
+      <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-bold text-[#2f2b54]">
             {greeting}{user?.firstName ? `, ${user.firstName}` : ""} 👋
           </h1>
           <p className="text-sm text-[#64748b] mt-1">{subtitle}</p>
         </div>
+        {user && (user.plan === "max" || (import.meta.env.DEV && user.email?.toLowerCase() === "demo@wecollably.com")) && <HomeCollabMessage
+          userId={user.id}
+          previewDemo={import.meta.env.DEV && user.email?.toLowerCase() === "demo@wecollably.com"}
+        />}
       </div>
 
       {/* ===== Quotas — logo abaixo da saudação: é o "como estou hoje"

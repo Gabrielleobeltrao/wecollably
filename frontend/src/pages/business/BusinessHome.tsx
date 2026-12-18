@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react"
-import { ArrowRight, Mail, MessageCircleReply, UsersRound } from "lucide-react"
+import { ArrowRight, FileText, Mail, MessageCircleReply, UsersRound } from "lucide-react"
 import { Link } from "react-router-dom"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
-import { getBusinessDashboardStats, getBusinessTeamActivityStats, type BusinessDashboardStats, type BusinessTeamActivityPeriod, type BusinessTeamActivityStats } from "../../lib/api"
+import { getBusinessDashboardStats, getBusinessTeamActivityStats, listBusinessEmailFormResponses, type BusinessDashboardStats, type BusinessTeamActivityPeriod, type BusinessTeamActivityStats } from "../../lib/api"
 
 const numberFormat = new Intl.NumberFormat("en-US")
 
@@ -23,6 +23,7 @@ export default function BusinessHome() {
   const [teamActivity, setTeamActivity] = useState<BusinessTeamActivityStats | null>(null)
   const [teamActivityLoading, setTeamActivityLoading] = useState(canReadInbox)
   const [teamActivityError, setTeamActivityError] = useState("")
+  const [formStats, setFormStats] = useState<{ sent: number; viewed: number; visits: number; submitted: number } | null>(null)
   const hour = new Date().getHours()
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"
 
@@ -59,6 +60,15 @@ export default function BusinessHome() {
     return () => { active = false }
   }, [canReadInbox, activityPeriod])
 
+  useEffect(() => {
+    if (!canReadInbox) { setFormStats(null); return }
+    let active = true
+    listBusinessEmailFormResponses({ page: 1, limit: 1 })
+      .then((result) => { if (active) setFormStats(result.stats) })
+      .catch(() => { if (active) setFormStats(null) })
+    return () => { active = false }
+  }, [canReadInbox])
+
   function valueFor(key: typeof statCards[number]["key"]) {
     if (!stats) return "—"
     if (key === "emailsReceived") return numberFormat.format(stats.emailsReceived)
@@ -91,6 +101,9 @@ export default function BusinessHome() {
       : stats.repliedConversations > 0
         ? `Your team has replied to ${numberFormat.format(stats.repliedConversations)} creator conversations. Keep the conversations moving.`
         : "Creator messages are coming in. A thoughtful reply can turn interest into a partnership."
+  const formVisitRate = formStats?.sent ? Math.round((formStats.viewed / formStats.sent) * 100) : 0
+  const formCompletionRate = formStats?.sent ? Math.round((formStats.submitted / formStats.sent) * 100) : 0
+  const formsAwaiting = formStats ? Math.max(0, formStats.sent - formStats.submitted) : 0
 
   return <section aria-label="Business home" className="mx-auto min-h-full max-w-7xl px-4 py-5 sm:px-7 sm:py-8 lg:px-10">
     <header>
@@ -109,6 +122,12 @@ export default function BusinessHome() {
           </article>)}
         </div>}
       </> : <p className="rounded-2xl border border-[#eae6f0] bg-white px-4 py-3 text-xs text-[#89839a]">Inbox activity is hidden because your team access does not include inbox permissions.</p>}
+
+      {canReadInbox && <section aria-label="Form shortcuts" className="mt-5 rounded-2xl border border-[#eae6f0] bg-white p-4 shadow-[0_4px_16px_rgba(47,43,84,0.035)] sm:p-5"><div className="mb-3 flex items-center justify-between gap-3"><div className="flex items-center gap-2"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f2edfa] text-[#7161a2]"><FileText size={15}/></span><div><h2 className="text-xs font-extrabold text-[#302b4e]">Forms</h2><p className="text-[9px] text-[#9690a4]">Activity at a glance</p></div></div><Link to="/business/forms?view=overview" className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold text-[#655393] hover:underline">Overview <ArrowRight size={12}/></Link></div><div className="grid grid-cols-3 gap-2">{[
+        { label: "Requests sent", detail: formStats ? `${numberFormat.format(formsAwaiting)} awaiting a response` : "Total form requests", value: formStats ? numberFormat.format(formStats.sent) : "—", href: "/business/forms?view=overview" },
+        { label: "Recipients visited", detail: formStats ? `${formVisitRate}% of sent requests` : "Opened forms", value: formStats ? numberFormat.format(formStats.viewed) : "—", href: "/business/forms?view=overview" },
+        { label: "Responses", detail: formStats ? `${formCompletionRate}% completion rate` : "Submitted answers", value: formStats ? numberFormat.format(formStats.submitted) : "—", href: "/business/forms?view=responses&status=submitted" },
+      ].map((item, index) => <Link key={item.label} to={item.href} className="group min-w-0 rounded-xl border border-[#f0edf5] bg-[#fcfbfe] px-2.5 py-3 transition hover:border-[#d8cbed] hover:bg-[#f8f5fc] sm:px-4"><div className="flex items-center justify-between gap-1"><p className="truncate text-[9px] font-bold text-[#77718f] sm:text-[10px]">{item.label}</p><ArrowRight size={12} className="shrink-0 text-[#a49bb7] transition group-hover:translate-x-0.5 group-hover:text-[#655393]"/></div><p className={`mt-1 text-xl font-black tabular-nums tracking-tight ${index === 2 ? "text-emerald-700" : "text-[#302b4e]"}`}>{item.value}</p><p className="mt-0.5 truncate text-[8px] text-[#9690a4] sm:text-[9px]">{item.detail}</p></Link>)}</div></section>}
 
       {canManageTeam && <aside aria-label="Team overview" className="mt-5 min-w-0 overflow-hidden rounded-2xl border border-[#eae6f0] bg-white shadow-[0_4px_16px_rgba(47,43,84,0.035)] lg:ml-auto lg:w-1/2">
         <div className="flex items-center gap-3 border-b border-[#f0edf5] px-4 py-3.5">
