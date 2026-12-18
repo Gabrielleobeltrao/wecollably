@@ -66,6 +66,33 @@ function errorMessage(error: unknown, fallback: string) {
   return fallback
 }
 
+type WorkflowActivationNotice = { assignmentId: string; message: string; action: "collabs" | "hub" | "workflow" | null; actionLabel?: string }
+
+function workflowActivationRequirement(assignment: AiTeamAssignment, settings: AiTeamSettings | null, platformEnabled: boolean): WorkflowActivationNotice | null {
+  if (!platformEnabled) return { assignmentId: assignment.id, message: "Workflows are temporarily paused by the WeCollab team.", action: null }
+  if (!settings?.automationsEnabled) return { assignmentId: assignment.id, message: "Turn on All workflows in Collabs settings first.", action: "collabs", actionLabel: "Open Collabs settings" }
+  if (["inbox-auto-categorize", "inbox-reply", "brand-opportunity", "outreach-followup"].includes(assignment.automationId)) {
+    if (!settings.inboxReadEnabled || !settings.maxInboxDataEligibleSince) return { assignmentId: assignment.id, message: "Allow Hub to read inbox messages for your current Max period in Hub Settings.", action: "hub", actionLabel: "Open Hub settings" }
+    if (assignment.automationId === "inbox-auto-categorize" && !settings.inboxCategoryWriteEnabled) return { assignmentId: assignment.id, message: "This workflow needs permission to apply email categories.", action: "workflow", actionLabel: "Configure workflow" }
+  }
+  if (assignment.automationId === "brand-discovery") {
+    if (!settings.brandSearchEnabled) return { assignmentId: assignment.id, message: "Turn on brand search in Hub Settings before activating this workflow.", action: "hub", actionLabel: "Open Hub settings" }
+    if (!settings.brandDiscoveryUseProfile && !settings.brandDiscoveryCategories?.length) return { assignmentId: assignment.id, message: "Choose to use your profile or select at least one category in this workflow's settings.", action: "workflow", actionLabel: "Configure workflow" }
+  }
+  return null
+}
+
+function workflowActivationError(error: unknown, assignment: AiTeamAssignment): WorkflowActivationNotice | null {
+  const value = error && typeof error === "object" ? error as { code?: string; message?: string } : {}
+  const code = value.code || value.message || ""
+  if (code === "manager_auto_categorize_requires_permissions" || code === "manager_inbox_read_required" || code === "workflow_permission_required" || code === "max_inbox_data_window_unavailable") {
+    return { assignmentId: assignment.id, message: assignment.automationId === "inbox-auto-categorize" && code === "manager_auto_categorize_requires_permissions" ? "Allow inbox reading and category changes in the settings before activating this workflow." : "Allow Hub to read inbox messages for your current Max period in Hub Settings.", action: assignment.automationId === "inbox-auto-categorize" && code === "manager_auto_categorize_requires_permissions" ? "workflow" : "hub", actionLabel: assignment.automationId === "inbox-auto-categorize" && code === "manager_auto_categorize_requires_permissions" ? "Configure workflow" : "Open Hub settings" }
+  }
+  if (code === "brand_discovery_requires_matching_source") return { assignmentId: assignment.id, message: "Choose to use your profile or select at least one category in this workflow's settings.", action: "workflow", actionLabel: "Configure workflow" }
+  if (code === "brand_discovery_search_disabled") return { assignmentId: assignment.id, message: "Turn on brand search in Hub Settings before activating this workflow.", action: "hub", actionLabel: "Open Hub settings" }
+  return null
+}
+
 function isManagerAccessDenied(error: unknown) {
   if (!error || typeof error !== "object") return false
   const value = error as { status?: unknown; code?: unknown }
@@ -211,6 +238,7 @@ export default function CreatorCollabs() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState("")
+  const [workflowActivationNotice, setWorkflowActivationNotice] = useState<WorkflowActivationNotice | null>(null)
   const [accessDenied, setAccessDenied] = useState(false)
   const [savingMaster, setSavingMaster] = useState(false)
   const [savingPresence, setSavingPresence] = useState(false)
@@ -416,7 +444,15 @@ export default function CreatorCollabs() {
 
   async function updateAssignment(assignment: AiTeamAssignment, patch: { status?: "active" | "paused"; intervalHours?: number }) {
     if (savingAssignmentId) return
+    if (patch.status === "active") {
+      const requirement = workflowActivationRequirement(assignment, settings, platformEnabled)
+      if (requirement) {
+        setWorkflowActivationNotice(requirement)
+        return
+      }
+    }
     setSavingAssignmentId(assignment.id)
+    setWorkflowActivationNotice(null)
     setError("")
     try {
       const result = await updateCreatorManagerAssignment(assignment.id, {
@@ -425,10 +461,21 @@ export default function CreatorCollabs() {
       })
       setAssignments(result.assignments)
     } catch (cause: unknown) {
-      setError(errorMessage(cause, "Could not update this workflow."))
+      const notice = patch.status === "active" ? workflowActivationError(cause, assignment) : null
+      if (notice) setWorkflowActivationNotice(notice)
+      else setError(errorMessage(cause, "Could not update this workflow."))
     } finally {
       setSavingAssignmentId(null)
     }
+  }
+
+  function openWorkflowActivationSettings(assignment: AiTeamAssignment) {
+    const notice = workflowActivationNotice?.assignmentId === assignment.id ? workflowActivationNotice : workflowActivationRequirement(assignment, settings, platformEnabled)
+    if (!notice?.action) return
+    setWorkflowActivationNotice(null)
+    if (notice.action === "collabs") setGeneralSettingsOpen(true)
+    else if (notice.action === "workflow") setWorkflowSettingsId(assignment.id)
+    else window.dispatchEvent(new Event("wecollably:open-hub-settings"))
   }
 
   async function saveWorkflowPreferences(patch: Partial<AiTeamSettings>) {
@@ -505,7 +552,7 @@ export default function CreatorCollabs() {
         </div>
       </article>}
 
-      {(collabFilter === "all" || collabFilter === "workflows") && <section aria-labelledby="creator-workflows-title">
+      {(collabFilter === "all" || collabFilter === "workflows") && <section className="mb-7" aria-labelledby="creator-workflows-title">
         <div className="mb-3 flex items-end justify-between gap-3"><div><h2 id="creator-workflows-title" className="text-base font-extrabold text-[#2f2b54]">Workflows</h2><p className="mt-0.5 text-[11px] text-[#89839a]">Automations that run on a schedule or when an event happens.</p></div><span className="rounded-full bg-white px-2.5 py-1 text-[9px] font-bold text-[#837a98]">{filteredAssignments.length}</span></div>
       {sortedAssignments.length === 0 ? <section className="rounded-[24px] border border-dashed border-[#dcd5e8] bg-white px-5 py-12 text-center"><Inbox size={24} className="mx-auto text-[#9a90b2]" /><h3 className="mt-3 text-sm font-bold">No workflows available</h3><p className="mt-1 text-xs text-[#89839a]">Workflows appear here when their account permissions are configured.</p></section>
         : filteredAssignments.length === 0 ? <section className="rounded-[24px] border border-dashed border-[#dcd5e8] bg-white px-5 py-10 text-center"><Search size={21} className="mx-auto text-[#9a90b2]" /><h3 className="mt-2 text-sm font-bold">No matching workflows</h3><p className="mt-1 text-xs text-[#89839a]">Try another workflow name, trigger, or collaborator.</p></section>
@@ -515,7 +562,6 @@ export default function CreatorCollabs() {
           const workflowCollab = workflowIdentity(assignment)
           const isSaving = savingAssignmentId === assignment.id
           const isActive = assignment.status === "active"
-          const canPauseOrResume = settings?.automationsEnabled === true && platformEnabled
           const isInboundCategorization = assignment.automationId === "inbox-auto-categorize"
           return <article key={assignment.id} className="flex min-w-0 flex-col overflow-hidden rounded-[22px] border border-[#e7e1ef] bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-[#d8cce9] hover:shadow-md">
             <button type="button" onClick={() => setWorkflowDetailId(assignment.id)} aria-label={`View details for ${workflowCollab.name}`} className="flex flex-1 flex-col p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#806ac0] sm:p-5">
@@ -539,9 +585,10 @@ export default function CreatorCollabs() {
               <div className="flex shrink-0 items-center gap-1.5">
                 <button type="button" title={`Configure ${workflowCollab.name}`} aria-label={`Configure ${workflowCollab.name}`} onClick={() => setWorkflowSettingsId(assignment.id)} className="grid h-8 w-8 place-items-center rounded-xl border border-[#e8e2f0] bg-white text-[#7764ae] transition hover:border-[#d5c9e5] hover:bg-[#f5f1fa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]"><Settings2 size={14} /></button>
                 <button type="button" title={`Open ${workflowCollab.name} workflow chat`} aria-label={`Open ${workflowCollab.name} workflow chat`} onClick={() => openWorkflowChat(assignment)} className="grid h-8 w-8 place-items-center rounded-xl border border-[#e8e2f0] bg-white text-[#7764ae] transition hover:border-[#d5c9e5] hover:bg-[#f5f1fa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]"><MessageCircle size={14} /></button>
-                <button type="button" role="switch" aria-checked={isActive} aria-label={`${isActive ? "Pause" : "Resume"} ${assignment.title}`} onClick={() => void updateAssignment(assignment, { status: isActive ? "paused" : "active" })} disabled={isSaving || !canPauseOrResume} className={`relative inline-flex h-7 w-[50px] shrink-0 items-center rounded-full p-1 transition ${isActive ? "bg-[#5e51a8]" : "bg-[#d4d0dc]"} disabled:cursor-not-allowed disabled:opacity-50`}><span className={`grid h-5 w-5 place-items-center rounded-full bg-white text-[#5e51a8] shadow-sm transition-transform ${isActive ? "translate-x-[22px]" : "translate-x-0"}`}>{isSaving ? <LoaderCircle size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Pause size={11} />}</span></button>
+                <button type="button" role="switch" aria-checked={isActive} aria-label={`${isActive ? "Pause" : "Resume"} ${assignment.title}`} onClick={() => void updateAssignment(assignment, { status: isActive ? "paused" : "active" })} disabled={isSaving} className={`relative inline-flex h-7 w-[50px] shrink-0 items-center rounded-full p-1 transition ${isActive ? "bg-[#5e51a8]" : "bg-[#d4d0dc]"} disabled:cursor-wait disabled:opacity-50`}><span className={`grid h-5 w-5 place-items-center rounded-full bg-white text-[#5e51a8] shadow-sm transition-transform ${isActive ? "translate-x-[22px]" : "translate-x-0"}`}>{isSaving ? <LoaderCircle size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Pause size={11} />}</span></button>
               </div>
             </div>
+            {workflowActivationNotice?.assignmentId === assignment.id && <div role="status" className="flex items-start gap-2 border-t border-amber-100 bg-amber-50 px-4 py-2.5 text-[10px] leading-4 text-amber-900 sm:px-5"><CircleAlert size={13} className="mt-0.5 shrink-0"/><span className="min-w-0 flex-1">{workflowActivationNotice.message}</span>{workflowActivationNotice.action && <button type="button" onClick={() => openWorkflowActivationSettings(assignment)} className="shrink-0 font-bold text-[#5e51a8] underline underline-offset-2">{workflowActivationNotice.actionLabel}</button>}</div>}
           </article>
         })}
       </div>}
@@ -676,11 +723,12 @@ export default function CreatorCollabs() {
             </section>
           </div>
 
+          {workflowActivationNotice?.assignmentId === workflowDetailAssignment.id && <div role="status" className="mx-4 mb-3 flex items-start gap-2 rounded-xl border border-amber-100 bg-amber-50 px-3 py-2.5 text-[10px] leading-4 text-amber-900 sm:mx-6"><CircleAlert size={13} className="mt-0.5 shrink-0"/><span className="min-w-0 flex-1">{workflowActivationNotice.message}</span>{workflowActivationNotice.action && <button type="button" onClick={() => openWorkflowActivationSettings(workflowDetailAssignment)} className="shrink-0 font-bold text-[#5e51a8] underline underline-offset-2">{workflowActivationNotice.actionLabel}</button>}</div>}
           <footer className="flex flex-col gap-3 border-t border-[#eee9f4] bg-[#fcfbfe] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" title="Workflow settings" aria-label="Open workflow settings" onClick={() => { setWorkflowDetailId(null); setWorkflowSettingsId(workflowDetailAssignment.id) }} className="grid h-9 w-9 place-items-center rounded-xl border border-[#e8e2f0] bg-white text-[#7764ae] transition hover:border-[#d5c9e5] hover:bg-[#f5f1fa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]"><Settings2 size={15} /></button>
               <button type="button" title={`Open ${workflowIdentity(workflowDetailAssignment).name} workflow chat`} aria-label="Open this workflow's chat" onClick={() => { setWorkflowDetailId(null); openWorkflowChat(workflowDetailAssignment) }} className="grid h-9 w-9 place-items-center rounded-xl border border-[#e8e2f0] bg-white text-[#7764ae] transition hover:border-[#d5c9e5] hover:bg-[#f5f1fa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1]"><MessageCircle size={15} /></button>
-              <button type="button" onClick={() => void updateAssignment(workflowDetailAssignment, { status: workflowDetailAssignment.status === "active" ? "paused" : "active" })} disabled={Boolean(savingAssignmentId) || settings?.automationsEnabled !== true || !platformEnabled} title={!platformEnabled ? "Workflows are paused by the platform" : settings?.automationsEnabled !== true ? "Enable workflows in Collabs settings first" : undefined} className="inline-flex h-9 items-center gap-2 rounded-xl border border-[#e8e2f0] bg-white px-3 text-[10px] font-bold text-[#66558f] transition hover:border-[#d5c9e5] hover:bg-[#f5f1fa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1] disabled:cursor-not-allowed disabled:opacity-50">
+              <button type="button" onClick={() => void updateAssignment(workflowDetailAssignment, { status: workflowDetailAssignment.status === "active" ? "paused" : "active" })} disabled={Boolean(savingAssignmentId)} className="inline-flex h-9 items-center gap-2 rounded-xl border border-[#e8e2f0] bg-white px-3 text-[10px] font-bold text-[#66558f] transition hover:border-[#d5c9e5] hover:bg-[#f5f1fa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b7a8d1] disabled:cursor-wait disabled:opacity-50">
                 {savingAssignmentId === workflowDetailAssignment.id ? <LoaderCircle size={14} className="animate-spin" /> : workflowDetailAssignment.status === "active" ? <Pause size={14} /> : <Play size={14} />}
                 {workflowDetailAssignment.status === "active" ? "Pause workflow" : "Resume workflow"}
               </button>
