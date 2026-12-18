@@ -1,3 +1,5 @@
+import { useRef } from "react"
+
 type MascotShape = "circle" | "oval" | "vertical-oval" | "soft-square" | "squircle" | "tall-squircle" | "pill" | "narrow-pill" | "wide-pill" | "arch" | "rounded-triangle" | "rounded-hexagon" | "rounded-pentagon" | "rounded-diamond" | "rounded-trapezoid" | "rounded-rectangle" | "wide-rectangle" | "rounded-bottom" | "tilted-pill" | "horizontal-oval"
 type MascotStyle = { shape: MascotShape; color: string }
 
@@ -119,10 +121,10 @@ export default function CollabMascot({ collabKey, name, size = 40, className = "
   const animationSeed = hashKey(collabKey || name || "wecollably-collab")
   const gazeDelay = -((animationSeed % 6800) / 1000)
   const blinkDelay = -(((animationSeed * 17) % 5700) / 1000)
-  const breatheDelay = -(((animationSeed * 31) % 4600) / 1000)
+  const breatheMotion = useRef({ duration: 3.1 + Math.random() * 0.9, delay: -Math.random() * 4.2 }).current
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" className={`shrink-0 ${className}`} aria-hidden="true" focusable="false">
-      <g className="collab-mascot-breathe" style={{ animationDelay: `${breatheDelay}s` }}>
+      <g className="collab-mascot-breathe" style={{ animationDelay: `${breatheMotion.delay}s`, animationDuration: `${breatheMotion.duration}s` }}>
         <g style={{ filter: "drop-shadow(0 1.6px 1.6px rgba(43, 32, 64, .2))" }}>
           <MascotBody shape={shape} color={color} />
         </g>
