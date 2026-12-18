@@ -9,6 +9,7 @@ import { isActiveMaxCreatorPlan, isCreatorWorkspaceAccount } from "./creatorPlan
 import { Conversation } from "../models/conversation.js"
 import { replyToConversationHandler } from "../controllers/inbox.controller.js"
 import { Message } from "../models/message.js"
+import { Brand } from "../models/brand.js"
 import { ensureAiTeamCaseConversation } from "./aiTeamCaseConversations.js"
 import { getAiTeamPlatformControl } from "./aiTeamPlatformControl.js"
 
@@ -268,6 +269,24 @@ export async function processQueuedInboxWorkflowEvents(limit = 20) {
           await execution.save()
           continue
         }
+        const opportunityThread: any = route === "brand-opportunity"
+          ? await Conversation.findOne({ _id: event.conversationId, userId: event.userId }).select({ brandId: 1, brandEmail: 1, subject: 1 }).lean()
+          : null
+        const opportunityBrandNames = Array.isArray(analysis?.entities?.brands)
+          ? analysis.entities.brands.map((value: unknown) => String(value || "").trim()).filter(Boolean).slice(0, 3)
+          : []
+        const opportunityBrand: any = route === "brand-opportunity" && opportunityThread?.brandId
+          ? await Brand.findById(opportunityThread.brandId).select({ name: 1 }).lean()
+          : null
+        const opportunityBrandLabel = String(opportunityBrand?.name || opportunityBrandNames[0] || opportunityThread?.brandEmail || "Brand opportunity").trim().slice(0, 120)
+        const brandOpportunityChatMode = settings?.brandOpportunityChatMode === "single_chat" ? "single_chat" : "per_brand"
+        const brandOpportunityCaseKey = route !== "brand-opportunity"
+          ? undefined
+          : brandOpportunityChatMode === "single_chat"
+            ? "all-opportunities"
+            : opportunityThread?.brandId
+              ? `brand:${String(opportunityThread.brandId)}`
+              : `sender:${String(opportunityThread?.brandEmail || "unknown").trim().toLowerCase()}`
         const autoReply = route === "inbox-reply"
           ? await tryAutoReplyPublicSocial({ userId: String(event.userId), event, analysis, settings })
           : { attempted: false, sent: false, code: "not_a_reply_route" }
@@ -285,8 +304,13 @@ export async function processQueuedInboxWorkflowEvents(limit = 20) {
         const caseConversation = await ensureAiTeamCaseConversation({
           userId: String(event.userId), collabId: chat.collabId, workflowId: chat.workflowId,
           sourceType: "inbox_email", sourceId: String(event.messageId),
-          title: String(analysis.summary || chat.title).replace(/\s+/g, " ").slice(0, 80) || chat.title,
-          openingMessage: openingText(route, analysis),
+          caseKey: brandOpportunityCaseKey,
+          title: route === "brand-opportunity"
+            ? brandOpportunityChatMode === "single_chat" ? "Brand opportunities" : `${opportunityBrandLabel} opportunity`.slice(0, 80)
+            : String(analysis.summary || chat.title).replace(/\s+/g, " ").slice(0, 80) || chat.title,
+          openingMessage: route === "brand-opportunity"
+            ? `${openingText(route, { ...analysis, entities: { ...(analysis?.entities || {}), brands: opportunityBrandNames.length ? opportunityBrandNames : [opportunityBrandLabel] } })}${opportunityThread?.subject ? `\n\nEmail subject: ${String(opportunityThread.subject).slice(0, 180)}` : ""}`
+            : openingText(route, analysis),
         })
         const scheduledFor = route === "outreach-followup" && settings.outOfOfficeFollowupSchedulingEnabled === true
           && triage.followupDateNeedsYearConfirmation !== true

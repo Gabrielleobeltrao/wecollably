@@ -23,7 +23,7 @@ export async function getAdminUserAiContext(req: Request, res: Response) {
       AiCreatorMemory.find({ userId }).sort({ status: 1, updatedAt: -1 }).limit(60).lean(),
       AiCreatorMemoryEvent.find({ userId }).sort({ createdAt: -1 }).limit(30).lean(),
       AiTeamConversation.find({ userId }).sort({ updatedAt: -1 }).limit(20)
-        .select({ title: 1, collabId: 1, messages: 1, updatedAt: 1, createdAt: 1, origin: 1 }).lean(),
+        .select({ title: 1, collabId: 1, messages: 1, updatedAt: 1, createdAt: 1, origin: 1, hubTaskMemory: 1 }).lean(),
       AiTeamExecution.find({ userId }).sort({ createdAt: -1 }).limit(30)
         .select({ conversationId: 1, automationId: 1, trigger: 1, status: 1, intent: 1, errorCode: 1, resultSummary: 1, requestSummary: 1, model: 1, creditsCharged: 1, estimatedCostUsd: 1, createdAt: 1, completedAt: 1 }).lean(),
     ])
@@ -42,7 +42,7 @@ export async function getAdminUserAiContext(req: Request, res: Response) {
       memory: memories.map((item: any) => ({ id: String(item._id), key: item.key, category: item.category, value: item.value, status: item.status, confidence: item.confidence, sourceConversationId: item.sourceConversationId ? String(item.sourceConversationId) : null, sourceMessageId: item.sourceMessageId ? String(item.sourceMessageId) : null, lastMentionedAt: item.lastMentionedAt, forgottenAt: item.forgottenAt, revisions: (item.revisions || []).map((revision: any) => ({ value: revision.value, changedAt: revision.changedAt })), createdAt: item.createdAt, updatedAt: item.updatedAt })),
       memoryEvents: memoryEvents.map((event: any) => ({ id: String(event._id), action: event.action, key: event.key, status: event.status, detail: event.detail, conversationId: event.conversationId ? String(event.conversationId) : null, createdAt: event.createdAt })),
       conversations: conversations.map((conversation: any) => ({
-        id: String(conversation._id), title: conversation.title, collabId: conversation.collabId || null, origin: conversation.origin || null, createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+        id: String(conversation._id), title: conversation.title, collabId: conversation.collabId || null, origin: conversation.origin || null, hubTaskMemory: conversation.hubTaskMemory || null, createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
         messages: (conversation.messages || []).slice(-30).map((message: any) => ({ id: String(message._id || ""), role: message.role, content: String(message.content || "").slice(0, 3000), createdAt: message.createdAt, executionId: message.executionId ? String(message.executionId) : null, model: message.model || null, creditsCharged: Number(message.creditsCharged || 0) })),
       })),
       executions: executions.map((execution: any) => ({ id: String(execution._id), conversationId: execution.conversationId ? String(execution.conversationId) : null, automationId: execution.automationId || null, trigger: execution.trigger, status: execution.status, intent: execution.intent || "", errorCode: execution.errorCode || null, requestSummary: execution.requestSummary || "", resultSummary: execution.resultSummary || "", model: execution.model || null, creditsCharged: Number(execution.creditsCharged || 0), estimatedCostUsd: execution.estimatedCostUsd ?? null, createdAt: execution.createdAt, completedAt: execution.completedAt || null })),

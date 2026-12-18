@@ -16,6 +16,8 @@ export async function ensureAiTeamCaseConversation(input: {
   workflowId: string
   sourceType: CaseSourceType
   sourceId: string
+  /** Optional stable grouping key. Same user/workflow/key reuses one chat. */
+  caseKey?: string
   title: string
   openingMessage?: string | null
 }) {
@@ -28,21 +30,43 @@ export async function ensureAiTeamCaseConversation(input: {
   if (!["inbox_email", "brand_opportunity", "campaign"].includes(input.sourceType)) throw new Error("ai_team_case_source_invalid")
 
   const userId = new mongoose.Types.ObjectId(input.userId)
-  const stableCaseId = createHash("sha256").update(`${workflowId}\0${input.sourceType}\0${sourceId}`).digest("hex")
+  const stableCaseId = createHash("sha256").update(`${workflowId}\0${input.sourceType}\0${String(input.caseKey || sourceId).slice(0, 300)}`).digest("hex")
   const systemKey = `case:${stableCaseId}`
   const openingMessage = String(input.openingMessage || "").trim().slice(0, 6000)
-  const result = await AiTeamConversation.findOneAndUpdate(
-    { userId, systemKey },
-    {
-      $setOnInsert: {
-        collabId: input.collabId,
-        origin: { workflowId, sourceType: input.sourceType, sourceId },
-        title,
-        messages: openingMessage ? [{ role: "assistant", content: openingMessage, metadata: null }] : [],
-        unreadCount: openingMessage ? 1 : 0,
+  let result: any
+  try {
+    result = await AiTeamConversation.findOneAndUpdate(
+      { userId, systemKey },
+      {
+        $setOnInsert: {
+          collabId: input.collabId,
+          origin: { workflowId, sourceType: input.sourceType, sourceId },
+          title,
+          messages: openingMessage ? [{ role: "assistant", content: openingMessage, metadata: { kind: "workflow_case_update", workflowSourceId: sourceId, sourceType: input.sourceType } }] : [],
+          unreadCount: openingMessage ? 1 : 0,
+        },
       },
-    },
-    { new: true, upsert: true, setDefaultsOnInsert: true },
-  )
+      { new: true, upsert: true, setDefaultsOnInsert: true },
+    )
+  } catch (error: any) {
+    // Concurrent inbox events can race while creating the same grouped chat.
+    // The unique per-user system key is the lock; reuse the winner's document.
+    if (Number(error?.code) !== 11000) throw error
+    result = await AiTeamConversation.findOne({ userId, systemKey })
+  }
+  if (!result) throw new Error("ai_team_case_conversation_unavailable")
+  // A grouped case chat gets one new, idempotent message per incoming source.
+  // This keeps retries safe while making each newly found opportunity visible.
+  if (openingMessage) {
+    await AiTeamConversation.updateOne({
+      _id: result._id,
+      userId,
+      "origin.sourceId": { $ne: sourceId },
+      "messages.metadata.workflowSourceId": { $ne: sourceId },
+    }, {
+      $push: { messages: { role: "assistant", content: openingMessage, metadata: { kind: "workflow_case_update", workflowSourceId: sourceId, sourceType: input.sourceType } } },
+      $inc: { unreadCount: 1 },
+    })
+  }
   return result
 }

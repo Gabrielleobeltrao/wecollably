@@ -99,7 +99,7 @@ function safeUserMessage(error: any) {
   if (code === "manager_template_changed") return "That template changed or was removed before confirmation. No action was applied. Please refresh the template list and try again."
   if (code === "ai_provider_rate_limited") return "The AI service is busy. Wait a moment, then try again. No inbox changes were made."
   if (code === "ai_provider_timeout") return "The inbox review took too long. No inbox changes were made; please try again."
-  return "I couldn’t finish that request. No inbox changes were made. Please try again."
+  return "I couldn’t complete that request. No email was sent and no account changes were made. Please try again."
 }
 
 function serializeMessage(message: any, execution?: any) {
@@ -273,6 +273,7 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
       inboxReadEnabled: settings?.inboxReadEnabled === true,
       automationsEnabled: isCreatorAccount && settings?.automationsEnabled !== false,
       collabsPresenceEnabled: settings?.collabsPresenceEnabled !== false,
+      hubSetupCompleted: settings?.hubSetupCompleted === true,
       inboxEmbeddingEnabled: settings?.inboxEmbeddingEnabled === true,
       inboxAutoIndexEnabled: isCreatorAccount && settings?.inboxAutoIndexEnabled === true,
       inboxAutoIndexIndexedCount: Math.max(indexedCount, Number(settings?.inboxAutoIndexIndexedCount || 0)),
@@ -289,6 +290,7 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
       autoReplyPublicSocialEnabled: settings?.autoReplyPublicSocialEnabled === true,
       brandOpportunityWorkflowEnabled: settings?.brandOpportunityWorkflowEnabled === true,
       brandOpportunityResponseMode: settings?.brandOpportunityResponseMode === "summarize" ? "summarize" : "prepare_options",
+      brandOpportunityChatMode: settings?.brandOpportunityChatMode === "single_chat" ? "single_chat" : "per_brand",
       brandOpportunityGuidance: String(settings?.brandOpportunityGuidance || "").slice(0, 1200),
       outreachFollowupWorkflowEnabled: settings?.outreachFollowupWorkflowEnabled === true,
       outOfOfficeFollowupSchedulingEnabled: settings?.outOfOfficeFollowupSchedulingEnabled === true,
@@ -435,6 +437,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   const inboxReadEnabled = boolField("inboxReadEnabled", existing?.inboxReadEnabled === true)
   const automationsEnabled = boolField("automationsEnabled", existing?.automationsEnabled !== false)
   const collabsPresenceEnabled = boolField("collabsPresenceEnabled", existing?.collabsPresenceEnabled !== false)
+  const hubSetupCompleted = boolField("hubSetupCompleted", existing?.hubSetupCompleted === true)
   const availableHubVisualAgentIds = new Set([
     "general-manager", "creator-account-manager", "creator-account-service", "creator-template-tools",
     "creator-affiliate-tools", "affiliate-specialist", "creator-writing-manager", "pitch-writer",
@@ -474,6 +477,8 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   let brandOpportunityWorkflowEnabled = boolField("brandOpportunityWorkflowEnabled", existing?.brandOpportunityWorkflowEnabled === true)
   const brandOpportunityResponseMode = String(body.brandOpportunityResponseMode ?? existing?.brandOpportunityResponseMode ?? "prepare_options")
   if (!["summarize", "prepare_options"].includes(brandOpportunityResponseMode)) return res.status(400).json({ error: "brand_opportunity_response_mode_invalid" })
+  const brandOpportunityChatMode = String(body.brandOpportunityChatMode ?? existing?.brandOpportunityChatMode ?? "per_brand")
+  if (!["per_brand", "single_chat"].includes(brandOpportunityChatMode)) return res.status(400).json({ error: "brand_opportunity_chat_mode_invalid" })
   const brandOpportunityGuidance = String(body.brandOpportunityGuidance ?? existing?.brandOpportunityGuidance ?? "").trim().slice(0, 1200)
   let outreachFollowupWorkflowEnabled = boolField("outreachFollowupWorkflowEnabled", existing?.outreachFollowupWorkflowEnabled === true)
   let outOfOfficeFollowupSchedulingEnabled = boolField("outOfOfficeFollowupSchedulingEnabled", existing?.outOfOfficeFollowupSchedulingEnabled === true)
@@ -586,6 +591,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
     { $set: {
       automationsEnabled: isCreatorAccount && automationsEnabled,
       collabsPresenceEnabled,
+      hubSetupCompleted,
       hubVisualAgentId,
       inboxReadEnabled,
       inboxEmbeddingEnabled,
@@ -613,6 +619,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
       autoReplyPublicSocialEnabled: inboxReplyWorkflowEnabled && inboxReplyEnabled && autoReplyPublicSocialEnabled,
       brandOpportunityWorkflowEnabled,
       brandOpportunityResponseMode,
+      brandOpportunityChatMode,
       brandOpportunityGuidance,
       outreachFollowupWorkflowEnabled,
       outOfOfficeFollowupSchedulingEnabled: outreachFollowupWorkflowEnabled && outOfOfficeFollowupSchedulingEnabled,
@@ -1455,6 +1462,24 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       ...(result.metadata && typeof result.metadata === "object" ? result.metadata : { kind: "platform_knowledge" }),
       platformKnowledgeSources: managerContext.platformKnowledgeSources,
     }
+  }
+  if (conversation.hubTaskMemory) {
+    const interactiveKinds = new Set([
+      "text_choice", "brand_send_contact_picker", "brand_send_clarification",
+      "inbox_reply_clarification", "inbox_compose_clarification", "pending_username_change",
+      "pending_affiliate_support_change", "pending_template_change", "workflow_settings_review",
+    ])
+    const waitingForCreator = Boolean(result.metadata?.pendingActionId)
+      || result.metadata?.pendingAction?.status === "pending"
+      || interactiveKinds.has(String(result.metadata?.kind || ""))
+    if (waitingForCreator) {
+      conversation.hubTaskMemory.status = "awaiting_user"
+    } else if (["succeeded", "partial"].includes(String(execution.status))) {
+      conversation.hubTaskMemory.status = "completed"
+      conversation.hubTaskMemory.openQuestions = []
+      conversation.hubTaskMemory.nextStep = ""
+    }
+    conversation.hubTaskMemory.updatedAt = new Date()
   }
   conversation.messages.push({
     role: "assistant", content: String(result.text || "").slice(0, 6000), executionId: execution._id,

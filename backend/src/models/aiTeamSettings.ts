@@ -9,6 +9,8 @@ const AiTeamSettingsSchema = new Schema({
   // Presentation only: the main Hub keeps its tools and permissions while
   // the account may choose another existing Collab mascot for its UI.
   hubVisualAgentId: { type: String, default: "general-manager", maxlength: 80 },
+  // Whether the account owner has seen or dismissed the first-run Hub setup.
+  hubSetupCompleted: { type: Boolean, default: false },
   // Per-account monotonic cursor for persisted Collabs SSE activity.
   collabsActivitySequence: { type: Number, min: 0, default: 0 },
   // Max initializes this read permission with the included background search
@@ -51,6 +53,9 @@ const AiTeamSettingsSchema = new Schema({
   autoReplyPublicSocialEnabled: { type: Boolean, default: false },
   brandOpportunityWorkflowEnabled: { type: Boolean, default: false },
   brandOpportunityResponseMode: { type: String, enum: ["summarize", "prepare_options"], default: "prepare_options" },
+  // Keep each brand's opportunities together, or collect every opportunity
+  // in one account-level Maven chat. Separate by brand is the default.
+  brandOpportunityChatMode: { type: String, enum: ["per_brand", "single_chat"], default: "per_brand" },
   brandOpportunityGuidance: { type: String, default: "", maxlength: 1200 },
   outreachFollowupWorkflowEnabled: { type: Boolean, default: false },
   // An explicit return date may create a scheduled follow-up suggestion; sending always has its own approval gate.

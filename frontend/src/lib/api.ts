@@ -1576,6 +1576,7 @@ export type AiTeamSettings = {
   automationsEnabled: boolean
   collabsPresenceEnabled: boolean
   hubVisualAgentId: string
+  hubSetupCompleted: boolean
   inboxReadEnabled: boolean
   inboxEmbeddingEnabled: boolean
   inboxAutoIndexEnabled: boolean
@@ -1594,6 +1595,7 @@ export type AiTeamSettings = {
   autoReplyPublicSocialEnabled: boolean
   brandOpportunityWorkflowEnabled: boolean
   brandOpportunityResponseMode: "summarize" | "prepare_options"
+  brandOpportunityChatMode: "per_brand" | "single_chat"
   brandOpportunityGuidance: string
   outreachFollowupWorkflowEnabled: boolean
   outOfOfficeFollowupSchedulingEnabled: boolean
@@ -2649,7 +2651,7 @@ export type AdminCreatorMemoryContext = {
   platform: { account: Record<string, any>; creatorProfile: Record<string, any>; socialAccounts: Record<string, any>; addressCount: number; profileVisibility: Record<string, any> }
   memory: Array<{ id: string; key: string; category: string; value: string; status: "active" | "forgotten"; confidence: number; sourceConversationId: string | null; sourceMessageId: string | null; lastMentionedAt: string; forgottenAt: string | null; revisions: Array<{ value: string; changedAt: string }>; createdAt: string; updatedAt: string }>
   memoryEvents: Array<{ id: string; action: string; key: string; status: "succeeded" | "failed" | "skipped"; detail: string; conversationId: string | null; createdAt: string }>
-  conversations: Array<{ id: string; title: string; collabId: string | null; origin: any; createdAt: string; updatedAt: string; messages: Array<{ id: string; role: "user" | "assistant"; content: string; createdAt: string; executionId: string | null; model: string | null; creditsCharged: number }> }>
+  conversations: Array<{ id: string; title: string; collabId: string | null; origin: any; hubTaskMemory: null | { status: "active" | "awaiting_user" | "ready" | "completed"; domain: string; objective: string; decisions: Array<{ key: string; value: string }>; openQuestions: Array<{ key: string; question: string }>; nextStep: string; updatedAt: string }; createdAt: string; updatedAt: string; messages: Array<{ id: string; role: "user" | "assistant"; content: string; createdAt: string; executionId: string | null; model: string | null; creditsCharged: number }> }>
   executions: Array<{ id: string; conversationId: string | null; automationId: string | null; trigger: string; status: string; intent: string; errorCode: string | null; requestSummary: string; resultSummary: string; model: string | null; creditsCharged: number; estimatedCostUsd: number | null; createdAt: string; completedAt: string | null }>
 }
 

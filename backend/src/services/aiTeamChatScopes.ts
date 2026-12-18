@@ -152,7 +152,7 @@ export const AI_TEAM_CHAT_SCOPES: Record<string, AiTeamChatScopeDefinition> = {
     name: "Quill",
     title: "Template Writer",
     description: "Creates and edits email templates and signatures using the creator’s instructions.",
-    answerBoundary: "Answer only questions and requests about the creator's own email templates and signatures. Do not handle inbox messages, brand outreach, profile, affiliate, or other account settings.",
+    answerBoundary: "Answer only questions and requests about the creator's own email templates and signatures. Reviewing, improving, rewriting, and polishing a selected template are in-scope: prepare a preview with the template tools and require separate creator confirmation before saving. Direct database-write access is not required to prepare that preview. Do not handle inbox messages, brand outreach, profile, affiliate, or other account settings.",
     actions: ["answer", "clarify", "template_request", "signature_request", "unsupported"],
     creatorVisible: true,
     creatorKind: "specialist",

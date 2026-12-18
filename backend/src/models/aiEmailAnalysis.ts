@@ -30,6 +30,7 @@ const AiEmailAnalysisSchema = new Schema({
     triageVersion: { type: Number, default: 0, min: 0 },
     responseType: { type: String, enum: ["human", "automated", "unknown"], default: "unknown" },
     route: { type: String, enum: ["marketing", "simple_question", "creator_decision", "brand_opportunity", "out_of_office", "other"], default: "other" },
+    isBulkMarketing: { type: Boolean, default: false },
     isOutOfOffice: { type: Boolean, default: false },
     proposedFollowupDate: { type: String, default: "", maxlength: 10 },
     followupDateNeedsYearConfirmation: { type: Boolean, default: false },

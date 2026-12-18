@@ -30,6 +30,24 @@ const AiTeamConversationOriginSchema = new Schema({
   sourceId: { type: String, required: true, maxlength: 180 },
 }, { _id: false })
 
+const AiTeamTaskDecisionSchema = new Schema({
+  key: { type: String, required: true, maxlength: 60 },
+  value: { type: String, required: true, maxlength: 180 },
+}, { _id: false })
+const AiTeamTaskQuestionSchema = new Schema({
+  key: { type: String, required: true, maxlength: 60 },
+  question: { type: String, required: true, maxlength: 240 },
+}, { _id: false })
+const AiTeamHubTaskMemorySchema = new Schema({
+  status: { type: String, enum: ["active", "awaiting_user", "ready", "completed"], default: "active" },
+  domain: { type: String, default: "other", maxlength: 40 },
+  objective: { type: String, default: "", maxlength: 400 },
+  decisions: { type: [AiTeamTaskDecisionSchema], default: [] },
+  openQuestions: { type: [AiTeamTaskQuestionSchema], default: [] },
+  nextStep: { type: String, default: "", maxlength: 240 },
+  updatedAt: { type: Date, default: Date.now },
+}, { _id: false })
+
 const AiTeamPendingActionSchema = new Schema({
   actionId: { type: String, required: true, maxlength: 48 },
   type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "brand_email_batch_send", "inbox_action", "workflow_settings"], required: true },
@@ -67,6 +85,7 @@ const AiTeamPendingActionSchema = new Schema({
   brandSendTemplateId: { type: Schema.Types.ObjectId, default: null },
   brandSendTemplateUpdatedAt: { type: Date, default: null },
   brandSendTemplateName: { type: String, default: null, maxlength: 120 },
+  brandSendAllContacts: { type: Boolean, default: false },
   brandSendBatchItems: { type: [AiTeamBrandSendBatchItemSchema], default: [] },
   brandSendUnavailableNames: { type: [String], default: [] },
   inboxOperation: { type: String, enum: ["reply", "compose", "archive", "unarchive", "trash", "restore", "delete_permanently", "categorize"], default: null },
@@ -95,6 +114,9 @@ const AiTeamConversationSchema = new Schema({
   collabId: { type: String, default: null, maxlength: 80 },
   title: { type: String, required: true, trim: true, maxlength: 80, default: "New conversation" },
   messages: { type: [AiTeamMessageSchema], default: [] },
+  // A compact, per-conversation working memory for the active Hub task.
+  // Durable creator preferences live separately in the account memory store.
+  hubTaskMemory: { type: AiTeamHubTaskMemorySchema, default: null },
   // Pending chat workflows. Account mutations use explicit confirmation;
   // brand sends wait for an explicit set of eligible contact selections when needed.
   pendingActions: { type: [AiTeamPendingActionSchema], default: [] },
