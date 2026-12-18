@@ -9,6 +9,8 @@ import { getAttachmentInfo, openDownloadStream, uploadAttachment } from "../serv
 import { injectOpenPixel, newTrackingId } from "../services/outreach.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { deliverInternalEmail, isPlatformEmailAddress } from "../services/internalEmail.js"
+import { EmailForm } from "../models/emailForm.js"
+import { issueEmailFormLink, setEmailFormLinkDelivery } from "../services/emailForms.js"
 
 const MAX_ADMIN_ATTACHMENTS = 5
 const MAX_ADMIN_ATTACHMENT_BYTES = 5 * 1024 * 1024
@@ -551,8 +553,8 @@ export async function sendAdminMailboxMessage(req: Request, res: Response) {
     if (!domain) return res.status(503).json({ error: "MAIL_FROM_DOMAIN_not_configured" })
     const to = String(req.body?.to || "").trim().toLowerCase()
     const subject = String(req.body?.subject || "").trim().slice(0, 300)
-    const html = String(req.body?.html || "")
-    const text = String(req.body?.text || "")
+    let html = String(req.body?.html || "")
+    let text = String(req.body?.text || "")
     const replyToId = String(req.body?.replyToId || "")
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || !subject || (!html.trim() && !text.trim())) {
       return res.status(400).json({ error: "invalid_email_fields" })
@@ -575,6 +577,23 @@ export async function sendAdminMailboxMessage(req: Request, res: Response) {
       if (!contactEmail || contactEmail !== to) return res.status(400).json({ error: "reply_recipient_mismatch" })
     }
     const threadId = parent?.threadId || getAdminEmailThreadId(mailbox._id, contactEmail)
+    const formId = String(req.body?.formId || "").trim()
+    let formResponseId = ""
+    if (formId) {
+      if (!mongoose.isValidObjectId(formId)) return res.status(400).json({ error: "email_form_id_invalid" })
+      const form: any = await EmailForm.findOne({ _id: formId, scope: "admin", workspaceId: null, isActive: true }).lean()
+      if (!form) return res.status(404).json({ error: "email_form_not_found" })
+      const link = await issueEmailFormLink({ formId: form._id, scope: "admin", recipientEmail: to, subject, adminThreadId: threadId, formName: form.name, fields: form.fields })
+      formResponseId = String(link.response._id)
+      if (!html.includes("{{form_link}}") && !text.includes("{{form_link}}")) {
+        html = `${html}<p>{{form_link}}</p>`
+        text = `${text}\n\nComplete this form: {{form_link}}`
+      }
+      html = html.split("{{form_link}}").join(`<a href="${link.url}" style="color:#5e51a8;font-weight:700">Complete the form</a>`)
+      text = text.split("{{form_link}}").join(link.url)
+    } else if (html.includes("{{form_link}}") || text.includes("{{form_link}}")) {
+      return res.status(400).json({ error: "email_form_required_for_form_link" })
+    }
     const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments : []
     if (rawAttachments.length > MAX_ADMIN_ATTACHMENTS) return res.status(400).json({ error: "too_many_attachments", max: MAX_ADMIN_ATTACHMENTS })
     let attachments: Array<{ filename: string; content: string; buffer: Buffer; contentType: string }>
@@ -646,12 +665,14 @@ export async function sendAdminMailboxMessage(req: Request, res: Response) {
         message.error = delivered.error || "internal_delivery_failed"
         message.provider = "internal"
         await message.save()
+        if (formResponseId) await setEmailFormLinkDelivery(formResponseId, "failed")
         return res.status(delivered.error === "internal_recipient_not_found" ? 404 : 400).json({ error: message.error })
       }
       message.status = "sent"
       message.provider = "internal"
       message.providerMsgId = null
       await message.save()
+      if (formResponseId) await setEmailFormLinkDelivery(formResponseId, "sent")
       return res.status(201).json({ data: serializeMessage(message.toObject()) })
     }
     try {
@@ -670,11 +691,13 @@ export async function sendAdminMailboxMessage(req: Request, res: Response) {
       message.provider = "resend"
       message.providerMsgId = sent.providerMsgId
       await message.save()
+      if (formResponseId) await setEmailFormLinkDelivery(formResponseId, "sent")
       return res.status(201).json({ data: serializeMessage(message.toObject()) })
     } catch (e: any) {
       message.status = "failed"
       message.error = e?.message || String(e)
       await message.save()
+      if (formResponseId) await setEmailFormLinkDelivery(formResponseId, "failed")
       return res.status(502).json({ error: "email_send_failed", message: message.error })
     }
   } catch (e) {

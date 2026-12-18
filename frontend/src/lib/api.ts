@@ -1035,6 +1035,31 @@ async function businessRequest<T>(path: string, method = "GET", body?: unknown):
   return data as T
 }
 
+export type EmailFormField = { id: string; label: string; type: "text" | "email" | "number" | "textarea" | "select" | "checkbox"; required: boolean; options: string[] }
+export type EmailForm = { id: string; name: string; description: string; fields: EmailFormField[]; isActive: boolean; isDeleted?: boolean; metrics: { sent: number; viewed: number; visits: number; submitted: number }; createdAt?: string; updatedAt?: string }
+export type EmailFormResponseRow = { id: string; applicationId?: string; source: "email" | "campaign"; formId: string; formName: string; fields: EmailFormField[]; recipientEmail: string; recipientName: string; creatorUsername: string; subject: string; conversationId: string | null; deliveryStatus: "pending" | "sent" | "failed" | "campaign"; submittedAt: string | null; firstViewedAt: string | null; viewCount: number; createdAt: string; expiresAt: string | null; answers: Record<string, string | boolean> | null; campaignId: string | null; campaignTitle: string; applicationStatus: "pending" | "accepted" | "declined" | "withdrawn" | "" }
+
+async function emailFormsRequest<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const res = await apiFetch(`${BASE_URL}${path}`, { method, globalLoading: false, headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.detail || data?.error || "Email form request failed")
+  return data as T
+}
+
+export function listAdminEmailForms(includeDeleted = false) { return emailFormsRequest<{ forms: EmailForm[] }>(`/admin/email-forms${includeDeleted ? "?includeDeleted=true" : ""}`) }
+export function saveAdminEmailForm(payload: { name: string; description: string; fields: EmailFormField[] }, id?: string) { return emailFormsRequest<{ form: EmailForm }>(id ? `/admin/email-forms/${id}` : "/admin/email-forms", id ? "PATCH" : "POST", payload) }
+export function createAdminEmailFormLink(formId: string, payload: { recipientEmail: string; recipientName?: string; subject?: string }) { return emailFormsRequest<{ url: string; responseId: string; expiresAt: string }>(`/admin/email-forms/${formId}/links`, "POST", payload) }
+export function listAdminEmailFormResponses(options: { formId?: string; status?: string; search?: string; page?: number; limit?: number; dateFrom?: string; dateTo?: string } = {}) { const qs = new URLSearchParams(Object.entries(options).filter(([, value]) => !!value) as [string, string][]); return emailFormsRequest<{ responses: EmailFormResponseRow[]; total: number; page: number; limit: number; stats: { sent: number; viewed: number; visits: number; submitted: number }; campaignStats: { total: number; pending: number; accepted: number; declined: number; withdrawn: number } }>(`/admin/email-form-responses?${qs}`) }
+export function deleteAdminEmailForm(id: string) { return emailFormsRequest<{ ok: true }>(`/admin/email-forms/${id}`, "DELETE") }
+export function listBusinessEmailForms(includeDeleted = false) { return businessRequest<{ forms: EmailForm[] }>(`/business/me/email-forms${includeDeleted ? "?includeDeleted=true" : ""}`) }
+export function saveBusinessEmailForm(payload: { name: string; description: string; fields: EmailFormField[] }, id?: string) { return businessRequest<{ form: EmailForm }>(id ? `/business/me/email-forms/${id}` : "/business/me/email-forms", id ? "PATCH" : "POST", payload) }
+export function listBusinessEmailFormResponses(options: { formId?: string; source?: "all" | "email" | "campaign"; status?: string; search?: string; page?: number; limit?: number; dateFrom?: string; dateTo?: string } = {}) { const qs = new URLSearchParams(Object.entries(options).filter(([, value]) => !!value) as [string, string][]); return businessRequest<{ responses: EmailFormResponseRow[]; total: number; page: number; limit: number; stats: { sent: number; viewed: number; visits: number; submitted: number }; campaignStats: { total: number; pending: number; accepted: number; declined: number; withdrawn: number } }>(`/business/me/email-form-responses?${qs}`) }
+export function deleteBusinessEmailForm(id: string) { return businessRequest<{ ok: true }>(`/business/me/email-forms/${id}`, "DELETE") }
+export function createBusinessEmailFormLink(formId: string, payload: { recipientEmail: string; recipientName?: string; subject?: string; conversationId?: string }) { return businessRequest<{ url: string; responseId: string; expiresAt: string }>(`/business/me/email-forms/${formId}/links`, "POST", payload) }
+export function getPublicEmailForm(token: string) { return emailFormsRequest<{ form: Pick<EmailForm, "name" | "description" | "fields">; recipientName: string; expiresAt: string }>(`/public/email-forms/${encodeURIComponent(token)}`) }
+export function recordPublicEmailFormView(token: string) { return emailFormsRequest<{ ok: true }>(`/public/email-forms/${encodeURIComponent(token)}/view`, "POST", {}) }
+export function submitPublicEmailForm(token: string, answers: Record<string, string | boolean>) { return emailFormsRequest<{ ok: true; submittedAt: string }>(`/public/email-forms/${encodeURIComponent(token)}/submit`, "POST", { answers }) }
+
 export type CampaignDeliverable = "video" | "stories" | "reels" | "post" | "in_person" | "event" | "other"
 export type CampaignCompensation = { type: "paid" | "gift" | "unpaid"; minUsd: number | null; maxUsd: number | null; details: string }
 export type BusinessCampaign = {
@@ -1045,6 +1070,7 @@ export type BusinessCampaign = {
   compensation: CampaignCompensation
   deliverables: CampaignDeliverable[]
   deliverableNotes: string
+  applicationForm: null | { id: string; name: string; description: string; fields: EmailFormField[] }
   creatorSlots: number | null
   acceptedCount: number
   remainingSlots: number | null
@@ -1066,6 +1092,9 @@ export type BusinessCampaignApplication = {
   createdAt: string
   decidedAt: string | null
   decisionNote: string
+  formName: string
+  fieldsSnapshot: EmailFormField[]
+  answers: Record<string, string | boolean> | null
   businessContactConversationId: string | null
   businessContactMailboxId: string | null
   conversationUnreadCount: number
@@ -1081,6 +1110,7 @@ export type BusinessCampaignPayload = {
   deliverableNotes: string
   creatorSlots: number | null
   applicationDeadline: string | null
+  applicationFormId: string | null
   status: BusinessCampaign["status"]
 }
 export type CreatorBrandCampaign = BusinessCampaign & {
@@ -1090,6 +1120,7 @@ export type CreatorBrandCampaign = BusinessCampaign & {
     status: "pending" | "accepted" | "declined" | "withdrawn"
     message: string
     proposedRateUsd: number | null
+    answers?: Record<string, string | boolean> | null
     createdAt: string
   }
 }
@@ -1121,7 +1152,7 @@ export function listCreatorBrandCampaigns(brandId: string) {
       return data as CreatorBrandCampaignsResponse
     })
 }
-export function applyToBrandCampaign(brandId: string, campaignId: string, payload: { message?: string; proposedRateUsd?: number | null }) {
+export function applyToBrandCampaign(brandId: string, campaignId: string, payload: { message?: string; proposedRateUsd?: number | null; answers?: Record<string, string | boolean> }) {
   return apiFetch(`${BASE_URL}/brands/${encodeURIComponent(brandId)}/campaigns/${encodeURIComponent(campaignId)}/apply`, {
     method: "POST", globalLoading: false,
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
@@ -1351,11 +1382,12 @@ export function sendBusinessEmail(payload: {
   html?: string
   idempotencyKey: string
   campaignApplicationId?: string
+  formId?: string
 }) {
   return businessRequest<{ ok: true; conversationId: string; message: BusinessMessage }>("/business/me/inbox/conversations", "POST", payload)
 }
 
-export function replyBusinessConversation(conversationId: string, payload: { text: string; idempotencyKey: string }) {
+export function replyBusinessConversation(conversationId: string, payload: { text: string; idempotencyKey: string; formId?: string }) {
   return businessRequest<{ ok: true; conversationId: string; message: BusinessMessage }>(`/business/me/inbox/conversations/${encodeURIComponent(conversationId)}/reply`, "POST", payload)
 }
 
@@ -4517,7 +4549,7 @@ export async function getAdminEmailThread(localPart: string, threadId: string, c
   return { data: d.data || [], total: Number(d.total || 0) }
 }
 
-export async function sendAdminEmailMessage(localPart: string, payload: { to: string; subject: string; html?: string; text?: string; replyToId?: string; attachments?: Array<{ filename: string; content: string; contentType: string }> }): Promise<AdminEmailMessage> {
+export async function sendAdminEmailMessage(localPart: string, payload: { to: string; subject: string; html?: string; text?: string; replyToId?: string; formId?: string; attachments?: Array<{ filename: string; content: string; contentType: string }> }): Promise<AdminEmailMessage> {
   const res = await apiFetch(`${BASE_URL}/admin/marketing/mailboxes/${encodeURIComponent(localPart)}/messages`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
   })

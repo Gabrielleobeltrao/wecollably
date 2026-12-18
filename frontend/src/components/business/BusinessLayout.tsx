@@ -1,12 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react"
 import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
-import { Building2, Home, Inbox, Megaphone, UserRound, UsersRound } from "lucide-react"
+import { Building2, FileText, Home, Inbox, Megaphone, UserRound, UsersRound } from "lucide-react"
 import BrandLoadingLogo from "../BrandLoadingLogo"
 import { BrandLogoMark } from "../BrandIdentity"
 import GlobalLoadingOverlay from "../GlobalLoadingOverlay"
 import InAppInboxToasts from "../InAppInboxToasts"
 import { PwaInstallProvider } from "../PwaInstallProvider"
-import { fetchCurrentUser, getBusinessInboxUnreadSummary, getMyBusinessWorkspace, toPublicUrl, type BusinessWorkspaceOverview } from "../../lib/api"
+import { fetchCurrentUser, getBusinessInboxUnreadSummary, getMyBusinessWorkspace, listBusinessCampaigns, toPublicUrl, type BusinessWorkspaceOverview } from "../../lib/api"
 import { canOpenBusinessInbox, canOpenBusinessPath, getBusinessLandingPath } from "../../lib/businessAccess"
 
 type BusinessContextValue = {
@@ -23,6 +23,8 @@ type BusinessContextValue = {
   refreshInboxUnreadCounts: () => Promise<void>
 }
 
+export const ALL_BUSINESS_MAILBOXES = "__all_mailboxes__"
+
 const BusinessContext = createContext<BusinessContextValue | null>(null)
 
 export function useBusinessWorkspace() {
@@ -36,13 +38,14 @@ const NAV_ITEMS = [
   { path: "/business/inbox", label: "Inbox", icon: Inbox },
   { path: "/business/creators", label: "Creators", icon: UsersRound },
   { path: "/business/campaigns", label: "Campaigns", icon: Megaphone },
+  { path: "/business/forms", label: "Forms", icon: FileText },
   { path: "/business/profile", label: "Brand", icon: Building2 },
   { path: "/business/account", label: "Account", icon: UserRound },
 ] as const
 type BusinessNavItem = (typeof NAV_ITEMS)[number]
 const NAV_ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
 
-function BusinessNav({ overview, accountPhotoUrl, inboxUnreadByMailbox, businessInboxUnreadBadgeScope }: { overview: BusinessWorkspaceOverview; accountPhotoUrl: string | null; inboxUnreadByMailbox: Record<string, number>; businessInboxUnreadBadgeScope: "all" | "primary" }) {
+function BusinessNav({ overview, accountPhotoUrl, inboxUnreadByMailbox, businessInboxUnreadBadgeScope, pendingCampaignApplications }: { overview: BusinessWorkspaceOverview; accountPhotoUrl: string | null; inboxUnreadByMailbox: Record<string, number>; businessInboxUnreadBadgeScope: "all" | "primary"; pendingCampaignApplications: number }) {
   const location = useLocation()
   const accountPhoto = accountPhotoUrl ? toPublicUrl(accountPhotoUrl) : ""
   const profileItem = NAV_ITEMS.find((item) => item.path === "/business/profile")!
@@ -52,6 +55,7 @@ function BusinessNav({ overview, accountPhotoUrl, inboxUnreadByMailbox, business
     if (item.path === "/business/inbox") return canOpenBusinessInbox(overview)
     if (item.path === "/business/creators") return overview.membership.permissions.canSearchCreators
     if (item.path === "/business/campaigns") return overview.membership.permissions.canViewCampaigns
+    if (item.path === "/business/forms") return canOpenBusinessInbox(overview)
     return true
   })
   const accountItem = NAV_ITEMS.find((item) => item.path === "/business/account")!
@@ -67,11 +71,12 @@ function BusinessNav({ overview, accountPhotoUrl, inboxUnreadByMailbox, business
         ? Object.values(inboxUnreadByMailbox).reduce((total, count) => total + (Number(count) || 0), 0)
         : inboxUnreadByMailbox[primaryMailboxId] || 0
     const unreadBadge = unreadCount > 0 && <span aria-label={`${unreadCount} unread messages`} title={`${unreadCount} unread messages`} className="absolute -left-1 -top-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-white bg-white px-0.5 text-[8px] font-extrabold leading-none tabular-nums text-[#5e51a8] shadow-sm">{unreadCount > 99 ? "99+" : unreadCount}</span>
+    const pendingCampaignBadge = item.path === "/business/campaigns" && pendingCampaignApplications > 0 && <span aria-label={`${pendingCampaignApplications} campaign applications pending review`} title={`${pendingCampaignApplications} campaign applications pending review`} className="absolute -left-1 -top-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-white bg-white px-0.5 text-[8px] font-extrabold leading-none tabular-nums text-[#5e51a8] shadow-sm">{pendingCampaignApplications > 99 ? "99+" : pendingCampaignApplications}</span>
     if (mobile) return <Link key={item.path} to={item.path} aria-label={item.label} title={item.label} className={`flex h-10 w-10 items-center justify-center overflow-visible text-white ${active ? "rounded-full bg-white/15" : ""}`}>
-      <span className="relative flex items-center justify-center">{isAccount && accountPhoto ? <img src={accountPhoto} alt="" className="h-6 w-6 rounded-full border border-white/70 object-cover" /> : <span className="[&_svg]:h-6 [&_svg]:w-6"><Icon {...NAV_ICON_PROPS} /></span>}{unreadBadge}</span>
+      <span className="relative flex items-center justify-center">{isAccount && accountPhoto ? <img src={accountPhoto} alt="" className="h-6 w-6 rounded-full border border-white/70 object-cover" /> : <span className="[&_svg]:h-6 [&_svg]:w-6"><Icon {...NAV_ICON_PROPS} /></span>}{unreadBadge}{pendingCampaignBadge}</span>
     </Link>
     return <Link key={item.path} to={item.path} aria-label={item.label} title={item.label} className="relative flex h-[48px] w-full flex-col items-center justify-center gap-[2px] px-[5px] text-white">
-      <span className="relative flex h-6 items-center justify-center overflow-visible rounded-full [&_svg]:h-5 [&_svg]:w-5">{isAccount && accountPhoto ? <img src={accountPhoto} alt="" className="h-5 w-5 rounded-full border border-white/70 object-cover" /> : <Icon {...NAV_ICON_PROPS} />}{unreadBadge}</span>
+      <span className="relative flex h-6 items-center justify-center overflow-visible rounded-full [&_svg]:h-5 [&_svg]:w-5">{isAccount && accountPhoto ? <img src={accountPhoto} alt="" className="h-5 w-5 rounded-full border border-white/70 object-cover" /> : <Icon {...NAV_ICON_PROPS} />}{unreadBadge}{pendingCampaignBadge}</span>
       <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{item.label}</span>
       <span className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${active ? "bg-white" : "bg-opacity-0"}`} />
     </Link>
@@ -119,8 +124,9 @@ export default function BusinessLayout({ children }: { children?: ReactNode }) {
   const [overview, setOverview] = useState<BusinessWorkspaceOverview | null>(null)
   const [accountPhotoUrl, setAccountPhotoUrl] = useState<string | null>(null)
   const [inboxUnreadByMailbox, setInboxUnreadByMailbox] = useState<Record<string, number>>({})
+  const [pendingCampaignApplications, setPendingCampaignApplications] = useState(0)
   const [businessInboxUnreadBadgeScope, setBusinessInboxUnreadBadgeScope] = useState<"all" | "primary">("all")
-  const [selectedInboxMailboxId, setSelectedInboxMailboxId] = useState("")
+  const [selectedInboxMailboxId, setSelectedInboxMailboxId] = useState(ALL_BUSINESS_MAILBOXES)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
 
@@ -136,7 +142,7 @@ export default function BusinessLayout({ children }: { children?: ReactNode }) {
   async function refresh() {
     const fresh = await getMyBusinessWorkspace()
     setOverview(fresh)
-    setSelectedInboxMailboxId((current) => fresh.mailboxes.some((mailbox) => mailbox.id === current)
+    setSelectedInboxMailboxId((current) => current === ALL_BUSINESS_MAILBOXES ? current : fresh.mailboxes.some((mailbox) => mailbox.id === current)
       ? current
       : fresh.membership.ownMailboxId || fresh.mailboxes[0]?.id || "")
     setError("")
@@ -149,7 +155,7 @@ export default function BusinessLayout({ children }: { children?: ReactNode }) {
       .then((fresh) => {
         if (!active) return
         setOverview(fresh)
-        setSelectedInboxMailboxId(fresh.membership.ownMailboxId || fresh.mailboxes[0]?.id || "")
+        setSelectedInboxMailboxId((current) => current === ALL_BUSINESS_MAILBOXES ? current : fresh.membership.ownMailboxId || fresh.mailboxes[0]?.id || "")
       })
       .catch((cause: any) => {
         if (!active) return
@@ -195,6 +201,36 @@ export default function BusinessLayout({ children }: { children?: ReactNode }) {
     }
   }, [overview, refreshInboxUnreadCounts])
 
+  useEffect(() => {
+    if (!overview?.membership.permissions.canViewCampaigns) {
+      setPendingCampaignApplications(0)
+      return
+    }
+    let active = true
+    let polling = false
+    const refreshPendingCampaigns = async () => {
+      if (polling) return
+      polling = true
+      try {
+        const result = await listBusinessCampaigns("all")
+        if (active) setPendingCampaignApplications(result.campaigns.reduce((total, campaign) => total + (campaign.pendingApplicationCount || 0), 0))
+      } catch {
+        // Keep the last known pending count during temporary network errors.
+      } finally {
+        polling = false
+      }
+    }
+    const refresh = () => { void refreshPendingCampaigns() }
+    refresh()
+    const timer = window.setInterval(refresh, 30_000)
+    window.addEventListener("focus", refresh)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener("focus", refresh)
+    }
+  }, [overview])
+
   if (loading) return <main role="status" aria-label="Loading business workspace" className="app-canvas fixed inset-0 z-[20000] flex items-center justify-center"><BrandLoadingLogo className="h-16 w-16" /></main>
   if (error) return <main className="app-canvas flex min-h-dvh items-center justify-center px-5"><div className="max-w-md rounded-3xl border border-[#e8e4f0] bg-white p-7 text-center shadow-sm"><div className="text-sm font-bold text-[#2f2b54]">Could not open your workspace</div><p className="mt-2 text-xs leading-5 text-[#77718f]">{error}</p><button type="button" onClick={() => { setLoading(true); setError(""); void refresh().catch((cause: any) => setError(cause?.message || "Could not load the business workspace.")).finally(() => setLoading(false)) }} className="mt-4 h-9 rounded-full gradient-brand px-4 text-xs font-bold text-white">Try again</button></div></main>
   if (!overview) return null
@@ -203,7 +239,7 @@ export default function BusinessLayout({ children }: { children?: ReactNode }) {
   return <BusinessContext.Provider value={{ overview, refresh, setOverview, accountPhotoUrl, setAccountPhotoUrl, inboxUnreadByMailbox, businessInboxUnreadBadgeScope, setBusinessInboxUnreadBadgeScope, selectedInboxMailboxId, setSelectedInboxMailboxId, refreshInboxUnreadCounts }}>
     <PwaInstallProvider>
     <main className="app-canvas relative flex h-dvh overflow-hidden text-[#0f172a]">
-      <BusinessNav overview={overview} accountPhotoUrl={accountPhotoUrl} inboxUnreadByMailbox={inboxUnreadByMailbox} businessInboxUnreadBadgeScope={businessInboxUnreadBadgeScope} />
+      <BusinessNav overview={overview} accountPhotoUrl={accountPhotoUrl} inboxUnreadByMailbox={inboxUnreadByMailbox} businessInboxUnreadBadgeScope={businessInboxUnreadBadgeScope} pendingCampaignApplications={pendingCampaignApplications} />
       <div className="relative z-10 min-w-0 flex-1 overflow-auto pb-[68px] lg:pb-0">{children ?? <Outlet />}</div>
       <GlobalLoadingOverlay />
     </main>

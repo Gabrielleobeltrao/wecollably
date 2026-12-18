@@ -2,6 +2,7 @@ import { Router } from "express"
 import { requireAuth } from "../middleware/requireAuth.js"
 import { requireBusinessInboxManager, requireBusinessManager, requireBusinessMember, requireBusinessPermission, requireBusinessRoleManager, requireBusinessSender, requireBusinessTeamManager } from "../middleware/requireBusiness.js"
 import { requireBusinessFeature, requireBusinessSignup } from "../middleware/requireBusinessFeature.js"
+import { createEmailForm, createEmailFormLink, deleteEmailForm, listEmailFormResponses, listEmailForms, updateEmailForm } from "../controllers/emailForms.controller.js"
 import { imageUploadMiddleware } from "../services/imageUpload.js"
 import {
   createBusinessCampaign,
@@ -87,6 +88,12 @@ router.get("/business/public/workspaces/:workspaceId/card-banner", getPublicBusi
 
 router.use("/business", requireAuth, requireBusinessMember)
 router.get("/business/me", getMyBusinessWorkspace)
+router.get("/business/me/email-forms", requireBusinessPermission("canReadInbox"), (req, res) => listEmailForms(req, res, "business"))
+router.post("/business/me/email-forms", requireBusinessInboxManager, (req, res) => createEmailForm(req, res, "business"))
+router.patch("/business/me/email-forms/:formId", requireBusinessInboxManager, (req, res) => updateEmailForm(req, res, "business"))
+router.delete("/business/me/email-forms/:formId", requireBusinessInboxManager, (req, res) => deleteEmailForm(req, res, "business"))
+router.post("/business/me/email-forms/:formId/links", requireBusinessSender, (req, res) => createEmailFormLink(req, res, "business"))
+router.get("/business/me/email-form-responses", requireBusinessPermission("canReadInbox"), (req, res) => listEmailFormResponses(req, res, "business"))
 router.get("/business/me/team", requireBusinessTeamManager, listBusinessTeamMembers)
 router.get("/business/me/team-contacts", requireBusinessTeamManager, listBusinessTeamContacts)
 router.get("/business/me/dashboard-stats", requireBusinessPermission("canReadInbox"), getBusinessDashboardStats)

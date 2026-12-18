@@ -1,5 +1,15 @@
 import { model, Schema, Types } from "mongoose"
 
+const ApplicationFormFieldSchema = new Schema({
+  id: { type: String, required: true }, label: { type: String, required: true },
+  type: { type: String, enum: ["text", "email", "number", "textarea", "select", "checkbox"], required: true },
+  required: { type: Boolean, default: false }, options: { type: [String], default: [] },
+}, { _id: false })
+const ApplicationFormSnapshotSchema = new Schema({
+  id: { type: Schema.Types.ObjectId, default: null }, name: { type: String, default: "" },
+  description: { type: String, default: "" }, fields: { type: [ApplicationFormFieldSchema], default: [] },
+}, { _id: false })
+
 const CampaignCompensationSchema = new Schema({
   type: { type: String, enum: ["paid", "gift", "unpaid"], required: true },
   minUsd: { type: Number, min: 0, max: 1_000_000, default: null },
@@ -19,6 +29,8 @@ const BusinessCampaignSchema = new Schema({
     default: [],
   },
   deliverableNotes: { type: String, default: "", trim: true, maxlength: 1200 },
+  applicationFormId: { type: Schema.Types.ObjectId, ref: "EmailForm", default: null },
+  applicationFormSnapshot: { type: ApplicationFormSnapshotSchema, default: null },
   creatorSlots: { type: Number, min: 1, max: 1000, default: null },
   acceptedCount: { type: Number, min: 0, default: 0 },
   applicationDeadline: { type: Date, default: null, index: true },
@@ -41,6 +53,8 @@ export type BusinessCampaignDoc = {
   compensation: { type: BusinessCampaignCompensationType; minUsd: number | null; maxUsd: number | null; details: string }
   deliverables: CampaignDeliverable[]
   deliverableNotes: string
+  applicationFormId: Types.ObjectId | null
+  applicationFormSnapshot: { id: Types.ObjectId | null; name: string; description: string; fields: Array<{ id: string; label: string; type: "text" | "email" | "number" | "textarea" | "select" | "checkbox"; required: boolean; options: string[] }> } | null
   creatorSlots: number | null
   acceptedCount: number
   applicationDeadline: Date | null

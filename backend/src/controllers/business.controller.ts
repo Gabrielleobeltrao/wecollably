@@ -13,6 +13,8 @@ import { BusinessInvitation } from "../models/businessInvitation.js"
 import { BusinessMembership, EMPTY_BUSINESS_PERMISSIONS, resolveBusinessAccessPermissions, type BusinessAccessPermissions, type BusinessMailboxPermission } from "../models/businessMembership.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessMessage } from "../models/businessMessage.js"
+import { EmailForm } from "../models/emailForm.js"
+import { issueEmailFormLink, setEmailFormLinkDelivery } from "../services/emailForms.js"
 import { BUSINESS_CATEGORIES, BusinessWorkspace } from "../models/businessWorkspace.js"
 import { Brand } from "../models/brand.js"
 import { ensurePlatformEmailUsername, makeUniqueUsername, slugifyToUsername } from "../lib/username.js"
@@ -2519,8 +2521,22 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
   }
   const subject = String(replyToConversation?.subject || req.body?.subject || "").trim().slice(0, 250)
   const submittedHtml = sanitizeBusinessEmailHtml(req.body?.html)
-  const text = String(req.body?.text || businessHtmlToText(submittedHtml)).trim().slice(0, 20_000)
-  const html = submittedHtml || safeTextHtml(text)
+  let text = String(req.body?.text || businessHtmlToText(submittedHtml)).trim().slice(0, 20_000)
+  let html = submittedHtml || safeTextHtml(text)
+  const formId = String(req.body?.formId || "").trim()
+  let formResponseId = ""
+  let selectedEmailForm: any = null
+  if (formId) {
+    if (!mongoose.isValidObjectId(formId)) return res.status(400).json({ error: "email_form_id_invalid" })
+    selectedEmailForm = await EmailForm.findOne({ _id: formId, scope: "business", workspaceId, isActive: true }).lean()
+    if (!selectedEmailForm) return res.status(404).json({ error: "email_form_not_found" })
+    if (!text.includes("{{form_link}}") && !html.includes("{{form_link}}")) {
+      text = `${text}\n\nComplete this form: {{form_link}}`.trim()
+      html = `${html}<p>{{form_link}}</p>`
+    }
+  } else if (text.includes("{{form_link}}") || html.includes("{{form_link}}")) {
+    return res.status(400).json({ error: "email_form_required_for_form_link" })
+  }
   if (!subject) return res.status(400).json({ error: "business_email_subject_required" })
   if (!text) return res.status(400).json({ error: "business_email_body_required" })
   const idempotencyKey = String(req.body?.idempotencyKey || "").trim().slice(0, 100)
@@ -2561,6 +2577,14 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
   if (!conversation.replyToken) {
     conversation.replyToken = randomBytes(10).toString("hex")
     await conversation.save()
+  }
+
+  if (selectedEmailForm) {
+    const link = await issueEmailFormLink({ formId: selectedEmailForm._id, scope: "business", workspaceId, recipientEmail: to, recipientName: String(replyToConversation?.contactName || req.body?.contactName || "").trim().slice(0, 120), subject, conversationId: conversation._id, formName: selectedEmailForm.name, fields: selectedEmailForm.fields })
+    formResponseId = String(link.response._id)
+    const anchor = `<a href="${link.url}" style="color:#5e51a8;font-weight:700">Complete the form</a>`
+    html = html.split("{{form_link}}").join(anchor)
+    text = text.split("{{form_link}}").join(link.url)
   }
 
   const userId = currentUserId(req)
@@ -2604,6 +2628,7 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
     message.status = "failed"
     message.error = "business_mail_domain_not_configured"
     await message.save()
+    if (formResponseId) await setEmailFormLinkDelivery(formResponseId, "failed")
     return res.status(503).json({ error: "business_mail_domain_not_configured" })
   }
   try {
@@ -2625,6 +2650,7 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
         message.provider = "internal"
         message.error = delivered.error || "internal_delivery_failed"
         await message.save()
+        if (formResponseId) await setEmailFormLinkDelivery(formResponseId, "failed")
         return res.status(delivered.error === "internal_recipient_not_found" ? 404 : 400).json({ error: message.error })
       }
       message.status = "sent"
@@ -2650,6 +2676,7 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
       message.error = null
     }
     await message.save()
+    if (formResponseId) await setEmailFormLinkDelivery(formResponseId, "sent")
     conversation.lastMessageAt = new Date()
     conversation.lastDirection = "outbound"
     conversation.lastPreview = messagePreview(text)
@@ -2665,6 +2692,7 @@ async function sendBusinessMessage(req: Request, res: Response, replyToConversat
     message.status = "failed"
     message.error = String(error?.message || "business_email_send_failed").slice(0, 500)
     await message.save()
+    if (formResponseId) await setEmailFormLinkDelivery(formResponseId, "failed")
     return res.status(502).json({ error: "business_email_send_failed", detail: message.error })
   }
 }

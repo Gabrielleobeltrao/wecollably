@@ -30,6 +30,7 @@ import {
   listAdminEmailMailboxes, createAdminEmailMailbox, archiveAdminEmailMailbox,
   restoreAdminEmailMailbox, deleteAdminEmailMailbox,
   listAdminEmailMessages, getAdminEmailThread, sendAdminEmailMessage,
+  listAdminEmailForms,
   listAdminUsers,
   downloadAdminEmailAttachment,
   getAdminPushOverview, sendAdminPushNotification, getAdminNotificationAudit,
@@ -44,11 +45,13 @@ import {
   type MarketingStatsResponse,
   type PlanName,
   type AdminEmailMailbox, type AdminEmailMessage, type AdminEmailMessageFilters,
+  type EmailForm,
   type AdminUserRow,
   type AdminPushOverview, type AdminScheduledPushAlert, type AdminScheduledPushAudience, type AdminScheduledPushAudiencePreview, type AdminSystemPopupsOverview,
   type AdminNotificationAuditEvent, type AdminNotificationAuditResponse, type AdminNotificationWindow,
 } from "../lib/api"
-import { Eye, FileCode, Sparkles, Type } from "lucide-react"
+import { Eye, FileCode, FileText, Sparkles, Type } from "lucide-react"
+import EmailFormsPage from "./EmailFormsPage"
 
 const PLAN_OPTIONS: PlanName[] = ["free", "pro", "plus", "max"]
 
@@ -75,7 +78,7 @@ function campaignDispatchFeedback(result: MarketingCampaignDispatchResult) {
   return { type: "error" as const, message: "No email was sent. The audience preview matched no eligible accounts." }
 }
 
-type Tab = "campaigns" | "triggers" | "templates" | "analytics" | "senders"
+type Tab = "campaigns" | "triggers" | "templates" | "analytics" | "senders" | "forms"
 
 function emailHtmlToPlainText(html: string) {
   if (!html.trim()) return ""
@@ -104,11 +107,12 @@ const EMAIL_CENTER_TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }
   { id: "campaigns", label: "Broadcasts", icon: <Megaphone size={14} /> },
   { id: "triggers", label: "Automations", icon: <AlertCircle size={14} /> },
   { id: "templates", label: "Templates", icon: <FileCode size={14} /> },
+  { id: "forms", label: "Forms", icon: <FileText size={14} /> },
   { id: "senders", label: "Senders", icon: <Settings2 size={14} /> },
 ]
 
 function isEmailCenterTab(value: string | null): value is Tab {
-  return value === "analytics" || value === "campaigns" || value === "triggers" || value === "templates" || value === "senders"
+  return value === "analytics" || value === "campaigns" || value === "triggers" || value === "templates" || value === "senders" || value === "forms"
 }
 
 export default function AdmMarketing({ inboxOnly = false }: { inboxOnly?: boolean }) {
@@ -552,6 +556,8 @@ export default function AdmMarketing({ inboxOnly = false }: { inboxOnly?: boolea
             onSuccess={(msg) => setToast({ type: "success", message: msg })}
           />
         )}
+
+        {tab === "forms" && <EmailFormsPage scope="admin" />}
 
       </div>
 
@@ -4126,6 +4132,9 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
   const [accountSearchLoading, setAccountSearchLoading] = useState(false)
   const [subject, setSubject] = useState("")
   const [body, setBody] = useState("")
+  const [emailForms, setEmailForms] = useState<EmailForm[]>([])
+  const [composeFormId, setComposeFormId] = useState("")
+  const [replyFormId, setReplyFormId] = useState("")
   const [attachments, setAttachments] = useState<Array<{ filename: string; content: string; contentType: string; size: number }>>([])
   const [replyToId, setReplyToId] = useState("")
   const [sending, setSending] = useState(false)
@@ -4145,6 +4154,16 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
     ? (/^re:/i.test(latestReplyMessage.subject || "") ? latestReplyMessage.subject : `Re: ${latestReplyMessage.subject || "(no subject)"}`)
     : ""
   const replyContentText = replyComposerMode === "rich" ? emailHtmlToPlainText(replyBody) : replyText.trim()
+
+  useEffect(() => { void listAdminEmailForms().then((data) => setEmailForms(data.forms)).catch(() => setEmailForms([])) }, [])
+
+  function insertAdminFormVariable(target: "compose" | "reply") {
+    const formId = target === "compose" ? composeFormId : replyFormId
+    if (!formId) return
+    if (target === "compose") setBody((value) => `${value}${value.trim() ? "<p></p>" : ""}<p>{{form_link}}</p>`)
+    else if (replyComposerMode === "rich") setReplyBody((value) => `${value}${value.trim() ? "<p></p>" : ""}<p>{{form_link}}</p>`)
+    else setReplyText((value) => `${value}${value.trim() ? "\n\n" : ""}{{form_link}}`)
+  }
 
   useEffect(() => {
     if (!activeMessage || threadLoading || activeThreadMessages.length === 0) return
@@ -4376,9 +4395,9 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
     setRecipientError("")
     setSending(true)
     try {
-      await sendAdminEmailMessage(selected, { to: recipient, subject, html: body, text, replyToId: replyToId || undefined, attachments: attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType })) })
+      await sendAdminEmailMessage(selected, { to: recipient, subject, html: body, text, replyToId: replyToId || undefined, formId: composeFormId || undefined, attachments: attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType })) })
       setComposeOpen(false)
-      setTo(""); setToSource(""); setRecipientDraft(""); setRecipientError(""); setAccountSearch(""); setSubject(""); setBody(""); setReplyToId(""); setAttachments([])
+      setTo(""); setToSource(""); setRecipientDraft(""); setRecipientError(""); setAccountSearch(""); setSubject(""); setBody(""); setReplyToId(""); setComposeFormId(""); setAttachments([])
       setFolder("sent"); setSkip(0); setActiveMessage(null); setActiveThreadMessages([])
       setMobileStage("messages")
       setReloadKey(k => k + 1)
@@ -4454,9 +4473,11 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
         html: isRich ? replyBody : plainTextToEmailBody(replyText),
         text,
         replyToId: latest.id,
+        formId: replyFormId || undefined,
         attachments: replyAttachments.map(({ filename, content, contentType }) => ({ filename, content, contentType })),
       })
       setReplyText("")
+      setReplyFormId("")
       setReplyBody("")
       setReplyAttachments([])
       setReloadKey(key => key + 1)
@@ -4592,7 +4613,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
             <div className="flex-1" />
             <span className="hidden sm:block text-[10px] text-[#98a2b3] truncate">{current?.address || "Select an address"}</span>
             {!isNoReply && current?.isActive && (
-              <button type="button" onClick={() => { setReplyToId(""); setTo(""); setToSource(""); setRecipientDraft(""); setRecipientError(""); setAccountSearch(""); setSubject(""); setBody(""); setAttachments([]); setComposeOpen(true) }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#2f2b54] text-white text-[11px] font-bold"><Plus size={12} /> New email</button>
+              <button type="button" onClick={() => { setReplyToId(""); setComposeFormId(""); setTo(""); setToSource(""); setRecipientDraft(""); setRecipientError(""); setAccountSearch(""); setSubject(""); setBody(""); setAttachments([]); setComposeOpen(true) }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#2f2b54] text-white text-[11px] font-bold"><Plus size={12} /> New email</button>
             )}
           </div>
 
@@ -4702,6 +4723,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
                     </h2>
                   </div>
                   <form ref={replyFormRef} onSubmit={submitReply} className="rounded-2xl border border-[#e6e8ec] bg-white p-5">
+                    {emailForms.length > 0 && <div className="mb-3 flex gap-2"><select value={replyFormId} onChange={event => setReplyFormId(event.target.value)} className="h-8 rounded-lg border border-[#e6e8ec] px-2 text-[10px]"><option value="">Choose a form</option>{emailForms.filter(form => form.isActive).map(form => <option key={form.id} value={form.id}>{form.name}</option>)}</select><button type="button" disabled={!replyFormId} onClick={() => insertAdminFormVariable("reply")} className="h-8 rounded-lg border border-[#ded6ed] px-3 text-[10px] font-bold text-[#5e51a8] disabled:opacity-40">Insert form link</button></div>}
                     {replyAttachments.length > 0 && <div className="mb-3 flex flex-wrap gap-2">
                       {replyAttachments.map((attachment, index) => <div key={`${attachment.filename}-${index}`} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#e6e8ec] bg-[#f0f2f6] py-1 pl-2.5 pr-1 text-xs">
                         <Paperclip size={12} className="shrink-0 text-[#6f6aa1]" />
@@ -4839,6 +4861,7 @@ function CompanyInboxTab({ mailboxes, onMailboxRefresh, initialMailboxLocalPart,
               </div>
               <input required value={subject} onChange={e => setSubject(e.target.value)} placeholder="Subject" className="h-10 px-3 rounded-xl border border-[#e6e8ec] text-sm outline-none" />
               <div className="overflow-hidden rounded-xl border border-[#e6e8ec] bg-white">
+                {emailForms.length > 0 && <div className="flex gap-2"><select value={composeFormId} onChange={event => setComposeFormId(event.target.value)} className="h-8 rounded-lg border border-[#e6e8ec] px-2 text-[10px]"><option value="">Choose a form</option>{emailForms.filter(form => form.isActive).map(form => <option key={form.id} value={form.id}>{form.name}</option>)}</select><button type="button" disabled={!composeFormId} onClick={() => insertAdminFormVariable("compose")} className="h-8 rounded-lg border border-[#ded6ed] px-3 text-[10px] font-bold text-[#5e51a8] disabled:opacity-40">Insert form link</button></div>}
                 <SimpleEmailEditor value={body} onChange={setBody} subject={subject} />
               </div>
               <div className="flex flex-wrap items-center gap-2">

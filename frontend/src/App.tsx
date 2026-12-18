@@ -46,6 +46,8 @@ import BusinessLayout from './components/business/BusinessLayout'
 import BusinessHome from './pages/business/BusinessHome'
 import BusinessInbox from './pages/business/BusinessInbox'
 import BusinessCampaigns from './pages/business/BusinessCampaigns'
+import EmailFormsPage from './pages/EmailFormsPage'
+import PublicEmailForm from './pages/PublicEmailForm'
 import BusinessCreators from './pages/business/BusinessCreators'
 import BusinessProfile from './pages/business/BusinessProfile'
 import BusinessAccount from './pages/business/BusinessAccount'
@@ -218,6 +220,7 @@ function App() {
         />
 
         <Route path="/for-business" element={<BusinessLanding />} />
+        <Route path="/form/:token" element={<PublicEmailForm />} />
         <Route element={<BusinessFeatureRoute />}>
           <Route path="/business/login" element={<BusinessAuth mode="login" />} />
           <Route element={<ProtectedRoute />}>
@@ -227,6 +230,7 @@ function App() {
               <Route path="inbox" element={<BusinessInbox />} />
               <Route path="creators" element={<BusinessCreators />} />
               <Route path="campaigns" element={<BusinessCampaigns />} />
+              <Route path="forms" element={<EmailFormsPage scope="business" />} />
               <Route element={<BusinessBrandWorkspaceLayout />}>
                 <Route path="manage" element={<BusinessManage />} />
                 <Route path="profile" element={<BusinessProfile />} />

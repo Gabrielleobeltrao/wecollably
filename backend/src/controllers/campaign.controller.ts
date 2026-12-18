@@ -4,6 +4,7 @@ import { Brand } from "../models/brand.js"
 import { BusinessCampaign, type CampaignDeliverable, type BusinessCampaignCompensationType, type BusinessCampaignStatus } from "../models/businessCampaign.js"
 import { BusinessCampaignApplication } from "../models/businessCampaignApplication.js"
 import { BusinessCampaignView } from "../models/businessCampaignView.js"
+import { EmailForm } from "../models/emailForm.js"
 import { BusinessConversation } from "../models/businessConversation.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
@@ -34,6 +35,11 @@ function serializeCampaign(campaign: any, applicationCount = 0, viewCount = 0, p
     description: campaign.description, compensation: campaign.compensation,
     deliverables: Array.isArray(campaign.deliverables) ? campaign.deliverables : [],
     deliverableNotes: campaign.deliverableNotes || "", creatorSlots: campaign.creatorSlots ?? null,
+    applicationForm: campaign.applicationFormSnapshot ? {
+      id: String(campaign.applicationFormSnapshot.id || campaign.applicationFormId || ""),
+      name: campaign.applicationFormSnapshot.name || "", description: campaign.applicationFormSnapshot.description || "",
+      fields: campaign.applicationFormSnapshot.fields || [],
+    } : null,
     acceptedCount: Number(campaign.acceptedCount || 0),
     remainingSlots: campaign.creatorSlots == null ? null : Math.max(0, Number(campaign.creatorSlots) - Number(campaign.acceptedCount || 0)),
     applicationDeadline: campaign.applicationDeadline || null,
@@ -66,7 +72,43 @@ function parseCampaignPayload(raw: any) {
   const status = String(raw?.status || "draft") as BusinessCampaignStatus
   if (!STATUSES.has(status)) throw new Error("campaign_status_invalid")
   if (status === "open" && applicationDeadline && applicationDeadline.getTime() <= Date.now()) throw new Error("campaign_deadline_must_be_future")
-  return { title, description, compensation: { type: compensationType, minUsd: compensationType === "paid" ? minUsd : null, maxUsd: compensationType === "paid" ? maxUsd : null, details }, deliverables, deliverableNotes: String(raw?.deliverableNotes || "").trim().slice(0, 1200), creatorSlots, applicationDeadline, status }
+  const applicationFormId = raw?.applicationFormId ? String(raw.applicationFormId) : ""
+  if (applicationFormId && !mongoose.isValidObjectId(applicationFormId)) throw new Error("campaign_application_form_invalid")
+  return { title, description, compensation: { type: compensationType, minUsd: compensationType === "paid" ? minUsd : null, maxUsd: compensationType === "paid" ? maxUsd : null, details }, deliverables, deliverableNotes: String(raw?.deliverableNotes || "").trim().slice(0, 1200), creatorSlots, applicationDeadline, status, applicationFormId: applicationFormId || null }
+}
+
+async function resolveApplicationForm(workspaceId: unknown, formId: unknown) {
+  if (!formId) return { applicationFormId: null, applicationFormSnapshot: null }
+  const form: any = await EmailForm.findOne({ _id: formId, scope: "business", workspaceId, isActive: true, isDeleted: false }).lean()
+  if (!form) throw new Error("campaign_application_form_not_found")
+  const fields = Array.isArray(form.fields) ? form.fields.map((field: any) => ({
+    id: String(field.id), label: String(field.label || "").slice(0, 120), type: field.type,
+    required: field.required === true, options: Array.isArray(field.options) ? field.options.map(String).slice(0, 50) : [],
+  })) : []
+  if (!fields.length) throw new Error("campaign_application_form_empty")
+  return { applicationFormId: form._id, applicationFormSnapshot: { id: form._id, name: String(form.name || "Application form"), description: String(form.description || "").slice(0, 500), fields } }
+}
+
+function validateCampaignAnswers(fields: any[], rawAnswers: any) {
+  const answers: Record<string, string | boolean> = {}
+  if (!rawAnswers || typeof rawAnswers !== "object" || Array.isArray(rawAnswers)) throw new Error("campaign_application_answers_invalid")
+  for (const field of fields) {
+    const value = rawAnswers[field.id]
+    if (field.type === "checkbox") {
+      const checked = value === true || value === "true"
+      if (field.required && !checked) throw new Error("campaign_application_required_field_missing")
+      answers[field.id] = checked
+      continue
+    }
+    const text = value == null ? "" : String(value).trim()
+    if (field.required && !text) throw new Error("campaign_application_required_field_missing")
+    if (text.length > 5000) throw new Error("campaign_application_answer_too_long")
+    if (field.type === "email" && text && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) throw new Error("campaign_application_email_invalid")
+    if (field.type === "number" && text && !Number.isFinite(Number(text))) throw new Error("campaign_application_number_invalid")
+    if (field.type === "select" && text && !field.options.includes(text)) throw new Error("campaign_application_option_invalid")
+    answers[field.id] = text
+  }
+  return answers
 }
 
 async function ensureWorkspaceBrand(workspace: any) {
@@ -140,9 +182,15 @@ async function deliverApplicationToBusiness(application: any, campaign: any, cre
   const title = String(campaign.title || "Creator campaign")
   const note = String(application.message || "").trim()
   const rate = application.proposedRateUsd == null ? "" : "\n\nProposed rate: $" + Number(application.proposedRateUsd).toLocaleString("en-US")
+  const formAnswers = Array.isArray(application.fieldsSnapshot) ? application.fieldsSnapshot.map((field: any) => {
+    const answer = application.answers?.[field.id]
+    if (answer == null || answer === "" || answer === false) return ""
+    return String(field.label || field.id) + ": " + (answer === true ? "Yes" : String(answer))
+  }).filter(Boolean) : []
+  const formText = formAnswers.length ? "\n\nApplication form — " + String(application.formName || "Creator application") + ":\n" + formAnswers.join("\n") : ""
   const text = creatorName + " applied to “" + title + "” from the WeCollab Creator directory.\n\n"
     + (note ? "Why this creator is interested:\n" + note : "The creator did not add an application note.")
-    + rate + "\n\nReview this application in Business → Campaigns. Accept or decline it there or from this inbox conversation."
+    + rate + formText + "\n\nReview this application in Business → Campaigns. Accept or decline it there or from this inbox conversation."
   const deliveryId = "campaign-application:" + String(application._id)
   const result = await deliverInternalEmail({
     deliveryId, fromAddress, fromName: creatorName, toAddress: mailbox.address,
@@ -150,6 +198,7 @@ async function deliverApplicationToBusiness(application: any, campaign: any, cre
     html: "<p><strong>" + escapeHtml(creatorName) + "</strong> applied to <strong>“" + escapeHtml(title) + "”</strong>.</p>"
       + (note ? "<p><strong>Why this creator is interested:</strong><br>" + escapeHtml(note).replace(/\n/g, "<br>") + "</p>" : "<p>The creator did not add an application note.</p>")
       + (rate ? "<p><strong>Proposed rate:</strong> $" + Number(application.proposedRateUsd).toLocaleString("en-US") + "</p>" : "")
+      + (formAnswers.length ? "<h3>Application form — " + escapeHtml(String(application.formName || "Creator application")) + "</h3><ul>" + formAnswers.map((line: string) => "<li>" + escapeHtml(line) + "</li>").join("") + "</ul>" : "")
       + "<p>Review this application in Business → Campaigns. Accept or decline it there or from this inbox conversation.</p>",
   })
   if (!result.handled || !result.delivered || result.destination !== "business") {
@@ -208,7 +257,8 @@ export async function createBusinessCampaign(req: Request, res: Response) {
     const brand = await ensureWorkspaceBrand(workspace)
     if (!brand) return res.status(409).json({ error: "business_brand_not_ready" })
     const data = parseCampaignPayload(req.body)
-    const campaign = await BusinessCampaign.create({ workspaceId: workspace._id, brandId: brand._id, createdByUserId: currentUserId(req), ...data })
+    const form = await resolveApplicationForm(workspace._id, data.applicationFormId)
+    const campaign = await BusinessCampaign.create({ workspaceId: workspace._id, brandId: brand._id, createdByUserId: currentUserId(req), ...data, ...form })
     return res.status(201).json({ campaign: serializeCampaign(campaign) })
   } catch (error: any) { return fail(res, error) }
 }
@@ -238,6 +288,7 @@ export async function getBusinessCampaign(req: Request, res: Response) {
       return {
         id: String(item._id), campaignId: String(item.campaignId), status: item.status,
         message: item.message || "", proposedRateUsd: item.proposedRateUsd ?? null,
+        formName: item.formName || "", fieldsSnapshot: item.fieldsSnapshot || [], answers: item.answers || null,
         createdAt: item.createdAt, decidedAt: item.decidedAt || null, decisionNote: item.decisionNote || "",
         businessContactConversationId: canReadContactConversation ? String(contactConversation._id) : null,
         businessContactMailboxId: canReadContactConversation ? String(contactConversation.mailboxId) : null,
@@ -258,8 +309,9 @@ export async function updateBusinessCampaign(req: Request, res: Response) {
     if (!campaign) return res.status(404).json({ error: "campaign_not_found" })
     const payload = { ...campaign.toObject(), ...req.body, compensation: { ...campaign.compensation?.toObject?.(), ...req.body?.compensation }, status: req.body?.status ?? campaign.status }
     const data = parseCampaignPayload(payload)
+    const form = await resolveApplicationForm(currentWorkspaceId(req), data.applicationFormId)
     if (data.status === "open" && data.creatorSlots != null && Number(campaign.acceptedCount || 0) >= data.creatorSlots) throw new Error("campaign_slots_full")
-    Object.assign(campaign, data)
+    Object.assign(campaign, data, form)
     await campaign.save()
     const [count, pendingCount, views] = await Promise.all([
       BusinessCampaignApplication.countDocuments({ campaignId: campaign._id }),
@@ -386,10 +438,12 @@ export async function applyToBrandCampaign(req: Request, res: Response) {
     const rate = req.body?.proposedRateUsd == null || req.body?.proposedRateUsd === "" ? null : Number(req.body.proposedRateUsd)
     if (rate !== null && (!Number.isFinite(rate) || rate < 0 || rate > 1_000_000)) return res.status(400).json({ error: "campaign_proposed_rate_invalid" })
     const message = String(req.body?.message || "").trim().slice(0, 2000)
+    const formSnapshot = campaign.applicationFormSnapshot || null
+    const answers = formSnapshot ? validateCampaignAnswers(formSnapshot.fields || [], req.body?.answers) : null
     let application: any = await BusinessCampaignApplication.findOne({ campaignId: campaign._id, creatorUserId: creatorId })
     if (!application) {
       try {
-        application = await BusinessCampaignApplication.create({ workspaceId: campaign.workspaceId, campaignId: campaign._id, brandId: brand._id, creatorUserId: creatorId, message, proposedRateUsd: rate, status: "pending" })
+        application = await BusinessCampaignApplication.create({ workspaceId: campaign.workspaceId, campaignId: campaign._id, brandId: brand._id, creatorUserId: creatorId, message: formSnapshot ? "" : message, proposedRateUsd: formSnapshot ? null : rate, applicationFormId: formSnapshot?.id || null, formName: formSnapshot?.name || "", fieldsSnapshot: formSnapshot?.fields || [], answers, status: "pending" })
       } catch (error: any) {
         if (error?.code !== 11000) throw error
         application = await BusinessCampaignApplication.findOne({ campaignId: campaign._id, creatorUserId: creatorId })
