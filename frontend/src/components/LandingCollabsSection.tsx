@@ -109,7 +109,6 @@ export default function LandingCollabsSection() {
         <div className="mt-6 grid gap-3 sm:mt-9 sm:gap-4 lg:mt-12 lg:grid-cols-[minmax(250px,350px)_minmax(0,1fr)] lg:gap-5">
           <nav aria-label="Choose a Collab" className="grid grid-cols-3 gap-2 lg:flex lg:flex-col lg:overflow-visible lg:pb-0">
             {TEAM.map((member) => {
-              const Icon = member.icon
               const active = member.id === selected.id
               return (
                 <button

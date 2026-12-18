@@ -67,7 +67,6 @@ export default function EmailFormsPage({ scope }: Props) {
 
   const maxPages = Math.max(1, Math.ceil(total / pageSize))
   const conversionRate = stats.sent ? Math.round((stats.submitted / stats.sent) * 100) : 0
-  const selectedFormName = forms.find((form) => form.id === selectedForm)?.name
 
   function startEdit(form?: EmailForm) {
     setEditing(form || null); setName(form?.name || ""); setDescription(form?.description || "")

@@ -142,6 +142,7 @@ const DEFAULT_SETTINGS: AiTeamSettings = {
   autoReplyPublicSocialEnabled: false,
   brandOpportunityWorkflowEnabled: false,
   brandOpportunityResponseMode: "prepare_options",
+  brandOpportunityChatMode: "per_brand",
   brandOpportunityGuidance: "",
   outreachFollowupWorkflowEnabled: false,
   outOfOfficeFollowupSchedulingEnabled: false,
