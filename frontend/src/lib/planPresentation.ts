@@ -31,6 +31,53 @@ export function getPlanHighlights(planKey: PlanName, plan: PublicPlanDefinition)
   return highlights
 }
 
+/** Sales-page ordering that leads with creator outcomes and automation. */
+export function getLandingPlanHighlights(planKey: PlanName, plan: PublicPlanDefinition): PlanHighlight[] {
+  const outreach = `${plan.limits.emailsPerMonth} outreach emails / month`
+  const templates = `${plan.limits.templates} saved pitch templates`
+  const premiumContacts = { label: "Premium brand contacts", highlight: true }
+
+  if (planKey === "max") return [
+    { label: "Hub + opt-in AI Collab workflows", highlight: true },
+    { label: "Brand discovery, inbox sorting, reply prep, offer review and follow-ups", highlight: true },
+    { label: "Unlimited AI writing and Manager usage", highlight: true },
+    premiumContacts,
+    { label: outreach },
+    { label: templates },
+  ]
+
+  if (planKey === "plus") return [
+    { label: "AI-assisted pitch writing and editing", highlight: true },
+    { label: "Automated follow-ups that stop when a brand replies", highlight: true },
+    { label: `${plan.limits.aiCredits} AI writing credits / month`, highlight: true },
+    premiumContacts,
+    { label: outreach },
+    { label: templates },
+  ]
+
+  if (planKey === "pro") return [
+    premiumContacts,
+    { label: "More room for hands-on outreach", highlight: true },
+    { label: outreach },
+    { label: templates },
+    { label: "Brand search, sending and a shared inbox" },
+  ]
+
+  return [
+    { label: "Start finding brands and building your pitch", highlight: true },
+    { label: outreach },
+    { label: templates },
+    { label: "Brand search, manual sending and an organized inbox" },
+  ]
+}
+
+export function getLandingPlanTagline(planKey: PlanName) {
+  if (planKey === "max") return "Your AI creator team: Hub guidance and optional workflow automations."
+  if (planKey === "plus") return "Add AI pitch writing and scheduled follow-ups to your outreach."
+  if (planKey === "pro") return "More room to run hands-on outreach with premium contacts."
+  return "Build your creator outreach process and start reaching brands."
+}
+
 export function formatPlanPrice(plan: PublicPlanDefinition) {
   return plan.monthlyPriceUsd === 0 ? "$0" : `$${plan.monthlyPriceUsd.toFixed(2)}`
 }

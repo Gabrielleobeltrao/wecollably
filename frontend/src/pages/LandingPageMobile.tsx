@@ -1,11 +1,13 @@
+import { useState } from "react"
 import { Link } from "react-router-dom"
 import PlanPositioningBadge from "../components/PlanPositioningBadge"
 import { BrandWordmark } from "../components/BrandIdentity"
+import LandingCollabsSection from "../components/LandingCollabsSection"
 import {
-  ArrowRight, ArrowDown, Sparkles, Mail, Send, Repeat, ShieldCheck, Zap, Eye,
-  Star, Check, Crown, MailCheck, Wand2, Inbox, Layers, Users, AtSign, BadgeCheck,
+  ArrowRight, Sparkles, Mail, Repeat, Zap, Inbox, Users, Wand2,
+  Check, Crown, Menu, X,
 } from "lucide-react"
-import { getPlanHighlights, formatPlanPrice } from "../lib/planPresentation"
+import { getLandingPlanHighlights, getLandingPlanTagline, formatPlanPrice } from "../lib/planPresentation"
 import type { PlanName, PublicPlanCatalog } from "../lib/api"
 
 /**
@@ -23,107 +25,8 @@ function Pill({ children, className = "" }: { children: React.ReactNode; classNa
   )
 }
 
-// ---------- step preview mini-mockups (compact mobile versions) ----------
-function MiniBrandsPreview() {
-  const brands = [
-    { name: "Glow Recipe", niche: "K-beauty", color: "from-pink-400 to-rose-500", verified: true },
-    { name: "Rare Beauty", niche: "Makeup", color: "from-rose-400 to-fuchsia-500", verified: true },
-    { name: "Sol de Janeiro", niche: "Body care", color: "from-amber-400 to-orange-500", verified: false },
-  ]
-  return (
-    <div className="p-3 flex flex-col gap-1.5">
-      {brands.map((b, i) => (
-        <div key={i} className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-[#fafbff]">
-          <div className={`h-7 w-7 rounded-full bg-gradient-to-br ${b.color} text-white flex items-center justify-center font-bold text-xs shrink-0`}>
-            {b.name.charAt(0)}
-          </div>
-          <div className="flex-1 min-w-0 text-left">
-            <div className="text-[11px] font-bold text-[#2f2b54] truncate flex items-center gap-1">
-              {b.name}
-              {b.verified && <MailCheck size={9} className="text-emerald-500 shrink-0" />}
-            </div>
-            <div className="text-[9px] text-[#98a2b3]">{b.niche}</div>
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function MiniTemplatePreview() {
-  return (
-    <div className="p-3 text-left">
-      <div className="text-[9px] font-bold text-[#98a2b3] uppercase tracking-widest mb-1">Subject</div>
-      <div className="text-[11px] font-bold text-[#2f2b54] mb-2 leading-tight">
-        Hey <span className="px-1 py-0.5 rounded bg-gradient-to-r from-amber-200 to-pink-200 text-[#bf2d99] font-bold">{`{{brand}}`}</span> team — love what you're doing
-      </div>
-      <div className="text-[10px] text-[#615a8a] leading-snug">
-        Hi <span className="px-1 rounded bg-violet-100 text-[#5e51a8] font-semibold text-[9px]">{`{{name}}`}</span>, I'm <span className="px-1 rounded bg-pink-100 text-[#bf2d99] font-semibold text-[9px]">{`{{creator}}`}</span> and I'd love to collab on your launch...
-      </div>
-      <div className="mt-2 inline-flex items-center gap-1 text-[9px] font-bold text-white px-2 py-1 rounded-full gradient-brand">
-        <Send size={9} /> Send pitch
-      </div>
-    </div>
-  )
-}
-
-function MiniTimelinePreview() {
-  const events = [
-    { label: "Initial pitch sent", color: "bg-[#5e51a8]" },
-    { label: "Follow-up #1", color: "bg-amber-400" },
-    { label: "Reply received", color: "bg-emerald-500" },
-  ]
-  return (
-    <div className="p-3 flex flex-col gap-1.5 text-left">
-      {events.map((e, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <div className={`h-2 w-2 rounded-full ${e.color} shrink-0`} />
-          <div className="text-[10px] font-semibold text-[#2f2b54] truncate">{e.label}</div>
-          <div className="ml-auto text-[8px] text-[#98a2b3] font-mono">
-            {i === 0 ? "D0" : i === 1 ? "D+3" : "D+5"}
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function StepRow({
-  step, title, desc, tint, children,
-}: {
-  step: string
-  title: string
-  desc: string
-  tint: string
-  children: React.ReactNode
-}) {
-  return (
-    <div className="flex flex-col items-center text-center">
-      <div className="relative w-full max-w-[240px]">
-        <div className={`absolute -top-2 -left-2 z-10 text-[10px] font-bold rounded-full px-2 py-0.5 bg-gradient-to-br ${tint} text-white shadow-md`}>
-          {step}
-        </div>
-        <div className="rounded-2xl border border-[#efe7ff] bg-white shadow-lg shadow-fuchsia-500/5 overflow-hidden">
-          {children}
-        </div>
-      </div>
-      <h3 className="mt-4 text-lg font-bold leading-tight">{title}</h3>
-      <p className="mt-1.5 text-sm text-[#615a8a] leading-relaxed max-w-[280px]">{desc}</p>
-    </div>
-  )
-}
-
-/** Conector vertical entre steps no mobile — mesma vibe das setas horizontais do desktop. */
-function StepConnector() {
-  return (
-    <div className="h-10 w-10 rounded-full bg-white border-2 border-[#efe7ff] text-[#5e51a8] flex items-center justify-center shadow-lg shadow-fuchsia-500/10">
-      <ArrowDown size={18} strokeWidth={2.5} />
-    </div>
-  )
-}
-
 // ---------- pricing card ----------
-type PlanRow = { label: string; pro?: boolean }
+type PlanRow = { label: string; pro?: boolean; highlight?: boolean }
 function PricingCard({
   name, price, period, tagline, positioning, features, ctaLabel, ctaTo, highlight = false, theme = "light",
 }: {
@@ -152,6 +55,7 @@ function PricingCard({
           Popular
         </div>
       )}
+      {theme === "premium" && <div className="absolute right-3 top-3 rounded-full border border-white/20 bg-white/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">Hub + Collabs</div>}
       <div className={`text-xs font-bold tracking-widest uppercase ${isDark ? "text-white/80" : "text-[#98a2b3]"}`}>{name}</div>
       {positioning && <div className="mt-2"><PlanPositioningBadge label={positioning} /></div>}
       <div className="mt-2 flex items-baseline gap-1.5">
@@ -163,7 +67,7 @@ function PricingCard({
         {features.map((f, i) => (
           <li key={i} className="flex items-start gap-2">
             <span className={`h-4 w-4 rounded-full ${
-              f.pro
+              f.pro || f.highlight
                 ? "bg-gradient-to-br from-amber-300 to-pink-400 text-white"
                 : isDark
                   ? "bg-white/15 text-white"
@@ -171,7 +75,7 @@ function PricingCard({
             } flex items-center justify-center shrink-0 mt-0.5`}>
               <Check size={10} strokeWidth={3} />
             </span>
-            <span className={isDark ? "text-white" : "text-[#2f2b54]"}>{f.label}</span>
+            <span className={`${isDark ? "text-white" : "text-[#2f2b54]"} ${f.highlight ? "font-semibold" : ""}`}>{f.label}</span>
           </li>
         ))}
       </ul>
@@ -193,214 +97,178 @@ function PricingCard({
 // MAIN
 // =====================================================================
 export default function LandingPageMobile({ catalog, catalogError }: { catalog: PublicPlanCatalog | null; catalogError: boolean }) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [selectedPlan, setSelectedPlan] = useState<PlanName>("max")
+
   return (
     <div className="w-full font-sans text-[#2f2b54] bg-[#fdfbff] overflow-x-hidden">
       {/* ============== HEADER ============== */}
-      <header className="sticky top-0 z-50 backdrop-blur-xl bg-white/90 border-b border-white/40">
-        <div className="px-4 h-14 flex items-center justify-between">
+      <header className="sticky top-0 z-50 border-b border-[#eee8f3] bg-white/95 backdrop-blur-xl">
+        <div className="relative mx-auto flex h-14 max-w-2xl items-center justify-between gap-3 px-4">
           <Link to="/" className="flex items-center gap-2">
             <img src="/wecollably.svg" alt="" className="h-7 w-7" />
-            <BrandWordmark className="text-base font-bold gradient-brand-text" />
+            <BrandWordmark className="text-[15px] font-bold gradient-brand-text" />
           </Link>
-          <div className="flex items-center gap-2">
-            <Link
-              to="/login"
-              className="text-xs font-semibold text-[#2f2b54] px-3 h-8 inline-flex items-center rounded-full hover:bg-[#f0eaff] transition"
-            >
-              Login
-            </Link>
+          <div className="flex shrink-0 items-center gap-2">
             <Link
               to="/register"
-              className="text-xs font-bold text-white px-3 h-8 inline-flex items-center gap-1 rounded-full gradient-brand shadow-sm"
+              className="inline-flex h-9 items-center gap-1 rounded-full gradient-brand px-3.5 text-[11px] font-bold text-white shadow-sm"
             >
               Start free
             </Link>
+            <button type="button" aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"} aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen((open) => !open)} className="grid h-9 w-9 place-items-center rounded-full border border-[#eee8f3] bg-white text-[#514786] transition hover:bg-[#f8f5fc]">
+              {mobileMenuOpen ? <X size={17} /> : <Menu size={17} />}
+            </button>
           </div>
+          {mobileMenuOpen && <nav aria-label="Page sections" className="absolute left-3 right-3 top-[calc(100%+8px)] z-50 grid gap-1 rounded-2xl border border-[#eee8f3] bg-white p-2 shadow-xl shadow-[#443453]/10">
+            {[["Meet the Collabs", "#collabs"], ["How it works", "#how"], ["Features", "#features"], ["Plans", "#pricing"], ["FAQ", "#faq"]].map(([label, href]) => <a key={href} href={href} onClick={() => setMobileMenuOpen(false)} className="rounded-xl px-3 py-3 text-sm font-semibold text-[#514786] hover:bg-[#f8f5fc]">{label}</a>)}
+            <Link to="/for-business" onClick={() => setMobileMenuOpen(false)} className="rounded-xl px-3 py-3 text-sm font-semibold text-[#514786] hover:bg-[#f8f5fc]">For Business</Link>
+            <Link to="/login" onClick={() => setMobileMenuOpen(false)} className="rounded-xl px-3 py-3 text-sm font-semibold text-[#514786] hover:bg-[#f8f5fc]">Login</Link>
+          </nav>}
         </div>
-        <nav aria-label="Page sections" className="flex items-center gap-5 overflow-x-auto px-5 pb-2 text-[11px] font-semibold text-[#615a8a] whitespace-nowrap">
-          <a href="#how" className="hover:text-[#2f2b54]">How it works</a>
-          <a href="#features" className="hover:text-[#2f2b54]">Features</a>
-          <a href="#pricing" className="hover:text-[#2f2b54]">Plans</a>
-          <a href="#faq" className="hover:text-[#2f2b54]">FAQ</a>
-          <Link to="/for-business" className="hover:text-[#2f2b54]">For Business</Link>
-        </nav>
       </header>
 
       {/* ============== HERO ============== */}
-      <section className="relative pt-10 pb-12 overflow-hidden">
+      <section className="relative overflow-hidden px-4 pb-10 pt-8">
         <div className="absolute -top-20 -left-20 w-72 h-72 rounded-full bg-pink-300 blur-3xl opacity-30 pointer-events-none" />
         <div className="absolute top-1/2 -right-24 w-72 h-72 rounded-full bg-violet-300 blur-3xl opacity-30 pointer-events-none" />
 
-        <div className="relative px-5 text-center">
-          <Pill className="bg-white/70 backdrop-blur border border-pink-200 text-[#bf2d99] mb-4">
-            <Sparkles size={12} /> Built for creators
+        <div className="relative mx-auto max-w-xl text-center">
+          <Pill className="mb-4 border border-pink-200 bg-white/80 text-[10px] text-[#bf2d99]">
+            <Sparkles size={12} /> AI teammates for creator growth
           </Pill>
-          <h1 className="text-4xl font-bold leading-[1.1] tracking-tight">
-            Turn brand outreach into{" "}
-            <span className="gradient-brand-text">a clear workflow.</span>
+          <h1 className="text-[2rem] font-extrabold leading-[1.08] tracking-tight sm:text-4xl">
+            Meet your Collabs.{" "}
+            <span className="gradient-brand-text">Make your next brand move.</span>
           </h1>
-          <p className="mt-4 text-base text-[#615a8a] leading-relaxed">
-            Find brand contacts, prepare a personal pitch, and manage messages and replies in one place.
+          <p className="mx-auto mt-4 max-w-md text-[14px] leading-6 text-[#615a8a] sm:text-base">
+            Find brands that fit, prepare a pitch for PR or paid work, and handle replies with a team that keeps you in control.
           </p>
-          <div className="mt-7 flex flex-col gap-2.5">
+          <div className="mx-auto mt-6 grid max-w-sm grid-cols-1 gap-2.5">
             <Link
               to="/register"
-              className="inline-flex items-center justify-center gap-2 gradient-brand text-white h-13 px-6 py-3.5 rounded-full font-bold text-base shadow-lg shadow-fuchsia-500/20"
+              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full gradient-brand px-5 py-3 text-sm font-bold text-white shadow-lg shadow-fuchsia-500/20"
             >
-              Start free — no card needed <ArrowRight size={18} />
+              Start free <ArrowRight size={16} />
             </Link>
             <a
-              href="#pricing"
-              className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-full font-bold text-[#2f2b54] bg-white/80 border border-[#e9e3ff]"
+              href="#collabs"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-[#e9e3ff] bg-white/85 px-5 text-sm font-bold text-[#514786]"
             >
-              See pricing
+              Explore the team <ArrowRight size={14} />
             </a>
           </div>
+          <p className="mt-3 text-[11px] font-medium text-[#9a91a5]">Free to start · no card required</p>
         </div>
       </section>
 
-      {/* ============== STATS STRIP ============== */}
-      <section className="px-5">
-        <div className="rounded-3xl bg-gradient-to-br from-[#2f2b54] via-[#3a3469] to-[#5e51a8] text-white px-4 py-6 grid grid-cols-3 gap-3 shadow-xl shadow-violet-500/10">
-          {[
-            { v: "Discover", l: "Brands and contacts" },
-            { v: "Write", l: "Personalized pitches" },
-            { v: "Manage", l: "Replies in one inbox" },
-          ].map((s, i) => (
-            <div key={i} className="text-center">
-              <div className="text-lg font-bold bg-gradient-to-br from-amber-200 to-pink-300 bg-clip-text text-transparent">
-                {s.v}
-              </div>
-              <div className="mt-1 text-[10px] font-semibold text-white/70 uppercase tracking-wide leading-tight">
-                {s.l}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
+      <LandingCollabsSection />
 
       {/* ============== HOW IT WORKS ============== */}
-      <section id="how" className="scroll-mt-28 py-14 px-5">
+      <section id="how" className="scroll-mt-20 px-4 py-9">
         <div className="text-center max-w-md mx-auto">
           <Pill className="bg-[#f0eaff] text-[#5e51a8] mb-3">
             <Zap size={12} /> How it works
           </Pill>
-          <h2 className="text-2xl font-bold tracking-tight leading-tight">
-            Get your outreach ready in <span className="gradient-brand-text">three steps</span>
+          <h2 className="text-[1.65rem] font-extrabold tracking-tight leading-tight">
+            From brand search to <span className="gradient-brand-text">a confident reply.</span>
           </h2>
+          <p className="mt-2 text-sm leading-5 text-[#756d88]">One clear workflow, supported by tools and teammates.</p>
         </div>
 
-        {/* Steps com setas conectoras verticais entre eles */}
-        <div className="mt-10 flex flex-col items-center gap-6">
-          <StepRow step="01" title="Find a brand" desc="Search brand profiles and review available contact details and email-status signals." tint="from-pink-400 to-rose-500">
-            <MiniBrandsPreview />
-          </StepRow>
-          <StepConnector />
-          <StepRow step="02" title="Write and send" desc="Start with a saved template or write manually. Plus and Max can also create an editable AI draft. Preview the email before sending from your WeCollably™ address." tint="from-amber-400 to-orange-500">
-            <MiniTemplatePreview />
-          </StepRow>
-          <StepConnector />
-          <StepRow step="03" title="Keep the thread organized" desc="Manage sent messages and replies in the inbox. Plus and Max include follow-up schedules that stop for a contact after a reply." tint="from-violet-400 to-fuchsia-500">
-            <MiniTimelinePreview />
-          </StepRow>
+        <div className="mx-auto mt-6 grid max-w-xl gap-2.5">
+          {[
+            { step: "01", title: "Find your fit", desc: "Search the brand directory or let Brand Outreach surface profile matches.", tint: "from-pink-400 to-rose-500" },
+            { step: "02", title: "Make the pitch yours", desc: "Start from a template or an editable AI draft, then review before sending.", tint: "from-amber-400 to-orange-500" },
+            { step: "03", title: "Keep the conversation moving", desc: "Organize replies in one inbox and choose how to follow up.", tint: "from-violet-400 to-fuchsia-500" },
+          ].map((item) => (
+            <article key={item.step} className="flex items-start gap-3 rounded-2xl border border-[#eee7f3] bg-white p-4 shadow-sm">
+              <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br ${item.tint} text-xs font-extrabold text-white`}>{item.step}</span>
+              <div><h3 className="text-sm font-bold text-[#342e53]">{item.title}</h3><p className="mt-1 text-xs leading-5 text-[#756d88]">{item.desc}</p></div>
+            </article>
+          ))}
         </div>
       </section>
 
       {/* ============== KEY FEATURES ============== */}
-      <section id="features" className="scroll-mt-28 py-14 px-5 bg-white">
+      <section id="features" className="scroll-mt-20 bg-white px-4 py-9">
         <div className="text-center max-w-md mx-auto">
           <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-3">
-            <Star size={12} /> Tools for creator outreach
+            <Sparkles size={12} /> Tools for creator outreach
           </Pill>
-          <h2 className="text-2xl font-bold tracking-tight leading-tight">
-            Research, write and <span className="gradient-brand-text">manage outreach</span>
+          <h2 className="text-[1.65rem] font-extrabold tracking-tight leading-tight">
+            Everything works <span className="gradient-brand-text">in one place.</span>
           </h2>
+          <p className="mt-2 text-sm leading-5 text-[#756d88]">The essentials around your Collabs, without jumping between tools.</p>
         </div>
 
-        <div className="mt-8 grid grid-cols-2 gap-3">
+        <div className="mx-auto mt-6 grid max-w-xl grid-cols-2 gap-2.5">
           {[
-            { icon: Users, label: "Brand discovery", desc: "Search brand profiles and filter by niche or reported reply activity." },
-            { icon: ShieldCheck, label: "Email status", desc: "Review provider-reported delivery or bounce signals when available." },
-            { icon: Wand2, label: "AI pitch editor · Plus and Max", desc: "Generate a starting point, then edit and preview the message yourself." },
-            { icon: Layers, label: "Templates and drafts", desc: "Save reusable messages and return to unfinished drafts." },
-            { icon: Inbox, label: "One organized inbox", desc: "Search conversations, use categories and bulk actions, and keep every reply with its original thread." },
-            { icon: Repeat, label: "Follow-ups · Plus and Max", desc: "Schedule up to three follow-ups per contact; a reply stops the remaining steps." },
-            { icon: Eye, label: "Open signals", desc: "Open tracking depends on image loading and can be affected by email privacy settings." },
-            { icon: Zap, label: "Optional app alerts", desc: "Enable push notifications on supported devices and choose which alerts to receive." },
-            { icon: AtSign, label: "Your WeCollably™ email", desc: "Choose a suggested or custom @wecollably.com address. Change it twice; previous addresses stay linked to your account. Sign in with either email." },
-            { icon: BadgeCheck, label: "Official Business contacts", desc: "Messages to a brand’s WeCollably™ Business inbox stay in-platform and don’t use your Creator email allowance." },
-            { icon: Eye, label: "Creator profile and Featured Work", desc: "Present your bio, social accounts and public video or post links on your creator profile." },
+            { icon: Users, label: "Brand directory", desc: "Search brands, contact options and profile-fit signals." },
+            { icon: Wand2, label: "Pitch studio", desc: "Templates, drafts and editable AI writing on Plus and Max." },
+            { icon: Inbox, label: "Shared inbox", desc: "Keep replies, drafts and categories together in one thread." },
+            { icon: Repeat, label: "Follow-up control", desc: "Plus and Max schedules stop for a contact when they reply." },
           ].map((f, i) => {
             const Icon = f.icon
             return (
-              <div key={i} className="rounded-2xl border border-[#efe7ff] bg-[#fdfbff] p-4">
-                <div className="h-9 w-9 rounded-xl gradient-brand text-white flex items-center justify-center shadow-md">
+              <div key={i} className="rounded-2xl border border-[#eee7f3] bg-[#fdfbff] p-3.5">
+                <div className="grid h-9 w-9 place-items-center rounded-xl gradient-brand text-white shadow-sm">
                   <Icon size={16} />
                 </div>
-                <div className="mt-3 text-sm font-bold leading-tight">{f.label}</div>
-                <div className="mt-1 text-xs text-[#615a8a] leading-snug">{f.desc}</div>
+                <div className="mt-3 text-[12px] font-bold leading-tight">{f.label}</div>
+                <div className="mt-1.5 text-[11px] leading-4 text-[#756d88]">{f.desc}</div>
               </div>
             )
           })}
         </div>
       </section>
 
-      {/* ============== PRODUCT WORKFLOW ============== */}
-      <section className="py-14 px-5 bg-gradient-to-b from-white to-[#fff0f7]">
-        <div className="text-center max-w-md mx-auto mb-7">
-          <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-3"><Inbox size={12} /> One workspace</Pill>
-          <h2 className="text-2xl font-bold tracking-tight leading-tight">
-            The outreach loop, <span className="gradient-brand-text">in one place</span>
-          </h2>
-        </div>
-        <div className="grid grid-cols-1 gap-3">
-          {[
-            { title: "Find and compare", text: "Explore brands, contact options and reported reply activity." },
-            { title: "Prepare your message", text: "Use your own writing or an AI draft; preview and edit before sending." },
-            { title: "Track conversations", text: "Use inbox search, categories, drafts and conversation history to stay organized." },
-            { title: "Choose how to follow up", text: "Eligible plans add scheduled follow-ups. Optional push notifications work on supported devices after permission is granted." },
-          ].map((item) => (
-            <article key={item.title} className="rounded-2xl border border-[#efe7ff] bg-white p-4">
-              <h3 className="text-sm font-bold">{item.title}</h3>
-              <p className="mt-1 text-xs leading-relaxed text-[#615a8a]">{item.text}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
       {/* ============== PRICING ============== */}
-      <section id="pricing" className="scroll-mt-28 py-14 px-5 bg-white">
+      <section id="pricing" className="scroll-mt-20 py-10 px-4 bg-white">
         <div className="text-center max-w-md mx-auto">
           <Pill className="bg-[#fff0f7] text-[#bf2d99] mb-3">
             <Crown size={12} /> Pricing
           </Pill>
-          <h2 className="text-2xl font-bold tracking-tight leading-tight">
-            Start free. Upgrade when <span className="gradient-brand-text">the brands roll in.</span>
+          <h2 className="text-[1.4rem] font-bold tracking-tight leading-tight">
+            Start free. Choose how much of your outreach <span className="gradient-brand-text">you want to automate.</span>
           </h2>
-          <p className="mt-3 text-sm text-[#615a8a]">No credit card required.</p>
+          <p className="mt-2 text-xs leading-5 text-[#615a8a]">Plus adds AI writing and follow-ups. Max adds Hub and optional Collab workflows. No credit card required to start.</p>
         </div>
 
         {catalog ? (
           <>
-            <div className="mt-8 flex flex-col gap-4">
+            <div className="mt-5 grid grid-cols-4 gap-1 rounded-2xl border border-[#eee7f3] bg-[#f8f5fc] p-1" role="group" aria-label="Choose a plan">
               {(["free", "pro", "plus", "max"] as PlanName[]).map((key) => {
                 const plan = catalog.plans[key]
-                return <PricingCard
+                const active = selectedPlan === key
+                return <button
                   key={key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSelectedPlan(key)}
+                  className={`min-h-11 rounded-xl px-1 text-[11px] font-bold transition ${active ? "bg-white text-[#514786] shadow-sm ring-1 ring-[#e7def0]" : "text-[#817790] hover:bg-white/70"}`}
+                >{plan.name}</button>
+              })}
+            </div>
+            {(() => {
+              const key = selectedPlan
+              const plan = catalog.plans[key]
+              return <div className="mt-3" key={key}>
+                <PricingCard
                   name={plan.name}
                   price={formatPlanPrice(plan)}
                   period={key === "free" ? "/ forever" : "/ month"}
                   positioning={plan.positioning}
-                  tagline={plan.tagline}
-                  features={getPlanHighlights(key, plan).map((feature) => ({ label: feature.label, pro: feature.premium }))}
+                  tagline={getLandingPlanTagline(key)}
+                  features={getLandingPlanHighlights(key, plan).map((feature) => ({ label: feature.label, pro: feature.premium, highlight: feature.highlight }))}
                   ctaLabel={key === "free" ? "Start free" : `Start ${plan.name}`}
                   ctaTo="/register"
                   theme={key === "free" ? "light" : key === "pro" ? "violet" : key === "plus" ? "max" : "premium"}
                   highlight={key === "plus"}
                 />
-              })}
-            </div>
-            <Link to="/plans" className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-[#dcd4ee] bg-white px-4 text-xs font-bold text-[#5e51a8] shadow-sm transition hover:bg-[#faf8ff]">
+              </div>
+            })()}
+            <Link to="/plans" className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-[#dcd4ee] bg-white px-4 text-xs font-bold text-[#5e51a8] shadow-sm transition hover:bg-[#faf8ff]">
               Compare all plan features <ArrowRight size={14} />
             </Link>
             <p className="mt-4 text-center text-[10px] text-[#89839a]">Paid plans renew on your billing date · Free renews on the 1st · Cancel anytime</p>
@@ -413,19 +281,18 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
       </section>
 
       {/* ============== FAQ ============== */}
-      <section id="faq" className="scroll-mt-28 py-14 px-5 bg-white">
+      <section id="faq" className="scroll-mt-20 py-10 px-4 bg-white">
         <div className="text-center max-w-md mx-auto">
           <Pill className="bg-[#f0eaff] text-[#5e51a8] mb-3"><Mail size={12} /> FAQ</Pill>
-          <h2 className="text-2xl font-bold tracking-tight">A few useful <span className="gradient-brand-text">details</span></h2>
+          <h2 className="text-[1.4rem] font-bold tracking-tight">A few useful <span className="gradient-brand-text">details</span></h2>
         </div>
         <div className="mt-6 space-y-3">
           {[
-            ["Are brand emails guaranteed to work?", "We show available contact details and email-provider status when available. A reported delivery does not guarantee inbox placement or that the person read the message."],
-            ["Do messages come from my Gmail?", "No. Pitches are sent from your suggested or custom @wecollably.com address. You can sign in with that address or your registration email; verification and password recovery stay on your external registration email. You can change your platform address twice, and previous addresses stay linked to your account."],
-            ["Can I message a WeCollably™ Business brand without using my email allowance?", "Yes. Messages to an official WeCollably™ Business inbox stay inside the platform and are excluded from your Creator monthly email allowance."],
+            ["What are Collabs, and which plan includes them?", "Collabs are AI teammates and optional workflows for brand discovery, inbox organization, reply preparation, offer review and follow-up planning. Plus includes AI pitch writing and follow-up schedules; Max adds Hub and opt-in Collab workflows. Each workflow must be enabled and configured before it runs."],
+            ["Will a Collab contact a brand or accept an offer for me?", "You choose the brand and contact, review pitches, and confirm sends. You control pricing, deliverables, usage rights and important replies."],
+            ["Do messages come from my Gmail?", "No. Pitches are sent from your suggested or custom @wecollably.com address. Verification and password recovery stay on your registration email."],
             ["What do the plan quotas count?", "The monthly allowance covers billable outgoing outreach and scheduled follow-ups. Manual replies and messages to official WeCollably™ Business inboxes do not use that Creator allowance."],
-            ["Can I connect my social accounts?", "You can enter profile and social details manually today. Direct social account connections are not currently available from the creator profile."],
-            ["Will I get push notifications?", "Only if you choose to enable them, grant browser/device permission and use a supported browser/device. Push is optional and can be changed in settings."],
+            ["Are brand emails guaranteed to work?", "We show available contact details and email-provider status when available. A reported delivery does not guarantee inbox placement or that the person read the message."],
           ].map(([question, answer]) => (
             <details key={question} className="group rounded-2xl border border-[#efe7ff] bg-[#fdfbff] px-4 py-3">
               <summary className="cursor-pointer list-none pr-5 text-sm font-bold marker:hidden">{question}</summary>
@@ -436,7 +303,7 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
       </section>
 
       {/* ============== FINAL CTA — sem bloco, ar livre com gradient text ============== */}
-      <section className="relative py-20 px-5 overflow-hidden text-center">
+      <section className="relative py-14 px-4 overflow-hidden text-center">
         {/* Blobs decorativos suaves no fundo branco — sem card, só atmosfera */}
         <div className="absolute -top-24 -left-20 w-72 h-72 rounded-full bg-pink-300 blur-3xl opacity-30 pointer-events-none" />
         <div className="absolute -bottom-24 -right-20 w-72 h-72 rounded-full bg-violet-300 blur-3xl opacity-30 pointer-events-none" />
@@ -445,11 +312,11 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
           <Pill className="bg-white/70 backdrop-blur border border-pink-200 text-[#bf2d99] mb-5">
             <Sparkles size={12} /> Your creator era starts here
           </Pill>
-          <h2 className="text-3xl font-bold leading-[1.1] tracking-tight text-[#2f2b54]">
-            Ready to send a <span className="gradient-brand-text">better pitch?</span>
+          <h2 className="text-[1.7rem] font-bold leading-[1.1] tracking-tight text-[#2f2b54]">
+            Ready to pursue your next <span className="gradient-brand-text">PR or paid partnership?</span>
           </h2>
-          <p className="mt-4 text-base text-[#615a8a] leading-relaxed">
-            Set up your profile and prepare your first brand pitch.
+          <p className="mt-3 text-sm text-[#615a8a] leading-relaxed">
+            Find brands that fit, prepare a stronger pitch and keep conversations moving with your Collabs.
           </p>
           <Link
             to="/register"

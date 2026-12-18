@@ -69,6 +69,15 @@ body,
   to { transform: scaleX(0); }
 }
 
+@keyframes landing-collab-panel-enter {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.landing-collab-panel {
+  animation: landing-collab-panel-enter 220ms ease-out both;
+}
+
 @keyframes collab-mascot-gaze {
   0%, 35%, 100% { transform: translateX(0); }
   42%, 48% { transform: translateX(4%); }
@@ -105,6 +114,7 @@ body,
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .landing-collab-panel,
   .collab-mascot-breathe,
   .collab-mascot-gaze,
   .collab-mascot-blink,

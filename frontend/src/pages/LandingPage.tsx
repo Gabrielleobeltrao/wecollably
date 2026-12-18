@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
-import { gradientFromString, initialOf } from "../lib/brandAvatar"
 import { DriftingSpotlight, FloatingDots, FloatingSparkles } from "../components/PlanAnimations"
 import PlanPositioningBadge from "../components/PlanPositioningBadge"
 import { BrandWordmark } from "../components/BrandIdentity"
+import LandingCollabsSection from "../components/LandingCollabsSection"
+import CollabMascot from "../components/CollabMascot"
 import { useIsMobile } from "../lib/useIsMobile"
 import LandingPageMobile from "./LandingPageMobile"
 import { usePlanCatalog } from "../hooks/usePlanCatalog"
-import { formatPlanPrice, getPlanHighlights } from "../lib/planPresentation"
+import { formatPlanPrice, getLandingPlanHighlights, getLandingPlanTagline } from "../lib/planPresentation"
 import type { PlanName, PublicPlanCatalog, PublicPlanDefinition } from "../lib/api"
 import {
   ArrowRight, Sparkles, Mail, Send, Repeat, Inbox, ShieldCheck, Layers, Zap, Users, AtSign, BadgeCheck,
@@ -133,7 +134,7 @@ const DESKTOP_PLAN_STYLES: Record<PlanName, { card: string; text: string; bullet
 
 function DesktopPlanCard({ planKey, plan }: { planKey: PlanName; plan: PublicPlanDefinition }) {
   const style = DESKTOP_PLAN_STYLES[planKey]
-  const highlights = getPlanHighlights(planKey, plan)
+  const highlights = getLandingPlanHighlights(planKey, plan)
   const isDark = planKey !== "free"
   const ctaLabel = planKey === "free" ? "Start free" : planKey === "pro" ? "Start with Pro" : planKey === "plus" ? "Go Plus" : "Get Max"
 
@@ -144,7 +145,7 @@ function DesktopPlanCard({ planKey, plan }: { planKey: PlanName; plan: PublicPla
         {planKey === "plus" && <FloatingDots />}
         {planKey === "max" && <FloatingSparkles />}
         {planKey === "plus" && <Pill className="absolute top-3 right-3 z-10 bg-gradient-to-r from-amber-300 to-pink-300 text-[#2f2b54] text-[9px]"><Crown size={10} /> Most popular</Pill>}
-        {planKey === "max" && <Pill className="absolute top-3 right-3 z-10 bg-white/15 backdrop-blur text-white text-[9px] border border-white/20"><Sparkles size={10} /> Highest capacity</Pill>}
+        {planKey === "max" && <Pill className="absolute top-3 right-3 z-10 bg-white/15 backdrop-blur text-white text-[9px] border border-white/20"><Sparkles size={10} /> Hub + Collabs</Pill>}
         <div className={`relative z-10 flex flex-1 flex-col ${style.text}`}>
           <div className={`text-xs font-bold tracking-widest uppercase ${isDark ? "text-white/80" : "text-[#98a2b3]"}`}>{plan.name}</div>
           <div className="mt-2"><PlanPositioningBadge label={plan.positioning} /></div>
@@ -152,14 +153,14 @@ function DesktopPlanCard({ planKey, plan }: { planKey: PlanName; plan: PublicPla
             <span className="text-4xl font-bold">{formatPlanPrice(plan)}</span>
             <span className={`text-xs font-semibold ${isDark ? "text-white/70" : "text-[#98a2b3]"}`}>{planKey === "free" ? "/ forever" : "/ month"}</span>
           </div>
-          <p className={`mt-2 text-xs ${isDark ? "text-white/85" : "text-[#615a8a]"}`}>{plan.tagline}</p>
+          <p className={`mt-2 text-xs ${isDark ? "text-white/85" : "text-[#615a8a]"}`}>{getLandingPlanTagline(planKey)}</p>
           <ul className="mt-5 flex flex-col gap-2 text-xs">
             {highlights.map((feature) => (
               <li key={feature.label} className="flex items-start gap-2">
-                <span className={`h-4 w-4 rounded-full ${feature.premium ? "bg-gradient-to-br from-amber-300 to-pink-400 text-white" : style.bullet} flex items-center justify-center shrink-0 mt-0.5`}>
+                <span className={`h-4 w-4 rounded-full ${feature.premium || feature.highlight ? "bg-gradient-to-br from-amber-300 to-pink-400 text-white" : style.bullet} flex items-center justify-center shrink-0 mt-0.5`}>
                   <Check size={10} strokeWidth={3} />
                 </span>
-                <span>
+                <span className={feature.highlight ? "font-semibold" : ""}>
                   {feature.premium && <span className="font-bold text-[9px] tracking-widest uppercase mr-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 to-pink-400 text-white">PRO</span>}
                   {feature.premium ? feature.label.replace(/^PRO\s+/i, "") : feature.label}
                 </span>
@@ -194,98 +195,52 @@ function DesktopPlanPricing({ catalog, error }: { catalog: PublicPlanCatalog | n
 }
 
 // =====================================================================
-// Hero mockup — floating inbox-style preview
+// Hero mockup — an illustrative Collabs workflow
 // =====================================================================
 function HeroMockup() {
   return (
     <div className="relative w-full max-w-md mx-auto">
-      {/* glow */}
-      <div className="absolute -inset-8 bg-gradient-to-br from-pink-300/40 via-fuchsia-300/30 to-violet-300/40 blur-3xl rounded-full" />
-
-      {/* main card */}
-      <div className="relative animate-floatY rounded-[28px] bg-white/90 backdrop-blur-xl border border-white/60 shadow-2xl shadow-fuchsia-500/10 p-5">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <div className="h-8 w-8 rounded-full gradient-brand flex items-center justify-center text-white">
-              <Mail size={14} />
-            </div>
-            <div className="text-[13px] font-bold text-[#2f2b54]">Your inbox</div>
+      <div className="absolute -inset-8 rounded-full bg-gradient-to-br from-pink-300/40 via-fuchsia-300/30 to-violet-300/40 blur-3xl" />
+      <div className="relative animate-floatY overflow-hidden rounded-[28px] border border-white/70 bg-white/95 p-5 shadow-2xl shadow-fuchsia-500/10 sm:p-6">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[9px] font-extrabold uppercase tracking-[.16em] text-[#998daa]">Your creator workspace</p>
+            <h2 className="mt-1 text-base font-extrabold text-[#2f2b54]">Collabs at work</h2>
           </div>
-          <Pill className="bg-emerald-50 text-emerald-700">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            Inbox preview
-          </Pill>
+          <Pill className="border border-[#e8dff1] bg-[#faf7fc] text-[#6d5b8e]">Example workflow</Pill>
         </div>
 
-        <div className="flex flex-col gap-2.5">
-          {[
-            // brand cadastrada → foto real
-            { brand: "Rare Beauty",     img: "/landing/rare-beauty.webp",         preview: "Love your vibe — sending you our PR list…", unread: true },
-            { brand: "Maison Margiela", img: "/landing/maison-margiela.webp",     preview: "Hi! Let's chat about a Replica collab ✨", unread: true },
-            { brand: "Hourglass",       img: "/landing/hourglass-cosmetics.webp", preview: "Forwarded to our PR team — stay tuned!", unread: true },
-            // sender não cadastrado → círculo colorido com inicial (hash do nome)
-            { brand: "ana@bloomdaily.com", img: null, preview: "You: Hi! I'm a creator focused on clean…", unread: false },
-          ].map((row, i) => (
-            <div
-              key={i}
-              className="flex items-center gap-3 rounded-2xl bg-white px-3 py-2.5 border border-[#f1eaff]"
-            >
-              <div
-                className={`h-9 w-9 rounded-full shrink-0 overflow-hidden flex items-center justify-center ${
-                  row.img ? "bg-gray-200" : `bg-gradient-to-br ${gradientFromString(row.brand)}`
-                }`}
-              >
-                {row.img ? (
-                  <img src={row.img} alt="" className="w-full h-full object-cover" />
-                ) : (
-                  <span className="text-white text-xs font-bold">{initialOf(row.brand)}</span>
-                )}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2">
-                  <div className={`text-[12px] truncate ${row.unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#64748b]"}`}>
-                    {row.brand}
-                  </div>
-                  {row.unread && (
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gradient-to-br from-pink-50 to-violet-50 border border-pink-100 text-[#bf2d99] uppercase tracking-wider">
-                      Reply
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] text-[#64748b] truncate mt-0.5">{row.preview}</div>
-              </div>
-            </div>
-          ))}
+        <div className="mt-5 rounded-2xl bg-gradient-to-br from-[#2f2b54] via-[#51417a] to-[#7656a3] p-4 text-white">
+          <div className="flex items-center gap-2.5">
+            <CollabMascot collabKey="general-manager" name="Hub" size={35} />
+            <div><p className="text-xs font-extrabold">Hub</p><p className="text-[9px] text-white/65">Your AI assistant</p></div>
+          </div>
+          <p className="mt-3 text-[11px] leading-5 text-white/90">“Let’s find brands that fit your content and prepare a pitch you can review.”</p>
         </div>
 
-        <div className="mt-4 flex flex-col gap-2 text-[10px] text-[#77718f]">
-          <span className="flex items-center gap-1.5">
-            <Repeat size={11} className="text-[#6f6aa1]" />
-            Follow-ups stay connected to the conversation
-          </span>
-          <span className="flex items-center gap-1.5 rounded-xl bg-[#f6f2fb] px-2.5 py-2 font-semibold text-[#655393]">
-            <ShieldCheck size={12} className="shrink-0 text-[#7b68ad]" />
-            Official WeCollably™ Business inboxes don’t use your Creator email allowance
-          </span>
+        <div className="mt-3 space-y-2">
+          <div className="flex items-center gap-3 rounded-2xl border border-[#eee8f3] bg-white p-3">
+            <CollabMascot collabKey="workflow:brand-discovery" name="Pippa" size={34} />
+            <div className="min-w-0 flex-1"><p className="text-[11px] font-extrabold text-[#2f2b54]">Pippa · Brand Outreach</p><p className="mt-0.5 truncate text-[9px] text-[#89839a]">Profile match · ready for your review</p></div>
+            <span className="rounded-full bg-emerald-50 px-2 py-1 text-[8px] font-bold text-emerald-700">Review</span>
+          </div>
+          <div className="flex items-center gap-3 rounded-2xl border border-[#eee8f3] bg-white p-3">
+            <CollabMascot collabKey="workflow:brand-opportunity" name="Maven" size={34} />
+            <div className="min-w-0 flex-1"><p className="text-[11px] font-extrabold text-[#2f2b54]">Maven · Offer support</p><p className="mt-0.5 truncate text-[9px] text-[#89839a]">Terms summarized · decision stays with you</p></div>
+            <ShieldCheck size={15} className="shrink-0 text-[#8069a7]" />
+          </div>
+        </div>
+
+        <div className="mt-3 flex items-center gap-2 rounded-xl bg-[#fff8e9] px-3 py-2.5 text-[9px] font-semibold leading-4 text-[#765d2d]">
+          <Check size={13} className="shrink-0 text-[#ba8a2b]" /> You approve the brand, pitch and every important send.
         </div>
       </div>
 
-      {/* floating mini-cards */}
-      <div className="hidden sm:block absolute -left-10 top-12 animate-floatY [animation-delay:1s] rounded-2xl bg-white shadow-xl border border-white/60 p-3 text-[11px] font-bold text-[#2f2b54]">
-        <div className="flex items-center gap-2">
-          <div className="h-6 w-6 rounded-full bg-gradient-to-br from-pink-400 to-rose-500 flex items-center justify-center text-white">
-            <Mail size={11} />
-          </div>
-          Added to PR list
-        </div>
+      <div className="absolute -left-5 top-24 hidden animate-floatY rounded-2xl border border-white/70 bg-white p-3 text-[10px] font-bold text-[#514786] shadow-xl sm:block [animation-delay:1s]">
+        <div className="flex items-center gap-2"><CollabMascot collabKey="workflow:inbox-reply" name="Raya" size={25} />Inbox question → focused chat</div>
       </div>
-      <div className="hidden sm:block absolute -right-6 bottom-16 animate-floatY [animation-delay:2s] rounded-2xl bg-white shadow-xl border border-white/60 p-3">
-        <div className="flex items-center gap-2 text-[11px] font-bold text-[#2f2b54]">
-          <div className="h-6 w-6 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700">
-            <Check size={12} strokeWidth={3} />
-          </div>
-          Sent in 30s
-        </div>
+      <div className="absolute -right-4 bottom-10 hidden animate-floatY rounded-2xl border border-white/70 bg-white p-3 text-[10px] font-bold text-[#514786] shadow-xl sm:block [animation-delay:2s]">
+        <div className="flex items-center gap-2"><CollabMascot collabKey="workflow:outreach-followup" name="Cadence" size={25} />Follow-up prepared for you</div>
       </div>
     </div>
   )
@@ -498,9 +453,9 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
             <BrandWordmark className="text-lg font-bold gradient-brand-text" />
           </Link>
           <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-[#615a8a]">
+            <a href="#collabs" className="hover:text-[#2f2b54] transition">Meet the Collabs</a>
             <a href="#how" className="hover:text-[#2f2b54] transition">How it works</a>
-            <a href="#features" className="hover:text-[#2f2b54] transition">Features</a>
-            <a href="#pricing" className="hover:text-[#2f2b54] transition">Pricing</a>
+            <a href="#pricing" className="hover:text-[#2f2b54] transition">Plans</a>
             <a href="#faq" className="hover:text-[#2f2b54] transition">FAQ</a>
             <Link to="/for-business" className="hover:text-[#2f2b54] transition">For Business</Link>
           </nav>
@@ -530,14 +485,14 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
         <div className="relative max-w-7xl mx-auto px-5 lg:px-10 grid lg:grid-cols-12 gap-12 items-center">
           <Reveal className="lg:col-span-7" delay={0}>
             <Pill className="bg-white/70 backdrop-blur border border-pink-200 text-[#bf2d99] mb-5">
-              <Sparkles size={12} /> Built for creator outreach
+              <Sparkles size={12} /> Your creator business, backed by AI teammates
             </Pill>
             <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold leading-[1.05] tracking-tight">
-              Turn brand outreach into{" "}
-              <span className="gradient-brand-text">a clear workflow.</span>
+              Meet your Collabs.{" "}
+              <span className="gradient-brand-text">Make your next brand move.</span>
             </h1>
             <p className="mt-5 text-base sm:text-lg text-[#615a8a] max-w-2xl leading-relaxed">
-              Find brands and their contact details, write a personal pitch, then manage every reply in one place. WeCollably™ keeps your outreach, drafts and follow-up schedule organized as you grow.
+              Find brands that fit your content, prepare a pitch for PR or paid work, and keep every conversation moving. WeCollably Collabs turn the busywork into a guided system — while you stay in control of every decision.
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <Link
@@ -547,10 +502,10 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
                 Start free — no card needed <ArrowRight size={16} />
               </Link>
               <a
-                href="#how"
+                href="#collabs"
                 className="inline-flex items-center gap-2 px-6 h-12 rounded-full font-bold text-[#2f2b54] bg-white/80 border border-[#e9e3ff] hover:bg-white transition"
               >
-                See how it works
+                Meet your Collabs
               </a>
             </div>
           </Reveal>
@@ -560,6 +515,8 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
           </Reveal>
         </div>
       </section>
+
+      <LandingCollabsSection />
 
       {/* ============== STATS STRIP ============== */}
       <section className="relative">
@@ -677,7 +634,7 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
               Everything you need to <span className="gradient-brand-text">go pro</span>
             </h2>
             <p className="mt-4 text-[#615a8a]">
-              Research, writing, sending and follow-up tools live in the same creator workspace.
+              The full path from finding the right brand to preparing and managing a partnership lives in one creator workspace.
             </p>
           </Reveal>
 
@@ -1061,10 +1018,10 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
               <Crown size={12} /> Pricing
             </Pill>
             <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-              Start free. Upgrade when <span className="gradient-brand-text">the brands roll in.</span>
+              Start free. Choose how much of your outreach <span className="gradient-brand-text">you want to automate.</span>
             </h2>
             <p className="mt-4 text-[#615a8a]">
-              No credit card required. Cancel anytime.
+              Every plan supports your brand outreach. Plus adds AI writing and follow-ups; Max adds Hub and optional Collab workflows. No credit card required to start.
             </p>
           </Reveal>
 
@@ -1119,6 +1076,14 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
           <Reveal>
             <div className="flex flex-col gap-3">
               {[
+                {
+                  q: "What are Collabs, and which plan includes them?",
+                  a: "Collabs are AI teammates and optional workflows for brand discovery, inbox organization, reply preparation, offer review and follow-up planning. Plus includes AI pitch writing and follow-up schedules; Max adds Hub and the opt-in Collab workflows. Each workflow must be enabled and configured before it runs.",
+                },
+                {
+                  q: "Will a Collab contact a brand or accept an offer for me?",
+                  a: "Brand Outreach never sends a pitch on its own: you choose the brand and contact, review the pitch and confirm the send. Inbox Reply can answer only a narrow public-handle question if you separately enable that permission. Offer summaries help you decide; you control pricing, deliverables, usage rights and important replies.",
+                },
                 {
                   q: "Do I need a big audience to start?",
                   a: "No. Brands work with creators of all sizes — what matters is the quality of your pitch and the alignment with their brand. WeCollably™ gives you the tools to look polished from day one.",
@@ -1180,10 +1145,10 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
                 <Sparkles size={12} /> Your creator era starts here
               </Pill>
               <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-                Ready to land the collab?
+                Ready to pursue your next PR or paid partnership?
               </h2>
               <p className="mt-4 text-white/85 max-w-xl mx-auto">
-                Set up your profile and prepare a personalized first pitch for a brand you want to contact.
+                Find brands that fit, prepare a stronger pitch and keep the conversation organized with your Collabs.
               </p>
               <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
                 <Link
