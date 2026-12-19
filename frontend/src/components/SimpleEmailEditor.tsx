@@ -18,6 +18,7 @@ type Props = {
   value: string
   onChange: (value: string) => void
   subject?: string
+  variableGroups?: Array<{ title: string; enabled?: boolean; lockedReason?: string; items: Array<{ key: string; label: string; hint?: string }> }>
 }
 
 // Estilo inline aplicado em todo <a> criado pelo editor. Clientes de email
@@ -65,7 +66,7 @@ function toColorInputValue(value?: string) {
   return "#2f2b54"
 }
 
-export default function SimpleEmailEditor({ value, onChange, subject }: Props) {
+export default function SimpleEmailEditor({ value, onChange, subject, variableGroups }: Props) {
   // Modo de edição: "visual" = Tiptap WYSIWYG; "html" = textarea raw HTML.
   // HTML mode é pra colar de MJML/Stripo/Beefree, escrever tabelas, media queries
   // pra dark-mode, etc. — coisas que o Tiptap não tem toolbar.
@@ -251,6 +252,7 @@ export default function SimpleEmailEditor({ value, onChange, subject }: Props) {
 
           {/* Variables — funciona em ambos modos. Em HTML, insere o token na textarea. */}
           <VariablePicker
+            groupsOverride={variableGroups}
             onInsert={(name) => {
               if (mode === "visual") {
                 insertVariable(name)
@@ -324,7 +326,7 @@ function readUserFromLocalStorage(): any {
   catch { return {} }
 }
 
-function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
+function VariablePicker({ onInsert, groupsOverride }: { onInsert: (name: string) => void; groupsOverride?: Array<{ title: string; enabled?: boolean; lockedReason?: string; items: VarItem[] }> }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -431,7 +433,7 @@ function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
   }
 
   type Group = { title: string; enabled: boolean; lockedReason?: string; items: VarItem[] }
-  const groups: Group[] = [
+  const defaultGroups: Group[] = [
     ...(savedSignatures.length ? [{
       title: "Email signatures",
       enabled: true,
@@ -499,6 +501,9 @@ function VariablePicker({ onInsert }: { onInsert: (name: string) => void }) {
       })(),
     },
   ]
+  const groups: Group[] = groupsOverride
+    ? groupsOverride.map((group) => ({ ...group, enabled: group.enabled !== false }))
+    : defaultGroups
 
   const q = query.trim().toLowerCase()
   const filtered = q
