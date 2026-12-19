@@ -227,6 +227,7 @@ export type FollowupSettings = {
 }
 /** Versão “completa” do usuário que o back já retorna via /user/me */
 export type FullUser = User & {
+  talentRoles?: Array<"manager" | "creator">
   firstName?: string
   lastName?: string
   username?: string
@@ -243,6 +244,7 @@ export type FullUser = User & {
   monthEmailsSent?: number
   monthFollowupsSent?: number
   emailsPerMonthLimit?: number
+  emailQuotaUnlimited?: boolean
 
   followupSettings?: Partial<FollowupSettings>
   followupTemplates?: FollowupTemplate[]
@@ -376,6 +378,7 @@ export async function fetchCurrentUser(options: { globalLoading?: boolean; timeo
 
 export type UserPushPreferences = {
   inbox: boolean
+  collabs: boolean
   usage: boolean
   billing: boolean
   affiliate: boolean
@@ -796,9 +799,10 @@ export async function saveProfile(form: any) {
 
 export type PublicCreatorProfile = {
   slug: string
+  isTalent?: boolean
   /** Returned only by the authenticated Business creator directory. */
   platformEmail?: string
-  bannerTheme: "signature" | "sunset" | "ocean" | "blush" | "pro-ember" | "plus-prism" | "max-gold"
+  bannerTheme: "signature" | "sunset" | "ocean" | "blush" | "talent" | "talent-aurora" | "pro-ember" | "plus-prism" | "max-gold"
   name: string
   photoUrl: string | null
   bio: string
@@ -1699,7 +1703,7 @@ export type AiTeamChatMessage = {
     platformFilter?: "youtube" | "tiktok" | "instagram" | null
     hasPhoto?: boolean
     currentBanner?: string
-    bannerOptions?: Array<{ id: "signature" | "sunset" | "ocean" | "blush" | "pro-ember" | "plus-prism" | "max-gold"; available: boolean; requiredPlan?: string | null }>
+    bannerOptions?: Array<{ id: "signature" | "sunset" | "ocean" | "blush" | "talent" | "talent-aurora" | "pro-ember" | "plus-prism" | "max-gold"; available: boolean; requiredPlan?: string | null }>
     quota?: { used: number; limit: number; remaining: number }
     templateGroup?: "all" | "signature"
     signatureCount?: number
@@ -2360,7 +2364,7 @@ export type AdminUserRow = {
   username?: string             // local-part do email da plataforma (<username>@wecollably.com)
   platformEmail?: string        // endereço WeCollably completo para seleção no Email Center
   profilePhotoUrl?: string | null
-  role: "Creator" | "Adm" | "Business"
+  role: "Creator" | "Adm" | "Influencer" | "Business"
   plan: PlanName
   planExpiresAt: string | null  // ISO — quando setado, plan expira nessa data
   planGrantedAt?: string | null // ISO — âncora do reset mensal (só users com grant)
@@ -2384,6 +2388,242 @@ export type AdminTopCreatorsResponse = {
   limit: number
   total: number
   totalPages: number
+}
+
+export type AdminTalentAccount = {
+  id: string
+  name: string
+  email: string
+  username: string
+  role?: "Creator" | "Adm" | "Influencer"
+  accountStatus?: "active" | "pending"
+  talentManagerStatus?: "active" | "paused" | null
+  talentRelationship?: { status: "active" | "paused"; managerUserId: string } | null
+}
+export type AdminTalentCreatorRow = {
+  relationshipId: string
+  status: "active" | "paused"
+  linkedAt: string
+  creator: AdminTalentAccount
+  activity: { sent: number; received: number; conversations: number; unreadConversations: number; latestActivityAt: string | null }
+}
+export type AdminTalentManagerRow = {
+  id: string
+  status: "active" | "paused"
+  enabledAt: string
+  updatedAt: string
+  manager: AdminTalentAccount
+  metrics: { linkedCreators: number; activeCreators: number; sent: number; received: number; conversations: number; unreadConversations: number; latestActivityAt: string | null }
+  creators: AdminTalentCreatorRow[]
+}
+export type AdminTalentOverview = {
+  ok: true
+  periodDays: number
+  totals: { managers: number; activeManagers: number; linkedCreators: number; activeCreators: number; sent: number; received: number; unreadConversations: number }
+  managers: AdminTalentManagerRow[]
+  events: Array<{ id: string; action: string; label: string; note: string; createdAt: string; actor: AdminTalentAccount; manager: AdminTalentAccount; creator: AdminTalentAccount | null }>
+}
+
+export type TalentWorkspaceActivity = { sent: number; received: number; sentByManager: number; activeConversations: number; unreadConversations: number; lastActivityAt: string | null }
+export type TalentWorkspaceAccount = Pick<AdminTalentAccount, "id" | "name" | "username">
+export type TalentWorkspaceOverview = {
+  ok: true
+  platformRole: "Creator" | "Adm" | "Influencer"
+  creatorWorkspace: true
+  talentRoles: Array<"manager" | "creator">
+  manager: null | { status: "active" | "paused"; creators: Array<{ relationshipId: string; linkedAt: string; creator: TalentWorkspaceAccount; activity: TalentWorkspaceActivity }> }
+  creatorViews: Array<{ status: "active" | "paused"; linkedAt: string; managerStatus: "active" | "paused"; manager: TalentWorkspaceAccount | null }>
+  ownActivity: TalentWorkspaceActivity
+}
+export type TalentEmailConversationRow = { id: string; recipient: string; subject: string; status: string; unreadCount: number; lastMessageAt: string; createdAt: string; latest: null | { direction: "inbound" | "outbound"; text: string; createdAt: string; status: string } }
+export type TalentManagerInboxRow = TalentEmailConversationRow & {
+  creatorId: string
+  creator: TalentWorkspaceAccount | null
+  category: null | { id: string; name: string; color: string; icon: string }
+}
+export type TalentManagerInboxResponse = {
+  ok: true
+  conversations: TalentManagerInboxRow[]
+  page: number
+  limit: number
+  total: number
+  totalPages: number
+  unreadThreads: number
+  unreadThreadsByCreator: Record<string, number>
+  creators: TalentWorkspaceAccount[]
+}
+export type TalentPeerChatMessage = { id: string; role: "user" | "assistant"; content: string; createdAt: string; senderName: string }
+export type TalentPeerChatConversation = { id: string; title: string; updatedAt: string; partner: TalentWorkspaceAccount; unreadCount: number; messages: TalentPeerChatMessage[] }
+export type TalentPeerChatListItem = { id: string; relationshipId: string; creatorId: string; partner: TalentWorkspaceAccount; unreadCount: number; lastMessageAt: string; preview: string }
+
+export async function getMyTalentWorkspace(): Promise<TalentWorkspaceOverview> {
+  const res = await apiFetch(`${BASE_URL}/talent/me`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load Talent workspace")
+  return data as TalentWorkspaceOverview
+}
+
+export type TalentManagedCreatorProfileUpdate = Record<string, unknown>
+export type TalentManagedCreatorProfileData = { profile: PublicCreatorProfile; account: any }
+
+export async function getTalentManagedCreatorProfile(creatorId: string): Promise<TalentManagedCreatorProfileData> {
+  const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/profile`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load creator profile")
+  return { profile: data.profile as PublicCreatorProfile, account: data.account }
+}
+
+export async function updateTalentManagedCreatorProfile(creatorId: string, update: TalentManagedCreatorProfileUpdate): Promise<TalentManagedCreatorProfileData> {
+  const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/profile`, {
+    method: "PATCH", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(update), globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update creator profile")
+  return { profile: data.profile as PublicCreatorProfile, account: data.account }
+}
+
+export async function uploadTalentManagedCreatorProfilePhoto(creatorId: string, file: File): Promise<TalentManagedCreatorProfileData> {
+  const form = new FormData()
+  form.append("image", file)
+  const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/profile-photo`, { method: "PUT", body: form, globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not upload creator profile photo")
+  return { profile: data.profile as PublicCreatorProfile, account: data.account }
+}
+
+export async function deleteTalentManagedCreatorProfilePhoto(creatorId: string): Promise<TalentManagedCreatorProfileData> {
+  const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/profile-photo`, { method: "DELETE", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not delete creator profile photo")
+  return { profile: data.profile as PublicCreatorProfile, account: data.account }
+}
+
+export async function getTalentPeerChat(creatorId?: string): Promise<TalentPeerChatConversation> {
+  const query = creatorId ? `?creatorId=${encodeURIComponent(creatorId)}` : ""
+  const res = await apiFetch(`${BASE_URL}/talent/peer-chat${query}`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load Talent chat")
+  return data.conversation as TalentPeerChatConversation
+}
+
+export async function listTalentPeerChats(): Promise<TalentPeerChatListItem[]> {
+  const res = await apiFetch(`${BASE_URL}/talent/peer-chats`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load Talent conversations")
+  return Array.isArray(data.conversations) ? data.conversations as TalentPeerChatListItem[] : []
+}
+
+export async function sendTalentPeerChatMessage(conversationId: string, content: string): Promise<TalentPeerChatConversation> {
+  const res = await apiFetch(`${BASE_URL}/talent/peer-chat/${encodeURIComponent(conversationId)}/messages`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ content }), globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not send Talent message")
+  return data.conversation as TalentPeerChatConversation
+}
+
+export async function sendTalentCreatorEmail(creatorId: string, payload: { toEmails: string[]; subject: string; html: string; text?: string }) {
+  const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/email`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(payload),
+    globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not send email for this creator")
+  return data as { ok: true; sent: number; billableSent: number; failed: Array<{ email: string; error: string }>; conversationIds: string[]; sentAsCreator: true; sentByTalentManager: true }
+}
+
+export async function sendTalentCreatorBrandOutreach(creatorId: string, payload: { brandId: string; brandEmails: string[]; subject: string; html: string; text?: string }) {
+  const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/brand-outreach`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(payload),
+    globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not send brand outreach for this creator")
+  return data as { ok: true; sent: number; billableSent: number; failed: Array<{ email: string; error: string; nextAllowedAt?: string; cooldownHours?: number }>; conversationIds: string[]; sentAsCreator: true; sentByTalentManager: true }
+}
+
+export async function getTalentManagerInbox(params: { creatorId?: string; q?: string; unread?: boolean; status?: string; page?: number; limit?: number } = {}): Promise<TalentManagerInboxResponse> {
+  const query = new URLSearchParams()
+  if (params.creatorId) query.set("creatorId", params.creatorId)
+  if (params.q?.trim()) query.set("q", params.q.trim())
+  if (params.unread) query.set("unread", "true")
+  if (params.status) query.set("status", params.status)
+  query.set("page", String(params.page || 1))
+  query.set("limit", String(params.limit || 50))
+  const res = await apiFetch(`${BASE_URL}/talent/inbox?${query}`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load Talent inbox")
+  return data as TalentManagerInboxResponse
+}
+
+export async function listTalentCreatorConversations(creatorId: string): Promise<TalentEmailConversationRow[]> {
+  const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/conversations`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load Talent email threads")
+  return Array.isArray(data?.conversations) ? data.conversations as TalentEmailConversationRow[] : []
+}
+
+export async function getTalentCreatorConversation(creatorId: string, conversationId: string) {
+  const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/conversations/${encodeURIComponent(conversationId)}`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load Talent email thread")
+  return data as { ok: true; conversation: { id: string; recipient: string; subject: string; status: string; messages: Array<{ id: string; direction: "inbound" | "outbound"; fromName: string; fromAddress: string | null; subject: string; html: string; text: string; status: string; sentByManager: boolean; sentAt: string | null; createdAt: string }> } }
+}
+
+export async function replyToTalentCreatorConversation(creatorId: string, conversationId: string, payload: { html: string; text: string; subject?: string }) {
+  const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/conversations/${encodeURIComponent(conversationId)}/reply`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(payload), globalLoading: false,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not send Talent email reply")
+  return data as { ok: true; messageId: string }
+}
+
+export async function getAdminTalentOverview(days = 30): Promise<AdminTalentOverview> {
+  const res = await apiFetch(`${BASE_URL}/admin/talents?days=${encodeURIComponent(String(days))}`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load WeCollably Talents")
+  return data as AdminTalentOverview
+}
+
+export async function searchAdminTalentCreators(q: string, purpose: "manager" | "creator" = "creator"): Promise<AdminTalentAccount[]> {
+  const query = new URLSearchParams({ q, purpose })
+  const res = await apiFetch(`${BASE_URL}/admin/talents/creators?${query}`, { method: "GET", globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not search creators")
+  return Array.isArray(data?.creators) ? data.creators as AdminTalentAccount[] : []
+}
+
+export async function enableAdminTalentManager(managerUserId: string) {
+  const res = await apiFetch(`${BASE_URL}/admin/talents/managers`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ managerUserId }), globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not enable Talent Manager")
+  return data
+}
+
+export async function updateAdminTalentManager(managerUserId: string, status: "active" | "paused") {
+  const res = await apiFetch(`${BASE_URL}/admin/talents/managers/${encodeURIComponent(managerUserId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }), globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update Talent Manager")
+  return data
+}
+
+export async function linkAdminTalentCreator(managerUserId: string, creatorUserId: string) {
+  const res = await apiFetch(`${BASE_URL}/admin/talents/managers/${encodeURIComponent(managerUserId)}/creators`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ creatorUserId }), globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not link creator")
+  return data
+}
+
+export async function updateAdminTalentRelationship(relationshipId: string, status: "active" | "paused" | "ended") {
+  const res = await apiFetch(`${BASE_URL}/admin/talents/relationships/${encodeURIComponent(relationshipId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }), globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update creator relationship")
+  return data
 }
 
 export async function listAdminTopCreators(params: { page?: number; limit?: number } = {}): Promise<AdminTopCreatorsResponse> {

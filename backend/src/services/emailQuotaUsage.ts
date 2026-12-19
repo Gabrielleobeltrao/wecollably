@@ -1,10 +1,28 @@
 import mongoose from "mongoose"
 import { Message } from "../models/message.js"
 import { EmailQuotaAddon } from "../models/emailQuotaAddon.js"
+import { TalentManager } from "../models/talentManager.js"
+import { TalentRelationship } from "../models/talentRelationship.js"
 import { PLAN_LIMITS, type PlanName } from "../models/user.js"
 import { getQuotaPeriodKey, getQuotaPeriodStart } from "../lib/quotaPeriod.js"
 
 export const EMAIL_MONTH_QUOTA_EXCEEDED = "email_month_quota_exceeded"
+export const UNLIMITED_EMAIL_SENDS = Number.MAX_SAFE_INTEGER
+
+/** A Talent User gets uncapped email sending only while both the assignment
+ * and its manager access remain active. Pausing either restores plan limits. */
+export async function hasActiveTalentUserEmailAccess(userId: string | mongoose.Types.ObjectId): Promise<boolean> {
+  const id = typeof userId === "string" ? userId : userId.toString()
+  if (!mongoose.isValidObjectId(id)) return false
+  const [relationship] = await TalentRelationship.aggregate([
+    { $match: { creatorUserId: new mongoose.Types.ObjectId(id), status: "active" } },
+    { $lookup: { from: TalentManager.collection.name, localField: "managerUserId", foreignField: "managerUserId", as: "manager" } },
+    { $match: { "manager.status": "active" } },
+    { $limit: 1 },
+    { $project: { _id: 1 } },
+  ])
+  return Boolean(relationship)
+}
 
 export class EmailMonthQuotaExceededError extends Error {
   code = EMAIL_MONTH_QUOTA_EXCEEDED
@@ -43,6 +61,7 @@ export async function getAvailableEmailSends(
   userId: string | mongoose.Types.ObjectId,
   user: any,
 ): Promise<number> {
+  if (await hasActiveTalentUserEmailAccess(userId)) return UNLIMITED_EMAIL_SENDS
   const [used, addonBalance] = await Promise.all([
     getBillableEmailUsage(userId, user),
     getEmailQuotaAddonBalance(userId),
@@ -185,6 +204,7 @@ export async function assertEmailQuotaAvailable(
   userId: string | mongoose.Types.ObjectId,
   user: any,
 ): Promise<void> {
+  if (await hasActiveTalentUserEmailAccess(userId)) return
   const limit = getEmailLimitForUser(user)
   const used = await getBillableEmailUsage(userId, user)
   if (used >= limit && await getEmailQuotaAddonBalance(userId) < 1) {
@@ -203,6 +223,7 @@ export async function assertQueuedEmailWithinQuota(
   userId: string | mongoose.Types.ObjectId,
   user: any,
 ): Promise<void> {
+  if (await hasActiveTalentUserEmailAccess(userId)) return
   const limit = getEmailLimitForUser(user)
   const used = await getBillableEmailUsage(userId, user)
   if (used <= limit) return

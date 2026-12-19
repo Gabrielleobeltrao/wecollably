@@ -1,7 +1,7 @@
 import webpush from "web-push"
 import { PLAN_LIMITS, User } from "../models/user.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
-import { getBillableEmailUsage } from "./emailQuotaUsage.js"
+import { getBillableEmailUsage, hasActiveTalentUserEmailAccess } from "./emailQuotaUsage.js"
 import { AppNotificationAudit, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushAlert, WebPushPreference, WebPushSubscription } from "../models/webPush.js"
 import { SystemPopupConfig } from "../models/systemPopup.js"
 import { getPublicApiBaseUrl } from "./publicApiUrl.js"
@@ -214,6 +214,7 @@ export async function notifyUsageThresholdAlerts(userId: string) {
       .select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, emailUsage: 1, aiCreditsUsage: 1 })
       .lean() as any
     if (!user) return
+    if (await hasActiveTalentUserEmailAccess(userId)) return
     const plan = String(user.plan || "free") as keyof typeof PLAN_LIMITS
     const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free
     const periodKey = getQuotaPeriodKey(user)

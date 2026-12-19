@@ -36,6 +36,7 @@ export const PwaInstallation = model("PwaInstallation", PwaInstallationSchema)
 
 export const WEB_PUSH_PREFERENCE_DEFAULTS = {
   inbox: true,
+  collabs: true,
   usage: true,
   billing: true,
   affiliate: true,
@@ -46,6 +47,7 @@ const WebPushPreferenceSchema = new Schema(
   {
     userId: { type: String, required: true, unique: true },
     inbox: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.inbox },
+    collabs: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.collabs },
     usage: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.usage },
     billing: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.billing },
     affiliate: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.affiliate },
@@ -60,7 +62,7 @@ const WebPushAlertSchema = new Schema(
   {
     userId: { type: String, required: true },
     eventKey: { type: String, required: true },
-    category: { type: String, enum: ["inbox", "usage", "billing", "affiliate", "productUpdates"], required: true },
+    category: { type: String, enum: ["inbox", "collabs", "usage", "billing", "affiliate", "productUpdates"], required: true },
   },
   { timestamps: true, collection: "webPushAlerts" },
 )
@@ -99,7 +101,7 @@ const AppNotificationAuditSchema = new Schema(
     actorUserId: { type: String, default: "" },
     eventKey: { type: String, default: undefined },
     source: { type: String, enum: ["automatic", "admin_broadcast", "scheduled", "account", "popup", ""], default: "" },
-    category: { type: String, enum: ["inbox", "usage", "billing", "affiliate", "productUpdates", ""], default: "" },
+    category: { type: String, enum: ["inbox", "collabs", "usage", "billing", "affiliate", "productUpdates", ""], default: "" },
     title: { type: String, default: "", maxlength: 70 },
     body: { type: String, default: "", maxlength: 180 },
     url: { type: String, default: "", maxlength: 500 },

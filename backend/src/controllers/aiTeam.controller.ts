@@ -33,6 +33,7 @@ import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { processDueBrandDiscoveryWorkflows } from "../services/brandDiscoveryWorkflow.js"
 import { listBrandIntelligence } from "../services/brandIntelligence.js"
+import { sendPushOnce } from "../services/webPush.js"
 
 const MINUTE = 60_000
 const CATEGORIES_LIMIT = 40
@@ -1107,7 +1108,7 @@ async function decideCreatorInboxAction({ userId, conversationId, actionId, deci
     if (operation === "reply") {
       if (!mongoose.isValidObjectId(threadId)) throw new AiTeamError("manager_inbox_conversation_required", 400)
       const draftPurpose = String(claimedAction.inboxDraftPurpose || "")
-      const thread: any = await Conversation.findOne({ _id: threadId, userId: ownerId, deletedAt: null })
+      const thread: any = await Conversation.findOne({ _id: threadId, userId: ownerId, deletedAt: null, talentManagerPrivate: { $ne: true } })
         .select({ _id: 1, repliedAt: 1, onrSent: 1, followupIndex: 1, followupMax: 1 }).lean()
       if (!thread) throw new AiTeamError("manager_inbox_conversation_unavailable", 404)
       if (draftPurpose === "followup" || draftPurpose === "opened_noreply") {
@@ -1146,7 +1147,7 @@ async function decideCreatorInboxAction({ userId, conversationId, actionId, deci
       if (Number(actionResult?.sent || 0) === 0) throw new AiTeamError("manager_inbox_send_failed", 502)
     } else {
       if (!mongoose.isValidObjectId(threadId)) throw new AiTeamError("manager_inbox_conversation_required", 400)
-      const thread: any = await Conversation.findOne({ _id: threadId, userId: ownerId }).select({ _id: 1, deletedAt: 1, status: 1 }).lean()
+      const thread: any = await Conversation.findOne({ _id: threadId, userId: ownerId, talentManagerPrivate: { $ne: true } }).select({ _id: 1, deletedAt: 1, status: 1 }).lean()
       if (!thread) throw new AiTeamError("manager_inbox_conversation_unavailable", 404)
       if (operation === "archive") {
         actionResult = await runManagerInboxController(archiveConversationHandler, { userId, id: threadId, body: { archived: true } })
@@ -1332,7 +1333,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   let selectedInboxSubject = ""
   let selectedInboxDraftPurpose: "followup" | "opened_noreply" | undefined
   if (requestedInboxOperation) {
-    const inboxThread: any = await Conversation.findOne({ _id: requestedInboxConversationId, userId: new mongoose.Types.ObjectId(userId) }).select({ subject: 1 }).lean()
+    const inboxThread: any = await Conversation.findOne({ _id: requestedInboxConversationId, userId: new mongoose.Types.ObjectId(userId), talentManagerPrivate: { $ne: true } }).select({ subject: 1 }).lean()
     if (!inboxThread) return res.status(404).json({ error: "manager_inbox_conversation_not_found" })
     selectedInboxSubject = String(inboxThread.subject || "Inbox conversation").trim().slice(0, 180)
   }
@@ -1394,7 +1395,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     // immediately preceding thread preview. Revalidate ownership before the
     // inbox service acts; this avoids asking the user to pick the same thread
     // again without allowing stale/cross-account conversation IDs.
-    const recentThread: any = await Conversation.findOne({ _id: selectedInboxConversationId, userId: new mongoose.Types.ObjectId(userId) }).select({ subject: 1 }).lean()
+    const recentThread: any = await Conversation.findOne({ _id: selectedInboxConversationId, userId: new mongoose.Types.ObjectId(userId), talentManagerPrivate: { $ne: true } }).select({ subject: 1 }).lean()
     if (recentThread) {
       inferredInboxOperation = "reply"
       selectedInboxSubject = String(recentThread.subject || "Inbox conversation").trim().slice(0, 180)
@@ -1437,7 +1438,9 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       direction: "inbound",
       createdAt: { $gte: eligibleInboxSince },
     }).select({ conversationId: 1 }).lean()
-    if (source?.conversationId) workflowSourceInboxConversationId = String(source.conversationId)
+    if (source?.conversationId && await Conversation.exists({ _id: source.conversationId, userId: new mongoose.Types.ObjectId(userId), talentManagerPrivate: { $ne: true } })) {
+      workflowSourceInboxConversationId = String(source.conversationId)
+    }
   }
   const managerContext: any = {
     selectedBrandId: requestedBrandId || null, selectedBrandIds, selectedTemplateId: requestedTemplateId || null,
@@ -1489,6 +1492,13 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   })
   conversation.unreadCount = 0
   await conversation.save()
+  const assistantMessage = conversation.messages[conversation.messages.length - 1]
+  const chatIdentity = getAiTeamChatCollabIdentity(conversation.collabId)
+  void sendPushOnce(userId, `collabs:assistant-message:${String(conversation._id)}:${String(assistantMessage?._id)}`, "collabs", {
+    title: `${chatIdentity?.name || "Hub"} sent a reply`,
+    body: "A new reply is waiting in your Collabs chat.",
+    url: `/collabs?chatConversationId=${encodeURIComponent(String(conversation._id))}`,
+  }).catch((error) => console.warn("[ai-team/chat] push notification failed:", error?.message || error))
   return res.json({
     conversationId: String(conversation._id),
     message: serializeMessage(conversation.messages[conversation.messages.length - 1], execution),

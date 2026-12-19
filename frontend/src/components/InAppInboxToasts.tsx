@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ArrowUpRight, Mail, X } from "lucide-react"
+import { ArrowUpRight, Mail, MessageCircle, X } from "lucide-react"
 import { useNavigate } from "react-router-dom"
 import {
   getAdminInAppInboxNotifications,
@@ -21,6 +21,7 @@ function InboxToastCard({
 }) {
   const touchStartY = useRef<number | null>(null)
   const dismissRef = useRef(onDismiss)
+  const isChat = notification.url.includes("chatConversationId") || notification.url.includes("openTalentChat")
 
   useEffect(() => { dismissRef.current = onDismiss }, [onDismiss])
 
@@ -45,7 +46,7 @@ function InboxToastCard({
     >
       <div className="flex items-start gap-3 p-3.5 sm:p-4">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] gradient-brand text-white shadow-sm">
-          <Mail size={18} strokeWidth={2.2} />
+          {isChat ? <MessageCircle size={18} strokeWidth={2.2} /> : <Mail size={18} strokeWidth={2.2} />}
         </div>
         <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
           <span className="flex min-w-0 items-center gap-2">
@@ -54,7 +55,7 @@ function InboxToastCard({
           </span>
           <span className="mt-1 block text-[11px] leading-[1.45] text-[#6c687a]">{notification.body}</span>
           <span className="mt-2 inline-flex items-center gap-1 text-[10px] font-bold text-[#6554ad]">
-            Open inbox <ArrowUpRight size={12} />
+            {isChat ? "Open chat" : "Open inbox"} <ArrowUpRight size={12} />
           </span>
         </button>
         <button

@@ -4,6 +4,9 @@ const MessageSchema = new Schema(
   {
     conversationId: { type: Schema.Types.ObjectId, ref: "Conversation", required: true, index: true },
     userId:         { type: Schema.Types.ObjectId, ref: "User", required: true },
+    // The creator remains the message owner; this records the manager who sent
+    // it through an explicitly authorized Talent relationship.
+    sentByTalentManagerUserId: { type: Schema.Types.ObjectId, ref: "User", default: null, index: true },
 
     direction: { type: String, enum: ["outbound", "inbound"], required: true },
 

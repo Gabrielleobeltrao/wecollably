@@ -16,6 +16,13 @@ import Register from './pages/Registrer'
 import AdmBrands from './pages/AdmBrands'
 import AdmDashboard from './pages/AdmDashboard'
 import AdmUsers from './pages/AdmUsers'
+import AdmTalents from './pages/AdmTalents'
+import TalentWorkspaceLayout from './components/talent/TalentWorkspaceLayout'
+import TalentManagerWorkspace from './pages/TalentManagerWorkspace'
+import TalentCreatorProfilesPage from './pages/TalentCreatorProfilesPage'
+import TalentInboxPage from './pages/TalentInboxPage'
+import TalentBrandsPage from './pages/TalentBrandsPage'
+import TalentCreatorOverview from './pages/TalentCreatorOverview'
 import AdmEmails from './pages/AdmEmails'
 import AdmMarketing from './pages/AdmMarketing'
 import AdmNotifications from './pages/AdmNotifications'
@@ -53,7 +60,7 @@ import BusinessProfile from './pages/business/BusinessProfile'
 import BusinessAccount from './pages/business/BusinessAccount'
 import BusinessManage from './pages/business/BusinessManage'
 import { BusinessBrandWorkspaceLayout } from './components/business/BusinessBrandSections'
-import { fetchCurrentUser } from './lib/api'
+import { fetchCurrentUser, getMyTalentWorkspace } from './lib/api'
 import BrandLoadingLogo from './components/BrandLoadingLogo'
 import InAppInboxToasts from './components/InAppInboxToasts'
 import { BUSINESS_FEATURE_ENABLED, BUSINESS_SIGNUP_ENABLED } from './lib/businessFeature'
@@ -130,8 +137,33 @@ function CreatorAdminAccountRoute() {
   if (role === 'Business') return <Navigate to="/business/home" replace />
   return <>
     <Outlet />
-    <InAppInboxToasts mode={role === "Adm" ? "admin" : "creator"} />
+    <InAppInboxToasts mode="creator" />
   </>
+}
+
+/** Talent Creators use the Talent overview as their only workspace. */
+function CreatorWorkspaceAccessRoute() {
+  const [access, setAccess] = useState<"loading" | "allowed" | "talent_creator" | "error">("loading")
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    setAccess("loading")
+    getMyTalentWorkspace()
+      .then((workspace) => {
+        if (!active) return
+        const activeTalentAssignment = workspace.platformRole !== "Adm"
+          && workspace.creatorViews.some((view) => view.status === "active")
+        setAccess(activeTalentAssignment ? "talent_creator" : "allowed")
+      })
+      .catch(() => { if (active) setAccess("error") })
+    return () => { active = false }
+  }, [attempt])
+
+  if (access === "loading") return <main role="status" aria-label="Checking workspace access" className="fixed inset-0 z-[20000] flex items-center justify-center bg-white"><BrandLoadingLogo className="h-16 w-16" /></main>
+  if (access === "error") return <main className="fixed inset-0 z-[20000] flex items-center justify-center bg-white px-5"><div className="max-w-sm text-center"><h1 className="text-sm font-bold text-[#2f2b54]">Could not verify workspace access</h1><p className="mt-2 text-xs leading-5 text-[#77718f]">Reconnect to WeCollably™ and try again before opening the Creator workspace.</p><button type="button" onClick={() => setAttempt((current) => current + 1)} className="mt-4 h-9 rounded-full gradient-brand px-5 text-xs font-bold text-white">Try again</button></div></main>
+  if (access === "talent_creator") return <Navigate to="/talent/overview" replace />
+  return <Outlet />
 }
 
 /** Admin routes are deliberately isolated from the Business workspace router. */
@@ -248,18 +280,29 @@ function App() {
 
         <Route element={<ProtectedRoute />}>
           <Route element={<CreatorAdminAccountRoute />}>
-            <Route path="/HomeCreator" element={<Layout><HomeCreator /></Layout>} />
-            <Route path="/brands" element={<Layout><Brands /></Layout>} />
-            <Route path="/template" element={<Layout><InfluencerTemplate /></Layout>} />
-            <Route path="/collabs" element={<Layout><CreatorCollabs /></Layout>} />
-            <Route path="/inbox" element={<Layout><Inbox /></Layout>} />
-            <Route path="/profile-influencer" element={<Layout><InfluencerProfile /></Layout>} />
+            <Route element={<CreatorWorkspaceAccessRoute />}>
+              <Route path="/HomeCreator" element={<Layout><HomeCreator /></Layout>} />
+              <Route path="/brands" element={<Layout><Brands /></Layout>} />
+              <Route path="/template" element={<Layout><InfluencerTemplate /></Layout>} />
+              <Route path="/collabs" element={<Layout><CreatorCollabs /></Layout>} />
+              <Route path="/inbox" element={<Layout><Inbox /></Layout>} />
+              <Route path="/profile-influencer" element={<Layout><InfluencerProfile /></Layout>} />
+            </Route>
+            <Route path="/talent" element={<TalentWorkspaceLayout />}>
+              <Route index element={<TalentManagerWorkspace />} />
+              <Route path="profiles" element={<TalentCreatorProfilesPage />} />
+              <Route path="inbox" element={<TalentInboxPage />} />
+              <Route path="brands" element={<TalentBrandsPage />} />
+              <Route path="overview" element={<TalentCreatorOverview />} />
+              <Route path="profile" element={<InfluencerProfile talentUser />} />
+            </Route>
           </Route>
 
           <Route element={<PlatformAdminAccountRoute />}>
             <Route path="/adm" element={<Layout><AdmDashboard /></Layout>} />
             <Route path="/adm/brands" element={<Layout><AdmBrands /></Layout>} />
             <Route path="/adm/users" element={<Layout><AdmUsers /></Layout>} />
+            <Route path="/adm/talents" element={<Layout><AdmTalents /></Layout>} />
             <Route path="/adm/emails" element={<Layout><AdmEmails /></Layout>} />
             <Route path="/adm/inbox" element={<Layout><AdmMarketing inboxOnly /></Layout>} />
             <Route path="/adm/marketing" element={<Layout><AdmMarketing /></Layout>} />

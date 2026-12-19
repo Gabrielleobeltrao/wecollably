@@ -5,14 +5,19 @@ import { User } from "../models/user.js"
 import { parseCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
 import { ensureCreatorPublicProfileSlug } from "../lib/creatorProfile.js"
 import { isCreatorWorkspaceAccount } from "../services/creatorPlanEntitlement.js"
+import { hasActiveTalentUserEmailAccess } from "../services/emailQuotaUsage.js"
 import {
   PROFILE_BANNER_THEMES,
   getMinimumPlanForProfileBanner,
+  isTalentProfileBannerTheme,
+  normalizeTalentProfileBannerTheme,
   planMeetsMinimum,
 } from "../config/planCatalog.js"
 
 const PROFILE_PHOTO_MIMES = new Set(["image/jpeg", "image/png", "image/webp"])
-export const PUBLIC_CREATOR_ROLES = ["Creator", "Influencer"] as const
+// Adm is an additional platform capability; Admin accounts still own a full
+// Creator profile and participate in the public creator directory normally.
+export const PUBLIC_CREATOR_ROLES = ["Creator", "Influencer", "Adm"] as const
 const PROFILE_BANNER_THEME_SET = new Set<string>(PROFILE_BANNER_THEMES)
 
 export const uploadCreatorProfilePhotoMiddleware = multer({
@@ -46,7 +51,7 @@ function count(value: unknown): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0
 }
 
-export function serializePublicCreatorProfile(user: any) {
+export function serializePublicCreatorProfile(user: any, talentAccess = false) {
   const settings = user.publicProfile || {}
   const socials: Record<string, PublicSocialAccount> = {}
   const platforms = ["instagram", "tiktok", "youtube"] as const
@@ -104,13 +109,16 @@ export function serializePublicCreatorProfile(user: any) {
     .map((part: unknown) => String(part || "").trim())
     .filter(Boolean)
     .join(" ")
-  const selectedBanner = String(settings.bannerTheme || "signature")
+  const selectedBanner = normalizeTalentProfileBannerTheme(String(settings.bannerTheme || "signature"))
   const requiredBannerPlan = getMinimumPlanForProfileBanner(selectedBanner)
   const bannerAllowed = PROFILE_BANNER_THEME_SET.has(selectedBanner)
-    && (!requiredBannerPlan || planMeetsMinimum(user.plan, requiredBannerPlan))
+    && (isTalentProfileBannerTheme(selectedBanner)
+      ? talentAccess
+      : !requiredBannerPlan || planMeetsMinimum(user.plan, requiredBannerPlan))
 
   return {
     slug,
+    isTalent: talentAccess,
     bannerTheme: bannerAllowed
       ? selectedBanner
       : "signature",
@@ -202,7 +210,8 @@ export async function getPublicCreatorProfile(req: Request, res: Response) {
       .lean() as any
 
     if (!user) return res.status(404).json({ error: "creator_profile_not_found" })
-    return res.json(serializePublicCreatorProfile(user))
+    const talentAccess = await hasActiveTalentUserEmailAccess(user._id)
+    return res.json(serializePublicCreatorProfile(user, talentAccess))
   } catch (error) {
     console.error("getPublicCreatorProfile error:", error)
     return res.status(500).json({ error: "could_not_load_creator_profile" })
@@ -250,7 +259,8 @@ export async function getOwnCreatorProfilePreview(req: Request, res: Response) {
       user.publicProfile = { ...(user.publicProfile || {}), slug }
     }
 
-    const preview = serializePublicCreatorProfile(user)
+    const talentAccess = await hasActiveTalentUserEmailAccess(user._id)
+    const preview = serializePublicCreatorProfile(user, talentAccess)
     if (user.profilePhotoMime) {
       const version = user.updatedAt ? new Date(user.updatedAt).getTime() : Date.now()
       preview.photoUrl = `/user/me/profile-photo?v=${encodeURIComponent(String(version))}`

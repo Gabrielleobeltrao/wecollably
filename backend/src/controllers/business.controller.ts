@@ -12,6 +12,8 @@ import { BusinessInboxCategory } from "../models/businessInboxCategory.js"
 import { BusinessInvitation } from "../models/businessInvitation.js"
 import { BusinessMembership, EMPTY_BUSINESS_PERMISSIONS, resolveBusinessAccessPermissions, type BusinessAccessPermissions, type BusinessMailboxPermission } from "../models/businessMembership.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
+import { TalentManager } from "../models/talentManager.js"
+import { TalentRelationship } from "../models/talentRelationship.js"
 import { BusinessMessage } from "../models/businessMessage.js"
 import { EmailForm } from "../models/emailForm.js"
 import { issueEmailFormLink, setEmailFormLinkDelivery } from "../services/emailForms.js"
@@ -170,10 +172,10 @@ function businessHtmlToText(value: string) {
     .trim()
 }
 
-function serializeBusinessDirectoryCreator(user: any) {
+function serializeBusinessDirectoryCreator(user: any, talentAccess = false) {
   const domain = getMailDomain()
   return {
-    ...serializePublicCreatorProfile(user),
+    ...serializePublicCreatorProfile(user, talentAccess),
     platformEmail: user.username && domain ? `${String(user.username).toLowerCase()}@${domain}` : "",
   }
 }
@@ -1642,8 +1644,16 @@ export async function listBusinessCreators(req: Request, res: Response) {
 
     const niches = [...new Set((storedNiches as unknown[]).flatMap((value) => String(value || "").split(",").map((item) => item.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b))
 
+    const activeTalentAssignments = users.length ? await TalentRelationship.aggregate([
+      { $match: { creatorUserId: { $in: users.map((creator: any) => creator._id) }, status: "active" } },
+      { $lookup: { from: TalentManager.collection.name, localField: "managerUserId", foreignField: "managerUserId", as: "manager" } },
+      { $match: { "manager.status": "active" } },
+      { $project: { creatorUserId: 1 } },
+    ]) : []
+    const talentCreatorIds = new Set(activeTalentAssignments.map((assignment: any) => String(assignment.creatorUserId)))
+
     return res.json({
-      creators: users.map(serializeBusinessDirectoryCreator),
+      creators: users.map((creator: any) => serializeBusinessDirectoryCreator(creator, talentCreatorIds.has(String(creator._id)))),
       niches,
       page,
       limit,
@@ -2465,7 +2475,7 @@ export async function getBusinessConversation(req: Request, res: Response) {
   const campaignTitles = new Map(campaigns.map((campaign) => [String(campaign._id), campaign.title]))
   const creatorIds = [...new Set(applications.map((application) => String(application.creatorUserId)))].filter(mongoose.isValidObjectId)
   const creators: any[] = creatorIds.length
-    ? await User.find({ _id: { $in: creatorIds }, role: "Creator" }).select("_id firstName lastName username").lean() as any[]
+    ? await User.find({ _id: { $in: creatorIds }, role: { $in: [...PUBLIC_CREATOR_ROLES] } }).select("_id firstName lastName username").lean() as any[]
     : []
   const creatorNames = new Map(creators.map((creator) => [String(creator._id), [creator.firstName, creator.lastName].filter(Boolean).join(" ").trim() || creator.username || "Creator"]))
   const campaignApplications = applications.map((application) => ({

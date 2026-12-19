@@ -20,6 +20,7 @@ import marketingRoutes from "./routes/marketing.routes.js"
 import affiliateRoutes from "./routes/affiliate.routes.js"
 import businessRoutes from "./routes/business.routes.js"
 import aiTeamRoutes from "./routes/aiTeam.routes.js"
+import talentRoutes from "./routes/talent.routes.js"
 import { trackOpen, trackClick } from "./controllers/tracking.controller.js"
 
 const app = express()
@@ -96,6 +97,7 @@ app.use(adminRoutes)
 app.use(socialRoutes)
 app.use(marketingRoutes)
 app.use(affiliateRoutes)
+app.use(talentRoutes)
 app.use(businessRoutes)
 app.use("/ai-team", aiTeamRoutes)
 

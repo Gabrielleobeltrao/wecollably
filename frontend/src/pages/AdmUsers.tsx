@@ -257,7 +257,7 @@ export default function AdmUsers() {
 
   async function handlePushPreferenceChange(key: keyof UserPushPreferences) {
     if (!detail || !openId || savingPushPreference) return
-    const current = detail.appExperience?.pushPreferences || { inbox: true, usage: true, billing: true, affiliate: true, productUpdates: true }
+    const current = detail.appExperience?.pushPreferences || { inbox: true, collabs: true, usage: true, billing: true, affiliate: true, productUpdates: true }
     const next = { ...current, [key]: !current[key] }
     setSavingPushPreference(key)
     try {
@@ -415,7 +415,7 @@ export default function AdmUsers() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
-                      {u.role === "Adm" && <Badge text="ADMIN" tone="purple" />}
+                      {u.role === "Adm" && <><Badge text="ADMIN" tone="purple" /><Badge text="CREATOR" tone="purple" /></>}
                       {u.role === "Business" && <Badge text="BUSINESS" tone="gold" />}
                       {u.plan !== "free" && <PlanBadge plan={u.plan} />}
                       {/* Ícone de presente quando o plano veio de grant do admin
@@ -647,7 +647,7 @@ export default function AdmUsers() {
                               <Field label="Role (read-only)">
                                 <div className="h-9 px-3 rounded-full border border-[#e6e8ec] bg-[#f8f9fb] flex items-center">
                                   {detail.user.role === "Adm" ? (
-                                    <span className="text-[10px] font-bold rounded px-2 py-0.5 bg-[#2f2b54] text-white">ADMIN</span>
+                                    <span className="flex items-center gap-1.5"><span className="text-[10px] font-bold rounded px-2 py-0.5 bg-[#2f2b54] text-white">ADMIN</span><span className="text-[10px] font-bold rounded px-2 py-0.5 bg-[#f0f2f6] text-[#64748b]">CREATOR</span></span>
                                   ) : detail.user.role === "Business" ? (
                                     <span className="text-[10px] font-bold rounded px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-100">BUSINESS</span>
                                   ) : (
@@ -1104,6 +1104,7 @@ export default function AdmUsers() {
                       const platformNames = { ios: "iOS", android: "Android", desktop: "Desktop", other: "Other" }
                       const preferenceLabels: Array<[keyof NonNullable<AdminUserDetail["appExperience"]>["pushPreferences"], string]> = [
                         ["inbox", "Brand inbox messages"],
+                        ["collabs", "Collabs and Talent chats"],
                         ["usage", "Usage limits"],
                         ["billing", "Plan and billing"],
                         ["affiliate", "Creator code activity"],

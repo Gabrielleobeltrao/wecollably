@@ -60,6 +60,44 @@ export default function CreatorProfileBannerArtwork({
         </g>
       )}
 
+      {theme === "talent" && (
+        <g fill="none" stroke="#fff0fb" strokeLinecap="round">
+          <path d="m1117 78 5 14 15 5-15 5-5 15-5-15-15-5 15-5Z" fill="#fff4c9" fillOpacity=".72" stroke="none" />
+          <circle cx="40" cy="142" r="2.2" fill="#fff" fillOpacity=".58" stroke="none" />
+          <circle cx="112" cy="78" r="2" fill="#fff" fillOpacity=".7" stroke="none" />
+          <circle cx="202" cy="192" r="1.6" fill="#fff" fillOpacity=".62" stroke="none" />
+          <circle cx="266" cy="42" r="2.7" fill="#fff" fillOpacity=".66" stroke="none" />
+          <circle cx="300" cy="250" r="2.5" fill="#fff" fillOpacity=".72" stroke="none" />
+          <circle cx="414" cy="145" r="1.6" fill="#fff" fillOpacity=".55" stroke="none" />
+          <circle cx="454" cy="282" r="2.1" fill="#fff" fillOpacity=".68" stroke="none" />
+          <circle cx="512" cy="54" r="2" fill="#fff" fillOpacity=".6" stroke="none" />
+          <circle cx="616" cy="92" r="2.8" fill="#fff" fillOpacity=".7" stroke="none" />
+          <circle cx="682" cy="216" r="1.5" fill="#fff" fillOpacity=".56" stroke="none" />
+          <circle cx="705" cy="275" r="2.5" fill="#fff" fillOpacity=".72" stroke="none" />
+          <circle cx="802" cy="48" r="2.2" fill="#fff" fillOpacity=".62" stroke="none" />
+          <circle cx="872" cy="180" r="2.8" fill="#fff" fillOpacity=".66" stroke="none" />
+          <circle cx="930" cy="91" r="2" fill="#fff" fillOpacity=".68" stroke="none" />
+          <circle cx="1022" cy="128" r="1.7" fill="#fff" fillOpacity=".58" stroke="none" />
+          <circle cx="1080" cy="250" r="2.5" fill="#fff" fillOpacity=".64" stroke="none" />
+          <circle cx="1162" cy="164" r="2.3" fill="#fff" fillOpacity=".62" stroke="none" />
+        </g>
+      )}
+
+      {theme === "talent-aurora" && (
+        <g>
+          <g className="talent-aurora-ribbon talent-aurora-ribbon--one">
+            <path d="M-70 304c134-28 213-174 340-211 100-29 124 79 219 120 113 49 178-91 285-111 134-25 181 115 301 146 77 20 133-7 218-59v156H-70Z" fill="#43e0c1" fillOpacity=".2" />
+            <path d="M-50 283c135-43 221-161 334-187 95-22 132 75 221 107 117 42 174-79 283-96 119-19 180 99 294 129 72 19 127-3 190-40" fill="none" stroke="#c3fff2" strokeOpacity=".72" strokeWidth="3" />
+            <path d="M-40 319c141-44 222-138 331-160 87-18 127 58 216 91 116 43 184-69 289-79 114-10 168 82 279 111 78 20 132 1 201-26" fill="none" stroke="#a6f8db" strokeOpacity=".58" strokeWidth="1.5" />
+          </g>
+          <g className="talent-aurora-ribbon talent-aurora-ribbon--two">
+            <path d="M-40 249c127 29 216-110 323-150 95-35 140 34 221 75 94 48 155 2 240-44 121-66 211-24 307 60 76 66 134 103 250 41v109H-40Z" fill="#a67be8" fillOpacity=".15" />
+            <path d="M-35 223c134 20 214-90 321-126 91-31 141 28 224 64 94 41 154 6 239-36 116-57 197-21 294 55 82 64 146 95 254 51" fill="none" stroke="#e9d6ff" strokeOpacity=".62" strokeWidth="2" />
+            <path d="M-20 197c135 12 210-68 317-102 82-26 138 20 222 52 91 35 155 12 235-24 108-48 183-17 279 48 87 59 158 82 263 60" fill="none" stroke="#f3d9ff" strokeOpacity=".48" strokeWidth="1.5" />
+          </g>
+        </g>
+      )}
+
       {theme === "pro-ember" && (
         <g>
           <path d="M680 320 875 0h128L805 320Z" fill="#ffd2ab" fillOpacity=".17" />

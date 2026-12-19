@@ -675,16 +675,18 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         messageId: inboundMsgId,
       }).select({ _id: 1, createdAt: 1 }).lean()
       if (dup) {
-        try {
-          await enqueueAiInboxCategorizationJob({
-            userId: String(conv.userId), conversationId: String(conv._id), messageId: String(dup._id),
-            queuedAt: (dup as any).createdAt ? new Date((dup as any).createdAt) : new Date(),
-          })
-        } catch (error: any) {
-          console.warn("[inboundReply] inbox categorization enqueue failed:", error?.message || error)
-          // Acknowledge only after the durable queue write succeeds. The provider
-          // can retry this idempotent delivery and the duplicate branch will enqueue it.
-          return res.status(503).json({ ok: false, error: "inbox_categorization_enqueue_failed" })
+        if (!conv.talentManagerPrivate) {
+          try {
+            await enqueueAiInboxCategorizationJob({
+              userId: String(conv.userId), conversationId: String(conv._id), messageId: String(dup._id),
+              queuedAt: (dup as any).createdAt ? new Date((dup as any).createdAt) : new Date(),
+            })
+          } catch (error: any) {
+            console.warn("[inboundReply] inbox categorization enqueue failed:", error?.message || error)
+            // Acknowledge only after the durable queue write succeeds. The provider
+            // can retry this idempotent delivery and the duplicate branch will enqueue it.
+            return res.status(503).json({ ok: false, error: "inbox_categorization_enqueue_failed" })
+          }
         }
         return res.json({ ok: true, deduped: true })
       }
@@ -820,16 +822,18 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         $inc: { unreadCount: 1 },
       },
     )
-    try {
-      await enqueueAiInboxCategorizationJob({
-        userId: String(conv.userId),
-        conversationId: String(conv._id),
-        messageId: String(newMsg._id),
-        queuedAt: new Date((newMsg as any).createdAt || Date.now()),
-      })
-    } catch (error: any) {
-      categorizationEnqueueFailed = true
-      console.warn("[inboundReply] inbox categorization enqueue failed:", error?.message || error)
+    if (!conv.talentManagerPrivate) {
+      try {
+        await enqueueAiInboxCategorizationJob({
+          userId: String(conv.userId),
+          conversationId: String(conv._id),
+          messageId: String(newMsg._id),
+          queuedAt: new Date((newMsg as any).createdAt || Date.now()),
+        })
+      } catch (error: any) {
+        categorizationEnqueueFailed = true
+        console.warn("[inboundReply] inbox categorization enqueue failed:", error?.message || error)
+      }
     }
     await invalidateInboxSummary(String(conv.userId))
     const notificationBrandQuery = conv.brandId
@@ -854,11 +858,13 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
         .trim()
         .toLowerCase()
         .replace(/[<>]/g, "")
-      const notificationId = `inbox-${stableInboundId}`
-      return sendPushOnce(String(conv.userId), `inbox:brand-reply:${stableInboundId}`, "inbox", {
+      const talentPrivate = conv.talentManagerPrivate === true && conv.talentManagerUserId
+      const notificationRecipientId = talentPrivate ? String(conv.talentManagerUserId) : String(conv.userId)
+      const notificationId = `${talentPrivate ? "talent" : "inbox"}-${stableInboundId}`
+      return sendPushOnce(notificationRecipientId, `${talentPrivate ? "talent" : "inbox"}:brand-reply:${stableInboundId}`, "inbox", {
         title,
-        body: "New message waiting in your inbox. Tap to view it in WeCollably.",
-        url: "/inbox",
+        body: talentPrivate ? "A reply arrived in a creator conversation you manage." : "New message waiting in your inbox. Tap to view it in WeCollably.",
+        url: talentPrivate ? "/talent" : "/inbox",
         notificationId,
       })
     }).catch(error => console.warn("[inboundReply] creator inbox push failed:", error?.message || error))

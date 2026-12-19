@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type UIEvent } from "react"
 import { createPortal } from "react-dom"
-import { useNavigate } from "react-router-dom"
+import { useLocation, useNavigate } from "react-router-dom"
 import {
   ArrowLeft, ArrowUp, ArrowUpRight, BookOpen, Bot, Building2, Camera, Check, ChevronDown, CircleHelp, Copy, Database, Eye, EyeOff, FileText, House, Inbox, LoaderCircle, LockKeyhole,
   Maximize2, MessageCircle, MessageSquarePlus, Mic, Monitor, MoreHorizontal, Pencil, Play, Search, Settings2, Smartphone, Square,
@@ -186,6 +186,7 @@ function hasManagerPlanAccess(user: any) {
 /** Creator-facing Manager. Conversations, messages, settings, and executions are stored by the backend. */
 export default function CreatorManagerChat() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [mounted, setMounted] = useState(false)
   const [canOpenManager, setCanOpenManager] = useState(false)
   const [demoLoadingPreviewEnabled, setDemoLoadingPreviewEnabled] = useState(false)
@@ -266,6 +267,17 @@ export default function CreatorManagerChat() {
     .map((message) => String(message.metadata?.sourceMessageId || "")))
 
   useEffect(() => setMounted(true), [])
+
+  useEffect(() => {
+    if (!canOpenManager) return
+    const conversationId = new URLSearchParams(location.search).get("chatConversationId")
+    if (!conversationId) return
+    setOpen(true)
+    void selectConversation(conversationId)
+    const params = new URLSearchParams(location.search)
+    params.delete("chatConversationId")
+    navigate({ pathname: location.pathname, search: params.size ? `?${params.toString()}` : "" }, { replace: true })
+  }, [canOpenManager, location.pathname, location.search, navigate])
 
   useEffect(() => {
     const openManagerChat = (event: Event) => {
@@ -1400,7 +1412,7 @@ export default function CreatorManagerChat() {
 
       <div className="flex min-h-0 flex-1">
         <aside aria-label="Conversation history" className={`${mobileView === "list" ? "flex" : "hidden md:flex"} w-full shrink-0 flex-col border-r border-[#eeeaf4] bg-[#faf8fd] md:w-[260px]`}>
-          <div className="flex items-center justify-between gap-2 px-3.5 pb-2 pt-4 sm:px-4"><div className="min-w-0"><div className="flex items-center gap-2"><h3 className="text-sm font-extrabold text-[#51417a]">Conversations</h3><span className="rounded-full bg-[#f0ebf8] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{conversations.length}</span></div><p className="mt-1 text-[11px] text-[#9690a4]">Your private Hub history</p></div><div className="flex shrink-0 items-center gap-1"><button type="button" onClick={() => { void refreshSettings(); setSettingsOpen(true) }} aria-label="Hub Settings" title="Settings" className="grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-[#e8e2ef] bg-white text-[#766f86] transition hover:border-[#d8cce7] hover:bg-[#f7f3fb] hover:text-[#514a66]"><Settings2 size={15} /></button><button type="button" onClick={minimizeManagerChat} aria-label="Close Hub chat" title="Close chat" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#e8e2ef] bg-white text-[#766f86] transition hover:border-[#d7cce5] hover:bg-[#f4eff9] hover:text-[#514a66] md:hidden"><X size={15} /></button></div></div>
+          <div className="flex items-center justify-between gap-2 px-3.5 pb-2 pt-4 sm:px-4"><div className="min-w-0"><div className="flex items-center gap-2"><h3 className="text-sm font-extrabold text-[#51417a]">Conversations</h3><span className="rounded-full bg-[#f0ebf8] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{conversations.length}</span></div><p className="mt-1 text-[11px] text-[#9690a4]">Your private chats</p></div><div className="flex shrink-0 items-center gap-1"><button type="button" onClick={() => { void refreshSettings(); setSettingsOpen(true) }} aria-label="Hub Settings" title="Settings" className="grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-[#e8e2ef] bg-white text-[#766f86] transition hover:border-[#d8cce7] hover:bg-[#f7f3fb] hover:text-[#514a66]"><Settings2 size={15} /></button><button type="button" onClick={minimizeManagerChat} aria-label="Close Hub chat" title="Close chat" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#e8e2ef] bg-white text-[#766f86] transition hover:border-[#d7cce5] hover:bg-[#f4eff9] hover:text-[#514a66] md:hidden"><X size={15} /></button></div></div>
           <button type="button" onClick={() => void startNewConversation()} className="mx-3.5 mt-2 inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[#ded5eb] bg-transparent px-3 text-xs font-bold text-[#514a66] transition hover:border-[#c8b8dc] hover:bg-[#f4effa] sm:mx-4"><CollabMascot collabKey={hubVisualAgentId} name={aiAgentDisplayName(hubVisualAgentId)} size={25} /><span>New chat with {hubVisualAgentId === "general-manager" ? "Hub" : aiAgentDisplayName(hubVisualAgentId)}</span><MessageSquarePlus size={13} className="ml-auto text-[#766f86]" /></button>
           <label className="relative mx-3.5 mt-3 sm:mx-4"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#a39bae]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search conversations" className="h-9 w-full rounded-lg border border-[#e9e5ef] bg-white pl-8 pr-2 text-xs text-[#514a66] outline-none placeholder:text-[#aaa4b3] focus:border-[#b7a8d1]" /></label>
           <nav className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto px-2.5 pb-3 pt-1 sm:px-3">

@@ -209,6 +209,7 @@ function generateReplyToken(): string {
  */
 export async function startCustomEmail(input: {
   userId: string
+  sentByTalentManagerUserId?: string
   toEmail: string
   subject: string
   html: string
@@ -245,11 +246,15 @@ export async function startCustomEmail(input: {
 
   // brandId: null indica conv manual. UI mostra `brandEmail` como display.
   const now = new Date()
-  let conv: any = await Conversation.findOne({ userId: input.userId, brandEmail: toEmail, deletedAt: null }).sort({ lastMessageAt: -1 })
+  const talentPrivateFilter = input.sentByTalentManagerUserId
+    ? { talentManagerPrivate: true, talentManagerUserId: new mongoose.Types.ObjectId(input.sentByTalentManagerUserId) }
+    : { talentManagerPrivate: { $ne: true } }
+  let conv: any = await Conversation.findOne({ userId: input.userId, brandEmail: toEmail, deletedAt: null, ...talentPrivateFilter }).sort({ lastMessageAt: -1 })
   let createdConversation = false
   if (!conv) {
     conv = await Conversation.create({
       userId:        input.userId,
+      ...(input.sentByTalentManagerUserId ? { talentManagerPrivate: true, talentManagerUserId: new mongoose.Types.ObjectId(input.sentByTalentManagerUserId) } : {}),
       brandId:       null,
       brandEmail:    toEmail,
       replyAddress,
@@ -267,6 +272,7 @@ export async function startCustomEmail(input: {
   const msg = await Message.create({
     conversationId: conv._id,
     userId:         input.userId,
+    ...(input.sentByTalentManagerUserId ? { sentByTalentManagerUserId: new mongoose.Types.ObjectId(input.sentByTalentManagerUserId) } : {}),
     direction:      "outbound",
     fromAddress,
     fromName,
@@ -380,6 +386,7 @@ export async function startCustomEmail(input: {
 
 type StartOutreachInput = {
   userId: string
+  sentByTalentManagerUserId?: string
   brandId: string
   brandEmail: string  // qual endereço da brand.emailList foi escolhido
   subject: string
@@ -582,6 +589,7 @@ export async function startOutreach(input: StartOutreachInput) {
   const msg = await Message.create({
     conversationId: conv._id,
     userId:         input.userId,
+    ...(input.sentByTalentManagerUserId ? { sentByTalentManagerUserId: new mongoose.Types.ObjectId(input.sentByTalentManagerUserId) } : {}),
     direction:      "outbound",
     fromAddress,
     fromName,

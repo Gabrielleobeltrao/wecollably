@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from "react"
+import { type FormEvent, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
-import { SlidersHorizontal, X, LayoutGrid, List, Mail, Megaphone } from "lucide-react"
+import { SlidersHorizontal, X, LayoutGrid, List, Mail, Megaphone, Send, LoaderCircle, Check, Search as SearchIcon } from "lucide-react"
 import BrandsFilter from "../components/BrandsFilter"
 import Search from "../components/Search"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import WeCollabVerifiedBadge from "../components/WeCollabVerifiedBadge"
 import Portal from "../components/Portal"
-import { getBrand, listBrands, listEmailDrafts, toPublicUrl, type Brand, type EmailDraft, type ListBrandsParams, type ListBrandsResponse } from "../lib/api"
+import { getBrand, listBrands, listEmailDrafts, sendTalentCreatorBrandOutreach, toPublicUrl, type Brand, type EmailDraft, type ListBrandsParams, type ListBrandsResponse, type TalentWorkspaceAccount } from "../lib/api"
 
 type ViewMode = "grid" | "list"
 type BrandSortBy = NonNullable<ListBrandsParams["sortBy"]>
@@ -25,7 +25,7 @@ function useDebounced<T>(value: T, delay = 300): T {
   return v
 }
 
-export default function Brands() {
+export default function Brands({ talentCreators }: { talentCreators?: TalentWorkspaceAccount[] }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const draftIdFromUrl = searchParams.get("draftId")
   // --- filters and pagination state ---
@@ -51,6 +51,7 @@ export default function Brands() {
   const [contactOpen, setContactOpen] = useState(false)
   const [resumeDraft, setResumeDraft] = useState<EmailDraft | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [talentContactOpen, setTalentContactOpen] = useState(false)
 
   // --- view & per-page preferences (persisted no localStorage) ---
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
@@ -73,6 +74,13 @@ export default function Brands() {
   }
 
   function handleContact(brand: Brand) {
+    if (talentCreators) {
+      setSelectedBrand(brand)
+      setDetailsOpen(false)
+      setContactOpen(false)
+      setTalentContactOpen(true)
+      return
+    }
     // Vindo do card direto: abre só o contact (sem details). O popup novo renderiza
     // uma view por vez; back arrow do contact só aparece se detailsOpen foi setado
     // antes (fluxo: Read more → Contact dentro do details).
@@ -100,6 +108,7 @@ export default function Brands() {
     window.dispatchEvent(new Event("first-pitch:contact-closed"))
   }
   function closeAll() {
+    setTalentContactOpen(false)
     if (contactOpen) window.dispatchEvent(new Event("first-pitch:contact-closed"))
     setDetailsOpen(false)
     setContactOpen(false)
@@ -290,12 +299,13 @@ export default function Brands() {
         contactOpen={contactOpen}
         onCloseDetails={closeDetails}
         onCloseContact={closeContact}
-        onOpenContact={() => setContactOpen(true)}
+        onOpenContact={() => selectedBrand && handleContact(selectedBrand)}
         onDismissAll={closeAll}
         popularThreshold={popularThreshold}
         outreachDraft={resumeDraft}
         onOutreachDraftConsumed={() => setResumeDraft(null)}
       />
+      {talentCreators && selectedBrand && talentContactOpen && <TalentBrandContactModal brand={selectedBrand} creators={talentCreators} onClose={() => { setTalentContactOpen(false); setSelectedBrand(null) }} />}
 
       {/* MODAL de filtros */}
       {filtersOpen && (
@@ -365,11 +375,11 @@ export default function Brands() {
 
       {/* CONTENT */}
       <section
-        className="flex flex-col w-full h-full px-4 lg:px-10 overflow-y-auto"
+        className="flex h-full w-full flex-col overflow-y-auto px-4 lg:px-10"
         ref={scrollRef}
       >
         {/* Header: Brands + search + filters */}
-        <div className="mt-10 flex flex-col gap-4">
+        <div className={`${talentCreators ? "mt-4" : "mt-10"} flex flex-col gap-4`}>
           <div>
             <h1 className="text-2xl font-black tracking-tight text-[#2f2b54]">Brands</h1>
             <p className="mt-1 text-sm text-[#77718f]">Discover brands, explore collaboration details, and find the right contacts for your next pitch.</p>
@@ -561,4 +571,95 @@ export default function Brands() {
       </section>
     </main>
   )
+}
+
+function TalentBrandContactModal({ brand, creators, onClose }: { brand: Brand; creators: TalentWorkspaceAccount[]; onClose: () => void }) {
+  const maxCreatorSenders = 50
+  const contacts = Array.from(new Map((brand.emailList || []).flatMap((entry: any) => {
+    const email = String(typeof entry === "string" ? entry : entry?.email || "").trim().toLowerCase()
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? [[email, { email, name: typeof entry === "object" ? String(entry?.firstname || entry?.name || "") : "", pro: Boolean(typeof entry === "object" && entry?.pro) }] as const] : []
+  })).values())
+  const [creatorIds, setCreatorIds] = useState<string[]>([])
+  const [creatorSearch, setCreatorSearch] = useState("")
+  const [selectedEmails, setSelectedEmails] = useState<string[]>([])
+  const [subject, setSubject] = useState(`Partnership opportunity for ${brand.name}`)
+  const [body, setBody] = useState("")
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState("")
+  const [sendReport, setSendReport] = useState<{ sent: number; failures: string[] } | null>(null)
+  const [confirmSend, setConfirmSend] = useState(false)
+
+  const visibleCreators = creators.filter((creator) => `${creator.name} ${creator.username}`.toLowerCase().includes(creatorSearch.trim().toLowerCase()))
+
+  function toggleCreator(id: string) {
+    setCreatorIds((current) => current.includes(id)
+      ? current.filter((item) => item !== id)
+      : current.length < maxCreatorSenders ? [...current, id] : current)
+  }
+
+  function selectVisibleCreators() {
+    setCreatorIds((current) => Array.from(new Set([...current, ...visibleCreators.map((creator) => creator.id)])).slice(0, maxCreatorSenders))
+  }
+
+  function toggleEmail(email: string) {
+    setSelectedEmails((current) => current.includes(email) ? current.filter((item) => item !== email) : [...current, email])
+  }
+
+  function requestSendReview(event: FormEvent) {
+    event.preventDefault()
+    if (!creatorIds.length || !selectedEmails.length || !subject.trim() || !body.trim()) return
+    setConfirmSend(true)
+    setError("")
+  }
+
+  async function submitSend() {
+    if (!creatorIds.length || !selectedEmails.length || !subject.trim() || !body.trim()) return
+    setSending(true)
+    setError("")
+    try {
+      const safe = body.trim().replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replace(/\n/g, "<br/>")
+      let sent = 0
+      const failures: string[] = []
+      for (const creatorId of creatorIds) {
+        const creator = creators.find((item) => item.id === creatorId)
+        try {
+          const result = await sendTalentCreatorBrandOutreach(creatorId, { brandId: brand._id, brandEmails: selectedEmails, subject: subject.trim(), text: body.trim(), html: `<p>${safe}</p>` })
+          sent += result.sent
+          result.failed.forEach((item) => {
+            const cooldown = item.error === "manual_cooldown" && item.nextAllowedAt
+              ? ` · try after ${new Date(item.nextAllowedAt).toLocaleString()}${item.cooldownHours ? ` (${item.cooldownHours}h cooldown)` : ""}`
+              : ""
+            failures.push(`${creator?.name || "Creator"} → ${item.email}: ${item.error.replaceAll("_", " ")}${cooldown}`)
+          })
+        } catch (cause) {
+          failures.push(`${creator?.name || "Creator"}: ${cause instanceof Error ? cause.message.replaceAll("_", " ") : "Could not send"}`)
+        }
+      }
+      setSendReport({ sent, failures })
+    } catch (cause) { setError(cause instanceof Error ? cause.message.replaceAll("_", " ") : "Could not send this email") }
+    finally { setSending(false) }
+  }
+
+  const selectedCreatorNames = creators.filter((creator) => creatorIds.includes(creator.id)).map((creator) => creator.name)
+  const totalEmails = creatorIds.length * selectedEmails.length
+
+  return <Portal><div className="fixed inset-0 z-[1600] flex items-center justify-center bg-[#211d36]/55 p-3 backdrop-blur-sm sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget && !sending) onClose() }}><form onSubmit={requestSendReview} className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+    <header className="flex shrink-0 items-start justify-between gap-3 border-b border-[#eeeaf3] px-5 py-4 sm:px-6"><div><div className="text-[9px] font-extrabold uppercase tracking-[.15em] text-[#806bb8]">Brand outreach · {brand.name}</div><h2 className="mt-1 text-base font-extrabold text-[#302b43]">Contact this brand</h2><p className="mt-1 text-[10px] text-[#898398]">Choose who sends the email and which brand contacts receive it.</p></div><button type="button" onClick={onClose} disabled={sending} aria-label="Close" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#898398] hover:bg-[#f5f2f8]">×</button></header>
+    {sendReport ? <div className="overflow-y-auto p-5 sm:p-6"><div role="status" className={`rounded-2xl border p-4 ${sendReport.failures.length ? "border-amber-200 bg-amber-50 text-amber-900" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}><p className="text-sm font-bold">{sendReport.sent} email{sendReport.sent === 1 ? "" : "s"} sent</p><p className="mt-1 text-xs">From: {selectedCreatorNames.join(", ")}</p>{sendReport.failures.length > 0 && <ul className="mt-3 list-disc space-y-1 pl-5 text-xs">{sendReport.failures.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul>}</div></div> : <>
+      {error && <p role="alert" className="mx-5 mt-4 rounded-xl bg-rose-50 p-3 text-xs text-rose-700 sm:mx-6">{error}</p>}
+      <div className="min-h-0 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
+        <section><div className="mb-2 flex items-start justify-between gap-3"><div><h3 className="text-[11px] font-extrabold text-[#403957]">Send from</h3><p className="mt-0.5 text-[9px] text-[#898398]">Search and select the creator accounts for this outreach.</p></div><span className="shrink-0 rounded-full bg-[#f4f0fa] px-2.5 py-1 text-[9px] font-bold text-[#71608f]">{creatorIds.length} selected · {creators.length} total</span></div>
+          <label className="relative block"><SearchIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9891a5]"/><input value={creatorSearch} onChange={(event) => setCreatorSearch(event.target.value)} disabled={confirmSend} placeholder="Find a creator by name or username" className="h-9 w-full rounded-xl border border-[#e8e4ee] bg-[#fcfbfe] pl-9 pr-3 text-[10px] outline-none focus:border-[#9985ca] disabled:opacity-60"/></label>
+          <div className="mt-2 flex items-center justify-between text-[9px]"><span className="text-[#9a93a7]">Showing {visibleCreators.length} · up to {maxCreatorSenders} senders per review</span><div className="flex gap-3"><button type="button" disabled={confirmSend || !visibleCreators.length || creatorIds.length >= maxCreatorSenders} onClick={selectVisibleCreators} className="font-bold text-[#6c5b92] disabled:opacity-40">Select visible</button><button type="button" disabled={confirmSend || !creatorIds.length} onClick={() => setCreatorIds([])} className="font-semibold text-[#91899d] disabled:opacity-40">Clear selection</button></div></div>
+          <div className="mt-1 max-h-52 overflow-y-auto rounded-xl border border-[#ece8f1]">{visibleCreators.map((creator) => { const active = creatorIds.includes(creator.id); return <label key={creator.id} className={`flex cursor-pointer items-center gap-2.5 border-b border-[#f1eef5] px-3 py-2 last:border-b-0 ${active ? "bg-[#f8f5fc]" : "bg-white hover:bg-[#fbfaff]"}`}><input type="checkbox" checked={active} disabled={confirmSend || (!active && creatorIds.length >= maxCreatorSenders)} onChange={() => toggleCreator(creator.id)} className="h-4 w-4 shrink-0 accent-[#75609f] disabled:opacity-60"/><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#f3f0f6] text-[9px] font-extrabold text-[#71608f]">{creator.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "?"}</span><span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-[#514a68]">{creator.name}{creator.username ? <span className="ml-1 font-normal text-[#91899d]">@{creator.username}</span> : null}</span>{active && <Check size={13} className="shrink-0 text-[#75609f]"/>}</label>})}{!visibleCreators.length && <p className="px-3 py-5 text-center text-[10px] text-[#91899d]">No creator accounts match this search.</p>}</div>
+          <p className="mt-1.5 truncate text-[9px] text-[#898398]">{selectedCreatorNames.slice(0, 4).join(", ")}{selectedCreatorNames.length > 4 ? ` + ${selectedCreatorNames.length - 4} more` : ""}</p>
+        </section>
+        <section><div className="mb-2 flex items-center justify-between gap-2"><div><h3 className="text-[11px] font-extrabold text-[#403957]">Brand contacts</h3><p className="mt-0.5 text-[9px] text-[#898398]">Choose the addresses that should receive this message.</p></div><div className="flex gap-2"><button type="button" disabled={confirmSend} onClick={() => setSelectedEmails(contacts.map((contact) => contact.email))} className="text-[9px] font-bold text-[#6c5b92] disabled:opacity-40">Select all</button><button type="button" disabled={confirmSend} onClick={() => setSelectedEmails([])} className="text-[9px] font-semibold text-[#91899d] disabled:opacity-40">Clear</button></div></div>{contacts.length ? <div className="flex flex-wrap gap-2">{contacts.map((contact) => { const active = selectedEmails.includes(contact.email); return <button key={contact.email} type="button" disabled={confirmSend} onClick={() => toggleEmail(contact.email)} className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-2 text-[10px] font-semibold transition disabled:cursor-default ${active ? "border-[#8f79bd] bg-[#f3eef9] text-[#59477d]" : "border-[#e8e4ee] bg-white text-[#706980] hover:border-[#c9bddb]"}`}><span className={`grid h-4 w-4 shrink-0 place-items-center rounded border ${active ? "border-[#75609f] bg-[#75609f] text-white" : "border-[#cfc9d8] bg-white"}`}>{active && <Check size={11} />}</span><span className="truncate">{contact.name ? `${contact.name} · ` : ""}{contact.email}</span>{contact.pro && <span className="rounded bg-gradient-to-r from-[#5e51a8] to-[#bd389a] px-1.5 py-0.5 text-[8px] font-extrabold text-white">PRO</span>}</button>})}</div> : <p className="rounded-xl border border-dashed border-[#e8e4ee] px-3 py-4 text-center text-[10px] text-[#91899d]">No email contacts are listed for this brand.</p>}<p className="mt-2 text-[9px] text-[#9a93a7]">{selectedEmails.length} recipient{selectedEmails.length === 1 ? "" : "s"} selected</p></section>
+        <div className="grid gap-3 sm:grid-cols-2"><label className="block text-[10px] font-bold text-[#655d77]">Subject<input required value={subject} disabled={confirmSend} onChange={(event) => setSubject(event.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#e8e4ee] px-3 text-xs outline-none focus:border-[#9985ca] disabled:bg-[#f8f7fa]" /></label><div className="flex items-end pb-2 text-[9px] text-[#898398]">{creatorIds.length && selectedEmails.length ? `${totalEmails} possible emails · cooldown and quota checked per creator` : "Select senders and recipients to review the send count."}</div></div>
+        <label className="block text-[10px] font-bold text-[#655d77]">Message<textarea required rows={7} value={body} disabled={confirmSend} onChange={(event) => setBody(event.target.value)} placeholder="Write the message to send to these brand contacts…" className="mt-1 w-full rounded-xl border border-[#e8e4ee] px-3 py-2 text-xs leading-5 outline-none focus:border-[#9985ca] disabled:bg-[#f8f7fa]" /></label>
+        {confirmSend && <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4"><h3 className="text-[11px] font-extrabold text-amber-900">Review before sending</h3><p className="mt-1 text-[10px] leading-5 text-amber-900/80">This can send up to <strong>{totalEmails} emails</strong> from {creatorIds.length} creator account{creatorIds.length === 1 ? "" : "s"} to {selectedEmails.length} selected brand contact{selectedEmails.length === 1 ? "" : "s"}. Anti-spam cooldown and email allowance are checked separately for every creator and recipient. Contacts still in cooldown will be skipped.</p><p className="mt-2 break-words text-[9px] text-amber-900/70">To: {selectedEmails.join(", ")}</p></section>}
+      </div>
+    </>}
+    <footer className="flex shrink-0 justify-end gap-2 border-t border-[#eeeaf3] px-5 py-4 sm:px-6"><button type="button" onClick={() => confirmSend ? setConfirmSend(false) : onClose()} disabled={sending} className="h-9 rounded-xl px-3 text-xs font-semibold text-[#817b90]">{sendReport || !confirmSend ? (sendReport ? "Close" : "Cancel") : "Back to edit"}</button>{!sendReport && (confirmSend ? <button type="button" onClick={() => void submitSend()} disabled={sending || !creatorIds.length || !selectedEmails.length} className="inline-flex h-9 items-center gap-2 rounded-xl bg-gradient-to-r from-[#5e51a8] to-[#bd389a] px-4 text-xs font-bold text-white disabled:opacity-50">{sending ? <LoaderCircle size={13} className="animate-spin" /> : <Send size={13} />}{sending ? "Sending…" : `Confirm and send ${totalEmails}`}</button> : <button type="submit" disabled={sending || !creatorIds.length || !selectedEmails.length || !subject.trim() || !body.trim()} className="inline-flex h-9 items-center gap-2 rounded-xl bg-gradient-to-r from-[#5e51a8] to-[#bd389a] px-4 text-xs font-bold text-white disabled:opacity-50"><Check size={13} />Review before sending</button>)}</footer>
+  </form></div></Portal>
 }

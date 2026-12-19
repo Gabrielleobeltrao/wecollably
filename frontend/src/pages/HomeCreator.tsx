@@ -81,6 +81,7 @@ type UserInfo = {
   totalEmailsSent: number
   monthEmailsSent: number
   emailsPerMonthLimit: number
+  emailQuotaUnlimited?: boolean
   totalFollowupEmailsSent: number
   monthFollowupsSent: number
   followupSettings?: { monthlyLimit: number | null }
@@ -101,6 +102,7 @@ function mapHomeUser(u: any): UserInfo {
     totalEmailsSent: u.totalEmailsSent ?? 0,
     monthEmailsSent: u.monthEmailsSent ?? 0,
     emailsPerMonthLimit: u.emailsPerMonthLimit ?? 0,
+    emailQuotaUnlimited: u.emailQuotaUnlimited === true,
     totalFollowupEmailsSent: u.totalFollowupEmailsSent ?? 0,
     monthFollowupsSent: u.monthFollowupsSent ?? 0,
     followupSettings: {
@@ -555,7 +557,7 @@ export default function Home() {
           <StatTile
             icon={<Mail size={14} />}
             label="Emails"
-            labelSubtitle={`Monthly plan · renews ${user.plan !== "free" ? resetLabel : "the 1st"}`}
+            labelSubtitle={user.emailQuotaUnlimited ? "Talent access · unlimited sends" : `Monthly plan · renews ${user.plan !== "free" ? resetLabel : "the 1st"}`}
             value={emailLimit ? `${Math.min(emailUsed, emailLimit)} / ${emailLimit}` : String(emailUsed)}
             pct={emailLimit ? Math.min(100, emailPct) : null}
             warn={emailLimit && emailUsed < emailLimit ? (emailPct >= 95 ? "danger" : emailPct >= 80 ? "warn" : null) : null}

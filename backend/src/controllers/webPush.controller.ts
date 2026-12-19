@@ -193,6 +193,7 @@ export async function getUserPushSettings(req: Request, res: Response) {
     affiliateAccessEnabled: isAffiliateAccessEnabled(user),
     preferences: {
       inbox: Boolean(savedPreferences?.inbox),
+      collabs: savedPreferences?.collabs ?? WEB_PUSH_PREFERENCE_DEFAULTS.collabs,
       usage: Boolean(savedPreferences?.usage),
       billing: Boolean(savedPreferences?.billing),
       affiliate: savedPreferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
@@ -234,6 +235,7 @@ export async function updateUserPushPreferences(req: Request, res: Response) {
   return res.json({
     preferences: {
       inbox: Boolean(preferences?.inbox),
+      collabs: preferences?.collabs ?? WEB_PUSH_PREFERENCE_DEFAULTS.collabs,
       usage: Boolean(preferences?.usage),
       billing: Boolean(preferences?.billing),
       affiliate: preferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
@@ -281,6 +283,7 @@ export async function adminUpdateUserPushPreferences(req: Request, res: Response
   return res.json({
     preferences: {
       inbox: Boolean(preferences?.inbox),
+      collabs: preferences?.collabs ?? WEB_PUSH_PREFERENCE_DEFAULTS.collabs,
       usage: Boolean(preferences?.usage),
       billing: Boolean(preferences?.billing),
       affiliate: preferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,

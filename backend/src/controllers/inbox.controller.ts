@@ -3,6 +3,8 @@ import mongoose from "mongoose"
 import { Conversation } from "../models/conversation.js"
 import { InboxCategory } from "../models/inboxCategory.js"
 import { Message } from "../models/message.js"
+import { AiTeamConversation } from "../models/aiTeamConversation.js"
+import { TalentPeerConversation } from "../models/talentPeerConversation.js"
 import { Brand } from "../models/brand.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
@@ -18,6 +20,7 @@ import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { isBusinessFeatureEnabled } from "../middleware/requireBusinessFeature.js"
 import { deliverInternalEmail, isPlatformEmailAddress } from "../services/internalEmail.js"
+import { getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
 }
@@ -101,7 +104,7 @@ export async function listConversationsHandler(req: Request, res: Response) {
     ? req.query.categoryId
     : null
 
-  const q: any = { userId }
+  const q: any = { userId, talentManagerPrivate: { $ne: true } }
   // Trash: só convs com deletedAt setado. Caso contrário, exclui as trash.
   if (trash) {
     q.deletedAt = { $ne: null }
@@ -320,7 +323,9 @@ export async function listConversationsHandler(req: Request, res: Response) {
 
   const unreadTotal = includeTotalUnread
     ? await Conversation.aggregate([
-        { $match: { userId: new mongoose.Types.ObjectId(userId), status: { $ne: "archived" } } },
+        // Keep Home's badge in the same scope as the active Inbox summary:
+        // exclude deleted threads and manager-private conversations as well.
+        { $match: { userId: new mongoose.Types.ObjectId(userId), talentManagerPrivate: { $ne: true }, deletedAt: null, status: { $ne: "archived" } } },
         { $group: { _id: null, sum: { $sum: "$unreadCount" } } },
       ])
     : []
@@ -363,6 +368,7 @@ export async function listInAppInboxNotificationsHandler(req: Request, res: Resp
   try {
     const messages: any[] = await Message.find({
       userId: userObjectId,
+      talentManagerPrivate: { $ne: true },
       direction: "inbound",
       createdAt: { $gt: after },
     })
@@ -371,15 +377,14 @@ export async function listInAppInboxNotificationsHandler(req: Request, res: Resp
       .select({ _id: 1, conversationId: 1, fromName: 1, createdAt: 1 })
       .lean()
 
-    if (!messages.length) return res.json({ notifications: [] })
-
-    const conversations: any[] = await Conversation.find({
+    const conversations: any[] = messages.length ? await Conversation.find({
       _id: { $in: messages.map((message) => message.conversationId) },
       userId: userObjectId,
       deletedAt: null,
+      talentManagerPrivate: { $ne: true },
     })
       .select({ _id: 1, brandId: 1 })
-      .lean()
+      .lean() : []
     const conversationById = new Map(conversations.map((conversation) => [String(conversation._id), conversation]))
     const brandIds = [...new Set(conversations.map((conversation) => String(conversation.brandId || "")).filter(mongoose.isValidObjectId))]
     const brands: any[] = brandIds.length
@@ -387,7 +392,7 @@ export async function listInAppInboxNotificationsHandler(req: Request, res: Resp
       : []
     const brandById = new Map(brands.map((brand) => [String(brand._id), String(brand.name || "").trim()]))
 
-    const notifications = messages.flatMap((message) => {
+    const inboxNotifications = messages.flatMap((message) => {
       const conversationId = String(message.conversationId)
       const conversation = conversationById.get(conversationId)
       if (!conversation) return []
@@ -407,6 +412,48 @@ export async function listInAppInboxNotificationsHandler(req: Request, res: Resp
       }]
     })
 
+    const agentMessages: any[] = await AiTeamConversation.aggregate([
+      { $match: { userId: userObjectId, "messages.role": "assistant", "messages.createdAt": { $gt: after } } },
+      { $unwind: "$messages" },
+      { $match: { "messages.role": "assistant", "messages.createdAt": { $gt: after } } },
+      { $sort: { "messages.createdAt": 1, "messages._id": 1 } },
+      { $limit: 30 },
+      { $project: { _id: 1, title: 1, collabId: 1, messageId: "$messages._id", content: "$messages.content", createdAt: "$messages.createdAt" } },
+    ])
+    const collabNotifications = agentMessages.map((message) => {
+      const identity = getAiTeamCollabIdentity(String(message.collabId || ""))
+      const title = identity?.name || "Hub"
+      return {
+        id: `collab:${String(message._id)}:${String(message.messageId)}`,
+        title: `${title} sent an update`.slice(0, 70),
+        body: String(message.content || "A new update is waiting in your Collabs chat.").replace(/\s+/g, " ").trim().slice(0, 180),
+        url: `/collabs?chatConversationId=${encodeURIComponent(String(message._id))}`,
+        createdAt: message.createdAt,
+      }
+    })
+
+    const talentMessages: any[] = await TalentPeerConversation.aggregate([
+      { $match: { $or: [{ managerUserId: userObjectId }, { creatorUserId: userObjectId }], "messages.senderUserId": { $ne: userObjectId }, "messages.createdAt": { $gt: after } } },
+      { $unwind: "$messages" },
+      { $match: { "messages.senderUserId": { $ne: userObjectId }, "messages.createdAt": { $gt: after } } },
+      { $sort: { "messages.createdAt": 1, "messages._id": 1 } },
+      { $limit: 20 },
+      { $project: { _id: 1, messageId: "$messages._id", senderUserId: "$messages.senderUserId", content: "$messages.content", createdAt: "$messages.createdAt" } },
+    ])
+    const talentSenderIds = [...new Set(talentMessages.map((message) => String(message.senderUserId)))]
+    const talentSenders: any[] = talentSenderIds.length ? await User.find({ _id: { $in: talentSenderIds } }).select({ firstName: 1, lastName: 1, name: 1 }).lean() : []
+    const talentSenderNames = new Map(talentSenders.map((sender) => [String(sender._id), [sender.firstName, sender.lastName].filter(Boolean).join(" ").trim() || sender.name || "Talent partner"]))
+    const talentChatNotifications = talentMessages.map((message) => ({
+      id: `talent-chat:${String(message._id)}:${String(message.messageId)}`,
+      title: `${talentSenderNames.get(String(message.senderUserId)) || "Talent partner"} sent you a message`.slice(0, 70),
+      body: String(message.content || "A new message is waiting in your Talent chat.").replace(/\s+/g, " ").trim().slice(0, 180),
+      url: "/talent?openTalentChat=1",
+      createdAt: message.createdAt,
+    }))
+
+    const notifications = [...inboxNotifications, ...collabNotifications, ...talentChatNotifications]
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+      .slice(-30)
     return res.json({ notifications })
   } catch (error) {
     console.error("[inbox] in-app notification lookup failed:", error)
@@ -425,7 +472,14 @@ export async function getConversationHandler(req: Request, res: Response) {
   try { convId = new mongoose.Types.ObjectId(req.params.id) }
   catch { return res.status(400).json({ error: "invalid_id" }) }
 
-  const conv = await Conversation.findOne({ _id: convId, userId }).lean()
+  const privateManagerId = String((req as any).talentActorUserId || "")
+  const privateAccess = privateManagerId && mongoose.isValidObjectId(privateManagerId)
+    ? { $or: [
+        { talentManagerPrivate: { $ne: true } },
+        { talentManagerPrivate: true, talentManagerUserId: new mongoose.Types.ObjectId(privateManagerId) },
+      ] }
+    : { talentManagerPrivate: { $ne: true } }
+  const conv = await Conversation.findOne({ _id: convId, userId, ...privateAccess }).lean()
   if (!conv) return res.status(404).json({ error: "not_found" })
 
   const brand = conv.brandId
@@ -510,7 +564,7 @@ export async function markReadHandler(req: Request, res: Response) {
   catch { return res.status(400).json({ error: "invalid_id" }) }
 
   const r = await Conversation.updateOne(
-    { _id: convId, userId },
+    { _id: convId, userId, talentManagerPrivate: { $ne: true } },
     { $set: { unreadCount: 0 } },
   )
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_found" })
@@ -534,7 +588,7 @@ export async function archiveConversationHandler(req: Request, res: Response) {
   const next = archived ? "archived" : "open"
 
   const r = await Conversation.updateOne(
-    { _id: convId, userId },
+    { _id: convId, userId, talentManagerPrivate: { $ne: true } },
     { $set: { status: next } },
   )
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_found" })
@@ -627,7 +681,7 @@ export async function setConversationCategoryHandler(req: Request, res: Response
     if (!categoryExists) return res.status(404).json({ error: "category_not_found" })
   }
   const result = await Conversation.updateOne(
-    { _id: req.params.id, userId, deletedAt: null },
+    { _id: req.params.id, userId, deletedAt: null, talentManagerPrivate: { $ne: true } },
     {
       $set: { categoryId: rawCategoryId ? new mongoose.Types.ObjectId(rawCategoryId) : null },
       $unset: { managerAutoCategorizedMessageId: 1, managerAutoCategorizedCategoryId: 1, managerAutoCategoryNeedsReview: 1 },
@@ -667,7 +721,7 @@ export async function bulkConversationsHandler(req: Request, res: Response) {
     return res.status(400).json({ error: "invalid_action" })
   }
   const result = await Conversation.updateMany(
-    { userId, _id: { $in: ids }, deletedAt: null },
+    { userId, _id: { $in: ids }, deletedAt: null, talentManagerPrivate: { $ne: true } },
     update,
   )
   await invalidateInboxSummary(userId)
@@ -687,7 +741,7 @@ export async function trashConversationHandler(req: Request, res: Response) {
   try { convId = new mongoose.Types.ObjectId(req.params.id) }
   catch { return res.status(400).json({ error: "invalid_id" }) }
   const r = await Conversation.updateOne(
-    { _id: convId, userId, deletedAt: null },
+    { _id: convId, userId, deletedAt: null, talentManagerPrivate: { $ne: true } },
     { $set: { deletedAt: new Date(), nextFollowupAt: null } },
   )
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_found_or_already_trashed" })
@@ -706,7 +760,7 @@ export async function restoreConversationHandler(req: Request, res: Response) {
   try { convId = new mongoose.Types.ObjectId(req.params.id) }
   catch { return res.status(400).json({ error: "invalid_id" }) }
   const r = await Conversation.updateOne(
-    { _id: convId, userId, deletedAt: { $ne: null } },
+    { _id: convId, userId, deletedAt: { $ne: null }, talentManagerPrivate: { $ne: true } },
     { $set: { deletedAt: null } },
   )
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_in_trash" })
@@ -724,7 +778,7 @@ export async function deleteConversationHandler(req: Request, res: Response) {
   let convId: mongoose.Types.ObjectId
   try { convId = new mongoose.Types.ObjectId(req.params.id) }
   catch { return res.status(400).json({ error: "invalid_id" }) }
-  const conv = await Conversation.findOne({ _id: convId, userId }).select({ deletedAt: 1 }).lean() as any
+  const conv = await Conversation.findOne({ _id: convId, userId, talentManagerPrivate: { $ne: true } }).select({ deletedAt: 1 }).lean() as any
   if (!conv) return res.status(404).json({ error: "not_found" })
   if (!conv.deletedAt) return res.status(400).json({ error: "must_be_in_trash_first" })
   await Message.deleteMany({ conversationId: convId })
@@ -749,9 +803,10 @@ export async function downloadAttachmentHandler(req: Request, res: Response) {
   const idx = parseInt(String(req.params.idx), 10)
   if (!Number.isInteger(idx) || idx < 0) return res.status(400).json({ error: "invalid_idx" })
 
-  const msg = await Message.findById(msgId).select({ userId: 1, attachments: 1 }).lean() as any
+  const msg = await Message.findById(msgId).select({ userId: 1, conversationId: 1, attachments: 1 }).lean() as any
   if (!msg) return res.status(404).json({ error: "not_found" })
   if (String(msg.userId) !== userId) return res.status(403).json({ error: "forbidden" })
+  if (!await Conversation.exists({ _id: msg.conversationId, userId, talentManagerPrivate: { $ne: true } })) return res.status(404).json({ error: "not_found" })
 
   const att = (msg.attachments || [])[idx]
   if (!att || !att.gridfsId) return res.status(404).json({ error: "attachment_not_found" })
@@ -789,7 +844,7 @@ export async function pauseFollowupHandler(req: Request, res: Response) {
   catch { return res.status(400).json({ error: "invalid_id" }) }
 
   const r = await Conversation.updateOne(
-    { _id: convId, userId },
+    { _id: convId, userId, talentManagerPrivate: { $ne: true } },
     { $set: { nextFollowupAt: null, stopReason: "paused_by_user" } },
   )
   if (r.matchedCount === 0) return res.status(404).json({ error: "not_found" })
@@ -807,7 +862,7 @@ export async function pauseAllFollowupsHandler(req: Request, res: Response) {
   if (!userId) return res.status(401).json({ error: "unauthorized" })
 
   const r = await Conversation.updateMany(
-    { userId, nextFollowupAt: { $ne: null } },
+    { userId, nextFollowupAt: { $ne: null }, talentManagerPrivate: { $ne: true } },
     { $set: { nextFollowupAt: null, stopReason: "paused_by_user" } },
   )
   return res.json({ ok: true, paused: r.modifiedCount })
@@ -824,7 +879,14 @@ export async function resumeFollowupHandler(req: Request, res: Response) {
   try { convId = new mongoose.Types.ObjectId(req.params.id) }
   catch { return res.status(400).json({ error: "invalid_id" }) }
 
-  const conv = await Conversation.findOne({ _id: convId, userId })
+  const privateManagerId = String((req as any).talentActorUserId || "")
+  const privateAccess = privateManagerId && mongoose.isValidObjectId(privateManagerId)
+    ? { $or: [
+        { talentManagerPrivate: { $ne: true } },
+        { talentManagerPrivate: true, talentManagerUserId: new mongoose.Types.ObjectId(privateManagerId) },
+      ] }
+    : { talentManagerPrivate: { $ne: true } }
+  const conv = await Conversation.findOne({ _id: convId, userId, ...privateAccess })
   if (!conv) return res.status(404).json({ error: "not_found" })
   const user = await User.findById(userId).lean() as any
   if (!user) return res.status(401).json({ error: "user_not_found" })
@@ -846,7 +908,7 @@ export async function resumeFollowupHandler(req: Request, res: Response) {
   const nextAt = new Date(Date.now() + delayDays * 24 * 3600 * 1000 + (Math.random() * 2 - 1) * 2 * 3600 * 1000)
 
   await Conversation.updateOne(
-    { _id: convId, userId },
+    { _id: convId, userId, talentManagerPrivate: { $ne: true } },
     { $set: { nextFollowupAt: nextAt, stopReason: null } },
   )
   return res.json({ ok: true, nextFollowupAt: nextAt })
@@ -896,7 +958,14 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     }
   }
 
-  const conv = await Conversation.findOne({ _id: convId, userId })
+  const privateManagerId = String((req as any).talentActorUserId || "")
+  const privateAccess = privateManagerId && mongoose.isValidObjectId(privateManagerId)
+    ? { $or: [
+        { talentManagerPrivate: { $ne: true } },
+        { talentManagerPrivate: true, talentManagerUserId: new mongoose.Types.ObjectId(privateManagerId) },
+      ] }
+    : { talentManagerPrivate: { $ne: true } }
+  const conv = await Conversation.findOne({ _id: convId, userId, ...privateAccess })
   if (!conv) return res.status(404).json({ error: "not_found" })
 
   const internal = isPlatformEmailAddress(conv.brandEmail)
@@ -954,6 +1023,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     msg = await Message.create({
     conversationId: conv._id,
     userId,
+    ...((req as any).talentActorUserId && mongoose.isValidObjectId(String((req as any).talentActorUserId)) ? { sentByTalentManagerUserId: new mongoose.Types.ObjectId(String((req as any).talentActorUserId)) } : {}),
     direction:  "outbound",
     fromAddress,
     fromName,
@@ -1101,7 +1171,7 @@ export async function forwardConversationMessageHandler(req: Request, res: Respo
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return res.status(400).json({ error: "invalid_recipient_email" })
 
   const [conversation, message, user] = await Promise.all([
-    Conversation.findOne({ _id: req.params.id, userId, deletedAt: null }).lean() as any,
+    Conversation.findOne({ _id: req.params.id, userId, deletedAt: null, talentManagerPrivate: { $ne: true } }).lean() as any,
     Message.findOne({ _id: messageId, conversationId: req.params.id, userId }).lean() as any,
     User.findById(userId).lean() as any,
   ])

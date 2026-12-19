@@ -1423,6 +1423,7 @@ export async function getUserDetail(req: Request, res: Response) {
         activePushDevices: activePushDevices.length,
         pushPreferences: {
           inbox: pushPreferences?.inbox ?? WEB_PUSH_PREFERENCE_DEFAULTS.inbox,
+          collabs: pushPreferences?.collabs ?? WEB_PUSH_PREFERENCE_DEFAULTS.collabs,
           usage: pushPreferences?.usage ?? WEB_PUSH_PREFERENCE_DEFAULTS.usage,
           billing: pushPreferences?.billing ?? WEB_PUSH_PREFERENCE_DEFAULTS.billing,
           affiliate: pushPreferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,

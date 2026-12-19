@@ -8,6 +8,7 @@ export type WelcomeUser = {
   planFeatures?: PlanFeatures
   monthEmailsSent: number
   emailsPerMonthLimit: number
+  emailQuotaUnlimited?: boolean
   monthFollowupsSent: number
 }
 
@@ -28,6 +29,13 @@ function makeWelcomeMessage(user: WelcomeUser): WelcomeMsg {
   const limit = user.emailsPerMonthLimit || 0
   const pct = limit > 0 ? Math.round((used / limit) * 100) : 0
   const fu = user.monthFollowupsSent || 0
+
+  if (user.emailQuotaUnlimited) {
+    return {
+      title: `${greeting}${name ? `, ${name}` : ""}!`,
+      subtitle: `Talent access includes unlimited email sending. You've sent ${used} emails this month.`,
+    }
+  }
 
   if (limit === 0 && user.plan === "free") {
     return {

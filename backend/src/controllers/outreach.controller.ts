@@ -326,6 +326,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
     try {
       const r = await startOutreach({
         userId,
+        ...((req as any).talentActorUserId ? { sentByTalentManagerUserId: String((req as any).talentActorUserId) } : {}),
         brandId:    String(brandId),
         brandEmail: to,
         subject:    renderedSubject,
@@ -482,6 +483,7 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
     try {
       const r = await startCustomEmail({
         userId,
+        ...((req as any).talentActorUserId ? { sentByTalentManagerUserId: String((req as any).talentActorUserId) } : {}),
         toEmail: to,
         subject: String(subject),
         html:    trackedHtml,

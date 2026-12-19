@@ -96,3 +96,51 @@ export function FloatingSparkles() {
     </div>
   )
 }
+
+/** Small drifting dots for the Aurora banner; Spotlight uses shooting stars instead. */
+export function FloatingTalentParticles() {
+  const dots = [
+    { left: "6%", top: "72%", size: 4, delay: "0.8s", dur: "5.2s", opacity: 0.7 },
+    { left: "22%", top: "52%", size: 3, delay: "2.2s", dur: "4.8s", opacity: 0.6 },
+    { left: "43%", top: "78%", size: 5, delay: "1.1s", dur: "5.6s", opacity: 0.65 },
+    { left: "64%", top: "26%", size: 3, delay: "0.3s", dur: "4.9s", opacity: 0.65 },
+    { left: "82%", top: "61%", size: 4, delay: "1.8s", dur: "5.4s", opacity: 0.6 },
+    { left: "96%", top: "34%", size: 3, delay: "2.6s", dur: "5.1s", opacity: 0.68 },
+  ]
+  return (
+    <div aria-hidden="true" className="talent-banner-particles absolute inset-0 z-[1] pointer-events-none overflow-hidden">
+      {dots.map((item, index) => (
+        <span
+          key={`dot-${index}`}
+          className="absolute rounded-full bg-white"
+          style={{
+            left: item.left,
+            top: item.top,
+            width: item.size,
+            height: item.size,
+            opacity: item.opacity,
+            animation: `plan-float-up ${item.dur} ${item.delay} ease-in-out infinite`,
+            boxShadow: "0 0 7px rgba(255,255,255,.7)",
+          }}
+        />
+      ))}
+    </div>
+  )
+}
+
+/** Shooting versions of the Spotlight banner's own four-point star symbol. */
+export function TalentSpotlightShootingStars() {
+  const stars = ["one", "two", "three", "four", "five", "six", "seven", "eight"]
+  return (
+    <div aria-hidden="true" className="talent-spotlight-shooting-stars absolute inset-0 z-[1] pointer-events-none overflow-hidden">
+      {stars.map((star) => (
+        <span key={star} className={`talent-shooting-star talent-shooting-star--${star}`}>
+          <span className="talent-shooting-star__tail" />
+          <svg viewBox="0 0 24 24" className="relative z-[1] h-full w-full overflow-visible">
+            <path d="M12 0 16.2 7.8 24 12l-7.8 4.2L12 24l-4.2-7.8L0 12l7.8-4.2Z" fill="currentColor" />
+          </svg>
+        </span>
+      ))}
+    </div>
+  )
+}

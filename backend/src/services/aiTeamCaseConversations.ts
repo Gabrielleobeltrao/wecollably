@@ -2,6 +2,8 @@ import mongoose from "mongoose"
 import { createHash } from "node:crypto"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
 import { isAiTeamChatScopeId } from "./aiTeamChatScopes.js"
+import { getAiTeamCollabIdentity } from "./aiTeamCatalog.js"
+import { sendPushOnce } from "./webPush.js"
 
 type CaseSourceType = "inbox_email" | "brand_opportunity" | "campaign"
 
@@ -34,6 +36,7 @@ export async function ensureAiTeamCaseConversation(input: {
   const systemKey = `case:${stableCaseId}`
   const openingMessage = String(input.openingMessage || "").trim().slice(0, 6000)
   let result: any
+  let createdWithMessage = false
   try {
     result = await AiTeamConversation.findOneAndUpdate(
       { userId, systemKey },
@@ -48,6 +51,7 @@ export async function ensureAiTeamCaseConversation(input: {
       },
       { new: true, upsert: true, setDefaultsOnInsert: true },
     )
+    createdWithMessage = Boolean(openingMessage && result?.messages?.length === 1)
   } catch (error: any) {
     // Concurrent inbox events can race while creating the same grouped chat.
     // The unique per-user system key is the lock; reuse the winner's document.
@@ -58,7 +62,7 @@ export async function ensureAiTeamCaseConversation(input: {
   // A grouped case chat gets one new, idempotent message per incoming source.
   // This keeps retries safe while making each newly found opportunity visible.
   if (openingMessage) {
-    await AiTeamConversation.updateOne({
+    const appended = await AiTeamConversation.updateOne({
       _id: result._id,
       userId,
       "origin.sourceId": { $ne: sourceId },
@@ -67,6 +71,17 @@ export async function ensureAiTeamCaseConversation(input: {
       $push: { messages: { role: "assistant", content: openingMessage, metadata: { kind: "workflow_case_update", workflowSourceId: sourceId, sourceType: input.sourceType } } },
       $inc: { unreadCount: 1 },
     })
+    if (appended.modifiedCount > 0) createdWithMessage = true
+  }
+  if (createdWithMessage) {
+    const identity = getAiTeamCollabIdentity(input.collabId)
+    const stableSourceId = createHash("sha256").update(sourceId).digest("hex")
+    const eventKey = `collabs:case:${String(result._id)}:${stableSourceId}`
+    void sendPushOnce(input.userId, eventKey, "collabs", {
+      title: `${identity?.name || "Collabs"} sent an update`,
+      body: "A new update is waiting in your Collabs chat.",
+      url: `/collabs?chatConversationId=${encodeURIComponent(String(result._id))}`,
+    }).catch((error) => console.warn("[aiTeam/case-chat] push notification failed:", error?.message || error))
   }
   return result
 }

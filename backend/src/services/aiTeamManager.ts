@@ -28,13 +28,13 @@ import { estimateAiModelCostUsd } from "./aiModelCosts.js"
 import { getBrandAiContext, getCurrentBrandRecentItems, brandDescriptionNeedsReview, searchBrandKnowledge } from "./brandAiContext.js"
 import { createVoyageEmbeddings, createVoyageEmbedding, getVoyageEmbeddingModel, getVoyageVectorIndexName, isVoyageConfigured, isVoyageVectorSearchConfigured } from "./voyageEmbeddings.js"
 import { parseCreatorFeaturedVideoUrl, resolveCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
-import { PROFILE_BANNER_THEMES, getMinimumPlanForProfileBanner, planMeetsMinimum } from "../config/planCatalog.js"
+import { PROFILE_BANNER_THEMES, getMinimumPlanForProfileBanner, isTalentProfileBannerTheme, planMeetsMinimum } from "../config/planCatalog.js"
 import { isAffiliateAccessEnabled } from "./affiliateAccess.js"
 import { AFFILIATE_MANAGER_SECTIONS, formatCreatorAffiliateAnswer, getCreatorAffiliateSnapshot, type AffiliateManagerSection } from "./affiliateManager.js"
 import { applyAffiliateSupportCodeForUser, resolveActiveAffiliateSupportCode } from "./affiliateSupport.js"
 import { normalizeAffiliateSupportCode } from "./affiliateSupportCodes.js"
 import { startOutreach, injectOpenPixel, newTrackingId, fillPlaceholders, inferFirstNameFromEmail, fillCreatorSignatureVariables } from "./outreach.js"
-import { getAvailableEmailSends } from "./emailQuotaUsage.js"
+import { getAvailableEmailSends, hasActiveTalentUserEmailAccess } from "./emailQuotaUsage.js"
 import { checkCooldown } from "./manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { getPublicApiBaseUrl } from "./publicApiUrl.js"
@@ -725,6 +725,7 @@ async function loadUncategorizedInbox(userId: string, eligibleSince: Date, after
   if (!eligibleConversationIds.length) return []
   const query: any = {
     userId: ownerId,
+    talentManagerPrivate: { $ne: true },
     _id: { $in: eligibleConversationIds.map((id) => new mongoose.Types.ObjectId(id)) },
     deletedAt: null,
     status: { $in: ["open", "replied", "archived", "closed"] },
@@ -805,7 +806,7 @@ async function loadNextAutomaticInboxBatch(userId: string, eligibleSince: Date, 
   if (!rows.length) return { messages: [] as EmailContext[], scannedCount: 0, cursorMessageId: cursorMessageId || null, hasMore: false }
 
   const conversationIds = [...new Set(rows.map((row) => String(row.conversationId)))].map((id) => new mongoose.Types.ObjectId(id))
-  const conversations: any[] = await Conversation.find({ _id: { $in: conversationIds }, userId: ownerId, deletedAt: null })
+  const conversations: any[] = await Conversation.find({ _id: { $in: conversationIds }, userId: ownerId, deletedAt: null, talentManagerPrivate: { $ne: true } })
     .select({ _id: 1, subject: 1 }).lean()
   const allowedConversations = new Set(conversations.map((row) => String(row._id)))
   const subjectByConversation = new Map(conversations.map((row) => [String(row._id), String(row.subject || "")]))
@@ -1094,7 +1095,7 @@ const MANAGER_PLAN_SCHEMA = {
         zipCode: { type: "string", maxLength: 30 }, isPrimary: { type: "boolean" }, showOnProfile: { type: "boolean" },
       },
     },
-    notificationCategory: { type: "string", enum: ["all", "inbox", "usage", "billing", "affiliate", "productUpdates", ""] },
+    notificationCategory: { type: "string", enum: ["all", "inbox", "collabs", "usage", "billing", "affiliate", "productUpdates", ""] },
     notificationEnabled: { type: "boolean" },
     affiliateSections: { type: "array", maxItems: 9, items: { type: "string", enum: [...AFFILIATE_MANAGER_SECTIONS] } },
     accountOperation: { type: "string", enum: ["read_profile", "read_plan", "update_profile", "update_social_account", "add_featured_work", "remove_featured_work", "set_featured_work_item_visibility", "reorder_social_accounts", "reorder_featured_work", "set_profile_visibility", "set_profile_banner", "manage_profile_photo", "add_address", "update_notification_preferences", "request_username_change", "draft_bio", "request_support_code_change", ""] },
@@ -3361,7 +3362,7 @@ async function searchCreatorInbox({ userId, searchTerms, settings, execution, el
       .select({ _id: 1, conversationId: 1, subject: 1, text: 1, html: 1, createdAt: 1 }).lean()
     if (messages.length) {
       const conversations: any[] = await Conversation.find({
-        _id: { $in: messages.map((message) => message.conversationId) }, userId: ownerId, deletedAt: null,
+        _id: { $in: messages.map((message) => message.conversationId) }, userId: ownerId, deletedAt: null, talentManagerPrivate: { $ne: true },
       }).select({ _id: 1, subject: 1 }).lean()
       const allowedIds = new Set(conversations.map((conversation) => String(conversation._id)))
       const uniqueThreads: any[] = []
@@ -3391,7 +3392,7 @@ async function searchCreatorInbox({ userId, searchTerms, settings, execution, el
     const [messages, conversations] = await Promise.all([
       Message.find({ _id: { $in: ids }, userId: ownerId, direction: "inbound", createdAt: { $gte: eligibleSince } })
         .select({ _id: 1, conversationId: 1, subject: 1, text: 1, html: 1, createdAt: 1 }).lean(),
-      Conversation.find({ _id: { $in: analysisRows.map((row: any) => row.conversationId) }, userId: ownerId, deletedAt: null })
+      Conversation.find({ _id: { $in: analysisRows.map((row: any) => row.conversationId) }, userId: ownerId, deletedAt: null, talentManagerPrivate: { $ne: true } })
         .select({ _id: 1, subject: 1, deletedAt: 1 }).lean(),
     ])
     const messageById = new Map(messages.map((message: any) => [String(message._id), message]))
@@ -3972,8 +3973,8 @@ function formatCreatorProfileAnswer(account: any, fields: AccountProfileField[],
       value = Object.keys(WEB_PUSH_PREFERENCE_DEFAULTS).map((category) => {
         const current = typeof preferences[category] === "boolean" ? preferences[category] : (WEB_PUSH_PREFERENCE_DEFAULTS as any)[category]
         const label = language === "pt"
-          ? ({ inbox: "Caixa de entrada", usage: "Uso e limites", billing: "Pagamentos", affiliate: "Afiliados", productUpdates: "Novidades" } as any)[category]
-          : ({ inbox: "Inbox", usage: "Usage and limits", billing: "Billing", affiliate: "Affiliate", productUpdates: "Product updates" } as any)[category]
+          ? ({ inbox: "Caixa de entrada", collabs: "Collabs e conversas Talent", usage: "Uso e limites", billing: "Pagamentos", affiliate: "Afiliados", productUpdates: "Novidades" } as any)[category]
+          : ({ inbox: "Inbox", collabs: "Collabs and Talent chats", usage: "Usage and limits", billing: "Billing", affiliate: "Affiliate", productUpdates: "Product updates" } as any)[category]
         return `${label}: ${current ? (language === "pt" ? "ativadas" : "on") : (language === "pt" ? "desativadas" : "off")}`
       }).join("\n") + (language === "pt" ? "\nA permissão do navegador e a instalação do app são configuradas no próprio dispositivo." : "\nBrowser permission and app installation must be set on the device itself.")
     }
@@ -4270,7 +4271,11 @@ async function executeCreatorAccountTool({ user, prompt, conversation, execution
       const readStartedAt = Date.now()
       const account: any = await User.findById(userId).select({ "publicProfile.bannerTheme": 1 }).lean()
       if (!account) throw new AiTeamError("user_not_found", 404)
-      const bannerOptions = PROFILE_BANNER_THEMES.map((id) => {
+      const talentAccess = await hasActiveTalentUserEmailAccess(userId)
+      const bannerOptions = PROFILE_BANNER_THEMES
+        .filter((id) => id !== "talent-evergreen" && id !== "talent-sapphire" && (!isTalentProfileBannerTheme(id) || talentAccess))
+        .map((id) => {
+        if (isTalentProfileBannerTheme(id)) return { id, available: true, requiredPlan: "Talent" }
         const requiredPlan = getMinimumPlanForProfileBanner(id)
         return { id, available: !requiredPlan || planMeetsMinimum(user?.plan, requiredPlan), requiredPlan: requiredPlan || null }
       })
@@ -4290,6 +4295,9 @@ async function executeCreatorAccountTool({ user, prompt, conversation, execution
       }
     }
     if (!(PROFILE_BANNER_THEMES as readonly string[]).includes(theme) || !promptIncludesValue(prompt, theme)) return fail("profile_banner_choice_required", "Diga qual banner do catálogo quer usar. Posso escolher entre Signature, Sunset, Ocean, Blush e os banners liberados pelo seu plano.", "Tell me which catalog banner to use. Options include Signature, Sunset, Ocean, Blush, and the tier banners available on your plan.")
+    const requiresTalentAccess = isTalentProfileBannerTheme(theme)
+    const talentAccess = requiresTalentAccess ? await hasActiveTalentUserEmailAccess(userId) : false
+    if (requiresTalentAccess && !talentAccess) return fail("talent_access_required_for_banner", "Os banners Talent são exclusivos para contas com acesso Talent ativo. Nenhuma alteração foi feita.", "Talent banners are exclusive to accounts with active Talent access. Nothing was changed.")
     const requiredPlan = getMinimumPlanForProfileBanner(theme)
     if (requiredPlan && !planMeetsMinimum(user?.plan, requiredPlan)) return fail("plan_required_for_banner", `O banner ${theme} exige o plano ${requiredPlan}. Nenhuma alteração foi feita.`, `${theme} requires the ${requiredPlan} plan. Nothing was changed.`)
     await User.updateOne({ _id: userId }, { $set: { "publicProfile.bannerTheme": theme } })
@@ -4320,7 +4328,7 @@ async function executeCreatorAccountTool({ user, prompt, conversation, execution
 
   if (op === "update_notification_preferences") {
     const category = plan.notificationCategory
-    if (!category || typeof plan.notificationEnabled !== "boolean") return fail("notification_preference_required", "Qual notificação do app quer ativar ou desativar: inbox, uso e limites, pagamentos, afiliados, novidades ou todas?", "Which app notification should I turn on or off: inbox, usage and limits, billing, affiliate, product updates, or all?")
+    if (!category || typeof plan.notificationEnabled !== "boolean") return fail("notification_preference_required", "Qual notificação do app quer ativar ou desativar: inbox, Collabs e Talent, uso e limites, pagamentos, afiliados, novidades ou todas?", "Which app notification should I turn on or off: inbox, Collabs and Talent, usage and limits, billing, affiliate, product updates, or all?")
     const categories = category === "all" ? Object.keys(WEB_PUSH_PREFERENCE_DEFAULTS) : [category]
     if (!categories.every((key) => key in WEB_PUSH_PREFERENCE_DEFAULTS)) return fail("invalid_notification_category", "Essa categoria de notificação não existe.", "That notification category is not available.")
     const values = Object.fromEntries(categories.map((key) => [key, plan.notificationEnabled]))
@@ -4330,7 +4338,7 @@ async function executeCreatorAccountTool({ user, prompt, conversation, execution
       category: category === "all" ? "" : category,
       details: { via: "manager", categories, enabled: plan.notificationEnabled },
     })
-    const labels = categories.map((item) => language === "pt" ? ({ inbox: "inbox", usage: "uso e limites", billing: "pagamentos", affiliate: "afiliados", productUpdates: "novidades" } as any)[item] : ({ inbox: "inbox", usage: "usage and limits", billing: "billing", affiliate: "affiliate", productUpdates: "product updates" } as any)[item])
+    const labels = categories.map((item) => language === "pt" ? ({ inbox: "inbox", collabs: "Collabs e Talent", usage: "uso e limites", billing: "pagamentos", affiliate: "afiliados", productUpdates: "novidades" } as any)[item] : ({ inbox: "inbox", collabs: "Collabs and Talent", usage: "usage and limits", billing: "billing", affiliate: "affiliate", productUpdates: "product updates" } as any)[item])
     const action = plan.notificationEnabled ? (language === "pt" ? "ativei" : "turned on") : (language === "pt" ? "desativei" : "turned off")
     return finishCreatorTool({ execution, toolName: "update_creator_notification_preferences", fields: categories, startedAt: now, userStartedAt: startedAt, text: language === "pt" ? `Pronto — ${action} notificações de ${labels.join(", ")}. A permissão do navegador e a instalação do app continuam sendo controladas pelo dispositivo.` : `Done — I ${action} ${labels.join(", ")} notifications. Browser permission and app installation are still controlled by the device.`, metadata: { kind: "profile_updated", fields: ["notificationPreferences"], preferences: preference }, credits: activeCredits })
   }
@@ -5630,7 +5638,7 @@ async function findInboxConversationMatches({ userId, plan, queryText, execution
   const eligibleInboundFilter = { userId: ownerId, direction: "inbound", createdAt: { $gte: eligibleSince } }
   const eligibleConversationIds = await Message.distinct("conversationId", eligibleInboundFilter)
   if (!eligibleConversationIds.length) return { results: [], missingCategory: "" }
-  const query: any = { userId: ownerId, _id: { $in: eligibleConversationIds } }
+  const query: any = { userId: ownerId, _id: { $in: eligibleConversationIds }, talentManagerPrivate: { $ne: true } }
   if (folder === "trash") query.deletedAt = { $ne: null }
   else {
     query.deletedAt = null
@@ -5744,7 +5752,7 @@ async function loadManagerInboxThread(userId: string, conversationId: string, el
   if (!mongoose.isValidObjectId(conversationId)) return null
   if (!(eligibleSince instanceof Date) || !Number.isFinite(eligibleSince.getTime())) throw new AiTeamError("max_inbox_eligibility_start_missing", 409)
   const ownerId = new mongoose.Types.ObjectId(userId)
-  const conversation: any = await Conversation.findOne({ _id: conversationId, userId: ownerId })
+  const conversation: any = await Conversation.findOne({ _id: conversationId, userId: ownerId, talentManagerPrivate: { $ne: true } })
     .select({ _id: 1, subject: 1, brandEmail: 1, status: 1, deletedAt: 1, lastMessageAt: 1, unreadCount: 1, hasAttachments: 1, repliedAt: 1, followupIndex: 1, followupMax: 1, followupSteps: 1, openedNoreplyEnabled: 1, openedNoreplyBody: 1, onrSent: 1 }).lean()
   if (!conversation) return null
   const messages: any[] = await Message.find({ conversationId: conversation._id, userId: ownerId, direction: "inbound", createdAt: { $gte: eligibleSince } })
@@ -5786,6 +5794,7 @@ async function findEligibleFollowupThreads(userId: string, purpose: FollowupDraf
   const ownerId = new mongoose.Types.ObjectId(userId)
   const conversations: any[] = await Conversation.find({
     userId: ownerId,
+    talentManagerPrivate: { $ne: true },
     deletedAt: null,
     status: { $ne: "archived" },
     repliedAt: null,
@@ -6015,7 +6024,7 @@ async function executeInboxManagerRequest({ user, prompt, conversation, settings
   let matches: any[] = []
   if (targetOperations.includes(operation)) {
     if (threadId) {
-      const selected = await Conversation.findOne({ _id: threadId, userId }).select({ _id: 1 }).lean()
+      const selected = await Conversation.findOne({ _id: threadId, userId, talentManagerPrivate: { $ne: true } }).select({ _id: 1 }).lean()
       if (!selected) threadId = ""
     }
     if (!threadId) {

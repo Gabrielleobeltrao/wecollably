@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Bell, BellOff, Check, Download, ExternalLink, Heart, LoaderCircle, Mail, Megaphone, Smartphone, WalletCards, Zap } from "lucide-react"
+import { Bell, BellOff, Check, Download, ExternalLink, Heart, LoaderCircle, Mail, Megaphone, MessageCircle, Smartphone, WalletCards, Zap } from "lucide-react"
 import { BrandWordmark } from "./BrandIdentity"
 import { getUserPushSettings, removeUserPushSubscription, saveUserPushSubscription, updateUserPushPreferences, type UserPushPreferences, type UserPushSettings } from "../lib/api"
 import { usePwaInstall } from "./PwaInstallProvider"
@@ -21,6 +21,7 @@ const preferenceRows: Array<{
   Icon: typeof Mail
 }> = [
   { key: "inbox", title: "Brand inbox messages", description: "A new email or reply from a brand arrives in your inbox.", Icon: Mail },
+  { key: "collabs", title: "Collabs and Talent chats", description: "An agent sends an update or your Talent manager or creator messages you.", Icon: MessageCircle },
   { key: "usage", title: "Usage limits", description: "You use 70% or 90% of your email or AI allowance, or reach its limit.", Icon: Zap },
   { key: "billing", title: "Plan and billing", description: "A payment succeeds or needs attention, or your plan is set to end or nearing its end date.", Icon: WalletCards },
   { key: "affiliate", title: "Creator code activity", description: "Someone selects your supporter code. Their name and email are not included; check your Affiliate dashboard for details.", Icon: Heart },

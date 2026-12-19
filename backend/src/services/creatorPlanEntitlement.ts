@@ -1,5 +1,10 @@
 import { normalizePlan } from "../models/user.js"
 
+/** The database role carries the platform capability; these roles also own a Creator workspace. */
+// Influencer remains accepted for older/migrated accounts that still use the
+// legacy role string; Adm adds admin privileges without losing Creator access.
+export const CREATOR_WORKSPACE_ROLES = ["Creator", "Adm", "Influencer"] as const
+
 /** Shared server-side entitlement check for Max inbox capabilities. */
 export function isActiveMaxInboxPlan(user: any, now = Date.now()): boolean {
   if (normalizePlan(user?.plan) !== "max") return false
@@ -23,7 +28,7 @@ export function isActiveMaxInboxPlan(user: any, now = Date.now()): boolean {
 
 /** Admins also own a Creator workspace; creator features stay scoped to their own account. */
 export function isCreatorWorkspaceAccount(user: any): boolean {
-  return ["creator", "adm"].includes(String(user?.role || "").toLowerCase())
+  return CREATOR_WORKSPACE_ROLES.some((role) => role.toLowerCase() === String(user?.role || "").toLowerCase())
 }
 
 /** Max automation entitlement for Creator workspaces, including the platform admin's own workspace. */

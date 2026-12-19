@@ -1,11 +1,27 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit, UsersRound } from "lucide-react"
 import { useSession } from "../../lib/authClient"
-import { fetchCurrentUser, getInboxSummary, listAdminEmailMailboxes } from "../../lib/api"
+import { fetchCurrentUser, getInboxSummary, getMyTalentWorkspace, listAdminEmailMailboxes } from "../../lib/api"
 import { BrandLogoMark } from "../BrandIdentity"
 
 const ICON_PROPS = { size: 24, strokeWidth: 2.25, absoluteStrokeWidth: true } as const
+type TalentNavAccess = { manager: boolean; creator: boolean }
+
+function readTalentNavAccess(userId: string): TalentNavAccess | null {
+  if (!userId || typeof window === "undefined") return null
+  try {
+    const value = JSON.parse(window.localStorage.getItem(`wecollably:talent-nav:${userId}`) || "null")
+    if (typeof value?.manager === "boolean" && typeof value?.creator === "boolean") return value
+  } catch { /* Ignore malformed or unavailable local storage. */ }
+  return null
+}
+
+function writeTalentNavAccess(userId: string, access: TalentNavAccess) {
+  if (!userId || typeof window === "undefined") return
+  try { window.localStorage.setItem(`wecollably:talent-nav:${userId}`, JSON.stringify(access)) }
+  catch { /* Sidebar still works when storage is unavailable. */ }
+}
 
 function CollabsSidebarIcon() {
   return <svg aria-hidden="true" viewBox="0 0 64 64" className="h-[26px] w-[26px]" focusable="false">
@@ -21,13 +37,24 @@ export default function Menu() {
   // Role vem do session do BA (additionalFields incluem role/firstName/etc).
   // Fallback pro localStorage cobre o tick antes da session resolver.
   const { data: session } = useSession()
+  const sessionUserId = String(session?.user?.id || "")
   const [role, setRole] = useState<string | null>(null)
   const [adminUnreadInboxCount, setAdminUnreadInboxCount] = useState(0)
   const [creatorUnreadInboxCount, setCreatorUnreadInboxCount] = useState(0)
+  const [talentAccessState, setTalentAccessState] = useState<{ userId: string } & TalentNavAccess>(() => {
+    const cached = readTalentNavAccess(sessionUserId)
+    return cached ? { userId: sessionUserId, ...cached } : { userId: "", manager: false, creator: false }
+  })
+  const talentManagerAccess = talentAccessState.userId === sessionUserId && talentAccessState.manager
+  const talentCreatorAccess = talentAccessState.userId === sessionUserId && talentAccessState.creator
 
   useEffect(() => {
     let active = true
     const sessionRole = (session?.user as { role?: string } | undefined)?.role
+    const cachedTalentAccess = readTalentNavAccess(sessionUserId)
+    setTalentAccessState(cachedTalentAccess
+      ? { userId: sessionUserId, ...cachedTalentAccess }
+      : { userId: sessionUserId, manager: false, creator: false })
     // Keep navigation in sync with the account currently authenticated by the
     // backend. BetterAuth/localStorage can briefly retain a previous role when
     // switching between Creator, Business, and Admin accounts.
@@ -36,10 +63,23 @@ export default function Menu() {
       .then((user) => {
         if (!active) return
         setRole(user?.role ? String(user.role) : null)
+        if (["Creator", "Adm", "Influencer"].includes(String(user?.role || ""))) {
+          const applyAccess = (roles: string[]) => {
+            const access = { manager: roles.includes("manager"), creator: roles.includes("creator") }
+            writeTalentNavAccess(sessionUserId, access)
+            setTalentAccessState({ userId: sessionUserId, ...access })
+          }
+          if (Array.isArray(user?.talentRoles)) applyAccess(user.talentRoles)
+          else void getMyTalentWorkspace().then((data) => { if (active) applyAccess(data.talentRoles) }).catch(() => undefined)
+        } else {
+          const access = { manager: false, creator: false }
+          writeTalentNavAccess(sessionUserId, access)
+          setTalentAccessState({ userId: sessionUserId, ...access })
+        }
       })
       .catch(() => { if (active && !sessionRole) setRole(null) })
     return () => { active = false }
-  }, [session?.user?.id, (session?.user as { role?: string } | undefined)?.role])
+  }, [sessionUserId, (session?.user as { role?: string } | undefined)?.role])
 
   useEffect(() => {
     const canLoadAdminInbox = role === "Adm" && isAdminRoute
@@ -74,7 +114,7 @@ export default function Menu() {
   }, [isAdminRoute, role])
 
   useEffect(() => {
-    const canLoadCreatorInbox = !isAdminRoute && (role === "Creator" || role === "Adm")
+    const canLoadCreatorInbox = !isAdminRoute && (role === "Creator" || role === "Adm" || role === "Influencer")
     if (!canLoadCreatorInbox) {
       setCreatorUnreadInboxCount(0)
       return
@@ -158,6 +198,10 @@ export default function Menu() {
     path: "/profile-influencer",
     icon: <User {...ICON_PROPS} />,
   }
+  const workspaceLogoPath = !isAdminRoute
+    ? talentManagerAccess ? "/talent" : talentCreatorAccess ? "/talent/overview" : pageHome.path
+    : pageHome.path
+  const workspaceLogoLabel = workspaceLogoPath === pageHome.path ? "Back to creator home" : "Open Talent workspace"
 
   const pageAdmDashboard = {
     key: "admDashboard",
@@ -171,6 +215,13 @@ export default function Menu() {
     label: "Brands",
     path: "/adm/brands",
     icon: <TagsIcon {...ICON_PROPS} />,
+  }
+
+  const pageAdmTalents = {
+    key: "admTalents",
+    label: "Talents",
+    path: "/adm/talents",
+    icon: <UsersRound {...ICON_PROPS} />,
   }
 
   const pageAdmInbox = {
@@ -225,18 +276,18 @@ export default function Menu() {
   function SidebarDesktop() {
     const creatorWorkspaceLink = { ...pageHome, key: "creatorHome", label: "Creator" }
     const pages = isAdminRoute
-      ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
+      ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmTalents, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
       : [pageHome, pageInbox, pageBrands, pageTemplate, pageCollabs]
 
     return (
       <aside className="hidden lg:block w-fit h-full flex-shrink-0 p-3 lg:py-6 lg:pl-6 lg:pr-0 z-30">
         <div className="flex flex-col justify-between items-center w-[64px] h-full pt-[20px] pb-[24px] gradient-brand rounded-[24px]">
           <div className="flex shrink-0 flex-col items-center w-full">
-            <Link to={pageHome.path} aria-label="Back to creator home" className="flex shrink-0 items-center justify-center">
+            <Link to={workspaceLogoPath} aria-label={workspaceLogoLabel} title={workspaceLogoLabel} className="flex shrink-0 items-center justify-center">
               <BrandLogoMark src="/wecollably-white.svg" imageClassName="h-[40px] w-auto" trademarkClassName="text-white" />
             </Link>
             <div className="mt-[24px] flex shrink-0 flex-col w-full gap-[2px]">
-              {(role === "Creator" || role === "Adm") && (
+              {(role === "Creator" || role === "Adm" || role === "Influencer") && (
                 pages.map(page => (
                   <Link
                     key={page.key}
@@ -254,7 +305,7 @@ export default function Menu() {
                     <span className="flex h-[10px] items-center justify-center max-w-[54px] truncate text-[9px] font-semibold leading-[10px] tracking-[.01em] text-white/90">{page.label}</span>
                     <span
                       className={`absolute right-0 top-0 h-full w-[5px] rounded-l-[3px] ${
-                        location.pathname === page.path || (page.key === "aiTeam" && location.pathname.startsWith(`${page.path}/`)) ? "bg-white" : "bg-opacity-0"
+                        location.pathname === page.path || (page.key === "aiTeam" && location.pathname.startsWith(`${page.path}/`)) || (page.key === "talent" && location.pathname.startsWith("/talent")) ? "bg-white" : "bg-opacity-0"
                       }`}
                     />
                   </Link>
@@ -263,7 +314,7 @@ export default function Menu() {
             </div>
           </div>
 
-          {(role === "Creator" || role === "Adm") && (
+          {(role === "Creator" || role === "Adm" || role === "Influencer") && (
             <div className="flex flex-col w-full">
               <Link to={pageProfile.path} aria-label={pageProfile.label} title={pageProfile.label} className="relative flex h-[48px] w-full shrink-0 flex-col items-center justify-center gap-[2px] px-[5px] text-white">
                 <span className="flex h-6 items-center justify-center [&_svg]:h-5 [&_svg]:w-5">{pageProfile.icon}</span>
@@ -289,18 +340,18 @@ export default function Menu() {
     const adminMode = isAdm && isAdminRoute
     const creatorWorkspaceLink = { ...pageHome, key: "creatorHome", label: "Creator" }
     const navPages = adminMode
-      ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
+      ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmTalents, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
       : [pageInbox, pageBrands, pageTemplate, pageCollabs]
     const navItemSize = adminMode ? "h-[34px] w-[34px]" : "h-[40px] w-[40px]"
     const navIconClass = adminMode ? "[&_svg]:h-5 [&_svg]:w-5" : "[&_svg]:h-6 [&_svg]:w-6"
 
-    // O logo sempre volta ao espaço do creator; os quatro itens ao lado mudam
-    // conforme a área atual (creator ou administração).
+    // O logo alterna entre Creator e Talent. Na área administrativa ele
+    // continua voltando ao Creator; os itens ao lado seguem o espaço atual.
     const leftGroup: Array<{ key: string; render: React.ReactNode }> = [
       {
         key: "logo",
         render: (
-          <Link to={pageHome.path} aria-label="Back to creator home" title={pageHome.label} className="flex h-[40px] w-[40px] items-center justify-center text-white">
+          <Link to={workspaceLogoPath} aria-label={workspaceLogoLabel} title={workspaceLogoLabel} className="flex h-[40px] w-[40px] items-center justify-center text-white">
             <BrandLogoMark src="/wecollably-white.svg" imageClassName="h-[28px] w-auto" trademarkClassName="text-white" />
           </Link>
         ),
@@ -314,7 +365,7 @@ export default function Menu() {
           data-tour-mobile={!adminMode && page.key !== "home" ? `nav-${page.key}` : undefined}
           aria-label={page.label}
           title={page.label}
-          className={`flex ${navItemSize} items-center justify-center text-white ${location.pathname === page.path || (page.key === "aiTeam" && location.pathname.startsWith(`${page.path}/`)) ? "rounded-full bg-white/15" : ""}`}
+          className={`flex ${navItemSize} items-center justify-center text-white ${location.pathname === page.path || (page.key === "aiTeam" && location.pathname.startsWith(`${page.path}/`)) || (page.key === "talent" && location.pathname.startsWith("/talent")) ? "rounded-full bg-white/15" : ""}`}
         >
           <div className={`relative ${navIconClass}`}>
             {page.icon}

@@ -46,7 +46,7 @@ import ProfilePhotoZoom from "../components/ProfilePhotoZoom"
 import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
 import CreatorTierBannerEffects from "../components/CreatorTierBannerEffects"
 import { CreatorDirectoryPreviewDialog, CreatorProfileOwnerView } from "./CreatorPublicProfile"
-import { CREATOR_PROFILE_BANNERS, creatorProfileBannerPlanLabel, hasCreatorProfileBannerAccess, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
+import { CREATOR_PROFILE_BANNERS, creatorProfileBannerMotionClass, creatorProfileBannerMotionStyle, creatorProfileBannerPlanLabel, hasCreatorProfileBannerAccess, isTalentCreatorProfileBanner, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 import { normalizeCreatorProfilePhoto } from "../lib/creatorProfilePhoto"
 
 const MAIL_DOMAIN = "wecollably.com"
@@ -234,13 +234,13 @@ function AutoSaveIndicator({ state }: { state: AutoSaveState }) {
   )
 }
 
-export default function InfluencerProfile() {
+export default function InfluencerProfile({ talentUser = false }: { talentUser?: boolean }) {
   const [searchParams] = useSearchParams()
   const user: User = JSON.parse(localStorage.getItem("user") ?? "null") || {}
   const isLocalAffiliateDemo = import.meta.env.DEV && /^demo@/i.test(user.email || "")
   const navigate = useNavigate()
 
-  const [tab, setTab] = useState<Tab>(() => searchParams.get("section") === "affiliate" ? "affiliate" : searchParams.get("section") === "settings" ? "settings" : "profile")
+  const [tab, setTab] = useState<Tab>(() => !talentUser && searchParams.get("section") === "affiliate" ? "affiliate" : searchParams.get("section") === "settings" ? "settings" : "profile")
   const [nameDraft, setNameDraft] = useState({ firstName: user.firstName || "", lastName: user.lastName || "" })
   const [nameSaving, setNameSaving] = useState(false)
   const [tutorialRestarting, setTutorialRestarting] = useState(false)
@@ -353,7 +353,7 @@ export default function InfluencerProfile() {
     },
   })
   const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(user?.profilePhotoUrl ?? null)
-  const [profileBannerTheme, setProfileBannerTheme] = useState<CreatorProfileBannerId>(resolveCreatorProfileBanner(user?.publicProfile?.bannerTheme, user?.planFeatures))
+  const [profileBannerTheme, setProfileBannerTheme] = useState<CreatorProfileBannerId>(resolveCreatorProfileBanner(user?.publicProfile?.bannerTheme, user?.planFeatures, false, talentUser))
   const [bannerPickerOpen, setBannerPickerOpen] = useState(false)
   const [bannerSaving, setBannerSaving] = useState(false)
   const [headerPhotoSaving, setHeaderPhotoSaving] = useState(false)
@@ -526,7 +526,7 @@ export default function InfluencerProfile() {
         showOnProfile: address?.showOnProfile === true,
       })))
     }
-      setProfileBannerTheme(resolveCreatorProfileBanner(updated.publicProfile?.bannerTheme, updated.planFeatures))
+      setProfileBannerTheme(resolveCreatorProfileBanner(updated.publicProfile?.bannerTheme, updated.planFeatures, false, talentUser))
     setNameDraft({ firstName: String(updated.firstName || ""), lastName: String(updated.lastName || "") })
   }
 
@@ -569,7 +569,7 @@ export default function InfluencerProfile() {
   }
 
   async function selectProfileBanner(theme: CreatorProfileBannerId) {
-    if (!hasCreatorProfileBannerAccess(theme, user?.planFeatures)) return
+    if (!hasCreatorProfileBannerAccess(theme, user?.planFeatures, talentUser)) return
     if (bannerSaving) return
     setBannerSaving(true)
     try {
@@ -685,7 +685,7 @@ export default function InfluencerProfile() {
   }
 
   useEffect(() => {
-    if (tab === "settings") {
+    if (tab === "settings" && !talentUser) {
       loadBilling()
     }
     if (tab === "settings") {
@@ -1014,14 +1014,14 @@ export default function InfluencerProfile() {
   const avatarSrc = profilePhotoUrl
     ? (profilePhotoUrl.startsWith("http") ? profilePhotoUrl : new URL(profilePhotoUrl, API_ORIGIN).toString())
     : null
-  const activeBannerTheme = resolveCreatorProfileBanner(profileBannerTheme, user?.planFeatures)
+  const activeBannerTheme = resolveCreatorProfileBanner(profileBannerTheme, user?.planFeatures, false, talentUser)
   const bannerTheme = CREATOR_PROFILE_BANNERS.find((option) => option.id === activeBannerTheme) || CREATOR_PROFILE_BANNERS[0]
 
   return (
     <main className="flex w-full min-w-0 max-w-full flex-col px-4 pb-10 lg:px-10">
       {/* ===== Persistent creator banner ===== */}
       <section className="relative mt-10 overflow-hidden rounded-3xl border border-[#6f6aa1]/45 bg-white shadow-[0_16px_45px_rgba(47,43,84,0.12)]">
-        <div className={`relative h-32 overflow-hidden sm:h-40 ${bannerTheme.gradient}`}>
+        <div style={creatorProfileBannerMotionStyle(activeBannerTheme)} className={`relative h-32 overflow-hidden sm:h-40 ${bannerTheme.gradient} ${creatorProfileBannerMotionClass(activeBannerTheme)}`}>
           <CreatorProfileBannerArtwork theme={activeBannerTheme} />
           <CreatorTierBannerEffects theme={activeBannerTheme} />
           <button type="button" onClick={() => setBannerPickerOpen(true)} title="Choose profile banner" aria-label="Choose profile banner" className="absolute right-4 top-4 z-20 inline-flex h-10 items-center gap-2 rounded-full border border-white/50 bg-[#211b35]/70 px-3 text-white shadow-md backdrop-blur transition hover:scale-105 hover:bg-[#211b35]/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#211b35]/40">
@@ -1051,9 +1051,9 @@ export default function InfluencerProfile() {
                   <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] font-semibold text-[#5e5874] sm:text-xs"><Mail size={12} className="shrink-0 text-[#8a7db5]" />{platformEmail}</span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {user?.role && (user.role === "Adm" ? (
-                      <button type="button" onClick={() => navigate("/adm")} title="Open Admin Overview" aria-label="Open Admin Overview" className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#2f2b54] transition-colors hover:bg-[#e7e8ef]">{user.role}</button>
+                      <><button type="button" onClick={() => navigate("/adm")} title="Open Admin Overview" aria-label="Open Admin Overview" className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#2f2b54] transition-colors hover:bg-[#e7e8ef]">ADMIN</button><span className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#2f2b54]">CREATOR</span></>
                     ) : <span className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#2f2b54]">{user.role}</span>)}
-                    {isFree ? <span className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Free plan</span> : <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-white"><Crown size={10} /> {planLabel(user?.plan)}</span>}
+                    {talentUser ? <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d9c9f2] bg-gradient-to-r from-[#f7f0ff] via-white to-[#fff4fa] px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[0.12em] text-[#6553a3] shadow-sm"><Sparkles size={11} className="text-[#a45cad]" /> Talent creator</span> : isFree ? <span className="rounded-full bg-[#f0f2f6] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Free plan</span> : <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-white"><Crown size={10} /> {planLabel(user?.plan)}</span>}
                   </div>
                 </div>
               </div>
@@ -1062,17 +1062,17 @@ export default function InfluencerProfile() {
 
             <div className="ml-auto flex shrink-0 items-center gap-2 pb-1">
               <button type="button" onClick={() => setCreatorPreviewOpen(true)} title="Preview your card and full profile as a brand sees them" aria-label="Preview your profile as a brand" className="hidden lg:inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full border border-[#e5e0ef] bg-white px-3.5 text-[#5e51a8] transition hover:border-[#cfc6e5] hover:bg-[#faf8fe] sm:h-10 sm:px-4"><Eye size={15} /><span className="whitespace-nowrap text-[10px] font-bold">Preview as brand</span></button>
-              {!isPro && <div className="hidden lg:block"><UpgradeButton onClick={() => setShowUpgrade(true)} /></div>}
+              {!talentUser && !isPro && <div className="hidden lg:block"><UpgradeButton onClick={() => setShowUpgrade(true)} /></div>}
             </div>
           </div>
-          {!isPro && <button type="button" onClick={() => setShowUpgrade(true)} className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-sm font-bold text-white shadow-sm transition hover:opacity-90 lg:hidden"><Crown size={14} /> Upgrade to Plus</button>}
+          {!talentUser && !isPro && <button type="button" onClick={() => setShowUpgrade(true)} className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-sm font-bold text-white shadow-sm transition hover:opacity-90 lg:hidden"><Crown size={14} /> Upgrade to Plus</button>}
         </div>
       </section>
 
       {/* ===== Tabs ===== */}
       <nav className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-1 flex items-center overflow-x-auto">
         <TabButton active={tab === "profile"} onClick={() => setTab("profile")} icon={<Globe2 size={14} />}>Profile</TabButton>
-        <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<UsersRound size={14} />}>Affiliate</TabButton>
+        {!talentUser && <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<UsersRound size={14} />}>Affiliate</TabButton>}
         <TabButton active={tab === "settings"}  onClick={() => setTab("settings")}  icon={<SettingsIcon size={14} />}>Settings</TabButton>
       </nav>
 
@@ -1203,7 +1203,7 @@ export default function InfluencerProfile() {
           </SectionCard>
           )}
 
-          {tab === "settings" && (
+          {tab === "settings" && !talentUser && (
           <SectionCard
             className="order-4"
             icon={<Heart size={14} />}
@@ -1777,6 +1777,7 @@ export default function InfluencerProfile() {
       {tab === "settings" && (
         <div className="mt-4 flex flex-col gap-4">
           <AppExperienceSettings />
+          {!talentUser && (
           <SectionCard
             icon={<CreditCard size={14} />}
             title="Billing & Payments"
@@ -1927,8 +1928,9 @@ export default function InfluencerProfile() {
               </div>
             </div>
           </SectionCard>
+          )}
 
-          <SectionCard
+          {!talentUser && <SectionCard
             icon={<Sparkles size={14} />}
             title="Tutorials"
             subtitle="Replay the first-pitch guide or open a walkthrough whenever you need a refresher."
@@ -1971,7 +1973,7 @@ export default function InfluencerProfile() {
                 ))}
               </div>
             </div>
-          </SectionCard>
+          </SectionCard>}
         </div>
       )}
 
@@ -2059,7 +2061,7 @@ export default function InfluencerProfile() {
         )
       })()}
 
-      <UpgradePlan
+      {!talentUser && <UpgradePlan
         open={showUpgrade}
         onClose={() => setShowUpgrade(false)}
         user={{
@@ -2068,24 +2070,24 @@ export default function InfluencerProfile() {
           emailsPerMonthLimit: user?.emailsPerMonthLimit,
         }}
         reason="Upgrade to unlock more contacts, templates and features."
-      />
+      />}
 
       {bannerPickerOpen && (
         <ModalShell
           icon={<Palette size={16} className="text-[#6f62a2]" />}
           title="Choose your profile banner"
-          subtitle="Choose a ready-made design. Paid plans unlock their own banners and all banners from lower tiers."
+          subtitle={talentUser ? "Choose a ready-made design for your public creator profile." : "Choose a ready-made design. Paid plans unlock their own banners and all banners from lower tiers."}
           size="md"
           className="max-h-[88dvh] sm:max-h-[88vh]"
           onClose={() => { if (!bannerSaving) setBannerPickerOpen(false) }}
         >
           <div className="grid min-h-0 flex-1 auto-rows-max gap-3 overflow-y-auto overscroll-contain p-4 sm:grid-cols-2 sm:gap-4 sm:p-5">
             {CREATOR_PROFILE_BANNERS.map((option) => {
-              const locked = !hasCreatorProfileBannerAccess(option.id, user?.planFeatures)
+                    const locked = !hasCreatorProfileBannerAccess(option.id, user?.planFeatures, talentUser)
               const selected = activeBannerTheme === option.id
               return (
                 <button key={option.id} type="button" disabled={locked || bannerSaving} onClick={() => void selectProfileBanner(option.id)} className={`group flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-white text-left transition ${selected ? "border-[#7665ae] ring-2 ring-[#7665ae]/15" : "border-[#e6e8ec] hover:border-[#cfc5e7] hover:shadow-md"} disabled:cursor-not-allowed disabled:opacity-65`}>
-                  <div className={`relative h-20 shrink-0 ${option.gradient}`}>
+                  <div style={creatorProfileBannerMotionStyle(option.id)} className={`relative h-20 shrink-0 ${option.gradient} ${creatorProfileBannerMotionClass(option.id)}`}>
                     <CreatorProfileBannerArtwork theme={option.id} />
                     <CreatorTierBannerEffects theme={option.id} />
                     {selected && <span className="absolute right-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-emerald-600 shadow-sm"><Check size={14} /></span>}
@@ -2094,9 +2096,10 @@ export default function InfluencerProfile() {
                   <span className="flex min-h-[112px] flex-1 flex-col p-4">
                     <span className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1.5">
                       <span className="min-w-0 break-words text-sm font-extrabold leading-5 text-[#2f2b54]">{option.name}</span>
-                      {option.requiredPlan && <span className="shrink-0 rounded-full bg-amber-50 px-2 py-1 text-[8px] font-extrabold uppercase tracking-wide text-amber-700">{creatorProfileBannerPlanLabel(option.requiredPlan)} tier</span>}
+                      {isTalentCreatorProfileBanner(option.id) && <span className="shrink-0 rounded-full bg-[#f5effb] px-2 py-1 text-[8px] font-extrabold uppercase tracking-wide text-[#76518f]">Talent only</span>}
+                      {option.requiredPlan && !talentUser && <span className="shrink-0 rounded-full bg-amber-50 px-2 py-1 text-[8px] font-extrabold uppercase tracking-wide text-amber-700">{creatorProfileBannerPlanLabel(option.requiredPlan)} tier</span>}
                     </span>
-                    <span className="mt-2 block whitespace-normal break-words text-xs leading-5 text-[#817a95]">{locked ? `Upgrade to ${creatorProfileBannerPlanLabel(option.requiredPlan!)} to unlock this banner.` : option.description}</span>
+                    <span className="mt-2 block whitespace-normal break-words text-xs leading-5 text-[#817a95]">{locked ? isTalentCreatorProfileBanner(option.id) ? "Exclusive to creators with active Talent access." : `Upgrade to ${creatorProfileBannerPlanLabel(option.requiredPlan!)} to unlock this banner.` : option.description}</span>
                   </span>
                 </button>
               )

@@ -129,10 +129,20 @@ export const PROFILE_BANNER_REQUIRED_PLANS = {
   "max-gold": "max",
 } as const satisfies Record<string, PlanName>
 
+export const PROFILE_BANNER_TALENT_THEMES = ["talent", "talent-aurora", "talent-sapphire", "talent-evergreen"] as const
+
 export const PROFILE_BANNER_THEMES = [
-  "signature", "sunset", "ocean", "blush",
+  "signature", "sunset", "ocean", "blush", ...PROFILE_BANNER_TALENT_THEMES,
   ...Object.keys(PROFILE_BANNER_REQUIRED_PLANS),
 ] as const
+
+export function isTalentProfileBannerTheme(theme: string): boolean {
+  return (PROFILE_BANNER_TALENT_THEMES as readonly string[]).includes(theme)
+}
+
+export function normalizeTalentProfileBannerTheme(theme: string): string {
+  return theme === "talent-sapphire" || theme === "talent-evergreen" ? "talent" : theme
+}
 
 export function normalizePlan(plan: string | null | undefined): PlanName {
   return plan && plan in PLAN_CATALOG ? plan as PlanName : "free"

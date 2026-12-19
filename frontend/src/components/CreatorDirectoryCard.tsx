@@ -4,7 +4,7 @@ import WeCollabVerifiedBadge from "./WeCollabVerifiedBadge"
 import CreatorProfileBannerArtwork from "./CreatorProfileBannerArtwork"
 import CreatorTierBannerEffects from "./CreatorTierBannerEffects"
 import ModalShell from "./ModalShell"
-import { CREATOR_PROFILE_BANNERS } from "../lib/creatorProfileThemes"
+import { CREATOR_PROFILE_BANNERS, creatorProfileBannerMotionClass, creatorProfileBannerMotionStyle } from "../lib/creatorProfileThemes"
 import { toPublicUrl, type PublicCreatorProfile } from "../lib/api"
 
 export type CreatorDirectoryPlatform = "instagram" | "tiktok" | "youtube"
@@ -128,7 +128,7 @@ export function CreatorDirectoryCard({
 
   return <article className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e6e2ec] bg-white shadow-[0_2px_12px_rgba(47,43,84,0.035)] transition duration-200 hover:-translate-y-0.5 hover:border-[#cfc6e2] hover:shadow-[0_10px_26px_rgba(47,43,84,0.1)]">
     <button type="button" onClick={() => onSelect(creator)} aria-label={`View ${creator.name}'s creator profile`} aria-haspopup="dialog" className="group flex min-w-0 flex-1 flex-col text-left">
-      <div className={["relative h-[92px] overflow-hidden", banner.gradient].join(" ")}>
+      <div style={creatorProfileBannerMotionStyle(banner.id)} className={["relative h-[92px] overflow-hidden", banner.gradient, creatorProfileBannerMotionClass(banner.id)].join(" ")}>
         <CreatorProfileBannerArtwork theme={banner.id} />
         <CreatorTierBannerEffects theme={banner.id} />
       </div>
@@ -138,8 +138,9 @@ export function CreatorDirectoryCard({
             {creator.photoUrl ? <img src={toPublicUrl(creator.photoUrl)} alt="" loading="lazy" className="h-full w-full object-cover" /> : initials}
           </div>
           <div className="min-w-0 flex-1 pb-0.5">
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <h2 className="truncate text-[16px] font-extrabold leading-5 text-[#2f2b54]">{creator.name}</h2>
+              {creator.isTalent && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e3d2f0] bg-[#faf5ff] px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wide text-[#76518f]"><Sparkles size={9} className="text-[#b05ba2]" /> Talent</span>}
             </div>
             {allNiches.length > 0 && <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">{niches.map((niche) => <span key={niche} className="max-w-full truncate rounded-full bg-[#f3effb] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{niche}</span>)}{allNiches.length > niches.length && <span className="text-[9px] font-semibold text-[#9690a4]">+{allNiches.length - niches.length}</span>}</div>}
             {location && <p className="mt-1 flex min-w-0 items-center gap-1 truncate text-[10px] font-medium text-[#89839a]"><MapPin size={10} className="shrink-0" /><span className="truncate">{location}</span></p>}

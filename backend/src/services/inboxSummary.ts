@@ -25,7 +25,7 @@ export async function invalidateInboxSummary(userId: string): Promise<void> {
 
 async function computeSummary(userId: string, scope: InboxSummaryScope): Promise<InboxSummary> {
   const userObjectId = new mongoose.Types.ObjectId(userId)
-  const match: any = { userId: userObjectId }
+  const match: any = { userId: userObjectId, talentManagerPrivate: { $ne: true } }
   if (scope === "trash") match.deletedAt = { $ne: null }
   else {
     match.deletedAt = null

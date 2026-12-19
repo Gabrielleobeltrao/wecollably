@@ -19,7 +19,7 @@ import {
   readCreatorCardHighlights,
   type CreatorHighlightKey,
 } from "../components/CreatorDirectoryCard"
-import { CREATOR_PROFILE_BANNERS, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
+import { CREATOR_PROFILE_BANNERS, creatorProfileBannerMotionClass, creatorProfileBannerMotionStyle, resolveCreatorProfileBanner, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 import { normalizeCreatorProfilePhoto } from "../lib/creatorProfilePhoto"
 import { parseFeaturedVideoLink, parseTikTokShareLink, type FeaturedVideoPlatform } from "../lib/creatorFeaturedWork"
 import {
@@ -28,6 +28,10 @@ import {
   fetchCurrentUser,
   getPublicCreatorProfile,
   getMyCreatorProfilePreview,
+  getTalentManagedCreatorProfile,
+  updateTalentManagedCreatorProfile,
+  uploadTalentManagedCreatorProfilePhoto,
+  deleteTalentManagedCreatorProfilePhoto,
   saveProfile,
   getSocialConnectUrl,
   syncSocialAccount,
@@ -120,6 +124,7 @@ type CreatorFeaturedWorkSettings = {
 type CreatorView = {
   slug: string
   published: boolean
+  isTalent: boolean
   name: string
   firstName: string
   lastName: string
@@ -189,11 +194,12 @@ function fromOwner(user: any): CreatorView {
   return {
     slug: String(settings.slug || ""),
     published: true,
+    isTalent: Boolean(user?.isTalent),
     name: [firstName, lastName].filter(Boolean).join(" ").trim() || "Your creator profile",
     firstName,
     lastName,
     photoUrl: assetUrl(user?.profilePhotoUrl || (user?.profilePhotoMime ? "/user/me/profile-photo" : null)),
-    bannerTheme: resolveCreatorProfileBanner(settings.bannerTheme, user?.planFeatures),
+    bannerTheme: resolveCreatorProfileBanner(settings.bannerTheme, user?.planFeatures, false, Boolean(user?.isTalent)),
     bio: String(cp.bio || ""),
     niche: String(cp.niche || ""),
     contentStyle: String(cp.contentStyle || "").trim(),
@@ -233,6 +239,7 @@ function fromPublic(profile: PublicCreatorProfile): CreatorView {
   return {
     slug: profile.slug,
     published: true,
+    isTalent: profile.isTalent === true,
     name: profile.name,
     firstName: profile.name,
     lastName: "",
@@ -454,6 +461,9 @@ function CreatorProfileCanvas({
   showBrandFooter = true,
   showPublishedBadge = true,
   identityInset = false,
+  showBannerEditPin = true,
+  showIdentityNameEdit = true,
+  lowerIdentityDetails = false,
 }: {
   profile: CreatorView
   owner: boolean
@@ -474,6 +484,9 @@ function CreatorProfileCanvas({
   showBrandFooter?: boolean
   showPublishedBadge?: boolean
   identityInset?: boolean
+  showBannerEditPin?: boolean
+  showIdentityNameEdit?: boolean
+  lowerIdentityDetails?: boolean
 }) {
   const [featuredWorkHelpOpen, setFeaturedWorkHelpOpen] = useState(false)
   const platformKeys = normalizeSocialOrder(profile.socialOrder)
@@ -503,10 +516,10 @@ function CreatorProfileCanvas({
     <div className={owner ? "w-full" : "mx-auto w-full max-w-5xl px-4 pb-12 sm:px-7 lg:px-10"}>
       <div className="relative">
         {showIdentityHero && (
-          <div className={`relative h-36 overflow-hidden rounded-[30px] border border-[#e7e2f1] shadow-sm sm:h-48 ${bannerTheme.gradient}`}>
+          <div style={creatorProfileBannerMotionStyle(bannerTheme.id)} className={`relative h-36 overflow-hidden rounded-[30px] border border-[#e7e2f1] shadow-sm sm:h-48 ${bannerTheme.gradient} ${creatorProfileBannerMotionClass(bannerTheme.id)}`}>
             <CreatorProfileBannerArtwork theme={bannerTheme.id} />
             <CreatorTierBannerEffects theme={bannerTheme.id} />
-            {owner && <EditPin label="profile details" onClick={() => onEdit("about")} className="right-5 top-5" />}
+            {owner && showBannerEditPin && <EditPin label="profile details" onClick={() => onEdit("about")} className="right-5 top-5" />}
           </div>
         )}
 
@@ -529,25 +542,26 @@ function CreatorProfileCanvas({
                 </button>
               )}
             </div>
-            <div className="min-w-0 flex-1 pb-1 sm:translate-y-3">
+            <div className={`min-w-0 flex-1 pb-1 ${lowerIdentityDetails ? "sm:translate-y-10" : "sm:translate-y-3"}`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h1 className="break-words text-2xl font-black tracking-tight text-[#2f2b54] sm:text-4xl">{profile.name}</h1>
                     {showPublishedBadge && profile.published && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-[0.12em] text-emerald-700"><Globe2 size={12} /> Public profile</span>}
+                    {profile.isTalent && <span className="inline-flex items-center gap-1 rounded-full border border-[#dcc9ee] bg-gradient-to-r from-[#f8f2ff] to-[#fff4fa] px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-[0.12em] text-[#715293]"><Sparkles size={11} className="text-[#b05ba2]" /> Talent creator</span>}
                   </div>
-                  {profile.niche && <p className="mt-2 text-sm font-bold text-[#8069ad] sm:text-base">{profile.niche}</p>}
-                  {profile.location && <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-[#77718f]"><MapPin size={13} /> {profile.location}</p>}
+                  <p className={`mt-2 min-h-5 text-sm font-bold sm:text-base ${profile.niche ? "text-[#8069ad]" : "invisible"}`} aria-hidden={!profile.niche}>{profile.niche || "Niche"}</p>
+                  <p className={`mt-2 inline-flex min-h-[18px] items-center gap-1.5 text-xs font-medium ${profile.location ? "text-[#77718f]" : "invisible"}`} aria-hidden={!profile.location}>{profile.location ? <><MapPin size={13} /> {profile.location}</> : "Location"}</p>
                 </div>
                 <div className="mt-1 flex shrink-0 items-center gap-2">
                   {onContact && contactEmail && <button type="button" onClick={onContact} className="inline-flex h-9 items-center gap-1.5 rounded-full gradient-brand px-3.5 text-[10px] font-bold text-white shadow-sm transition hover:brightness-105"><Mail size={12} /> Contact creator</button>}
-                  {owner && <button type="button" onClick={() => onEdit("identity")} className="hidden shrink-0 items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f8f5ff] sm:inline-flex"><Pencil size={12} /> Edit name</button>}
+                  {owner && showIdentityNameEdit && <button type="button" onClick={() => onEdit("identity")} className="hidden shrink-0 items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f8f5ff] sm:inline-flex"><Pencil size={12} /> Edit name</button>}
                 </div>
               </div>
             </div>
           </div>
 
-          {owner && <button type="button" onClick={() => onEdit("identity")} className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f8f5ff] sm:hidden"><Pencil size={12} /> Edit name</button>}
+          {owner && showIdentityNameEdit && <button type="button" onClick={() => onEdit("identity")} className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3 py-2 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f8f5ff] sm:hidden"><Pencil size={12} /> Edit name</button>}
           </>}
 
           {(owner || hasAboutContent || hasCreatorDetails) && <section className={`${showIdentityHero ? "mt-7" : "mt-0"} relative min-w-0 rounded-3xl border border-[#eeeaf5] bg-[#fcfbff] p-5 sm:p-6`}>
@@ -1266,7 +1280,7 @@ function EditorModal({
   )
 }
 
-export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSaved?: (user: any) => void; onManageAddresses?: () => void }) {
+export function CreatorProfileOwnerView({ onSaved, onManageAddresses, managedCreatorId, showIdentityHero = false, showBannerEditPin = true, showIdentityNameEdit = true, showPublishedBadge = true, lowerIdentityDetails = false }: { onSaved?: (user: any) => void; onManageAddresses?: () => void; managedCreatorId?: string; showIdentityHero?: boolean; showBannerEditPin?: boolean; showIdentityNameEdit?: boolean; showPublishedBadge?: boolean; lowerIdentityDetails?: boolean }) {
   const [user, setUser] = useState<any>(null)
   const [profile, setProfile] = useState<CreatorView | null>(null)
   const [loading, setLoading] = useState(true)
@@ -1293,7 +1307,9 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
   async function load() {
     setLoading(true)
     try {
-      const fresh = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
+      const fresh = managedCreatorId
+        ? (await getTalentManagedCreatorProfile(managedCreatorId)).account
+        : await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 })
       if (!fresh) throw new Error("Could not load your creator profile")
       setUser(fresh)
       setProfile(fromOwner(fresh))
@@ -1307,7 +1323,7 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
 
   useEffect(() => {
     if (!new URLSearchParams(window.location.search).has("social")) void load()
-  }, [])
+  }, [managedCreatorId])
 
   useEffect(() => {
     const refreshAfterManagerWrite = () => { void load() }
@@ -1354,7 +1370,9 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
   async function updateProfile(patch: Record<string, unknown>) {
     setSaving(true)
     try {
-      const updated = await saveProfile(patch)
+      const updated = managedCreatorId
+        ? (await updateTalentManagedCreatorProfile(managedCreatorId, patch)).account
+        : await saveProfile(patch)
       if (!updated) throw new Error("Profile update did not return the saved account")
       setUser(updated)
       setProfile(fromOwner(updated))
@@ -1371,11 +1389,14 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
   async function saveFeaturedWork(settings: CreatorFeaturedWorkSettings): Promise<CreatorFeaturedWorkSettings | null> {
     setFeaturedWorkSaving(true)
     try {
-      const updated = await saveProfile({ creatorProfile: {
+      const patch = { creatorProfile: {
         featuredWork: settings.items.map(({ url, visible }) => ({ url, visible })),
         featuredWorkPlatformOrder: settings.platformOrder,
         featuredWorkPlatformVisibility: settings.platformVisibility,
-      } })
+      } }
+      const updated = managedCreatorId
+        ? (await updateTalentManagedCreatorProfile(managedCreatorId, patch)).account
+        : await saveProfile(patch)
       if (!updated) throw new Error("Featured work was not saved")
       setUser(updated)
       const updatedProfile = fromOwner(updated)
@@ -1404,7 +1425,9 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
     ;[next[currentIndex], next[targetIndex]] = [next[targetIndex], next[currentIndex]]
     setSocialOrderBusy(true)
     try {
-      const updated = await saveProfile({ publicProfile: { socialOrder: next } })
+      const updated = managedCreatorId
+        ? (await updateTalentManagedCreatorProfile(managedCreatorId, { publicProfile: { socialOrder: next } })).account
+        : await saveProfile({ publicProfile: { socialOrder: next } })
       if (!updated) throw new Error("Could not save the social account order.")
       setUser(updated)
       setProfile(fromOwner(updated))
@@ -1479,12 +1502,13 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
     setPhotoBusy(true)
     try {
       const normalizedPhoto = await normalizeCreatorProfilePhoto(file)
-      const uploaded = await uploadMyCreatorProfilePhoto(normalizedPhoto)
+      const managedUpload = managedCreatorId ? await uploadTalentManagedCreatorProfilePhoto(managedCreatorId, normalizedPhoto) : null
+      const uploaded = managedUpload ? { photoUrl: managedUpload.account.profilePhotoUrl } : await uploadMyCreatorProfilePhoto(normalizedPhoto)
       if (!uploaded.photoUrl) throw new Error("Photo uploaded, but the server did not return its image URL.")
       // The upload response carries the fresh versioned URL. Keep it as the
       // source of truth immediately instead of replacing it with a possibly
       // stale follow-up /me response.
-      const updated = { ...(user || {}), profilePhotoUrl: uploaded.photoUrl, profilePhotoMime: "image/webp" }
+      const updated = managedUpload?.account || { ...(user || {}), profilePhotoUrl: uploaded.photoUrl, profilePhotoMime: "image/webp" }
       setUser(updated)
       setProfile({ ...fromOwner(updated), photoUrl: assetUrl(uploaded.photoUrl) })
       onSaved?.(updated)
@@ -1502,8 +1526,9 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
   async function removePhoto() {
     setPhotoBusy(true)
     try {
-      await deleteMyCreatorProfilePhoto()
-      const updated = { ...(user || {}), profilePhotoUrl: null, profilePhotoMime: null }
+      const managedDelete = managedCreatorId ? await deleteTalentManagedCreatorProfilePhoto(managedCreatorId) : null
+      if (!managedDelete) await deleteMyCreatorProfilePhoto()
+      const updated = managedDelete?.account || { ...(user || {}), profilePhotoUrl: null, profilePhotoMime: null }
       setUser(updated)
       setProfile({ ...fromOwner(updated), photoUrl: null })
       onSaved?.(updated)
@@ -1543,7 +1568,11 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses }: { onSave
           contactEmail={user?.username ? `${String(user.username).toLowerCase()}@${CREATOR_PLATFORM_EMAIL_DOMAIN}` : ""}
           onConnectSocial={(platform) => void connectSocial(platform)}
           onSyncSocial={(platform) => void refreshSocial(platform)}
-          showIdentityHero={false}
+          showIdentityHero={showIdentityHero}
+          showBannerEditPin={showBannerEditPin}
+          showIdentityNameEdit={showIdentityNameEdit}
+          showPublishedBadge={showPublishedBadge}
+          lowerIdentityDetails={lowerIdentityDetails}
         />
       )}
 

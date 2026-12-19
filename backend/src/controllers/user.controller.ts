@@ -4,10 +4,12 @@ import { sanitizeFollowupSettings } from "../lib/followupLimits.js"
 import { validateUsername, normalizeUsername, isUsernameAvailable } from "../lib/username.js"
 import { ensureCreatorPublicProfileSlug } from "../lib/creatorProfile.js"
 import { parseCreatorFeaturedVideoUrl, resolveCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
-import { getBillableEmailUsage, getEmailQuotaAddonBalance } from "../services/emailQuotaUsage.js"
+import { getBillableEmailUsage, getEmailQuotaAddonBalance, hasActiveTalentUserEmailAccess } from "../services/emailQuotaUsage.js"
 import { getMailDomain } from "../services/adminEmail.js"
-import { PROFILE_BANNER_THEMES, getMinimumPlanForProfileBanner, planMeetsMinimum } from "../config/planCatalog.js"
+import { PROFILE_BANNER_THEMES, getMinimumPlanForProfileBanner, isTalentProfileBannerTheme, normalizeTalentProfileBannerTheme, planMeetsMinimum } from "../config/planCatalog.js"
 import { isCreatorWorkspaceAccount } from "../services/creatorPlanEntitlement.js"
+import { TalentManager } from "../models/talentManager.js"
+import { TalentRelationship } from "../models/talentRelationship.js"
 
 function addProfilePhotoUrl(payload: any, user: any) {
   if (!payload) return payload
@@ -84,8 +86,18 @@ export async function getMe(req: Request, res: Response) {
     }
     // Reconcile the visible quota from sent messages so legacy calendar-month
     // counters don't make the current billing-cycle usage jump or reset.
-    payload.monthEmailsSent = await getBillableEmailUsage(doc._id, doc)
-    payload.emailQuotaAddons = { remaining: await getEmailQuotaAddonBalance(doc._id) }
+    const [monthEmailsSent, emailQuotaUnlimited, emailQuotaAddonBalance, talentManager, talentCreatorLink] = await Promise.all([
+      getBillableEmailUsage(doc._id, doc),
+      hasActiveTalentUserEmailAccess(doc._id),
+      getEmailQuotaAddonBalance(doc._id),
+      isCreatorWorkspaceAccount(doc) ? TalentManager.exists({ managerUserId: doc._id }) : null,
+      isCreatorWorkspaceAccount(doc) ? TalentRelationship.exists({ creatorUserId: doc._id, status: { $in: ["active", "paused"] } }) : null,
+    ])
+    payload.monthEmailsSent = monthEmailsSent
+    payload.emailQuotaUnlimited = emailQuotaUnlimited
+    if (payload.emailQuotaUnlimited) payload.emailsPerMonthLimit = 0
+    payload.emailQuotaAddons = { remaining: emailQuotaAddonBalance }
+    payload.talentRoles = [ ...(talentManager ? ["manager"] : []), ...(talentCreatorLink ? ["creator"] : []) ]
     payload.platformEmailChangeCount = Math.max(0, Number(doc.platformEmailChangeCount || 0))
     payload.platformEmailChangesRemaining = Math.max(0, 2 - payload.platformEmailChangeCount)
     payload.profilePhotoUrl = doc.profilePhotoMime
@@ -375,10 +387,15 @@ export async function updateMe(req: Request, res: Response) {
         return res.status(400).json({ error: "invalid_public_profile_banner" })
       }
       const requiredPlan = getMinimumPlanForProfileBanner(input.bannerTheme)
+      const requiresTalentAccess = isTalentProfileBannerTheme(input.bannerTheme)
+      const hasTalentAccess = requiresTalentAccess ? await hasActiveTalentUserEmailAccess(authUser._id) : false
+      if (requiresTalentAccess && !hasTalentAccess) {
+        return res.status(403).json({ error: "talent_access_required_for_banner" })
+      }
       if (requiredPlan && !planMeetsMinimum(authUser.plan, requiredPlan)) {
         return res.status(403).json({ error: "plan_required_for_banner", requiredPlan })
       }
-      $set["publicProfile.bannerTheme"] = input.bannerTheme
+      $set["publicProfile.bannerTheme"] = normalizeTalentProfileBannerTheme(input.bannerTheme)
     }
   }
 

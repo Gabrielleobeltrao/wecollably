@@ -411,7 +411,7 @@ const userSchema = new Schema({
   publicProfile: {
     slug:             { type: String, lowercase: true, trim: true, default: undefined },
     published:        { type: Boolean, default: true },
-    bannerTheme:      { type: String, enum: ["signature", "sunset", "ocean", "blush", "pro-ember", "plus-prism", "max-gold"], default: "signature" },
+    bannerTheme:      { type: String, enum: ["signature", "sunset", "ocean", "blush", "talent", "talent-aurora", "talent-sapphire", "talent-evergreen", "pro-ember", "plus-prism", "max-gold"], default: "signature" },
     showLocation:     { type: Boolean, default: false },
     showBirthday:     { type: Boolean, default: false },
     showContentStyle: { type: Boolean, default: false },

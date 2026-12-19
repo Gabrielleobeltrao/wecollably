@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom"
 import { Mail, Lock, Eye, EyeOff, AlertCircle, ArrowRight } from "lucide-react"
 import { authClient } from "../lib/authClient"
 import AuthLayout from "../components/AuthLayout"
-import { API_ORIGIN, apiFetch } from "../lib/api"
+import { API_ORIGIN, apiFetch, getMyTalentWorkspace } from "../lib/api"
 
 const ERR_MAP: Record<string, string> = {
   INVALID_EMAIL_OR_PASSWORD: "Invalid email or password.",
@@ -110,7 +110,11 @@ export default function Login() {
         setError("This is a Business account. Please use the Business sign-in page.")
         return
       }
-      navigate(requestedPlan ? `/HomeCreator?checkoutPlan=${requestedPlan}` : "/HomeCreator", { replace: true })
+      const talentWorkspace = await getMyTalentWorkspace().catch(() => null)
+      const activeTalentAssignment = talentWorkspace?.platformRole !== "Adm"
+        && talentWorkspace?.creatorViews.some((view) => view.status === "active") === true
+      if (activeTalentAssignment) navigate("/talent/overview", { replace: true })
+      else navigate(requestedPlan ? `/HomeCreator?checkoutPlan=${requestedPlan}` : "/HomeCreator", { replace: true })
     } catch (e: any) {
       setError(e?.message || "Sign in failed")
     } finally {

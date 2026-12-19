@@ -12,6 +12,10 @@ const FollowupStepSchema = new Schema(
 const ConversationSchema = new Schema(
   {
     userId:  { type: Schema.Types.ObjectId, ref: "User",  required: true },
+    // Talent sends belong to the creator identity but are private to the
+    // assigned manager and must stay out of the creator Inbox and AI context.
+    talentManagerPrivate: { type: Boolean, default: false, index: true },
+    talentManagerUserId: { type: Schema.Types.ObjectId, ref: "User", default: null, index: true },
     // brandId é opcional: emails inbound de senders desconhecidos criam conv sem brand.
     // Nesses casos brandEmail é usado como display name no UI.
     brandId: { type: Schema.Types.ObjectId, ref: "Brand", default: null },

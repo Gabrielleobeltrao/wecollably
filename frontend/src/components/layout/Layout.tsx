@@ -16,7 +16,9 @@ type LayoutProps = { children: ReactNode }
 
 export default function Layout({ children }: LayoutProps) {
   const location = useLocation()
-  const showManagerChat = !location.pathname.startsWith("/adm")
+  const isAdminRoute = location.pathname.startsWith("/adm")
+  const isTalentRoute = location.pathname.startsWith("/talent")
+  const showManagerChat = !isAdminRoute && !isTalentRoute
   const isAdminInboxRoute = location.pathname === "/adm/inbox"
   // Popup de welcome quando user sobe de tier (admin ou Stripe). Carrega o
   // user no mount; se vier com pendingPlanWelcome, mostra popup. Dismiss
@@ -61,7 +63,7 @@ export default function Layout({ children }: LayoutProps) {
   return (
     <main className="app-canvas relative flex h-dvh text-[#0f172a] overflow-hidden">
       <Menu />
-      <div className={`${isAdminInboxRoute ? "min-h-0 overflow-hidden pb-[60px] lg:pb-0" : "overflow-auto pb-[60px] lg:pb-0"} relative z-10 flex-1`}>
+      <div className={`${isAdminInboxRoute ? "min-h-0 overflow-hidden pb-[60px] lg:pb-0" : "overflow-auto pb-[60px] lg:pb-0"} relative flex-1`}>
         <PwaInstallProvider>{children}</PwaInstallProvider>
       </div>
       {showManagerChat && <CreatorManagerChat />}

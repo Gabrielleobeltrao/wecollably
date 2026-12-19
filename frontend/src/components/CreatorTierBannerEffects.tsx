@@ -1,4 +1,4 @@
-import { DriftingSpotlight, FloatingDots, FloatingSparkles } from "./PlanAnimations"
+import { DriftingSpotlight, FloatingDots, FloatingSparkles, FloatingTalentParticles, TalentSpotlightShootingStars } from "./PlanAnimations"
 import type { CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 
 /** Adds the same plan-specific motion used on the pricing cards to creator banners. */
@@ -9,6 +9,10 @@ export default function CreatorTierBannerEffects({ theme }: { theme: CreatorProf
       ? <FloatingSparkles />
       : theme === "pro-ember"
         ? <DriftingSpotlight />
+        : theme === "talent"
+          ? <TalentSpotlightShootingStars />
+          : theme === "talent-aurora"
+          ? <FloatingTalentParticles />
         : null
 
   if (!effect) return null
