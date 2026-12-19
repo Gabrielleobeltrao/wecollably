@@ -7,6 +7,7 @@ import { Message } from "../models/message.js"
 import { getMailer } from "../services/mailer/index.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
+import { buildTalentCreatorTemplateVars } from "../lib/talentTemplateVars.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { isPlatformEmailAddress } from "../services/internalEmail.js"
 import { recordAcceptedFollowupUsage } from "../services/followupSendAccounting.js"
@@ -529,7 +530,7 @@ async function processOneConversation(conv: any) {
 <p>Just following up on my previous email about {{companyName}}. I'd love to hear your thoughts when you have a moment.</p>
 <p>Best,<br/>${[user.firstName, user.lastName].filter(Boolean).join(" ")}</p>`
 
-  const vars = { firstName, companyName, ...buildSocialVars(user as any) }
+  const vars = { firstName, companyName, ...buildSocialVars(user as any), ...buildTalentCreatorTemplateVars(user) }
   const renderedHtml = fillPlaceholders(fillCreatorSignatureVariables(rawHtml, user), vars)
 
   const BASE = getPublicApiBaseUrl()
@@ -725,7 +726,7 @@ async function processOneOnr(conv: any) {
 
   const firstName = info?.firstname || inferFirstNameFromEmail(conv.brandEmail)
 
-  const vars = { firstName, companyName, ...buildSocialVars(user as any) }
+  const vars = { firstName, companyName, ...buildSocialVars(user as any), ...buildTalentCreatorTemplateVars(user) }
   const rawOnrBody = directConfig.mode === "manual" ? directConfig.body : tpl?.body || ""
   const renderedHtml = fillPlaceholders(fillCreatorSignatureVariables(rawOnrBody, user), vars)
   const BASE = getPublicApiBaseUrl()

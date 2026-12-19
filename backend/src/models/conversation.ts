@@ -39,6 +39,9 @@ const ConversationSchema = new Schema(
       default: "open",
     },
     categoryId: { type: Schema.Types.ObjectId, ref: "InboxCategory", default: null, index: true },
+    // Talent manager's shared inbox categories are separate from the creator's
+    // own inbox categories, while still tagging the same conversation.
+    talentCategoryId: { type: Schema.Types.ObjectId, ref: "TalentInboxCategory", default: null, index: true },
     // Tracks only categories assigned by Manager so a new inbound reply can
     // refresh an AI-owned label without overwriting a creator's manual choice.
     managerAutoCategorizedMessageId: { type: Schema.Types.ObjectId, ref: "Message", default: null },

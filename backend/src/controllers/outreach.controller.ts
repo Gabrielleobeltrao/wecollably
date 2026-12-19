@@ -14,9 +14,11 @@ import {
 } from "../services/outreach.js"
 import { User, PLAN_LIMITS, hasProContacts, hasFollowups, hasOpenedNoReply, type PlanName } from "../models/user.js"
 import { EmailDraft } from "../models/emailDraft.js"
+import { TalentTemplate } from "../models/talentTemplate.js"
 import { Brand } from "../models/brand.js"
 import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
+import { buildTalentCreatorTemplateVars } from "../lib/talentTemplateVars.js"
 import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { getAvailableEmailSends, getBillableEmailUsage } from "../services/emailQuotaUsage.js"
@@ -203,6 +205,10 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   if (!user) return res.status(401).json({ error: "user_not_found" })
 
   const plan = (user.plan || "free") as PlanName
+  const talentActorUserId = String((req as any).talentActorUserId || "")
+  const talentSignatures = talentActorUserId
+    ? await TalentTemplate.find({ managerUserId: talentActorUserId, type: "signature" }).select("signatureKey body").lean()
+    : []
   if (followup.enabled && hasFollowups(plan)) {
     const templates: any[] = Array.isArray(user.templates) ? user.templates : []
     const hasInvalidTemplate = followup.messages.some((step) => step.mode === "template"
@@ -316,7 +322,18 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
     const info = infoByEmail.get(to)
     const firstName = info?.firstname || inferFirstNameFromEmail(to)
     // Vars de template: básicas (firstName/companyName) + sociais (handle, followers, badge Verified)
-    const vars = { firstName, companyName: brand.name, ...buildSocialVars(user as any) }
+    const vars: Record<string, string> = {
+      firstName,
+      companyName: brand.name,
+      ...buildSocialVars(user as any),
+      ...((req as any).talentActorUserId ? buildTalentCreatorTemplateVars(user) : {}),
+    }
+    for (const signature of talentSignatures) {
+      const key = String(signature.signatureKey || "").trim().toLowerCase()
+      if (!/^[a-z0-9_]{1,60}$/.test(key)) continue
+      const signatureHtml = fillPlaceholders(fillCreatorSignatureVariables(String(signature.body || ""), user), vars)
+      vars[`signature_${key}`] = signatureHtml
+    }
     const renderedSubject = fillPlaceholders(String(subject), vars)
     const renderedHtml    = fillPlaceholders(fillCreatorSignatureVariables(String(html), user), vars)
     const internal = isPlatformEmailAddress(to)
@@ -331,7 +348,7 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
         brandEmail: to,
         subject:    renderedSubject,
         html:       trackedHtml,
-        text:       text ? fillPlaceholders(fillCreatorSignatureVariables(String(text), user, "text"), vars) : undefined,
+        text:       text ? fillPlaceholders(fillCreatorSignatureVariables(String(text), user, "text"), Object.fromEntries(Object.entries(vars).map(([key, value]) => [key, key.startsWith("signature_") ? value.replace(/<\/(?:p|div|li|tr)\s*>/gi, "\n").replace(/<br\s*\/?\s*>/gi, "\n").replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").trim() : value]))) : undefined,
         trackingId,
         followup,
         openedNoreply: hasOpenedNoReply(plan) ? openedNoreply || undefined : undefined,
@@ -479,15 +496,28 @@ export async function sendCustomEmailHandler(req: Request, res: Response) {
   for (const to of dedup) {
     const internal = isPlatformEmailAddress(to)
     const trackingId = internal ? undefined : newTrackingId()
-    const trackedHtml = internal ? String(html) : injectOpenPixel(String(html), BASE, trackingId!)
+    const isTalentSend = Boolean((req as any).talentActorUserId)
+    const templateVars = isTalentSend
+      ? { ...buildTalentCreatorTemplateVars(user), firstName: inferFirstNameFromEmail(to) }
+      : null
+    const renderedSubject = templateVars ? fillPlaceholders(String(subject), templateVars) : String(subject)
+    const renderedHtml = templateVars
+      ? fillPlaceholders(fillCreatorSignatureVariables(String(html), user), templateVars)
+      : String(html)
+    const renderedText = text
+      ? templateVars
+        ? fillPlaceholders(fillCreatorSignatureVariables(String(text), user, "text"), templateVars)
+        : String(text)
+      : undefined
+    const trackedHtml = internal ? renderedHtml : injectOpenPixel(renderedHtml, BASE, trackingId!)
     try {
       const r = await startCustomEmail({
         userId,
         ...((req as any).talentActorUserId ? { sentByTalentManagerUserId: String((req as any).talentActorUserId) } : {}),
         toEmail: to,
-        subject: String(subject),
+        subject: renderedSubject,
         html:    trackedHtml,
-        text:    text ? String(text) : undefined,
+        text:    renderedText,
         trackingId,
         ...(att.attachments.length > 0 ? { attachments: att.attachments } : {}),
       })
