@@ -1862,19 +1862,22 @@ export async function updateUserByAdmin(req: Request, res: Response) {
       $unset.planExpiresAt = ""
       $unset.planGrantedAt = ""
     }
-    // Username (admin pode forçar com validação + check de colisão)
+    // Username (admin pode forçar com validação + check de colisão).
+    // The admin edit form sends the current username with unrelated changes too.
+    // Don't reject plan/billing updates for legacy accounts whose unchanged
+    // username is empty or no longer meets today's username rules.
     if (typeof req.body.username === "string") {
       const next = normalizeUsername(req.body.username)
-      const v = validateUsername(next)
-      if (!v.ok) return res.status(400).json({ error: "invalid_username", reason: v.reason })
       const current = normalizeUsername(String(previousUser.username || ""))
       if (next !== current) {
+        const v = validateUsername(next)
+        if (!v.ok) return res.status(400).json({ error: "invalid_username", reason: v.reason })
         const free = await isUsernameAvailable(next, String(oid))
         if (!free) return res.status(409).json({ error: "username_taken" })
-      }
-      $set.username = next
-      $addToSet.reservedPlatformEmailHandles = {
-        $each: [normalizeUsername(String(previousUser.username || "")), next].filter(Boolean),
+        $set.username = next
+        $addToSet.reservedPlatformEmailHandles = {
+          $each: [current, next].filter(Boolean),
+        }
       }
     }
     // Address (dot-set granular)
