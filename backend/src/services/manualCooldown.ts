@@ -59,9 +59,10 @@ export async function getCooldownFor(userId: string, emails: string[]): Promise<
 
 function buildStatus(email: string, lastSentAt: Date | null, lastReplyAt: Date | null): CooldownStatus {
   const now = Date.now()
-  // Regra: se a brand JÁ respondeu alguma vez pra esse contato, o cooldown some
-  // pra sempre — conversa engajada não é mais cold outreach.
-  if (lastReplyAt) {
+  // Uma resposta só libera o cooldown quando ocorreu DEPOIS do último envio.
+  // Respostas antigas não podem liberar um novo outreach enviado recentemente.
+  const repliedAfterLastSend = Boolean(lastReplyAt && (!lastSentAt || lastReplyAt.getTime() > lastSentAt.getTime()))
+  if (repliedAfterLastSend) {
     return {
       email,
       allowed:        true,
