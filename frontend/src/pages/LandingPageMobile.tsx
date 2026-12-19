@@ -3,6 +3,7 @@ import { Link } from "react-router-dom"
 import PlanPositioningBadge from "../components/PlanPositioningBadge"
 import { BrandWordmark } from "../components/BrandIdentity"
 import LandingCollabsSection from "../components/LandingCollabsSection"
+import LandingTalentsSection from "../components/LandingTalentsSection"
 import {
   ArrowRight, Sparkles, Mail, Repeat, Zap, Inbox, Users, Wand2,
   Check, Crown, Menu, X,
@@ -121,7 +122,7 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
             </button>
           </div>
           {mobileMenuOpen && <nav aria-label="Page sections" className="absolute left-3 right-3 top-[calc(100%+8px)] z-50 grid gap-1 rounded-2xl border border-[#eee8f3] bg-white p-2 shadow-xl shadow-[#443453]/10">
-            {[["Meet the Collabs", "#collabs"], ["How it works", "#how"], ["Features", "#features"], ["Plans", "#pricing"], ["FAQ", "#faq"]].map(([label, href]) => <a key={href} href={href} onClick={() => setMobileMenuOpen(false)} className="rounded-xl px-3 py-3 text-sm font-semibold text-[#514786] hover:bg-[#f8f5fc]">{label}</a>)}
+            {[["Meet the Collabs", "#collabs"], ["WeCollably Talents", "#talents"], ["How it works", "#how"], ["Features", "#features"], ["Plans", "#pricing"], ["FAQ", "#faq"]].map(([label, href]) => <a key={href} href={href} onClick={() => setMobileMenuOpen(false)} className="rounded-xl px-3 py-3 text-sm font-semibold text-[#514786] hover:bg-[#f8f5fc]">{label}</a>)}
             <Link to="/for-business" onClick={() => setMobileMenuOpen(false)} className="rounded-xl px-3 py-3 text-sm font-semibold text-[#514786] hover:bg-[#f8f5fc]">For Business</Link>
             <Link to="/login" onClick={() => setMobileMenuOpen(false)} className="rounded-xl px-3 py-3 text-sm font-semibold text-[#514786] hover:bg-[#f8f5fc]">Login</Link>
           </nav>}
@@ -163,6 +164,7 @@ export default function LandingPageMobile({ catalog, catalogError }: { catalog: 
       </section>
 
       <LandingCollabsSection />
+      <LandingTalentsSection />
 
       {/* ============== HOW IT WORKS ============== */}
       <section id="how" className="scroll-mt-20 px-4 py-9">

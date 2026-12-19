@@ -4,6 +4,7 @@ import { DriftingSpotlight, FloatingDots, FloatingSparkles } from "../components
 import PlanPositioningBadge from "../components/PlanPositioningBadge"
 import { BrandWordmark } from "../components/BrandIdentity"
 import LandingCollabsSection from "../components/LandingCollabsSection"
+import LandingTalentsSection from "../components/LandingTalentsSection"
 import CollabMascot from "../components/CollabMascot"
 import { useIsMobile } from "../lib/useIsMobile"
 import LandingPageMobile from "./LandingPageMobile"
@@ -454,6 +455,7 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
           </Link>
           <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-[#615a8a]">
             <a href="#collabs" className="hover:text-[#2f2b54] transition">Meet the Collabs</a>
+            <a href="#talents" className="hover:text-[#2f2b54] transition">Talents</a>
             <a href="#how" className="hover:text-[#2f2b54] transition">How it works</a>
             <a href="#pricing" className="hover:text-[#2f2b54] transition">Plans</a>
             <a href="#faq" className="hover:text-[#2f2b54] transition">FAQ</a>
@@ -517,6 +519,7 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
       </section>
 
       <LandingCollabsSection />
+      <LandingTalentsSection />
 
       {/* ============== STATS STRIP ============== */}
       <section className="relative">
