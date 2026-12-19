@@ -2958,7 +2958,11 @@ export async function updateAdminUser(
     body: JSON.stringify(body),
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error || "Failed to update user")
+  if (!res.ok) {
+    const error = new Error(data?.error || "Failed to update user") as Error & { referenceId?: string }
+    if (typeof data?.referenceId === "string") error.referenceId = data.referenceId
+    throw error
+  }
   return data
 }
 

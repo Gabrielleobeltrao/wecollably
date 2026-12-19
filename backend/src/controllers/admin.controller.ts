@@ -2065,26 +2065,49 @@ export async function updateUserByAdmin(req: Request, res: Response) {
     // Pós-update: se foi upgrade real, seta o pendingPlanWelcome.
     // Update separado pra não interferir com o update principal (válido sempre).
     if ($set.plan && prevPlan && isPlanUpgrade(prevPlan, $set.plan)) {
-      await User.updateOne(
-        { _id: oid },
-        {
-          $set: {
-            "pendingPlanWelcome.fromPlan":    prevPlan,
-            "pendingPlanWelcome.toPlan":      $set.plan,
-            "pendingPlanWelcome.triggeredAt": new Date(),
-            "pendingPlanWelcome.source":      "admin",
+      try {
+        await User.updateOne(
+          { _id: oid },
+          {
+            $set: {
+              "pendingPlanWelcome.fromPlan":    prevPlan,
+              "pendingPlanWelcome.toPlan":      $set.plan,
+              "pendingPlanWelcome.triggeredAt": new Date(),
+              "pendingPlanWelcome.source":      "admin",
+            },
           },
-        },
-      )
-      // Re-fetch pra response refletir o estado novo
-      const fresh = await User.findById(oid)
-      if (fresh) return res.json({ user: fresh.toJSON() })
+        )
+        // Re-fetch pra response refletir o estado novo
+        const fresh = await User.findById(oid)
+        if (fresh) return res.json({ user: fresh.toJSON() })
+      } catch (welcomeError: any) {
+        // The plan is already saved. A welcome-notification failure must not
+        // turn a successful gift into a failed admin update.
+        console.error("[admin/users:update] plan welcome side-effect failed", {
+          targetUserId: String(req.params.id || ""),
+          actorUserId: String((req.user as any)?._id || ""),
+          errorName: String(welcomeError?.name || "Error"),
+          errorCode: welcomeError?.code ?? null,
+          errorMessage: String(welcomeError?.message || welcomeError || "Unknown error").slice(0, 500),
+        }, welcomeError?.stack || "")
+      }
     }
 
     return res.json({ ok: true, user: (doc as any).toJSON ? (doc as any).toJSON() : doc })
   } catch (err: any) {
-    console.error("[admin/users:update] error:", err)
-    return res.status(500).json({ error: "failed_to_update_user" })
+    const referenceId = new mongoose.Types.ObjectId().toString()
+    const diagnostic = {
+      referenceId,
+      targetUserId: String(req.params.id || ""),
+      actorUserId: String((req.user as any)?._id || ""),
+      errorName: String(err?.name || "Error"),
+      errorCode: err?.code ?? null,
+      errorPath: err?.path ?? null,
+      errorMessage: String(err?.message || err || "Unknown error").slice(0, 500),
+      requestFields: Object.keys(req.body && typeof req.body === "object" ? req.body : {}),
+    }
+    console.error("[admin/users:update] failed", diagnostic, err?.stack || "")
+    return res.status(500).json({ error: "failed_to_update_user", referenceId })
   }
 }
 

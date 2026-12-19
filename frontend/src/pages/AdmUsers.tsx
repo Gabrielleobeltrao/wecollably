@@ -98,6 +98,7 @@ export default function AdmUsers() {
   // Resultado da checagem do email handle (username available / taken)
   const [usernameCheck, setUsernameCheck] = useState<{ checking: boolean; result: { available: boolean; reason?: string } | null }>({ checking: false, result: null })
   const [planModalOpen, setPlanModalOpen] = useState(false)
+  const [applyingPlan, setApplyingPlan] = useState(false)
   const [saving, setSaving] = useState(false)
   const [savingPushPreference, setSavingPushPreference] = useState<keyof UserPushPreferences | null>(null)
   const [savingManagerChatAccess, setSavingManagerChatAccess] = useState(false)
@@ -337,6 +338,43 @@ export default function AdmUsers() {
       setToast({ type: "error", message: e?.message || "Failed to update" })
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function handleApplyGiftPlan({ plan, expiresAt }: PlanModalState): Promise<boolean> {
+    if (!openId || applyingPlan) return false
+    setApplyingPlan(true)
+    try {
+      // Keep this request scoped to billing fields: don't resend identity,
+      // username, address, or template data just to apply a plan gift.
+      const result = await updateAdminUser(openId, { plan, planExpiresAt: expiresAt })
+      const planGrantedAt = result.user?.planGrantedAt ?? null
+      setEditing(current => ({ ...current, plan, planExpiresAt: expiresAt }))
+      setDetail(current => current?.user.id === openId
+        ? { ...current, user: { ...current.user, ...result.user, plan, planExpiresAt: expiresAt } }
+        : current)
+      setRows(current => current.map(row => row.id === openId
+        ? { ...row, plan, planExpiresAt: expiresAt, planGrantedAt, isGifted: plan !== "free" && Boolean(planGrantedAt) }
+        : row))
+      setPlanModalOpen(false)
+      setToast({ type: "success", message: "Gift plan applied." })
+
+      // Refresh quota and billing summaries without turning a successful PATCH
+      // into a reported failure if the follow-up read has a transient error.
+      void getAdminUser(openId).then(d => {
+        setDetail(current => current?.user.id === openId ? d : current)
+        setRows(current => current.map(row => row.id === openId ? { ...row, ...d.user, name: d.user.name } : row))
+      }).catch(() => {})
+      return true
+    } catch (error: any) {
+      const reference = error?.referenceId ? ` Reference: ${error.referenceId}.` : ""
+      const message = error?.message === "failed_to_update_user"
+        ? `Gift plan could not be saved.${reference || " Check the server logs and retry."}`
+        : `${error?.message || "Gift plan could not be saved."}${reference}`
+      setToast({ type: "error", message })
+      return false
+    } finally {
+      setApplyingPlan(false)
     }
   }
 
@@ -871,7 +909,7 @@ export default function AdmUsers() {
                                   onClick={() => setPlanModalOpen(true)}
                                   className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#f0eaff] text-[#5e51a8] text-xs font-bold hover:bg-[#e6dcff] transition"
                                 >
-                                  <Gift size={12} /> Change plan
+                                  <Gift size={12} /> Gift plan
                                 </button>
                               </div>
                             </div>
@@ -895,7 +933,7 @@ export default function AdmUsers() {
                                   onClick={() => setPlanModalOpen(true)}
                                   className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white text-[#5e51a8] border border-[#e9e3ff] text-xs font-bold hover:bg-[#f0eaff] transition shrink-0"
                                 >
-                                  <Gift size={12} /> Change
+                                  <Gift size={12} /> Gift plan
                                 </button>
                               </div>
                               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs border-t border-amber-200/60 pt-3">
@@ -1255,11 +1293,9 @@ export default function AdmUsers() {
         open={planModalOpen}
         initialPlan={(editing.plan as any) ?? "free"}
         initialExpiresAt={editing.planExpiresAt ?? null}
+        applying={applyingPlan}
         onCancel={() => setPlanModalOpen(false)}
-        onSave={({ plan, expiresAt }) => {
-          setEditing(p => ({ ...p, plan: plan as any, planExpiresAt: expiresAt }))
-          setPlanModalOpen(false)
-        }}
+        onApply={handleApplyGiftPlan}
       />
 
       {/* ===== Nested: edit template ===== */}
@@ -2304,7 +2340,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 
 // ===== Plan change modal — popup customizado =====
 // Plan radio + duration radio + reset preview ("Resets monthly on the Xth").
-// Save aplica em editing state local; Cancel descarta.
+// Apply writes the gift immediately; it does not depend on the profile Save button.
 type PlanModalState = {
   plan: "free" | "pro" | "plus" | "max"
   expiresAt: string | null
@@ -2330,13 +2366,14 @@ function localDateInputValue(value: string | Date): string {
 }
 
 function PlanChangeModal({
-  open, initialPlan, initialExpiresAt, onCancel, onSave,
+  open, initialPlan, initialExpiresAt, applying, onCancel, onApply,
 }: {
   open: boolean
   initialPlan: "free" | "pro" | "plus" | "max"
   initialExpiresAt: string | null
+  applying: boolean
   onCancel: () => void
-  onSave: (state: PlanModalState) => void
+  onApply: (state: PlanModalState) => Promise<boolean>
 }) {
   const [plan, setPlan] = useState<PlanModalState["plan"]>(initialPlan)
   const [expiresAt, setExpiresAt] = useState<string | null>(initialExpiresAt)
@@ -2415,7 +2452,7 @@ function PlanChangeModal({
         >
           {/* Header */}
           <div className="px-6 py-4 border-b border-[#e6e8ec] flex items-center justify-between">
-            <h2 className="text-base font-bold text-[#2f2b54]">Change plan</h2>
+            <h2 className="text-base font-bold text-[#2f2b54]">Gift plan</h2>
             <button onClick={onCancel} aria-label="Close" className="text-[#98a2b3] hover:text-[#2f2b54]">
               <X size={18} />
             </button>
@@ -2529,17 +2566,18 @@ function PlanChangeModal({
             <button
               type="button"
               onClick={onCancel}
+              disabled={applying}
               className="h-10 px-4 rounded-full text-sm font-bold text-[#64748b] hover:bg-[#f0f2f6]"
             >
               Cancel
             </button>
             <button
               type="button"
-              onClick={() => onSave({ plan, expiresAt })}
-              disabled={durationMode === "custom" && !expiresAt}
+              onClick={async () => { await onApply({ plan, expiresAt }) }}
+              disabled={applying || (durationMode === "custom" && !expiresAt)}
               className="h-10 px-5 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Apply changes
+              {applying ? "Applying…" : "Apply Change"}
             </button>
           </div>
         </div>
