@@ -383,6 +383,8 @@ export type UserPushPreferences = {
   billing: boolean
   affiliate: boolean
   productUpdates: boolean
+  talentOfferCreated: boolean
+  talentOfferManagerDecision: boolean
 }
 
 export type InAppInboxNotification = {
@@ -423,6 +425,7 @@ export type UserPushSettings = {
   subscribed: boolean
   deviceCount: number
   affiliateAccessEnabled: boolean
+  talentUser?: boolean
   preferences: UserPushPreferences
 }
 
@@ -2364,6 +2367,7 @@ export type AdminUserRow = {
   platformEmail?: string        // endereço WeCollably completo para seleção no Email Center
   profilePhotoUrl?: string | null
   role: "Creator" | "Adm" | "Influencer" | "Business"
+  accountTypes?: string[]
   plan: PlanName
   planExpiresAt: string | null  // ISO — quando setado, plan expira nessa data
   planGrantedAt?: string | null // ISO — âncora do reset mensal (só users com grant)
@@ -2480,7 +2484,7 @@ export type TalentManagerInboxResponse = {
   unreadThreads: number
   unreadThreadsByCreator: Record<string, number>
   creators: TalentWorkspaceAccount[]
-  categories: Array<{ id: string; name: string; color: string; icon: string }>
+  categories: Array<{ id: string; creatorId?: string | null; creatorName?: string | null; name: string; color: string; icon: string }>
 }
 export type TalentPeerChatMessage = { id: string; role: "user" | "assistant"; content: string; createdAt: string; senderName: string }
 export type TalentPeerChatConversation = { id: string; title: string; updatedAt: string; partner: TalentWorkspaceAccount; unreadCount: number; messages: TalentPeerChatMessage[] }
@@ -2491,6 +2495,29 @@ export async function getMyTalentWorkspace(): Promise<TalentWorkspaceOverview> {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not load Talent workspace")
   return data as TalentWorkspaceOverview
+}
+
+export type TalentManagerOverviewMetrics = {
+  ok: true
+  period: "lifetime" | "month" | "week"
+  sent: number
+  openConversations: number
+  unreadConversations: number
+  offersWaiting: number
+  offersAccepted: number
+  finance: {
+    creatorPending: Record<string, number>
+    creatorReceived: Record<string, number>
+    feePending: Record<string, number>
+    feeReceived: Record<string, number>
+  }
+}
+
+export async function getTalentManagerOverviewMetrics(period: "lifetime" | "month" | "week"): Promise<TalentManagerOverviewMetrics> {
+  const res = await apiFetch(`${BASE_URL}/talent/manager/overview?period=${encodeURIComponent(period)}`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load Manager Overview")
+  return data as TalentManagerOverviewMetrics
 }
 
 export async function listMyTalentBrandActivity(): Promise<TalentCreatorBrandActivity[]> {
@@ -2723,18 +2750,18 @@ export async function getTalentManagerInbox(params: { creatorId?: string; q?: st
   return data as TalentManagerInboxResponse
 }
 
-export async function createTalentInboxCategory(payload: { name: string; color?: string; icon?: string }) {
+export async function createTalentInboxCategory(payload: { creatorId: string; name: string; color?: string; icon?: string }) {
   const res = await apiFetch(`${BASE_URL}/talent/inbox/categories`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(payload), globalLoading: false })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not create category")
-  return data as { ok: true; category: { id: string; name: string; color: string; icon: string } }
+  return data as { ok: true; category: { id: string; creatorId: string; creatorName?: string | null; name: string; color: string; icon: string } }
 }
 
 export async function updateTalentInboxCategory(categoryId: string, payload: { name: string; color: string; icon: string }) {
   const res = await apiFetch(`${BASE_URL}/talent/inbox/categories/${encodeURIComponent(categoryId)}`, { method: "PATCH", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(payload), globalLoading: false })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not update category")
-  return data as { ok: true; category: { id: string; name: string; color: string; icon: string } }
+  return data as { ok: true; category: { id: string; creatorId?: string | null; creatorName?: string | null; name: string; color: string; icon: string } }
 }
 
 export async function deleteTalentInboxCategory(categoryId: string) {
@@ -2762,7 +2789,7 @@ export async function getTalentCreatorConversation(creatorId: string, conversati
   const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/conversations/${encodeURIComponent(conversationId)}`, { method: "GET", globalLoading: false, cache: "no-store" })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not load Talent email thread")
-  return data as { ok: true; conversation: { id: string; recipient: string; subject: string; status: string; messages: Array<{ id: string; direction: "inbound" | "outbound"; fromName: string; fromAddress: string | null; subject: string; html: string; text: string; status: string; sentByManager: boolean; sentAt: string | null; createdAt: string }> } }
+  return data as { ok: true; conversation: { id: string; recipient: string; subject: string; status: string; messages: Array<{ id: string; direction: "inbound" | "outbound"; fromName: string; fromAddress: string | null; subject: string; html: string; text: string; status: string; sentByManager: boolean; sentByPreviousManager?: boolean; sentAt: string | null; createdAt: string; isFollowup: boolean; followupIndex: number | null; firstOpenAt: string | null; firstActionableOpenAt: string | null; openCount: number; openSignalClassification: "open_signal" | "suspected_automated" | "unverified" | "none"; error: string | null }> } }
 }
 
 export async function replyToTalentCreatorConversation(creatorId: string, conversationId: string, payload: { html: string; text: string; subject?: string }) {
@@ -2828,6 +2855,7 @@ export async function listAdminTopCreators(params: { page?: number; limit?: numb
 export async function listAdminUsers(params: {
   q?: string
   role?: "Creator" | "Adm" | "Business" | ""
+  accountType?: "" | "creator" | "talentUser" | "talentManager" | "business"
   // "gifted" é filtro sintético — equivale a planGrantedAt!=null AND plan!=free.
   plan?: PlanName | "gifted" | ""
   page?: number
@@ -2837,6 +2865,7 @@ export async function listAdminUsers(params: {
   const u = new URLSearchParams()
   if (params.q) u.set("q", params.q)
   if (params.role) u.set("role", params.role)
+  if (params.accountType) u.set("accountType", params.accountType)
   if (params.plan) u.set("plan", params.plan)
   if (params.page) u.set("page", String(params.page))
   if (params.limit) u.set("limit", String(params.limit))
@@ -2898,6 +2927,23 @@ export type AdminAddressEntry = {
 }
 
 export type AdminUserDetail = {
+  talentContext?: {
+    asTalentUser: null | {
+      status: string
+      manager: { id: string; name: string; email: string; status: string; linkedAt: string | null }
+      emails: { sentByManager: number; received: number; conversations: number }
+      offers: Record<string, number>
+      templates: Array<{ id: string; name: string; type: string; updatedAt: string | null }>
+    }
+    asTalentManager: null | {
+      status: string
+      creators: Array<{ id: string; name: string; email: string; status: string; linkedAt: string | null }>
+      emails: { sentByManager: number; received: number; conversations: number }
+      recentSent: Array<{ id: string; creatorName: string; recipient: string; subject: string; brandName: string; status: string; sentAt: string | null }>
+      offers: Record<string, number>
+      templates: Array<{ id: string; name: string; type: string; availableToAll: boolean; creatorIds: string[]; updatedAt: string | null }>
+    }
+  }
   user: AdminUserRow & {
     managerChatEnabledByAdmin: boolean
     platformEmailAliases?: string[]
@@ -3280,6 +3326,8 @@ export type AdminEmailRow = {
   isFollowup: boolean
   followupIndex: number | null
   conversationId: string
+  workspace?: "creator" | "talent"
+  sentByTalentManager?: { id: string; name: string; email: string } | null
   user:  { id: string; email: string; name: string } | null
   brand: { id: string; name: string; imageUrl: string | null } | null
 }
@@ -3317,6 +3365,8 @@ export async function listAdminEmails(params: {
   direction?: "outbound" | "inbound" | ""
   status?: string
   userId?: string
+  workspace?: "creator" | "talent" | ""
+  talentManagerId?: string
   brandId?: string
   from?: string
   to?: string
@@ -3328,6 +3378,8 @@ export async function listAdminEmails(params: {
   if (params.direction) u.set("direction", params.direction)
   if (params.status)    u.set("status", params.status)
   if (params.userId)    u.set("userId", params.userId)
+  if (params.workspace) u.set("workspace", params.workspace)
+  if (params.talentManagerId) u.set("talentManagerId", params.talentManagerId)
   if (params.brandId)   u.set("brandId", params.brandId)
   if (params.from)      u.set("from", params.from)
   if (params.to)        u.set("to", params.to)

@@ -35,7 +35,7 @@ import {
   type UserPushPreferences,
 } from "../lib/api"
 
-type Tab = "account" | "settings" | "affiliate" | "templates" | "inbox" | "memory"
+type Tab = "account" | "settings" | "affiliate" | "templates" | "inbox" | "memory" | "talent"
 
 function useDebounced<T>(value: T, delay = 300): T {
   const [v, setV] = useState(value)
@@ -72,6 +72,7 @@ export default function AdmUsers() {
   const [q, setQ] = useState("")
   const debouncedQ = useDebounced(q, 300)
   const [role, setRole] = useState<"" | "Creator" | "Adm" | "Business">("")
+  const [accountType, setAccountType] = useState<"" | "creator" | "talentUser" | "talentManager" | "business">("")
   // "gifted" é filtro sintético: planGrantedAt != null AND plan != free
   const [plan, setPlan] = useState<"" | "free" | "pro" | "plus" | "max" | "gifted">("")
   const [page, setPage] = useState(1)
@@ -151,7 +152,7 @@ export default function AdmUsers() {
     return () => { alive = false }
   }, [navigate])
 
-  useEffect(() => { setPage(1) }, [debouncedQ, role, plan, perPage])
+  useEffect(() => { setPage(1) }, [debouncedQ, role, accountType, plan, perPage])
   useEffect(() => { localStorage.setItem("admUsers.perPage", String(perPage)) }, [perPage])
 
   // Load list
@@ -160,7 +161,7 @@ export default function AdmUsers() {
     ;(async () => {
       try {
         setLoading(true)
-        const resp = await listAdminUsers({ q: debouncedQ, role, plan, page, limit: perPage })
+        const resp = await listAdminUsers({ q: debouncedQ, role, accountType, plan, page, limit: perPage })
         if (!alive) return
         setRows(resp.data)
         setTotal(resp.total)
@@ -172,7 +173,7 @@ export default function AdmUsers() {
       }
     })()
     return () => { alive = false }
-  }, [debouncedQ, role, plan, page, perPage])
+  }, [debouncedQ, role, accountType, plan, page, perPage])
 
   // Load detail when openId changes
   useEffect(() => {
@@ -258,7 +259,7 @@ export default function AdmUsers() {
 
   async function handlePushPreferenceChange(key: keyof UserPushPreferences) {
     if (!detail || !openId || savingPushPreference) return
-    const current = detail.appExperience?.pushPreferences || { inbox: true, collabs: true, usage: true, billing: true, affiliate: true, productUpdates: true }
+    const current = detail.appExperience?.pushPreferences || { inbox: true, collabs: true, usage: true, billing: true, affiliate: true, productUpdates: true, talentOfferCreated: true, talentOfferManagerDecision: true }
     const next = { ...current, [key]: !current[key] }
     setSavingPushPreference(key)
     try {
@@ -404,6 +405,17 @@ export default function AdmUsers() {
         </div>
         <div className="flex items-center gap-2 sm:gap-3">
           <select
+            value={accountType}
+            onChange={(e) => setAccountType(e.target.value as typeof accountType)}
+            className="appearance-none flex-1 sm:flex-none h-[40px] pl-4 pr-9 rounded-2xl border-2 border-[#e6e8ec] bg-white text-[#2f2b54] text-sm font-bold cursor-pointer focus:outline-none"
+          >
+            <option value="">All account types</option>
+            <option value="creator">Standard Creator</option>
+            <option value="talentUser">Talent User</option>
+            <option value="talentManager">Talent Manager</option>
+            <option value="business">Business</option>
+          </select>
+          <select
             value={role}
             onChange={(e) => setRole(e.target.value as any)}
             className="appearance-none flex-1 sm:flex-none h-[40px] pl-4 pr-9 rounded-2xl border-2 border-[#e6e8ec] bg-white text-[#2f2b54] text-sm font-bold cursor-pointer focus:outline-none"
@@ -455,6 +467,8 @@ export default function AdmUsers() {
                       <span className="text-sm font-semibold text-[#2f2b54] truncate">{u.name}</span>
                       {u.role === "Adm" && <><Badge text="ADMIN" tone="purple" /><Badge text="CREATOR" tone="purple" /></>}
                       {u.role === "Business" && <Badge text="BUSINESS" tone="gold" />}
+                      {u.accountTypes?.includes("Talent User") && <Badge text="TALENT USER" tone="purple" />}
+                      {u.accountTypes?.includes("Talent Manager") && <Badge text="TALENT MANAGER" tone="purple" />}
                       {u.plan !== "free" && <PlanBadge plan={u.plan} />}
                       {/* Ícone de presente quando o plano veio de grant do admin
                           (não Stripe). Mostra ao lado do PlanBadge pra dar
@@ -575,7 +589,7 @@ export default function AdmUsers() {
                     {detail?.user.profilePhotoUrl && <ProfilePhotoZoom src={toPublicUrl(detail.user.profilePhotoUrl)} alt={detail.user.name || detail.user.email} onError={(event) => { event.currentTarget.style.display = "none" }} className="absolute inset-0 h-full w-full object-cover" />}
                   </div>
                   <div className="min-w-0">
-                    <h2 className="text-base font-bold text-[#2f2b54] truncate">{detail?.user.name || "…"}</h2>
+                    <div className="flex min-w-0 items-center gap-2"><h2 className="text-base font-bold text-[#2f2b54] truncate">{detail?.user.name || "…"}</h2>{detail?.talentContext?.asTalentUser && <Badge text="TALENT USER" tone="purple" />}{detail?.talentContext?.asTalentManager && <Badge text="TALENT MANAGER" tone="purple" />}</div>
                     <p className="text-xs text-[#64748b] truncate">{detail?.user.email}</p>
                   </div>
                 </div>
@@ -589,7 +603,7 @@ export default function AdmUsers() {
               </div>
 
               {/* Activity and quota summary — fixed in the desktop header */}
-              {detail && (
+              {detail && !detail.talentContext?.asTalentUser && (
                 <div className="hidden sm:block px-5 pt-2 pb-2 border-b border-[#e6e8ec] shrink-0">
                   <ActivitySummary
                     activity={activityStats}
@@ -623,12 +637,13 @@ export default function AdmUsers() {
                 <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<Gift size={14} />}>
                   Affiliates{detail?.affiliate?.referrals ? ` (${detail.affiliate.referrals.length})` : ""}
                 </TabButton>
-                <TabButton active={tab === "templates"} onClick={() => setTab("templates")} icon={<FileText size={14} />}>
+                {!detail?.talentContext?.asTalentUser && <TabButton active={tab === "templates"} onClick={() => setTab("templates")} icon={<FileText size={14} />}>
                   Templates{detail ? ` (${detail.user.templates?.length || 0})` : ""}
-                </TabButton>
-                <TabButton active={tab === "inbox"} onClick={() => setTab("inbox")} icon={<InboxIcon size={14} />}>
+                </TabButton>}
+                {!detail?.talentContext?.asTalentUser && <TabButton active={tab === "inbox"} onClick={() => setTab("inbox")} icon={<InboxIcon size={14} />}>
                   Inbox{detail ? ` (${detail.stats.conversations})` : ""}
-                </TabButton>
+                </TabButton>}
+                {(detail?.talentContext?.asTalentUser || detail?.talentContext?.asTalentManager) && <TabButton active={tab === "talent"} onClick={() => setTab("talent")} icon={<UsersRound size={14} />}>Talent</TabButton>}
                 <TabButton active={tab === "memory"} onClick={() => setTab("memory")} icon={<Brain size={14} />}>AI Context</TabButton>
                 <TabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Smartphone size={14} />}>App & Notifications</TabButton>
               </div>
@@ -643,7 +658,7 @@ export default function AdmUsers() {
                       <>
                         {/* Stats strip — só no mobile + só na tab Account.
                             Em sm+ a versão fixa do header é exibida. */}
-                        <div className="sm:hidden -mt-1">
+                        {!detail.talentContext?.asTalentUser && <div className="sm:hidden -mt-1">
                           <ActivitySummary
                             activity={activityStats}
                             loading={activityLoading}
@@ -666,7 +681,12 @@ export default function AdmUsers() {
                               limit={detail.user.aiCredits?.unlimited ? null : detail.user.aiCredits?.limit ?? 0}
                             />
                           </div>
-                        </div>
+                        </div>}
+
+                        {detail.talentContext?.asTalentUser && <section className="rounded-2xl border border-[#e6dcf5] bg-gradient-to-r from-[#fbf8ff] to-[#fff8fc] p-4">
+                          <div className="mb-2 flex items-center gap-2 text-xs font-extrabold text-[#5e51a8]"><UsersRound size={14} /> Talent User account</div>
+                          <p className="text-[11px] text-[#64748b]">Talent workspace settings and activity are shown in the Talent tab. Creator plan, personal email quota, and Creator templates do not control this workspace.</p>
+                        </section>}
 
                         {/* ===== Identity — todos os campos pessoais juntos ===== */}
                         <section>
@@ -792,7 +812,7 @@ export default function AdmUsers() {
                         )}
 
                         {/* ===== Location & timezone — info geográfica geral do user ===== */}
-                        <section>
+                        {!detail.talentContext?.asTalentUser && <section>
                           <Label>Location & timezone</Label>
                           <div className="rounded-2xl border border-[#e6e8ec] p-4 flex flex-col gap-3">
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -813,7 +833,7 @@ export default function AdmUsers() {
                               Timezone auto-detected on login. Used by marketing emails in "user local time" mode.
                             </p>
                           </div>
-                        </section>
+                        </section>}
 
                         {/* ===== Shipping addresses — multi-país, com primary toggle ===== */}
                         <section>
@@ -824,7 +844,7 @@ export default function AdmUsers() {
                           />
                         </section>
 
-                        <section>
+                        {!detail.talentContext?.asTalentUser && <section>
                           <Label>Usage</Label>
                           <div className="rounded-2xl border border-[#e6e8ec] p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                             <UsageRow label="Emails sent (lifetime, excludes manual replies)" value={detail.user.totalEmailsSent} />
@@ -851,9 +871,9 @@ export default function AdmUsers() {
                             <UsageRow label="Account created" value={fmt(detail.user.createdAt)} />
                             <UsageRow label="Last updated" value={fmt(detail.user.updatedAt)} />
                           </div>
-                        </section>
+                        </section>}
 
-                        <section>
+                        {!detail.talentContext?.asTalentUser && <section>
                           <div className="mb-2 flex items-center justify-between gap-3">
                             <Label>Extra email add-ons</Label>
                             <span className="rounded-full bg-[#f2edff] px-2.5 py-1 text-[10px] font-extrabold text-[#6654a6]">Separate from plan quota</span>
@@ -893,10 +913,10 @@ export default function AdmUsers() {
                               </div>
                             )}
                           </div>
-                        </section>
+                        </section>}
 
                         {/* ===== Billing & Payments ===== */}
-                        <section>
+                        {!detail.talentContext?.asTalentUser && <section>
                           <Label>Billing & Payments</Label>
                           {detail.user.plan === "free" || !detail.user.stripe ? (
                             <div className="rounded-2xl border border-[#e6e8ec] bg-[#fafbfc] p-4 text-xs text-[#64748b]">
@@ -944,10 +964,10 @@ export default function AdmUsers() {
                               </div>
                             </div>
                           )}
-                        </section>
+                        </section>}
 
                         {/* ===== Email validity stats ===== */}
-                        {detail.emailStats && (
+                        {!detail.talentContext?.asTalentUser && detail.emailStats && (
                           <section>
                             <Label>Email validity</Label>
                             <EmailStatsCard stats={detail.emailStats} />
@@ -979,7 +999,7 @@ export default function AdmUsers() {
 
                         {/* ===== Follow-ups (movido do Settings — mesma config
                              que o user vê no popup de contato) ===== */}
-                        <section>
+                        {!detail.talentContext?.asTalentUser && <section>
                           <Label>Follow-ups (default per-send)</Label>
                           <div className="rounded-2xl border border-[#e6e8ec] p-4 flex flex-col gap-3">
                             <div className="flex items-center justify-between">
@@ -1026,9 +1046,9 @@ export default function AdmUsers() {
                               </Field>
                             </div>
                           </div>
-                        </section>
+                        </section>}
 
-                        <section>
+                        {!detail.talentContext?.asTalentUser && <section>
                           <Label>Recent outbound (last 10)</Label>
                           {detail.recentMessages.length === 0 ? (
                             <p className="text-xs text-[#64748b]">Nothing yet.</p>
@@ -1049,9 +1069,31 @@ export default function AdmUsers() {
                               ))}
                             </ul>
                           )}
-                        </section>
+                        </section>}
                       </>
                     )}
+
+                    {tab === "talent" && detail.talentContext && <div className="flex flex-col gap-5">
+                      {detail.talentContext.asTalentUser && <section>
+                        <Label>Managed by</Label>
+                        <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-sm font-bold text-[#2f2b54]">{detail.talentContext.asTalentUser.manager.name}</div><div className="mt-1 text-[11px] text-[#64748b]">{detail.talentContext.asTalentUser.manager.email}</div></div><Badge text={detail.talentContext.asTalentUser.status.toUpperCase()} tone={detail.talentContext.asTalentUser.status === "active" ? "green" : "gray"} /></div>
+                          <div className="mt-4 grid gap-2 sm:grid-cols-3"><Metric label="Talent emails sent" value={detail.talentContext.asTalentUser.emails.sentByManager} /><Metric label="Talent emails received" value={detail.talentContext.asTalentUser.emails.received} /><Metric label="Talent conversations" value={detail.talentContext.asTalentUser.emails.conversations} /></div>
+                          <div className="mt-4 grid gap-2 sm:grid-cols-4">{["pending", "approved", "declined", "expired"].map((key) => <Metric key={key} label={`Offers ${key}`} value={detail.talentContext!.asTalentUser!.offers[key] || 0} />)}</div>
+                          <div className="mt-4 border-t border-[#f0f2f6] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Manager templates available to this creator</div>{detail.talentContext.asTalentUser.templates.length ? <div className="flex flex-wrap gap-2">{detail.talentContext.asTalentUser.templates.map((template) => <span key={template.id} className="rounded-full bg-[#f5f0ff] px-2.5 py-1 text-[10px] font-semibold text-[#5e51a8]">{template.name} · {template.type}</span>)}</div> : <p className="text-[10px] text-[#98a2b3]">No shared Talent templates.</p>}</div>
+                        </div>
+                      </section>}
+                      {detail.talentContext.asTalentManager && <section>
+                        <Label>Talent Manager workspace</Label>
+                        <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-sm font-bold text-[#2f2b54]">Manager workspace</div><p className="mt-1 text-[10px] text-[#64748b]">These numbers only include messages sent through Talent and stay separate from this account’s Creator emails.</p></div><Badge text={detail.talentContext.asTalentManager.status.toUpperCase()} tone={detail.talentContext.asTalentManager.status === "active" ? "green" : "gray"} /></div>
+                          <div className="mt-4 grid gap-2 sm:grid-cols-3"><Metric label="Talent emails sent" value={detail.talentContext.asTalentManager.emails.sentByManager} /><Metric label="Talent emails received" value={detail.talentContext.asTalentManager.emails.received} /><Metric label="Talent conversations" value={detail.talentContext.asTalentManager.emails.conversations} /></div>
+                          <div className="mt-4 grid gap-2 sm:grid-cols-4">{["pending", "approved", "declined", "expired"].map((key) => <Metric key={key} label={`Offers ${key}`} value={detail.talentContext!.asTalentManager!.offers[key] || 0} />)}</div>
+                          <div className="mt-4 border-t border-[#f0f2f6] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Managed creators</div><div className="grid gap-2 sm:grid-cols-2">{detail.talentContext.asTalentManager.creators.map((creator) => <div key={creator.id} className="rounded-xl border border-[#eef0f3] bg-[#fafbfc] px-3 py-2"><div className="text-[11px] font-bold text-[#2f2b54]">{creator.name}</div><div className="mt-0.5 truncate text-[9px] text-[#64748b]">{creator.email}</div></div>)}</div></div>
+                          <div className="mt-4 border-t border-[#f0f2f6] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Talent templates</div><div className="flex flex-wrap gap-2">{detail.talentContext.asTalentManager.templates.map((template) => <span key={template.id} className="rounded-full bg-[#f5f0ff] px-2.5 py-1 text-[10px] font-semibold text-[#5e51a8]">{template.name} · {template.type}{template.availableToAll ? " · all creators" : ` · ${template.creatorIds.length} creator(s)`}</span>)}{!detail.talentContext.asTalentManager.templates.length && <span className="text-[10px] text-[#98a2b3]">No Talent templates.</span>}</div></div>
+                          <div className="mt-4 border-t border-[#f0f2f6] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Latest Talent sends</div>{detail.talentContext.asTalentManager.recentSent.length ? <div className="divide-y divide-[#f0f2f6] rounded-xl border border-[#eef0f3]">{detail.talentContext.asTalentManager.recentSent.map((email) => <div key={email.id} className="grid gap-1 px-3 py-2 text-[10px] sm:grid-cols-[1fr_1fr_auto]"><div className="min-w-0"><div className="truncate font-bold text-[#2f2b54]">{email.brandName || email.subject || "Talent email"}</div><div className="truncate text-[#64748b]">{email.creatorName}</div></div><div className="min-w-0"><div className="truncate text-[#514a68]">To {email.recipient}</div><div className="truncate text-[#98a2b3]">{email.subject}</div></div><div className="text-[#98a2b3]">{fmt(email.sentAt || "")}</div></div>)}</div> : <p className="text-[10px] text-[#98a2b3]">No Talent emails sent yet.</p>}</div>
+                        </div>
+                      </section>}
+                    </div>}
 
                     {tab === "templates" && (() => {
                       const allTpls = editing.templates || []
@@ -1147,6 +1189,8 @@ export default function AdmUsers() {
                         ["billing", "Plan and billing"],
                         ["affiliate", "Creator code activity"],
                         ["productUpdates", "WeCollably™ updates"],
+                        ["talentOfferCreated", "Talent offer created"],
+                        ["talentOfferManagerDecision", "Talent offer decision by manager"],
                       ]
                       const visiblePreferenceLabels = preferenceLabels.filter(([key]) => key !== "affiliate" || detail.affiliate.enabled)
                       return <><section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
@@ -2292,13 +2336,21 @@ function getPageWindow(current: number, total: number): (number | "…")[] {
 
 // ====== Sub-components ======
 
-function Badge({ text, tone }: { text: string; tone: "purple" | "gold" | "amber" }) {
+function Badge({ text, tone }: { text: string; tone: "purple" | "gold" | "amber" | "green" | "gray" }) {
   const cls = tone === "gold"
     ? "bg-gradient-to-r from-amber-400 to-pink-500 text-white"
     : tone === "amber"
       ? "bg-amber-100 text-amber-700"
+      : tone === "green"
+        ? "bg-emerald-50 text-emerald-700"
+        : tone === "gray"
+          ? "bg-[#f0f2f6] text-[#64748b]"
       : "bg-[#2f2b54] text-white"
   return <span className={`text-[9px] font-bold rounded px-1.5 py-0.5 ${cls}`}>{text}</span>
+}
+
+function Metric({ label, value }: { label: string; value: number }) {
+  return <div className="rounded-xl border border-[#eef0f3] bg-[#fafbfc] px-3 py-2"><div className="text-sm font-extrabold tabular-nums text-[#2f2b54]">{Number(value || 0).toLocaleString()}</div><div className="mt-0.5 text-[9px] font-semibold text-[#98a2b3]">{label}</div></div>
 }
 
 function Label({ children }: { children: React.ReactNode }) {
