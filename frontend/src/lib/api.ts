@@ -1580,7 +1580,6 @@ export type AiTeamSettings = {
   automationsEnabled: boolean
   collabsPresenceEnabled: boolean
   hubVisualAgentId: string
-  hubSetupCompleted: boolean
   inboxReadEnabled: boolean
   inboxEmbeddingEnabled: boolean
   inboxAutoIndexEnabled: boolean

@@ -274,7 +274,6 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
       inboxReadEnabled: settings?.inboxReadEnabled === true,
       automationsEnabled: isCreatorAccount && settings?.automationsEnabled !== false,
       collabsPresenceEnabled: settings?.collabsPresenceEnabled !== false,
-      hubSetupCompleted: settings?.hubSetupCompleted === true,
       inboxEmbeddingEnabled: settings?.inboxEmbeddingEnabled === true,
       inboxAutoIndexEnabled: isCreatorAccount && settings?.inboxAutoIndexEnabled === true,
       inboxAutoIndexIndexedCount: Math.max(indexedCount, Number(settings?.inboxAutoIndexIndexedCount || 0)),
@@ -438,7 +437,6 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   const inboxReadEnabled = boolField("inboxReadEnabled", existing?.inboxReadEnabled === true)
   const automationsEnabled = boolField("automationsEnabled", existing?.automationsEnabled !== false)
   const collabsPresenceEnabled = boolField("collabsPresenceEnabled", existing?.collabsPresenceEnabled !== false)
-  const hubSetupCompleted = boolField("hubSetupCompleted", existing?.hubSetupCompleted === true)
   const availableHubVisualAgentIds = new Set([
     "general-manager", "creator-account-manager", "creator-account-service", "creator-template-tools",
     "creator-affiliate-tools", "affiliate-specialist", "creator-writing-manager", "pitch-writer",
@@ -592,7 +590,6 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
     { $set: {
       automationsEnabled: isCreatorAccount && automationsEnabled,
       collabsPresenceEnabled,
-      hubSetupCompleted,
       hubVisualAgentId,
       inboxReadEnabled,
       inboxEmbeddingEnabled,

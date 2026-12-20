@@ -124,7 +124,6 @@ const DEFAULT_SETTINGS: AiTeamSettings = {
   automationsEnabled: true,
   collabsPresenceEnabled: true,
   hubVisualAgentId: "general-manager",
-  hubSetupCompleted: false,
   inboxReadEnabled: false,
   inboxEmbeddingEnabled: false,
   inboxAutoIndexEnabled: false,
@@ -221,10 +220,6 @@ export default function CreatorManagerChat() {
   const [managerLoadError, setManagerLoadError] = useState("")
   const [error, setError] = useState("")
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [hubSetupEligible, setHubSetupEligible] = useState(false)
-  const [hubSetupOpen, setHubSetupOpen] = useState(false)
-  const [hubSetupBusy, setHubSetupBusy] = useState(false)
-  const [hubSetupError, setHubSetupError] = useState("")
   const [settings, setSettings] = useState<AiTeamSettings>(DEFAULT_SETTINGS)
   const [canUseAI, setCanUseAI] = useState(false)
   const [canAutoIndexInbox, setCanAutoIndexInbox] = useState(false)
@@ -302,7 +297,6 @@ export default function CreatorManagerChat() {
         setMobileView("list")
       }
       setOpen(true)
-      if (!conversationId && !collabId && hubSetupEligible && !settings.hubSetupCompleted) setHubSetupOpen(true)
     }
     window.addEventListener("wecollably:open-manager-chat", openManagerChat)
     const openHubSettings = () => {
@@ -314,7 +308,7 @@ export default function CreatorManagerChat() {
       window.removeEventListener("wecollably:open-manager-chat", openManagerChat)
       window.removeEventListener("wecollably:open-hub-settings", openHubSettings)
     }
-  }, [conversations, hubSetupEligible, settings.hubSetupCompleted])
+  }, [conversations])
 
   useEffect(() => {
     let active = true
@@ -356,7 +350,6 @@ export default function CreatorManagerChat() {
           setDemoTemplatesPreviewEnabled(showDemoLoadingPreview)
           setConversations(next)
           setSettings(settingResult.settings)
-          setHubSetupEligible(conversationResult.conversations.length === 0 && settingResult.settings.hubSetupCompleted !== true && !showDemoLoadingPreview)
           setCanUseAI(settingResult.canUseAI)
           setCanAutoIndexInbox(settingResult.canAutoIndexInbox)
           setVoyageConfigured(settingResult.voyageConfigured)
@@ -556,78 +549,9 @@ export default function CreatorManagerChat() {
       setSearch("")
       setOpenActionsId(null)
       setEditingConversationId(null)
-      return true
     } catch (cause: any) {
       setOpeningCollabIdentity(null)
       setError(friendlyError(cause))
-      return false
-    }
-  }
-
-  async function chooseHubSetup(preset: "review" | "organize" | "on_request" | "later") {
-    if (hubSetupBusy) return
-    setHubSetupBusy(true)
-    setHubSetupError("")
-    const inboxCapable = canAutoIndexInbox
-    const patch: Partial<AiTeamSettings> = preset === "later"
-      ? { hubSetupCompleted: true }
-      : preset === "review"
-        ? {
-            hubSetupCompleted: true,
-            automationsEnabled: false,
-            inboxAutoIndexEnabled: false,
-            inboxCategoryWriteEnabled: false,
-            autoCategorizeEnabled: false,
-            inboxReplyWorkflowEnabled: false,
-            inboxReplyEnabled: false,
-            inboxComposeEnabled: false,
-            autoReplyPublicSocialEnabled: false,
-            brandOpportunityWorkflowEnabled: false,
-            outreachFollowupWorkflowEnabled: false,
-            brandOutreachMode: "approval",
-            brandSearchEnabled: true,
-            brandPitchDraftEnabled: true,
-            brandFollowupDraftEnabled: true,
-            brandOpenedNoReplyDraftEnabled: true,
-            brandChatSendEnabled: false,
-          }
-        : {
-            hubSetupCompleted: true,
-            automationsEnabled: inboxCapable,
-            inboxReadEnabled: inboxCapable,
-            inboxAutoIndexEnabled: inboxCapable,
-            inboxCategoryWriteEnabled: inboxCapable,
-            autoCategorizeEnabled: inboxCapable,
-            autoCategorizeCreateCategoriesEnabled: false,
-            inboxReplyWorkflowEnabled: inboxCapable,
-            inboxReplyEnabled: preset === "on_request" && inboxCapable,
-            inboxComposeEnabled: preset === "on_request" && inboxCapable,
-            autoReplyPublicSocialEnabled: false,
-            brandOpportunityWorkflowEnabled: inboxCapable,
-            outreachFollowupWorkflowEnabled: inboxCapable,
-            outOfOfficeFollowupSchedulingEnabled: false,
-            brandOutreachMode: preset === "on_request" ? "send_on_request" : "approval",
-            brandSearchEnabled: true,
-            brandPitchDraftEnabled: true,
-            brandFollowupDraftEnabled: true,
-            brandOpenedNoReplyDraftEnabled: true,
-            brandChatSendEnabled: preset === "on_request",
-          }
-    try {
-      const result = await updateCreatorManagerSettings(patch)
-      setSettings(result.settings)
-      setHubSetupEligible(false)
-      window.dispatchEvent(new Event("wecollably:manager-workflows-updated"))
-      setCanAutoIndexInbox(result.canAutoIndexInbox)
-      if (!selectedId && !await startNewConversation()) {
-        setHubSetupError("Your setup was saved, but the chat could not be opened. Try again.")
-        return
-      }
-      setHubSetupOpen(false)
-    } catch (cause: any) {
-      setHubSetupError(friendlyError(cause))
-    } finally {
-      setHubSetupBusy(false)
     }
   }
 
@@ -1539,12 +1463,11 @@ export default function CreatorManagerChat() {
           </footer>
         </main>
       </div>
-    </section> : <button type="button" onClick={() => { setOpen(true); if (hubSetupEligible && !settings.hubSetupCompleted) setHubSetupOpen(true) }} aria-label={`Open WeCollably conversations${totalUnread ? `, ${totalUnread} new messages` : ""}`} title="WeCollably conversations" className="fixed bottom-[82px] right-4 z-[400] grid h-14 w-14 place-items-center rounded-full border-[3px] border-transparent bg-white text-[#5e51a8] shadow-[0_10px_30px_rgba(58,42,94,0.22)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_36px_rgba(58,42,94,0.30)] sm:bottom-6 sm:right-6" style={{ background: "linear-gradient(#fff,#fff) padding-box, linear-gradient(45deg,#f3bf3f,#e87428,#bf2d99,#5e51a8) border-box" }}>
+    </section> : <button type="button" onClick={() => setOpen(true)} aria-label={`Open WeCollably conversations${totalUnread ? `, ${totalUnread} new messages` : ""}`} title="WeCollably conversations" className="fixed bottom-[82px] right-4 z-[400] grid h-14 w-14 place-items-center rounded-full border-[3px] border-transparent bg-white text-[#5e51a8] shadow-[0_10px_30px_rgba(58,42,94,0.22)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_36px_rgba(58,42,94,0.30)] sm:bottom-6 sm:right-6" style={{ background: "linear-gradient(#fff,#fff) padding-box, linear-gradient(45deg,#f3bf3f,#e87428,#bf2d99,#5e51a8) border-box" }}>
       <CollabMascot collabKey={hubVisualAgentId} name={aiAgentDisplayName(hubVisualAgentId)} size={44} className="drop-shadow-sm" />
       {totalUnread > 0 ? <span aria-label={`${totalUnread} new messages`} className="absolute -right-1 -top-1 grid h-6 min-w-6 place-items-center rounded-full border-2 border-white bg-gradient-to-r from-[#f3bf3f] via-[#e87428] to-[#bf2d99] px-1 text-[9px] font-extrabold leading-none text-white shadow-md">{totalUnread > 9 ? "9+" : totalUnread}</span> : <span className="absolute right-0.5 top-0.5 h-3 w-3 rounded-full border-2 border-white bg-[#81dfb2]" />}
     </button>}
 
-    {hubSetupOpen && open && <HubSetupPresetDialog canChooseInboxPresets={canAutoIndexInbox} busy={hubSetupBusy} error={hubSetupError} onChoose={chooseHubSetup} />}
     {settingsOpen && <ManagerSettingsDialog settings={settings} canUseAI={canUseAI} canAutoIndexInbox={canAutoIndexInbox} voyageConfigured={voyageConfigured} voyageVectorSearchConfigured={voyageVectorSearchConfigured} onClose={() => setSettingsOpen(false)} onSaved={(next, configured, vectorConfigured, canAutoIndex) => { setSettings(next); window.dispatchEvent(new Event("wecollably:manager-workflows-updated")); if (configured !== undefined) setVoyageConfigured(configured); if (vectorConfigured !== undefined) setVoyageVectorSearchConfigured(vectorConfigured); if (canAutoIndex !== undefined) setCanAutoIndexInbox(canAutoIndex) }} />}
 
     {brandComposer && <BrandPopup
@@ -1570,56 +1493,6 @@ export default function CreatorManagerChat() {
       </article>
     </div>}
   </div>, document.body)
-}
-
-function HubSetupPresetDialog({ canChooseInboxPresets, busy, error, onChoose }: { canChooseInboxPresets: boolean; busy: boolean; error: string; onChoose: (preset: "review" | "organize" | "on_request" | "later") => void }) {
-  const presets = [
-    {
-      id: "review" as const,
-      icon: Eye,
-      label: "Review every action",
-      badge: "Most control",
-      description: "Hub can search brands and prepare writing. You decide before anything is sent. Inbox workflows stay paused.",
-      details: ["Brand pitches and follow-ups are drafts", "Chat sending stays off", "No inbox auto-replies or categorization"],
-      disabled: false,
-    },
-    {
-      id: "organize" as const,
-      icon: Inbox,
-      label: "Organize and prepare",
-      badge: "Recommended",
-      description: "Hub can organize your inbox and open focused chats for replies or opportunities. You review every response before sending.",
-      details: ["Inbox reading and automatic categorization on", "Inbox Reply, Brand Opportunity, and Follow-up workflows on", "No email sends automatically"],
-      disabled: !canChooseInboxPresets,
-    },
-    {
-      id: "on_request" as const,
-      icon: Mail,
-      label: "Act when I ask",
-      badge: "Fastest",
-      description: "Everything in Organize and prepare, plus Hub may send brand emails or inbox replies when you explicitly ask in chat.",
-      details: ["Saved templates can be used for outreach", "A multi-brand batch gets one final confirmation", "No background email sending or automatic replies"],
-      disabled: !canChooseInboxPresets,
-    },
-  ]
-  return <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-[#171329]/45 p-3 backdrop-blur-[3px] sm:p-6" role="presentation">
-    <section role="dialog" aria-modal="true" aria-labelledby="hub-setup-title" className="flex max-h-[94dvh] w-full max-w-[920px] flex-col overflow-hidden rounded-[24px] border border-white/80 bg-white shadow-[0_28px_100px_rgba(25,20,48,.32)]">
-      <header className="shrink-0 border-b border-[#eeeaf4] px-4 py-4 sm:px-6 sm:py-5"><div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl gradient-brand text-white shadow-sm"><Sparkles size={18} /></span><div className="min-w-0 flex-1"><p className="text-[10px] font-extrabold uppercase tracking-[.15em] text-[#8f82ae]">Hub setup</p><h2 id="hub-setup-title" className="mt-0.5 text-lg font-extrabold tracking-tight text-[#332d49] sm:text-xl">How much should Hub handle?</h2><p className="mt-1 text-[12px] leading-5 text-[#77718f]">Choose a starting setup. You can change every permission later in Hub Settings.</p></div></div></header>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5"><div className="grid gap-3 lg:grid-cols-3">
-        {presets.map((preset) => {
-          const Icon = preset.icon
-          return <article key={preset.id} className={`flex min-w-0 flex-col rounded-2xl border p-3.5 sm:p-4 ${preset.id === "organize" ? "border-[#cfc2e2] bg-[#fbf9fe]" : "border-[#e9e5ef] bg-white"}`}>
-            <div className="flex items-center justify-between gap-2"><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#f1edf8] text-[#66558f]"><Icon size={17} /></span><span className="rounded-full bg-white px-2 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#7c7197] ring-1 ring-[#eeeaf4]">{preset.badge}</span></div>
-            <h3 className="mt-3 text-[13px] font-extrabold text-[#443d59]">{preset.label}</h3><p className="mt-1.5 min-h-[58px] text-[11px] leading-[1.55] text-[#77718f]">{preset.description}</p>
-            <ul className="mt-3 flex-1 space-y-2 border-t border-[#eeeaf4] pt-3">{preset.details.map((detail) => <li key={detail} className="flex items-start gap-2 text-[10px] leading-4 text-[#625b71]"><Check size={13} className="mt-0.5 shrink-0 text-[#6b9e79]" />{detail}</li>)}</ul>
-            {preset.disabled && <p className="mt-3 rounded-lg bg-[#f6f3f8] px-2.5 py-2 text-[10px] leading-4 text-[#797289]">Inbox workflows in this preset require an active Creator Max plan.</p>}
-            <button type="button" disabled={busy || preset.disabled} onClick={() => onChoose(preset.id)} className="mt-4 inline-flex h-9 items-center justify-center rounded-xl gradient-brand px-3 text-[11px] font-extrabold text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45">{busy ? "Saving…" : `Use ${preset.label}`}</button>
-          </article>
-        })}
-      </div>{error && <p role="alert" className="mt-3 rounded-xl border border-rose-100 bg-rose-50 px-3 py-2.5 text-[11px] leading-4 text-rose-700">{error}</p>}</div>
-      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#eeeaf4] bg-[#fcfbfe] px-4 py-3 sm:px-6"><p className="text-[10px] leading-4 text-[#89839a]">Inbox permissions are account-specific. Automatic replies stay off in every preset.</p><button type="button" disabled={busy} onClick={() => onChoose("later")} className="inline-flex h-8 items-center rounded-full border border-[#e6e0ed] bg-white px-3 text-[10px] font-bold text-[#6e667f] transition hover:bg-[#f7f4fa] disabled:opacity-50">Configure later</button></footer>
-    </section>
-  </div>
 }
 
 function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox, voyageConfigured, voyageVectorSearchConfigured, onClose, onSaved }: { settings: AiTeamSettings; canUseAI: boolean; canAutoIndexInbox: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; onClose: () => void; onSaved: (settings: AiTeamSettings, voyageConfigured?: boolean, vectorSearchConfigured?: boolean, canAutoIndex?: boolean) => void }) {

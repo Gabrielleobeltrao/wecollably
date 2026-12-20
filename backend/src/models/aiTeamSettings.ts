@@ -9,8 +9,6 @@ const AiTeamSettingsSchema = new Schema({
   // Presentation only: the main Hub keeps its tools and permissions while
   // the account may choose another existing Collab mascot for its UI.
   hubVisualAgentId: { type: String, default: "general-manager", maxlength: 80 },
-  // Whether the account owner has seen or dismissed the first-run Hub setup.
-  hubSetupCompleted: { type: Boolean, default: false },
   // Per-account monotonic cursor for persisted Collabs SSE activity.
   collabsActivitySequence: { type: Number, min: 0, default: 0 },
   // Max initializes this read permission with the included background search
