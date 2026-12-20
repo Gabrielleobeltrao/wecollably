@@ -1,12 +1,12 @@
 import { Link, useOutletContext } from "react-router-dom"
 import { useEffect, useMemo, useState } from "react"
 import { ArrowUpRight, CheckCircle2, Inbox, Mail, Search, Send, UsersRound, X, RefreshCw } from "lucide-react"
-import { getTalentCreatorConversation, getTalentManagerInbox, listTalentCreatorConversations, replyToTalentCreatorConversation, sendTalentCreatorEmail, type TalentEmailConversationRow, type TalentManagerInboxResponse, type TalentWorkspaceOverview } from "../lib/api"
+import { getTalentCreatorConversation, getTalentManagerInbox, listTalentCreatorConversations, listTalentOffers, replyToTalentCreatorConversation, sendTalentCreatorEmail, type TalentEmailConversationRow, type TalentManagerInboxResponse, type TalentOffer, type TalentWorkspaceOverview } from "../lib/api"
 import { TalentPeerChatButton } from "../components/talent/TalentPeerChat"
 import TalentTemplatePicker from "../components/talent/TalentTemplatePicker"
 
 function Metric({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
-  return <div className="rounded-2xl border border-[#ece9f1] bg-white p-4 sm:p-5"><div className="text-[11px] font-semibold text-[#878198]">{label}</div><div className="mt-2 text-2xl font-extrabold tracking-tight text-[#2a2540]">{value}</div>{hint && <div className="mt-1 text-[10px] text-[#a09aaf]">{hint}</div>}</div>
+  return <div className="rounded-2xl border border-[#ece9f1] bg-white p-3 sm:p-4"><div className="text-[10px] font-semibold text-[#878198]">{label}</div><div className="mt-1.5 text-xl font-extrabold tracking-tight text-[#2a2540]">{value}</div>{hint && <div className="mt-1 text-[9px] text-[#a09aaf]">{hint}</div>}</div>
 }
 
 function escapeTalentEmailHtml(value: string) {
@@ -27,6 +27,8 @@ export default function TalentManagerWorkspace() {
   const [sendResult, setSendResult] = useState<{ sent: number; failed: number } | null>(null)
   const [sentCounts, setSentCounts] = useState<Record<string, number>>({})
   const [threads, setThreads] = useState<TalentEmailConversationRow[]>([])
+  const [offers, setOffers] = useState<TalentOffer[]>([])
+  const [offersLoading, setOffersLoading] = useState(false)
   const [recentConversations, setRecentConversations] = useState<TalentManagerInboxResponse["conversations"]>([])
   const [recentLoading, setRecentLoading] = useState(false)
   const [threadsLoading, setThreadsLoading] = useState(false)
@@ -40,8 +42,26 @@ export default function TalentManagerWorkspace() {
   const manager = workspace.manager
   const creators = useMemo(() => (manager?.creators || []).filter((row) => `${row.creator.name} ${row.creator.username}`.toLowerCase().includes(search.toLowerCase())), [manager?.creators, search])
   const managedCreatorIds = (manager?.creators || []).map((row) => row.creator.id).join(",")
-  const selected = creators.find((row) => row.creator.id === selectedId) || creators[0]
+  const selected = (manager?.creators || []).find((row) => row.creator.id === selectedId) || (manager?.creators || [])[0]
+  const recentThreads = useMemo(() => [...threads].sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime()).slice(0, 5), [threads])
   const totals = (manager?.creators || []).reduce((sum, row) => ({ sent: sum.sent + row.activity.sent, received: sum.received + row.activity.received, conversations: sum.conversations + row.activity.activeConversations, unread: sum.unread + row.activity.unreadConversations }), { sent: 0, received: 0, conversations: 0, unread: 0 })
+  const offerCounts = useMemo(() => offers.reduce((sum, offer) => {
+    if (offer.status === "pending") sum.pending += 1
+    else if (offer.status === "approved") sum.accepted += 1
+    else if (offer.status === "declined" || offer.status === "cancelled") sum.declined += 1
+    else if (offer.status === "expired") sum.expired += 1
+    return sum
+  }, { pending: 0, accepted: 0, declined: 0, expired: 0 }), [offers])
+  const selectedOfferCounts = useMemo(() => offers.filter((offer) => offer.creatorId === selected?.creator.id).reduce((sum, offer) => {
+    if (offer.status === "pending") sum.pending += 1
+    else if (offer.status === "approved") sum.accepted += 1
+    else if (offer.status === "declined" || offer.status === "cancelled") sum.declined += 1
+    else if (offer.status === "expired") sum.expired += 1
+    return sum
+  }, { pending: 0, accepted: 0, declined: 0, expired: 0 }), [offers, selected?.creator.id])
+  useEffect(() => {
+    if (!selectedId && manager?.creators.length) setSelectedId(manager.creators[0].creator.id)
+  }, [manager?.creators, selectedId])
   const refreshThreads = async (creatorId: string) => {
     setThreadsLoading(true)
     setThreadsError("")
@@ -77,6 +97,19 @@ export default function TalentManagerWorkspace() {
     return () => { active = false }
   }, [managedCreatorIds])
   useEffect(() => {
+    if (!managedCreatorIds) { setOffers([]); return }
+    let active = true
+    const refreshOffers = async () => {
+      setOffersLoading(true)
+      try { const result = await listTalentOffers(undefined, "manager"); if (active) setOffers(result) }
+      catch { if (active) setOffers([]) }
+      finally { if (active) setOffersLoading(false) }
+    }
+    void refreshOffers()
+    window.addEventListener("talent:offers-updated", refreshOffers)
+    return () => { active = false; window.removeEventListener("talent:offers-updated", refreshOffers) }
+  }, [managedCreatorIds])
+  useEffect(() => {
     window.dispatchEvent(new CustomEvent("wecollably:talent-selected-creator", { detail: { creatorId: selected?.creator.id } }))
   }, [selected?.creator.id])
   if (manager?.status === "paused") return <div className="rounded-3xl border border-amber-200 bg-amber-50 p-6 sm:p-8"><div className="text-xs font-extrabold uppercase tracking-widest text-amber-700">Manager access paused</div><h2 className="mt-2 text-xl font-bold text-[#302b3f]">Your Talent workspace is temporarily paused</h2><p className="mt-2 max-w-xl text-sm leading-6 text-[#746d7e]">The platform administrator can reactivate access. Your normal Creator workspace remains available.</p></div>
@@ -86,18 +119,22 @@ export default function TalentManagerWorkspace() {
       <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end"><div><div className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider"><UsersRound size={13} />Talent Manager</div><h2 className="mt-3 text-2xl font-extrabold tracking-tight sm:text-3xl">Your creator roster</h2><p className="mt-2 max-w-xl text-sm leading-6 text-white/80">A separate workspace for the creators assigned to you. Switch between profiles to review activity and keep work organized.</p></div><div className="rounded-2xl border border-white/20 bg-white/10 px-4 py-3"><div className="text-[10px] font-bold uppercase tracking-wider text-white/70">Active creators</div><div className="mt-1 text-2xl font-extrabold">{manager?.creators.length || 0}</div></div></div>
     </section>
 
-    <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <Metric label="Emails sent" value={totals.sent} hint="Across managed creator accounts" />
-      <Metric label="Emails received" value={totals.received} hint="Across managed creator accounts" />
-      <Metric label="Open conversations" value={totals.conversations} hint="Across managed creator accounts" />
-      <Metric label="Unread conversations" value={totals.unread} hint="Across managed creator accounts" />
-    </section>
+    {selected && <section className="space-y-3">
+      <div><h3 className="text-xs font-extrabold text-[#38334e]">Manager overview</h3><p className="mt-0.5 text-[10px] text-[#918ba0]">Total activity across your managed creators</p></div>
+      <div className="overflow-x-auto pb-1"><div className="grid min-w-[720px] grid-cols-5 gap-3">
+        <Metric label="Emails sent" value={totals.sent + Object.values(sentCounts).reduce((sum, count) => sum + count, 0)} hint="Across managed creator accounts" />
+        <Metric label="Open conversations" value={totals.conversations} hint="Across managed creator accounts" />
+        <Metric label="Unread conversations" value={totals.unread} hint="Across managed creator accounts" />
+        <Metric label="Offers waiting" value={offersLoading ? "—" : offerCounts.pending} hint="Across managed creators" />
+        <Metric label="Offers accepted" value={offersLoading ? "—" : offerCounts.accepted} hint="Across managed creators" />
+      </div></div>
+    </section>}
 
     {manager?.creators.length ? <section className="grid gap-4 lg:grid-cols-[minmax(220px,.75fr)_minmax(0,1fr)_minmax(0,1fr)]">
       <div className="space-y-4">
-      <div className="overflow-hidden rounded-3xl border border-[#eae7f0] bg-white">
-        <div className="border-b border-[#f0edf4] p-4 sm:p-5"><h3 className="text-sm font-extrabold text-[#2c2742]">Managed creators</h3><div className="relative mt-3"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9a94a8]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a creator" disabled={composeOpen || Boolean(openThread) || threadLoading} className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-[#fbfaff] pl-9 pr-3 text-xs outline-none focus:border-[#9985ca] disabled:opacity-60" /></div></div>
-        <div className="max-h-[560px] overflow-y-auto p-2">{creators.map((row) => <button key={row.creator.id} type="button" disabled={composeOpen || Boolean(openThread) || threadLoading} onClick={() => setSelectedId(row.creator.id)} className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left transition disabled:cursor-not-allowed ${selected?.creator.id === row.creator.id ? "bg-[#f4f0fb]" : "hover:bg-[#faf9fc]"}`}><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#e8e0fb] to-[#f8e3f1] text-sm font-extrabold text-[#6553a3]">{row.creator.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold text-[#302b43]">{row.creator.name}</span><span className="mt-1 block truncate text-[10px] text-[#8c869b]">{row.creator.username ? `@${row.creator.username}` : "Creator account"}</span></span><ArrowUpRight size={15} className="text-[#a29bb0]" /></button>)}{!creators.length && <p className="p-4 text-xs text-[#898398]">No creators match that search.</p>}</div>
+      <div className="overflow-hidden rounded-3xl border border-[#eae7f0] bg-white lg:flex lg:h-[560px] lg:flex-col">
+        <div className="shrink-0 border-b border-[#f0edf4] p-4 sm:p-5"><h3 className="text-sm font-extrabold text-[#2c2742]">Managed creators</h3><div className="relative mt-3"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9a94a8]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a creator" disabled={composeOpen || Boolean(openThread) || threadLoading} className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-[#fbfaff] pl-9 pr-3 text-xs outline-none focus:border-[#9985ca] disabled:opacity-60" /></div></div>
+        <div className="p-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">{creators.map((row) => <button key={row.creator.id} type="button" disabled={composeOpen || Boolean(openThread) || threadLoading} onClick={() => setSelectedId(row.creator.id)} className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left transition disabled:cursor-not-allowed ${selected?.creator.id === row.creator.id ? "bg-[#f4f0fb]" : "hover:bg-[#faf9fc]"}`}><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#e8e0fb] to-[#f8e3f1] text-sm font-extrabold text-[#6553a3]">{row.creator.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold text-[#302b43]">{row.creator.name}</span><span className="mt-1 block truncate text-[10px] text-[#8c869b]">{row.creator.username ? `@${row.creator.username}` : "Creator account"}</span></span><ArrowUpRight size={15} className="text-[#a29bb0]" /></button>)}{!creators.length && <p className="p-4 text-xs text-[#898398]">No creators match that search.</p>}</div>
       </div>
       <section className="overflow-hidden rounded-3xl border border-[#eae7f0] bg-white">
         <div className="flex items-center justify-between gap-2 border-b border-[#f0edf4] px-4 py-3.5"><div><h3 className="text-xs font-extrabold text-[#302b43]">Recent contacts</h3><p className="mt-0.5 text-[9px] text-[#918ba0]">Latest activity across your creators</p></div><Link to="/talent/inbox" className="text-[10px] font-bold text-[#6b5aa1] hover:underline">View inbox</Link></div>
@@ -110,9 +147,9 @@ export default function TalentManagerWorkspace() {
       </div>
 
       {selected && <div className="min-w-0 rounded-3xl border border-[#eae7f0] bg-white p-5 sm:p-6 lg:col-span-2"><div className="flex flex-col justify-between gap-4 border-b border-[#f0edf4] pb-5 sm:flex-row sm:items-center"><div className="flex min-w-0 items-center gap-3"><span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#f1ebfa] text-base font-extrabold text-[#6553a3]">{selected.creator.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><div className="min-w-0"><div className="truncate text-lg font-extrabold text-[#2c2742]">{selected.creator.name}</div><div className="mt-1 truncate text-xs text-[#8a8498]">{selected.creator.username ? `@${selected.creator.username}` : "Creator account"}</div></div></div><span className="w-fit rounded-full bg-emerald-50 px-3 py-1.5 text-[10px] font-extrabold text-emerald-700">Active relationship</span></div>
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3"><Metric label="Emails sent" value={selected.activity.sent + (sentCounts[selected.creator.id] || 0)} /><Metric label="Emails received" value={selected.activity.received} /><Metric label="Sent from creator account" value={Math.max(0, selected.activity.sent - selected.activity.sentByManager)} /><Metric label="Open conversations" value={selected.activity.activeConversations} /><Metric label="Unread" value={selected.activity.unreadConversations} /><Metric label="Sent by you" value={selected.activity.sentByManager + (sentCounts[selected.creator.id] || 0)} hint="Recorded on this creator account" /></div>
-          <div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={() => { setComposeOpen(true); setSendError(""); setSendResult(null) }} className="inline-flex h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-[#5e51a8] to-[#bd389a] px-4 text-xs font-bold text-white shadow-sm transition hover:brightness-105"><Mail size={14} />Compose as {selected.creator.name.split(" ")[0]}</button><TalentPeerChatButton creatorId={selected.creator.id} className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#e4deed] bg-white px-4 text-xs font-bold text-[#66558f] transition hover:bg-[#f8f5fc]" label={`Message ${selected.creator.name.split(" ")[0]}`} /><span className="inline-flex h-10 items-center rounded-xl border border-[#e9e5ef] bg-white px-3 text-[10px] font-semibold text-[#847e92]">Email replies stay in this private workspace</span></div>
-          <div className="mt-6 border-t border-[#f0edf4] pt-5"><div className="flex items-center justify-between gap-3"><div><h4 className="text-xs font-extrabold text-[#38334e]">Talent email threads</h4><p className="mt-1 text-[10px] text-[#918ba0]">Private to you and this creator’s managed workspace.</p></div><button type="button" onClick={() => void refreshThreads(selected.creator.id)} disabled={threadsLoading} aria-label="Refresh email threads" className="grid h-9 w-9 place-items-center rounded-xl border border-[#e9e5ef] text-[#746b8c] disabled:opacity-50"><RefreshCw size={14} className={threadsLoading ? "animate-spin" : ""} /></button></div>{threadsError && <p role="alert" className="mt-3 text-xs text-rose-600">{threadsError.replaceAll("_", " ")}</p>}{threadsLoading && !threads.length ? <p className="mt-4 text-xs text-[#8c869b]">Loading threads…</p> : threads.length ? <div className="mt-3 divide-y divide-[#f1eef5]">{threads.map((thread) => <button key={thread.id} type="button" onClick={() => void loadThread(selected.creator.id, thread.id)} className="flex w-full items-center gap-3 py-3 text-left hover:bg-[#fbfaff]"><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${thread.unreadCount ? "bg-[#f7e9f3] text-[#b33b8c]" : "bg-[#f2eff7] text-[#6e6390]"}`}><Mail size={15} /></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold text-[#39344e]">{thread.subject || "(no subject)"}</span><span className="mt-1 block truncate text-[10px] text-[#898398]">{thread.recipient} · {thread.latest?.direction === "inbound" ? "Reply received" : "Sent by manager"}</span></span>{thread.unreadCount > 0 && <span className="rounded-full bg-gradient-to-r from-[#df4ca4] to-[#7451c7] px-2 py-1 text-[9px] font-extrabold text-white">{thread.unreadCount} new</span>}</button>)}</div> : <p className="mt-4 text-xs text-[#8c869b]">No Talent email threads yet.</p>}</div>
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3"><Metric label="Emails sent" value={selected.activity.sent + (sentCounts[selected.creator.id] || 0)} /><Metric label="Emails received" value={selected.activity.received} /><Metric label="Open conversations" value={selected.activity.activeConversations} /><Metric label="Unread" value={selected.activity.unreadConversations} /><Metric label="Offers waiting" value={offersLoading ? "—" : selectedOfferCounts.pending} /><Metric label="Offers accepted" value={offersLoading ? "—" : selectedOfferCounts.accepted} /></div>
+          <div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={() => { setComposeOpen(true); setSendError(""); setSendResult(null) }} className="inline-flex h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-[#5e51a8] to-[#bd389a] px-4 text-xs font-bold text-white shadow-sm transition hover:brightness-105"><Mail size={14} />Compose as {selected.creator.name.split(" ")[0]}</button><TalentPeerChatButton creatorId={selected.creator.id} className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#e4deed] bg-white px-4 text-xs font-bold text-[#66558f] transition hover:bg-[#f8f5fc]" label={`Message ${selected.creator.name.split(" ")[0]}`} /></div>
+          <div className="mt-6 border-t border-[#f0edf4] pt-5"><div className="flex items-center justify-between gap-3"><div><h4 className="text-xs font-extrabold text-[#38334e]">Talent email threads</h4><p className="mt-1 text-[10px] text-[#918ba0]">Private to you and this creator’s managed workspace.</p></div><button type="button" onClick={() => void refreshThreads(selected.creator.id)} disabled={threadsLoading} aria-label="Refresh email threads" className="grid h-9 w-9 place-items-center rounded-xl border border-[#e9e5ef] text-[#746b8c] disabled:opacity-50"><RefreshCw size={14} className={threadsLoading ? "animate-spin" : ""} /></button></div>{threadsError && <p role="alert" className="mt-3 text-xs text-rose-600">{threadsError.replaceAll("_", " ")}</p>}{threadsLoading && !threads.length ? <p className="mt-4 text-xs text-[#8c869b]">Loading threads…</p> : threads.length ? <div className="mt-3 max-h-[300px] overflow-y-auto divide-y divide-[#f1eef5]">{recentThreads.map((thread) => <button key={thread.id} type="button" onClick={() => void loadThread(selected.creator.id, thread.id)} className="flex w-full items-center gap-3 py-3 text-left hover:bg-[#fbfaff]"><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${thread.unreadCount ? "bg-[#f7e9f3] text-[#b33b8c]" : "bg-[#f2eff7] text-[#6e6390]"}`}><Mail size={15} /></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold text-[#39344e]">{thread.subject || "(no subject)"}</span><span className="mt-1 block truncate text-[10px] text-[#898398]">{thread.recipient} · {thread.latest?.direction === "inbound" ? "Reply received" : "Sent by manager"}</span></span>{thread.unreadCount > 0 && <span className="rounded-full bg-gradient-to-r from-[#df4ca4] to-[#7451c7] px-2 py-1 text-[9px] font-extrabold text-white">{thread.unreadCount} new</span>}</button>)}</div> : <p className="mt-4 text-xs text-[#8c869b]">No Talent email threads yet.</p>}</div>
       </div>}
     </section> : <section className="rounded-3xl border border-dashed border-[#dcd6e8] bg-white p-8 text-center"><UsersRound size={26} className="mx-auto text-[#8b79bd]" /><h3 className="mt-3 text-sm font-extrabold text-[#342f49]">Your roster is being set up</h3><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-[#858095]">When the Admin links creator accounts to you, they’ll appear here with a separate activity overview.</p></section>}
     <div className="flex items-center gap-2 px-1 text-[10px] text-[#9993a7]"><Mail size={13} /> Activity counts are based on each linked creator account. Your own account usage and credits are excluded.</div>
