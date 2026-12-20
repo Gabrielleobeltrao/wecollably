@@ -1,5 +1,12 @@
 import { model, Schema, Types } from "mongoose"
 
+const TalentTemplateAttachmentSchema = new Schema({
+  filename: { type: String, required: true, trim: true, maxlength: 200 },
+  contentType: { type: String, default: "application/octet-stream", maxlength: 120 },
+  content: { type: String, required: true },
+  size: { type: Number, min: 0, default: 0 },
+}, { _id: false })
+
 const TalentTemplateSchema = new Schema({
   managerUserId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
   creatorUserIds: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: [] },
@@ -10,6 +17,7 @@ const TalentTemplateSchema = new Schema({
   signatureKey: { type: String, trim: true, maxlength: 60, default: "" },
   subject: { type: String, default: "", trim: true, maxlength: 500 },
   body: { type: String, required: true, trim: true, maxlength: 50000 },
+  attachments: { type: [TalentTemplateAttachmentSchema], default: [] },
 }, { timestamps: true })
 
 TalentTemplateSchema.index({ managerUserId: 1, updatedAt: -1 })
@@ -25,6 +33,7 @@ export type TalentTemplateDoc = {
   signatureKey?: string
   subject: string
   body: string
+  attachments: Array<{ filename: string; contentType: string; content: string; size: number }>
   createdAt: Date
   updatedAt: Date
 }

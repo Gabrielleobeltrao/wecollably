@@ -211,14 +211,23 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
       .filter((template: any) => template.availableToAll !== false || (template.creatorUserIds || []).some((id: any) => String(id) === userId))
     : []
   if (followup.enabled && hasFollowups(plan)) {
+    const selectedTemplateIds = [...new Set(followup.messages.filter((step) => step.mode === "template").map((step) => step.templateId))]
+    const talentTemplateCount = talentActorUserId && selectedTemplateIds.length
+      ? await TalentTemplate.countDocuments({ managerUserId: talentActorUserId, _id: { $in: selectedTemplateIds }, type: "followup", $or: [{ availableToAll: true }, { creatorUserIds: new mongoose.Types.ObjectId(userId) }] })
+      : 0
     const templates: any[] = Array.isArray(user.templates) ? user.templates : []
     const hasInvalidTemplate = followup.messages.some((step) => step.mode === "template"
-      && !templates.some((template) => String(template?._id || template?.id) === step.templateId && template.type === "followup"))
+      && (talentActorUserId
+        ? !selectedTemplateIds.includes(step.templateId) || talentTemplateCount !== selectedTemplateIds.length
+        : !templates.some((template) => String(template?._id || template?.id) === step.templateId && template.type === "followup")))
     if (hasInvalidTemplate) return res.status(400).json({ error: "invalid_followup_template" })
   }
   if (openedNoreply?.enabled && hasOpenedNoReply(plan) && openedNoreply.mode === "template") {
+    const talentTemplate = talentActorUserId
+      ? await TalentTemplate.exists({ _id: openedNoreply.templateId, managerUserId: talentActorUserId, type: "opened_noreply", $or: [{ availableToAll: true }, { creatorUserIds: new mongoose.Types.ObjectId(userId) }] })
+      : null
     const templates: any[] = Array.isArray(user.templates) ? user.templates : []
-    const exists = templates.some((template) => String(template?._id || template?.id) === openedNoreply.templateId && template.type === "opened_noreply")
+    const exists = talentActorUserId ? Boolean(talentTemplate) : templates.some((template) => String(template?._id || template?.id) === openedNoreply.templateId && template.type === "opened_noreply")
     if (!exists) return res.status(400).json({ error: "invalid_opened_noreply_template" })
   }
 

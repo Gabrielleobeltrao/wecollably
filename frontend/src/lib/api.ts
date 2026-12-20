@@ -2447,7 +2447,8 @@ export type TalentOfferCreate = {
   shippingCarrier?: string; trackingNumber?: string; trackingUrl?: string; shippedAt?: string | null; deliveryNotes?: string;
 }
 export type TalentEmailTemplateType = "initial" | "followup" | "opened_noreply" | "signature"
-export type TalentEmailTemplate = { id: string; name: string; type: TalentEmailTemplateType; signatureKey?: string; creatorIds: string[]; defaultCreatorIds?: string[]; availableToAll: boolean; subject: string; body: string; createdAt: string; updatedAt: string }
+export type TalentEmailTemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
+export type TalentEmailTemplate = { id: string; name: string; type: TalentEmailTemplateType; signatureKey?: string; creatorIds: string[]; defaultCreatorIds?: string[]; availableToAll: boolean; subject: string; body: string; attachments: TalentEmailTemplateAttachment[]; createdAt: string; updatedAt: string }
 export type TalentEmailTemplateVariable = { key: string; label: string; group: string; description: string; sensitive?: boolean }
 export type TalentBrandOutreachCooldown = { creatorId: string; email: string; allowed: boolean; lastSentAt: string | null; nextAllowedAt: string | null; remainingMs: number; cooldownHours: number }
 export type TalentWorkspaceAccount = Pick<AdminTalentAccount, "id" | "name" | "username" | "profilePhotoUrl">
@@ -2528,7 +2529,7 @@ export async function getTalentBrandOutreachCooldown(creatorIds: string[], email
   return Array.isArray(data.cooldowns) ? data.cooldowns as TalentBrandOutreachCooldown[] : []
 }
 
-export async function saveTalentEmailTemplate(input: { id?: string; name: string; type?: TalentEmailTemplateType; creatorIds?: string[]; availableToAll?: boolean; subject: string; body: string }): Promise<TalentEmailTemplate> {
+export async function saveTalentEmailTemplate(input: { id?: string; name: string; type?: TalentEmailTemplateType; creatorIds?: string[]; availableToAll?: boolean; subject: string; body: string; attachments?: TalentEmailTemplateAttachment[] }): Promise<TalentEmailTemplate> {
   const res = await apiFetch(`${BASE_URL}/talent/templates`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(input), globalLoading: false })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not save email template")
@@ -2694,7 +2695,7 @@ export async function sendTalentCreatorEmail(creatorId: string, payload: { toEma
   return data as { ok: true; sent: number; billableSent: number; failed: Array<{ email: string; error: string }>; conversationIds: string[]; sentAsCreator: true; sentByTalentManager: true }
 }
 
-export async function sendTalentCreatorBrandOutreach(creatorId: string, payload: { brandId: string; brandEmails: string[]; subject: string; html: string; text?: string; followup?: FollowupConfig; openedNoreply?: OutreachOpenedNoreplyConfig }) {
+export async function sendTalentCreatorBrandOutreach(creatorId: string, payload: { brandId: string; brandEmails: string[]; subject: string; html: string; text?: string; attachments?: TalentEmailTemplateAttachment[]; followup?: FollowupConfig; openedNoreply?: OutreachOpenedNoreplyConfig }) {
   const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/brand-outreach`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
@@ -3844,7 +3845,7 @@ export type FollowupConfig = {
   enabled: boolean
   delayDays: number
   templateIds: string[]  // ordem importa: [0] = FU#1, [1] = FU#2, ...
-  messages?: Array<{ mode: "manual" | "template"; templateId?: string; body?: string }>
+  messages?: Array<{ mode: "manual" | "template"; templateId?: string; body?: string; attachments?: TalentEmailTemplateAttachment[] }>
 }
 
 export type OutreachOpenedNoreplyConfig = {
@@ -3853,6 +3854,7 @@ export type OutreachOpenedNoreplyConfig = {
   mode: "manual" | "template"
   templateId?: string
   body?: string
+  attachments?: TalentEmailTemplateAttachment[]
 }
 
 export type SendBrandEmailsPayload = {

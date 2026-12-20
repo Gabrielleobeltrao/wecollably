@@ -37,10 +37,16 @@ const safeAccount = (user: any) => {
 const TALENT_MANAGER_COMMISSION_PERCENT = 20
 
 function serializeTalentOffer(offer: any) {
+  const brand = offer.brandId && typeof offer.brandId === "object" ? offer.brandId : null
+  const brandId = brand ? idOf(brand._id || brand) : idOf(offer.brandId)
+  const brandImageVersion = brand?.imageUpdatedAt || brand?.updatedAt || brand?.createdAt
+  const brandImageUrl = brandId && brand?.imageMime
+    ? `/brands/${brandId}/image/file?v=${encodeURIComponent(String(brandImageVersion ? new Date(brandImageVersion).getTime() : 0))}`
+    : null
   return {
     id: idOf(offer._id), creatorId: idOf(offer.creatorUserId), managerId: idOf(offer.managerUserId),
-    kind: offer.kind, brandId: offer.brandId ? idOf(offer.brandId?._id || offer.brandId) : null, brandName: offer.brandName,
-    brandImageUrl: offer.brandId && typeof offer.brandId === "object" ? offer.brandId.imageUrl || null : null,
+    kind: offer.kind, brandId: brandId || null, brandName: offer.brandName,
+    brandImageUrl,
     title: offer.title, briefing: offer.briefing, deliverables: offer.deliverables,
     grossAmount: offer.grossAmount, currency: offer.currency,
     managerCommissionPercent: offer.managerCommissionPercent, managerCommissionAmount: offer.managerCommissionAmount,
@@ -71,17 +77,28 @@ async function getActivityByCreator(creatorIds: string[], managerId?: string) {
   const empty = new Map<string, any>()
   for (const id of creatorIds) empty.set(id, { sent: 0, received: 0, sentByManager: 0, activeConversations: 0, unreadConversations: 0, lastActivityAt: null })
   if (!objectIds.length) return empty
+  const managerObjectId = managerId && mongoose.isValidObjectId(managerId) ? new mongoose.Types.ObjectId(managerId) : null
+  const messagePipeline: any[] = [
+    { $match: { userId: { $in: objectIds }, direction: { $in: ["inbound", "outbound"] }, status: { $nin: ["failed", "bounced"] } } },
+  ]
+  if (managerObjectId) {
+    messagePipeline.push(
+      { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
+      { $unwind: "$conversation" },
+      { $match: { "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": managerObjectId, "conversation.deletedAt": null } },
+    )
+  }
+  messagePipeline.push(
+    { $group: { _id: { userId: "$userId", direction: "$direction" }, count: { $sum: 1 }, lastAt: { $max: "$createdAt" } } },
+  )
   const [messages, conversations, delegatedSends] = await Promise.all([
-    Message.aggregate([
-      { $match: { userId: { $in: objectIds }, direction: { $in: ["inbound", "outbound"] }, status: { $nin: ["failed", "bounced"] } } },
-      { $group: { _id: { userId: "$userId", direction: "$direction" }, count: { $sum: 1 }, lastAt: { $max: "$createdAt" } } },
-    ]),
+    Message.aggregate(messagePipeline),
     Conversation.aggregate([
-      { $match: { userId: { $in: objectIds }, deletedAt: null } },
+      { $match: { userId: { $in: objectIds }, deletedAt: null, ...(managerObjectId ? { talentManagerPrivate: true, talentManagerUserId: managerObjectId } : {}) } },
       { $group: { _id: "$userId", activeConversations: { $sum: { $cond: [{ $in: ["$status", ["open", "replied"]] }, 1, 0] } }, unreadConversations: { $sum: { $cond: [{ $gt: ["$unreadCount", 0] }, 1, 0] } }, lastAt: { $max: "$lastMessageAt" } } },
     ]),
-    managerId && mongoose.isValidObjectId(managerId) ? Message.aggregate([
-      { $match: { userId: { $in: objectIds }, sentByTalentManagerUserId: new mongoose.Types.ObjectId(managerId), direction: "outbound", status: { $in: ["sent", "delivered"] } } },
+    managerObjectId ? Message.aggregate([
+      { $match: { userId: { $in: objectIds }, sentByTalentManagerUserId: managerObjectId, direction: "outbound", status: { $in: ["sent", "delivered"] } } },
       { $group: { _id: "$userId", count: { $sum: 1 } } },
     ]) : Promise.resolve([]),
   ])
@@ -115,13 +132,12 @@ async function getTalentBrandContacts(creatorId: string, managerIds: string[]) {
   const contacts = await Message.aggregate([
     { $match: {
       userId: creatorObjectId,
-      sentByTalentManagerUserId: { $in: managerObjectIds },
       direction: "outbound",
       status: { $in: ["sent", "delivered"] },
     } },
     { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
     { $unwind: "$conversation" },
-    { $match: { "conversation.userId": creatorObjectId, "conversation.brandId": { $ne: null } } },
+    { $match: { "conversation.userId": creatorObjectId, "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": { $in: managerObjectIds }, "conversation.deletedAt": null, "conversation.brandId": { $ne: null } } },
     { $group: {
       _id: "$conversation.brandId",
       firstContactAt: { $min: { $ifNull: ["$sentAt", "$createdAt"] } },
@@ -729,7 +745,7 @@ export async function listMyTalentBrandActivity(req: Request, res: Response) {
     if (!managerIds.length) return res.json({ ok: true, brands: [] })
     const creatorObjectId = new mongoose.Types.ObjectId(creatorId)
     const stats: any[] = await Message.aggregate([
-      { $match: { userId: creatorObjectId, direction: { $in: ["outbound", "inbound"] }, $or: [{ direction: "outbound", sentByTalentManagerUserId: { $in: managerIds }, status: { $in: ["sent", "delivered"] } }, { direction: "inbound", status: "received" }] } },
+      { $match: { userId: creatorObjectId, direction: { $in: ["outbound", "inbound"] }, $or: [{ direction: "outbound", status: { $in: ["sent", "delivered"] } }, { direction: "inbound", status: "received" }] } },
       { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
       { $unwind: "$conversation" },
       { $match: { "conversation.userId": creatorObjectId, "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": { $in: managerIds }, "conversation.brandId": { $ne: null }, "conversation.deletedAt": null } },
@@ -807,7 +823,7 @@ export async function getMyTalentBrandContactLog(req: Request, res: Response) {
       userId: creatorObjectId,
       conversationId: { $in: conversations.map((conversation) => conversation._id) },
       $or: [
-        { direction: "outbound", sentByTalentManagerUserId: { $in: managerIds }, status: { $in: ["sent", "delivered"] } },
+        { direction: "outbound", status: { $in: ["sent", "delivered"] } },
         { direction: "inbound", status: "received" },
       ],
     }).sort({ sentAt: 1, createdAt: 1, _id: 1 }).limit(1000).select({ direction: 1, toAddress: 1, fromAddress: 1, isFollowup: 1, status: 1, sentAt: 1, createdAt: 1 }).lean()
@@ -838,23 +854,23 @@ export async function listTalentOffers(req: Request, res: Response) {
     if (creatorId) {
       if (!mongoose.isValidObjectId(creatorId)) return res.status(400).json({ error: "invalid_creator_id" })
       if (!await authorizeTalentManagerCreator(currentId, creatorId)) return res.status(404).json({ error: "active_talent_assignment_required" })
-      const offers = await TalentOffer.find({ creatorUserId: creatorId }).populate({ path: "brandId", select: "name imageUrl" }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
+      const offers = await TalentOffer.find({ creatorUserId: creatorId }).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
       return res.json({ ok: true, offers: offers.map(serializeTalentOffer) })
     }
 
     if (view === "creator") {
-      const offers = await TalentOffer.find({ creatorUserId: currentId }).populate({ path: "brandId", select: "name imageUrl" }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
+      const offers = await TalentOffer.find({ creatorUserId: currentId }).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
       return res.json({ ok: true, offers: offers.map(serializeTalentOffer) })
     }
     const manager = await TalentManager.findOne({ managerUserId: currentId, status: "active" }).select({ _id: 1 }).lean()
     if (manager) {
       const links: any[] = await TalentRelationship.find({ managerUserId: currentId, status: "active" }).select({ creatorUserId: 1 }).lean()
       const creatorIds = links.map((link) => link.creatorUserId)
-      const offers = creatorIds.length ? await TalentOffer.find({ managerUserId: currentId, creatorUserId: { $in: creatorIds } }).populate({ path: "brandId", select: "name imageUrl" }).sort({ updatedAt: -1, _id: -1 }).limit(1000).lean() : []
+      const offers = creatorIds.length ? await TalentOffer.find({ managerUserId: currentId, creatorUserId: { $in: creatorIds } }).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" }).sort({ updatedAt: -1, _id: -1 }).limit(1000).lean() : []
       return res.json({ ok: true, offers: offers.map(serializeTalentOffer) })
     }
 
-    const offers = await TalentOffer.find({ creatorUserId: currentId }).populate({ path: "brandId", select: "name imageUrl" }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
+    const offers = await TalentOffer.find({ creatorUserId: currentId }).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
     return res.json({ ok: true, offers: offers.map(serializeTalentOffer) })
   } catch (error) {
     console.error("[talent/offers] list failed:", error)
@@ -885,7 +901,7 @@ export async function listTalentBrandContactHistory(req: Request, res: Response)
     const escaped = Array.from(q, (char) => ".^$*+?()[]{}|".includes(char) || char === slash ? slash + char : char).join("")
     const brandNameFilter = q ? [{ $match: { "brand.name": { $regex: escaped, $options: "i" } } }] : []
     const rows: any[] = await Message.aggregate([
-      { $match: { userId: { $in: roster.creatorIds }, sentByTalentManagerUserId: new mongoose.Types.ObjectId(managerId), direction: "outbound", status: { $in: ["sent", "delivered"] } } },
+      { $match: { userId: { $in: roster.creatorIds }, direction: "outbound", status: { $in: ["sent", "delivered"] } } },
       { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
       { $unwind: "$conversation" },
       { $match: { "conversation.userId": { $in: roster.creatorIds }, "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": new mongoose.Types.ObjectId(managerId), "conversation.brandId": { $ne: null } } },
@@ -931,7 +947,7 @@ export async function getTalentBrandContactHistory(req: Request, res: Response) 
     if (!roster.creatorIds.length) return res.json({ ok: true, brandId, contacts: [], page, limit, total: 0, totalPages: 0 })
     const brand = await Brand.findById(brandId).select({ name: 1 }).lean() as any
     const result: any[] = await Message.aggregate([
-      { $match: { userId: creatorId ? new mongoose.Types.ObjectId(creatorId) : { $in: roster.creatorIds }, sentByTalentManagerUserId: new mongoose.Types.ObjectId(managerId), direction: "outbound", status: { $in: ["sent", "delivered"] }, ...(recipient ? { toAddress: recipient } : {}) } },
+      { $match: { userId: creatorId ? new mongoose.Types.ObjectId(creatorId) : { $in: roster.creatorIds }, direction: "outbound", status: { $in: ["sent", "delivered"] }, ...(recipient ? { toAddress: recipient } : {}) } },
       { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
       { $unwind: "$conversation" },
       { $match: { "conversation.userId": { $in: roster.creatorIds }, "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": new mongoose.Types.ObjectId(managerId), "conversation.brandId": new mongoose.Types.ObjectId(brandId) } },
@@ -975,7 +991,7 @@ export async function listTalentBrandContactHistoryContacts(req: Request, res: R
     const rosterIds = creatorId ? [new mongoose.Types.ObjectId(creatorId)] : roster.creatorIds
     if (!rosterIds.length) return res.json({ ok: true, contacts: [], page, limit, total: 0, totalPages: 0 })
     const rows: any[] = await Message.aggregate([
-      { $match: { userId: { $in: rosterIds }, sentByTalentManagerUserId: new mongoose.Types.ObjectId(managerId), direction: "outbound", status: { $in: ["sent", "delivered"] } } },
+      { $match: { userId: { $in: rosterIds }, direction: "outbound", status: { $in: ["sent", "delivered"] } } },
       { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
       { $unwind: "$conversation" },
       { $match: { "conversation.userId": { $in: rosterIds }, "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": new mongoose.Types.ObjectId(managerId), "conversation.brandId": { $ne: null }, ...(brandId ? { "conversation.brandId": new mongoose.Types.ObjectId(brandId) } : {}) } },
@@ -1042,7 +1058,7 @@ export async function createTalentOffer(req: Request, res: Response) {
   try {
     const creator = await authorizeTalentManagerCreator(managerId, creatorId)
     if (!creator) return res.status(404).json({ error: "active_talent_assignment_required" })
-    const linkedBrand: any = brandId ? await Brand.findById(brandId).select({ name: 1 }).lean() : null
+    const linkedBrand: any = brandId ? await Brand.findById(brandId).select({ name: 1, imageMime: 1, imageUpdatedAt: 1, updatedAt: 1, createdAt: 1 }).lean() : null
     if (brandId && !linkedBrand) return res.status(404).json({ error: "brand_not_found" })
     if (linkedBrand) brandName = String(linkedBrand.name || brandName)
     const relationship: any = await TalentRelationship.findOne({ managerUserId: managerId, creatorUserId: creatorId, status: "active" }).select({ _id: 1 }).lean()
@@ -1070,7 +1086,7 @@ export async function createTalentOffer(req: Request, res: Response) {
       title: kind === "paid" ? "A paid campaign is ready for your review" : "A PR offer is ready for your review",
       body: `${brandName}: ${title}`.slice(0, 150), url: "/talent/offers",
     }).catch((error) => console.warn("[talent/offers] creator notification failed:", error?.message || error))
-    return res.status(201).json({ ok: true, offer: serializeTalentOffer(offer) })
+    return res.status(201).json({ ok: true, offer: serializeTalentOffer({ ...offer.toObject(), brandId: linkedBrand }) })
   } catch (error) {
     console.error("[talent/offers] create failed:", error)
     return res.status(500).json({ error: "could_not_create_talent_offer" })
@@ -1088,7 +1104,7 @@ export async function decideTalentOffer(req: Request, res: Response) {
   const decisionNote = String(req.body?.note || "").trim()
   if (decisionNote.length > 2000) return res.status(400).json({ error: "offer_decision_note_too_long" })
   try {
-    const existing: any = await TalentOffer.findById(offerId).lean()
+    const existing: any = await TalentOffer.findById(offerId).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" }).lean()
     if (!existing) return res.status(404).json({ error: "talent_offer_not_found" })
     const isCreator = idOf(existing.creatorUserId) === actorId
     const isManager = idOf(existing.managerUserId) === actorId && !!await authorizeTalentManagerCreator(actorId, idOf(existing.creatorUserId))
@@ -1103,7 +1119,7 @@ export async function decideTalentOffer(req: Request, res: Response) {
       { ...offerAccess, status: existing.status, ...decisionWindow },
       { $set: { status: decision, creatorDecisionAt: new Date(), creatorDecisionNote: decisionNote, decisionByManagerUserId: isManager ? actorId : null, managerDecisionSeenAt: isManager ? new Date() : null } },
       { new: true, runValidators: true },
-    )
+    ).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" })
     if (!offer) {
       const latest: any = await TalentOffer.findOne(offerAccess).select({ status: 1 }).lean()
       return res.status(latest ? 409 : 404).json({ error: latest?.status === "expired" ? "offer_expired" : latest ? "offer_already_decided" : "talent_offer_not_found" })
@@ -1133,7 +1149,7 @@ export async function markTalentOfferDecisionSeen(req: Request, res: Response) {
   const offerId = String(req.params.offerId || "")
   if (!mongoose.isValidObjectId(offerId)) return res.status(400).json({ error: "invalid_offer_id" })
   try {
-    const offer: any = await TalentOffer.findOne({ _id: offerId, managerUserId: managerId })
+    const offer: any = await TalentOffer.findOne({ _id: offerId, managerUserId: managerId }).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" })
     if (!offer || !await authorizeTalentManagerCreator(managerId, idOf(offer.creatorUserId))) return res.status(404).json({ error: "active_talent_offer_not_found" })
     if ((offer.status === "approved" || offer.status === "declined") && !offer.decisionByManagerUserId && !offer.managerDecisionSeenAt) {
       offer.managerDecisionSeenAt = new Date()
@@ -1273,7 +1289,7 @@ export async function updateTalentOfferDetails(req: Request, res: Response) {
       if (offer.kind === "pr" && fulfillmentUpdate && offer.status !== "approved") return res.status(409).json({ error: "creator_approval_required_before_shipping_update" })
     }
 
-    const updated = await TalentOffer.findOneAndUpdate({ _id: offerId, managerUserId: managerId }, { $set: { ...updates, managerUpdateAt: new Date() } }, { new: true, runValidators: true }).lean()
+    const updated = await TalentOffer.findOneAndUpdate({ _id: offerId, managerUserId: managerId }, { $set: { ...updates, managerUpdateAt: new Date() } }, { new: true, runValidators: true }).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" }).lean()
     if (!updated) return res.status(404).json({ error: "talent_offer_not_found" })
     const creatorChanged = idOf(offer.creatorUserId) !== idOf(updated.creatorUserId)
     if (creatorChanged) {
@@ -1299,7 +1315,7 @@ export async function markTalentOfferPaid(req: Request, res: Response) {
   const offerId = String(req.params.offerId || "")
   if (!mongoose.isValidObjectId(offerId)) return res.status(400).json({ error: "invalid_offer_id" })
   try {
-    const offer: any = await TalentOffer.findOne({ _id: offerId, managerUserId: managerId })
+    const offer: any = await TalentOffer.findOne({ _id: offerId, managerUserId: managerId }).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" })
     if (!offer || !await authorizeTalentManagerCreator(managerId, idOf(offer.creatorUserId))) return res.status(404).json({ error: "active_talent_offer_not_found" })
     if (offer.kind !== "paid") return res.status(409).json({ error: "payout_only_applies_to_paid_offers" })
     if (offer.status !== "approved") return res.status(409).json({ error: "creator_approval_required_before_payout" })
@@ -1425,7 +1441,7 @@ export async function listTalentCreatorConversations(req: Request, res: Response
   if (!mongoose.isValidObjectId(creatorId)) return res.status(400).json({ error: "invalid_creator_id" })
   try {
     if (!await authorizeTalentManagerCreator(managerId, creatorId)) return res.status(404).json({ error: "active_talent_assignment_required" })
-    const conversations: any[] = await Conversation.find({ userId: creatorId, deletedAt: null })
+    const conversations: any[] = await Conversation.find({ userId: creatorId, talentManagerPrivate: true, talentManagerUserId: managerId, deletedAt: null })
       .sort({ lastMessageAt: -1, _id: -1 }).limit(50)
       .select({ _id: 1, brandEmail: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1, createdAt: 1 }).lean()
     const latestMessages: any[] = conversations.length ? await Conversation.aggregate([
@@ -1630,7 +1646,7 @@ export async function setTalentInboxCategory(req: Request, res: Response) {
   const rawCategoryId = req.body?.categoryId == null ? null : String(req.body.categoryId)
   if (!mongoose.isValidObjectId(conversationId) || (rawCategoryId && !mongoose.isValidObjectId(rawCategoryId))) return res.status(400).json({ error: "invalid_id" })
   try {
-    const conversation: any = await Conversation.findOne({ _id: conversationId, deletedAt: null }).select({ userId: 1 }).lean()
+    const conversation: any = await Conversation.findOne({ _id: conversationId, deletedAt: null, talentManagerPrivate: true, talentManagerUserId: managerId }).select({ userId: 1 }).lean()
     if (!conversation || !await authorizeTalentManagerCreator(managerId, idOf(conversation.userId))) return res.status(404).json({ error: "active_talent_assignment_required" })
     if (rawCategoryId && !await TalentInboxCategory.exists({ _id: rawCategoryId, managerUserId: managerId })) return res.status(404).json({ error: "talent_category_not_found" })
     await Conversation.updateOne({ _id: conversationId, userId: conversation.userId }, { $set: { talentCategoryId: rawCategoryId ? new mongoose.Types.ObjectId(rawCategoryId) : null } })
@@ -1649,14 +1665,14 @@ export async function getTalentCreatorConversation(req: Request, res: Response) 
   if (!mongoose.isValidObjectId(creatorId) || !mongoose.isValidObjectId(conversationId)) return res.status(400).json({ error: "invalid_id" })
   try {
     if (!await authorizeTalentManagerCreator(managerId, creatorId)) return res.status(404).json({ error: "active_talent_assignment_required" })
-    const conversation: any = await Conversation.findOne({ _id: conversationId, userId: creatorId, deletedAt: null })
+    const conversation: any = await Conversation.findOne({ _id: conversationId, userId: creatorId, talentManagerPrivate: true, talentManagerUserId: managerId, deletedAt: null })
       .select({ _id: 1, brandEmail: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1 }).lean()
     if (!conversation) return res.status(404).json({ error: "talent_conversation_not_found" })
     await Conversation.updateOne({ _id: conversation._id, userId: creatorId }, { $set: { unreadCount: 0 } })
     const messages: any[] = await Message.find({ conversationId: conversation._id, userId: creatorId }).sort({ createdAt: 1, _id: 1 })
       .select({ direction: 1, fromName: 1, fromAddress: 1, toAddress: 1, subject: 1, html: 1, text: 1, status: 1, sentByTalentManagerUserId: 1, sentAt: 1, createdAt: 1 })
       .lean()
-    return res.json({ ok: true, conversation: { id: idOf(conversation._id), recipient: conversation.brandEmail, subject: conversation.subject, status: conversation.status, messages: messages.map((message: any) => ({ id: idOf(message._id), direction: message.direction, fromName: message.fromName, fromAddress: message.direction === "outbound" ? message.fromAddress : null, subject: message.subject, html: message.direction === "outbound" ? message.html : message.html, text: message.text, status: message.status, sentByManager: idOf(message.sentByTalentManagerUserId) === managerId, sentAt: message.sentAt, createdAt: message.createdAt })) } })
+    return res.json({ ok: true, conversation: { id: idOf(conversation._id), recipient: conversation.brandEmail, subject: conversation.subject, status: conversation.status, messages: messages.map((message: any) => ({ id: idOf(message._id), direction: message.direction, fromName: message.fromName, fromAddress: message.direction === "outbound" ? message.fromAddress : null, subject: message.subject, html: message.direction === "outbound" ? message.html : message.html, text: message.text, status: message.status, sentByManager: idOf(message.sentByTalentManagerUserId) === managerId, sentByPreviousManager: message.direction === "outbound" && Boolean(message.sentByTalentManagerUserId) && idOf(message.sentByTalentManagerUserId) !== managerId, sentAt: message.sentAt, createdAt: message.createdAt })) } })
   } catch (error) {
     console.error("[talent/conversations] detail failed:", error)
     return res.status(500).json({ error: "could_not_load_talent_conversation" })
@@ -1672,7 +1688,7 @@ export async function replyToTalentCreatorConversation(req: Request, res: Respon
   try {
     const creator = await authorizeTalentManagerCreator(managerId, creatorId)
     if (!creator) return res.status(404).json({ error: "active_talent_assignment_required" })
-    const conversation = await Conversation.exists({ _id: conversationId, userId: creatorId, deletedAt: null })
+    const conversation = await Conversation.exists({ _id: conversationId, userId: creatorId, talentManagerPrivate: true, talentManagerUserId: managerId, deletedAt: null })
     if (!conversation) return res.status(404).json({ error: "talent_conversation_not_found" })
     const delegatedRequest: any = Object.create(req)
     delegatedRequest.user = creator

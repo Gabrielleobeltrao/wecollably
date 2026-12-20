@@ -4,6 +4,7 @@ import { FOLLOWUP_LIMITS } from "../lib/followupLimits.js"
 import { Brand } from "../models/brand.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
+import { TalentTemplate } from "../models/talentTemplate.js"
 import { getMailer } from "../services/mailer/index.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { buildSocialVars } from "../lib/socialTemplateVars.js"
@@ -481,23 +482,29 @@ async function processOneConversation(conv: any) {
   const convSteps: any[] = Array.isArray((conv as any).followupSteps) ? (conv as any).followupSteps : []
   const targetStep = convSteps[newIndex - 1] || convSteps[convSteps.length - 1] || null
 
-  let fuTpl: { body: string } | null = null
+  let fuTpl: { body: string; attachments: Array<{ filename: string; content: string; contentType?: string }> } | null = null
   if (targetStep?.mode === "manual" && String(targetStep.body || "").trim()) {
-    fuTpl = { body: String(targetStep.body) }
+    fuTpl = { body: String(targetStep.body), attachments: [] }
   } else if (targetStep?.mode === "template" && targetStep.templateId) {
+    const talentTemplate: any = conv.talentManagerPrivate && conv.talentManagerUserId
+      ? await TalentTemplate.findOne({ _id: targetStep.templateId, managerUserId: conv.talentManagerUserId, type: "followup", $or: [{ availableToAll: true }, { creatorUserIds: conv.userId }] }).lean()
+      : null
     const userTpls: any[] = Array.isArray((user as any).templates) ? (user as any).templates : []
-    const tpl = userTpls.find((t) => String(t?._id || t?.id) === String(targetStep.templateId))
-    if (tpl?.body) fuTpl = { body: tpl.body }
+    const tpl = talentTemplate || userTpls.find((t) => String(t?._id || t?.id) === String(targetStep.templateId))
+    if (tpl?.body) fuTpl = { body: String(targetStep.body || tpl.body), attachments: Array.isArray(tpl.attachments) ? tpl.attachments : [] }
   } else if (targetTplId) {
+    const talentTemplate: any = conv.talentManagerPrivate && conv.talentManagerUserId
+      ? await TalentTemplate.findOne({ _id: targetTplId, managerUserId: conv.talentManagerUserId, type: "followup", $or: [{ availableToAll: true }, { creatorUserIds: conv.userId }] }).lean()
+      : null
     const userTpls: any[] = Array.isArray((user as any).templates) ? (user as any).templates : []
-    const tpl = userTpls.find((t) => String(t?._id || t?.id) === String(targetTplId))
-    if (tpl?.body) fuTpl = { body: tpl.body }
+    const tpl = talentTemplate || userTpls.find((t) => String(t?._id || t?.id) === String(targetTplId))
+    if (tpl?.body) fuTpl = { body: tpl.body, attachments: Array.isArray(tpl.attachments) ? tpl.attachments : [] }
   }
   if (!fuTpl) {
     // Fallback legado: convs antigas (pré-refactor) usavam user.followupTemplates
     const legacy: any[] = Array.isArray((user as any).followupTemplates) ? (user as any).followupTemplates : []
     const legacyTpl = legacy[newIndex - 1] || legacy[legacy.length - 1] || null
-    if (legacyTpl?.body) fuTpl = { body: legacyTpl.body }
+    if (legacyTpl?.body) fuTpl = { body: legacyTpl.body, attachments: [] }
   }
 
   const brand = conv.brandId ? await Brand.findById(conv.brandId).lean() as any : null
@@ -613,6 +620,7 @@ async function processOneConversation(conv: any) {
         messageId:      msg._id.toString(),
         kind:           "followup",
       },
+      ...(fuTpl?.attachments?.length ? { attachments: fuTpl.attachments } : {}),
     }),
     persistAccepted: (result) => Message.updateOne(
       { _id: msg._id, status: "queued" },
@@ -692,7 +700,10 @@ async function processOneOnr(conv: any) {
   // Resolve template (só no modo template — com IA o corpo vem da geração)
   const userTpls: any[] = Array.isArray(user.templates) ? user.templates : []
   const templateId = directConfig.templateId
-  const tpl = userTpls.find((t) => String(t?._id || t?.id) === templateId)
+  const talentTemplate: any = conv.talentManagerPrivate && conv.talentManagerUserId
+    ? await TalentTemplate.findOne({ _id: templateId, managerUserId: conv.talentManagerUserId, type: "opened_noreply", $or: [{ availableToAll: true }, { creatorUserIds: conv.userId }] }).lean()
+    : null
+  const tpl = talentTemplate || userTpls.find((t) => String(t?._id || t?.id) === templateId)
   if (directConfig.mode === "template" && !tpl?.body) {
     await Conversation.updateOne({ _id: conv._id }, { $set: { nextOnrFollowupAt: null, onrSent: true } })
     return
@@ -728,6 +739,7 @@ async function processOneOnr(conv: any) {
 
   const vars = { firstName, companyName, ...buildSocialVars(user as any), ...buildTalentCreatorTemplateVars(user) }
   const rawOnrBody = directConfig.mode === "manual" ? directConfig.body : tpl?.body || ""
+  const onrAttachments = directConfig.mode === "manual" ? [] : Array.isArray(tpl?.attachments) ? tpl.attachments : []
   const renderedHtml = fillPlaceholders(fillCreatorSignatureVariables(rawOnrBody, user), vars)
   const BASE = getPublicApiBaseUrl()
   const trackingId = newTrackingId()
@@ -786,6 +798,7 @@ async function processOneOnr(conv: any) {
       inReplyTo: msg.inReplyTo || undefined, references: msg.references || undefined,
       idempotencyKey: providerIdempotencyKey,
       tags: { conversationId: conv._id.toString(), messageId: msg._id.toString(), kind: "onr_followup" },
+      ...(onrAttachments.length ? { attachments: onrAttachments } : {}),
     }),
     persistAccepted: (result) => Message.updateOne(
       { _id: msg._id, status: "queued" },
