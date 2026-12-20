@@ -85,14 +85,19 @@ export default function TalentPeerChat({ workspace }: TalentPeerChatProps) {
     setError("")
     const chats = await refreshPeerChats()
     if (!chats.length) {
-      setConversation(null)
-      setMobileView("list")
+      const firstContact = contacts[0]
+      if (firstContact) {
+        await openChat(firstContact.targetCreatorId)
+      } else {
+        setConversation(null)
+        setMobileView("list")
+      }
       return
     }
     const mostRecent = chats[0]
     const targetCreatorId = workspace?.manager?.creators.length ? mostRecent.creatorId : undefined
     await openChat(targetCreatorId)
-  }, [openChat, refreshPeerChats, workspace?.manager?.creators.length])
+  }, [contacts, openChat, refreshPeerChats, workspace?.manager?.creators.length])
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -158,7 +163,7 @@ export default function TalentPeerChat({ workspace }: TalentPeerChatProps) {
 
   if (!open) {
     if (!isTalentRoute || !workspace || !contacts.length) return null
-    return <button type="button" onClick={() => void openConversationPanel()} aria-label="Open Talent conversations" title="Talent conversations" className="fixed bottom-[82px] right-4 z-[400] grid h-14 w-14 place-items-center rounded-full border-[3px] border-transparent bg-white text-[#5e51a8] shadow-[0_10px_30px_rgba(58,42,94,0.22)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_36px_rgba(58,42,94,0.30)] sm:bottom-6 sm:right-6" style={{ background: "linear-gradient(#fff,#fff) padding-box, linear-gradient(45deg,#f3bf3f,#e87428,#bf2d99,#5e51a8) border-box" }}><MessageCircle size={24} strokeWidth={2.3} /></button>
+    return <button type="button" onClick={() => void openConversationPanel()} aria-label="Open Talent conversations" title="Talent conversations" className="fixed bottom-[82px] right-4 z-[400] grid h-14 w-14 place-items-center rounded-full border-[3px] border-transparent bg-white text-[#5e51a8] shadow-[0_10px_30px_rgba(58,42,94,0.22)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_36px_rgba(58,42,94,0.30)] sm:bottom-6 sm:right-6" style={{ background: "linear-gradient(#fff,#fff) padding-box, linear-gradient(45deg,#5e51a8,#bd389a) border-box" }}><MessageCircle size={24} strokeWidth={2.3} /></button>
   }
 
   const showConversationList = contacts.length > 0
@@ -171,7 +176,7 @@ export default function TalentPeerChat({ workspace }: TalentPeerChatProps) {
     <section ref={panelRef} aria-label="Talent conversations" className="pointer-events-auto flex h-[100dvh] w-full overflow-hidden border border-[#e8e3ef] bg-white shadow-2xl sm:h-[min(700px,calc(100dvh-48px))] sm:w-[min(900px,calc(100vw-48px))] sm:rounded-[24px] sm:shadow-[0_22px_80px_rgba(35,28,64,0.24)]">
       {showConversationList && <aside aria-label="Talent conversation list" className={`${mobileView === "list" ? "flex" : "hidden md:flex"} w-full shrink-0 flex-col border-r border-[#eeeaf4] bg-[#faf8fd] md:w-[260px]`}>
         <div className="px-4 pb-2 pt-4">
-          <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 className="text-sm font-extrabold text-[#51417a]">Conversations</h2><span className="rounded-full bg-[#f0ebf8] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{peerChats.length}</span></div><label className="relative mt-2 block"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#a39bae]" /><input value={conversationSearch} onChange={(event) => setConversationSearch(event.target.value)} placeholder="Search creators" aria-label="Search Talent conversations" className="h-8 w-full rounded-lg border border-[#e9e5ef] bg-white pl-8 pr-2 text-[11px] text-[#514a66] outline-none placeholder:text-[#aaa4b3] focus:border-[#b7a8d1]" /></label></div>
+          <div className="flex items-start gap-2"><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 className="text-sm font-extrabold text-[#51417a]">Conversations</h2><span className="rounded-full bg-[#f0ebf8] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{peerChats.length}</span></div><label className="relative mt-2 block"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#a39bae]" /><input value={conversationSearch} onChange={(event) => setConversationSearch(event.target.value)} placeholder="Search creators" aria-label="Search Talent conversations" className="h-8 w-full rounded-lg border border-[#e9e5ef] bg-white pl-8 pr-2 text-[11px] text-[#514a66] outline-none placeholder:text-[#aaa4b3] focus:border-[#b7a8d1]" /></label></div><button type="button" onClick={() => setOpen(false)} aria-label="Close Talent conversations" title="Close conversations" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#e8e2ef] bg-white text-[#766f86] transition hover:bg-[#f4eff9] md:hidden"><X size={15} /></button></div>
         </div>
         <nav className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto px-2.5 pb-3">
           {visiblePeerChats.map((row) => {
