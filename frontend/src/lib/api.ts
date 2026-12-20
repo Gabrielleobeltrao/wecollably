@@ -2394,6 +2394,7 @@ export type AdminTalentAccount = {
   name: string
   email: string
   username: string
+  profilePhotoUrl?: string | null
   role?: "Creator" | "Adm" | "Influencer"
   accountStatus?: "active" | "pending"
   talentManagerStatus?: "active" | "paused" | null
@@ -2424,28 +2425,33 @@ export type AdminTalentOverview = {
 }
 
 export type TalentWorkspaceActivity = { sent: number; received: number; sentByManager: number; activeConversations: number; unreadConversations: number; lastActivityAt: string | null }
-export type TalentBrandContact = { brandId: string; brandName: string; firstContactAt: string; latestContactAt: string }
+export type TalentBrandContact = { brandId: string; brandName: string; firstContactAt: string; latestContactAt: string; brandImageUrl?: string | null }
+export type TalentCreatorBrandContactEvent = { id: string; conversationId: string; type: "contact" | "conversation" | "followup"; maskedAddress: string; contactedAt: string; status: string }
+export type TalentCreatorBrandActivity = { brandId: string; brandName: string; brandImageUrl: string | null; recipientCount: number; contactCount: number; receivedCount: number; conversationCount: number; followupCount: number; firstContactAt: string | null; latestContactAt: string | null; latestContactMaskedAddress: string | null; contactDates: string[]; receivedDates: string[]; conversationDates: string[]; followupDates: string[] }
+export type TalentCreatorBrandContactLog = { brandId: string; brandName: string; events: TalentCreatorBrandContactEvent[] }
 export type TalentBrandHistorySummary = { brandId: string; brandName: string; latestContactAt: string; latestCreatorId: string; latestCreatorName: string; contactCount: number }
 export type TalentBrandHistoryContact = { id: string; conversationId: string; creatorId: string; creatorName: string; recipient: string; subject: string; contactedAt: string; status: string; brandId?: string; brandName?: string }
 export type TalentBrandContactHistoryPage = { contacts: TalentBrandHistoryContact[]; page: number; limit: number; total: number; totalPages: number }
 export type TalentOffer = {
-  id: string; creatorId: string; managerId: string; kind: "paid" | "pr"; brandId: string | null; brandName: string;
+  id: string; creatorId: string; managerId: string; kind: "paid" | "pr"; brandId: string | null; brandName: string; brandImageUrl?: string | null;
   title: string; briefing: string; deliverables: string; grossAmount: number | null; currency: string;
   managerCommissionPercent: number; managerCommissionAmount: number | null; creatorNetAmount: number | null;
-  status: "pending" | "approved" | "declined"; creatorDecisionAt: string | null; creatorDecisionNote: string;
+  payoutStatus: "unpaid" | "paid" | "not_applicable"; paidAt: string | null; paidByManagerUserId?: string | null;
+  status: "pending" | "approved" | "declined" | "cancelled" | "expired"; creatorDecisionAt: string | null; creatorDecisionNote: string; decisionByManagerUserId?: string | null; managerDecisionSeenAt?: string | null; managerNeedsReview?: boolean; responseDueAt: string | null;
   expectedDeliveryAt: string | null; deliveryDateStatus: "provided" | "not_provided" | "not_applicable";
   shippingCarrier: string; trackingNumber: string; trackingUrl: string; shippedAt: string | null;
   deliveryNotes: string; managerUpdateAt: string | null; createdAt: string; updatedAt: string;
 }
 export type TalentOfferCreate = {
-  kind: "paid" | "pr"; brandName: string; title: string; briefing: string; deliverables?: string;
-  grossAmount?: number | null; currency?: string; expectedDeliveryAt?: string | null;
+  kind: "paid" | "pr"; brandId?: string | null; brandName: string; title: string; briefing: string; deliverables?: string;
+  grossAmount?: number | null; currency?: string; expectedDeliveryAt?: string | null; responseDueAt: string;
   shippingCarrier?: string; trackingNumber?: string; trackingUrl?: string; shippedAt?: string | null; deliveryNotes?: string;
 }
 export type TalentEmailTemplateType = "initial" | "followup" | "opened_noreply" | "signature"
-export type TalentEmailTemplate = { id: string; name: string; type: TalentEmailTemplateType; signatureKey?: string; subject: string; body: string; createdAt: string; updatedAt: string }
+export type TalentEmailTemplate = { id: string; name: string; type: TalentEmailTemplateType; signatureKey?: string; creatorIds: string[]; defaultCreatorIds?: string[]; availableToAll: boolean; subject: string; body: string; createdAt: string; updatedAt: string }
 export type TalentEmailTemplateVariable = { key: string; label: string; group: string; description: string; sensitive?: boolean }
-export type TalentWorkspaceAccount = Pick<AdminTalentAccount, "id" | "name" | "username">
+export type TalentBrandOutreachCooldown = { creatorId: string; email: string; allowed: boolean; lastSentAt: string | null; nextAllowedAt: string | null; remainingMs: number; cooldownHours: number }
+export type TalentWorkspaceAccount = Pick<AdminTalentAccount, "id" | "name" | "username" | "profilePhotoUrl">
 export type TalentWorkspaceOverview = {
   ok: true
   platformRole: "Creator" | "Adm" | "Influencer"
@@ -2456,6 +2462,7 @@ export type TalentWorkspaceOverview = {
   ownActivity: TalentWorkspaceActivity
   brandContacts: TalentBrandContact[]
   pendingOffersCount: number
+  managerOfferNotificationsCount: number
 }
 export type TalentEmailConversationRow = { id: string; recipient: string; subject: string; status: string; unreadCount: number; lastMessageAt: string; createdAt: string; latest: null | { direction: "inbound" | "outbound"; text: string; createdAt: string; status: string } }
 export type TalentManagerInboxRow = TalentEmailConversationRow & {
@@ -2480,10 +2487,24 @@ export type TalentPeerChatConversation = { id: string; title: string; updatedAt:
 export type TalentPeerChatListItem = { id: string; relationshipId: string; creatorId: string; partner: TalentWorkspaceAccount; unreadCount: number; lastMessageAt: string; preview: string }
 
 export async function getMyTalentWorkspace(): Promise<TalentWorkspaceOverview> {
-  const res = await apiFetch(`${BASE_URL}/talent/me`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const res = await apiFetch(`${BASE_URL}/talent/me`, { method: "GET", cache: "no-store" })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not load Talent workspace")
   return data as TalentWorkspaceOverview
+}
+
+export async function listMyTalentBrandActivity(): Promise<TalentCreatorBrandActivity[]> {
+  const res = await apiFetch(`${BASE_URL}/talent/my/brand-activity`, { method: "GET", cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load brand activity")
+  return Array.isArray(data?.brands) ? data.brands as TalentCreatorBrandActivity[] : []
+}
+
+export async function getMyTalentBrandContactLog(brandId: string): Promise<TalentCreatorBrandContactLog> {
+  const res = await apiFetch(`${BASE_URL}/talent/my/brand-activity/${encodeURIComponent(brandId)}`, { method: "GET", cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load brand contact log")
+  return data as TalentCreatorBrandContactLog
 }
 
 export async function listTalentEmailTemplates(): Promise<TalentEmailTemplate[]> {
@@ -2500,10 +2521,25 @@ export async function listTalentEmailTemplateVariables(): Promise<TalentEmailTem
   return Array.isArray(data.variables) ? data.variables as TalentEmailTemplateVariable[] : []
 }
 
-export async function saveTalentEmailTemplate(input: { id?: string; name: string; type?: TalentEmailTemplateType; subject: string; body: string }): Promise<TalentEmailTemplate> {
+export async function getTalentBrandOutreachCooldown(creatorIds: string[], emails: string[]): Promise<TalentBrandOutreachCooldown[]> {
+  const query = new URLSearchParams({ creatorIds: creatorIds.join(","), emails: emails.join(",") })
+  const res = await apiFetch(`${BASE_URL}/talent/brand-outreach/cooldown?${query}`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not check Talent outreach cooldown")
+  return Array.isArray(data.cooldowns) ? data.cooldowns as TalentBrandOutreachCooldown[] : []
+}
+
+export async function saveTalentEmailTemplate(input: { id?: string; name: string; type?: TalentEmailTemplateType; creatorIds?: string[]; availableToAll?: boolean; subject: string; body: string }): Promise<TalentEmailTemplate> {
   const res = await apiFetch(`${BASE_URL}/talent/templates`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(input), globalLoading: false })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not save email template")
+  return data.template as TalentEmailTemplate
+}
+
+export async function setTalentEmailTemplateDefault(templateId: string, creatorId: string): Promise<TalentEmailTemplate> {
+  const res = await apiFetch(`${BASE_URL}/talent/templates/${encodeURIComponent(templateId)}/default`, { method: "PATCH", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ creatorId }), globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not set the creator’s default template")
   return data.template as TalentEmailTemplate
 }
 
@@ -2560,14 +2596,28 @@ export async function createTalentOffer(creatorId: string, offer: TalentOfferCre
   return data.offer as TalentOffer
 }
 
-export async function decideTalentOffer(offerId: string, decision: "approved" | "declined", note = ""): Promise<TalentOffer> {
+export async function decideTalentOffer(offerId: string, decision: "approved" | "declined" | "cancelled", note = ""): Promise<TalentOffer> {
   const res = await apiFetch(`${BASE_URL}/talent/offers/${encodeURIComponent(offerId)}/decision`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ decision, note }), globalLoading: false })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not update Talent offer")
   return data.offer as TalentOffer
 }
 
-export async function updateTalentOfferDetails(offerId: string, update: Pick<TalentOfferCreate, "expectedDeliveryAt" | "shippingCarrier" | "trackingNumber" | "trackingUrl" | "shippedAt" | "deliveryNotes">): Promise<TalentOffer> {
+export async function markTalentOfferDecisionSeen(offerId: string): Promise<TalentOffer> {
+  const res = await apiFetch(`${BASE_URL}/talent/offers/${encodeURIComponent(offerId)}/decision-seen`, { method: "POST", headers: authHeaders(), globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update Talent offer notification")
+  return data.offer as TalentOffer
+}
+
+export async function markTalentOfferPaid(offerId: string): Promise<TalentOffer> {
+  const res = await apiFetch(`${BASE_URL}/talent/offers/${encodeURIComponent(offerId)}/mark-paid`, { method: "POST", headers: authHeaders(), globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not mark Talent offer as paid")
+  return data.offer as TalentOffer
+}
+
+export async function updateTalentOfferDetails(offerId: string, update: Partial<Pick<TalentOfferCreate, "title" | "briefing" | "deliverables" | "grossAmount" | "currency" | "expectedDeliveryAt" | "shippingCarrier" | "trackingNumber" | "trackingUrl" | "shippedAt" | "deliveryNotes">> & { creatorId?: string; kind?: "paid" | "pr"; brandId?: string | null; brandName?: string; responseDueAt?: string }): Promise<TalentOffer> {
   const res = await apiFetch(`${BASE_URL}/talent/offers/${encodeURIComponent(offerId)}`, { method: "PATCH", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(update), globalLoading: false })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not update Talent offer details")

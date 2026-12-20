@@ -21,22 +21,36 @@ import { normalizeUsername, validateUsername, isUsernameAvailable } from "../lib
 import { parseCreatorFeaturedVideoUrl, resolveCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
 import { PROFILE_BANNER_THEMES, getMinimumPlanForProfileBanner, isTalentProfileBannerTheme, normalizeTalentProfileBannerTheme, planMeetsMinimum } from "../config/planCatalog.js"
 import { hasActiveTalentUserEmailAccess } from "../services/emailQuotaUsage.js"
+import { getCooldownFor, MANUAL_COOLDOWN_HOURS } from "../services/manualCooldown.js"
+import { isPlatformEmailAddress } from "../services/internalEmail.js"
 
 const idOf = (value: unknown) => String(value || "")
 const currentUserId = (req: Request) => idOf((req.user as any)?._id)
 const accountName = (user: any) => [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim() || String(user?.email || "Creator")
-const safeAccount = (user: any) => ({ id: idOf(user?._id), name: accountName(user), username: String(user?.username || "") })
+const safeAccount = (user: any) => {
+  const slug = String(user?.publicProfile?.slug || user?.username || "").trim().toLowerCase()
+  const profilePhotoUrl = user?.profilePhotoMime && slug
+    ? `/user/public-profile/${encodeURIComponent(slug)}/photo?v=${encodeURIComponent(String(user.updatedAt?.getTime?.() || Date.now()))}`
+    : null
+  return { id: idOf(user?._id), name: accountName(user), username: String(user?.username || ""), profilePhotoUrl }
+}
 const TALENT_MANAGER_COMMISSION_PERCENT = 20
 
 function serializeTalentOffer(offer: any) {
   return {
     id: idOf(offer._id), creatorId: idOf(offer.creatorUserId), managerId: idOf(offer.managerUserId),
-    kind: offer.kind, brandId: offer.brandId ? idOf(offer.brandId) : null, brandName: offer.brandName,
+    kind: offer.kind, brandId: offer.brandId ? idOf(offer.brandId?._id || offer.brandId) : null, brandName: offer.brandName,
+    brandImageUrl: offer.brandId && typeof offer.brandId === "object" ? offer.brandId.imageUrl || null : null,
     title: offer.title, briefing: offer.briefing, deliverables: offer.deliverables,
     grossAmount: offer.grossAmount, currency: offer.currency,
     managerCommissionPercent: offer.managerCommissionPercent, managerCommissionAmount: offer.managerCommissionAmount,
-    creatorNetAmount: offer.creatorNetAmount, status: offer.status, creatorDecisionAt: offer.creatorDecisionAt,
-    creatorDecisionNote: offer.creatorDecisionNote, expectedDeliveryAt: offer.expectedDeliveryAt,
+    creatorNetAmount: offer.creatorNetAmount, payoutStatus: offer.payoutStatus || (offer.kind === "paid" ? "unpaid" : "not_applicable"),
+    paidAt: offer.paidAt || null, paidByManagerUserId: offer.paidByManagerUserId ? idOf(offer.paidByManagerUserId) : null,
+    status: offer.status, creatorDecisionAt: offer.creatorDecisionAt,
+    creatorDecisionNote: offer.creatorDecisionNote, decisionByManagerUserId: offer.decisionByManagerUserId ? idOf(offer.decisionByManagerUserId) : null,
+    managerDecisionSeenAt: offer.managerDecisionSeenAt || null,
+    managerNeedsReview: (offer.status === "approved" || offer.status === "declined") && !offer.decisionByManagerUserId && !offer.managerDecisionSeenAt,
+    responseDueAt: offer.responseDueAt || null, expectedDeliveryAt: offer.expectedDeliveryAt,
     deliveryDateStatus: offer.deliveryDateStatus, shippingCarrier: offer.shippingCarrier,
     trackingNumber: offer.trackingNumber, trackingUrl: offer.trackingUrl, shippedAt: offer.shippedAt,
     deliveryNotes: offer.deliveryNotes, managerUpdateAt: offer.managerUpdateAt,
@@ -118,14 +132,20 @@ async function getTalentBrandContacts(creatorId: string, managerIds: string[]) {
   ])
   if (!contacts.length) return []
 
-  const brands = await Brand.find({ _id: { $in: contacts.map((contact: any) => contact._id) } }).select({ name: 1 }).lean()
+  const brands = await Brand.find({ _id: { $in: contacts.map((contact: any) => contact._id) } }).select({ name: 1, imageMime: 1, updatedAt: 1 }).lean()
   const nameById = new Map((brands as any[]).map((brand) => [idOf(brand._id), String(brand.name || "Brand")]))
-  return contacts.map((contact: any) => ({
-    brandId: idOf(contact._id),
-    brandName: nameById.get(idOf(contact._id)) || "Brand",
-    firstContactAt: contact.firstContactAt,
-    latestContactAt: contact.latestContactAt,
-  }))
+  const brandById = new Map((brands as any[]).map((brand) => [idOf(brand._id), brand]))
+  return contacts.map((contact: any) => {
+    const brand: any = brandById.get(idOf(contact._id))
+    const imageVersion = brand?.updatedAt ? new Date(brand.updatedAt).getTime() : 0
+    return {
+      brandId: idOf(contact._id),
+      brandName: nameById.get(idOf(contact._id)) || "Brand",
+      firstContactAt: contact.firstContactAt,
+      latestContactAt: contact.latestContactAt,
+      brandImageUrl: brand?.imageMime ? `/brands/${idOf(contact._id)}/image/file?v=${imageVersion}` : null,
+    }
+  })
 }
 
 async function authorizeTalentManagerCreator(managerId: string, creatorId: string) {
@@ -646,7 +666,7 @@ export async function getMyTalentWorkspace(req: Request, res: Response) {
     const ids = [...new Set([...visibleLinks.map((link: any) => idOf(link.creatorUserId)), ...creatorLinks.map((link: any) => idOf(link.managerUserId))])]
     const managerIds = [...new Set(creatorLinks.map((link: any) => idOf(link.managerUserId)))].filter((id): id is string => mongoose.isValidObjectId(id))
     const [users, managerStatuses] = await Promise.all([
-      ids.length ? User.find({ _id: { $in: ids.map((id) => new mongoose.Types.ObjectId(id)) } }).select({ firstName: 1, lastName: 1, username: 1, email: 1, status: 1 }).lean() : [],
+      ids.length ? User.find({ _id: { $in: ids.map((id) => new mongoose.Types.ObjectId(id)) } }).select({ firstName: 1, lastName: 1, username: 1, email: 1, status: 1, profilePhotoMime: 1, updatedAt: 1, "publicProfile.slug": 1 }).lean() : [],
       managerIds.length ? TalentManager.find({ managerUserId: { $in: managerIds.map((id) => new mongoose.Types.ObjectId(id)) } }).select({ managerUserId: 1, status: 1 }).lean() : [],
     ])
     const userById = new Map((users as any[]).map((user) => [idOf(user._id), user]))
@@ -667,15 +687,143 @@ export async function getMyTalentWorkspace(req: Request, res: Response) {
     const activeManagerIds: string[] = [...new Set<string>(creatorLinks
       .filter((link: any) => link.status === "active" && managerStatusById.get(idOf(link.managerUserId)) === "active")
       .map((link: any) => idOf(link.managerUserId)))]
-    const [ownActivity, brandContacts, pendingOffersCount] = await Promise.all([
+    await TalentOffer.updateMany({ creatorUserId: userId, status: "pending", responseDueAt: { $ne: null, $lte: new Date() } }, { $set: { status: "expired" } })
+    const [ownActivity, brandContacts, pendingOffersCount, managerOfferNotificationsCount] = await Promise.all([
       getActivityByCreator([userId]).then((activity) => activity.get(userId)),
       getTalentBrandContacts(userId, activeManagerIds),
       TalentOffer.countDocuments({ creatorUserId: userId, status: "pending" }),
+      TalentOffer.countDocuments({ managerUserId: userId, status: { $in: ["approved", "declined"] }, decisionByManagerUserId: null, managerDecisionSeenAt: null }),
     ])
-    return res.json({ ok: true, platformRole: String((req.user as any)?.role || "Creator"), creatorWorkspace: true, talentRoles: [ ...(managerDoc ? ["manager"] : []), ...(creatorLinks.length ? ["creator"] : []) ], manager, creatorViews, ownActivity, brandContacts, pendingOffersCount })
+    return res.json({ ok: true, platformRole: String((req.user as any)?.role || "Creator"), creatorWorkspace: true, talentRoles: [ ...(managerDoc ? ["manager"] : []), ...(creatorLinks.length ? ["creator"] : []) ], manager, creatorViews, ownActivity, brandContacts, pendingOffersCount, managerOfferNotificationsCount })
   } catch (error) {
     console.error("[talent/workspace] overview failed:", error)
     return res.status(500).json({ error: "could_not_load_talent_workspace" })
+  }
+}
+
+/** Read-only brand outreach activity for the signed-in Talent creator. */
+function maskTalentContactEmail(rawValue: unknown) {
+  const email = String(rawValue || "").trim().toLowerCase()
+  const at = email.lastIndexOf("@")
+  if (at <= 0 || at === email.length - 1) return "Address unavailable"
+  const local = email.slice(0, at)
+  const domain = email.slice(at + 1)
+  return `${local.slice(0, Math.min(3, local.length))}***@${domain}`
+}
+
+async function getTalentCreatorActiveManagerIds(creatorId: string) {
+  const links: any[] = await TalentRelationship.find({ creatorUserId: creatorId, status: "active" }).select({ managerUserId: 1 }).lean()
+  const linkedManagerIds = links.map((link) => idOf(link.managerUserId)).filter((id) => mongoose.isValidObjectId(id))
+  const activeManagers: any[] = linkedManagerIds.length
+    ? await TalentManager.find({ managerUserId: { $in: linkedManagerIds }, status: "active" }).select({ managerUserId: 1 }).lean()
+    : []
+  return activeManagers.map((manager) => new mongoose.Types.ObjectId(idOf(manager.managerUserId)))
+}
+
+/** Returns brand-level outreach and reply counts; no subjects or message contents are exposed. */
+export async function listMyTalentBrandActivity(req: Request, res: Response) {
+  if (!isCreatorWorkspaceAccount(req.user)) return res.status(403).json({ error: "creator_account_required" })
+  const creatorId = currentUserId(req)
+  try {
+    const managerIds = await getTalentCreatorActiveManagerIds(creatorId)
+    if (!managerIds.length) return res.json({ ok: true, brands: [] })
+    const creatorObjectId = new mongoose.Types.ObjectId(creatorId)
+    const stats: any[] = await Message.aggregate([
+      { $match: { userId: creatorObjectId, direction: { $in: ["outbound", "inbound"] }, $or: [{ direction: "outbound", sentByTalentManagerUserId: { $in: managerIds }, status: { $in: ["sent", "delivered"] } }, { direction: "inbound", status: "received" }] } },
+      { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
+      { $unwind: "$conversation" },
+      { $match: { "conversation.userId": creatorObjectId, "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": { $in: managerIds }, "conversation.brandId": { $ne: null }, "conversation.deletedAt": null } },
+      { $group: {
+        _id: { brandId: "$conversation.brandId", conversationId: "$conversationId" },
+        contactCount: { $sum: { $cond: [{ $and: [{ $eq: ["$direction", "outbound"] }, { $ne: ["$isFollowup", true] }] }, 1, 0] } },
+        followupCount: { $sum: { $cond: [{ $and: [{ $eq: ["$direction", "outbound"] }, { $eq: ["$isFollowup", true] }] }, 1, 0] } },
+        receivedCount: { $sum: { $cond: [{ $eq: ["$direction", "inbound"] }, 1, 0] } },
+        conversationCount: { $max: { $cond: [{ $eq: ["$direction", "inbound"] }, 1, 0] } },
+        contactEntries: { $push: { $cond: [{ $and: [{ $eq: ["$direction", "outbound"] }, { $ne: ["$isFollowup", true] }] }, { contactedAt: { $ifNull: ["$sentAt", "$createdAt"] }, address: "$toAddress" }, null] } },
+        recipientAddresses: { $addToSet: { $cond: [{ $eq: ["$direction", "outbound"] }, "$toAddress", null] } },
+        followupDates: { $push: { $cond: [{ $and: [{ $eq: ["$direction", "outbound"] }, { $eq: ["$isFollowup", true] }] }, { $ifNull: ["$sentAt", "$createdAt"] }, null] } },
+        receivedDates: { $push: { $cond: [{ $eq: ["$direction", "inbound"] }, "$createdAt", null] } },
+        conversationDate: { $max: { $cond: [{ $eq: ["$direction", "inbound"] }, "$createdAt", null] } },
+      } },
+    ])
+    if (!stats.length) return res.json({ ok: true, brands: [] })
+    const grouped = new Map<string, any>()
+    for (const row of stats) {
+      const brandId = idOf(row._id.brandId)
+      const contactEntries = (row.contactEntries || []).filter(Boolean)
+      const entry = grouped.get(brandId) || { brandId, contactCount: 0, conversationCount: 0, receivedCount: 0, followupCount: 0, contactDates: [], contactEntries: [], recipientAddresses: new Set<string>(), followupDates: [], conversationDates: [], receivedDates: [] }
+      entry.contactCount += Number(row.contactCount || 0)
+      entry.conversationCount += Number(row.conversationCount || 0)
+      entry.receivedCount += Number(row.receivedCount || 0)
+      entry.followupCount += Number(row.followupCount || 0)
+      entry.contactEntries.push(...contactEntries)
+      for (const address of row.recipientAddresses || []) if (typeof address === "string" && address.trim()) entry.recipientAddresses.add(address.trim().toLowerCase())
+      entry.contactDates.push(...contactEntries.map((contact: any) => contact.contactedAt))
+      entry.followupDates.push(...(row.followupDates || []).filter(Boolean))
+      if (row.conversationDate) entry.conversationDates.push(row.conversationDate)
+      entry.receivedDates.push(...(row.receivedDates || []).filter(Boolean))
+      grouped.set(brandId, entry)
+    }
+    const rows = [...grouped.values()].map((brand) => {
+      brand.contactDates.sort((left: Date, right: Date) => new Date(left).getTime() - new Date(right).getTime())
+      brand.contactEntries.sort((left: any, right: any) => new Date(left.contactedAt).getTime() - new Date(right.contactedAt).getTime())
+      brand.followupDates.sort((left: Date, right: Date) => new Date(left).getTime() - new Date(right).getTime())
+      brand.conversationDates.sort((left: Date, right: Date) => new Date(left).getTime() - new Date(right).getTime())
+      brand.receivedDates.sort((left: Date, right: Date) => new Date(left).getTime() - new Date(right).getTime())
+      brand.firstContactAt = brand.contactDates[0] || null
+      brand.latestContactAt = brand.contactDates[brand.contactDates.length - 1] || null
+      brand.latestContactMaskedAddress = brand.contactEntries.length ? maskTalentContactEmail(brand.contactEntries[brand.contactEntries.length - 1].address) : null
+      brand.recipientCount = brand.recipientAddresses.size
+      delete brand.recipientAddresses
+      delete brand.contactEntries
+      return brand
+    })
+    const brandDocs: any[] = await Brand.find({ _id: { $in: rows.map((brand) => new mongoose.Types.ObjectId(brand.brandId)) } }).select({ name: 1, imageMime: 1, updatedAt: 1 }).lean()
+    const brandById = new Map(brandDocs.map((brand) => [idOf(brand._id), brand]))
+    const result = rows.map((row) => {
+      const brand = brandById.get(row.brandId)
+      return { ...row, brandName: String(brand?.name || "Brand"), brandImageUrl: brand?.imageMime ? `/brands/${row.brandId}/image/file?v=${encodeURIComponent(String(brand.updatedAt?.getTime?.() || Date.now()))}` : null }
+    }).sort((left, right) => new Date(right.latestContactAt || 0).getTime() - new Date(left.latestContactAt || 0).getTime())
+    return res.json({ ok: true, brands: result })
+  } catch (error) {
+    console.error("[talent/brand-activity] list failed:", error)
+    return res.status(500).json({ error: "could_not_load_talent_brand_activity" })
+  }
+}
+
+/** Returns a masked, metadata-only contact/reply log for one brand. */
+export async function getMyTalentBrandContactLog(req: Request, res: Response) {
+  if (!isCreatorWorkspaceAccount(req.user)) return res.status(403).json({ error: "creator_account_required" })
+  const creatorId = currentUserId(req)
+  const brandId = String(req.params.brandId || "")
+  if (!mongoose.isValidObjectId(brandId)) return res.status(400).json({ error: "invalid_brand_id" })
+  try {
+    const managerIds = await getTalentCreatorActiveManagerIds(creatorId)
+    if (!managerIds.length) return res.status(404).json({ error: "brand_contact_log_not_found" })
+    const creatorObjectId = new mongoose.Types.ObjectId(creatorId)
+    const conversations: any[] = await Conversation.find({ userId: creatorObjectId, talentManagerPrivate: true, talentManagerUserId: { $in: managerIds }, brandId: new mongoose.Types.ObjectId(brandId), deletedAt: null }).select({ _id: 1 }).limit(2000).lean()
+    if (!conversations.length) return res.status(404).json({ error: "brand_contact_log_not_found" })
+    const messages: any[] = await Message.find({
+      userId: creatorObjectId,
+      conversationId: { $in: conversations.map((conversation) => conversation._id) },
+      $or: [
+        { direction: "outbound", sentByTalentManagerUserId: { $in: managerIds }, status: { $in: ["sent", "delivered"] } },
+        { direction: "inbound", status: "received" },
+      ],
+    }).sort({ sentAt: 1, createdAt: 1, _id: 1 }).limit(1000).select({ direction: 1, toAddress: 1, fromAddress: 1, isFollowup: 1, status: 1, sentAt: 1, createdAt: 1 }).lean()
+    const brand: any = await Brand.findById(brandId).select({ name: 1 }).lean()
+    const events = messages.map((message) => ({
+      id: idOf(message._id),
+      conversationId: idOf(message.conversationId),
+      type: message.direction === "inbound" ? "conversation" : message.isFollowup ? "followup" : "contact",
+      maskedAddress: maskTalentContactEmail(message.direction === "inbound" ? message.fromAddress : message.toAddress),
+      contactedAt: message.sentAt || message.createdAt,
+      status: String(message.status || ""),
+    }))
+    return res.json({ ok: true, brandId, brandName: String(brand?.name || "Brand"), events })
+  } catch (error) {
+    console.error("[talent/brand-activity] log failed:", error)
+    return res.status(500).json({ error: "could_not_load_talent_brand_contact_log" })
   }
 }
 
@@ -686,26 +834,27 @@ export async function listTalentOffers(req: Request, res: Response) {
   const creatorId = String(req.query.creatorId || "")
   const view = String(req.query.view || "")
   try {
+    await TalentOffer.updateMany({ $or: [{ managerUserId: currentId }, { creatorUserId: currentId }], status: "pending", responseDueAt: { $ne: null, $lte: new Date() } }, { $set: { status: "expired" } })
     if (creatorId) {
       if (!mongoose.isValidObjectId(creatorId)) return res.status(400).json({ error: "invalid_creator_id" })
       if (!await authorizeTalentManagerCreator(currentId, creatorId)) return res.status(404).json({ error: "active_talent_assignment_required" })
-      const offers = await TalentOffer.find({ creatorUserId: creatorId }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
+      const offers = await TalentOffer.find({ creatorUserId: creatorId }).populate({ path: "brandId", select: "name imageUrl" }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
       return res.json({ ok: true, offers: offers.map(serializeTalentOffer) })
     }
 
     if (view === "creator") {
-      const offers = await TalentOffer.find({ creatorUserId: currentId }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
+      const offers = await TalentOffer.find({ creatorUserId: currentId }).populate({ path: "brandId", select: "name imageUrl" }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
       return res.json({ ok: true, offers: offers.map(serializeTalentOffer) })
     }
     const manager = await TalentManager.findOne({ managerUserId: currentId, status: "active" }).select({ _id: 1 }).lean()
     if (manager) {
       const links: any[] = await TalentRelationship.find({ managerUserId: currentId, status: "active" }).select({ creatorUserId: 1 }).lean()
       const creatorIds = links.map((link) => link.creatorUserId)
-      const offers = creatorIds.length ? await TalentOffer.find({ managerUserId: currentId, creatorUserId: { $in: creatorIds } }).sort({ updatedAt: -1, _id: -1 }).limit(1000).lean() : []
+      const offers = creatorIds.length ? await TalentOffer.find({ managerUserId: currentId, creatorUserId: { $in: creatorIds } }).populate({ path: "brandId", select: "name imageUrl" }).sort({ updatedAt: -1, _id: -1 }).limit(1000).lean() : []
       return res.json({ ok: true, offers: offers.map(serializeTalentOffer) })
     }
 
-    const offers = await TalentOffer.find({ creatorUserId: currentId }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
+    const offers = await TalentOffer.find({ creatorUserId: currentId }).populate({ path: "brandId", select: "name imageUrl" }).sort({ updatedAt: -1, _id: -1 }).limit(500).lean()
     return res.json({ ok: true, offers: offers.map(serializeTalentOffer) })
   } catch (error) {
     console.error("[talent/offers] list failed:", error)
@@ -861,7 +1010,8 @@ export async function createTalentOffer(req: Request, res: Response) {
   if (!mongoose.isValidObjectId(creatorId)) return res.status(400).json({ error: "invalid_creator_id" })
   const body = req.body && typeof req.body === "object" ? req.body : {}
   const kind = body.kind === "paid" || body.kind === "pr" ? body.kind : null
-  const brandName = String(body.brandName || "").trim()
+  const brandId = body.brandId ? String(body.brandId) : ""
+  let brandName = String(body.brandName || "").trim()
   const title = String(body.title || "").trim()
   const briefing = String(body.briefing || "").trim()
   const deliverables = String(body.deliverables || "").trim()
@@ -869,6 +1019,7 @@ export async function createTalentOffer(req: Request, res: Response) {
   const grossAmount = body.grossAmount === "" || body.grossAmount == null ? null : Number(body.grossAmount)
   const normalizedGrossAmount = grossAmount == null || !Number.isFinite(grossAmount) ? grossAmount : Math.round(grossAmount * 100) / 100
   if (!kind) return res.status(400).json({ error: "invalid_offer_kind" })
+  if (brandId && !mongoose.isValidObjectId(brandId)) return res.status(400).json({ error: "invalid_brand_id" })
   if (brandName.length < 2 || brandName.length > 120) return res.status(400).json({ error: "invalid_brand_name" })
   if (title.length < 2 || title.length > 160) return res.status(400).json({ error: "invalid_offer_title" })
   if (!briefing || briefing.length > 12000) return res.status(400).json({ error: "invalid_offer_briefing" })
@@ -880,6 +1031,9 @@ export async function createTalentOffer(req: Request, res: Response) {
   if (expectedDeliveryAt === undefined) return res.status(400).json({ error: "invalid_expected_delivery_date" })
   const shippedAt = parseOptionalDate(body.shippedAt)
   if (shippedAt === undefined) return res.status(400).json({ error: "invalid_shipped_date" })
+  const responseDueAt = parseOptionalDate(body.responseDueAt)
+  if (!responseDueAt) return res.status(400).json({ error: "response_deadline_required" })
+  if (responseDueAt.getTime() <= Date.now()) return res.status(400).json({ error: "response_deadline_must_be_future" })
   const trackingUrl = String(body.trackingUrl || "").trim()
   if (trackingUrl) {
     try { const parsed = new URL(trackingUrl); if (!["https:", "http:"].includes(parsed.protocol)) throw new Error() }
@@ -888,19 +1042,24 @@ export async function createTalentOffer(req: Request, res: Response) {
   try {
     const creator = await authorizeTalentManagerCreator(managerId, creatorId)
     if (!creator) return res.status(404).json({ error: "active_talent_assignment_required" })
+    const linkedBrand: any = brandId ? await Brand.findById(brandId).select({ name: 1 }).lean() : null
+    if (brandId && !linkedBrand) return res.status(404).json({ error: "brand_not_found" })
+    if (linkedBrand) brandName = String(linkedBrand.name || brandName)
     const relationship: any = await TalentRelationship.findOne({ managerUserId: managerId, creatorUserId: creatorId, status: "active" }).select({ _id: 1 }).lean()
     if (!relationship) return res.status(404).json({ error: "active_talent_assignment_required" })
     const commissionAmount = kind === "paid" ? Math.round(Number(normalizedGrossAmount) * TALENT_MANAGER_COMMISSION_PERCENT) / 100 : null
     const creatorNetAmount = kind === "paid" ? Math.round((Number(normalizedGrossAmount) - Number(commissionAmount)) * 100) / 100 : null
     const offer = await TalentOffer.create({
       managerUserId: managerId, creatorUserId: creatorId, relationshipId: relationship._id,
-      kind, brandName, title, briefing, deliverables,
+      kind, brandId: linkedBrand?._id || null, brandName, title, briefing, deliverables,
       grossAmount: kind === "paid" ? Number(normalizedGrossAmount) : null,
       currency: kind === "paid" ? currency : "USD",
       managerCommissionPercent: kind === "paid" ? TALENT_MANAGER_COMMISSION_PERCENT : 0,
       managerCommissionAmount: commissionAmount, creatorNetAmount,
-      expectedDeliveryAt: kind === "pr" ? expectedDeliveryAt : null,
-      deliveryDateStatus: kind === "pr" ? expectedDeliveryAt ? "provided" : "not_provided" : "not_applicable",
+      payoutStatus: kind === "paid" ? "unpaid" : "not_applicable",
+      responseDueAt,
+      expectedDeliveryAt,
+      deliveryDateStatus: expectedDeliveryAt ? "provided" : kind === "pr" ? "not_provided" : "not_applicable",
       shippingCarrier: String(body.shippingCarrier || "").trim().slice(0, 120),
       trackingNumber: String(body.trackingNumber || "").trim().slice(0, 200),
       trackingUrl, shippedAt: shippedAt || null,
@@ -918,30 +1077,48 @@ export async function createTalentOffer(req: Request, res: Response) {
   }
 }
 
-/** The creator explicitly approves or declines a pending offer. */
+/** The creator or their active Talent manager approves or declines a pending offer. */
 export async function decideTalentOffer(req: Request, res: Response) {
   if (!isCreatorWorkspaceAccount(req.user)) return res.status(403).json({ error: "creator_account_required" })
-  const creatorId = currentUserId(req)
+  const actorId = currentUserId(req)
   const offerId = String(req.params.offerId || "")
   const decision = req.body?.decision
   if (!mongoose.isValidObjectId(offerId)) return res.status(400).json({ error: "invalid_offer_id" })
-  if (decision !== "approved" && decision !== "declined") return res.status(400).json({ error: "invalid_offer_decision" })
+  if (decision !== "approved" && decision !== "declined" && decision !== "cancelled") return res.status(400).json({ error: "invalid_offer_decision" })
   const decisionNote = String(req.body?.note || "").trim()
   if (decisionNote.length > 2000) return res.status(400).json({ error: "offer_decision_note_too_long" })
   try {
+    const existing: any = await TalentOffer.findById(offerId).lean()
+    if (!existing) return res.status(404).json({ error: "talent_offer_not_found" })
+    const isCreator = idOf(existing.creatorUserId) === actorId
+    const isManager = idOf(existing.managerUserId) === actorId && !!await authorizeTalentManagerCreator(actorId, idOf(existing.creatorUserId))
+    if (!isCreator && !isManager) return res.status(404).json({ error: "talent_offer_not_found" })
+    if (isCreator && (decision === "cancelled" || existing.status !== "pending")) return res.status(decision === "cancelled" ? 403 : 409).json({ error: decision === "cancelled" ? "manager_action_required" : existing.status === "expired" ? "offer_expired" : "offer_already_decided" })
+    if (isManager && existing.status === "expired") return res.status(409).json({ error: "edit_offer_to_reopen_expired_offer" })
+    if (isManager && decision === "cancelled" && existing.status !== "pending" && existing.status !== "approved") return res.status(409).json({ error: "offer_cannot_be_cancelled" })
+    const offerAccess = isManager ? { _id: offerId, managerUserId: actorId } : { _id: offerId, creatorUserId: actorId }
+    if (existing.status === "pending") await TalentOffer.updateOne({ ...offerAccess, status: "pending", responseDueAt: { $ne: null, $lte: new Date() } }, { $set: { status: "expired" } })
+    const decisionWindow = existing.status === "pending" ? { $or: [{ responseDueAt: null }, { responseDueAt: { $gt: new Date() } }] } : {}
     const offer: any = await TalentOffer.findOneAndUpdate(
-      { _id: offerId, creatorUserId: creatorId, status: "pending" },
-      { $set: { status: decision, creatorDecisionAt: new Date(), creatorDecisionNote: decisionNote } },
+      { ...offerAccess, status: existing.status, ...decisionWindow },
+      { $set: { status: decision, creatorDecisionAt: new Date(), creatorDecisionNote: decisionNote, decisionByManagerUserId: isManager ? actorId : null, managerDecisionSeenAt: isManager ? new Date() : null } },
       { new: true, runValidators: true },
     )
     if (!offer) {
-      const exists = await TalentOffer.exists({ _id: offerId, creatorUserId: creatorId })
-      return res.status(exists ? 409 : 404).json({ error: exists ? "offer_already_decided" : "talent_offer_not_found" })
+      const latest: any = await TalentOffer.findOne(offerAccess).select({ status: 1 }).lean()
+      return res.status(latest ? 409 : 404).json({ error: latest?.status === "expired" ? "offer_expired" : latest ? "offer_already_decided" : "talent_offer_not_found" })
     }
-    void sendPushOnce(idOf(offer.managerUserId), `talent:offer:decision:${idOf(offer._id)}:${decision}`, "collabs", {
-      title: decision === "approved" ? "Creator approved your offer" : "Creator declined your offer",
-      body: `${offer.brandName}: ${offer.title}`.slice(0, 150), url: "/talent/offers",
-    }).catch((error) => console.warn("[talent/offers] manager notification failed:", error?.message || error))
+    if (isManager) {
+      void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:manager-decision:${idOf(offer._id)}:${decision}:${Date.now()}`, "collabs", {
+        title: decision === "approved" ? "Your manager accepted an offer for you" : decision === "cancelled" ? "Your manager cancelled an accepted offer" : "Your manager declined an offer for you",
+        body: `${offer.brandName}: ${offer.title}`.slice(0, 150), url: "/talent/offers",
+      }).catch((error) => console.warn("[talent/offers] creator notification failed:", error?.message || error))
+    } else {
+      void sendPushOnce(idOf(offer.managerUserId), `talent:offer:decision:${idOf(offer._id)}:${decision}:${Date.now()}`, "collabs", {
+        title: decision === "approved" ? "Creator approved your offer" : "Creator declined your offer",
+        body: `${offer.brandName}: ${offer.title}`.slice(0, 150), url: "/talent/offers",
+      }).catch((error) => console.warn("[talent/offers] manager notification failed:", error?.message || error))
+    }
     return res.json({ ok: true, offer: serializeTalentOffer(offer) })
   } catch (error) {
     console.error("[talent/offers] decision failed:", error)
@@ -949,52 +1126,197 @@ export async function decideTalentOffer(req: Request, res: Response) {
   }
 }
 
-/** The manager can add shipping and other fulfillment details without changing the creator's decision. */
+/** Clears the manager's unread marker after they open a creator's decision. */
+export async function markTalentOfferDecisionSeen(req: Request, res: Response) {
+  if (!isCreatorWorkspaceAccount(req.user)) return res.status(403).json({ error: "creator_account_required" })
+  const managerId = currentUserId(req)
+  const offerId = String(req.params.offerId || "")
+  if (!mongoose.isValidObjectId(offerId)) return res.status(400).json({ error: "invalid_offer_id" })
+  try {
+    const offer: any = await TalentOffer.findOne({ _id: offerId, managerUserId: managerId })
+    if (!offer || !await authorizeTalentManagerCreator(managerId, idOf(offer.creatorUserId))) return res.status(404).json({ error: "active_talent_offer_not_found" })
+    if ((offer.status === "approved" || offer.status === "declined") && !offer.decisionByManagerUserId && !offer.managerDecisionSeenAt) {
+      offer.managerDecisionSeenAt = new Date()
+      await offer.save()
+    }
+    return res.json({ ok: true, offer: serializeTalentOffer(offer) })
+  } catch (error) {
+    console.error("[talent/offers] mark decision seen failed:", error)
+    return res.status(500).json({ error: "could_not_mark_talent_offer_seen" })
+  }
+}
+
+/** The manager can update delivery details or fully edit and reassign an offer. */
 export async function updateTalentOfferDetails(req: Request, res: Response) {
   if (!isCreatorWorkspaceAccount(req.user)) return res.status(403).json({ error: "creator_account_required" })
   const managerId = currentUserId(req)
   const offerId = String(req.params.offerId || "")
   if (!mongoose.isValidObjectId(offerId)) return res.status(400).json({ error: "invalid_offer_id" })
   const body = req.body && typeof req.body === "object" ? req.body : {}
-  const allowed = new Set(["expectedDeliveryAt", "shippingCarrier", "trackingNumber", "trackingUrl", "shippedAt", "deliveryNotes"])
+  const allowed = new Set(["creatorId", "kind", "brandId", "brandName", "title", "briefing", "deliverables", "grossAmount", "currency", "responseDueAt", "expectedDeliveryAt", "shippingCarrier", "trackingNumber", "trackingUrl", "shippedAt", "deliveryNotes"])
   if (!Object.keys(body).length || Object.keys(body).some((key) => !allowed.has(key))) return res.status(400).json({ error: "invalid_offer_update_fields" })
-  const updates: Record<string, unknown> = {}
-  for (const key of ["shippingCarrier", "trackingNumber", "deliveryNotes"] as const) {
-    if (body[key] === undefined) continue
-    if (typeof body[key] !== "string" || body[key].length > (key === "deliveryNotes" ? 3000 : key === "trackingNumber" ? 200 : 120)) return res.status(400).json({ error: `invalid_${key}` })
-    updates[key] = body[key].trim()
-  }
-  for (const key of ["expectedDeliveryAt", "shippedAt"] as const) {
-    if (body[key] === undefined) continue
-    const date = parseOptionalDate(body[key])
-    if (date === undefined) return res.status(400).json({ error: `invalid_${key}` })
-    updates[key] = date
-  }
-  if (body.expectedDeliveryAt !== undefined) updates.deliveryDateStatus = body.expectedDeliveryAt ? "provided" : "not_provided"
-  if (body.trackingUrl !== undefined) {
-    if (typeof body.trackingUrl !== "string" || body.trackingUrl.length > 1000) return res.status(400).json({ error: "invalid_tracking_url" })
-    const trackingUrl = body.trackingUrl.trim()
-    if (trackingUrl) {
-      try { const parsed = new URL(trackingUrl); if (!["https:", "http:"].includes(parsed.protocol)) throw new Error() }
-      catch { return res.status(400).json({ error: "invalid_tracking_url" }) }
-    }
-    updates.trackingUrl = trackingUrl
-  }
+  const fullEdit = body.creatorId !== undefined || body.kind !== undefined || body.responseDueAt !== undefined
   try {
     const offer: any = await TalentOffer.findOne({ _id: offerId, managerUserId: managerId }).lean()
     if (!offer || !await authorizeTalentManagerCreator(managerId, idOf(offer.creatorUserId))) return res.status(404).json({ error: "active_talent_offer_not_found" })
-    if (offer.kind !== "pr" && (body.expectedDeliveryAt !== undefined || body.shippingCarrier !== undefined || body.trackingNumber !== undefined || body.trackingUrl !== undefined || body.shippedAt !== undefined)) return res.status(400).json({ error: "shipping_details_only_apply_to_pr" })
-    if (offer.kind === "pr" && offer.status !== "approved") return res.status(409).json({ error: "creator_approval_required_before_shipping_update" })
+
+    const nextCreatorId = body.creatorId === undefined ? idOf(offer.creatorUserId) : String(body.creatorId)
+    if (!mongoose.isValidObjectId(nextCreatorId)) return res.status(400).json({ error: "invalid_creator_id" })
+    if (!await authorizeTalentManagerCreator(managerId, nextCreatorId)) return res.status(404).json({ error: "active_talent_assignment_required" })
+    const nextKind = body.kind === undefined ? offer.kind : body.kind
+    if (nextKind !== "paid" && nextKind !== "pr") return res.status(400).json({ error: "invalid_offer_kind" })
+
+    const updates: Record<string, unknown> = {}
+    if (fullEdit) {
+      for (const [key, maxLength] of [["title", 160], ["briefing", 12000], ["deliverables", 6000], ["brandName", 120]] as const) {
+        if (typeof body[key] !== "string" || body[key].length > maxLength) return res.status(400).json({ error: `invalid_${key}` })
+        const value = String(body[key]).trim()
+        if ((key === "title" || key === "brandName") && value.length < 2 || key === "briefing" && !value) return res.status(400).json({ error: `invalid_${key}` })
+        updates[key] = value
+      }
+      const responseDueAt = parseOptionalDate(body.responseDueAt)
+      if (!responseDueAt) return res.status(400).json({ error: "response_deadline_required" })
+      if (responseDueAt.getTime() <= Date.now()) return res.status(400).json({ error: "response_deadline_must_be_future" })
+      updates.responseDueAt = responseDueAt
+      updates.creatorUserId = nextCreatorId
+      updates.kind = nextKind
+      const relationship: any = await TalentRelationship.findOne({ managerUserId: managerId, creatorUserId: nextCreatorId, status: "active" }).select({ _id: 1 }).lean()
+      if (!relationship) return res.status(404).json({ error: "active_talent_assignment_required" })
+      updates.relationshipId = relationship._id
+
+      const rawBrandId = body.brandId == null || body.brandId === "" ? null : String(body.brandId)
+      if (rawBrandId && !mongoose.isValidObjectId(rawBrandId)) return res.status(400).json({ error: "invalid_brand_id" })
+      const linkedBrand: any = rawBrandId ? await Brand.findById(rawBrandId).select({ name: 1 }).lean() : null
+      if (rawBrandId && !linkedBrand) return res.status(404).json({ error: "brand_not_found" })
+      updates.brandId = linkedBrand?._id || null
+      updates.brandName = linkedBrand ? String(linkedBrand.name || updates.brandName) : updates.brandName
+
+      const expectedDeliveryAt = parseOptionalDate(body.expectedDeliveryAt)
+      if (expectedDeliveryAt === undefined) return res.status(400).json({ error: "invalid_expected_delivery_date" })
+      updates.expectedDeliveryAt = expectedDeliveryAt
+      updates.deliveryDateStatus = expectedDeliveryAt ? "provided" : nextKind === "pr" ? "not_provided" : "not_applicable"
+      for (const [key, maxLength] of [["shippingCarrier", 120], ["trackingNumber", 200], ["deliveryNotes", 3000]] as const) {
+        if (body[key] !== undefined && (typeof body[key] !== "string" || body[key].length > maxLength)) return res.status(400).json({ error: `invalid_${key}` })
+        updates[key] = String(body[key] || "").trim()
+      }
+      const trackingUrl = String(body.trackingUrl || "").trim()
+      if (trackingUrl.length > 1000) return res.status(400).json({ error: "invalid_tracking_url" })
+      if (trackingUrl) {
+        try { const parsed = new URL(trackingUrl); if (!["https:", "http:"].includes(parsed.protocol)) throw new Error() }
+        catch { return res.status(400).json({ error: "invalid_tracking_url" }) }
+      }
+      updates.trackingUrl = trackingUrl
+      const shippedAt = parseOptionalDate(body.shippedAt)
+      if (shippedAt === undefined) return res.status(400).json({ error: "invalid_shipped_date" })
+      updates.shippedAt = shippedAt
+
+      if (nextKind === "paid") {
+        const grossAmount = Number(body.grossAmount)
+        if (!Number.isFinite(grossAmount) || grossAmount <= 0 || grossAmount > 100000000) return res.status(400).json({ error: "invalid_offer_amount" })
+        const currency = String(body.currency || "").toUpperCase()
+        if (!["USD", "EUR", "GBP", "BRL"].includes(currency)) return res.status(400).json({ error: "invalid_offer_currency" })
+        const normalizedGrossAmount = Math.round(grossAmount * 100) / 100
+        const commissionAmount = Math.round(normalizedGrossAmount * TALENT_MANAGER_COMMISSION_PERCENT) / 100
+        updates.grossAmount = normalizedGrossAmount
+        updates.currency = currency
+        updates.managerCommissionPercent = TALENT_MANAGER_COMMISSION_PERCENT
+        updates.managerCommissionAmount = commissionAmount
+        updates.creatorNetAmount = Math.round((normalizedGrossAmount - commissionAmount) * 100) / 100
+        if (offer.kind !== "paid") {
+          updates.payoutStatus = "unpaid"
+          updates.paidAt = null
+          updates.paidByManagerUserId = null
+        }
+      } else {
+        updates.grossAmount = null
+        updates.currency = "USD"
+        updates.managerCommissionPercent = 0
+        updates.managerCommissionAmount = null
+        updates.creatorNetAmount = null
+        updates.payoutStatus = "not_applicable"
+        updates.paidAt = null
+        updates.paidByManagerUserId = null
+      }
+
+      if (offer.status !== "pending") {
+        updates.status = "pending"
+        updates.creatorDecisionAt = null
+        updates.creatorDecisionNote = ""
+        updates.decisionByManagerUserId = null
+      }
+    } else {
+      for (const [key, maxLength] of [["title", 160], ["briefing", 12000], ["deliverables", 6000], ["shippingCarrier", 120], ["trackingNumber", 200], ["deliveryNotes", 3000]] as const) {
+        if (body[key] === undefined) continue
+        if (typeof body[key] !== "string" || body[key].length > maxLength) return res.status(400).json({ error: `invalid_${key}` })
+        updates[key] = String(body[key]).trim()
+      }
+      if (body.title !== undefined && String(updates.title).length < 2) return res.status(400).json({ error: "invalid_offer_title" })
+      if (body.briefing !== undefined && !String(updates.briefing)) return res.status(400).json({ error: "invalid_offer_briefing" })
+      for (const key of ["expectedDeliveryAt", "shippedAt"] as const) {
+        if (body[key] === undefined) continue
+        const date = parseOptionalDate(body[key])
+        if (date === undefined) return res.status(400).json({ error: `invalid_${key}` })
+        updates[key] = date
+      }
+      if (body.expectedDeliveryAt !== undefined) updates.deliveryDateStatus = body.expectedDeliveryAt ? "provided" : offer.kind === "pr" ? "not_provided" : "not_applicable"
+      if (body.trackingUrl !== undefined) {
+        const trackingUrl = String(body.trackingUrl || "").trim()
+        if (trackingUrl.length > 1000) return res.status(400).json({ error: "invalid_tracking_url" })
+        if (trackingUrl) {
+          try { const parsed = new URL(trackingUrl); if (!["https:", "http:"].includes(parsed.protocol)) throw new Error() }
+          catch { return res.status(400).json({ error: "invalid_tracking_url" }) }
+        }
+        updates.trackingUrl = trackingUrl
+      }
+      const shippingFields = ["shippingCarrier", "trackingNumber", "trackingUrl", "shippedAt"]
+      const fulfillmentUpdate = shippingFields.some((key) => body[key] !== undefined) || body.expectedDeliveryAt !== undefined && offer.kind === "pr"
+      if (offer.kind === "pr" && fulfillmentUpdate && offer.status !== "approved") return res.status(409).json({ error: "creator_approval_required_before_shipping_update" })
+    }
+
     const updated = await TalentOffer.findOneAndUpdate({ _id: offerId, managerUserId: managerId }, { $set: { ...updates, managerUpdateAt: new Date() } }, { new: true, runValidators: true }).lean()
     if (!updated) return res.status(404).json({ error: "talent_offer_not_found" })
+    const creatorChanged = idOf(offer.creatorUserId) !== idOf(updated.creatorUserId)
+    if (creatorChanged) {
+      void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:reassigned:${idOf(updated._id)}:${new Date(updated.updatedAt).getTime()}`, "collabs", {
+        title: "An offer was reassigned by your manager", body: `${offer.brandName}: ${offer.title}`.slice(0, 150), url: "/talent/offers",
+      }).catch((error) => console.warn("[talent/offers] previous creator notification failed:", error?.message || error))
+    }
     void sendPushOnce(idOf(updated.creatorUserId), `talent:offer:update:${idOf(updated._id)}:${new Date(updated.updatedAt).getTime()}`, "collabs", {
-      title: "Your PR details were updated",
-      body: `${updated.brandName} added shipping or delivery information.`.slice(0, 150), url: "/talent/offers",
+      title: fullEdit ? "Your offer details were updated" : "Your delivery details were updated",
+      body: `${updated.brandName}: ${updated.title}`.slice(0, 150), url: "/talent/offers",
     }).catch((error) => console.warn("[talent/offers] update notification failed:", error?.message || error))
     return res.json({ ok: true, offer: serializeTalentOffer(updated) })
   } catch (error) {
     console.error("[talent/offers] update failed:", error)
     return res.status(500).json({ error: "could_not_update_talent_offer" })
+  }
+}
+
+/** Records a manual payout after the creator has accepted a paid offer. */
+export async function markTalentOfferPaid(req: Request, res: Response) {
+  if (!isCreatorWorkspaceAccount(req.user)) return res.status(403).json({ error: "creator_account_required" })
+  const managerId = currentUserId(req)
+  const offerId = String(req.params.offerId || "")
+  if (!mongoose.isValidObjectId(offerId)) return res.status(400).json({ error: "invalid_offer_id" })
+  try {
+    const offer: any = await TalentOffer.findOne({ _id: offerId, managerUserId: managerId })
+    if (!offer || !await authorizeTalentManagerCreator(managerId, idOf(offer.creatorUserId))) return res.status(404).json({ error: "active_talent_offer_not_found" })
+    if (offer.kind !== "paid") return res.status(409).json({ error: "payout_only_applies_to_paid_offers" })
+    if (offer.status !== "approved") return res.status(409).json({ error: "creator_approval_required_before_payout" })
+    if (offer.payoutStatus === "paid") return res.json({ ok: true, offer: serializeTalentOffer(offer) })
+    offer.payoutStatus = "paid"
+    offer.paidAt = new Date()
+    offer.paidByManagerUserId = new mongoose.Types.ObjectId(managerId)
+    offer.managerUpdateAt = new Date()
+    await offer.save()
+    void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:paid:${idOf(offer._id)}:${new Date(offer.updatedAt).getTime()}`, "collabs", {
+      title: "Your campaign payment was marked as sent",
+      body: `${offer.brandName}: ${offer.currency} ${Number(offer.creatorNetAmount || 0).toFixed(2)}`.slice(0, 150), url: "/talent/offers",
+    }).catch((error) => console.warn("[talent/offers] payout notification failed:", error?.message || error))
+    return res.json({ ok: true, offer: serializeTalentOffer(offer) })
+  } catch (error) {
+    console.error("[talent/offers] payout update failed:", error)
+    return res.status(500).json({ error: "could_not_mark_talent_offer_paid" })
   }
 }
 
@@ -1063,6 +1385,36 @@ export async function sendTalentCreatorBrandOutreach(req: Request, res: Response
   } catch (error) {
     console.error("[talent/brand-outreach] delegated send failed:", error)
     return res.status(500).json({ error: "could_not_send_talent_brand_outreach" })
+  }
+}
+
+/** Returns per-recipient manual outreach cooldowns for creators linked to this manager. */
+export async function getTalentBrandOutreachCooldown(req: Request, res: Response) {
+  if (!isCreatorWorkspaceAccount(req.user)) return res.status(403).json({ error: "creator_account_required" })
+  const managerId = currentUserId(req)
+  const creatorIds = [...new Set(String(req.query.creatorIds || "").split(",").map((value) => value.trim()).filter(Boolean))]
+  const emails = [...new Set(String(req.query.emails || "").split(",").map((value) => value.trim().toLowerCase()).filter(Boolean))]
+  if (creatorIds.length > 50 || emails.length > 50) return res.status(400).json({ error: "too_many_cooldown_targets" })
+  if (creatorIds.some((creatorId) => !mongoose.isValidObjectId(creatorId))) return res.status(400).json({ error: "invalid_creator_id" })
+  if (emails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return res.status(400).json({ error: "invalid_brand_email" })
+  try {
+    const linked: any[] = await TalentRelationship.find({ managerUserId: managerId, status: "active", creatorUserId: { $in: creatorIds } }).select({ creatorUserId: 1 }).lean()
+    const activeCreatorIds = linked.map((row) => idOf(row.creatorUserId))
+    if (!activeCreatorIds.length || !emails.length) return res.json({ cooldowns: [] })
+    const externalEmails = emails.filter((email) => !isPlatformEmailAddress(email))
+    const perCreator = await Promise.all(activeCreatorIds.map(async (creatorId) => {
+      const externalStatus = await getCooldownFor(creatorId, externalEmails)
+      const byEmail = new Map(externalStatus.map((row) => [row.email, row]))
+      return emails.map((email) => {
+        if (isPlatformEmailAddress(email)) return { creatorId, email, allowed: true, lastSentAt: null, nextAllowedAt: null, remainingMs: 0, cooldownHours: MANUAL_COOLDOWN_HOURS }
+        const status = byEmail.get(email)
+        return { creatorId, email, allowed: status?.allowed ?? true, lastSentAt: status?.lastSentAt || null, nextAllowedAt: status?.nextAllowedAt || null, remainingMs: status?.remainingMs || 0, cooldownHours: status?.cooldownHours || MANUAL_COOLDOWN_HOURS }
+      })
+    }))
+    return res.json({ cooldowns: perCreator.flat() })
+  } catch (error) {
+    console.error("[talent/brand-outreach] cooldown lookup failed:", error)
+    return res.status(500).json({ error: "could_not_check_talent_outreach_cooldown" })
   }
 }
 

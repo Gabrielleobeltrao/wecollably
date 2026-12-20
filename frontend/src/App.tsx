@@ -23,6 +23,7 @@ import TalentCreatorProfilesPage from './pages/TalentCreatorProfilesPage'
 import TalentInboxPage from './pages/TalentInboxPage'
 import TalentBrandsPage from './pages/TalentBrandsPage'
 import TalentCreatorOverview from './pages/TalentCreatorOverview'
+import TalentCreatorBrandContactsPage from './pages/TalentCreatorBrandContactsPage'
 import TalentOffersPage from './pages/TalentOffersPage'
 import TalentTemplatesPage from './pages/TalentTemplatesPage'
 import AdmEmails from './pages/AdmEmails'
@@ -296,6 +297,7 @@ function App() {
               <Route path="inbox" element={<TalentInboxPage />} />
               <Route path="brands" element={<TalentBrandsPage />} />
               <Route path="overview" element={<TalentCreatorOverview />} />
+              <Route path="brand-contacts" element={<TalentCreatorBrandContactsPage />} />
               <Route path="offers" element={<TalentOffersPage />} />
               <Route path="templates" element={<TalentTemplatesPage />} />
               <Route path="profile" element={<InfluencerProfile talentUser />} />

@@ -1128,7 +1128,7 @@ function BrandPopupContent({
         {view === "contact" && (
           <>
             {/* Header compacto: back + brand info + close */}
-            <div className="flex items-center gap-3 px-5 py-4 border-b border-[#e6e8ec] shrink-0">
+            <div className="flex items-start gap-3 px-5 py-4 border-b border-[#e6e8ec] shrink-0">
               {detailsOpen && (
                 <button
                   onClick={onCloseContact}
@@ -1138,7 +1138,7 @@ function BrandPopupContent({
                   <ArrowLeft size={18} />
                 </button>
               )}
-              <div className="flex items-center gap-3 min-w-0 flex-1">
+              <div className="flex items-start gap-3 min-w-0 flex-1">
                 <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] flex items-center justify-center shrink-0 overflow-hidden">
                   {brand.imageUrl ? (
                     <img src={toPublicUrl(brand.imageUrl)} alt={brand.name} className="w-full h-full object-cover" />
@@ -1148,7 +1148,7 @@ function BrandPopupContent({
                 </div>
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-1.5"><div className="truncate text-base font-bold text-[#2f2b54]">{brand.name}</div>{brand.isWeCollabBusinessBrand && <WeCollabVerifiedBadge iconOnly size={16} title="Official WeCollab Business brand" />}</div>
-                  <div className="text-xs text-[#64748b]">New outreach</div>
+                  <div className="mt-0.5 line-clamp-2 text-[10px] leading-4 text-[#7b8494]">{brand.description || "Brand contact"}</div>
                 </div>
               </div>
               <button
