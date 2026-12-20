@@ -6,6 +6,10 @@ import { Conversation } from "../models/conversation.js"
 import { TalentAdminEvent } from "../models/talentAdminEvent.js"
 import { TalentManager } from "../models/talentManager.js"
 import { TalentRelationship } from "../models/talentRelationship.js"
+import { TalentInboxCategory } from "../models/talentInboxCategory.js"
+import { TalentTemplate } from "../models/talentTemplate.js"
+import { TalentOffer } from "../models/talentOffer.js"
+import { TalentPeerConversation } from "../models/talentPeerConversation.js"
 import { CREATOR_WORKSPACE_ROLES } from "../services/creatorPlanEntitlement.js"
 
 const OBJECT_ID_RE = /^[a-f\d]{24}$/i
@@ -29,18 +33,123 @@ function actionLabel(action: string) {
     creator_paused: "Creator relationship paused",
     creator_reactivated: "Creator relationship reactivated",
     creator_unlinked: "Creator unlinked from manager",
+    creator_reassigned: "Creator reassigned to a new manager",
   }
   return labels[action] || "Talent access updated"
 }
 
-async function recordAdminEvent(input: { actorId: string; managerId: string; creatorId?: string | null; action: string; note?: string }) {
-  await TalentAdminEvent.create({
+async function recordAdminEvent(input: { actorId: string; managerId: string; creatorId?: string | null; action: string; note?: string }, session?: mongoose.ClientSession) {
+  await TalentAdminEvent.create([{
     actorAdminUserId: new mongoose.Types.ObjectId(input.actorId),
     managerUserId: new mongoose.Types.ObjectId(input.managerId),
     creatorUserId: input.creatorId && validId(input.creatorId) ? new mongoose.Types.ObjectId(input.creatorId) : null,
     action: input.action,
     note: String(input.note || "").trim().slice(0, 240),
-  })
+  }], session ? { session } : undefined)
+}
+
+async function transferTalentCreatorWorkspace(creatorId: mongoose.Types.ObjectId, newManagerId: mongoose.Types.ObjectId, newRelationshipId: mongoose.Types.ObjectId, session: mongoose.ClientSession) {
+  const creatorKey = idOf(creatorId)
+  const newManagerKey = idOf(newManagerId)
+  const historicalRelationships: any[] = await TalentRelationship.find({ creatorUserId: creatorId, managerUserId: { $ne: newManagerId } }).select({ _id: 1, managerUserId: 1 }).session(session).lean()
+  const historicalManagerIds = [...new Set(historicalRelationships.map((row) => idOf(row.managerUserId)).filter(validId))]
+    .map((id) => new mongoose.Types.ObjectId(id))
+
+  const privateConversations: any[] = await Conversation.find({ userId: creatorId, talentManagerPrivate: true, talentManagerUserId: { $ne: newManagerId } })
+    .select({ _id: 1, talentManagerUserId: 1, talentCategoryId: 1 }).session(session).lean()
+  const conversationIds = privateConversations.map((row) => row._id)
+  const oldCategoryIds = [...new Set(privateConversations.map((row) => idOf(row.talentCategoryId)).filter(validId))]
+  const oldCategories: any[] = oldCategoryIds.length
+    ? await TalentInboxCategory.find({ _id: { $in: oldCategoryIds } }).session(session).lean()
+    : []
+  const newCategoryByName = new Map<string, any>()
+  if (oldCategories.length) {
+    const existingCategories: any[] = await TalentInboxCategory.find({ managerUserId: newManagerId }).session(session).lean()
+    for (const category of existingCategories) newCategoryByName.set(String(category.normalizedName), category)
+    for (const category of oldCategories) {
+      const normalizedName = String(category.normalizedName || category.name || "").trim().toLowerCase()
+      if (!normalizedName || newCategoryByName.has(normalizedName)) continue
+      const [created] = await TalentInboxCategory.create([{
+        managerUserId: newManagerId, name: category.name, normalizedName,
+        color: category.color || "#5e51a8", icon: category.icon || "tag",
+      }], { session })
+      newCategoryByName.set(normalizedName, created)
+    }
+    for (const category of oldCategories) {
+      const target = newCategoryByName.get(String(category.normalizedName || category.name || "").trim().toLowerCase())
+      if (target) await Conversation.updateMany({ _id: { $in: conversationIds }, talentCategoryId: category._id }, { $set: { talentCategoryId: target._id } }, { session })
+    }
+  }
+  if (conversationIds.length) {
+    await Conversation.updateMany({ _id: { $in: conversationIds }, userId: creatorId, talentManagerPrivate: true }, { $set: { talentManagerUserId: newManagerId } }, { session })
+  }
+
+  const offerTransfer = await TalentOffer.updateMany({ creatorUserId: creatorId, managerUserId: { $ne: newManagerId } }, { $set: { managerUserId: newManagerId, relationshipId: newRelationshipId } }, { session })
+
+  if (historicalManagerIds.length) {
+    const templates: any[] = await TalentTemplate.find({
+      managerUserId: { $in: historicalManagerIds },
+      $or: [{ availableToAll: true }, { creatorUserIds: creatorId }],
+    }).session(session).lean()
+    for (const template of templates) {
+      const wasDefault = (template.defaultCreatorUserIds || []).some((id: any) => idOf(id) === creatorKey)
+      const alreadyTransferred = await TalentTemplate.findOne({
+        managerUserId: newManagerId, type: template.type, name: template.name, subject: template.subject || "", body: template.body,
+        availableToAll: false, creatorUserIds: creatorId,
+      }).session(session).select({ _id: 1, defaultCreatorUserIds: 1 }).lean() as any
+      if (alreadyTransferred) {
+        if (wasDefault && !(alreadyTransferred.defaultCreatorUserIds || []).some((id: any) => idOf(id) === creatorKey)) {
+          await TalentTemplate.updateOne({ _id: alreadyTransferred._id }, { $addToSet: { defaultCreatorUserIds: creatorId } }, { session })
+        }
+      } else {
+        await TalentTemplate.create([{
+          managerUserId: newManagerId, name: template.name, type: template.type, signatureKey: template.signatureKey || "",
+          subject: template.subject || "", body: template.body, availableToAll: false,
+          creatorUserIds: [creatorId], defaultCreatorUserIds: wasDefault ? [creatorId] : [],
+        }], { session })
+      }
+      if (template.availableToAll === false) {
+        const remainingCreatorIds = (template.creatorUserIds || []).filter((id: any) => idOf(id) !== creatorKey)
+        if (remainingCreatorIds.length) {
+          await TalentTemplate.updateOne({ _id: template._id }, { $set: { creatorUserIds: remainingCreatorIds }, $pull: { defaultCreatorUserIds: creatorId } }, { session })
+        } else {
+          await TalentTemplate.deleteOne({ _id: template._id }, { session })
+        }
+      } else if (wasDefault || (template.creatorUserIds || []).some((id: any) => idOf(id) === creatorKey)) {
+        await TalentTemplate.updateOne({ _id: template._id }, { $pull: { creatorUserIds: creatorId, defaultCreatorUserIds: creatorId } }, { session })
+      }
+    }
+  }
+
+  const oldPeerChats: any[] = await TalentPeerConversation.find({ creatorUserId: creatorId, managerUserId: { $ne: newManagerId } }).session(session).lean()
+  const newPeerChat: any = await TalentPeerConversation.findOne({ relationshipId: newRelationshipId }).session(session)
+  if (oldPeerChats.length) {
+    const priorMessages = oldPeerChats.flatMap((chat) => chat.messages || [])
+    if (newPeerChat) {
+      const allMessages = [...(newPeerChat.messages || []), ...priorMessages]
+      const byId = new Map(allMessages.map((message: any) => [idOf(message._id), message]))
+      newPeerChat.messages = [...byId.values()].sort((left: any, right: any) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()) as any
+      newPeerChat.managerUnreadCount = Number(newPeerChat.managerUnreadCount || 0) + oldPeerChats.reduce((sum, chat) => sum + Number(chat.managerUnreadCount || 0), 0)
+      newPeerChat.creatorUnreadCount = Number(newPeerChat.creatorUnreadCount || 0) + oldPeerChats.reduce((sum, chat) => sum + Number(chat.creatorUnreadCount || 0), 0)
+      const latestMessageAt = (newPeerChat.messages || []).map((message: any) => message.createdAt).filter(Boolean).sort((a: Date, b: Date) => new Date(b).getTime() - new Date(a).getTime())[0]
+      newPeerChat.lastMessageAt = latestMessageAt || newPeerChat.lastMessageAt
+      newPeerChat.managerUserId = newManagerId
+      await newPeerChat.save({ session })
+      await TalentPeerConversation.deleteMany({ _id: { $in: oldPeerChats.map((chat) => chat._id) } }, { session })
+    } else {
+      const primary = oldPeerChats.sort((left, right) => new Date(right.lastMessageAt).getTime() - new Date(left.lastMessageAt).getTime())[0]
+      const messages = oldPeerChats.flatMap((chat) => chat.messages || []).sort((left: any, right: any) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime())
+      await TalentPeerConversation.updateOne({ _id: primary._id }, { $set: {
+        relationshipId: newRelationshipId, managerUserId: newManagerId, messages,
+        managerUnreadCount: oldPeerChats.reduce((sum, chat) => sum + Number(chat.managerUnreadCount || 0), 0),
+        creatorUnreadCount: oldPeerChats.reduce((sum, chat) => sum + Number(chat.creatorUnreadCount || 0), 0),
+        lastMessageAt: messages[messages.length - 1]?.createdAt || primary.lastMessageAt,
+      } }, { session })
+      const extraIds = oldPeerChats.filter((chat) => idOf(chat._id) !== idOf(primary._id)).map((chat) => chat._id)
+      if (extraIds.length) await TalentPeerConversation.deleteMany({ _id: { $in: extraIds } }, { session })
+    }
+  }
+  return { conversations: conversationIds.length, offers: offerTransfer.modifiedCount, templatesCopied: historicalManagerIds.length ? await TalentTemplate.countDocuments({ managerUserId: newManagerId, creatorUserIds: creatorId, availableToAll: false }).session(session) : 0 }
 }
 
 /** GET /admin/talents — overview and account activity across linked creators only. */
@@ -65,18 +174,22 @@ export async function getAdminTalentOverview(req: Request, res: Response) {
     const userById = new Map(users.map((user: any) => [idOf(user._id), user]))
     const creatorIds = [...new Set(relationshipDocs.map((row: any) => idOf(row.creatorUserId)))].filter(validId)
     const creatorObjectIds = creatorIds.map((id) => new mongoose.Types.ObjectId(id))
+    const relationshipManagerIds = [...new Set(relationshipDocs.map((row: any) => idOf(row.managerUserId)))].filter(validId).map((id) => new mongoose.Types.ObjectId(id))
     const [messageRows, conversationRows] = creatorObjectIds.length ? await Promise.all([
       Message.aggregate([
         { $match: { userId: { $in: creatorObjectIds }, createdAt: { $gte: since } } },
+        { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
+        { $unwind: "$conversation" },
+        { $match: { "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": { $in: relationshipManagerIds }, "conversation.deletedAt": null } },
         { $group: {
-          _id: "$userId",
+          _id: { userId: "$userId", managerUserId: "$conversation.talentManagerUserId" },
           sent: { $sum: { $cond: [{ $and: [{ $eq: ["$direction", "outbound"] }, { $ne: ["$status", "failed"] }] }, 1, 0] } },
           received: { $sum: { $cond: [{ $eq: ["$direction", "inbound"] }, 1, 0] } },
           latestMessageAt: { $max: "$createdAt" },
         } },
       ]),
       Conversation.aggregate([
-        { $match: { userId: { $in: creatorObjectIds }, deletedAt: null } },
+        { $match: { userId: { $in: creatorObjectIds }, deletedAt: null, talentManagerPrivate: true, talentManagerUserId: { $in: relationshipManagerIds } } },
         { $group: {
           _id: "$userId",
           conversations: { $sum: 1 },
@@ -88,7 +201,7 @@ export async function getAdminTalentOverview(req: Request, res: Response) {
     const metricsByCreator = new Map<string, { sent: number; received: number; conversations: number; unreadConversations: number; latestActivityAt: Date | null }>()
     for (const creatorId of creatorIds) metricsByCreator.set(creatorId, { sent: 0, received: 0, conversations: 0, unreadConversations: 0, latestActivityAt: null })
     for (const row of messageRows as any[]) {
-      const key = idOf(row._id)
+      const key = idOf(row._id.userId)
       const metrics = metricsByCreator.get(key)
       if (!metrics) continue
       metrics.sent = Number(row.sent || 0)
@@ -264,28 +377,49 @@ export async function linkAdminTalentCreator(req: Request, res: Response) {
   if (!validId(managerId)) return res.status(400).json({ error: "invalid_manager_id" })
   if (!validId(creatorId)) return res.status(400).json({ error: "invalid_creator_id" })
   if (managerId === creatorId) return res.status(400).json({ error: "manager_cannot_manage_self" })
+  const session = await mongoose.startSession()
   try {
-    const [manager, creator] = await Promise.all([
-      TalentManager.findOne({ managerUserId: managerId, status: "active" }).lean(),
-      User.findOne({ _id: creatorId, role: { $in: CREATOR_WORKSPACE_ROLES } }).select({ _id: 1 }).lean(),
-    ])
-    if (!manager) return res.status(404).json({ error: "active_talent_manager_required" })
-    if (!creator) return res.status(404).json({ error: "creator_account_required" })
-    const existing = await TalentRelationship.findOne({ creatorUserId: creatorId, status: { $in: ["active", "paused"] } }).lean() as any
-    if (existing && idOf(existing.managerUserId) !== managerId) return res.status(409).json({ error: "creator_already_linked_to_another_manager" })
-    const previous = await TalentRelationship.findOne({ managerUserId: managerId, creatorUserId: creatorId }).lean() as any
-    if (previous?.status === "active") return res.status(409).json({ error: "creator_already_linked_to_manager" })
-    const relationship = await TalentRelationship.findOneAndUpdate(
-      { managerUserId: new mongoose.Types.ObjectId(managerId), creatorUserId: new mongoose.Types.ObjectId(creatorId) },
-      { $set: { status: "active", updatedByAdminUserId: new mongoose.Types.ObjectId(actorId), endedAt: null }, $setOnInsert: { assignedByAdminUserId: new mongoose.Types.ObjectId(actorId) } },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
-    ).lean()
-    await recordAdminEvent({ actorId, managerId, creatorId, action: previous ? "creator_reactivated" : "creator_linked" })
-    return res.status(previous ? 200 : 201).json({ ok: true, relationshipId: idOf((relationship as any)._id), status: (relationship as any).status })
+    let response: any = null
+    await session.withTransaction(async () => {
+      const [manager, creator] = await Promise.all([
+        TalentManager.findOne({ managerUserId: managerId, status: "active" }).session(session).lean(),
+        User.findOne({ _id: creatorId, role: { $in: CREATOR_WORKSPACE_ROLES } }).select({ _id: 1 }).session(session).lean(),
+      ])
+      if (!manager) throw Object.assign(new Error("active_talent_manager_required"), { statusCode: 404 })
+      if (!creator) throw Object.assign(new Error("creator_account_required"), { statusCode: 404 })
+      const creatorObjectId = new mongoose.Types.ObjectId(creatorId)
+      const managerObjectId = new mongoose.Types.ObjectId(managerId)
+      const current = await TalentRelationship.findOne({ creatorUserId: creatorObjectId, status: { $in: ["active", "paused"] } }).session(session).lean() as any
+      const previousForTarget = await TalentRelationship.findOne({ managerUserId: managerObjectId, creatorUserId: creatorObjectId }).session(session).lean() as any
+      const wasActiveForTarget = previousForTarget?.status === "active"
+      if (wasActiveForTarget && current && idOf(current._id) === idOf(previousForTarget._id)) {
+        throw Object.assign(new Error("creator_already_linked_to_manager"), { statusCode: 409 })
+      }
+
+      const isReassignment = Boolean(current && idOf(current.managerUserId) !== managerId)
+      if (isReassignment) {
+        await TalentRelationship.updateOne({ _id: current._id, status: { $in: ["active", "paused"] } }, {
+          $set: { status: "ended", endedAt: new Date(), updatedByAdminUserId: new mongoose.Types.ObjectId(actorId) },
+        }, { session })
+      }
+      const relationship: any = await TalentRelationship.findOneAndUpdate(
+        { managerUserId: managerObjectId, creatorUserId: creatorObjectId },
+        { $set: { status: "active", updatedByAdminUserId: new mongoose.Types.ObjectId(actorId), endedAt: null }, $setOnInsert: { assignedByAdminUserId: new mongoose.Types.ObjectId(actorId) } },
+        { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true, session },
+      ).lean()
+      const transferred = await transferTalentCreatorWorkspace(creatorObjectId, managerObjectId, relationship._id, session)
+      const action = isReassignment ? "creator_reassigned" : previousForTarget ? "creator_reactivated" : "creator_linked"
+      await recordAdminEvent({ actorId, managerId, creatorId, action, note: isReassignment ? `Previous manager: ${idOf(current.managerUserId)}` : "" }, session)
+      response = { relationshipId: idOf(relationship._id), status: relationship.status, reassigned: isReassignment, transferred }
+    })
+    return res.status(response?.reassigned || response?.status === "active" ? 200 : 201).json({ ok: true, ...response })
   } catch (error: any) {
+    if (error?.statusCode) return res.status(error.statusCode).json({ error: error.message })
     if (error?.code === 11000) return res.status(409).json({ error: "creator_already_linked_to_another_manager" })
     console.error("[admin/talents] creator link failed:", error)
     return res.status(500).json({ error: "could_not_link_talent_creator" })
+  } finally {
+    await session.endSession()
   }
 }
 

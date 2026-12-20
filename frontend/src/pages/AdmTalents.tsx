@@ -103,6 +103,11 @@ export default function AdmTalents() {
   }
 
   async function linkCreator(managerId: string, creator: AdminTalentAccount) {
+    const previousManagerId = creator.talentRelationship?.managerUserId
+    const previousManager = overview?.managers.find((row) => row.id === previousManagerId)
+    if (previousManagerId && previousManagerId !== managerId && !window.confirm(
+      `Transfer ${creator.name} from ${previousManager?.manager.name || "the current manager"} to ${overview?.managers.find((row) => row.id === managerId)?.manager.name || "this manager"}? Talent email threads, contact history, offers, inbox categories, templates and the creator–manager chat will move to the new manager. The previous manager will lose access. The creator's normal Creator inbox stays separate.`,
+    )) return
     setSaving(true); setError("")
     try {
       await linkAdminTalentCreator(managerId, creator.id)
@@ -138,7 +143,7 @@ export default function AdmTalents() {
 
       <section className="mt-7 overflow-hidden rounded-2xl border border-[#e9e4f0] bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eeeaf3] px-4 py-4 sm:px-5">
-          <div><h2 className="text-sm font-extrabold text-[#403957]">Managers and their rosters</h2><p className="mt-1 text-[10px] text-[#898297]">Email and conversation counts are aggregated from assigned creator accounts, never from the manager’s own account.</p></div>
+        <div><h2 className="text-sm font-extrabold text-[#403957]">Managers and their rosters</h2><p className="mt-1 text-[10px] text-[#898297]">Counts include only private Talent email threads currently assigned to each manager.</p></div>
           <div className="flex flex-wrap items-center gap-2">
             <label className="relative"><Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9a93a7]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search managers or creators" className="h-9 w-52 rounded-full border border-[#e7e2ed] bg-white pl-8 pr-3 text-[10px] text-[#514a68] outline-none focus:border-[#a999c5]" /></label>
             <select value={days} onChange={(event) => setDays(Number(event.target.value))} className="h-9 rounded-full border border-[#e7e2ed] bg-white px-3 text-[10px] font-semibold text-[#625b71] outline-none"><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>12 months</option></select>
@@ -148,6 +153,7 @@ export default function AdmTalents() {
           : filteredManagers.length === 0 ? <div className="px-5 py-14 text-center"><UsersRound size={24} className="mx-auto text-[#b3a8c4]" /><p className="mt-3 text-xs font-bold text-[#514a68]">{search ? "No managers or linked creators match" : "No Talent Managers yet"}</p><p className="mt-1 text-[10px] text-[#90899e]">Enable an existing Creator account to start building a roster.</p></div>
           : <div className="divide-y divide-[#f0edf4]">{filteredManagers.map((manager) => <ManagerCard
             key={manager.id}
+            overview={overview}
             manager={manager}
             expanded={expandedId === manager.id}
             saving={saving}
@@ -186,7 +192,8 @@ export default function AdmTalents() {
   </main>
 }
 
-function ManagerCard({ manager, expanded, saving, creatorTargetManagerId, creatorQuery, creatorMatches, creatorSearchError, onToggle, onManagerStatus, onAddCreator, onCancelAddCreator, onCreatorQuery, onLinkCreator, onRelationshipStatus }: {
+function ManagerCard({ overview, manager, expanded, saving, creatorTargetManagerId, creatorQuery, creatorMatches, creatorSearchError, onToggle, onManagerStatus, onAddCreator, onCancelAddCreator, onCreatorQuery, onLinkCreator, onRelationshipStatus }: {
+  overview: AdminTalentOverview | null
   manager: AdminTalentManagerRow
   expanded: boolean
   saving: boolean
@@ -219,9 +226,11 @@ function ManagerCard({ manager, expanded, saving, creatorTargetManagerId, creato
       {creatorTargetManagerId === manager.id && <div className="mb-3 rounded-xl border border-[#e8e2ef] bg-white p-3"><div className="flex items-center gap-2"><Search size={13} className="text-[#938ba0]" /><input autoFocus value={creatorQuery} onChange={(event) => onCreatorQuery(event.target.value)} placeholder="Find a Creator workspace account" className="h-8 min-w-0 flex-1 text-[10px] outline-none" /><button type="button" onClick={onCancelAddCreator} aria-label="Close creator search" className="text-[#938ba0]"><X size={14} /></button></div><div className="mt-2 divide-y divide-[#f2eef6]">{creatorQuery.trim().length >= 2 && (creatorMatches.length ? creatorMatches.map((creator) => {
         const relationship = creator.talentRelationship
         const sameAccount = creator.id === manager.manager.id
-        const unavailable = sameAccount || Boolean(relationship && (relationship.status === "active" || relationship.managerUserId !== manager.id))
-        const statusLabel = sameAccount ? "Manager account" : relationship?.status === "active" ? "Already linked" : relationship ? "Linked to another manager" : ""
-        return <button key={creator.id} type="button" disabled={saving || unavailable} onClick={() => onLinkCreator(creator)} className="flex w-full items-center gap-2 py-2 text-left hover:bg-[#fcfbfe] disabled:opacity-60"><UserRoundPlus size={13} className="text-[#76649c]" /><span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-bold text-[#514a68]">{creator.name}</span><span className="block truncate text-[9px] text-[#91899d]">{creator.email}</span></span>{statusLabel ? <span className="text-[9px] font-semibold text-[#847a97]">{statusLabel}</span> : <Link2 size={12} className="text-[#91899d]" />}</button>
+        const alreadyWithTarget = Boolean(relationship && relationship.managerUserId === manager.id && relationship.status === "active")
+        const unavailable = sameAccount || alreadyWithTarget
+        const currentManagerName = overview?.managers.find((row) => row.id === relationship?.managerUserId)?.manager.name
+        const statusLabel = sameAccount ? "Manager account" : alreadyWithTarget ? "Already linked" : relationship ? `Transfer from ${currentManagerName || "current manager"}` : ""
+        return <button key={creator.id} type="button" disabled={saving || unavailable} onClick={() => onLinkCreator(creator)} className="flex w-full items-center gap-2 py-2 text-left hover:bg-[#fcfbfe] disabled:opacity-60"><UserRoundPlus size={13} className="text-[#76649c]" /><span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-bold text-[#514a68]">{creator.name}</span><span className="block truncate text-[9px] text-[#91899d]">{creator.email}</span></span>{statusLabel ? <span className={`text-[9px] font-semibold ${relationship && !alreadyWithTarget && !sameAccount ? "text-[#6a58a5]" : "text-[#847a97]"}`}>{statusLabel}</span> : <Link2 size={12} className="text-[#91899d]" />}</button>
       }) : <p className={`py-3 text-center text-[9px] ${creatorSearchError ? "text-rose-700" : "text-[#90899e]"}`}>{creatorSearchError || "No matching account exists in this local database. Frontend-only demo profiles cannot be linked."}</p>)}</div></div>}
       {manager.creators.length === 0 ? <p className="rounded-xl border border-dashed border-[#e5dfed] bg-white px-4 py-7 text-center text-[10px] text-[#91899d]">No creators are linked yet.</p> : <div className="space-y-2">{manager.creators.map((row) => <div key={row.relationshipId} className="grid gap-3 rounded-xl border border-[#eeeaf3] bg-white p-3 sm:grid-cols-[minmax(170px,1.5fr)_repeat(4,minmax(65px,.55fr))_auto] sm:items-center">
         <div className="flex min-w-0 items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#f4f0fa] text-[9px] font-extrabold text-[#71608f]">{accountInitials(row.creator.name)}</span><div className="min-w-0"><div className="flex items-center gap-1.5"><span className="truncate text-[10px] font-bold text-[#514a68]">{row.creator.name}</span><span className={`rounded-full px-1.5 py-0.5 text-[7px] font-extrabold uppercase ${row.status === "active" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{row.status}</span></div><span className="block truncate text-[8px] text-[#9891a3]">{row.creator.email}</span></div></div>

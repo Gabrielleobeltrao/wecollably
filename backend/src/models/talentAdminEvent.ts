@@ -6,7 +6,7 @@ const TalentAdminEventSchema = new Schema({
   creatorUserId: { type: Schema.Types.ObjectId, ref: "User", default: null, index: true },
   action: {
     type: String,
-    enum: ["manager_enabled", "manager_paused", "manager_reactivated", "creator_linked", "creator_paused", "creator_reactivated", "creator_unlinked"],
+    enum: ["manager_enabled", "manager_paused", "manager_reactivated", "creator_linked", "creator_paused", "creator_reactivated", "creator_unlinked", "creator_reassigned"],
     required: true,
   },
   note: { type: String, default: "", maxlength: 240 },
