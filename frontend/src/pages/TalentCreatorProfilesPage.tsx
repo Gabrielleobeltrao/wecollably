@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react"
 import { useOutletContext, useSearchParams } from "react-router-dom"
-import { Check, ChevronDown, LoaderCircle, Mail, MapPin, Pencil, Search, ShieldCheck, UserRound, UsersRound } from "lucide-react"
+import { Check, ChevronDown, Copy, Globe2, LoaderCircle, Mail, MapPin, Pencil, Search, ShieldCheck, Sparkles, UserRound, UsersRound } from "lucide-react"
 import ModalShell from "../components/ModalShell"
 import CreatorProfileBannerArtwork from "../components/CreatorProfileBannerArtwork"
 import CreatorTierBannerEffects from "../components/CreatorTierBannerEffects"
 import { CreatorProfileOwnerView } from "./CreatorPublicProfile"
-import { checkUsernameAvailable, getTalentManagedCreatorProfile, updateTalentManagedCreatorProfile, type PublicCreatorProfile, type TalentManagedCreatorProfileData, type TalentWorkspaceOverview } from "../lib/api"
+import { checkUsernameAvailable, getTalentManagedCreatorProfile, toPublicUrl, updateTalentManagedCreatorProfile, type PublicCreatorProfile, type TalentManagedCreatorProfileData, type TalentWorkspaceOverview } from "../lib/api"
 import { CREATOR_PROFILE_BANNERS, creatorProfileBannerMotionClass, creatorProfileBannerMotionStyle, creatorProfileBannerPlanLabel, hasCreatorProfileBannerAccess, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 
 type AddressEntry = {
@@ -50,6 +50,9 @@ export default function TalentCreatorProfilesPage() {
   const [savingName, setSavingName] = useState(false)
   const [nameNotice, setNameNotice] = useState("")
   const [nameError, setNameError] = useState("")
+  const [quickInfoOpen, setQuickInfoOpen] = useState(false)
+  const [copiedInfoKey, setCopiedInfoKey] = useState("")
+  const [copyInfoError, setCopyInfoError] = useState("")
 
   const creators = workspace.manager?.creators || []
   const filteredCreators = useMemo(() => creators.filter(({ creator }) => `${creator.name} ${creator.username}`.toLowerCase().includes(search.trim().toLowerCase())), [creators, search])
@@ -63,6 +66,41 @@ export default function TalentCreatorProfilesPage() {
   const currentBanner = (account?.publicProfile?.bannerTheme || profile?.bannerTheme || "signature") as CreatorProfileBannerId
   const currentUsername = String(account?.username || "")
   const remainingUsernameChanges = Math.max(0, Number(account?.platformEmailChangesRemaining ?? (2 - Number(account?.platformEmailChangeCount || 0))))
+  const quickInfoGroups = useMemo(() => {
+    type QuickInfoRow = { key: string; label: string; value: string; primary?: boolean }
+    if (!account) return [] as Array<{ key: string; title: string; icon: typeof Mail; rows: QuickInfoRow[] }>
+    const add = (key: string, label: string, raw: unknown) => {
+      const value = String(raw || "").trim()
+      return value ? { key, label, value } : null
+    }
+    const about = [
+      add("niche", "Niche", profile?.niche), add("bio", "Bio", profile?.bio), add("content-style", "Content style", profile?.contentStyle),
+      add("languages", "Languages", profile?.languages?.join(", ")), add("location", "Location", profile?.location || [account.city, account.country].filter(Boolean).join(", ")),
+      add("birthday", "Birthday", account.birthday),
+    ].filter(Boolean) as QuickInfoRow[]
+    const social: QuickInfoRow[] = []
+    for (const platform of ["instagram", "tiktok", "youtube"] as const) {
+      const handle = String(account.socialAccounts?.[platform]?.handle || "").trim().replace(/^@/, "")
+      const item = add(platform, `${platform === "instagram" ? "Instagram" : platform === "tiktok" ? "TikTok" : "YouTube"} handle`, handle ? `@${handle}` : "")
+      if (item) social.push(item)
+    }
+    const savedAddresses = Array.isArray(account.addresses) ? account.addresses : []
+    const addressRows: QuickInfoRow[] = []
+    savedAddresses.forEach((address: any, index: number) => {
+      const value = [
+        [address.street, address.number].filter(Boolean).join(" "), address.complement, address.neighborhood,
+        [address.city, address.state, address.zipCode].filter(Boolean).join(", "), address.country,
+      ].filter(Boolean).join(", ")
+      const label = String(address.label || "").trim()
+      const item = add(`address-${index}`, label || `Address ${index + 1}`, value)
+      if (item) addressRows.push({ ...item, primary: Boolean(address.isPrimary) })
+    })
+    return [
+      { key: "social", title: "Social accounts", icon: Globe2, rows: social },
+      { key: "about", title: "Profile information", icon: Sparkles, rows: about },
+      { key: "addresses", title: "Saved addresses", icon: MapPin, rows: addressRows },
+    ].filter((group) => group.rows.length)
+  }, [account, profile, selectedName])
 
   useEffect(() => {
     if (!selectedId || requestedId === selectedId) return
@@ -100,6 +138,17 @@ export default function TalentCreatorProfilesPage() {
     if (!selectedId) return
     const fresh = await getTalentManagedCreatorProfile(selectedId)
     setData(fresh)
+  }
+
+  async function copyQuickInfo(key: string, value: string) {
+    setCopyInfoError("")
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedInfoKey(key)
+      window.setTimeout(() => setCopiedInfoKey((current) => current === key ? "" : current), 1800)
+    } catch {
+      setCopyInfoError("Could not copy this value. Check clipboard permissions and try again.")
+    }
   }
 
   async function saveBanner(theme: CreatorProfileBannerId) {
@@ -202,7 +251,7 @@ export default function TalentCreatorProfilesPage() {
         </aside>
 
         <section className="min-w-0">
-          {selected && <div className="mb-5 flex flex-col justify-between gap-3 border-b border-[#e9e4ef] pb-4 sm:flex-row sm:items-center"><div className="flex min-w-0 items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#f1ebfa] text-sm font-extrabold text-[#6553a3]">{initials(selectedName)}</span><div className="min-w-0"><div className="truncate text-sm font-extrabold text-[#302b43]">{selectedName}</div><div className="mt-0.5 truncate text-[10px] text-[#8c869b]">{account?.username ? `@${account.username}` : "Creator account"} · managed profile</div></div></div><button type="button" onClick={() => setSettingsOpen((open) => !open)} disabled={!account} className={`inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-xl border px-3.5 text-[11px] font-bold transition ${settingsOpen ? "border-[#b9acd7] bg-[#f5f1fb] text-[#5f518f]" : "border-[#e5dfec] bg-white text-[#66558f] hover:bg-[#faf8fd]"}`}><Pencil size={13} />{settingsOpen ? "Public profile" : "Profile settings"}</button></div>}
+          {selected && <div className="mb-5 flex flex-col justify-between gap-3 border-b border-[#e9e4ef] pb-4 sm:flex-row sm:items-center"><div className="flex min-w-0 items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#f1ebfa] text-sm font-extrabold text-[#6553a3]">{initials(selectedName)}</span><div className="min-w-0"><div className="truncate text-sm font-extrabold text-[#302b43]">{selectedName}</div><div className="mt-0.5 truncate text-[10px] text-[#8c869b]">{account?.username ? `@${account.username}` : "Creator account"} · managed profile</div></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" onClick={() => { setCopiedInfoKey(""); setCopyInfoError(""); setQuickInfoOpen(true) }} disabled={!account} aria-label={`Copy ${selectedName} details`} title="Quick copy creator details" className="grid h-9 w-9 place-items-center rounded-xl border border-[#e5dfec] bg-white text-[#66558f] transition hover:bg-[#faf8fd] disabled:cursor-not-allowed disabled:opacity-50"><Copy size={14} /></button><button type="button" onClick={() => setSettingsOpen((open) => !open)} disabled={!account} className={`inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-xl border px-3.5 text-[11px] font-bold transition ${settingsOpen ? "border-[#b9acd7] bg-[#f5f1fb] text-[#5f518f]" : "border-[#e5dfec] bg-white text-[#66558f] hover:bg-[#faf8fd]"}`}><Pencil size={13} />{settingsOpen ? "Public profile" : "Profile settings"}</button></div></div>}
           {loading ? <div role="status" className="grid min-h-[380px] place-items-center text-xs text-[#817b91]"><span><LoaderCircle size={20} className="mx-auto mb-3 animate-spin text-[#7563a8]" />Loading creator profile…</span></div>
             : loadError ? <div role="alert" className="m-5 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs font-semibold text-rose-700">{loadError}</div>
               : account && selected ? settingsOpen ? <div className="space-y-5">
@@ -233,6 +282,15 @@ export default function TalentCreatorProfilesPage() {
             {isSelected && <Check size={15} className="shrink-0 text-[#66558f]" />}
           </button>
         })}{!filteredMobileCreators.length && <p className="px-3 py-8 text-center text-xs text-[#898398]">No creators match that search.</p>}</div>
+      </div>
+    </ModalShell>}
+
+    {quickInfoOpen && account && <ModalShell icon={<Copy size={15} className="text-[#6f62a2]" />} title="Creator details" subtitle="Saved information for forms and outreach. This view is read-only." size="md" className="sm:max-w-2xl" onClose={() => setQuickInfoOpen(false)}>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
+        {copyInfoError && <p role="alert" className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[10px] font-semibold text-rose-700">{copyInfoError}</p>}
+        <div className="mb-4 flex items-center gap-3 rounded-2xl border border-[#e9e3f1] bg-gradient-to-r from-[#faf8fd] to-[#fff8fc] p-4"><span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-2xl border border-white bg-gradient-to-br from-[#e8e0fb] to-[#f8e3f1] text-sm font-extrabold text-[#6553a3] shadow-sm">{account.profilePhotoUrl ? <img src={toPublicUrl(account.profilePhotoUrl)} alt="" className="h-full w-full object-cover" /> : initials(selectedName)}</span><div className="min-w-0 flex-1"><div className="truncate text-sm font-extrabold text-[#302b43]">{selectedName}</div><div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-[#817b91]">{account.username && <span>@{account.username}</span>}{profile?.niche && <><span className="text-[#c5bfd0]">·</span><span>{profile.niche}</span></>}</div></div><button type="button" onClick={() => void copyQuickInfo("name", selectedName)} aria-label="Copy creator name" title={copiedInfoKey === "name" ? "Copied" : "Copy creator name"} className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl border transition ${copiedInfoKey === "name" ? "border-[#d8cce9] bg-[#f3effa] text-[#5e51a8]" : "border-[#e8e4ee] bg-white text-[#6d6388] hover:bg-[#f9f7fc]"}`}>{copiedInfoKey === "name" ? <Check size={14} /> : <Copy size={14} />}</button></div>
+        {account.username && <div className="mb-4 flex items-center gap-3 rounded-xl border border-[#eeeaf3] bg-white px-3.5 py-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#f2eef9] text-[#71619f]"><Mail size={14} /></span><div className="min-w-0 flex-1"><div className="text-[9px] font-bold uppercase tracking-[.1em] text-[#8c869b]">Public contact email</div><div className="mt-1 truncate text-xs font-semibold text-[#38334e]">{String(account.username).toLowerCase()}@wecollably.com</div></div><button type="button" onClick={() => void copyQuickInfo("email", `${String(account.username).toLowerCase()}@wecollably.com`)} aria-label="Copy public contact email" title={copiedInfoKey === "email" ? "Copied" : "Copy public contact email"} className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg border transition ${copiedInfoKey === "email" ? "border-[#d8cce9] bg-[#f3effa] text-[#5e51a8]" : "border-[#e8e4ee] bg-white text-[#6d6388] hover:bg-[#f9f7fc]"}`}>{copiedInfoKey === "email" ? <Check size={13} /> : <Copy size={13} />}</button></div>}
+        {quickInfoGroups.length ? <div className="space-y-4">{quickInfoGroups.map((group) => <section key={group.key} className="overflow-hidden rounded-2xl border border-[#eeeaf3] bg-white"><header className="flex items-center gap-2.5 border-b border-[#f1eef5] bg-[#fcfbfe] px-3.5 py-2.5"><span className="grid h-7 w-7 place-items-center rounded-lg bg-[#f1ecf8] text-[#71619f]"><group.icon size={13} /></span><h3 className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#514a68]">{group.title}</h3></header><div className="grid gap-2 p-2.5 sm:grid-cols-2">{group.rows.map((item) => <div key={item.key} className={`flex min-w-0 items-start gap-2.5 rounded-xl bg-[#faf9fc] p-3 ${item.key.startsWith("address-") ? "sm:col-span-2" : ""}`}><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-1.5 text-[9px] font-bold uppercase tracking-[.08em] text-[#8c869b]">{item.label}{item.primary && <span className="rounded-full bg-[#f0ebf8] px-1.5 py-0.5 text-[7px] font-extrabold tracking-normal text-[#685897]">Primary</span>}</div><div className="mt-1.5 whitespace-pre-wrap break-words text-[11px] leading-[1.15rem] text-[#38334e]">{item.value}</div></div><button type="button" onClick={() => void copyQuickInfo(item.key, item.value)} aria-label={`Copy ${item.label}`} title={copiedInfoKey === item.key ? "Copied" : `Copy ${item.label}`} className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg border transition ${copiedInfoKey === item.key ? "border-[#d8cce9] bg-[#f3effa] text-[#5e51a8]" : "border-[#e8e4ee] bg-white text-[#6d6388] hover:bg-[#f9f7fc]"}`}>{copiedInfoKey === item.key ? <Check size={13} /> : <Copy size={13} />}</button></div>)}</div></section>)}</div> : <div className="rounded-xl border border-dashed border-[#e6e0ed] px-4 py-10 text-center text-xs text-[#898398]">No creator details have been saved yet.</div>}
       </div>
     </ModalShell>}
 
