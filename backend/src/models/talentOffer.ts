@@ -15,9 +15,15 @@ const TalentOfferSchema = new Schema({
   managerCommissionPercent: { type: Number, default: 20, min: 0, max: 100 },
   managerCommissionAmount: { type: Number, default: null, min: 0 },
   creatorNetAmount: { type: Number, default: null, min: 0 },
-  status: { type: String, enum: ["pending", "approved", "declined"], default: "pending", index: true },
+  payoutStatus: { type: String, enum: ["unpaid", "paid", "not_applicable"], default: "unpaid", index: true },
+  paidAt: { type: Date, default: null },
+  paidByManagerUserId: { type: Schema.Types.ObjectId, ref: "User", default: null },
+  status: { type: String, enum: ["pending", "approved", "declined", "cancelled", "expired"], default: "pending", index: true },
   creatorDecisionAt: { type: Date, default: null },
   creatorDecisionNote: { type: String, default: "", trim: true, maxlength: 2000 },
+  decisionByManagerUserId: { type: Schema.Types.ObjectId, ref: "User", default: null },
+  managerDecisionSeenAt: { type: Date, default: null },
+  responseDueAt: { type: Date, default: null, index: true },
   expectedDeliveryAt: { type: Date, default: null },
   deliveryDateStatus: { type: String, enum: ["provided", "not_provided", "not_applicable"], default: "not_applicable" },
   shippingCarrier: { type: String, default: "", trim: true, maxlength: 120 },
@@ -47,9 +53,15 @@ export type TalentOfferDoc = {
   managerCommissionPercent: number
   managerCommissionAmount: number | null
   creatorNetAmount: number | null
-  status: "pending" | "approved" | "declined"
+  payoutStatus: "unpaid" | "paid" | "not_applicable"
+  paidAt: Date | null
+  paidByManagerUserId: Types.ObjectId | null
+  status: "pending" | "approved" | "declined" | "cancelled" | "expired"
   creatorDecisionAt: Date | null
   creatorDecisionNote: string
+  decisionByManagerUserId: Types.ObjectId | null
+  managerDecisionSeenAt: Date | null
+  responseDueAt: Date | null
   expectedDeliveryAt: Date | null
   deliveryDateStatus: "provided" | "not_provided" | "not_applicable"
   shippingCarrier: string

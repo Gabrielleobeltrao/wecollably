@@ -207,7 +207,8 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   const plan = (user.plan || "free") as PlanName
   const talentActorUserId = String((req as any).talentActorUserId || "")
   const talentSignatures = talentActorUserId
-    ? await TalentTemplate.find({ managerUserId: talentActorUserId, type: "signature" }).select("signatureKey body").lean()
+    ? (await TalentTemplate.find({ managerUserId: talentActorUserId, type: "signature" }).select("signatureKey body creatorUserIds availableToAll").lean())
+      .filter((template: any) => template.availableToAll !== false || (template.creatorUserIds || []).some((id: any) => String(id) === userId))
     : []
   if (followup.enabled && hasFollowups(plan)) {
     const templates: any[] = Array.isArray(user.templates) ? user.templates : []
