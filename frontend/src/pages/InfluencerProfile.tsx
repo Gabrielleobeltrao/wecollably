@@ -1035,7 +1035,7 @@ export default function InfluencerProfile({ talentUser = false }: { talentUser?:
               <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-[19px] text-2xl font-black text-[#5e51a8] sm:text-3xl">
                 {avatarSrc ? <ProfilePhotoZoom src={avatarSrc} alt={fullName} className="h-full w-full object-cover" /> : initial}
               </div>
-              <input ref={headerPhotoInput} type="file" accept="image/*" className="hidden" onChange={(event) => void saveHeaderPhoto(event.target.files?.[0])} />
+              <input ref={headerPhotoInput} type="file" accept="image/*,.heic,.heif,image/heic,image/heif" className="hidden" onChange={(event) => void saveHeaderPhoto(event.target.files?.[0])} />
               <button type="button" onClick={() => headerPhotoInput.current?.click()} disabled={headerPhotoSaving} title="Edit profile photo" aria-label="Edit profile photo" className="absolute -bottom-2 -right-2 inline-flex h-8 w-8 items-center justify-center rounded-full border-[3px] border-white bg-gradient-to-br from-[#2f2b54] to-[#bf2d99] text-white shadow-md transition hover:scale-105 disabled:opacity-60">
                 {headerPhotoSaving ? <LoaderCircle size={14} className="animate-spin" /> : <Camera size={14} />}
               </button>

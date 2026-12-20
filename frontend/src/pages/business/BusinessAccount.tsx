@@ -184,7 +184,7 @@ export default function BusinessAccount() {
         <div className="flex min-w-0 flex-1 items-center gap-3.5 sm:gap-5">
         <div className="relative h-[68px] w-[68px] shrink-0 rounded-[22px] border-[3px] border-white bg-gradient-to-br from-[#fff1cd] via-[#f5d8ee] to-[#c8bcf4] shadow-md sm:h-20 sm:w-20">
           <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-[18px] text-xl font-black text-[#5e51a8] sm:text-2xl">{photoUrl ? <ProfilePhotoZoom src={photoUrl} alt={fullName} className="h-full w-full object-cover" /> : initials}</div>
-          <input ref={photoInput} type="file" accept="image/*" className="hidden" onChange={(event) => void uploadPhoto(event.target.files?.[0])} />
+          <input ref={photoInput} type="file" accept="image/*,.heic,.heif,image/heic,image/heif" className="hidden" onChange={(event) => void uploadPhoto(event.target.files?.[0])} />
           <button type="button" onClick={() => photoInput.current?.click()} disabled={photoBusy || loading} title="Change profile photo" aria-label="Change profile photo" className="absolute -bottom-2 -right-2 inline-flex h-8 w-8 items-center justify-center rounded-full border-[3px] border-white bg-gradient-to-br from-[#2f2b54] to-[#bf2d99] text-white shadow-md disabled:opacity-50">{photoBusy ? <LoaderCircle size={13} className="animate-spin" /> : <Camera size={13} />}</button>
         </div>
         <div className="min-w-0 flex-1 py-1">
