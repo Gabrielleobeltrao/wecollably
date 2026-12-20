@@ -556,9 +556,11 @@ export default function CreatorManagerChat() {
       setSearch("")
       setOpenActionsId(null)
       setEditingConversationId(null)
+      return true
     } catch (cause: any) {
       setOpeningCollabIdentity(null)
       setError(friendlyError(cause))
+      return false
     }
   }
 
@@ -614,10 +616,14 @@ export default function CreatorManagerChat() {
     try {
       const result = await updateCreatorManagerSettings(patch)
       setSettings(result.settings)
-      setHubSetupOpen(false)
       setHubSetupEligible(false)
       window.dispatchEvent(new Event("wecollably:manager-workflows-updated"))
       setCanAutoIndexInbox(result.canAutoIndexInbox)
+      if (!selectedId && !await startNewConversation()) {
+        setHubSetupError("Your setup was saved, but the chat could not be opened. Try again.")
+        return
+      }
+      setHubSetupOpen(false)
     } catch (cause: any) {
       setHubSetupError(friendlyError(cause))
     } finally {
