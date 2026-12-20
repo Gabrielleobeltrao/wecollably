@@ -41,6 +41,8 @@ export const WEB_PUSH_PREFERENCE_DEFAULTS = {
   billing: true,
   affiliate: true,
   productUpdates: true,
+  talentOfferCreated: true,
+  talentOfferManagerDecision: true,
 } as const
 
 const WebPushPreferenceSchema = new Schema(
@@ -52,6 +54,8 @@ const WebPushPreferenceSchema = new Schema(
     billing: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.billing },
     affiliate: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.affiliate },
     productUpdates: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.productUpdates },
+    talentOfferCreated: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferCreated },
+    talentOfferManagerDecision: { type: Boolean, default: WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferManagerDecision },
   },
   { timestamps: true, collection: "webPushPreferences" },
 )

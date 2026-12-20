@@ -717,6 +717,70 @@ export async function getMyTalentWorkspace(req: Request, res: Response) {
   }
 }
 
+/** Period-filtered summary for the Manager Overview, sourced from Talent threads and offers. */
+export async function getTalentManagerOverviewMetrics(req: Request, res: Response) {
+  if (!isCreatorWorkspaceAccount(req.user)) return res.status(403).json({ error: "creator_account_required" })
+  const managerId = currentUserId(req)
+  const period = String(req.query.period || "lifetime")
+  if (!["lifetime", "month", "week"].includes(period)) return res.status(400).json({ error: "invalid_overview_period" })
+  try {
+    const manager = await TalentManager.findOne({ managerUserId: managerId, status: "active" }).select({ _id: 1 }).lean()
+    if (!manager) return res.status(403).json({ error: "active_talent_manager_required" })
+    const links: any[] = await TalentRelationship.find({ managerUserId: managerId, status: "active" }).select({ creatorUserId: 1 }).lean()
+    const creatorIds = links.map((row) => row.creatorUserId).filter(mongoose.isValidObjectId)
+    if (!creatorIds.length) return res.json({ ok: true, period, sent: 0, openConversations: 0, unreadConversations: 0, offersWaiting: 0, offersAccepted: 0, finance: { creatorPending: {}, creatorReceived: {}, feePending: {}, feeReceived: {} } })
+
+    const since = period === "lifetime" ? null : new Date(Date.now() - (period === "week" ? 7 : 30) * 24 * 60 * 60 * 1000)
+    const managerObjectId = new mongoose.Types.ObjectId(managerId)
+    const creatorObjectIds = creatorIds.map((id) => new mongoose.Types.ObjectId(id))
+    const messageMatch: any = { userId: { $in: creatorObjectIds }, direction: "outbound", status: { $nin: ["failed", "bounced"] }, ...(since ? { createdAt: { $gte: since } } : {}) }
+    const conversationMatch: any = { userId: { $in: creatorObjectIds }, talentManagerPrivate: true, talentManagerUserId: managerObjectId, deletedAt: null, ...(since ? { lastMessageAt: { $gte: since } } : {}) }
+    const offerMatch: any = { managerUserId: managerObjectId, creatorUserId: { $in: creatorObjectIds } }
+    const [sentRows, conversationRows, offerRows] = await Promise.all([
+      Message.aggregate([
+        { $match: messageMatch },
+        { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
+        { $unwind: "$conversation" },
+        { $match: { "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": managerObjectId, "conversation.deletedAt": null } },
+        { $count: "count" },
+      ]),
+      Conversation.aggregate([
+        { $match: conversationMatch },
+        { $group: { _id: null, openConversations: { $sum: { $cond: [{ $in: ["$status", ["open", "replied"]] }, 1, 0] } }, unreadConversations: { $sum: { $cond: [{ $gt: ["$unreadCount", 0] }, 1, 0] } } } },
+      ]),
+      TalentOffer.aggregate([
+        { $match: offerMatch },
+        { $addFields: { overviewActivityAt: { $cond: [{ $eq: ["$payoutStatus", "paid"] }, { $ifNull: ["$paidAt", "$updatedAt"] }, { $ifNull: ["$creatorDecisionAt", "$createdAt"] }] } } },
+        ...(since ? [{ $match: { overviewActivityAt: { $gte: since } } }] : []),
+        { $group: {
+          _id: null,
+          offersWaiting: { $sum: { $cond: [{ $eq: ["$status", "pending"] }, 1, 0] } },
+          offersAccepted: { $sum: { $cond: [{ $eq: ["$status", "approved"] }, 1, 0] } },
+        } },
+      ]),
+    ])
+    const finance: Record<string, Record<string, number>> = { creatorPending: {}, creatorReceived: {}, feePending: {}, feeReceived: {} }
+    const financeRows: any[] = await TalentOffer.aggregate([
+      { $match: { ...offerMatch, kind: "paid", status: "approved" } },
+      { $addFields: { overviewActivityAt: { $cond: [{ $eq: ["$payoutStatus", "paid"] }, { $ifNull: ["$paidAt", "$updatedAt"] }, { $ifNull: ["$creatorDecisionAt", "$createdAt"] }] } } },
+      ...(since ? [{ $match: { overviewActivityAt: { $gte: since } } }] : []),
+      { $group: { _id: { currency: "$currency", payoutStatus: "$payoutStatus" }, creatorAmount: { $sum: { $ifNull: ["$creatorNetAmount", 0] } }, feeAmount: { $sum: { $ifNull: ["$managerCommissionAmount", 0] } } } },
+    ])
+    for (const row of financeRows) {
+      const isPaid = row._id.payoutStatus === "paid"
+      const currency = String(row._id.currency || "USD").toUpperCase()
+      finance[isPaid ? "creatorReceived" : "creatorPending"][currency] = Number(row.creatorAmount || 0)
+      finance[isPaid ? "feeReceived" : "feePending"][currency] = Number(row.feeAmount || 0)
+    }
+    const offerSummary = offerRows[0] || {}
+    const conversationSummary = conversationRows[0] || {}
+    return res.json({ ok: true, period, sent: Number(sentRows[0]?.count || 0), openConversations: Number(conversationSummary.openConversations || 0), unreadConversations: Number(conversationSummary.unreadConversations || 0), offersWaiting: Number(offerSummary.offersWaiting || 0), offersAccepted: Number(offerSummary.offersAccepted || 0), finance })
+  } catch (error) {
+    console.error("[talent/manager-overview] summary failed:", error)
+    return res.status(500).json({ error: "could_not_load_talent_manager_overview" })
+  }
+}
+
 /** Read-only brand outreach activity for the signed-in Talent creator. */
 function maskTalentContactEmail(rawValue: unknown) {
   const email = String(rawValue || "").trim().toLowerCase()
@@ -1085,7 +1149,7 @@ export async function createTalentOffer(req: Request, res: Response) {
     void sendPushOnce(creatorId, `talent:offer:new:${idOf(offer._id)}`, "collabs", {
       title: kind === "paid" ? "A paid campaign is ready for your review" : "A PR offer is ready for your review",
       body: `${brandName}: ${title}`.slice(0, 150), url: "/talent/offers",
-    }).catch((error) => console.warn("[talent/offers] creator notification failed:", error?.message || error))
+    }, "talentOfferCreated").catch((error) => console.warn("[talent/offers] creator notification failed:", error?.message || error))
     return res.status(201).json({ ok: true, offer: serializeTalentOffer({ ...offer.toObject(), brandId: linkedBrand }) })
   } catch (error) {
     console.error("[talent/offers] create failed:", error)
@@ -1128,7 +1192,7 @@ export async function decideTalentOffer(req: Request, res: Response) {
       void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:manager-decision:${idOf(offer._id)}:${decision}:${Date.now()}`, "collabs", {
         title: decision === "approved" ? "Your manager accepted an offer for you" : decision === "cancelled" ? "Your manager cancelled an accepted offer" : "Your manager declined an offer for you",
         body: `${offer.brandName}: ${offer.title}`.slice(0, 150), url: "/talent/offers",
-      }).catch((error) => console.warn("[talent/offers] creator notification failed:", error?.message || error))
+      }, "talentOfferManagerDecision").catch((error) => console.warn("[talent/offers] creator notification failed:", error?.message || error))
     } else {
       void sendPushOnce(idOf(offer.managerUserId), `talent:offer:decision:${idOf(offer._id)}:${decision}:${Date.now()}`, "collabs", {
         title: decision === "approved" ? "Creator approved your offer" : "Creator declined your offer",
@@ -1495,7 +1559,11 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
       .select({ firstName: 1, lastName: 1, username: 1, email: 1 }).lean()
     const userById = new Map(users.map((user) => [idOf(user._id), user]))
     const creatorIds = users.map((user) => new mongoose.Types.ObjectId(user._id))
-    const filter: any = { userId: { $in: creatorIds }, deletedAt: null }
+    // Keep the aggregated Talent inbox aligned with the detail endpoint below.
+    // Creator-private conversations must never leak into this list: opening one
+    // would be rejected as `talent_conversation_not_found` because it is not
+    // owned by this manager's Talent workspace.
+    const filter: any = { userId: { $in: creatorIds }, talentManagerPrivate: true, talentManagerUserId: managerId, deletedAt: null }
     if (categoryId === "uncategorized") filter.talentCategoryId = null
     else if (categoryId) {
       if (!await TalentInboxCategory.exists({ _id: categoryId, managerUserId: managerId })) return res.status(404).json({ error: "talent_category_not_found" })
@@ -1530,7 +1598,7 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
       Conversation.countDocuments(filter),
       Conversation.countDocuments({ ...filter, unreadCount: { $gt: 0 } }),
       Conversation.aggregate([
-        { $match: { userId: { $in: allLinkedObjectIds }, deletedAt: null, unreadCount: { $gt: 0 } } },
+        { $match: { userId: { $in: allLinkedObjectIds }, talentManagerPrivate: true, talentManagerUserId: managerId, deletedAt: null, unreadCount: { $gt: 0 } } },
         { $group: { _id: "$userId", count: { $sum: 1 } } },
       ]),
     ])
@@ -1545,10 +1613,32 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
         ], as: "latest" } },
         { $project: { latest: { $arrayElemAt: ["$latest", 0] } } },
       ]) : [],
-      TalentInboxCategory.find({ managerUserId: managerId }).select({ name: 1, color: 1, icon: 1 }).sort({ createdAt: 1, _id: 1 }).lean(),
+      TalentInboxCategory.find({ managerUserId: managerId }).select({ creatorUserId: 1, name: 1, color: 1, icon: 1 }).sort({ createdAt: 1, _id: 1 }).lean(),
     ])
     const latestByConversation = new Map((latestMessages as any[]).map((row) => [idOf(row._id), row.latest]))
-    const categoryById = new Map((categories as any[]).map((category) => [idOf(category._id), category]))
+    const legacyCategoryUsage = await Conversation.aggregate([
+      { $match: { userId: { $in: objectIds }, talentManagerPrivate: true, talentManagerUserId: managerId, deletedAt: null, talentCategoryId: { $ne: null } } },
+      { $group: { _id: { creatorUserId: "$userId", categoryId: "$talentCategoryId" } } },
+    ])
+    const legacyCreatorByCategory = new Map<string, Set<string>>()
+    for (const usage of legacyCategoryUsage as any[]) {
+      const categoryId = idOf(usage._id.categoryId)
+      const creatorId = idOf(usage._id.creatorUserId)
+      if (!legacyCreatorByCategory.has(categoryId)) legacyCreatorByCategory.set(categoryId, new Set())
+      legacyCreatorByCategory.get(categoryId)!.add(creatorId)
+    }
+    const visibleCategories = (categories as any[]).flatMap((category) => {
+      const scopedCreatorId = idOf(category.creatorUserId)
+      if (scopedCreatorId) return linkedIds.includes(scopedCreatorId) && (!requestedCreatorId || scopedCreatorId === requestedCreatorId) ? [category] : []
+      // Legacy manager-wide categories are represented per creator wherever
+      // they were already used, so each email's picker can stay creator-scoped.
+      return [...(legacyCreatorByCategory.get(idOf(category._id)) || [])]
+        .filter((creatorId) => !requestedCreatorId || creatorId === requestedCreatorId)
+        .map((creatorId) => ({ ...category, creatorUserId: creatorId }))
+    })
+    const categoryByConversationOwner = (categoryId: string, ownerId: string) => visibleCategories.find((category) =>
+      idOf(category._id) === categoryId && idOf(category.creatorUserId) === ownerId,
+    )
     const activeCreatorLinks = links.filter((link) => userById.has(idOf(link.creatorUserId)) && (!requestedCreatorId || idOf(link.creatorUserId) === requestedCreatorId))
     const unreadThreadsByCreator: Record<string, number> = Object.fromEntries(linkedIds.map((id) => [id, 0]))
     for (const row of unreadByCreatorRows as any[]) unreadThreadsByCreator[idOf(row._id)] = Number(row.count || 0)
@@ -1557,7 +1647,7 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
       conversations: (conversations as any[]).map((conversation) => {
         const creatorId = idOf(conversation.userId)
         const creator = userById.get(creatorId)
-        const category = conversation.talentCategoryId ? categoryById.get(idOf(conversation.talentCategoryId)) : null
+        const category = conversation.talentCategoryId ? categoryByConversationOwner(idOf(conversation.talentCategoryId), creatorId) : null
         const latest = latestByConversation.get(idOf(conversation._id)) as any
         return {
           id: idOf(conversation._id), creatorId, creator: creator ? safeAccount(creator) : null,
@@ -1569,7 +1659,11 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
       }),
       page, limit, total, totalPages: Math.ceil(total / limit), unreadThreads, unreadThreadsByCreator,
       creators: activeCreatorLinks.map((link) => safeAccount(userById.get(idOf(link.creatorUserId)))),
-      categories: (categories as any[]).map((category) => ({ id: idOf(category._id), name: category.name, color: category.color, icon: category.icon })),
+      categories: visibleCategories.map((category) => {
+        const categoryCreatorId = idOf(category.creatorUserId)
+        const creator = categoryCreatorId ? userById.get(categoryCreatorId) : null
+        return { id: idOf(category._id), creatorId: categoryCreatorId || null, creatorName: creator ? accountName(creator) : null, name: category.name, color: category.color, icon: category.icon }
+      }),
     })
   } catch (error) {
     console.error("[talent/inbox] list failed:", error)
@@ -1577,22 +1671,26 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
   }
 }
 
-/** Create a manager-owned category shared by every creator inbox in this roster. */
+/** Create a category scoped to one creator inbox. */
 export async function createTalentInboxCategory(req: Request, res: Response) {
   if (!isCreatorWorkspaceAccount(req.user)) return res.status(403).json({ error: "creator_account_required" })
   const managerId = currentUserId(req)
   const name = String(req.body?.name || "").trim().slice(0, 40)
+  const creatorId = String(req.body?.creatorId || "")
   if (!name) return res.status(400).json({ error: "category_name_required" })
+  if (!mongoose.isValidObjectId(creatorId)) return res.status(400).json({ error: "category_creator_required" })
   try {
     const active = await TalentManager.exists({ managerUserId: managerId, status: "active" })
     if (!active) return res.status(403).json({ error: "active_talent_manager_required" })
+    if (!await TalentRelationship.exists({ managerUserId: managerId, creatorUserId: creatorId, status: "active" })) return res.status(404).json({ error: "active_talent_assignment_required" })
     const normalizedName = name.toLowerCase()
     if (await TalentInboxCategory.exists({ managerUserId: managerId, normalizedName })) return res.status(409).json({ error: "category_already_exists" })
     const color = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.color || "")) ? String(req.body.color) : "#5e51a8"
     const allowedIcons = ["tag", "calendar", "gift", "briefcase", "users"]
     const icon = allowedIcons.includes(String(req.body?.icon)) ? String(req.body.icon) : "tag"
-    const category = await TalentInboxCategory.create({ managerUserId: managerId, name, normalizedName, color, icon })
-    return res.status(201).json({ ok: true, category: { id: idOf(category._id), name: category.name, color: category.color, icon: category.icon } })
+    const category = await TalentInboxCategory.create({ managerUserId: managerId, creatorUserId: creatorId, name, normalizedName, color, icon })
+    const creator: any = await User.findById(creatorId).select({ firstName: 1, username: 1 }).lean()
+    return res.status(201).json({ ok: true, category: { id: idOf(category._id), creatorId, creatorName: creator ? accountName(creator) : null, name: category.name, color: category.color, icon: category.icon } })
   } catch (error) {
     console.error("[talent/inbox] category create failed:", error)
     if (Number((error as any)?.code) === 11000) return res.status(409).json({ error: "category_already_exists" })
@@ -1614,7 +1712,7 @@ export async function updateTalentInboxCategory(req: Request, res: Response) {
     const icon = allowedIcons.includes(String(req.body?.icon)) ? String(req.body.icon) : "tag"
     const category = await TalentInboxCategory.findOneAndUpdate({ _id: categoryId, managerUserId: managerId }, { $set: { name, normalizedName, color, icon } }, { new: true }).lean()
     if (!category) return res.status(404).json({ error: "talent_category_not_found" })
-    return res.json({ ok: true, category: { id: idOf(category._id), name: category.name, color: category.color, icon: category.icon } })
+    return res.json({ ok: true, category: { id: idOf(category._id), creatorId: idOf(category.creatorUserId) || null, name: category.name, color: category.color, icon: category.icon } })
   } catch (error) {
     console.error("[talent/inbox] category update failed:", error)
     if (Number((error as any)?.code) === 11000) return res.status(409).json({ error: "category_already_exists" })
@@ -1630,7 +1728,7 @@ export async function deleteTalentInboxCategory(req: Request, res: Response) {
   try {
     const category = await TalentInboxCategory.findOneAndDelete({ _id: categoryId, managerUserId: managerId }).lean()
     if (!category) return res.status(404).json({ error: "talent_category_not_found" })
-    await Conversation.updateMany({ talentCategoryId: category._id }, { $set: { talentCategoryId: null } })
+    await Conversation.updateMany({ talentCategoryId: category._id, ...(category.creatorUserId ? { userId: category.creatorUserId, talentManagerUserId: managerId, talentManagerPrivate: true } : {}) }, { $set: { talentCategoryId: null } })
     return res.json({ ok: true })
   } catch (error) {
     console.error("[talent/inbox] category delete failed:", error)
@@ -1648,7 +1746,7 @@ export async function setTalentInboxCategory(req: Request, res: Response) {
   try {
     const conversation: any = await Conversation.findOne({ _id: conversationId, deletedAt: null, talentManagerPrivate: true, talentManagerUserId: managerId }).select({ userId: 1 }).lean()
     if (!conversation || !await authorizeTalentManagerCreator(managerId, idOf(conversation.userId))) return res.status(404).json({ error: "active_talent_assignment_required" })
-    if (rawCategoryId && !await TalentInboxCategory.exists({ _id: rawCategoryId, managerUserId: managerId })) return res.status(404).json({ error: "talent_category_not_found" })
+    if (rawCategoryId && !await TalentInboxCategory.exists({ _id: rawCategoryId, managerUserId: managerId, $or: [{ creatorUserId: null }, { creatorUserId: conversation.userId }] })) return res.status(404).json({ error: "talent_category_not_found" })
     await Conversation.updateOne({ _id: conversationId, userId: conversation.userId }, { $set: { talentCategoryId: rawCategoryId ? new mongoose.Types.ObjectId(rawCategoryId) : null } })
     return res.json({ ok: true, categoryId: rawCategoryId })
   } catch (error) {
@@ -1670,9 +1768,9 @@ export async function getTalentCreatorConversation(req: Request, res: Response) 
     if (!conversation) return res.status(404).json({ error: "talent_conversation_not_found" })
     await Conversation.updateOne({ _id: conversation._id, userId: creatorId }, { $set: { unreadCount: 0 } })
     const messages: any[] = await Message.find({ conversationId: conversation._id, userId: creatorId }).sort({ createdAt: 1, _id: 1 })
-      .select({ direction: 1, fromName: 1, fromAddress: 1, toAddress: 1, subject: 1, html: 1, text: 1, status: 1, sentByTalentManagerUserId: 1, sentAt: 1, createdAt: 1 })
+      .select({ direction: 1, fromName: 1, fromAddress: 1, toAddress: 1, subject: 1, html: 1, text: 1, status: 1, sentByTalentManagerUserId: 1, sentAt: 1, createdAt: 1, isFollowup: 1, followupIndex: 1, firstOpenAt: 1, firstActionableOpenAt: 1, openSignalCount: 1, openEvents: 1, error: 1 })
       .lean()
-    return res.json({ ok: true, conversation: { id: idOf(conversation._id), recipient: conversation.brandEmail, subject: conversation.subject, status: conversation.status, messages: messages.map((message: any) => ({ id: idOf(message._id), direction: message.direction, fromName: message.fromName, fromAddress: message.direction === "outbound" ? message.fromAddress : null, subject: message.subject, html: message.direction === "outbound" ? message.html : message.html, text: message.text, status: message.status, sentByManager: idOf(message.sentByTalentManagerUserId) === managerId, sentByPreviousManager: message.direction === "outbound" && Boolean(message.sentByTalentManagerUserId) && idOf(message.sentByTalentManagerUserId) !== managerId, sentAt: message.sentAt, createdAt: message.createdAt })) } })
+    return res.json({ ok: true, conversation: { id: idOf(conversation._id), recipient: conversation.brandEmail, subject: conversation.subject, status: conversation.status, messages: messages.map((message: any) => ({ id: idOf(message._id), direction: message.direction, fromName: message.fromName, fromAddress: message.direction === "outbound" ? message.fromAddress : null, subject: message.subject, html: message.html, text: message.text, status: message.status, sentByManager: idOf(message.sentByTalentManagerUserId) === managerId, sentByPreviousManager: message.direction === "outbound" && Boolean(message.sentByTalentManagerUserId) && idOf(message.sentByTalentManagerUserId) !== managerId, sentAt: message.sentAt, createdAt: message.createdAt, isFollowup: Boolean(message.isFollowup), followupIndex: message.followupIndex ?? null, firstOpenAt: message.firstOpenAt || null, firstActionableOpenAt: message.firstActionableOpenAt || null, openCount: Number(message.openSignalCount || 0), openSignalClassification: message.firstActionableOpenAt ? "open_signal" : message.openEvents?.some((event: any) => event.classification === "suspected_automated") ? "suspected_automated" : message.openSignalCount ? "unverified" : "none", error: message.error || null })) } })
   } catch (error) {
     console.error("[talent/conversations] detail failed:", error)
     return res.status(500).json({ error: "could_not_load_talent_conversation" })

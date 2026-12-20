@@ -6,8 +6,8 @@ import { AppNotificationAudit, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushAlert, WebPu
 import { SystemPopupConfig } from "../models/systemPopup.js"
 import { getPublicApiBaseUrl } from "./publicApiUrl.js"
 
-export type WebPushCategory = keyof typeof WEB_PUSH_PREFERENCE_DEFAULTS
-export type WebPushPreferences = Record<WebPushCategory, boolean>
+export type WebPushCategory = "inbox" | "collabs" | "usage" | "billing" | "affiliate" | "productUpdates"
+export type WebPushPreferences = Record<keyof typeof WEB_PUSH_PREFERENCE_DEFAULTS, boolean>
 
 export const DEFAULT_WEB_PUSH_PREFERENCES: WebPushPreferences = { ...WEB_PUSH_PREFERENCE_DEFAULTS }
 
@@ -177,6 +177,7 @@ export async function sendPushOnce(
   eventKey: string,
   category: WebPushCategory,
   notification: { title: string; body: string; url: string; notificationId?: string },
+  preferenceKey: keyof typeof WEB_PUSH_PREFERENCE_DEFAULTS = category,
 ) {
   if (!getWebPushConfig().configured) return
   const usageMatch = eventKey.match(/^usage:(email|ai):.*:(70|90|100)$/)
@@ -194,8 +195,8 @@ export async function sendPushOnce(
     WebPushSubscription.exists({ userId, active: true }),
   ])
   if (!hasActiveDevice) return
-  const savedPreference = preference?.[category]
-  const enabled = typeof savedPreference === "boolean" ? savedPreference : DEFAULT_WEB_PUSH_PREFERENCES[category]
+  const savedPreference = preference?.[preferenceKey]
+  const enabled = typeof savedPreference === "boolean" ? savedPreference : DEFAULT_WEB_PUSH_PREFERENCES[preferenceKey]
   if (!enabled) return
   try {
     await WebPushAlert.create({ userId, eventKey, category })

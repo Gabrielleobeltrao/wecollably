@@ -1095,7 +1095,7 @@ const MANAGER_PLAN_SCHEMA = {
         zipCode: { type: "string", maxLength: 30 }, isPrimary: { type: "boolean" }, showOnProfile: { type: "boolean" },
       },
     },
-    notificationCategory: { type: "string", enum: ["all", "inbox", "collabs", "usage", "billing", "affiliate", "productUpdates", ""] },
+    notificationCategory: { type: "string", enum: ["all", "inbox", "collabs", "usage", "billing", "affiliate", "productUpdates", "talentOfferCreated", "talentOfferManagerDecision", ""] },
     notificationEnabled: { type: "boolean" },
     affiliateSections: { type: "array", maxItems: 9, items: { type: "string", enum: [...AFFILIATE_MANAGER_SECTIONS] } },
     accountOperation: { type: "string", enum: ["read_profile", "read_plan", "update_profile", "update_social_account", "add_featured_work", "remove_featured_work", "set_featured_work_item_visibility", "reorder_social_accounts", "reorder_featured_work", "set_profile_visibility", "set_profile_banner", "manage_profile_photo", "add_address", "update_notification_preferences", "request_username_change", "draft_bio", "request_support_code_change", ""] },
@@ -3973,8 +3973,8 @@ function formatCreatorProfileAnswer(account: any, fields: AccountProfileField[],
       value = Object.keys(WEB_PUSH_PREFERENCE_DEFAULTS).map((category) => {
         const current = typeof preferences[category] === "boolean" ? preferences[category] : (WEB_PUSH_PREFERENCE_DEFAULTS as any)[category]
         const label = language === "pt"
-          ? ({ inbox: "Caixa de entrada", collabs: "Collabs e conversas Talent", usage: "Uso e limites", billing: "Pagamentos", affiliate: "Afiliados", productUpdates: "Novidades" } as any)[category]
-          : ({ inbox: "Inbox", collabs: "Collabs and Talent chats", usage: "Usage and limits", billing: "Billing", affiliate: "Affiliate", productUpdates: "Product updates" } as any)[category]
+          ? ({ inbox: "Caixa de entrada", collabs: "Collabs e conversas Talent", usage: "Uso e limites", billing: "Pagamentos", affiliate: "Afiliados", productUpdates: "Novidades", talentOfferCreated: "novas ofertas Talent", talentOfferManagerDecision: "decisões do manager sobre ofertas Talent" } as any)[category]
+          : ({ inbox: "Inbox", collabs: "Collabs and Talent chats", usage: "Usage and limits", billing: "Billing", affiliate: "Affiliate", productUpdates: "Product updates", talentOfferCreated: "new Talent offers", talentOfferManagerDecision: "Talent offer decisions by your manager" } as any)[category]
         return `${label}: ${current ? (language === "pt" ? "ativadas" : "on") : (language === "pt" ? "desativadas" : "off")}`
       }).join("\n") + (language === "pt" ? "\nA permissão do navegador e a instalação do app são configuradas no próprio dispositivo." : "\nBrowser permission and app installation must be set on the device itself.")
     }
@@ -4328,7 +4328,7 @@ async function executeCreatorAccountTool({ user, prompt, conversation, execution
 
   if (op === "update_notification_preferences") {
     const category = plan.notificationCategory
-    if (!category || typeof plan.notificationEnabled !== "boolean") return fail("notification_preference_required", "Qual notificação do app quer ativar ou desativar: inbox, Collabs e Talent, uso e limites, pagamentos, afiliados, novidades ou todas?", "Which app notification should I turn on or off: inbox, Collabs and Talent, usage and limits, billing, affiliate, product updates, or all?")
+    if (!category || typeof plan.notificationEnabled !== "boolean") return fail("notification_preference_required", "Qual notificação do app quer ativar ou desativar: inbox, Collabs e Talent, ofertas Talent, decisões do manager sobre ofertas, uso e limites, pagamentos, afiliados, novidades ou todas?", "Which app notification should I turn on or off: inbox, Collabs and Talent, new Talent offers, manager decisions on Talent offers, usage and limits, billing, affiliate, product updates, or all?")
     const categories = category === "all" ? Object.keys(WEB_PUSH_PREFERENCE_DEFAULTS) : [category]
     if (!categories.every((key) => key in WEB_PUSH_PREFERENCE_DEFAULTS)) return fail("invalid_notification_category", "Essa categoria de notificação não existe.", "That notification category is not available.")
     const values = Object.fromEntries(categories.map((key) => [key, plan.notificationEnabled]))
@@ -4338,7 +4338,7 @@ async function executeCreatorAccountTool({ user, prompt, conversation, execution
       category: category === "all" ? "" : category,
       details: { via: "manager", categories, enabled: plan.notificationEnabled },
     })
-    const labels = categories.map((item) => language === "pt" ? ({ inbox: "inbox", collabs: "Collabs e Talent", usage: "uso e limites", billing: "pagamentos", affiliate: "afiliados", productUpdates: "novidades" } as any)[item] : ({ inbox: "inbox", collabs: "Collabs and Talent", usage: "usage and limits", billing: "billing", affiliate: "affiliate", productUpdates: "product updates" } as any)[item])
+    const labels = categories.map((item) => language === "pt" ? ({ inbox: "inbox", collabs: "Collabs e Talent", usage: "uso e limites", billing: "pagamentos", affiliate: "afiliados", productUpdates: "novidades", talentOfferCreated: "novas ofertas Talent", talentOfferManagerDecision: "decisões do manager sobre ofertas Talent" } as any)[item] : ({ inbox: "inbox", collabs: "Collabs and Talent", usage: "usage and limits", billing: "billing", affiliate: "affiliate", productUpdates: "product updates", talentOfferCreated: "new Talent offers", talentOfferManagerDecision: "manager decisions on Talent offers" } as any)[item])
     const action = plan.notificationEnabled ? (language === "pt" ? "ativei" : "turned on") : (language === "pt" ? "desativei" : "turned off")
     return finishCreatorTool({ execution, toolName: "update_creator_notification_preferences", fields: categories, startedAt: now, userStartedAt: startedAt, text: language === "pt" ? `Pronto — ${action} notificações de ${labels.join(", ")}. A permissão do navegador e a instalação do app continuam sendo controladas pelo dispositivo.` : `Done — I ${action} ${labels.join(", ")} notifications. Browser permission and app installation are still controlled by the device.`, metadata: { kind: "profile_updated", fields: ["notificationPreferences"], preferences: preference }, credits: activeCredits })
   }

@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom"
 import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, Send, Inbox as InboxIcon,
   Filter as FilterIcon, RefreshCw, ArrowDownLeft, ArrowUpRight, AlertCircle, Eye, Calendar,
-  User as UserIcon, Building2,
+  User as UserIcon, Building2, UsersRound,
 } from "lucide-react"
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
@@ -16,6 +16,7 @@ import {
 } from "../lib/api"
 
 type DirectionFilter = "" | "outbound" | "inbound"
+type WorkspaceFilter = "" | "creator" | "talent"
 const STATUSES = ["sent", "delivered", "received", "queued", "uncertain", "failed", "bounced"] as const
 
 function useDebounced<T>(value: T, delay = 300): T {
@@ -55,9 +56,11 @@ export default function AdmEmails() {
   const debouncedQ              = useDebounced(q, 300)
   const [direction, setDirection] = useState<DirectionFilter>("")
   const [status, setStatus]     = useState<string>("")
+  const [workspace, setWorkspace] = useState<WorkspaceFilter>("")
   const [from, setFrom]         = useState<string>("")
   const [to, setTo]             = useState<string>("")
   const [selectedUser, setSelectedUser]   = useState<{ id: string; label: string } | null>(null)
+  const [selectedTalentManager, setSelectedTalentManager] = useState<{ id: string; label: string } | null>(null)
   const [selectedBrand, setSelectedBrand] = useState<{ id: string; label: string } | null>(null)
   const [showFilters, setShowFilters] = useState(false)
 
@@ -91,7 +94,7 @@ export default function AdmEmails() {
     return () => { alive = false }
   }, [navigate])
 
-  useEffect(() => { setPage(1) }, [debouncedQ, direction, status, from, to, selectedUser?.id, selectedBrand?.id, perPage])
+  useEffect(() => { setPage(1) }, [debouncedQ, direction, status, workspace, from, to, selectedUser?.id, selectedTalentManager?.id, selectedBrand?.id, perPage])
   useEffect(() => { localStorage.setItem("admEmails.perPage", String(perPage)) }, [perPage])
 
   // Load list
@@ -101,8 +104,9 @@ export default function AdmEmails() {
       try {
         setLoading(true)
         const resp = await listAdminEmails({
-          q: debouncedQ, direction, status, from, to,
+          q: debouncedQ, direction, status, workspace, from, to,
           userId:  selectedUser?.id  || "",
+          talentManagerId: selectedTalentManager?.id || "",
           brandId: selectedBrand?.id || "",
           page, limit: perPage,
         })
@@ -118,7 +122,7 @@ export default function AdmEmails() {
       }
     })()
     return () => { alive = false }
-  }, [debouncedQ, direction, status, from, to, selectedUser?.id, selectedBrand?.id, page, perPage])
+  }, [debouncedQ, direction, status, workspace, from, to, selectedUser?.id, selectedTalentManager?.id, selectedBrand?.id, page, perPage])
 
   // Load detail
   useEffect(() => {
@@ -141,9 +145,11 @@ export default function AdmEmails() {
   const activeFilters = [
     direction && `direction: ${direction}`,
     status    && `status: ${status}`,
+    workspace && `workspace: ${workspace}`,
     from      && `from: ${from}`,
     to        && `to: ${to}`,
     selectedUser  && `user: ${selectedUser.label}`,
+    selectedTalentManager && `Talent manager: ${selectedTalentManager.label}`,
     selectedBrand && `brand: ${selectedBrand.label}`,
   ].filter(Boolean) as string[]
 
@@ -191,6 +197,11 @@ export default function AdmEmails() {
               </button>
             ))}
           </div>
+          <select value={workspace} onChange={(event) => { setWorkspace(event.target.value as WorkspaceFilter); if (event.target.value !== "talent") setSelectedTalentManager(null) }} aria-label="Email workspace" className="h-10 rounded-2xl border-2 border-[#e6e8ec] bg-white px-3 text-xs font-bold text-[#2f2b54] outline-none">
+            <option value="">All workspaces</option>
+            <option value="creator">Creator</option>
+            <option value="talent">Talent</option>
+          </select>
           <button
             onClick={() => setShowFilters(true)}
             className="relative flex items-center gap-1.5 h-[40px] px-4 rounded-2xl border-2 border-[#e6e8ec] bg-white text-[#2f2b54] text-sm font-bold hover:border-[#2f2b54]/40"
@@ -212,7 +223,7 @@ export default function AdmEmails() {
             <span key={f} className="inline-flex items-center gap-1 bg-[#f0f2f6] text-[#2f2b54] font-semibold px-2 py-1 rounded-full">{f}</span>
           ))}
           <button
-            onClick={() => { setStatus(""); setFrom(""); setTo(""); setDirection(""); setSelectedUser(null); setSelectedBrand(null) }}
+            onClick={() => { setStatus(""); setFrom(""); setTo(""); setDirection(""); setWorkspace(""); setSelectedUser(null); setSelectedTalentManager(null); setSelectedBrand(null) }}
             className="text-[#6f6aa1] hover:underline font-semibold"
           >
             Clear all
@@ -248,6 +259,7 @@ export default function AdmEmails() {
                       <span className="text-sm font-semibold text-[#2f2b54] truncate">{m.subject || "(no subject)"}</span>
                       <StatusBadge status={m.status} />
                       <KindBadge isFollowup={m.isFollowup} followupIndex={m.followupIndex} direction={m.direction} />
+                      <span className={`rounded-full px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide ${m.workspace === "talent" ? "bg-[#f4edff] text-[#6a55a5]" : "bg-[#f0f2f6] text-[#64748b]"}`}>{m.workspace === "talent" ? "Talent" : "Creator"}</span>
                       {m.openCount > 0 && (
                         <span
                           title={m.openSignalClassification === "suspected_automated" && !m.firstActionableOpenAt ? "Possible automated pixel signal; excluded from opened-no-reply follow-ups." : "Email client fetched the tracking pixel. This does not confirm a human read."}
@@ -269,6 +281,7 @@ export default function AdmEmails() {
                         owner: {m.user.name} ({m.user.email})
                       </div>
                     )}
+                    {m.sentByTalentManager && <div className="text-[10px] text-[#7c68ae] truncate mt-0.5">Talent sent by {m.sentByTalentManager.name}</div>}
                   </div>
                   {/* Date */}
                   <div className="hidden sm:flex flex-col items-end gap-0.5 shrink-0 text-xs">
@@ -384,6 +397,10 @@ export default function AdmEmails() {
                     </div>
                     <BrandPicker selected={selectedBrand} onChange={setSelectedBrand} />
                   </div>
+                  {workspace === "talent" && <div>
+                    <div className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3] mb-2 flex items-center gap-1.5"><UsersRound size={12} /> Talent manager</div>
+                    <UserPicker selected={selectedTalentManager} onChange={setSelectedTalentManager} />
+                  </div>}
                 </div>
 
                 {/* Status pills (full width) */}
@@ -506,6 +523,8 @@ export default function AdmEmails() {
                     <MetaRow label="From" value={`${detail.fromName ? detail.fromName + " " : ""}<${detail.fromAddress}>`} />
                     <MetaRow label="To"   value={detail.toAddress} />
                     <MetaRow label="Status" value={<StatusBadge status={detail.status} />} />
+                    <MetaRow label="Workspace" value={detail.workspace === "talent" ? "Talent" : "Creator"} />
+                    {detail.sentByTalentManager && <MetaRow label="Sent by Talent manager" value={`${detail.sentByTalentManager.name}${detail.sentByTalentManager.email ? ` (${detail.sentByTalentManager.email})` : ""}`} />}
                     <MetaRow label="Kind" value={<KindBadge isFollowup={detail.isFollowup} followupIndex={detail.followupIndex} direction={detail.direction} />} />
                     <MetaRow label="Provider" value={detail.provider ? <span className="capitalize">{detail.provider}</span> : "—"} />
                     {detail.brand && (

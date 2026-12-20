@@ -64,13 +64,13 @@ async function transferTalentCreatorWorkspace(creatorId: mongoose.Types.ObjectId
     : []
   const newCategoryByName = new Map<string, any>()
   if (oldCategories.length) {
-    const existingCategories: any[] = await TalentInboxCategory.find({ managerUserId: newManagerId }).session(session).lean()
+    const existingCategories: any[] = await TalentInboxCategory.find({ managerUserId: newManagerId, creatorUserId: creatorId }).session(session).lean()
     for (const category of existingCategories) newCategoryByName.set(String(category.normalizedName), category)
     for (const category of oldCategories) {
       const normalizedName = String(category.normalizedName || category.name || "").trim().toLowerCase()
       if (!normalizedName || newCategoryByName.has(normalizedName)) continue
       const [created] = await TalentInboxCategory.create([{
-        managerUserId: newManagerId, name: category.name, normalizedName,
+        managerUserId: newManagerId, creatorUserId: creatorId, name: category.name, normalizedName,
         color: category.color || "#5e51a8", icon: category.icon || "tag",
       }], { session })
       newCategoryByName.set(normalizedName, created)
