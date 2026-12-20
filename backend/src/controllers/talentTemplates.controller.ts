@@ -7,6 +7,27 @@ import { isCreatorWorkspaceAccount } from "../services/creatorPlanEntitlement.js
 import { TALENT_TEMPLATE_VARIABLES } from "../lib/talentTemplateVars.js"
 
 const currentUserId = (req: Request) => String((req.user as any)?._id || "")
+const MAX_TEMPLATE_ATTACHMENTS = 5
+const MAX_TEMPLATE_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+function sanitizeTemplateAttachments(raw: unknown) {
+  if (!Array.isArray(raw)) return { attachments: [] as Array<{ filename: string; contentType: string; content: string; size: number }> }
+  if (raw.length > MAX_TEMPLATE_ATTACHMENTS) return { attachments: [] as Array<{ filename: string; contentType: string; content: string; size: number }>, error: "too_many_attachments" }
+  const attachments: Array<{ filename: string; contentType: string; content: string; size: number }> = []
+  let totalBytes = 0
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return { attachments: [], error: "invalid_template_attachment" }
+    const filename = String((item as any).filename || "").trim().slice(0, 200)
+    const content = String((item as any).content || "").replace(/^data:[^;]+;base64,/i, "")
+    const contentType = String((item as any).contentType || "application/octet-stream").slice(0, 120)
+    if (!filename || !content || !/^[A-Za-z0-9+/]*={0,2}$/.test(content)) return { attachments: [], error: "invalid_template_attachment" }
+    const size = Math.floor(content.length * 0.75)
+    totalBytes += size
+    if (totalBytes > MAX_TEMPLATE_ATTACHMENT_BYTES) return { attachments: [], error: "attachments_too_large" }
+    attachments.push({ filename, contentType, content, size })
+  }
+  return { attachments }
+}
 
 async function requireActiveManager(req: Request, res: Response) {
   if (!isCreatorWorkspaceAccount(req.user)) {
@@ -27,7 +48,7 @@ function serialize(template: any) {
     creatorIds: Array.isArray(template.creatorUserIds) ? template.creatorUserIds.map((id: any) => String(id?._id || id)) : [],
     defaultCreatorIds: Array.isArray(template.defaultCreatorUserIds) ? template.defaultCreatorUserIds.map((id: any) => String(id?._id || id)) : [],
     availableToAll: template.availableToAll !== false,
-    body: String(template.body || ""), createdAt: template.createdAt, updatedAt: template.updatedAt,
+    body: String(template.body || ""), attachments: Array.isArray(template.attachments) ? template.attachments : [], createdAt: template.createdAt, updatedAt: template.updatedAt,
   }
 }
 
@@ -56,6 +77,7 @@ export async function saveTalentTemplate(req: Request, res: Response) {
     const type = ["initial", "followup", "opened_noreply", "signature"].includes(String(req.body?.type)) ? String(req.body.type) : "initial"
     const subject = String(req.body?.subject || "").trim()
     const body = String(req.body?.body || "").trim()
+    const cleanAttachments = type === "signature" ? { attachments: [] as Array<{ filename: string; contentType: string; content: string; size: number }> } : sanitizeTemplateAttachments(req.body?.attachments)
     const rawCreatorIds: string[] = Array.isArray(req.body?.creatorIds) ? req.body.creatorIds.map((value: unknown) => String(value || "").trim()) : []
     const creatorIds = [...new Set(rawCreatorIds.filter(Boolean))]
     const availableToAll = typeof req.body?.availableToAll === "boolean" ? req.body.availableToAll : true
@@ -63,6 +85,7 @@ export async function saveTalentTemplate(req: Request, res: Response) {
     if (name.length < 2 || name.length > 80) return res.status(400).json({ error: "invalid_template_name" })
     if (type === "initial" && !subject || subject.length > 500) return res.status(400).json({ error: "invalid_template_subject" })
     if (!body || body.length > 50000) return res.status(400).json({ error: "invalid_template_body" })
+    if ("error" in cleanAttachments) return res.status(400).json({ error: cleanAttachments.error })
     if (creatorIds.some((creatorId: string) => !mongoose.isValidObjectId(creatorId))) return res.status(400).json({ error: "invalid_template_creator" })
     if (creatorIds.length > 100) return res.status(400).json({ error: "too_many_template_creators" })
     if (!availableToAll && !creatorIds.length) return res.status(400).json({ error: "template_needs_creator_or_all_scope" })
@@ -85,12 +108,12 @@ export async function saveTalentTemplate(req: Request, res: Response) {
       const priorDefaults = existing.type === type ? (existing.defaultCreatorUserIds || []).map((value: any) => String(value)) : []
       const validDefaults = priorDefaults.filter((creatorId: string) => availableToAll || creatorIds.includes(creatorId))
       const updated = await TalentTemplate.findOneAndUpdate(
-        { _id: id, managerUserId }, { $set: { name, type, signatureKey, subject: type === "initial" ? subject : "", body, creatorUserIds: creatorIds, defaultCreatorUserIds: validDefaults, availableToAll } }, { new: true, runValidators: true },
+        { _id: id, managerUserId }, { $set: { name, type, signatureKey, subject: type === "initial" ? subject : "", body, attachments: cleanAttachments.attachments, creatorUserIds: creatorIds, defaultCreatorUserIds: validDefaults, availableToAll } }, { new: true, runValidators: true },
       ).lean()
       if (!updated) return res.status(404).json({ error: "talent_template_not_found" })
       return res.json({ ok: true, template: serialize(updated) })
     }
-    const created = await TalentTemplate.create({ managerUserId, name, type, signatureKey, subject: type === "initial" ? subject : "", body, creatorUserIds: creatorIds, defaultCreatorUserIds: [], availableToAll })
+    const created = await TalentTemplate.create({ managerUserId, name, type, signatureKey, subject: type === "initial" ? subject : "", body, attachments: cleanAttachments.attachments, creatorUserIds: creatorIds, defaultCreatorUserIds: [], availableToAll })
     return res.status(201).json({ ok: true, template: serialize(created) })
   } catch (error) {
     console.error("[talent/templates] save failed:", error)

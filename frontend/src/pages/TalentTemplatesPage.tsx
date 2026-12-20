@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react"
-import { AtSign, Eye, FileText, Mail, Plus, Repeat, Star, Trash2, X } from "lucide-react"
-import { deleteTalentEmailTemplate, getMyTalentWorkspace, listTalentEmailTemplateVariables, listTalentEmailTemplates, saveTalentEmailTemplate, setTalentEmailTemplateDefault, type TalentEmailTemplate, type TalentEmailTemplateType, type TalentEmailTemplateVariable, type TalentWorkspaceAccount } from "../lib/api"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { AtSign, Eye, FileText, Mail, Paperclip, Plus, Repeat, Star, Trash2, X } from "lucide-react"
+import { deleteTalentEmailTemplate, getMyTalentWorkspace, listTalentEmailTemplateVariables, listTalentEmailTemplates, saveTalentEmailTemplate, setTalentEmailTemplateDefault, type TalentEmailTemplate, type TalentEmailTemplateAttachment, type TalentEmailTemplateType, type TalentEmailTemplateVariable, type TalentWorkspaceAccount } from "../lib/api"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
 import Portal from "../components/Portal"
 import Toast from "../components/Toast"
@@ -12,6 +12,8 @@ const categories: Array<{ type: TalentEmailTemplateType; title: string; help: st
   { type: "signature", title: "Signatures", help: "Reusable email footers", icon: AtSign, color: "bg-pink-50 text-[#bf2d99]" },
 ]
 function preview(html: string) { const text = String(html || "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim(); return text.length > 150 ? `${text.slice(0, 150)}…` : text }
+function fileToBase64(file: File): Promise<string> { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result || "").split(",")[1] || ""); reader.onerror = () => reject(new Error("Could not read file")); reader.readAsDataURL(file) }) }
+function formatFileSize(size: number) { return size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB` }
 
 export default function TalentTemplatesPage() {
   const [templates, setTemplates] = useState<TalentEmailTemplate[]>([])
@@ -26,6 +28,7 @@ export default function TalentTemplatesPage() {
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState("")
   const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null)
+  const attachmentInputRef = useRef<HTMLInputElement>(null)
 
   async function refresh() {
     setLoading(true); setError("")
@@ -55,7 +58,7 @@ export default function TalentTemplatesPage() {
     return [...groups.entries()].map(([title, items]) => ({ title, enabled: true, items }))
   }, [variables, templates])
 
-  function openNew() { setEditing({ id: "", name: "", type: activeType, creatorIds: [], availableToAll: true, subject: "", body: "", createdAt: "", updatedAt: "" }); setConfirmDelete(false); setError("") }
+  function openNew() { setEditing({ id: "", name: "", type: activeType, creatorIds: [], availableToAll: true, subject: "", body: "", attachments: [], createdAt: "", updatedAt: "" }); setConfirmDelete(false); setError("") }
   function openEdit(item: TalentEmailTemplate) { setEditing({ ...item, type: item.type || "initial", creatorIds: item.creatorIds || [], availableToAll: item.availableToAll !== false }); setConfirmDelete(false); setError("") }
   function closeEditor() { if (saving || deleting) return; setEditing(null); setConfirmDelete(false); setError("") }
   async function handleSave() {
@@ -63,7 +66,7 @@ export default function TalentTemplatesPage() {
     if (editing.name.trim().length < 2 || (editing.type === "initial" && !editing.subject.trim()) || !preview(editing.body)) { setToast({ type: "error", message: editing.type === "initial" ? "Add a name, subject, and email body." : "Add a template name and email body." }); return }
     if (!editing.availableToAll && !editing.creatorIds.length) { setToast({ type: "error", message: "Choose at least one creator or make this template available to all creators." }); return }
     setSaving(true); setError("")
-    try { const saved = await saveTalentEmailTemplate({ id: editing.id || undefined, name: editing.name, type: editing.type, creatorIds: editing.creatorIds, availableToAll: editing.availableToAll, subject: editing.type === "initial" ? editing.subject : "", body: editing.body }); setTemplates((current) => [saved, ...current.filter((item) => item.id !== saved.id)]); setEditing(null); setToast({ type: "success", message: editing.id ? "Template updated." : "Template created." }) }
+    try { const saved = await saveTalentEmailTemplate({ id: editing.id || undefined, name: editing.name, type: editing.type, creatorIds: editing.creatorIds, availableToAll: editing.availableToAll, subject: editing.type === "initial" ? editing.subject : "", body: editing.body, attachments: editing.type === "signature" ? [] : editing.attachments || [] }); setTemplates((current) => [saved, ...current.filter((item) => item.id !== saved.id)]); setEditing(null); setToast({ type: "success", message: editing.id ? "Template updated." : "Template created." }) }
     catch (cause) { setError(cause instanceof Error ? cause.message.replaceAll("_", " ") : "Could not save template") }
     finally { setSaving(false) }
   }
@@ -75,6 +78,21 @@ export default function TalentTemplatesPage() {
       setTemplates((current) => current.map((row) => row.type !== saved.type ? row : { ...row, defaultCreatorIds: row.id === saved.id ? saved.defaultCreatorIds || [] : (row.defaultCreatorIds || []).filter((id) => id !== creatorFilter) }))
       setToast({ type: "success", message: `${item.name} is now ${creators.find((creator) => creator.id === creatorFilter)?.name || "this creator"}’s default ${item.type === "initial" ? "initial template" : item.type === "followup" ? "follow-up" : item.type === "opened_noreply" ? "opened-no-reply reminder" : "signature"}.` })
     } catch (cause) { setToast({ type: "error", message: cause instanceof Error ? cause.message.replaceAll("_", " ") : "Could not set default template." }) }
+  }
+  async function addAttachments(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files || [])
+    event.target.value = ""
+    if (!editing || !files.length) return
+    const current = editing.attachments || []
+    let total = current.reduce((sum, file) => sum + Number(file.size || 0), 0)
+    if (current.length >= 5) { setToast({ type: "info", message: "A template can have up to 5 files." }); return }
+    const additions: TalentEmailTemplateAttachment[] = []
+    for (const file of files.slice(0, 5 - current.length)) {
+      if (total + file.size > 10 * 1024 * 1024) { setToast({ type: "info", message: "Attachments can total up to 10 MB." }); break }
+      try { additions.push({ filename: file.name, contentType: file.type || "application/octet-stream", content: await fileToBase64(file), size: file.size }); total += file.size }
+      catch { setToast({ type: "error", message: `Could not read ${file.name}.` }) }
+    }
+    if (additions.length) setEditing((current) => current ? { ...current, attachments: [...(current.attachments || []), ...additions] } : current)
   }
 
   return <div className="flex min-h-full flex-col pb-8">
@@ -93,6 +111,7 @@ export default function TalentTemplatesPage() {
         {editing.type === "initial" && <div><label className="mb-2 block text-xs font-bold uppercase tracking-wide text-[#2f2b54]">Email subject</label><input value={editing.subject} maxLength={500} onChange={(event) => setEditing((current) => current && { ...current, subject: event.target.value })} placeholder="e.g. Quick intro — {{creatorName}}" className="h-11 w-full rounded-2xl border border-[#e6e8ec] bg-white px-4 text-sm text-[#2f2b54] outline-none focus:border-[#2f2b54]/40"/></div>}
         {editing.type === "signature" && editing.signatureKey && <div className="rounded-xl border border-pink-100 bg-pink-50 p-3 text-xs text-[#9d246f]">Insert this reusable signature into an email with <code className="font-bold">{`{{signature_${editing.signatureKey}}}`}</code>.</div>}
         <div><label className="mb-2 block text-xs font-bold uppercase tracking-wide text-[#2f2b54]">{editing.type === "signature" ? "Signature body" : "Email body"}</label><SimpleEmailEditor value={editing.body} subject={editing.subject} variableGroups={variableGroups} onChange={(html) => setEditing((current) => current && { ...current, body: html })}/></div>
+        {editing.type !== "signature" && <section className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="mb-2 flex items-center justify-between gap-3"><div><h3 className="text-xs font-bold uppercase tracking-wide text-[#2f2b54]">Attachments</h3><p className="mt-1 text-[10px] text-[#8a8498]">Up to 5 files, 10 MB total. Saved with the template.</p></div><button type="button" disabled={(editing.attachments || []).length >= 5} onClick={() => attachmentInputRef.current?.click()} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#e6e0ef] px-3 text-[10px] font-bold text-[#6f5a94] hover:bg-[#faf8fd] disabled:opacity-50"><Paperclip size={12}/>Add file</button><input ref={attachmentInputRef} type="file" multiple className="hidden" onChange={(event) => void addAttachments(event)}/></div>{(editing.attachments || []).length ? <div className="flex flex-wrap gap-2">{editing.attachments?.map((attachment, index) => <span key={`${attachment.filename}-${index}`} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#e8e4ee] bg-[#faf9fc] py-1 pl-2.5 pr-1 text-[10px] text-[#514a68]"><FileText size={11} className="shrink-0 text-[#76649c]"/><span className="max-w-[170px] truncate font-semibold">{attachment.filename}</span><span className="shrink-0 text-[#958da2]">{formatFileSize(Number(attachment.size || 0))}</span><button type="button" aria-label={`Remove ${attachment.filename}`} onClick={() => setEditing((current) => current ? { ...current, attachments: (current.attachments || []).filter((_, itemIndex) => itemIndex !== index) } : current)} className="grid h-5 w-5 shrink-0 place-items-center rounded-full hover:bg-white"><X size={11}/></button></span>)}</div> : <p className="rounded-xl border border-dashed border-[#e5e0eb] px-3 py-3 text-center text-[10px] text-[#938ca0]">No attachments added.</p>}</section>}
         {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">{error}</div>}
       </div>
       <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#e6e8ec] px-5 py-4">{editing.id ? confirmDelete ? <div className="flex items-center gap-2"><span className="text-xs text-[#64748b]">Delete this template?</span><button type="button" onClick={() => void handleDelete()} disabled={deleting} className="h-9 rounded-full bg-red-500 px-3 text-xs font-bold text-white">{deleting ? "Deleting…" : "Yes, delete"}</button><button type="button" onClick={() => setConfirmDelete(false)} className="h-9 px-3 text-xs font-semibold text-[#64748b]">Cancel</button></div> : <button type="button" onClick={() => setConfirmDelete(true)} className="flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-red-500 hover:bg-red-50"><Trash2 size={14}/>Delete</button> : <div/>}<div className="flex items-center gap-2"><button type="button" onClick={closeEditor} disabled={saving || deleting} className="h-10 rounded-full px-4 text-sm font-semibold text-[#64748b]">Cancel</button><button type="button" onClick={() => void handleSave()} disabled={saving || deleting} className="h-10 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] px-5 text-sm font-bold text-white disabled:opacity-50">{saving ? "Saving…" : editing.id ? "Save changes" : `Create ${editing.type === "signature" ? "signature" : "template"}`}</button></div></div>
