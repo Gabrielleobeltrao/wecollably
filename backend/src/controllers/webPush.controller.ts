@@ -1,6 +1,7 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
 import { User } from "../models/user.js"
+import { TalentRelationship } from "../models/talentRelationship.js"
 import { AppNotificationAudit, PwaInstallation, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushNotification, WebPushPreference, WebPushSubscription } from "../models/webPush.js"
 import { deliverPushToSubscriptions, getWebPushConfig } from "../services/webPush.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
@@ -176,7 +177,7 @@ export async function getUserPushSettings(req: Request, res: Response) {
   const userId = String((req as any).user?._id || "")
   if (!userId) return res.status(401).json({ error: "unauthorized" })
   const config = getWebPushConfig()
-  const [activeSubscriptions, savedPreferences, user] = await Promise.all([
+  const [activeSubscriptions, savedPreferences, user, talentUser] = await Promise.all([
     WebPushSubscription.countDocuments({ userId, active: true }),
     WebPushPreference.findOneAndUpdate(
       { userId },
@@ -184,6 +185,7 @@ export async function getUserPushSettings(req: Request, res: Response) {
       { upsert: true, new: true, setDefaultsOnInsert: true },
     ).lean(),
     User.findById(userId).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean(),
+    TalentRelationship.exists({ creatorUserId: userId, status: "active" }),
   ])
   return res.json({
     configured: config.configured,
@@ -191,6 +193,7 @@ export async function getUserPushSettings(req: Request, res: Response) {
     subscribed: activeSubscriptions > 0,
     deviceCount: activeSubscriptions,
     affiliateAccessEnabled: isAffiliateAccessEnabled(user),
+    talentUser: Boolean(talentUser),
     preferences: {
       inbox: Boolean(savedPreferences?.inbox),
       collabs: savedPreferences?.collabs ?? WEB_PUSH_PREFERENCE_DEFAULTS.collabs,
@@ -198,6 +201,8 @@ export async function getUserPushSettings(req: Request, res: Response) {
       billing: Boolean(savedPreferences?.billing),
       affiliate: savedPreferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
       productUpdates: Boolean(savedPreferences?.productUpdates),
+      talentOfferCreated: savedPreferences?.talentOfferCreated ?? WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferCreated,
+      talentOfferManagerDecision: savedPreferences?.talentOfferManagerDecision ?? WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferManagerDecision,
     } satisfies WebPushPreferences,
   })
 }
@@ -240,6 +245,8 @@ export async function updateUserPushPreferences(req: Request, res: Response) {
       billing: Boolean(preferences?.billing),
       affiliate: preferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
       productUpdates: Boolean(preferences?.productUpdates),
+      talentOfferCreated: preferences?.talentOfferCreated ?? WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferCreated,
+      talentOfferManagerDecision: preferences?.talentOfferManagerDecision ?? WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferManagerDecision,
     } satisfies WebPushPreferences,
   })
 }
@@ -288,6 +295,8 @@ export async function adminUpdateUserPushPreferences(req: Request, res: Response
       billing: Boolean(preferences?.billing),
       affiliate: preferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
       productUpdates: Boolean(preferences?.productUpdates),
+      talentOfferCreated: preferences?.talentOfferCreated ?? WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferCreated,
+      talentOfferManagerDecision: preferences?.talentOfferManagerDecision ?? WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferManagerDecision,
     } satisfies WebPushPreferences,
   })
 }

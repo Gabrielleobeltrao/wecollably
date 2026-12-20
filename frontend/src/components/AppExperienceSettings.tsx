@@ -26,6 +26,8 @@ const preferenceRows: Array<{
   { key: "billing", title: "Plan and billing", description: "A payment succeeds or needs attention, or your plan is set to end or nearing its end date.", Icon: WalletCards },
   { key: "affiliate", title: "Creator code activity", description: "Someone selects your supporter code. Their name and email are not included; check your Affiliate dashboard for details.", Icon: Heart },
   { key: "productUpdates", title: "WeCollably™ updates", description: "Occasional product announcements sent by the WeCollably™ team.", Icon: Megaphone },
+  { key: "talentOfferCreated", title: "New Talent offers", description: "Your Talent manager creates a paid campaign or PR offer for you to review.", Icon: WalletCards },
+  { key: "talentOfferManagerDecision", title: "Offers decided by your manager", description: "Your Talent manager accepts, declines, or cancels an offer for you.", Icon: Check },
 ]
 
 export default function AppExperienceSettings() {
@@ -188,7 +190,7 @@ export default function AppExperienceSettings() {
           <p className="mt-0.5 text-[10px] leading-relaxed text-[#64748b]">{notificationChoicesAvailable ? "Your choices apply to every device connected to this account." : "Enable notifications on this device above to unlock these choices. They start on by default."}</p>
         </div>
         <div className="divide-y divide-[#eef0f3]">
-          {preferenceRows.filter(({ key }) => key !== "affiliate" || settings?.affiliateAccessEnabled).map(({ key, title, description, Icon }) => {
+          {preferenceRows.filter(({ key }) => (key !== "affiliate" || settings?.affiliateAccessEnabled) && (!key.startsWith("talentOffer") || settings?.talentUser)).map(({ key, title, description, Icon }) => {
             const enabled = settings?.subscribed ? (settings.preferences[key] ?? true) : true
             const saving = savingPreference === key
             return <div key={key} className="flex items-center gap-3 px-4 py-3">
