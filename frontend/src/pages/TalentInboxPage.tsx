@@ -30,6 +30,24 @@ function messageBody(message: { text?: string; html?: string }) {
     .trim()
 }
 
+function TalentEmailBody({ message }: { message: { text?: string; html?: string } }) {
+  if (message.html?.trim()) return <iframe
+    title="Email content"
+    sandbox=""
+    srcDoc={message.html}
+    onLoad={(event) => {
+      const frame = event.currentTarget
+      try {
+        const doc = frame.contentDocument
+        const height = Math.ceil(Math.max(doc?.documentElement?.scrollHeight || 0, doc?.body?.scrollHeight || 0, 320))
+        frame.style.height = `${height}px`
+      } catch { /* Keep a readable minimum height for isolated email content. */ }
+    }}
+    className="block min-h-[320px] w-full border-0 bg-white"
+  />
+  return <div className="whitespace-pre-wrap break-words text-[13px] leading-6 text-[#2f2b54]">{message.text || "(No message content available)"}</div>
+}
+
 const TALENT_CATEGORY_COLORS = ["#5e51a8", "#bf2d99", "#168a63", "#d97706", "#2563eb", "#dc2626", "#0891b2", "#7c3aed"]
 const TALENT_CATEGORY_ICONS = [
   { id: "tag", label: "General", component: Tag },
@@ -189,6 +207,7 @@ export default function TalentInboxPage() {
   const [categoryNameDraft, setCategoryNameDraft] = useState("")
   const [categoryColorDraft, setCategoryColorDraft] = useState(TALENT_CATEGORY_COLORS[0])
   const [categoryIconDraft, setCategoryIconDraft] = useState("tag")
+  const [categoryTargetCreatorId, setCategoryTargetCreatorId] = useState("")
   const [categoryError, setCategoryError] = useState("")
   const [categoryBusy, setCategoryBusy] = useState(false)
   const [categoryDeleteTarget, setCategoryDeleteTarget] = useState<{ id: string; name: string } | null>(null)
@@ -247,6 +266,8 @@ export default function TalentInboxPage() {
 
   function openCategoryModal(category?: NonNullable<TalentManagerInboxResponse["categories"]>[number], conversationId: string | null = null) {
     setCategoryTargetConversationId(conversationId)
+    const conversationCreatorId = conversationId ? data?.conversations.find((row) => row.id === conversationId)?.creatorId || "" : ""
+    setCategoryTargetCreatorId(category?.creatorId || creatorId || conversationCreatorId)
     setCategoryEditId(category?.id || null)
     setCategoryNameDraft(category?.name || "")
     setCategoryColorDraft(category?.color || TALENT_CATEGORY_COLORS[0])
@@ -264,8 +285,8 @@ export default function TalentInboxPage() {
       const payload = { name: categoryNameDraft.trim(), color: categoryColorDraft, icon: categoryIconDraft }
       const category = categoryEditId
         ? (await updateTalentInboxCategory(categoryEditId, payload)).category
-        : (await createTalentInboxCategory(payload)).category
-      setData((current) => current ? { ...current, categories: categoryEditId ? current.categories.map((row) => row.id === category.id ? category : row) : [...current.categories, category] } : current)
+        : (await createTalentInboxCategory({ ...payload, creatorId: categoryTargetCreatorId })).category
+      setData((current) => current ? { ...current, categories: categoryEditId ? current.categories.map((row) => row.id === category.id ? { ...row, ...category, creatorName: category.creatorName ?? row.creatorName } : row) : [...current.categories, category] } : current)
       if (!categoryEditId && categoryTargetConversationId) void assignCategory(categoryTargetConversationId, category.id)
       setCategoryModalOpen(false)
       setPage(1)
@@ -374,7 +395,7 @@ export default function TalentInboxPage() {
         <span className="relative mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#e4a94e] to-[#bf3d9c] text-[11px] font-bold text-white">{row.recipient.slice(0, 1).toUpperCase()}{unread && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-gradient-to-br from-[#f3bf3f] to-[#ce3d9d] ring-2 ring-white"/>}</span>
         <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-[11px] font-bold text-[#2f2b54]">{row.recipient}</span><span className={`shrink-0 text-[9px] tabular-nums ${unread ? "font-bold text-[#bf2d99]" : "text-[#98a2b3]"}`}>{row.lastMessageAt ? new Date(row.lastMessageAt).toLocaleDateString() : ""}</span></span><span className={`mt-0.5 block truncate text-[11px] ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#514a68]"}`}>{row.subject || "(no subject)"}</span><span className="mt-0.5 block truncate text-[10px] leading-4 text-[#64748b]">{row.latest?.direction === "outbound" ? "You: " : ""}{messagePreview(row.latest?.text) || row.recipient}</span>{!creatorId && <span className="mt-1 block truncate text-[9px] font-medium text-[#8f83b4]">{creator}</span>}</span>
       </button>
-      <TalentCategoryPicker categories={data?.categories || []} currentCategoryId={row.category?.id || null} onSelect={(nextCategoryId) => void assignCategory(row.id, nextCategoryId)} onCreate={() => openCategoryModal(undefined, row.id)}/>
+      <TalentCategoryPicker categories={(data?.categories || []).filter((category) => category.creatorId === row.creatorId)} currentCategoryId={row.category?.id || null} onSelect={(nextCategoryId) => void assignCategory(row.id, nextCategoryId)} onCreate={() => openCategoryModal(undefined, row.id)}/>
     </div>
   }
 
@@ -386,7 +407,7 @@ export default function TalentInboxPage() {
       <div className="flex min-h-0 flex-col gap-4">
         <div>
           <label className="mb-1.5 block px-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Creator inbox</label>
-          <TalentInboxAccountPicker options={creators.map((row) => ({ id: row.creator.id, name: row.creator.name }))} selectedId={creatorId} unreadByCreator={unreadByCreator} onSelect={(nextId) => { setCreatorId(nextId); setPage(1); closeMobile() }}/>
+          <TalentInboxAccountPicker options={creators.map((row) => ({ id: row.creator.id, name: row.creator.name }))} selectedId={creatorId} unreadByCreator={unreadByCreator} onSelect={(nextId) => { setCreatorId(nextId); setCategoryId(""); setPage(1); closeMobile() }}/>
         </div>
         <div>
           <p className="mb-1.5 px-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Mailboxes</p>
@@ -396,18 +417,18 @@ export default function TalentInboxPage() {
             <button type="button" onClick={() => { setDirection("outbound"); setCategoryId(""); closeMobile() }} className={mailboxClass(direction === "outbound" && !categoryId)}><Send size={15}/><span className="flex-1">Sent</span>{direction === "outbound" && <span className="text-[9px] tabular-nums text-[#98a2b3]">{data?.total ?? "—"}</span>}</button>
           </div>
         </div>
-        <div className="border-t border-[#f0f2f6] pt-3">
+        {creatorId && <div className="border-t border-[#f0f2f6] pt-3">
           <div className="mb-1.5 flex items-center justify-between px-2"><p className="text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">Categories</p><button type="button" onClick={() => { openCategoryModal(); closeMobile() }} aria-label="Create category" title="Create category" className="grid h-6 w-6 place-items-center rounded text-[#98a2b3] hover:bg-[#f0edff] hover:text-[#5e51a8]"><Plus size={14}/></button></div>
           <div className="flex flex-col gap-1">
             <button type="button" onClick={() => { setDirection(""); setCategoryId("uncategorized"); closeMobile() }} className={mailboxClass(categoryId === "uncategorized")}><Tag size={14} className="text-[#98a2b3]"/><span className="truncate">Uncategorized</span></button>
             {(data?.categories || []).map((category) => <div key={category.id} className="group flex items-center gap-0.5">
-              <button type="button" onClick={() => { setDirection(""); setCategoryId(category.id); closeMobile() }} className={`${mailboxClass(categoryId === category.id)} min-w-0 flex-1`}><TalentCategoryGlyph icon={category.icon} color={category.color} size={14} className="shrink-0"/><span className="truncate">{category.name}</span></button>
+              <button type="button" onClick={() => { setDirection(""); setCategoryId(category.id); closeMobile() }} className={`${mailboxClass(categoryId === category.id)} min-w-0 flex-1`}><TalentCategoryGlyph icon={category.icon} color={category.color} size={14} className="shrink-0"/><span className="truncate">{category.name}{!creatorId && category.creatorId ? ` · ${category.creatorName || creatorName.get(category.creatorId) || "Creator"}` : ""}</span></button>
               <button type="button" onClick={() => { openCategoryModal(category); closeMobile() }} aria-label={`Edit ${category.name}`} title="Edit category" className={`grid h-7 w-5 shrink-0 place-items-center rounded text-[#b7bec9] transition hover:bg-[#f0edff] hover:text-[#5e51a8] ${mobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><Pencil size={11}/></button>
               <button type="button" onClick={() => { setCategoryDeleteTarget({ id: category.id, name: category.name }); closeMobile() }} aria-label={`Delete ${category.name}`} title="Delete category" className={`grid h-7 w-5 shrink-0 place-items-center rounded text-[#b7bec9] transition hover:bg-red-50 hover:text-red-500 ${mobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><X size={12}/></button>
             </div>)}
             {!data?.categories.length && <p className="px-2 py-1 text-[10px] text-[#98a2b3]">No categories yet</p>}
           </div>
-        </div>
+        </div>}
         <div className="border-t border-[#f0f2f6] pt-3">
           <button type="button" onClick={() => setUnreadOnly((value) => !value)} className={`${mailboxClass(unreadOnly)} mt-2`}><Inbox size={14}/><span className="flex-1">Unread only</span>{unreadOnly && <span className="text-[9px] tabular-nums">{data?.unreadThreads || 0}</span>}</button>
         </div>
@@ -433,22 +454,50 @@ export default function TalentInboxPage() {
         </div>
         {data && data.totalPages > 1 && <div className="flex shrink-0 items-center justify-between border-t border-[#e6e8ec] px-3 py-2 text-[9px] text-[#64748b]"><span>Page {data.page} of {data.totalPages} · {data.total}</span><span className="flex gap-1"><button type="button" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)} className="rounded-lg px-2 py-1 font-semibold text-[#5e51a8] hover:bg-[#f0edff] disabled:opacity-40">Previous</button><button type="button" disabled={page >= data.totalPages || loading} onClick={() => setPage((value) => value + 1)} className="rounded-lg px-2 py-1 font-semibold text-[#5e51a8] hover:bg-[#f0edff] disabled:opacity-40">Next</button></span></div>}
       </div>
-      <div className={`${selected ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#f8f9fb]`}>
+      <div className={`${selected ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white`}>
         {selected ? <>
-          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#e6e8ec] bg-white px-3 py-2.5 sm:px-5"><div className="flex min-w-0 items-center gap-2.5"><button type="button" onClick={() => { setSelected(null); setThread(null) }} aria-label="Back to inbox" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[#64748b] hover:bg-[#f0f2f6]"><ArrowLeft size={16}/></button><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#e4a94e] to-[#bf3d9c] text-[11px] font-bold text-white">{selected.recipient.slice(0, 1).toUpperCase()}</span><div className="min-w-0"><div className="truncate text-[12px] font-bold text-[#2f2b54]">{selected.recipient}</div><div className="truncate text-[9px] text-[#8f83b4]">{selected.creator?.name || creatorName.get(selected.creatorId)} · sent as this creator</div></div></div><button type="button" onClick={() => void openConversation(selected)} disabled={threadLoading} aria-label="Reload conversation" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50"><RefreshCw size={14} className={threadLoading ? "animate-spin" : ""}/></button></header>
-          <div className="shrink-0 border-b border-[#e6e8ec] bg-white px-4 py-3 sm:px-6"><h3 className="text-sm font-bold text-[#2f2b54]">{thread?.subject || selected.subject || "(no subject)"}</h3></div>
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-6">
-            {threadLoading && <p className="text-xs text-[#898398]">Loading email…</p>}
-            {replyError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">{replyError}</div>}
-            {(thread?.messages || []).map((message: any) => <article key={message.id} className={`max-w-[92%] rounded-2xl border p-3 sm:p-4 ${message.direction === "outbound" ? "ml-auto border-[#ded8ef] bg-[#f2eff9]" : "mr-auto border-[#e6e8ec] bg-white"}`}><div className="flex items-center justify-between gap-2 text-[9px] font-bold text-[#817b90]"><span>{message.direction === "outbound" ? (message.sentByManager ? "Sent by manager" : "Creator") : message.fromName || message.fromAddress || selected.recipient}</span><span>{new Date(message.createdAt).toLocaleString()}</span></div><div className="mt-2 whitespace-pre-wrap break-words text-xs leading-5 text-[#514a68]">{messageBody(message) || "(No message content available)"}</div></article>)}
+          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#e6e8ec] bg-white px-3 py-2.5 sm:px-5"><div className="flex min-w-0 items-center gap-2.5"><button type="button" onClick={() => { setSelected(null); setThread(null) }} aria-label="Back to inbox" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[#64748b] hover:bg-[#f0f2f6]"><ArrowLeft size={16}/></button><div className="min-w-0"><div className="truncate text-[12px] font-bold text-[#2f2b54]">{selected.recipient}</div><div className="truncate text-[10px] text-[#64748b]">{selected.creator?.name || creatorName.get(selected.creatorId)} · sent from this creator’s inbox</div></div></div><button type="button" onClick={() => void openConversation(selected)} disabled={threadLoading} aria-label="Reload conversation" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[#64748b] hover:bg-[#f0f2f6] disabled:opacity-50"><RefreshCw size={14} className={threadLoading ? "animate-spin" : ""}/></button></header>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <div className="flex flex-col gap-3 px-4 py-4 sm:px-6 sm:py-5">
+              <h3 className="px-1 text-lg font-bold leading-tight text-[#2f2b54]">{thread?.subject || selected.subject || "(no subject)"}</h3>
+              {threadLoading && <p className="text-xs text-[#898398]">Loading email…</p>}
+              {replyError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">{replyError}</div>}
+              {(thread?.messages || []).map((message: any) => <article key={message.id} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
+                <div className="flex flex-wrap items-center gap-2.5 border-b border-[#f0f2f6] px-4 py-2.5 text-[10px]">
+                  <span className={`font-bold uppercase tracking-wider ${message.direction === "outbound" ? "text-[#5e51a8]" : "text-[#bf2d99]"}`}>{message.direction === "outbound" ? "Sent" : "Received"}</span>
+                  <span className="text-[#98a2b3]">·</span>
+                  <span className="min-w-0 truncate font-semibold text-[#475467]">{message.direction === "outbound" ? (message.sentByManager ? `Sent by ${message.senderName || "manager"}` : selected.creator?.name || creatorName.get(selected.creatorId)) : message.fromName || message.fromAddress || selected.recipient}</span>
+                  <time className="ml-auto text-[#64748b]">{new Date(message.createdAt).toLocaleString()}</time>
+                  {message.direction === "outbound" && message.status === "delivered" && <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">✓ Delivered</span>}
+                  {message.isFollowup && <span className="inline-flex items-center gap-1 font-semibold text-amber-600">· Follow-up #{message.followupIndex || 1}</span>}
+                  {message.direction === "outbound" && Number(message.openCount) > 0 && <span
+                    className={`inline-flex items-center gap-1 font-semibold ${message.openSignalClassification === "suspected_automated" && !message.firstActionableOpenAt ? "text-amber-600" : message.firstActionableOpenAt ? "text-emerald-600" : "text-[#64748b]"}`}
+                    title={message.firstActionableOpenAt
+                      ? `An actionable open signal was recorded at ${new Date(message.firstActionableOpenAt).toLocaleString()}. This does not prove a person read the email.`
+                      : message.openSignalClassification === "suspected_automated"
+                        ? "An open signal matched an automation heuristic and was not treated as a confirmed human open."
+                        : "An unverified tracking signal was recorded; this does not confirm a person read the email."}
+                  ><Eye size={11}/>{message.openSignalClassification === "suspected_automated" && !message.firstActionableOpenAt ? "Possible automated open" : message.firstActionableOpenAt ? "Open signal" : "Unverified open"}</span>}
+                </div>
+                <div className="px-4 py-4">{message.html ? <TalentEmailBody message={message}/> : <TalentEmailBody message={{ text: messageBody(message) }}/>}</div>
+                {message.direction === "outbound" && (message.status === "bounced" || message.status === "failed") && <div className="border-t border-rose-100 bg-rose-50 px-4 py-2.5 text-xs text-rose-700"><strong>{message.status === "bounced" ? "Bounced" : "Failed"}</strong>{message.error && <span className="ml-1.5 opacity-80">· {String(message.error).slice(0, 160)}</span>}</div>}
+              </article>)}
+              {thread && <section className="mt-1">
+                <div className="mb-2 flex items-center gap-2 px-1"><Send size={14} className="text-[#5e51a8]"/><h4 className="text-sm font-bold text-[#2f2b54]">Reply to {selected.recipient}</h4></div>
+                <form onSubmit={(event) => void submitReply(event)} className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
+                  <textarea value={reply} onChange={(event) => setReply(event.target.value)} rows={5} placeholder={`Type your reply as ${selected.creator?.name || "creator"}…`} disabled={threadLoading || replySending} className="w-full resize-y rounded-xl border border-[#e6e8ec] bg-white px-4 py-3 text-sm leading-6 text-[#2f2b54] outline-none focus:border-[#9985ca] disabled:opacity-60"/>
+                  <div className="mt-3 flex items-center justify-between gap-3"><span className="text-[10px] text-[#98a2b3]">Reply sends from this creator’s inbox identity.</span><button type="submit" disabled={!reply.trim() || replySending || threadLoading} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bd389a] px-4 text-xs font-bold text-white disabled:opacity-40">{replySending ? <LoaderCircle size={13} className="animate-spin"/> : <Send size={13}/>}Send</button></div>
+                </form>
+              </section>}
+            </div>
           </div>
-          <form onSubmit={(event) => void submitReply(event)} className="shrink-0 border-t border-[#e6e8ec] bg-white p-3 sm:p-4"><textarea value={reply} onChange={(event) => setReply(event.target.value)} rows={3} placeholder={`Reply as ${selected.creator?.name || "creator"}…`} disabled={threadLoading || replySending} className="w-full resize-y rounded-xl border border-[#e8e4ee] bg-[#fcfbfe] p-3 text-xs leading-5 outline-none focus:border-[#9985ca] disabled:opacity-60"/><div className="mt-2 flex items-center justify-between gap-2 pr-16 sm:pr-20"><span className="text-[9px] text-[#9992a6]">Reply sends from this creator’s inbox identity.</span><button type="submit" disabled={!reply.trim() || replySending || threadLoading} className="inline-flex h-9 items-center gap-2 rounded-xl bg-gradient-to-r from-[#5e51a8] to-[#bd389a] px-3 text-[10px] font-bold text-white disabled:opacity-40">{replySending ? <LoaderCircle size={13} className="animate-spin"/> : <Send size={13}/>}Send reply</button></div></form>
         </> : <div className="m-auto max-w-xs px-6 text-center"><Inbox size={28} className="mx-auto text-[#a6a0b2]"/><p className="mt-3 text-xs font-semibold text-[#64748b]">Select an email</p><p className="mt-1 text-[10px] leading-5 text-[#9a94a7]">Choose a conversation from the list to read and reply.</p></div>}
       </div>
     </div>
     {mobileSidebarOpen && <div className="fixed inset-0 z-[1200] bg-[#2f2b54]/45 backdrop-blur-[2px] md:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileSidebarOpen(false) }}>{renderMailboxSidebar(true)}</div>}
     {categoryModalOpen && <div className="fixed inset-0 z-[1400] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget && !categoryBusy) setCategoryModalOpen(false) }}><form onSubmit={(event) => void saveCategory(event)} role="dialog" aria-modal="true" aria-labelledby="talent-category-title" className="w-full max-w-sm rounded-2xl border border-[#e6e8ec] bg-white p-5 shadow-2xl">
-      <div className="mb-4 flex items-start gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f0edff]"><TalentCategoryGlyph icon={categoryIconDraft} color={categoryColorDraft} size={18}/></div><div className="min-w-0 flex-1"><h2 id="talent-category-title" className="text-sm font-bold text-[#2f2b54]">{categoryEditId ? "Edit category" : "Create a category"}</h2><p className="mt-1 text-xs text-[#64748b]">{categoryEditId ? "Change the name, color, or icon for this category." : "Use categories to organize conversations across your creator inboxes."}</p></div><button type="button" onClick={() => setCategoryModalOpen(false)} disabled={categoryBusy} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-full text-[#98a2b3] hover:bg-[#f0f2f6]"><X size={16}/></button></div>
+      <div className="mb-4 flex items-start gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f0edff]"><TalentCategoryGlyph icon={categoryIconDraft} color={categoryColorDraft} size={18}/></div><div className="min-w-0 flex-1"><h2 id="talent-category-title" className="text-sm font-bold text-[#2f2b54]">{categoryEditId ? "Edit category" : "Create a category"}</h2><p className="mt-1 text-xs text-[#64748b]">{categoryEditId ? "Change the name, color, or icon for this category." : "Categories stay with the selected creator inbox."}</p></div><button type="button" onClick={() => setCategoryModalOpen(false)} disabled={categoryBusy} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-full text-[#98a2b3] hover:bg-[#f0f2f6]"><X size={16}/></button></div>
+      {!categoryEditId && <label className="mb-3 block text-xs font-semibold text-[#475467]">Creator inbox<select required value={categoryTargetCreatorId} onChange={(event) => setCategoryTargetCreatorId(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] outline-none focus:border-[#9985ca]"><option value="">Choose creator</option>{creators.map((row) => <option key={row.creator.id} value={row.creator.id}>{row.creator.name}</option>)}</select></label>}
       <label className="block text-xs font-semibold text-[#475467]">Category name<input autoFocus maxLength={40} value={categoryNameDraft} onChange={(event) => setCategoryNameDraft(event.target.value)} placeholder="e.g. Events, Gifted partnerships" className="mt-1.5 h-11 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50 focus:outline-none"/></label>
       <fieldset className="mt-4"><legend className="text-xs font-semibold text-[#475467]">Category icon</legend><div className="mt-2 grid grid-cols-6 gap-2">{TALENT_CATEGORY_ICONS.map((option) => { const Icon = option.component; return <button key={option.id} type="button" onClick={() => setCategoryIconDraft(option.id)} aria-label={`Choose ${option.label} icon`} aria-pressed={categoryIconDraft === option.id} title={option.label} className={`flex h-9 items-center justify-center rounded-lg border transition ${categoryIconDraft === option.id ? "border-[#5e51a8] bg-[#f0edff]" : "border-[#e6e8ec] text-[#64748b] hover:bg-[#f8f9fb]"}`}><Icon size={16} style={categoryIconDraft === option.id ? { color: categoryColorDraft } : undefined}/></button>})}</div></fieldset>
       <fieldset className="mt-4"><legend className="text-xs font-semibold text-[#475467]">Category color</legend><div className="mt-2 flex flex-wrap gap-2.5">{TALENT_CATEGORY_COLORS.map((color) => <button key={color} type="button" onClick={() => setCategoryColorDraft(color)} aria-label={`Choose ${color} category color`} aria-pressed={categoryColorDraft === color} className={`flex h-8 w-8 items-center justify-center rounded-full transition ${categoryColorDraft === color ? "ring-2 ring-offset-2 ring-[#2f2b54]" : "hover:scale-110"}`} style={{ backgroundColor: color }}>{categoryColorDraft === color && <span className="text-sm font-bold text-white">✓</span>}</button>)}</div></fieldset>

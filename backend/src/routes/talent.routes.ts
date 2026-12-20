@@ -1,13 +1,14 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAuth } from "../middleware/requireAuth.js"
-import { createTalentInboxCategory, deleteTalentInboxCategory, setTalentInboxCategory, updateTalentInboxCategory, createTalentOffer, decideTalentOffer, markTalentOfferDecisionSeen, markTalentOfferPaid, getMyTalentWorkspace, getMyTalentBrandContactLog, listMyTalentBrandActivity, getTalentBrandContactHistory, getTalentBrandOutreachCooldown, getTalentCreatorConversation, getTalentPeerConversation, getTalentManagedCreatorProfile, listTalentBrandContactHistory, listTalentBrandContactHistoryContacts, listTalentOffers, updateTalentOfferDetails, updateTalentManagedCreatorProfile, uploadTalentManagedCreatorProfilePhoto, deleteTalentManagedCreatorProfilePhoto, listTalentPeerConversations, listTalentCreatorConversations, listTalentManagerInbox, replyToTalentCreatorConversation, sendTalentCreatorBrandOutreach, sendTalentCreatorEmail, sendTalentPeerMessage } from "../controllers/talentWorkspace.controller.js"
+import { createTalentInboxCategory, deleteTalentInboxCategory, setTalentInboxCategory, updateTalentInboxCategory, createTalentOffer, decideTalentOffer, markTalentOfferDecisionSeen, markTalentOfferPaid, getMyTalentWorkspace, getTalentManagerOverviewMetrics, getMyTalentBrandContactLog, listMyTalentBrandActivity, getTalentBrandContactHistory, getTalentBrandOutreachCooldown, getTalentCreatorConversation, getTalentPeerConversation, getTalentManagedCreatorProfile, listTalentBrandContactHistory, listTalentBrandContactHistoryContacts, listTalentOffers, updateTalentOfferDetails, updateTalentManagedCreatorProfile, uploadTalentManagedCreatorProfilePhoto, deleteTalentManagedCreatorProfilePhoto, listTalentPeerConversations, listTalentCreatorConversations, listTalentManagerInbox, replyToTalentCreatorConversation, sendTalentCreatorBrandOutreach, sendTalentCreatorEmail, sendTalentPeerMessage } from "../controllers/talentWorkspace.controller.js"
 import { uploadCreatorProfilePhotoMiddleware } from "../controllers/creatorProfile.controller.js"
 import { deleteTalentTemplate, getTalentTemplateVariables, listTalentTemplates, saveTalentTemplate, setTalentTemplateDefault } from "../controllers/talentTemplates.controller.js"
 
 const router = Router()
 const talentEmailRateLimit = rateLimit({ windowMs: 60 * 60 * 1000, limit: 60, standardHeaders: "draft-8", legacyHeaders: false })
 router.get("/talent/me", requireAuth, getMyTalentWorkspace)
+router.get("/talent/manager/overview", requireAuth, getTalentManagerOverviewMetrics)
 router.get("/talent/my/brand-activity", requireAuth, listMyTalentBrandActivity)
 router.get("/talent/my/brand-activity/:brandId", requireAuth, getMyTalentBrandContactLog)
 router.get("/talent/templates", requireAuth, listTalentTemplates)

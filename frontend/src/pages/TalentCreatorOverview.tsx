@@ -3,6 +3,7 @@ import { Link, useOutletContext } from "react-router-dom"
 import { ArrowUpRight, Building2, CalendarDays, Clock3, DollarSign, Mail, Package, ShieldCheck, Sparkles, UserRound } from "lucide-react"
 import { fetchCurrentUser, listTalentOffers, toPublicUrl, type TalentBrandContact, type TalentOffer, type TalentWorkspaceOverview } from "../lib/api"
 import { TalentPeerChatButton } from "../components/talent/TalentPeerChat"
+import { formatTalentMoney, inTalentFinancePeriod, summarizeTalentFinance, type TalentFinancePeriod } from "../lib/talentFinance"
 
 function contactDate(value: string) {
   return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
@@ -15,8 +16,8 @@ function BrandContactRow({ brand }: { brand: TalentBrandContact }) {
   </div>
 }
 
-function Stat({ label, value, icon: Icon }: { label: string; value: number; icon: typeof Mail }) {
-  return <div className="rounded-2xl border border-[#ece9f1] bg-white p-4 sm:p-5"><div className="flex items-center gap-2 text-[11px] font-semibold text-[#858095]"><Icon size={14} className="text-[#7965b5]" />{label}</div><div className="mt-3 text-2xl font-extrabold text-[#2a2540]">{value}</div></div>
+function Stat({ label, value, icon: Icon }: { label: string; value: number | string; icon: typeof Mail }) {
+  return <div className="rounded-2xl border border-[#ece9f1] bg-white p-4 sm:p-5"><div className="flex items-center gap-2 text-[11px] font-semibold text-[#858095]"><Icon size={14} className="text-[#7965b5]" />{label}</div><div className="mt-3 break-words text-2xl font-extrabold text-[#2a2540]">{value}</div></div>
 }
 
 function PendingProposalCard({ offer, creatorPhotoUrl, creatorName }: { offer: TalentOffer; creatorPhotoUrl: string | null; creatorName: string }) {
@@ -39,15 +40,16 @@ export default function TalentCreatorOverview() {
   const managerName = relationship?.manager?.name || "Talent Manager"
   const active = relationship?.status === "active" && relationship.managerStatus === "active"
   const activity = workspace.ownActivity
-  const [pendingOffers, setPendingOffers] = useState<TalentOffer[]>([])
+  const [offers, setOffers] = useState<TalentOffer[]>([])
+  const [financePeriod, setFinancePeriod] = useState<TalentFinancePeriod>("lifetime")
   const [creatorPhotoUrl, setCreatorPhotoUrl] = useState<string | null>(null)
   const [creatorName, setCreatorName] = useState("Creator")
 
   useEffect(() => {
     let live = true
     listTalentOffers(undefined, "creator").then((offers) => {
-      if (live) setPendingOffers(offers.filter((offer) => offer.status === "pending").sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()).slice(0, 4))
-    }).catch(() => { if (live) setPendingOffers([]) })
+      if (live) setOffers(offers)
+    }).catch(() => { if (live) setOffers([]) })
     fetchCurrentUser({ globalLoading: false }).then((user) => {
       if (!live || !user) return
       setCreatorPhotoUrl(user.profilePhotoUrl || null)
@@ -55,6 +57,9 @@ export default function TalentCreatorOverview() {
     }).catch(() => {})
     return () => { live = false }
   }, [])
+
+  const pendingOffers = offers.filter((offer) => offer.status === "pending").sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()).slice(0, 4)
+  const finance = summarizeTalentFinance(offers.filter((offer) => inTalentFinancePeriod(offer, financePeriod)))
 
   return <div className="space-y-6">
     <section className="talent-banner-gradient relative isolate overflow-hidden rounded-[28px] border border-white/15 p-5 text-white shadow-[0_18px_42px_-30px_rgba(91,43,129,.58)] sm:p-7 lg:p-8">
@@ -68,7 +73,7 @@ export default function TalentCreatorOverview() {
       </div>
     </section>
 
-    <section><div className="mb-3 text-xs font-extrabold uppercase tracking-wider text-[#736d84]">Your account activity</div><div className="grid grid-cols-2 gap-3 sm:grid-cols-3"><Stat label="Emails sent" value={activity.sent} icon={Mail} /><Stat label="Emails received" value={activity.received} icon={Mail} /><Stat label="Brands contacted" value={workspace.brandContacts.length} icon={Building2} /></div><p className="mt-3 px-1 text-[10px] leading-5 text-[#9993a7]">High-level counts only. This page does not display email contents or the manager’s private work.</p></section>
+    <section><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div className="text-xs font-extrabold uppercase tracking-wider text-[#736d84]">Your account activity</div><label className="flex items-center gap-2 text-[10px] font-semibold text-[#878197]">Offer period<select value={financePeriod} onChange={(event) => setFinancePeriod(event.target.value as TalentFinancePeriod)} className="h-8 rounded-lg border border-[#e6e2ef] bg-white px-2 text-[10px] font-bold text-[#514a66] outline-none focus:border-[#9985ca]"><option value="lifetime">Lifetime</option><option value="month">Last 30 days</option><option value="week">Last 7 days</option></select></label></div><div className="grid grid-cols-2 gap-3 sm:grid-cols-3"><Stat label="Emails sent" value={activity.sent} icon={Mail} /><Stat label="Emails received" value={activity.received} icon={Mail} /><Stat label="Brands contacted" value={workspace.brandContacts.length} icon={Building2} /></div><div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3"><Stat label="Potential payout" value={formatTalentMoney(finance.creatorPotential)} icon={DollarSign} /><Stat label="To receive" value={formatTalentMoney(finance.creatorPending)} icon={DollarSign} /><Stat label="Received" value={formatTalentMoney(finance.creatorReceived)} icon={ShieldCheck} /></div><p className="mt-3 px-1 text-[10px] leading-5 text-[#9993a7]">Potential payouts await your approval; “To receive” includes accepted paid campaigns not marked paid. PR products are not counted as cash.</p></section>
 
     {pendingOffers.length > 0 && <section className="rounded-3xl border border-[#eae7f0] bg-white p-4 sm:p-5"><div className="mb-3 flex items-center justify-between gap-3"><div><h3 className="text-sm font-extrabold text-[#302b43]">Waiting for your response</h3><p className="mt-0.5 text-[10px] text-[#918ba0]">Your latest campaign and PR proposals.</p></div><Link to="/talent/offers" className="inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-2 text-[10px] font-bold text-[#7059ac] hover:bg-[#f6f3fb]">View all<ArrowUpRight size={12} /></Link></div><div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">{pendingOffers.map((offer) => <PendingProposalCard key={offer.id} offer={offer} creatorPhotoUrl={creatorPhotoUrl} creatorName={creatorName} />)}</div></section>}
 

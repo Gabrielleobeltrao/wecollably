@@ -132,14 +132,14 @@ async function main() {
         if (conflicts) throw new Error(`Creator ${creator.email} already has Talent conversations owned by another manager; transaction rolled back`)
 
         const legacyCategories: any[] = await InboxCategory.find({ userId: creator._id }).session(session).lean()
-        const managerCategories: any[] = await TalentInboxCategory.find({ managerUserId: managerId }).session(session).lean()
+        const managerCategories: any[] = await TalentInboxCategory.find({ managerUserId: managerId, creatorUserId: creator._id }).session(session).lean()
         const categoriesByName = new Map(managerCategories.map((category) => [String(category.normalizedName), category]))
         const categoryMap = new Map<string, mongoose.Types.ObjectId>()
         for (const category of legacyCategories) {
           let target: any = categoriesByName.get(String(category.normalizedName))
           if (!target) {
             const [created] = await TalentInboxCategory.create([{
-              managerUserId: managerId, name: category.name, normalizedName: category.normalizedName,
+              managerUserId: managerId, creatorUserId: creator._id, name: category.name, normalizedName: category.normalizedName,
               color: category.color || "#5e51a8", icon: category.icon || "tag",
             }], { session })
             target = created

@@ -1,12 +1,21 @@
 import { Link, useOutletContext } from "react-router-dom"
 import { useEffect, useMemo, useState } from "react"
-import { ArrowUpRight, CheckCircle2, Inbox, Mail, Search, Send, UsersRound, X, RefreshCw } from "lucide-react"
-import { getTalentCreatorConversation, getTalentManagerInbox, listTalentCreatorConversations, listTalentOffers, replyToTalentCreatorConversation, sendTalentCreatorEmail, type TalentEmailConversationRow, type TalentManagerInboxResponse, type TalentOffer, type TalentWorkspaceOverview } from "../lib/api"
+import { ArrowUpRight, CheckCircle2, DollarSign, Inbox, Mail, Search, Send, UsersRound, X, RefreshCw } from "lucide-react"
+import { getTalentCreatorConversation, getTalentManagerInbox, getTalentManagerOverviewMetrics, listTalentCreatorConversations, listTalentOffers, replyToTalentCreatorConversation, sendTalentCreatorEmail, type TalentEmailConversationRow, type TalentManagerInboxResponse, type TalentManagerOverviewMetrics, type TalentOffer, type TalentWorkspaceOverview } from "../lib/api"
 import { TalentPeerChatButton } from "../components/talent/TalentPeerChat"
 import TalentTemplatePicker from "../components/talent/TalentTemplatePicker"
+import { formatTalentMoney, type TalentFinancePeriod } from "../lib/talentFinance"
 
 function Metric({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
   return <div className="rounded-2xl border border-[#ece9f1] bg-white p-3 sm:p-4"><div className="text-[10px] font-semibold text-[#878198]">{label}</div><div className="mt-1.5 text-xl font-extrabold tracking-tight text-[#2a2540]">{value}</div>{hint && <div className="mt-1 text-[9px] text-[#a09aaf]">{hint}</div>}</div>
+}
+
+function FinanceMetric({ label, value, hint, received = false }: { label: string; value: string; hint: string; received?: boolean }) {
+  return <div className="min-w-0 rounded-2xl border border-[#e9e3f0] bg-white p-3.5 shadow-[0_4px_16px_-14px_rgba(58,42,94,.32)] sm:p-4">
+    <div className="flex items-center gap-2"><span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${received ? "bg-[#eaf7f1] text-[#23825f]" : "bg-[#f1edfa] text-[#6e5aa4]"}`}><DollarSign size={15}/></span><span className="min-w-0 text-[10px] font-bold leading-4 text-[#6f687e]">{label}</span></div>
+    <div className="mt-3 break-words text-lg font-extrabold leading-tight tracking-tight text-[#2a2540] sm:text-xl">{value}</div>
+    <div className="mt-1.5 text-[9px] leading-4 text-[#9690a2]">{hint}</div>
+  </div>
 }
 
 function escapeTalentEmailHtml(value: string) {
@@ -29,6 +38,9 @@ export default function TalentManagerWorkspace() {
   const [threads, setThreads] = useState<TalentEmailConversationRow[]>([])
   const [offers, setOffers] = useState<TalentOffer[]>([])
   const [offersLoading, setOffersLoading] = useState(false)
+  const [financePeriod, setFinancePeriod] = useState<TalentFinancePeriod>("lifetime")
+  const [overviewMetrics, setOverviewMetrics] = useState<TalentManagerOverviewMetrics | null>(null)
+  const [overviewLoading, setOverviewLoading] = useState(false)
   const [recentConversations, setRecentConversations] = useState<TalentManagerInboxResponse["conversations"]>([])
   const [recentLoading, setRecentLoading] = useState(false)
   const [threadsLoading, setThreadsLoading] = useState(false)
@@ -110,6 +122,16 @@ export default function TalentManagerWorkspace() {
     return () => { active = false; window.removeEventListener("talent:offers-updated", refreshOffers) }
   }, [managedCreatorIds])
   useEffect(() => {
+    if (!manager?.creators.length) { setOverviewMetrics(null); return }
+    let active = true
+    setOverviewLoading(true)
+    getTalentManagerOverviewMetrics(financePeriod)
+      .then((result) => { if (active) setOverviewMetrics(result) })
+      .catch(() => { if (active) setOverviewMetrics(null) })
+      .finally(() => { if (active) setOverviewLoading(false) })
+    return () => { active = false }
+  }, [financePeriod, managedCreatorIds])
+  useEffect(() => {
     window.dispatchEvent(new CustomEvent("wecollably:talent-selected-creator", { detail: { creatorId: selected?.creator.id } }))
   }, [selected?.creator.id])
   if (manager?.status === "paused") return <div className="rounded-3xl border border-amber-200 bg-amber-50 p-6 sm:p-8"><div className="text-xs font-extrabold uppercase tracking-widest text-amber-700">Manager access paused</div><h2 className="mt-2 text-xl font-bold text-[#302b3f]">Your Talent workspace is temporarily paused</h2><p className="mt-2 max-w-xl text-sm leading-6 text-[#746d7e]">The platform administrator can reactivate access. Your normal Creator workspace remains available.</p></div>
@@ -120,14 +142,20 @@ export default function TalentManagerWorkspace() {
     </section>
 
     {selected && <section className="space-y-3">
-      <div><h3 className="text-xs font-extrabold text-[#38334e]">Manager overview</h3><p className="mt-0.5 text-[10px] text-[#918ba0]">Total activity across your managed creators</p></div>
+      <div className="flex flex-wrap items-end justify-between gap-2"><div><h3 className="text-xs font-extrabold text-[#38334e]">Manager overview</h3><p className="mt-0.5 text-[10px] text-[#918ba0]">Activity and offer totals across your managed creators</p></div><label className="flex items-center gap-2 text-[10px] font-semibold text-[#878197]">Period<select value={financePeriod} onChange={(event) => setFinancePeriod(event.target.value as TalentFinancePeriod)} className="h-8 rounded-lg border border-[#e6e2ef] bg-white px-2 text-[10px] font-bold text-[#514a66] outline-none focus:border-[#9985ca]"><option value="lifetime">Lifetime</option><option value="month">Last 30 days</option><option value="week">Last 7 days</option></select></label></div>
       <div className="overflow-x-auto pb-1"><div className="grid min-w-[720px] grid-cols-5 gap-3">
-        <Metric label="Emails sent" value={totals.sent + Object.values(sentCounts).reduce((sum, count) => sum + count, 0)} hint="Across managed creator accounts" />
-        <Metric label="Open conversations" value={totals.conversations} hint="Across managed creator accounts" />
-        <Metric label="Unread conversations" value={totals.unread} hint="Across managed creator accounts" />
-        <Metric label="Offers waiting" value={offersLoading ? "—" : offerCounts.pending} hint="Across managed creators" />
-        <Metric label="Offers accepted" value={offersLoading ? "—" : offerCounts.accepted} hint="Across managed creators" />
+        <Metric label="Emails sent" value={overviewLoading ? "—" : overviewMetrics?.sent ?? totals.sent + Object.values(sentCounts).reduce((sum, count) => sum + count, 0)} hint="Across Talent inboxes" />
+        <Metric label="Open conversations" value={overviewLoading ? "—" : overviewMetrics?.openConversations ?? totals.conversations} hint="Across Talent inboxes" />
+        <Metric label="Unread conversations" value={overviewLoading ? "—" : overviewMetrics?.unreadConversations ?? totals.unread} hint="Across Talent inboxes" />
+        <Metric label="Offers waiting" value={overviewLoading ? "—" : overviewMetrics?.offersWaiting ?? offerCounts.pending} hint="Across managed creators" />
+        <Metric label="Offers accepted" value={overviewLoading ? "—" : overviewMetrics?.offersAccepted ?? offerCounts.accepted} hint="Across managed creators" />
       </div></div>
+      <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
+        <FinanceMetric label="Creator payout · pending" value={overviewLoading ? "—" : formatTalentMoney(overviewMetrics?.finance.creatorPending || {})} hint="Net creator amount, not marked paid" />
+        <FinanceMetric label="Creator payout · received" value={overviewLoading ? "—" : formatTalentMoney(overviewMetrics?.finance.creatorReceived || {})} hint="Net creator amount, marked paid" received />
+        <FinanceMetric label="Talent fee · pending" value={overviewLoading ? "—" : formatTalentMoney(overviewMetrics?.finance.feePending || {})} hint="20% fee on pending payouts" />
+        <FinanceMetric label="Talent fee · received" value={overviewLoading ? "—" : formatTalentMoney(overviewMetrics?.finance.feeReceived || {})} hint="20% fee on paid campaigns" received />
+      </div>
     </section>}
 
     {manager?.creators.length ? <section className="grid gap-4 lg:grid-cols-[minmax(220px,.75fr)_minmax(0,1fr)_minmax(0,1fr)]">
