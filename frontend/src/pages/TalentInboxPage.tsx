@@ -16,6 +16,20 @@ function messagePreview(value?: string) {
   return String(value || "").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/\s+/g, " ").trim().slice(0, 120)
 }
 
+function messageBody(message: { text?: string; html?: string }) {
+  const text = String(message.text || "").trim()
+  if (text) return text
+  const html = String(message.html || "").trim()
+  if (!html || typeof DOMParser === "undefined") return ""
+  const document = new DOMParser().parseFromString(html, "text/html")
+  document.querySelectorAll("script, style, head, title, meta, link, noscript").forEach((element) => element.remove())
+  return String(document.body.innerText || document.body.textContent || "")
+    .replace(/\u00a0/g, " ")
+    .replace(/[\t ]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
 const TALENT_CATEGORY_COLORS = ["#5e51a8", "#bf2d99", "#168a63", "#d97706", "#2563eb", "#dc2626", "#0891b2", "#7c3aed"]
 const TALENT_CATEGORY_ICONS = [
   { id: "tag", label: "General", component: Tag },
@@ -426,7 +440,7 @@ export default function TalentInboxPage() {
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-6">
             {threadLoading && <p className="text-xs text-[#898398]">Loading email…</p>}
             {replyError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">{replyError}</div>}
-            {(thread?.messages || []).map((message: any) => <article key={message.id} className={`max-w-[92%] rounded-2xl border p-3 sm:p-4 ${message.direction === "outbound" ? "ml-auto border-[#ded8ef] bg-[#f2eff9]" : "mr-auto border-[#e6e8ec] bg-white"}`}><div className="flex items-center justify-between gap-2 text-[9px] font-bold text-[#817b90]"><span>{message.direction === "outbound" ? (message.sentByManager ? "Sent by manager" : "Creator") : message.fromName || message.fromAddress || selected.recipient}</span><span>{new Date(message.createdAt).toLocaleString()}</span></div><div className="mt-2 whitespace-pre-wrap break-words text-xs leading-5 text-[#514a68]">{message.text || "(No plain-text content)"}</div></article>)}
+            {(thread?.messages || []).map((message: any) => <article key={message.id} className={`max-w-[92%] rounded-2xl border p-3 sm:p-4 ${message.direction === "outbound" ? "ml-auto border-[#ded8ef] bg-[#f2eff9]" : "mr-auto border-[#e6e8ec] bg-white"}`}><div className="flex items-center justify-between gap-2 text-[9px] font-bold text-[#817b90]"><span>{message.direction === "outbound" ? (message.sentByManager ? "Sent by manager" : "Creator") : message.fromName || message.fromAddress || selected.recipient}</span><span>{new Date(message.createdAt).toLocaleString()}</span></div><div className="mt-2 whitespace-pre-wrap break-words text-xs leading-5 text-[#514a68]">{messageBody(message) || "(No message content available)"}</div></article>)}
           </div>
           <form onSubmit={(event) => void submitReply(event)} className="shrink-0 border-t border-[#e6e8ec] bg-white p-3 sm:p-4"><textarea value={reply} onChange={(event) => setReply(event.target.value)} rows={3} placeholder={`Reply as ${selected.creator?.name || "creator"}…`} disabled={threadLoading || replySending} className="w-full resize-y rounded-xl border border-[#e8e4ee] bg-[#fcfbfe] p-3 text-xs leading-5 outline-none focus:border-[#9985ca] disabled:opacity-60"/><div className="mt-2 flex items-center justify-between gap-2 pr-16 sm:pr-20"><span className="text-[9px] text-[#9992a6]">Reply sends from this creator’s inbox identity.</span><button type="submit" disabled={!reply.trim() || replySending || threadLoading} className="inline-flex h-9 items-center gap-2 rounded-xl bg-gradient-to-r from-[#5e51a8] to-[#bd389a] px-3 text-[10px] font-bold text-white disabled:opacity-40">{replySending ? <LoaderCircle size={13} className="animate-spin"/> : <Send size={13}/>}Send reply</button></div></form>
         </> : <div className="m-auto max-w-xs px-6 text-center"><Inbox size={28} className="mx-auto text-[#a6a0b2]"/><p className="mt-3 text-xs font-semibold text-[#64748b]">Select an email</p><p className="mt-1 text-[10px] leading-5 text-[#9a94a7]">Choose a conversation from the list to read and reply.</p></div>}
