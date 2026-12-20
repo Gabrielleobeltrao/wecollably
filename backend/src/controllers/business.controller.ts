@@ -49,6 +49,36 @@ const FULL_BUSINESS_PERMISSIONS: BusinessAccessPermissions = {
   canManageCampaigns: true,
   mailboxIds: null,
 }
+
+type BusinessInboxCounts = { inbox: number; archive: number; trash: number; categories: Record<string, number> }
+const BUSINESS_INBOX_COUNTS_TTL_MS = 15_000
+const businessInboxCountsCache = new Map<string, { expiresAt: number; value: BusinessInboxCounts }>()
+const businessInboxCountsInFlight = new Map<string, Promise<BusinessInboxCounts>>()
+
+async function getCachedBusinessInboxCounts(cacheKey: string, baseScope: Record<string, any>): Promise<BusinessInboxCounts> {
+  const cached = businessInboxCountsCache.get(cacheKey)
+  if (cached && cached.expiresAt > Date.now()) return cached.value
+  const pending = businessInboxCountsInFlight.get(cacheKey)
+  if (pending) return pending
+
+  const openScope = { ...baseScope, status: "open" }
+  const request = Promise.all([
+    BusinessConversation.countDocuments(openScope),
+    BusinessConversation.countDocuments({ ...baseScope, status: "archived" }),
+    BusinessConversation.countDocuments({ ...baseScope, status: "trash" }),
+    BusinessConversation.aggregate([
+      { $match: openScope },
+      { $group: { _id: "$categoryId", count: { $sum: 1 } } },
+    ]),
+  ]).then(([inbox, archive, trash, categoryRows]) => {
+    const categories = Object.fromEntries((categoryRows as any[]).filter((row) => row._id).map((row) => [String(row._id), row.count]))
+    const value = { inbox, archive, trash, categories }
+    businessInboxCountsCache.set(cacheKey, { expiresAt: Date.now() + BUSINESS_INBOX_COUNTS_TTL_MS, value })
+    return value
+  }).finally(() => businessInboxCountsInFlight.delete(cacheKey))
+  businessInboxCountsInFlight.set(cacheKey, request)
+  return request
+}
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const ALIAS_PATTERN = /^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/
 const RESERVED_ALIASES = new Set(["noreply", "no-reply", "postmaster", "abuse", "mailer-daemon"])
@@ -2302,26 +2332,17 @@ export async function listBusinessConversations(req: Request, res: Response) {
   const baseScope: Record<string, any> = { workspaceId }
   if (mailboxId) baseScope.mailboxId = new mongoose.Types.ObjectId(mailboxId)
   else if (allowedMailboxIds !== null) baseScope.mailboxId = { $in: allowedMailboxIds.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id)) }
-  const openScope = { ...baseScope, status: "open" }
   const [rows, total] = await Promise.all([
     BusinessConversation.find(query).sort(sort).skip((page - 1) * limit).limit(limit).lean(),
     BusinessConversation.countDocuments(query),
   ])
   const contactPhotos = await getBusinessContactPhotoUrls(rows.map((row: any) => row.contactEmail))
-  const [inboxCount, archivedCount, trashCount, categoryRows] = await Promise.all([
-    BusinessConversation.countDocuments(openScope),
-    BusinessConversation.countDocuments({ ...baseScope, status: "archived" }),
-    BusinessConversation.countDocuments({ ...baseScope, status: "trash" }),
-    BusinessConversation.aggregate([
-      { $match: openScope },
-      { $group: { _id: "$categoryId", count: { $sum: 1 } } },
-    ]),
-  ])
-  const categoryCounts = Object.fromEntries(categoryRows.filter((row: any) => row._id).map((row: any) => [String(row._id), row.count]))
+  const scopeMailboxKey = mailboxId || (allowedMailboxIds === null ? "all-mailboxes" : allowedMailboxIds.slice().sort().join(","))
+  const counts = await getCachedBusinessInboxCounts(`${String(workspaceId)}:${scopeMailboxKey}`, baseScope)
   return res.json({
     data: rows.map((row: any) => serializeBusinessConversation(row, contactPhotos.get(normalizeEmail(row.contactEmail)) || null)), total, page, limit,
     pages: Math.max(1, Math.ceil(total / limit)),
-    counts: { inbox: inboxCount, archive: archivedCount, trash: trashCount, categories: categoryCounts },
+    counts,
   })
 }
 

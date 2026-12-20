@@ -1426,15 +1426,18 @@ export async function listTalentCreatorConversations(req: Request, res: Response
   try {
     if (!await authorizeTalentManagerCreator(managerId, creatorId)) return res.status(404).json({ error: "active_talent_assignment_required" })
     const conversations: any[] = await Conversation.find({ userId: creatorId, deletedAt: null })
-      .sort({ lastMessageAt: -1, _id: -1 }).limit(100)
+      .sort({ lastMessageAt: -1, _id: -1 }).limit(50)
       .select({ _id: 1, brandEmail: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1, createdAt: 1 }).lean()
-    const latestMessages: any[] = conversations.length ? await Message.aggregate([
-      { $match: { conversationId: { $in: conversations.map((conversation) => conversation._id) }, userId: new mongoose.Types.ObjectId(creatorId) } },
-      { $sort: { createdAt: -1, _id: -1 } },
-      { $group: { _id: "$conversationId", message: { $first: "$$ROOT" } } },
-      { $project: { _id: 0, conversationId: "$_id", direction: "$message.direction", text: "$message.text", createdAt: "$message.createdAt", status: "$message.status" } },
+    const latestMessages: any[] = conversations.length ? await Conversation.aggregate([
+      { $match: { _id: { $in: conversations.map((conversation) => conversation._id) } } },
+      { $lookup: { from: Message.collection.name, let: { conversationId: "$_id" }, pipeline: [
+        { $match: { $expr: { $eq: ["$conversationId", "$$conversationId"] }, userId: new mongoose.Types.ObjectId(creatorId) } },
+        { $sort: { createdAt: -1, _id: -1 } }, { $limit: 1 },
+        { $project: { direction: 1, text: 1, createdAt: 1, status: 1 } },
+      ], as: "latest" } },
+      { $project: { latest: { $arrayElemAt: ["$latest", 0] } } },
     ]) : []
-    const latestByConversation = new Map(latestMessages.map((row) => [idOf(row.conversationId), row]))
+    const latestByConversation = new Map(latestMessages.map((row) => [idOf(row._id), row.latest]))
     return res.json({ ok: true, conversations: conversations.map((conversation) => ({
       id: idOf(conversation._id), recipient: String(conversation.brandEmail || ""), subject: String(conversation.subject || ""), status: conversation.status,
       unreadCount: Number(conversation.unreadCount || 0), lastMessageAt: conversation.lastMessageAt, createdAt: conversation.createdAt,
@@ -1482,19 +1485,6 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
       if (!await TalentInboxCategory.exists({ _id: categoryId, managerUserId: managerId })) return res.status(404).json({ error: "talent_category_not_found" })
       filter.talentCategoryId = new mongoose.Types.ObjectId(categoryId)
     }
-    if (direction) {
-      const matchingRows: any[] = await Conversation.aggregate([
-        { $match: { userId: { $in: creatorIds }, deletedAt: null } },
-        { $lookup: { from: Message.collection.name, let: { conversationId: "$_id" }, pipeline: [
-          { $match: { $expr: { $eq: ["$conversationId", "$$conversationId"] } } },
-          { $sort: { createdAt: -1, _id: -1 } }, { $limit: 1 }, { $project: { direction: 1 } },
-        ], as: "latestMessage" } },
-        { $match: { "latestMessage.0.direction": direction } },
-        { $project: { _id: 1 } },
-      ])
-      const matchingConversationIds = matchingRows.map((row) => row._id)
-      filter._id = { $in: matchingConversationIds }
-    }
     if (status) filter.status = status
     if (unreadOnly) filter.unreadCount = { $gt: 0 }
     if (q) {
@@ -1502,6 +1492,20 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
       const escaped = Array.from(q, (char) => ".^$*+?()[]{}|".includes(char) || char === slash ? slash + char : char).join("")
       const regex = new RegExp(escaped, "i")
       filter.$or = [{ brandEmail: regex }, { subject: regex }]
+    }
+    if (direction) {
+      // Apply creator, category, status, unread, and text filters before the
+      // latest-message lookup so direction filtering touches fewer threads.
+      const matchingRows: any[] = await Conversation.aggregate([
+        { $match: filter },
+        { $lookup: { from: Message.collection.name, let: { conversationId: "$_id" }, pipeline: [
+          { $match: { $expr: { $eq: ["$conversationId", "$$conversationId"] } } },
+          { $sort: { createdAt: -1, _id: -1 } }, { $limit: 1 }, { $project: { direction: 1 } },
+        ], as: "latestMessage" } },
+        { $match: { "latestMessage.0.direction": direction } },
+        { $project: { _id: 1 } },
+      ])
+      filter._id = { $in: matchingRows.map((row) => row._id) }
     }
     const [conversations, total, unreadThreads, unreadByCreatorRows] = await Promise.all([
       Conversation.find(filter).sort({ lastMessageAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit)
@@ -1516,15 +1520,18 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
     ])
     const conversationIds = conversations.map((conversation: any) => conversation._id)
     const [latestMessages, categories] = await Promise.all([
-      conversationIds.length ? Message.aggregate([
-        { $match: { conversationId: { $in: conversationIds }, userId: { $in: creatorIds } } },
-        { $sort: { createdAt: -1, _id: -1 } },
-        { $group: { _id: "$conversationId", message: { $first: "$$ROOT" } } },
-        { $project: { _id: 0, conversationId: "$_id", direction: "$message.direction", text: "$message.text", createdAt: "$message.createdAt", status: "$message.status" } },
+      conversationIds.length ? Conversation.aggregate([
+        { $match: { _id: { $in: conversationIds } } },
+        { $lookup: { from: Message.collection.name, let: { conversationId: "$_id" }, pipeline: [
+          { $match: { $expr: { $eq: ["$conversationId", "$$conversationId"] }, userId: { $in: creatorIds } } },
+          { $sort: { createdAt: -1, _id: -1 } }, { $limit: 1 },
+          { $project: { direction: 1, text: 1, createdAt: 1, status: 1 } },
+        ], as: "latest" } },
+        { $project: { latest: { $arrayElemAt: ["$latest", 0] } } },
       ]) : [],
       TalentInboxCategory.find({ managerUserId: managerId }).select({ name: 1, color: 1, icon: 1 }).sort({ createdAt: 1, _id: 1 }).lean(),
     ])
-    const latestByConversation = new Map((latestMessages as any[]).map((row) => [idOf(row.conversationId), row]))
+    const latestByConversation = new Map((latestMessages as any[]).map((row) => [idOf(row._id), row.latest]))
     const categoryById = new Map((categories as any[]).map((category) => [idOf(category._id), category]))
     const activeCreatorLinks = links.filter((link) => userById.has(idOf(link.creatorUserId)) && (!requestedCreatorId || idOf(link.creatorUserId) === requestedCreatorId))
     const unreadThreadsByCreator: Record<string, number> = Object.fromEntries(linkedIds.map((id) => [id, 0]))

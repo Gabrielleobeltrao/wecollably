@@ -753,8 +753,11 @@ function formatStopReason(reason: string): string {
   }
 }
 
-const INBOX_CACHE_PREFIX = "wecollably.inbox.cache.v1"
-const INBOX_PAGE_SIZE = 100
+const INBOX_CACHE_PREFIX = "wecollably.inbox.cache.v2"
+// Keep the first paint bounded. The backend enriches each row with message
+// preview/open-state data, so loading 100 threads made large inboxes fan out
+// into much more work than the visible list needs.
+const INBOX_PAGE_SIZE = 50
 const INBOX_ACTIVITY_TTL_MS = 8_000
 
 type InboxActivityPresence = {

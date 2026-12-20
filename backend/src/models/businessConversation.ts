@@ -17,6 +17,8 @@ const BusinessConversationSchema = new Schema({
 }, { timestamps: true })
 
 BusinessConversationSchema.index({ workspaceId: 1, mailboxId: 1, lastMessageAt: -1 })
+BusinessConversationSchema.index({ workspaceId: 1, mailboxId: 1, status: 1, lastMessageAt: -1, _id: -1 })
+BusinessConversationSchema.index({ workspaceId: 1, mailboxId: 1, status: 1, categoryId: 1 })
 BusinessConversationSchema.index({ workspaceId: 1, mailboxId: 1, contactEmail: 1, subject: 1, lastMessageAt: -1 })
 
 export type BusinessConversationDoc = {

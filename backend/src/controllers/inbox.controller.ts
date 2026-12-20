@@ -263,36 +263,72 @@ export async function listConversationsHandler(req: Request, res: Response) {
   const brandMap = new Map(brands.map(b => [String(b._id), b]))
   const businessSenderMap = await getBusinessSenderProfiles(convs.map((conversation) => conversation.brandEmail))
 
-  // Fetch (em paralelo): última mensagem da conv + última outbound aberta em
-  // qualquer ponto da thread. Assim um reply inbound não apaga o selo de open
-  // da lista e o resultado corresponde aos badges mostrados dentro da conversa.
-  const [previews, lastActionableOutbounds, lastOpenSignals] = await Promise.all([
-    Promise.all(
-      convs.map(c =>
-        Message.findOne({ conversationId: c._id })
-          .sort({ createdAt: -1, _id: -1 })
-          .select({ direction: 1, subject: 1, text: 1, createdAt: 1 })
-          .lean(),
-      ),
-    ),
-    Promise.all(convs.map(c => Message.findOne({
-      conversationId: c._id,
-      direction: "outbound",
-      firstActionableOpenAt: { $ne: null },
-    }).sort({ firstActionableOpenAt: -1 }).select({ firstActionableOpenAt: 1 }).lean())),
-    Promise.all(convs.map(c => Message.findOne({
-      conversationId: c._id,
-      direction: "outbound",
-      $or: [{ firstOpenAt: { $ne: null } }, { "openEvents.0": { $exists: true } }],
-    }).sort({ firstOpenAt: -1, createdAt: -1 }).select({ firstOpenAt: 1, openSignalCount: 1, openEvents: 1 }).lean())),
-  ])
+  // Enrich the page with indexed lookups capped at one message per thread. The
+  // former Promise.all(convs.map(findOne)) pattern issued up to 3*N database
+  // commands for every inbox page (300 commands for 100 rows), which overloaded
+  // shared Atlas tiers on high-volume accounts. Starting from the already
+  // paged conversation IDs keeps this work bounded by the visible page.
+  const conversationIds = convs.map((conversation) => conversation._id)
+  const inboxEnrichment = conversationIds.length
+    ? await Conversation.aggregate([
+        { $match: { _id: { $in: conversationIds } } },
+        {
+          $lookup: {
+            from: Message.collection.name,
+            let: { conversationId: "$_id" },
+            pipeline: [
+              { $match: { $expr: { $eq: ["$conversationId", "$$conversationId"] } } },
+              { $sort: { createdAt: -1, _id: -1 } },
+              { $limit: 1 },
+              { $project: { direction: 1, subject: 1, text: 1, createdAt: 1 } },
+            ],
+            as: "latestMessage",
+          },
+        },
+        {
+          $lookup: {
+            from: Message.collection.name,
+            let: { conversationId: "$_id" },
+            pipeline: [
+              { $match: { $expr: { $eq: ["$conversationId", "$$conversationId"] }, direction: "outbound", firstActionableOpenAt: { $ne: null } } },
+              { $sort: { firstActionableOpenAt: -1, _id: -1 } },
+              { $limit: 1 },
+              { $project: { firstActionableOpenAt: 1 } },
+            ],
+            as: "lastActionableOutbound",
+          },
+        },
+        {
+          $lookup: {
+            from: Message.collection.name,
+            let: { conversationId: "$_id" },
+            pipeline: [
+              { $match: { $expr: { $eq: ["$conversationId", "$$conversationId"] }, direction: "outbound", $or: [{ firstOpenAt: { $ne: null } }, { "openEvents.0": { $exists: true } }] } },
+              { $sort: { firstOpenAt: -1, createdAt: -1 } },
+              { $limit: 1 },
+              { $project: { firstOpenAt: 1, openSignalCount: 1, openEvents: 1 } },
+            ],
+            as: "lastOpenSignal",
+          },
+        },
+        {
+          $project: {
+            latestMessage: { $arrayElemAt: ["$latestMessage", 0] },
+            lastActionableOutbound: { $arrayElemAt: ["$lastActionableOutbound", 0] },
+            lastOpenSignal: { $arrayElemAt: ["$lastOpenSignal", 0] },
+          },
+        },
+      ])
+    : []
+  const enrichmentMap = new Map(inboxEnrichment.map((row: any) => [String(row._id), row]))
 
-  const items = convs.map((c, i) => {
+  const items = convs.map((c) => {
     const brand = brandMap.get(String(c.brandId)) as any
     const businessSender = businessSenderMap.get(String(c.brandEmail || "").toLowerCase())
-    const last = previews[i] as any
-    const lastActionable = lastActionableOutbounds[i] as any
-    const lastSignal = lastOpenSignals[i] as any
+    const enrichment = enrichmentMap.get(String(c._id)) as any
+    const last = enrichment?.latestMessage
+    const lastActionable = enrichment?.lastActionableOutbound
+    const lastSignal = enrichment?.lastOpenSignal
     const latestOpenEvent = Array.isArray(lastSignal?.openEvents) ? lastSignal.openEvents[lastSignal.openEvents.length - 1] : null
     return {
       id:             String(c._id),

@@ -98,6 +98,9 @@ const ConversationSchema = new Schema(
 )
 
 ConversationSchema.index({ userId: 1, lastMessageAt: -1 })
+// The active inbox is scoped to a user and excludes deleted threads before
+// paging newest-first. Including the stable tie-breaker keeps that sort on-index.
+ConversationSchema.index({ userId: 1, deletedAt: 1, lastMessageAt: -1, _id: -1 })
 ConversationSchema.index({ userId: 1, brandId: 1 })
 ConversationSchema.index({ userId: 1, status: 1, lastMessageAt: -1 })
 

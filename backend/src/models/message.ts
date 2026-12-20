@@ -101,6 +101,11 @@ const MessageSchema = new Schema(
 )
 
 MessageSchema.index({ conversationId: 1, createdAt: 1 })
+// Inbox list enrichment fetches each thread's latest message and open signals
+// in batches, ordered within each conversation.
+MessageSchema.index({ conversationId: 1, createdAt: -1, _id: -1 })
+MessageSchema.index({ conversationId: 1, direction: 1, firstActionableOpenAt: -1, _id: -1 })
+MessageSchema.index({ conversationId: 1, direction: 1, firstOpenAt: -1, createdAt: -1 })
 MessageSchema.index({ userId: 1, createdAt: -1 })
 MessageSchema.index({ userId: 1, direction: 1, createdAt: 1 })
 MessageSchema.index({ userId: 1, direction: 1, _id: 1 })
