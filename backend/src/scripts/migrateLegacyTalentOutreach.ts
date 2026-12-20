@@ -113,11 +113,18 @@ async function main() {
   const expectedDb = String(args["expected-db"] || "").trim()
   if (!expectedDb) throw new Error("Apply requires --expected-db=<exact production database name> from the reviewed preview")
   if (mongoose.connection.name !== expectedDb) throw new Error(`Connected database mismatch: expected '${expectedDb}', connected to '${mongoose.connection.name}'. Nothing was changed.`)
-  const session = await mongoose.startSession()
-  try {
-    await session.withTransaction(async () => {
-      for (const item of report) {
+  for (const item of report) {
+    const session = await mongoose.startSession()
+    let alreadyMigrated = false
+    try {
+      await session.withTransaction(async () => {
         const creator = item.creator
+        const legacyTemplates: any[] = Array.isArray(creator.templates) ? creator.templates : []
+        const legacyFollowups: any[] = Array.isArray(creator.followupTemplates) ? creator.followupTemplates : []
+        if (item.conversations.length > 0 && legacyTemplates.length === 0 && legacyFollowups.length === 0 && item.conversations.every((conversation: any) => conversation.talentManagerPrivate === true && sameId(conversation.talentManagerUserId, managerId))) {
+          alreadyMigrated = true
+          return
+        }
         const relationship: any = await TalentRelationship.findOne({ managerUserId: managerId, creatorUserId: creator._id, status: "active" }).session(session).lean()
         if (!relationship) throw new Error(`Active relationship disappeared for ${creator.email}; transaction rolled back`)
 
@@ -141,14 +148,18 @@ async function main() {
           categoryMap.set(String(category._id), target._id)
         }
 
-        for (const conversation of item.conversations) {
-          const oldCategoryId = String((conversation as any).categoryId || "")
-          const talentCategoryId = categoryMap.get(oldCategoryId) || (conversation as any).talentCategoryId || null
-          await Conversation.updateOne({ _id: conversation._id, userId: creator._id }, { $set: {
-            talentManagerPrivate: true,
-            talentManagerUserId: managerId,
-            talentCategoryId,
-          } }, { session })
+        const conversationUpdates = item.conversations.map((conversation: any) => {
+          const oldCategoryId = String(conversation.categoryId || "")
+          const talentCategoryId = categoryMap.get(oldCategoryId) || conversation.talentCategoryId || null
+          return {
+            updateOne: {
+              filter: { _id: conversation._id, userId: creator._id },
+              update: { $set: { talentManagerPrivate: true, talentManagerUserId: managerId, talentCategoryId } },
+            },
+          }
+        })
+        if (conversationUpdates.length) {
+          await Conversation.bulkWrite(conversationUpdates, { session, ordered: false })
         }
         if (item.conversationIds.length) {
           const unattributedFromOtherManager = await Message.exists({
@@ -159,7 +170,6 @@ async function main() {
           await Message.updateMany({ userId: creator._id, conversationId: { $in: item.conversationIds }, direction: "outbound", sentByTalentManagerUserId: null }, { $set: { sentByTalentManagerUserId: managerId } }, { session })
         }
 
-        const legacyTemplates: any[] = Array.isArray(creator.templates) ? creator.templates : []
         const templateIdMap = new Map<string, string>()
         for (const template of legacyTemplates) {
           const [migrated] = await TalentTemplate.create([{
@@ -173,7 +183,6 @@ async function main() {
           }], { session })
           if (template._id) templateIdMap.set(String(template._id), String(migrated._id))
         }
-        const legacyFollowups: any[] = Array.isArray(creator.followupTemplates) ? creator.followupTemplates : []
         for (const [index, template] of legacyFollowups.entries()) {
           const [migrated] = await TalentTemplate.create([{
             managerUserId: managerId, creatorUserIds: [creator._id], defaultCreatorUserIds: [], availableToAll: false,
@@ -181,23 +190,32 @@ async function main() {
           }], { session })
           if (template._id) templateIdMap.set(String(template._id), String(migrated._id))
         }
-        for (const conversationId of item.conversationIds) {
-          const conversation: any = await Conversation.findById(conversationId).session(session).select({ followupTemplateIds: 1, followupSteps: 1, openedNoreplyTemplateId: 1 }).lean()
-          if (!conversation) continue
+        const conversationsWithSchedules: any[] = item.conversationIds.length
+          ? await Conversation.find({ _id: { $in: item.conversationIds }, userId: creator._id }).session(session)
+            .select({ followupTemplateIds: 1, followupSteps: 1, openedNoreplyTemplateId: 1 }).lean()
+          : []
+        const scheduleUpdates = conversationsWithSchedules.flatMap((conversation: any) => {
           const followupTemplateIds = (conversation.followupTemplateIds || []).map((templateId: string) => templateIdMap.get(String(templateId)) || String(templateId))
           const followupSteps = (conversation.followupSteps || []).map((step: any) => ({ ...step, templateId: templateIdMap.get(String(step.templateId || "")) || String(step.templateId || "") }))
           const openedNoreplyTemplateId = templateIdMap.get(String(conversation.openedNoreplyTemplateId || "")) || String(conversation.openedNoreplyTemplateId || "")
-          await Conversation.updateOne({ _id: conversationId }, { $set: { followupTemplateIds, followupSteps, openedNoreplyTemplateId } }, { session })
-        }
+          const changed = (conversation.followupTemplateIds || []).some((id: string, index: number) => id !== followupTemplateIds[index])
+            || (conversation.followupSteps || []).some((step: any, index: number) => String(step.templateId || "") !== String(followupSteps[index]?.templateId || ""))
+            || String(conversation.openedNoreplyTemplateId || "") !== openedNoreplyTemplateId
+          return changed ? [{ updateOne: { filter: { _id: conversation._id, userId: creator._id }, update: { $set: { followupTemplateIds, followupSteps, openedNoreplyTemplateId } } } }] : []
+        })
+        if (scheduleUpdates.length) await Conversation.bulkWrite(scheduleUpdates, { session, ordered: false })
         await User.updateOne({ _id: creator._id }, { $set: { templates: [], followupTemplates: [] } }, { session })
 
         await TalentOffer.updateMany({ creatorUserId: creator._id, managerUserId: { $ne: managerId } }, { $set: { managerUserId: managerId, relationshipId: relationship._id } }, { session })
-      }
-    })
-    console.log(`Migration complete for ${report.length} Creator accounts. All normal Creator conversations were moved into the Talent inbox; legacy templates/follow-ups were moved and removed from Creator accounts; offers were reassigned.`)
-  } finally {
-    await session.endSession()
+      })
+      console.log(alreadyMigrated
+        ? `Skipped ${normalizeEmail(item.creator.email)}: migration was already complete.`
+        : `Migrated ${normalizeEmail(item.creator.email)}: ${item.conversationIds.length} conversations, ${item.summary.templates + item.summary.followupTemplates} templates/follow-ups, ${item.summary.offers} offers.`)
+    } finally {
+      await session.endSession()
+    }
   }
+  console.log(`Migration complete for ${report.length} Creator accounts. All normal Creator conversations were moved into the Talent inbox; legacy templates/follow-ups were moved and removed from Creator accounts; offers were reassigned.`)
 }
 
 main().catch((error) => {
