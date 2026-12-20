@@ -2568,7 +2568,7 @@ export default function Inbox() {
                     />
                   )}
 
-                  <div className="mt-3 flex items-center gap-1.5 pr-16 sm:pr-20">
+                  <div className="mt-3 flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => setComposerMode(m => m === "rich" ? "text" : "rich")}
