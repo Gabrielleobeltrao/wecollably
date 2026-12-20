@@ -174,9 +174,9 @@ export default function InfluencerTemplate() {
     plan?: string
   }> = [
     { type: "initial" as const, title: "Initial outreach", description: "First email to a brand", templates: initialTemplates, icon: <Mail size={15} />, color: "bg-[#f0eaff] text-[#5e51a8]", accent: "default" as const },
-    { type: "followup" as const, title: "Follow-ups", description: "Continue the same conversation", templates: followupTemplates, icon: <Repeat size={15} />, color: "bg-pink-50 text-[#bf2d99]", accent: "pink" as const, locked: !hasFollowups(user?.planFeatures), plan: "Plus" },
-    { type: "opened_noreply" as const, title: "Opened · no reply", description: "A follow-up after an open", templates: openedNoreplyTemplates, icon: <Eye size={15} />, color: "bg-cyan-50 text-cyan-700", accent: "pink" as const, locked: !hasOpenedNoReply(user?.planFeatures), plan: "Plus" },
-    { type: "signature" as const, title: "Signatures", description: "Reusable email footers", templates: signatureTemplates, icon: <AtSign size={15} />, color: "bg-emerald-50 text-emerald-700", accent: "default" as const, locked: !planHasSignatureAccess(plan), plan: "Pro" },
+    { type: "followup" as const, title: "Follow-ups", description: "Continue the same conversation", templates: followupTemplates, icon: <Repeat size={15} />, color: "bg-[#f0eaff] text-[#5e51a8]", accent: "default" as const, locked: !hasFollowups(user?.planFeatures), plan: "Plus" },
+    { type: "opened_noreply" as const, title: "Opened · no reply", description: "A follow-up after an open", templates: openedNoreplyTemplates, icon: <Eye size={15} />, color: "bg-pink-50 text-[#bf2d99]", accent: "pink" as const, locked: !hasOpenedNoReply(user?.planFeatures), plan: "Plus" },
+    { type: "signature" as const, title: "Signatures", description: "Reusable email footers", templates: signatureTemplates, icon: <AtSign size={15} />, color: "bg-amber-50 text-amber-700", accent: "default" as const, locked: !planHasSignatureAccess(plan), plan: "Pro" },
   ]
   const activeTemplateCategory = templateCategories.find((category) => category.type === activeTemplateType) || templateCategories[0]
 
@@ -624,8 +624,8 @@ export default function InfluencerTemplate() {
                     </h2>
                     <span className={`text-[10px] font-bold rounded-full px-2 py-0.5 uppercase tracking-wider shrink-0 ${
                       editing.type === "signature"
-                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                        : editing.type === "initial"
+                        ? "bg-amber-50 text-amber-700 border border-amber-200"
+                        : editing.type === "initial" || editing.type === "followup"
                         ? "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"
                         : "bg-pink-100 text-pink-700 border border-pink-200"
                     }`}>
@@ -675,24 +675,24 @@ export default function InfluencerTemplate() {
                 </div>
 
                 {editing.type === "signature" && (
-                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-emerald-900">Reusable signature variable</p>
+                        <p className="text-xs font-bold text-amber-900">Reusable signature variable</p>
                         {editing.signatureKey ? (
-                          <code className="mt-1 inline-block break-all text-xs text-emerald-800">{`{{signature_${editing.signatureKey}}}`}</code>
+                          <code className="mt-1 inline-block break-all text-xs text-amber-800">{`{{signature_${editing.signatureKey}}}`}</code>
                         ) : (
-                          <p className="mt-1 text-xs text-emerald-800">Save this signature to generate its unique variable.</p>
+                          <p className="mt-1 text-xs text-amber-800">Save this signature to generate its unique variable.</p>
                         )}
                       </div>
                       {editing.signatureKey && (
-                        <button type="button" onClick={copySignatureVariable} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100">
+                        <button type="button" onClick={copySignatureVariable} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-amber-200 bg-white px-3 text-[11px] font-bold text-amber-800 hover:bg-amber-100">
                           {copiedSignatureVariable ? <Check size={12} /> : <Copy size={12} />}
                           {copiedSignatureVariable ? "Copied" : "Copy variable"}
                         </button>
                       )}
                     </div>
-                    <p className="mt-2 text-[11px] leading-relaxed text-emerald-800/80">This stores the signature and its reference. Automatic insertion into sent emails will be connected separately.</p>
+                    <p className="mt-2 text-[11px] leading-relaxed text-amber-800/80">This stores the signature and its reference. Automatic insertion into sent emails will be connected separately.</p>
                   </div>
                 )}
 
@@ -713,24 +713,24 @@ export default function InfluencerTemplate() {
                 )}
 
                 {editing.type === "signature" && (
-                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-emerald-900">Reusable signature variable</p>
+                        <p className="text-xs font-bold text-amber-900">Reusable signature variable</p>
                         {editing.signatureKey ? (
-                          <code className="mt-1 inline-block text-xs text-emerald-800 break-all">{`{{signature_${editing.signatureKey}}}`}</code>
+                          <code className="mt-1 inline-block text-xs text-amber-800 break-all">{`{{signature_${editing.signatureKey}}}`}</code>
                         ) : (
-                          <p className="mt-1 text-xs text-emerald-800">Save this signature to generate its unique variable.</p>
+                          <p className="mt-1 text-xs text-amber-800">Save this signature to generate its unique variable.</p>
                         )}
                       </div>
                       {editing.signatureKey && (
-                        <button type="button" onClick={copySignatureVariable} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 shrink-0">
+                        <button type="button" onClick={copySignatureVariable} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-amber-200 bg-white px-3 text-[11px] font-bold text-amber-800 hover:bg-amber-100 shrink-0">
                           {copiedSignatureVariable ? <Check size={12} /> : <Copy size={12} />}
                           {copiedSignatureVariable ? "Copied" : "Copy variable"}
                         </button>
                       )}
                     </div>
-                    <p className="mt-2 text-[11px] leading-relaxed text-emerald-800/90">
+                    <p className="mt-2 text-[11px] leading-relaxed text-amber-800/90">
                       In any email editor, choose <strong>Insert variable → Email signatures</strong> to add this footer. The signature is expanded automatically when the email is sent.
                     </p>
                   </div>
@@ -1084,7 +1084,7 @@ function TemplateSection({
                   {t.name || "(no name)"}
                 </h3>
                 {t.signatureKey && (
-                  <code className="text-[10px] text-emerald-700 bg-emerald-50 rounded-md px-2 py-1 break-all">
+                  <code className="text-[10px] text-amber-700 bg-amber-50 rounded-md px-2 py-1 break-all">
                     {`{{signature_${t.signatureKey}}}`}
                   </code>
                 )}
