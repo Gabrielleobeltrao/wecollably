@@ -152,7 +152,7 @@ async function authorizeTalentManagerCreator(managerId: string, creatorId: strin
   const [manager, relationship, creator] = await Promise.all([
     TalentManager.findOne({ managerUserId: managerId, status: "active" }).select({ _id: 1 }).lean(),
     TalentRelationship.findOne({ managerUserId: managerId, creatorUserId: creatorId, status: "active" }).select({ _id: 1 }).lean(),
-    User.findOne({ _id: creatorId, role: { $in: CREATOR_WORKSPACE_ROLES }, status: "active" }),
+    User.findOne({ _id: creatorId, role: { $in: CREATOR_WORKSPACE_ROLES } }),
   ])
   return manager && relationship && creator ? creator : null
 }
@@ -416,7 +416,7 @@ export async function updateTalentManagedCreatorProfile(req: Request, res: Respo
 
     if (!Object.keys(updates).length && !usernameToSet) return res.status(400).json({ error: "no_profile_changes" })
     const update: Record<string, any> = { $set: updates }
-    const filter: Record<string, any> = { _id: creatorId, role: { $in: CREATOR_WORKSPACE_ROLES }, status: "active" }
+    const filter: Record<string, any> = { _id: creatorId, role: { $in: CREATOR_WORKSPACE_ROLES } }
     if (usernameToSet) {
       const latest = await User.findById(creatorId).select("+reservedPlatformEmailHandles").lean() as any
       const reserved = Array.isArray(latest?.reservedPlatformEmailHandles) ? latest.reservedPlatformEmailHandles : []
@@ -509,7 +509,7 @@ async function resolveTalentPeerRelationship(currentUserId: string, creatorId?: 
   if (!relationship) return null
   const [manager, creator] = await Promise.all([
     TalentManager.findOne({ managerUserId: relationship.managerUserId, status: "active" }).select({ _id: 1 }).lean(),
-    User.findOne({ _id: relationship.creatorUserId, role: { $in: CREATOR_WORKSPACE_ROLES }, status: "active" }).select({ _id: 1 }).lean(),
+    User.findOne({ _id: relationship.creatorUserId, role: { $in: CREATOR_WORKSPACE_ROLES } }).select({ _id: 1 }).lean(),
   ])
   if (!manager || !creator) return null
   if (String(relationship.creatorUserId) !== currentUserId) return null
@@ -591,7 +591,7 @@ export async function listTalentPeerConversations(req: Request, res: Response) {
     if (!chats.length) return res.json({ ok: true, conversations: [] })
 
     const partnerIds = [...new Set(chats.map((chat) => currentId === idOf(chat.managerUserId) ? idOf(chat.creatorUserId) : idOf(chat.managerUserId)))]
-    const partners: any[] = await User.find({ _id: { $in: partnerIds }, role: { $in: CREATOR_WORKSPACE_ROLES }, status: "active" }).select({ firstName: 1, lastName: 1, username: 1, email: 1 }).lean()
+    const partners: any[] = await User.find({ _id: { $in: partnerIds }, role: { $in: CREATOR_WORKSPACE_ROLES } }).select({ firstName: 1, lastName: 1, username: 1, email: 1 }).lean()
     const partnerById = new Map(partners.map((partner) => [idOf(partner._id), partner]))
     const conversations = chats.flatMap((chat) => {
       const managerSide = currentId === idOf(chat.managerUserId)
@@ -624,7 +624,7 @@ export async function sendTalentPeerMessage(req: Request, res: Response) {
     if (!conversation) return res.status(404).json({ error: "talent_conversation_not_found" })
     const access: any = await TalentRelationship.findOne({ _id: conversation.relationshipId, managerUserId: conversation.managerUserId, creatorUserId: conversation.creatorUserId, status: "active" }).lean()
     const manager = await TalentManager.exists({ managerUserId: conversation.managerUserId, status: "active" })
-    const users = await User.find({ _id: { $in: [conversation.managerUserId, conversation.creatorUserId] }, role: { $in: CREATOR_WORKSPACE_ROLES }, status: "active" }).select({ _id: 1, firstName: 1, lastName: 1, username: 1, email: 1 }).lean() as any[]
+    const users = await User.find({ _id: { $in: [conversation.managerUserId, conversation.creatorUserId] }, role: { $in: CREATOR_WORKSPACE_ROLES } }).select({ _id: 1, firstName: 1, lastName: 1, username: 1, email: 1 }).lean() as any[]
     if (!access || !manager || users.length !== 2) return res.status(403).json({ error: "active_talent_relationship_required" })
     const currentUser = users.find((user) => idOf(user._id) === currentId)
     const recipient = users.find((user) => idOf(user._id) !== currentId)
@@ -676,7 +676,7 @@ export async function getMyTalentWorkspace(req: Request, res: Response) {
       status: managerDoc.status,
       creators: visibleLinks.flatMap((link: any) => {
         const creator = userById.get(idOf(link.creatorUserId))
-        if (!creator || creator.status !== "active") return []
+        if (!creator) return []
         return [{ relationshipId: idOf(link._id), linkedAt: link.createdAt, creator: safeAccount(creator), activity: activity.get(idOf(link.creatorUserId)) }]
       }),
     } : null
@@ -867,8 +867,8 @@ async function getActiveManagerCreatorIds(managerId: string) {
   if (!manager) return null
   const links: any[] = await TalentRelationship.find({ managerUserId: managerId, status: "active" }).select({ creatorUserId: 1 }).lean()
   const linkedIds = links.map((link) => link.creatorUserId).filter(mongoose.isValidObjectId).map((id: any) => new mongoose.Types.ObjectId(id))
-  const activeUsers: any[] = linkedIds.length ? await User.find({ _id: { $in: linkedIds }, role: { $in: CREATOR_WORKSPACE_ROLES }, status: "active" }).select({ _id: 1 }).lean() : []
-  const creatorIds = activeUsers.map((user) => user._id)
+  const creatorAccounts: any[] = linkedIds.length ? await User.find({ _id: { $in: linkedIds }, role: { $in: CREATOR_WORKSPACE_ROLES } }).select({ _id: 1 }).lean() : []
+  const creatorIds = creatorAccounts.map((user) => user._id)
   return { creatorIds }
 }
 
@@ -1475,7 +1475,7 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
     if (!accountIds.length) return res.json({ ok: true, conversations: [], page, limit, total: 0, totalPages: 0, unreadThreads: 0, unreadThreadsByCreator: {}, creators: [], categories: [] })
     const objectIds = accountIds.map((id) => new mongoose.Types.ObjectId(id))
     const allLinkedObjectIds = linkedIds.map((id) => new mongoose.Types.ObjectId(id))
-    const users: any[] = await User.find({ _id: { $in: objectIds }, role: { $in: CREATOR_WORKSPACE_ROLES }, status: "active" })
+    const users: any[] = await User.find({ _id: { $in: objectIds }, role: { $in: CREATOR_WORKSPACE_ROLES } })
       .select({ firstName: 1, lastName: 1, username: 1, email: 1 }).lean()
     const userById = new Map(users.map((user) => [idOf(user._id), user]))
     const creatorIds = users.map((user) => new mongoose.Types.ObjectId(user._id))

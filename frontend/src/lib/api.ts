@@ -2396,7 +2396,6 @@ export type AdminTalentAccount = {
   username: string
   profilePhotoUrl?: string | null
   role?: "Creator" | "Adm" | "Influencer"
-  accountStatus?: "active" | "pending"
   talentManagerStatus?: "active" | "paused" | null
   talentRelationship?: { status: "active" | "paused"; managerUserId: string } | null
 }

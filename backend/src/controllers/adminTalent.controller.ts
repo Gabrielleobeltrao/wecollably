@@ -187,7 +187,7 @@ export async function searchAdminTalentCreators(req: Request, res: Response) {
     const [relationships, existingManagers, creators] = await Promise.all([
       TalentRelationship.find({ status: { $in: ["active", "paused"] } }).select({ creatorUserId: 1, managerUserId: 1, status: 1 }).lean(),
       TalentManager.find({}).select({ managerUserId: 1, status: 1 }).lean(),
-      User.find({ role: { $in: CREATOR_WORKSPACE_ROLES }, status: { $in: ["active", "pending"] }, $or: [{ firstName: regex }, { lastName: regex }, { email: regex }, { username: regex }] })
+      User.find({ role: { $in: CREATOR_WORKSPACE_ROLES }, $or: [{ firstName: regex }, { lastName: regex }, { email: regex }, { username: regex }] })
         .select({ firstName: 1, lastName: 1, email: 1, username: 1, role: 1, status: 1 }).sort({ firstName: 1 }).limit(20).lean(),
     ])
     const managerByUserId = new Map((existingManagers as any[]).map((item) => [idOf(item.managerUserId), item.status]))
@@ -196,7 +196,6 @@ export async function searchAdminTalentCreators(req: Request, res: Response) {
     // cannot be selected. Paused assignments remain selectable for reactivation.
     return res.json({ ok: true, creators: (creators as any[]).map((user) => ({
       ...serializeAccount(user),
-      accountStatus: String(user?.status || "pending"),
       talentManagerStatus: managerByUserId.get(idOf(user._id)) || null,
       talentRelationship: relationshipByCreatorId.has(idOf(user._id))
         ? {
@@ -217,8 +216,8 @@ export async function enableAdminTalentManager(req: Request, res: Response) {
   const actorId = adminId(req)
   if (!validId(managerId)) return res.status(400).json({ error: "invalid_manager_id" })
   try {
-    const managerUser = await User.findOne({ _id: managerId, role: { $in: CREATOR_WORKSPACE_ROLES }, status: "active" }).select({ _id: 1 }).lean()
-    if (!managerUser) return res.status(404).json({ error: "active_creator_account_required" })
+    const managerUser = await User.findOne({ _id: managerId, role: { $in: CREATOR_WORKSPACE_ROLES } }).select({ _id: 1 }).lean()
+    if (!managerUser) return res.status(404).json({ error: "creator_account_required" })
     const current = await TalentManager.findOne({ managerUserId: managerId }).lean() as any
     if (current?.status === "active") return res.status(409).json({ error: "talent_manager_already_enabled" })
     const manager = await TalentManager.findOneAndUpdate(
@@ -268,10 +267,10 @@ export async function linkAdminTalentCreator(req: Request, res: Response) {
   try {
     const [manager, creator] = await Promise.all([
       TalentManager.findOne({ managerUserId: managerId, status: "active" }).lean(),
-      User.findOne({ _id: creatorId, role: { $in: CREATOR_WORKSPACE_ROLES }, status: "active" }).select({ _id: 1 }).lean(),
+      User.findOne({ _id: creatorId, role: { $in: CREATOR_WORKSPACE_ROLES } }).select({ _id: 1 }).lean(),
     ])
     if (!manager) return res.status(404).json({ error: "active_talent_manager_required" })
-    if (!creator) return res.status(404).json({ error: "active_creator_account_required" })
+    if (!creator) return res.status(404).json({ error: "creator_account_required" })
     const existing = await TalentRelationship.findOne({ creatorUserId: creatorId, status: { $in: ["active", "paused"] } }).lean() as any
     if (existing && idOf(existing.managerUserId) !== managerId) return res.status(409).json({ error: "creator_already_linked_to_another_manager" })
     const previous = await TalentRelationship.findOne({ managerUserId: managerId, creatorUserId: creatorId }).lean() as any
@@ -303,8 +302,8 @@ export async function updateAdminTalentRelationship(req: Request, res: Response)
     if (status === "active") {
       const manager = await TalentManager.findOne({ managerUserId: relationship.managerUserId, status: "active" }).lean()
       if (!manager) return res.status(409).json({ error: "active_talent_manager_required" })
-      const creator = await User.findOne({ _id: relationship.creatorUserId, role: { $in: CREATOR_WORKSPACE_ROLES }, status: "active" }).select({ _id: 1 }).lean()
-      if (!creator) return res.status(409).json({ error: "active_creator_account_required" })
+      const creator = await User.findOne({ _id: relationship.creatorUserId, role: { $in: CREATOR_WORKSPACE_ROLES } }).select({ _id: 1 }).lean()
+      if (!creator) return res.status(409).json({ error: "creator_account_required" })
       const otherActive = await TalentRelationship.findOne({ creatorUserId: relationship.creatorUserId, status: { $in: ["active", "paused"] }, _id: { $ne: relationship._id } }).lean()
       if (otherActive) return res.status(409).json({ error: "creator_already_linked_to_another_manager" })
     }
