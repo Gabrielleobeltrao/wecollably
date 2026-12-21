@@ -235,8 +235,8 @@ export default function TalentInboxPage() {
   const creatorName = useMemo(() => new Map(creators.map((row) => [row.creator.id, row.creator.name])), [creators])
   const unreadByCreator = data?.unreadThreadsByCreator || {}
 
-  async function refresh() {
-    setLoading(true)
+  async function refresh(silent = false) {
+    if (!silent) setLoading(true)
     setError("")
     try {
       const fresh = await getTalentManagerInbox({ creatorId: creatorId || undefined, q: query, unread: unreadOnly, direction: direction || undefined, categoryId: categoryId || undefined, page, limit: 50 })
@@ -246,12 +246,29 @@ export default function TalentInboxPage() {
         setThread(null)
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message.replaceAll("_", " ") : "Could not load inbox") }
-    finally { setLoading(false) }
+    finally { if (!silent) setLoading(false) }
   }
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void refresh() }, query ? 220 : 0)
     return () => window.clearTimeout(timer)
+  }, [creatorId, query, unreadOnly, direction, categoryId, page])
+
+  // Inbound mail lands through the provider webhook while this page can stay
+  // open for hours. Refresh quietly on focus and periodically so new threads
+  // and unread badges appear without a manual reload.
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") void refresh(true)
+    }
+    const interval = window.setInterval(refreshIfVisible, 30_000)
+    window.addEventListener("focus", refreshIfVisible)
+    document.addEventListener("visibilitychange", refreshIfVisible)
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener("focus", refreshIfVisible)
+      document.removeEventListener("visibilitychange", refreshIfVisible)
+    }
   }, [creatorId, query, unreadOnly, direction, categoryId, page])
 
   async function assignCategory(conversationId: string, nextCategoryId: string | null) {
