@@ -1813,6 +1813,9 @@ export async function replyToTalentCreatorConversation(req: Request, res: Respon
     const delegatedRequest: any = Object.create(req)
     delegatedRequest.user = creator
     delegatedRequest.talentActorUserId = managerId
+    // The shared reply handler reads req.params.id; the Talent route names
+    // this segment conversationId. Adapt the route parameter before delegating.
+    delegatedRequest.params = { ...(req.params || {}), id: conversationId }
     return await replyToConversationHandler(delegatedRequest as Request, res)
   } catch (error) {
     console.error("[talent/conversations] reply failed:", error)
