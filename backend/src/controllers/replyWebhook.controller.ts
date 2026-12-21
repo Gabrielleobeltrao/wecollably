@@ -16,6 +16,8 @@ import { BusinessConversation } from "../models/businessConversation.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessMessage } from "../models/businessMessage.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
+import { TalentRelationship } from "../models/talentRelationship.js"
+import { TalentManager } from "../models/talentManager.js"
 import { isBusinessFeatureEnabled } from "../middleware/requireBusinessFeature.js"
 import { enqueueAiInboxCategorizationJob } from "../services/aiInboxCategorizationQueue.js"
 
@@ -861,12 +863,29 @@ export async function inboundReplyWebhook(req: Request, res: Response) {
       const talentPrivate = conv.talentManagerPrivate === true && conv.talentManagerUserId
       const notificationRecipientId = talentPrivate ? String(conv.talentManagerUserId) : String(conv.userId)
       const notificationId = `${talentPrivate ? "talent" : "inbox"}-${stableInboundId}`
-      return sendPushOnce(notificationRecipientId, `${talentPrivate ? "talent" : "inbox"}:brand-reply:${stableInboundId}`, "inbox", {
+      const creatorNotification = sendPushOnce(notificationRecipientId, `${talentPrivate ? "talent" : "inbox"}:brand-reply:${stableInboundId}`, "inbox", {
         title,
         body: talentPrivate ? "A reply arrived in a creator conversation you manage." : "New message waiting in your inbox. Tap to view it in WeCollably.",
         url: talentPrivate ? "/talent" : "/inbox",
         notificationId,
       })
+      if (talentPrivate) return creatorNotification
+      return TalentRelationship.findOne({ creatorUserId: conv.userId, status: "active" })
+        .select({ managerUserId: 1 }).lean()
+        .then(async (relationship: any) => {
+          if (!relationship) return creatorNotification
+          const activeManager = await TalentManager.exists({ managerUserId: relationship.managerUserId, status: "active" })
+          if (!activeManager) return creatorNotification
+          return Promise.all([
+            creatorNotification,
+            sendPushOnce(String(relationship.managerUserId), `talent:brand-reply:${stableInboundId}`, "inbox", {
+              title,
+              body: "A new email arrived in a creator inbox you manage.",
+              url: "/talent/inbox",
+              notificationId: `talent-${stableInboundId}`,
+            }),
+          ])
+        })
     }).catch(error => console.warn("[inboundReply] creator inbox push failed:", error?.message || error))
 
     // User.firstReplyAt: seta no PRIMEIRO reply que o criador recebe na vida.

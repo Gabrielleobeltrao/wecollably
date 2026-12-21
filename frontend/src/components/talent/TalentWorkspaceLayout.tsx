@@ -24,8 +24,19 @@ export default function TalentWorkspaceLayout() {
     const refreshWorkspace = () => {
       getMyTalentWorkspace().then(setWorkspace).catch((reason) => setError(reason instanceof Error ? reason.message : "Could not load your Talent workspace"))
     }
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") refreshWorkspace()
+    }
+    const interval = window.setInterval(refreshIfVisible, 30_000)
     window.addEventListener("talent:offers-updated", refreshWorkspace)
-    return () => window.removeEventListener("talent:offers-updated", refreshWorkspace)
+    window.addEventListener("focus", refreshIfVisible)
+    document.addEventListener("visibilitychange", refreshIfVisible)
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener("talent:offers-updated", refreshWorkspace)
+      window.removeEventListener("focus", refreshIfVisible)
+      document.removeEventListener("visibilitychange", refreshIfVisible)
+    }
   }, [])
 
   const isTalentCreator = Boolean(workspace?.platformRole !== "Adm" && workspace?.creatorViews.some((view) => view.status === "active"))
