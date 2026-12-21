@@ -59,6 +59,7 @@ export default function AdmEmails() {
   const [workspace, setWorkspace] = useState<WorkspaceFilter>("")
   const [from, setFrom]         = useState<string>("")
   const [to, setTo]             = useState<string>("")
+  const [dateWindow, setDateWindow] = useState<"24h" | "today" | "">("")
   const [selectedUser, setSelectedUser]   = useState<{ id: string; label: string } | null>(null)
   const [selectedTalentManager, setSelectedTalentManager] = useState<{ id: string; label: string } | null>(null)
   const [selectedBrand, setSelectedBrand] = useState<{ id: string; label: string } | null>(null)
@@ -94,7 +95,7 @@ export default function AdmEmails() {
     return () => { alive = false }
   }, [navigate])
 
-  useEffect(() => { setPage(1) }, [debouncedQ, direction, status, workspace, from, to, selectedUser?.id, selectedTalentManager?.id, selectedBrand?.id, perPage])
+  useEffect(() => { setPage(1) }, [debouncedQ, direction, status, workspace, from, to, dateWindow, selectedUser?.id, selectedTalentManager?.id, selectedBrand?.id, perPage])
   useEffect(() => { localStorage.setItem("admEmails.perPage", String(perPage)) }, [perPage])
 
   // Load list
@@ -104,7 +105,7 @@ export default function AdmEmails() {
       try {
         setLoading(true)
         const resp = await listAdminEmails({
-          q: debouncedQ, direction, status, workspace, from, to,
+          q: debouncedQ, direction, status, workspace, from, to, window: dateWindow || undefined,
           userId:  selectedUser?.id  || "",
           talentManagerId: selectedTalentManager?.id || "",
           brandId: selectedBrand?.id || "",
@@ -122,7 +123,7 @@ export default function AdmEmails() {
       }
     })()
     return () => { alive = false }
-  }, [debouncedQ, direction, status, workspace, from, to, selectedUser?.id, selectedTalentManager?.id, selectedBrand?.id, page, perPage])
+  }, [debouncedQ, direction, status, workspace, from, to, dateWindow, selectedUser?.id, selectedTalentManager?.id, selectedBrand?.id, page, perPage])
 
   // Load detail
   useEffect(() => {
@@ -223,7 +224,7 @@ export default function AdmEmails() {
             <span key={f} className="inline-flex items-center gap-1 bg-[#f0f2f6] text-[#2f2b54] font-semibold px-2 py-1 rounded-full">{f}</span>
           ))}
           <button
-            onClick={() => { setStatus(""); setFrom(""); setTo(""); setDirection(""); setWorkspace(""); setSelectedUser(null); setSelectedTalentManager(null); setSelectedBrand(null) }}
+          onClick={() => { setStatus(""); setFrom(""); setTo(""); setDateWindow(""); setDirection(""); setWorkspace(""); setSelectedUser(null); setSelectedTalentManager(null); setSelectedBrand(null) }}
             className="text-[#6f6aa1] hover:underline font-semibold"
           >
             Clear all
@@ -434,6 +435,7 @@ export default function AdmEmails() {
                   <div className="text-[11px] uppercase tracking-wider font-bold text-[#98a2b3] mb-2 flex items-center gap-1.5">
                     <Calendar size={12} /> Date range
                   </div>
+                  <div className="mb-3 flex flex-wrap items-center gap-2"><button type="button" onClick={() => setDateWindow("24h")} className={`h-8 rounded-full border px-3 text-[10px] font-bold ${dateWindow === "24h" ? "border-[#2f2b54] bg-[#2f2b54] text-white" : "border-[#e6e8ec] bg-white text-[#64748b]"}`}>Last 24 hours</button><button type="button" title="Calendar day in America/New_York" onClick={() => setDateWindow("today")} className={`h-8 rounded-full border px-3 text-[10px] font-bold ${dateWindow === "today" ? "border-[#2f2b54] bg-[#2f2b54] text-white" : "border-[#e6e8ec] bg-white text-[#64748b]"}`}>Today · New York</button><span className="text-[9px] text-[#98a2b3]">Today follows New York time.</span></div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="flex flex-col gap-1">
                       <span className="text-[11px] text-[#64748b] font-semibold">From</span>
@@ -441,7 +443,7 @@ export default function AdmEmails() {
                         type="date"
                         value={from}
                         max={to || undefined}
-                        onChange={(e) => setFrom(e.target.value)}
+                        onChange={(e) => { setDateWindow(""); setFrom(e.target.value) }}
                         className="h-10 px-4 rounded-full border border-[#e6e8ec] text-sm text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
                       />
                     </label>
@@ -451,7 +453,7 @@ export default function AdmEmails() {
                         type="date"
                         value={to}
                         min={from || undefined}
-                        onChange={(e) => setTo(e.target.value)}
+                        onChange={(e) => { setDateWindow(""); setTo(e.target.value) }}
                         className="h-10 px-4 rounded-full border border-[#e6e8ec] text-sm text-[#2f2b54] focus:outline-none focus:ring-2 focus:ring-[#2f2b54]/20"
                       />
                     </label>
@@ -460,7 +462,7 @@ export default function AdmEmails() {
               </div>
               <div className="border-t border-[#e6e8ec] px-6 py-3 flex justify-between gap-2 shrink-0">
                 <button
-                  onClick={() => { setStatus(""); setFrom(""); setTo(""); setSelectedUser(null); setSelectedBrand(null) }}
+                  onClick={() => { setStatus(""); setFrom(""); setTo(""); setDateWindow(""); setSelectedUser(null); setSelectedBrand(null) }}
                   className="text-xs font-bold px-4 h-10 rounded-full text-[#64748b] hover:bg-[#f0f2f6]"
                 >
                   Clear

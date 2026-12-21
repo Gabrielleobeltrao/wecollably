@@ -1,5 +1,6 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
+import { adminWindowStart } from "../lib/adminDateRange.js"
 import { User, hasFollowups, hasOpenedNoReply } from "../models/user.js"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
@@ -1638,7 +1639,9 @@ export async function listAdminAiTeamExecutions(req: Request, res: Response) {
     filter.steps = { $elemMatch: { agentId: { $in: agentIds } } }
   }
   const from = typeof req.query.from === "string" ? new Date(req.query.from) : null
-  if (from && Number.isFinite(from.getTime())) filter.createdAt = { $gte: from }
+  const windowStart = adminWindowStart(req.query.window)
+  const effectiveFrom = windowStart || (from && Number.isFinite(from.getTime()) ? from : null)
+  if (effectiveFrom) filter.createdAt = { $gte: effectiveFrom }
   const search = String(req.query.search || "").trim().slice(0, 100)
   if (search) {
     const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
@@ -1667,14 +1670,15 @@ export async function getAdminAiTeamExecution(req: Request, res: Response) {
 
 export async function getAdminAiTeamUsage(req: Request, res: Response) {
   const requestedWindow = String(req.query.window || "")
-  const window = ["24h", "7d", "30d", "all"].includes(requestedWindow) ? requestedWindow : null
+  const window = ["24h", "today", "7d", "30d", "all"].includes(requestedWindow) ? requestedWindow : null
   const legacyDays = [7, 30, 90, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 30
+  const windowStart = window ? adminWindowStart(window) : null
   const days = window === "24h" ? 1 : window === "7d" ? 7 : window === "30d" ? 30 : window === "all" ? 0 : legacyDays
   const match: any = {
-    ...(window === "all" ? {} : { createdAt: { $gte: new Date(Date.now() - days * 24 * 60 * MINUTE) } }),
+    ...(window === "all" ? {} : { createdAt: { $gte: windowStart || new Date(Date.now() - days * 24 * 60 * MINUTE) } }),
     $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION],
   }
-  const providerMatch = window === "all" ? {} : { createdAt: { $gte: new Date(Date.now() - days * 24 * 60 * MINUTE) } }
+  const providerMatch = window === "all" ? {} : { createdAt: { $gte: windowStart || new Date(Date.now() - days * 24 * 60 * MINUTE) } }
   const [totals, byAgent, daily, byModel, byWorkflow, byUserRows, providerRows, providerUserRows] = await Promise.all([
     AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: null, calls: { $sum: 1 }, succeeded: { $sum: { $cond: [{ $eq: ["$status", "succeeded"] }, 1, 0] } }, failed: { $sum: { $cond: [{ $in: ["$status", ["failed", "partial"]] }, 1, 0] } }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" }, credits: { $sum: "$creditsCharged" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" }, knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } }, averageDurationMs: { $avg: "$durationMs" } } }]),
     AiTeamExecution.aggregate([

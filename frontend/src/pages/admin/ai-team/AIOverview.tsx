@@ -13,6 +13,7 @@ export default function AIOverview() {
   const [recent, setRecent] = useState<AiTeamExecution[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const [period, setPeriod] = useState<AdminNotificationWindow>("30d")
   const [reportOpen, setReportOpen] = useState(false)
   const [brandSignals, setBrandSignals] = useState<AdminBrandIntelligence | null>(null)
   const [brandSignalsError, setBrandSignalsError] = useState("")
@@ -20,7 +21,9 @@ export default function AIOverview() {
 
   useEffect(() => {
     let active = true
-    Promise.all([getAdminAiTeamUsage(30), listAdminAiTeamExecutions({ page: 1, limit: 6 })])
+    setLoading(true)
+    setError("")
+    Promise.all([getAdminAiTeamUsage(period), listAdminAiTeamExecutions({ page: 1, limit: 6, window: period })])
       .then(([usageResult, executionResult]) => {
         if (!active) return
         setUsage(usageResult)
@@ -29,7 +32,7 @@ export default function AIOverview() {
       .catch((cause: any) => { if (active) setError(cause?.message || "Could not load execution data.") })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [])
+  }, [period])
 
   useEffect(() => {
     let active = true
@@ -48,14 +51,14 @@ export default function AIOverview() {
   const successRate = summary?.calls ? ((summary.succeeded / summary.calls) * 100).toFixed(1) : "—"
   const fullError = catalogError || error
   if (catalogLoading || loading) return <><AIPageHeader eyebrow="System monitoring" title="Overview" description="Live status and recorded usage for the enabled AI Team workflows." /><AILoadingState /></>
-  if (fullError || !catalog || !usage || !summary) return <><AIPageHeader eyebrow="System monitoring" title="Overview" description="Live status and recorded usage for the enabled AI Team workflows." /><AIRequestError message={fullError || "AI Team data is unavailable."} onRetry={() => { void reload(); setLoading(true); setError(""); Promise.all([getAdminAiTeamUsage(30), listAdminAiTeamExecutions({ page: 1, limit: 6 })]).then(([u, e]) => { setUsage(u); setRecent(e.data) }).catch((cause: any) => setError(cause?.message || "Could not load execution data.")).finally(() => setLoading(false)) }} /></>
+  if (fullError || !catalog || !usage || !summary) return <><AIPageHeader eyebrow="System monitoring" title="Overview" description="Live status and recorded usage for the enabled AI Team workflows." /><AIRequestError message={fullError || "AI Team data is unavailable."} onRetry={() => { void reload(); setLoading(true); setError(""); Promise.all([getAdminAiTeamUsage(period), listAdminAiTeamExecutions({ page: 1, limit: 6, window: period })]).then(([u, e]) => { setUsage(u); setRecent(e.data) }).catch((cause: any) => setError(cause?.message || "Could not load execution data.")).finally(() => setLoading(false)) }} /></>
 
   return <>
-    <AIPageHeader eyebrow="System monitoring" title="Overview" description="Live status and recorded usage for the enabled AI Team workflows." action={<button type="button" onClick={() => setReportOpen(true)} className="inline-flex h-9 items-center justify-center rounded-full border border-[#ddd6eb] bg-white px-3 text-[10px] font-bold text-[#5e51a8] transition hover:bg-[#f8f5fc] sm:text-xs">Usage report <FileText size={13} className="ml-1.5" /></button>} />
+    <AIPageHeader eyebrow="System monitoring" title="Overview" description="Live status and recorded usage for the enabled AI Team workflows." action={<div className="flex flex-wrap items-center gap-2"><label className="flex items-center gap-2 text-[9px] font-bold text-[#89839a]"><span>Period</span><select aria-label="AI Team overview date range" value={period} onChange={(event) => setPeriod(event.target.value as AdminNotificationWindow)} className="h-9 rounded-full border border-[#ddd6eb] bg-white px-3 text-[10px] font-bold text-[#514786] outline-none"><option value="24h">Last 24 hours</option><option value="today">Today · New York</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option></select></label><button type="button" onClick={() => setReportOpen(true)} className="inline-flex h-9 items-center justify-center rounded-full border border-[#ddd6eb] bg-white px-3 text-[10px] font-bold text-[#5e51a8] transition hover:bg-[#f8f5fc] sm:text-xs">Usage report <FileText size={13} className="ml-1.5" /></button></div>} />
 
     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
       <AIMetricCard label="Agents in roster" value={String(catalog.agents.length)} detail={`${catalog.agents.filter((agent) => agent.availability === "Active").length} live · ${catalog.agents.filter((agent) => agent.availability === "Planned").length} planned`} icon={Bot} tone="violet" />
-      <AIMetricCard label="Executions · 30 days" value={formatCompact(summary.calls)} detail="Persisted workflow runs" icon={Activity} tone="pink" />
+      <AIMetricCard label={`Executions · ${period === "24h" ? "24 hours" : period === "today" ? "today" : period === "all" ? "all time" : period}`} value={formatCompact(summary.calls)} detail="Persisted workflow runs" icon={Activity} tone="pink" />
       <AIMetricCard label="Succeeded" value={formatCompact(summary.succeeded)} detail={`${successRate}% of recorded runs`} icon={CheckCircle2} tone="teal" />
       <AIMetricCard label="Failed" value={formatCompact(summary.failed)} detail="Failed or partial runs" icon={CircleX} tone="orange" />
       <AIMetricCard label="Tokens" value={formatCompact(summary.totalTokens)} detail={`${formatCompact(summary.inputTokens)} in · ${formatCompact(summary.outputTokens)} out`} icon={Sparkles} tone="violet" />
@@ -65,10 +68,10 @@ export default function AIOverview() {
 
     <div className="mt-3">
       <AIPanel title="External provider usage" description="Voyage embeddings and voice transcription are tracked separately from AI model tokens.">
-        <div className="grid gap-2 sm:grid-cols-3">
+          <div className="grid gap-2 sm:grid-cols-3">
           <ProviderUsageTile title="Voyage embeddings" calls={voyageUsage.calls} detail={`${formatCompact(voyageUsage.quantity)} tokens processed`} cost={voyageUsage.cost} />
           <ProviderUsageTile title="Voice transcription" calls={transcriptionUsage.calls} detail={`${transcriptionUsage.quantity.toFixed(2)} audio minutes · gpt-transcribe`} cost={transcriptionUsage.cost} />
-          <div className="min-w-0 rounded-xl border border-[#e9e4f0] bg-gradient-to-br from-[#faf8ff] to-[#fff8fc] px-3 py-3"><p className="text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]">External services · total</p><p className="mt-1 text-base font-extrabold tabular-nums text-[#514786]">{externalCost == null ? "—" : formatUsd(externalCost)}</p><p className="mt-0.5 text-[8px] leading-relaxed text-[#89839a]">Estimate for the selected 30-day overview period</p></div>
+          <div className="min-w-0 rounded-xl border border-[#e9e4f0] bg-gradient-to-br from-[#faf8ff] to-[#fff8fc] px-3 py-3"><p className="text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]">External services · total</p><p className="mt-1 text-base font-extrabold tabular-nums text-[#514786]">{externalCost == null ? "—" : formatUsd(externalCost)}</p><p className="mt-0.5 text-[8px] leading-relaxed text-[#89839a]">Estimate for the selected period · Today uses New York time</p></div>
         </div>
         <p className="mt-2 text-[8px] leading-relaxed text-[#9690a4]">Estimates use provider list rates. Voyage's free account allowance is not deducted, so its displayed amount may exceed the actual invoice. Detailed provider tracking starts with this release; earlier requests cannot be reconstructed.</p>
       </AIPanel>
@@ -146,7 +149,7 @@ function AiUsageReportModal({ onClose }: { onClose: () => void }) {
     `${user.name} ${user.email} ${user.plan}`.toLowerCase().includes(search.trim().toLowerCase()),
   ), [usage, search])
   const summary = usage?.summary
-  const periodLabel = period === "24h" ? "last 24 hours" : period === "7d" ? "last 7 days" : period === "30d" ? "last 30 days" : "all time"
+  const periodLabel = period === "24h" ? "last 24 hours" : period === "today" ? "today · New York time" : period === "7d" ? "last 7 days" : period === "30d" ? "last 30 days" : "all time"
   const content = (
     <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-[#201c30]/55 p-2 backdrop-blur-[2px] sm:p-5" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <section role="dialog" aria-modal="true" aria-labelledby="ai-usage-report-title" className="flex max-h-[calc(100dvh-16px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#e8e2f0] bg-white shadow-[0_24px_80px_rgba(30,23,57,.3)] sm:max-h-[calc(100dvh-40px)] sm:rounded-[24px]">
@@ -156,7 +159,7 @@ function AiUsageReportModal({ onClose }: { onClose: () => void }) {
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <label className="block w-full sm:max-w-xs"><span className="mb-1 block text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]">Report period</span><select value={period} onChange={(event) => setPeriod(event.target.value as AdminNotificationWindow)} className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-white px-3 text-[10px] font-bold text-[#514786] outline-none focus:border-[#a99aca]"><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option></select></label>
+            <label className="block w-full sm:max-w-xs"><span className="mb-1 block text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]">Report period</span><select value={period} onChange={(event) => setPeriod(event.target.value as AdminNotificationWindow)} className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-white px-3 text-[10px] font-bold text-[#514786] outline-none focus:border-[#a99aca]"><option value="24h">Last 24 hours</option><option value="today">Today · New York</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option></select></label>
             <label className="relative block w-full sm:max-w-sm"><span className="sr-only">Search users</span><Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9690a4]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find an account by name or email…" className="h-10 w-full rounded-xl border border-[#e9e5ef] bg-white pl-9 pr-3 text-[10px] outline-none placeholder:text-[#aaa4b5] focus:border-[#a99aca]" /></label>
           </div>
 

@@ -1,7 +1,7 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
-import { getOverview, listAllUsers, listAdminTopCreators, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode } from "../controllers/admin.controller.js"
+import { getOverview, listAllUsers, listAdminTopCreators, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode, adminUpdateTalentOffer } from "../controllers/admin.controller.js"
 import { adminUpdateUserPushPreferences, getAdminNotificationAudit, getAdminPushOverview, getAdminUserNotificationAudit, sendAdminPush } from "../controllers/webPush.controller.js"
 import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/systemPopup.controller.js"
 import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
@@ -43,6 +43,7 @@ router.patch("/admin/users/:id/ai-memory/:memoryId", requireAuth, requireAdm, ad
 router.get("/admin/users/:id/notification-history", requireAuth, requireAdm, getAdminUserNotificationAudit)
 router.get("/admin/users/:id",  requireAuth, requireAdm, getUserDetail)
 router.patch("/admin/users/:id", requireAuth, requireAdm, updateUserByAdmin)
+router.patch("/admin/talent/offers/:offerId", requireAuth, requireAdm, adminUpdateTalentOffer)
 router.post("/admin/users/:id/email-addons/grant", requireAuth, requireAdm, grantAdminEmailQuotaAddon)
 router.patch("/admin/users/:id/notification-preferences", requireAuth, requireAdm, adminUpdateUserPushPreferences)
 router.patch("/admin/affiliate/referrals/:referredUserId", requireAuth, requireAdm, adminUpdateAffiliateReferral)

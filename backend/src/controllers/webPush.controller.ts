@@ -1,4 +1,5 @@
 import { Request, Response } from "express"
+import { adminWindowStart } from "../lib/adminDateRange.js"
 import mongoose from "mongoose"
 import { User } from "../models/user.js"
 import { TalentRelationship } from "../models/talentRelationship.js"
@@ -38,9 +39,8 @@ async function writeNotificationAudit(event: Record<string, unknown>) {
 
 function notificationAuditRange(window: unknown) {
   const windowKey = String(window || "all")
-  const days = windowKey === "24h" ? 1 : windowKey === "7d" ? 7 : windowKey === "30d" ? 30 : 0
-  const from = days === 1 ? new Date(Date.now() - 24 * 60 * 60 * 1000) : days ? new Date(Date.now() - days * 24 * 60 * 60 * 1000) : null
-  return { window: days ? windowKey : "all", filter: from ? { createdAt: { $gte: from } } : {} }
+  const from = adminWindowStart(windowKey)
+  return { window: from ? windowKey : "all", filter: from ? { createdAt: { $gte: from } } : {} }
 }
 
 function notificationAuditTypeFilter(type: unknown) {
@@ -379,10 +379,7 @@ export async function acknowledgeUserPush(req: Request, res: Response) {
 export async function getAdminPushOverview(req: Request, res: Response) {
   const config = getWebPushConfig()
   const windowKey = String(req.query.window || "")
-  const windowDays = windowKey === "24h" ? 1 : windowKey === "7d" ? 7 : windowKey === "30d" ? 30 : 0
-  const rangeStart = windowDays === 1
-    ? new Date(Date.now() - 24 * 60 * 60 * 1000)
-    : windowDays ? new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000) : null
+  const rangeStart = adminWindowStart(windowKey)
   const rangeFilter = rangeStart ? { createdAt: { $gte: rangeStart } } : {}
   const installRangeFilter = rangeStart ? { firstInstalledAt: { $gte: rangeStart } } : {}
   const [productUpdatePreferences, recent, installedUsers, pushEnabledUsers, registeredDevices, newInstalledUsers, deliveryTotals] = await Promise.all([
@@ -408,7 +405,7 @@ export async function getAdminPushOverview(req: Request, res: Response) {
     ? await WebPushSubscription.countDocuments({ active: true, userId: { $in: productUpdatePreferences } })
     : 0
   return res.json({
-    window: windowDays ? windowKey : "all",
+    window: rangeStart ? windowKey : "all",
     configured: config.configured,
     activeSubscriptions,
     installedUsers: installedUsers.length,

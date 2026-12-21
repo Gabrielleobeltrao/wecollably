@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react"
 import { useOutletContext, useSearchParams } from "react-router-dom"
-import { ArrowLeft, Briefcase, CalendarDays, ChevronDown, Eye, Folder, Gift, Inbox, LoaderCircle, Mail, Pencil, Plus, RefreshCw, Search, Send, Tag, Trash2, X } from "lucide-react"
+import { ArrowLeft, Briefcase, CalendarDays, ChevronDown, Eye, Folder, Gift, Inbox, LoaderCircle, Mail, Paperclip, Pencil, Plus, RefreshCw, Search, Send, Tag, Trash2, X } from "lucide-react"
 import {
   createTalentInboxCategory, deleteTalentInboxCategory, getTalentCreatorConversation, getTalentManagerInbox, replyToTalentCreatorConversation, setTalentInboxCategory, updateTalentInboxCategory,
   sendTalentCreatorEmail, type TalentManagerInboxResponse, type TalentWorkspaceOverview,
@@ -14,6 +14,17 @@ function escapeHtml(value: string) {
 
 function messagePreview(value?: string) {
   return String(value || "").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/\s+/g, " ").trim().slice(0, 120)
+}
+
+function formatInboxRelative(value?: string | null) {
+  if (!value) return ""
+  const minutes = Math.floor((Date.now() - new Date(value).getTime()) / 60_000)
+  if (minutes < 1) return "now"
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  return days < 7 ? `${days}d` : new Date(value).toLocaleDateString()
 }
 
 function messageBody(message: { text?: string; html?: string }) {
@@ -407,12 +418,26 @@ export default function TalentInboxPage() {
   function renderConversationRow(row: TalentManagerInboxResponse["conversations"][number]) {
     const unread = row.unreadCount > 0
     const creator = row.creator?.name || creatorName.get(row.creatorId) || "Creator"
-    return <div key={`${row.creatorId}:${row.id}`} className={`flex items-center gap-1 border-b border-[#e6e8ec] pr-2 transition hover:bg-[#f8f9fb] ${selected?.id === row.id && selected.creatorId === row.creatorId ? "bg-[#f0edff]" : "bg-white"}`}>
+    const openSignal = !!row.lastOutboundOpenSignalAt
+    const openLabel = row.lastOutboundOpenedAt ? "Open signal" : row.lastOutboundOpenClassification === "suspected_automated" ? "Possible automated signal" : "Unverified signal"
+    const openTone = row.lastOutboundOpenedAt ? "text-emerald-600" : row.lastOutboundOpenClassification === "suspected_automated" ? "text-amber-600" : "text-[#64748b]"
+    return <div key={`${row.creatorId}:${row.id}`} className={`flex items-center gap-1.5 border-b border-[#e6e8ec] pr-3 transition hover:bg-[#f8f9fb] sm:pr-4 ${selected?.id === row.id && selected.creatorId === row.creatorId ? "bg-[#f0edff]" : "bg-white"}`}>
       <button type="button" onClick={() => void openConversation(row)} className="flex min-w-0 flex-1 items-start gap-2.5 px-3 py-3 text-left sm:px-4">
         <span className="relative mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#e4a94e] to-[#bf3d9c] text-[11px] font-bold text-white">{row.recipient.slice(0, 1).toUpperCase()}{unread && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-gradient-to-br from-[#f3bf3f] to-[#ce3d9d] ring-2 ring-white"/>}</span>
-        <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-[11px] font-bold text-[#2f2b54]">{row.recipient}</span><span className={`shrink-0 text-[9px] tabular-nums ${unread ? "font-bold text-[#bf2d99]" : "text-[#98a2b3]"}`}>{row.lastMessageAt ? new Date(row.lastMessageAt).toLocaleDateString() : ""}</span></span><span className={`mt-0.5 block truncate text-[11px] ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#514a68]"}`}>{row.subject || "(no subject)"}</span><span className="mt-0.5 block truncate text-[10px] leading-4 text-[#64748b]">{row.latest?.direction === "outbound" ? "You: " : ""}{messagePreview(row.latest?.text) || row.recipient}</span>{!creatorId && <span className="mt-1 block truncate text-[9px] font-medium text-[#8f83b4]">{creator}</span>}</span>
+        <span className="min-w-0 flex-1"><span className="block truncate text-[11px] font-bold text-[#2f2b54]">{row.recipient}</span><span className={`mt-0.5 block truncate text-[11px] ${unread ? "font-bold text-[#2f2b54]" : "font-semibold text-[#514a68]"}`}>{row.subject || "(no subject)"}</span><span className="mt-0.5 block truncate text-[10px] leading-4 text-[#64748b]">{row.latest?.direction === "outbound" ? "You: " : ""}{messagePreview(row.latest?.text) || row.recipient}</span>{!creatorId && <span className="mt-1 block truncate text-[9px] font-medium text-[#8f83b4]">{creator}</span>}</span>
       </button>
-      <TalentCategoryPicker categories={(data?.categories || []).filter((category) => category.creatorId === row.creatorId)} currentCategoryId={row.category?.id || null} onSelect={(nextCategoryId) => void assignCategory(row.id, nextCategoryId)} onCreate={() => openCategoryModal(undefined, row.id)}/>
+      <div className="flex w-[76px] shrink-0 flex-col items-end gap-1 text-[9px] font-semibold sm:w-[100px]">
+        <span className={`text-right tabular-nums ${unread ? "font-bold text-[#bf2d99]" : "text-[#98a2b3]"}`}>{formatInboxRelative(row.lastMessageAt)}</span>
+        <div className="flex max-w-full flex-col items-end gap-0.5">
+          {row.lastDirection === "inbound" && <span title="Last message received from the brand" className="inline-flex items-center gap-1 text-[#bf2d99]"><Inbox size={10}/><span className="truncate">Received</span></span>}
+          {row.lastDirection === "outbound" && <span title="Last message sent from this creator account" className="inline-flex items-center gap-1 text-[#5e51a8]"><Send size={10}/><span className="truncate">Sent</span></span>}
+          {openSignal && <span title={`${openLabel}${row.lastOutboundOpenCount ? ` · ${row.lastOutboundOpenCount} signal${row.lastOutboundOpenCount === 1 ? "" : "s"}` : ""}. Pixel activity does not confirm a human read.`} className={`inline-flex items-center gap-1 ${openTone}`}><Eye size={10}/><span className="truncate">{openLabel}</span></span>}
+          {row.hasAttachments && <span title="This thread has attachments" className="inline-flex items-center gap-1 text-[#6f6aa1]"><Paperclip size={10}/><span>Files</span></span>}
+        </div>
+      </div>
+      <div className="ml-1 flex shrink-0 items-center">
+        <TalentCategoryPicker categories={(data?.categories || []).filter((category) => category.creatorId === row.creatorId)} currentCategoryId={row.category?.id || null} onSelect={(nextCategoryId) => void assignCategory(row.id, nextCategoryId)} onCreate={() => openCategoryModal(undefined, row.id)}/>
+      </div>
     </div>
   }
 

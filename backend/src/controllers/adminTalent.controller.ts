@@ -1,5 +1,6 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
+import { adminWindowStart } from "../lib/adminDateRange.js"
 import { User } from "../models/user.js"
 import { Message } from "../models/message.js"
 import { Conversation } from "../models/conversation.js"
@@ -155,9 +156,10 @@ async function transferTalentCreatorWorkspace(creatorId: mongoose.Types.ObjectId
 /** GET /admin/talents — overview and account activity across linked creators only. */
 export async function getAdminTalentOverview(req: Request, res: Response) {
   try {
+    const requestedWindow = String(req.query.window || "")
     const requestedDays = Number(req.query.days || 30)
     const days = PERIOD_OPTIONS.has(requestedDays) ? requestedDays : 30
-    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+    const since = adminWindowStart(requestedWindow) || new Date(Date.now() - days * 24 * 60 * 60 * 1000)
     const [managerDocs, relationshipDocs, recentEvents] = await Promise.all([
       TalentManager.find({}).sort({ updatedAt: -1 }).lean(),
       TalentRelationship.find({ status: { $in: ["active", "paused"] } }).sort({ createdAt: -1 }).lean(),

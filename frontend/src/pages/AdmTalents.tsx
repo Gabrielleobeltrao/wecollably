@@ -33,7 +33,7 @@ export default function AdmTalents() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
-  const [days, setDays] = useState(30)
+  const [days, setDays] = useState<number | "24h" | "today">(30)
   const [search, setSearch] = useState("")
   const [expandedId, setExpandedId] = useState("")
   const [enableManagerOpen, setEnableManagerOpen] = useState(false)
@@ -137,8 +137,8 @@ export default function AdmTalents() {
       <section className="mt-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <MetricCard label="Talent managers" value={overview?.totals.activeManagers || 0} detail={`${overview?.totals.managers || 0} enabled accounts`} icon={<BriefcaseBusiness size={16} />} />
         <MetricCard label="Linked creators" value={overview?.totals.activeCreators || 0} detail={`${overview?.totals.linkedCreators || 0} current relationships`} icon={<UsersRound size={16} />} />
-        <MetricCard label={`Emails sent · ${days}d`} value={overview?.totals.sent || 0} detail="Across linked Creator accounts only" icon={<ArrowUpRight size={16} />} />
-        <MetricCard label={`Inbound · ${days}d`} value={overview?.totals.received || 0} detail={`${overview?.totals.unreadConversations || 0} unread conversations across linked accounts`} icon={<ArrowDownLeft size={16} />} />
+        <MetricCard label={`Emails sent · ${typeof days === "number" ? `${days}d` : days === "24h" ? "24h" : "Today"}`} value={overview?.totals.sent || 0} detail="Across linked Creator accounts only" icon={<ArrowUpRight size={16} />} />
+        <MetricCard label={`Inbound · ${typeof days === "number" ? `${days}d` : days === "24h" ? "24h" : "Today"}`} value={overview?.totals.received || 0} detail={`${overview?.totals.unreadConversations || 0} unread conversations across linked accounts`} icon={<ArrowDownLeft size={16} />} />
       </section>
 
       <section className="mt-7 overflow-hidden rounded-2xl border border-[#e9e4f0] bg-white shadow-sm">
@@ -146,7 +146,7 @@ export default function AdmTalents() {
         <div><h2 className="text-sm font-extrabold text-[#403957]">Managers and their rosters</h2><p className="mt-1 text-[10px] text-[#898297]">Counts include only private Talent email threads currently assigned to each manager.</p></div>
           <div className="flex flex-wrap items-center gap-2">
             <label className="relative"><Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9a93a7]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search managers or creators" className="h-9 w-52 rounded-full border border-[#e7e2ed] bg-white pl-8 pr-3 text-[10px] text-[#514a68] outline-none focus:border-[#a999c5]" /></label>
-            <select value={days} onChange={(event) => setDays(Number(event.target.value))} className="h-9 rounded-full border border-[#e7e2ed] bg-white px-3 text-[10px] font-semibold text-[#625b71] outline-none"><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>12 months</option></select>
+            <select value={days} onChange={(event) => setDays(event.target.value === "24h" || event.target.value === "today" ? event.target.value : Number(event.target.value))} aria-label="Talent overview date range" className="h-9 rounded-full border border-[#e7e2ed] bg-white px-3 text-[10px] font-semibold text-[#625b71] outline-none"><option value="24h">Last 24 hours</option><option value="today">Today · New York</option><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>12 months</option></select>
           </div>
         </div>
         {loading ? <div className="flex items-center justify-center gap-2 px-5 py-16 text-xs text-[#837b91]"><LoaderCircle size={16} className="animate-spin" /> Loading Talents data…</div>

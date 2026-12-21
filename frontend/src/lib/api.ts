@@ -517,7 +517,7 @@ export type AdminPushLog = {
   createdAt: string
 }
 
-export type AdminNotificationWindow = "24h" | "7d" | "30d" | "all"
+export type AdminNotificationWindow = "24h" | "today" | "7d" | "30d" | "all"
 
 export type AdminNotificationAuditEvent = {
   id: string
@@ -2194,15 +2194,18 @@ export type AdminOverview = {
     outboundThisMonth: number
     inboundThisMonth: number
     outboundLast24h?: number
+    outboundToday?: number
     outboundLast7d?: number
     outboundLast30d?: number
     outboundAllTime?: number
     inboundLast24h?: number
+    inboundToday?: number
     inboundLast7d?: number
     inboundLast30d?: number
     inboundAllTime?: number
     emailTrafficThisMonth?: { wecollab: number; resend: number }
     emailTrafficLast24h?: { wecollab: number; resend: number }
+    emailTrafficToday?: { wecollab: number; resend: number }
     emailTrafficLast7d?: { wecollab: number; resend: number }
     emailTrafficLast30d?: { wecollab: number; resend: number }
     emailTrafficAllTime?: { wecollab: number; resend: number }
@@ -2342,9 +2345,11 @@ export type AffiliateWithdrawalEntry = {
   history?: Array<{ status: string; action: string; note: string | null; at: string }>
 }
 
-export async function fetchAdminOverview(opts?: { days?: number; from?: string; to?: string }): Promise<AdminOverview> {
+export async function fetchAdminOverview(opts?: { days?: number; from?: string; to?: string; window?: "24h" | "today" }): Promise<AdminOverview> {
   const params = new URLSearchParams()
-  if (opts?.from && opts?.to) {
+  if (opts?.window) {
+    params.set("window", opts.window)
+  } else if (opts?.from && opts?.to) {
     params.set("from", opts.from)
     params.set("to", opts.to)
   } else if (opts?.days) {
@@ -2368,7 +2373,7 @@ export type AdminUserRow = {
   profilePhotoUrl?: string | null
   role: "Creator" | "Adm" | "Influencer" | "Business"
   accountTypes?: string[]
-  plan: PlanName
+  plan: PlanName | "talent"
   planExpiresAt: string | null  // ISO — quando setado, plan expira nessa data
   planGrantedAt?: string | null // ISO — âncora do reset mensal (só users com grant)
   isGifted?: boolean             // true se o plano é grant do admin (não Stripe)
@@ -2468,7 +2473,22 @@ export type TalentWorkspaceOverview = {
   pendingOffersCount: number
   managerOfferNotificationsCount: number
 }
-export type TalentEmailConversationRow = { id: string; recipient: string; subject: string; status: string; unreadCount: number; lastMessageAt: string; createdAt: string; latest: null | { direction: "inbound" | "outbound"; text: string; createdAt: string; status: string } }
+export type TalentEmailConversationRow = {
+  id: string
+  recipient: string
+  subject: string
+  status: string
+  unreadCount: number
+  lastMessageAt: string
+  createdAt: string
+  lastDirection?: "inbound" | "outbound" | null
+  hasAttachments?: boolean
+  lastOutboundOpenedAt?: string | null
+  lastOutboundOpenSignalAt?: string | null
+  lastOutboundOpenClassification?: "open_signal" | "suspected_automated" | "unverified" | "none"
+  lastOutboundOpenCount?: number
+  latest: null | { direction: "inbound" | "outbound"; text: string; createdAt: string; status: string }
+}
 export type TalentManagerInboxRow = TalentEmailConversationRow & {
   creatorId: string
   creator: TalentWorkspaceAccount | null
@@ -2801,8 +2821,9 @@ export async function replyToTalentCreatorConversation(creatorId: string, conver
   return data as { ok: true; messageId: string }
 }
 
-export async function getAdminTalentOverview(days = 30): Promise<AdminTalentOverview> {
-  const res = await apiFetch(`${BASE_URL}/admin/talents?days=${encodeURIComponent(String(days))}`, { method: "GET", globalLoading: false })
+export async function getAdminTalentOverview(days: number | "24h" | "today" = 30): Promise<AdminTalentOverview> {
+  const query = typeof days === "number" ? `days=${encodeURIComponent(String(days))}` : `window=${encodeURIComponent(days)}`
+  const res = await apiFetch(`${BASE_URL}/admin/talents?${query}`, { method: "GET", globalLoading: false })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not load WeCollably Talents")
   return data as AdminTalentOverview
@@ -2857,7 +2878,7 @@ export async function listAdminUsers(params: {
   role?: "Creator" | "Adm" | "Business" | ""
   accountType?: "" | "creator" | "talentUser" | "talentManager" | "business"
   // "gifted" é filtro sintético — equivale a planGrantedAt!=null AND plan!=free.
-  plan?: PlanName | "gifted" | ""
+  plan?: PlanName | "gifted" | "talent" | ""
   page?: number
   limit?: number
   globalLoading?: boolean
@@ -2932,16 +2953,20 @@ export type AdminUserDetail = {
       status: string
       manager: { id: string; name: string; email: string; status: string; linkedAt: string | null }
       emails: { sentByManager: number; received: number; conversations: number }
-      offers: Record<string, number>
-      templates: Array<{ id: string; name: string; type: string; updatedAt: string | null }>
+      offerCounts: Record<string, number>
+      offers: AdminTalentOffer[]
+      templates: Array<{ id: string; name: string; type: string; subject: string; body: string; attachments: Array<{ filename: string; contentType: string }>; updatedAt: string | null }>
     }
     asTalentManager: null | {
       status: string
       creators: Array<{ id: string; name: string; email: string; status: string; linkedAt: string | null }>
+      creatorActivity: Array<{ creatorId: string; emailsSent: number; templates: number; offers: number }>
       emails: { sentByManager: number; received: number; conversations: number }
-      recentSent: Array<{ id: string; creatorName: string; recipient: string; subject: string; brandName: string; status: string; sentAt: string | null }>
-      offers: Record<string, number>
-      templates: Array<{ id: string; name: string; type: string; availableToAll: boolean; creatorIds: string[]; updatedAt: string | null }>
+      recentSent: Array<{ id: string; conversationId: string; creatorId: string; creatorName: string; direction: string; from: string; recipient: string; subject: string; brandName: string; status: string; sentAt: string | null }>
+      inboxItems: Array<{ id: string; conversationId: string; creatorId: string; creatorName: string; direction: string; from: string; recipient: string; subject: string; brandName: string; status: string; sentAt: string | null }>
+      offerCounts: Record<string, number>
+      offers: AdminTalentOffer[]
+      templates: Array<{ id: string; name: string; type: string; subject: string; body: string; availableToAll: boolean; creatorIds: string[]; attachments: Array<{ filename: string; contentType: string }>; updatedAt: string | null }>
     }
   }
   user: AdminUserRow & {
@@ -3108,6 +3133,16 @@ export type AdminUserDetail = {
   }>
 }
 
+export type AdminTalentOffer = {
+  id: string; creatorId: string; managerId: string; kind: "paid" | "pr"; brandId: string | null; brandName: string; brandImageUrl: string | null
+  title: string; briefing: string; deliverables: string; grossAmount: number | null; currency: string; managerCommissionPercent: number
+  managerCommissionAmount: number | null; creatorNetAmount: number | null; payoutStatus: "unpaid" | "paid" | "not_applicable"; paidAt: string | null
+  status: "pending" | "approved" | "declined" | "cancelled" | "expired"; creatorDecisionAt: string | null; creatorDecisionNote: string
+  responseDueAt: string | null; expectedDeliveryAt: string | null; deliveryDateStatus: string; shippingCarrier: string; trackingNumber: string
+  trackingUrl: string; shippedAt: string | null; deliveryNotes: string; createdAt: string | null; updatedAt: string | null
+  events: Array<{ id: string; action: string; actorType: string; actorName: string; at: string; note: string; changes: string[] }>
+}
+
 export type AffiliateReferralHistory = {
   action: "linked" | "code_assigned" | "admin_assigned" | "reassigned" | "restored" | "cancelled"
   fromReferrerUserId: string | null
@@ -3122,6 +3157,11 @@ export async function getAdminUser(id: string): Promise<AdminUserDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load user")
   return await res.json() as AdminUserDetail
+}
+
+export async function updateAdminTalentOffer(offerId: string, body: Partial<Pick<AdminTalentOffer, "kind" | "brandName" | "title" | "briefing" | "deliverables" | "grossAmount" | "currency" | "status" | "payoutStatus" | "responseDueAt" | "expectedDeliveryAt" | "shippingCarrier" | "trackingNumber" | "trackingUrl" | "shippedAt" | "deliveryNotes" | "creatorDecisionNote">>): Promise<void> {
+  const res = await apiFetch(`${BASE_URL}/admin/talent/offers/${encodeURIComponent(offerId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data?.error || "Could not update Talent offer") }
 }
 
 export type AdminCreatorMemoryContext = {
@@ -3156,7 +3196,7 @@ export async function grantAdminEmailAddon(userId: string, packKey: EmailAddonPa
   return data as { ok: true; summary: AdminUserDetail["user"]["emailQuotaAddons"] }
 }
 
-export type AdminUserActivityWindow = "7d" | "30d" | "60d" | "90d" | "all"
+export type AdminUserActivityWindow = "24h" | "today" | "7d" | "30d" | "60d" | "90d" | "all"
 export type AdminUserActivity = {
   window: AdminUserActivityWindow
   conversations: number
@@ -3168,8 +3208,8 @@ export type AdminUserActivity = {
   wecollab: number
 }
 
-export async function getAdminUserActivity(id: string, window: AdminUserActivityWindow): Promise<AdminUserActivity> {
-  const query = new URLSearchParams({ window })
+export async function getAdminUserActivity(id: string, window: AdminUserActivityWindow, workspace: "creator" | "talent" = "creator"): Promise<AdminUserActivity> {
+  const query = new URLSearchParams({ window, workspace })
   const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(id)}/activity?${query}`, { method: "GET", globalLoading: false })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Failed to load user activity")
@@ -3370,6 +3410,7 @@ export async function listAdminEmails(params: {
   brandId?: string
   from?: string
   to?: string
+  window?: "24h" | "today"
   page?: number
   limit?: number
 } = {}): Promise<AdminEmailsResponse> {
@@ -3383,6 +3424,7 @@ export async function listAdminEmails(params: {
   if (params.brandId)   u.set("brandId", params.brandId)
   if (params.from)      u.set("from", params.from)
   if (params.to)        u.set("to", params.to)
+  if (params.window)    u.set("window", params.window)
   if (params.page)      u.set("page", String(params.page))
   if (params.limit)     u.set("limit", String(params.limit))
   const res = await apiFetch(`${BASE_URL}/admin/emails?${u.toString()}`, { method: "GET" })
@@ -5447,6 +5489,7 @@ export type MarketingStatsResponse = {
 
 export async function getMarketingStats(opts: {
   days?: number
+  window?: "24h" | "today"
   /** ISO date string (e.g. "2026-01-01"). Tem prioridade sobre `days`. */
   since?: string
   /** ISO date string. Default backend = now. */
@@ -5454,6 +5497,7 @@ export async function getMarketingStats(opts: {
   source?: "campaign" | "trigger" | "all"
 } = {}): Promise<MarketingStatsResponse> {
   const qs = new URLSearchParams()
+  if (opts.window)         qs.set("window", opts.window)
   if (opts.since)          qs.set("since",  opts.since)
   if (opts.until)          qs.set("until",  opts.until)
   if (opts.days   != null) qs.set("days",   String(opts.days))

@@ -647,6 +647,7 @@ function OverviewTab({ campaigns, triggers, templates, loading, onGoTo, onViewCa
   // = últimos 30 dias. Year quick-buttons setam YYYY-01-01 → YYYY-12-31. =====
   const [since, setSince]   = useState<string>(dateNDaysAgoISO(30))
   const [until, setUntil]   = useState<string>(todayISO())
+  const [dateWindow, setDateWindow] = useState<"24h" | "today" | null>(null)
   const [source, setSource] = useState<"all" | "campaign" | "trigger">("all")
   const [stats, setStats]         = useState<MarketingStatsResponse | null>(null)
   const [statsInitial, setStatsInitial] = useState(true)
@@ -656,7 +657,7 @@ function OverviewTab({ campaigns, triggers, templates, loading, onGoTo, onViewCa
     let alive = true
     setStatsErr(null)
     if (stats) setStatsRefreshing(true)
-    getMarketingStats({ since, until, source: source === "all" ? undefined : source })
+    getMarketingStats({ window: dateWindow || undefined, since: dateWindow ? undefined : since, until: dateWindow ? undefined : until, source: source === "all" ? undefined : source })
       .then((d) => { if (alive) setStats(d) })
       .catch((e) => alive && setStatsErr(e?.message || "Failed to load stats"))
       .finally(() => {
@@ -666,7 +667,7 @@ function OverviewTab({ campaigns, triggers, templates, loading, onGoTo, onViewCa
       })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [since, until, source])
+  }, [since, until, source, dateWindow])
 
   // Anos pra quick filter — atual + 2 anteriores (suficiente pra maioria;
   // user pode usar custom date pra ir mais longe). NÃO mostra ano sem dados
@@ -728,14 +729,15 @@ function OverviewTab({ campaigns, triggers, templates, loading, onGoTo, onViewCa
           {statsRefreshing && (
             <RefreshCw size={11} className="animate-spin text-[#5e51a8] shrink-0 mr-1" />
           )}
+          {(["24h", "today"] as const).map((windowKey) => <button key={windowKey} title={windowKey === "today" ? "Calendar day in America/New_York" : "Rolling 24-hour window"} onClick={() => setDateWindow(windowKey)} className={`shrink-0 px-3 h-7 rounded-full text-[10px] font-bold transition ${dateWindow === windowKey ? "bg-[#2f2b54] text-white" : "bg-white border border-[#e6e8ec] text-[#64748b] hover:text-[#2f2b54]"}`}>{windowKey === "24h" ? "24h" : "Today · NY"}</button>)}
           {[7, 30, 90].map((n) => {
             const presetSince = dateNDaysAgoISO(n)
             const presetUntil = todayISO()
-            const active = since === presetSince && until === presetUntil
+            const active = !dateWindow && since === presetSince && until === presetUntil
             return (
               <button
                 key={n}
-                onClick={() => { setSince(presetSince); setUntil(presetUntil) }}
+                onClick={() => { setDateWindow(null); setSince(presetSince); setUntil(presetUntil) }}
                 className={`shrink-0 px-3 h-7 rounded-full text-[10px] font-bold transition ${
                   active
                     ? "bg-[#2f2b54] text-white"
@@ -750,11 +752,11 @@ function OverviewTab({ campaigns, triggers, templates, loading, onGoTo, onViewCa
           {yearItems.map((y) => {
             const yStart = `${y}-01-01`
             const yEnd   = y === yearNow ? todayISO() : `${y}-12-31`
-            const active = since === yStart && until === yEnd
+            const active = !dateWindow && since === yStart && until === yEnd
             return (
               <button
                 key={y}
-                onClick={() => { setSince(yStart); setUntil(yEnd) }}
+                onClick={() => { setDateWindow(null); setSince(yStart); setUntil(yEnd) }}
                 className={`shrink-0 px-3 h-7 rounded-full text-[10px] font-bold transition ${
                   active
                     ? "bg-[#2f2b54] text-white"
@@ -775,7 +777,7 @@ function OverviewTab({ campaigns, triggers, templates, loading, onGoTo, onViewCa
             type="date"
             value={since}
             max={until}
-            onChange={(e) => setSince(e.target.value)}
+            onChange={(e) => { setDateWindow(null); setSince(e.target.value) }}
             className="flex-1 lg:flex-initial lg:w-[148px] min-w-0 h-8 px-2.5 rounded-full border border-[#e6e8ec] bg-white text-[11px] font-semibold text-[#2f2b54] focus:outline-none focus:border-[#5e51a8] transition"
             title="From date"
           />
@@ -785,7 +787,7 @@ function OverviewTab({ campaigns, triggers, templates, loading, onGoTo, onViewCa
             value={until}
             min={since}
             max={todayISO()}
-            onChange={(e) => setUntil(e.target.value)}
+            onChange={(e) => { setDateWindow(null); setUntil(e.target.value) }}
             className="flex-1 lg:flex-initial lg:w-[148px] min-w-0 h-8 px-2.5 rounded-full border border-[#e6e8ec] bg-white text-[11px] font-semibold text-[#2f2b54] focus:outline-none focus:border-[#5e51a8] transition"
             title="To date"
           />
@@ -3936,10 +3938,10 @@ function AdminNotificationAuditTab({ onError }: { onError: (message: string) => 
 
   return <section className="flex flex-col gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
-      <div><h2 className="text-sm font-bold text-[#2f2b54]">Notification activity log</h2><p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-[#64748b]">Recipient-level push attempts and service-worker receipts, plus app installation, opt-in, preference, and in-app pop-up events.</p></div>
+      <div><h2 className="text-sm font-bold text-[#2f2b54]">Notification activity log</h2><p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-[#64748b]">Recipient-level push attempts and service-worker receipts, plus app installation, opt-in, preference, and in-app pop-up events. Today uses New York time.</p></div>
       <div className="flex flex-wrap items-center gap-2">
         <select value={window} onChange={event => { setWindow(event.target.value as AdminNotificationWindow); setPage(1) }} aria-label="Notification log date range" className="h-9 rounded-xl border border-[#e6e8ec] bg-white px-3 text-[11px] font-semibold text-[#475569] outline-none focus:border-[#5e51a8]/50">
-          <option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option>
+          <option value="24h">Last 24 hours</option><option value="today">Today · New York</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option>
         </select>
         <select value={type} onChange={event => { setType(event.target.value as typeof type); setPage(1) }} aria-label="Notification log event type" className="h-9 rounded-xl border border-[#e6e8ec] bg-white px-3 text-[11px] font-semibold text-[#475569] outline-none focus:border-[#5e51a8]/50">
           <option value="all">All activity</option><option value="push">Push deliveries</option><option value="account">App &amp; device changes</option><option value="popup">In-app pop-ups</option>
